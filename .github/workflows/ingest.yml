@@ -39,6 +39,11 @@ on:
         required: false
         type: string
         default: ''
+      shard:
+        description: 'Force one shard (0-11) instead of the run-number rotation. Leave it empty and this run behaves exactly like a scheduled fire. It exists to recover a specific shard after a fire was lost: the rotation cannot be steered, so without this the only way back to a missed shard is to wait for the rotation to come round, up to a day. Out of range or non-numeric fails the run rather than falling back to the rotation.'
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: 'Run in dry-run mode (no writes to Supabase)'
         required: false
@@ -98,6 +103,9 @@ jobs:
           # recency window. The Cloudflare dispatcher sends it because GitHub drops most of its own fires.
           EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
           CRON: ${{ github.event.inputs.fire || github.event.schedule }}
+          # Empty on every scheduled fire and on every dispatch that does not ask: the rotation is used unchanged.
+          # Passed through the environment rather than into the script text, so a value can never become code.
+          REQUESTED_SHARD: ${{ github.event.inputs.shard }}
         run: |
           set -euo pipefail
           # Every fire is one wave, scheduled or dispatched: a fire that runs all twelve shards is fourteen
@@ -106,7 +114,12 @@ jobs:
           # One shard per fire, rotating through all twelve. The index comes from the run number, which counts
           # fires; deriving it from the hour steps by two on an even-hour cadence and would visit only the even
           # shards, leaving the odd ones unfetched for as long as nobody looked.
-          A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12)
+          A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12 "${REQUESTED_SHARD:-}")
+          if [ -n "${REQUESTED_SHARD:-}" ]; then
+            echo "Shard: ${A} of 12, requested by the dispatch input"
+          else
+            echo "Shard: ${A} of 12, from the run-number rotation"
+          fi
           LIGHT=",${A},"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"

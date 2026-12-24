@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { shardForRun } from "../../../scripts/ingest-shard-rotation.mjs";
+import { resolveShard, shardForRun } from "../../../scripts/ingest-shard-rotation.mjs";
 
 /**
  * A fire is one wave, so coverage comes entirely from the rotation. If the rotation repeats a shard and skips
@@ -40,5 +40,40 @@ describe("scheduled fire shard rotation", () => {
   it("refuses nonsense rather than guessing a shard", () => {
     expect(() => shardForRun("abc", 12)).toThrow();
     expect(() => shardForRun(5, 0)).toThrow();
+  });
+});
+
+/**
+ * The dispatch input exists so a lost shard can be recovered without waiting for the rotation. The rule it must obey
+ * is narrow: empty means the rotation, byte for byte as a scheduled fire; a value means that value; nonsense fails
+ * loudly. A silent fall-through would cover a shard nobody asked for and leave the requested one unfetched.
+ */
+describe("a dispatch that asks for one shard", () => {
+  it("leaves every scheduled fire on the rotation", () => {
+    for (const run of [345, 346, 347, 1000, 7001]) {
+      expect(resolveShard("", run, 12)).toBe(shardForRun(run, 12));
+      expect(resolveShard(undefined, run, 12)).toBe(shardForRun(run, 12));
+      expect(resolveShard(null, run, 12)).toBe(shardForRun(run, 12));
+    }
+  });
+
+  it("uses the requested shard whatever the run number is", () => {
+    for (const run of [345, 346, 347]) expect(resolveShard("9", run, 12)).toBe(9);
+    expect(resolveShard(0, 347, 12)).toBe(0);
+    expect(resolveShard(" 11 ", 347, 12)).toBe(11);
+  });
+
+  it("fails loudly on anything that is not a shard in range", () => {
+    for (const bad of ["12", "-1", "9.5", "abc", "9x", "1 1"]) {
+      expect(() => resolveShard(bad, 347, 12)).toThrow(/shard must be/);
+    }
+    expect(() => resolveShard("9", 347, 0)).toThrow();
+  });
+
+  it("prints the requested shard when run as the workflow runs it", () => {
+    const script = path.resolve(__dirname, "../../../scripts/ingest-shard-rotation.mjs");
+    expect(execFileSync(process.execPath, [script, "347", "12", "9"], { encoding: "utf8" })).toBe("9");
+    expect(execFileSync(process.execPath, [script, "347", "12", ""], { encoding: "utf8" })).toBe("11");
+    expect(() => execFileSync(process.execPath, [script, "347", "12", "12"], { encoding: "utf8", stdio: "pipe" })).toThrow();
   });
 });
