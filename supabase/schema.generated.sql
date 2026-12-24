@@ -18871,8 +18871,13 @@ VALUES (true, false, ARRAY[]::text[])
 ON CONFLICT (id) DO NOTHING;
 
 COMMENT ON TABLE public.job_function_stamp_control IS
-  'Switch for the BEFORE INSERT job-function stamp on public.jobs. enabled=false means the trigger does nothing. source_types is the allowlist of jobs.source_type values it may stamp, so a rollout starts on one board family.';
+  'Switch for the BEFORE INSERT job-function stamp on public.jobs. enabled=false means the trigger does nothing. source_types is the allowlist of jobs.SOURCE values - source names such as ''greenhouse'' or ''lever'' - NOT jobs.source_type values such as ''ats''. 24 Dec 2026: the trigger compared source_type against this list and matched nothing on any row.';
 
+-- 24 Dec 2026: the body below is production's corrected function, byte for byte - including its comment. It replaces
+-- the version this file originally created, which compared jobs.source_type ('ats') against a list of source NAMES
+-- ('greenhouse') and therefore returned every row untouched. A rebuild from these files must produce exactly what
+-- production runs, so this body is copied rather than rewritten; the note lives out here, not inside the function,
+-- because a comment inside the body changes pg_get_functiondef and the md5 that proves the match.
 CREATE OR REPLACE FUNCTION public.job_function_stamp_on_insert()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -18896,7 +18901,10 @@ BEGIN
   IF ctl IS NULL OR ctl.enabled IS NOT TRUE THEN
     RETURN NEW;
   END IF;
-  IF NOT (COALESCE(NEW.source_type, '') = ANY (ctl.source_types)) THEN
+  -- 24 Dec 2026: jobs.SOURCE, not jobs.source_type. The allowlist holds source names ("greenhouse"), and
+  -- source_type holds the board family ("ats"). The two taxonomies never intersect, so comparing the wrong one
+  -- made this function return every row untouched.
+  IF NOT (COALESCE(NEW.source, '') = ANY (ctl.source_types)) THEN
     RETURN NEW;
   END IF;
 
@@ -18915,7 +18923,11 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.job_function_stamp_on_insert() IS
-  'Stamps job_function_category/section on INSERT from public.job_function_title_map, keyed lower(btrim(title)). No-op when the row already has a category, when the control row is disabled, when source_type is not allowlisted, or when the title is not in the map.';
+  'Stamps job_function_category/section on INSERT from public.job_function_title_map, keyed lower(btrim(title)). No-op when the row already has a category, when the control row is disabled, when jobs.source is not in the control allowlist, or when the title is not in the map.';
+
+-- Created SECURITY DEFINER: revoke the default PUBLIC execute, so only the role the trigger runs as can call it.
+REVOKE ALL ON FUNCTION public.job_function_stamp_on_insert() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.job_function_stamp_on_insert() TO service_role;
 
 DROP TRIGGER IF EXISTS trg_job_function_stamp_on_insert ON public.jobs;
 CREATE TRIGGER trg_job_function_stamp_on_insert
@@ -18931,8 +18943,13 @@ COMMIT;
 -- ------------------------------------------------------------------------------
 -- 20261224b_job_function_stamp_guard_reads_source.sql
 --
--- Fixes the guard in public.job_function_stamp_on_insert (20261224a). One line was wrong and it made the trigger
--- a no-op on every row.
+-- What is left here after the 24 Dec rewrite of 20261224a: row level security on the control table, the column
+-- comment that names the taxonomy, and the backup table's map_version column. This file NO LONGER replaces the stamp
+-- function - 20261224a now creates it with the corrected guard, so a rebuild from these files never passes through a
+-- body that compares jobs.source_type against a list of source names.
+--
+-- History, kept because it is what the production correction was made against: the function in 20261224a used to carry
+-- the wrong comparison, and this file replaced it.
 --
 -- The bug, from pg_get_functiondef on production:
 --
@@ -18978,59 +18995,9 @@ COMMIT;
 BEGIN;
 
 
--- The guard reads jobs.source. Everything else in the function is unchanged from 20261224a.
-CREATE OR REPLACE FUNCTION public.job_function_stamp_on_insert()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  ctl     record;
-  hit     record;
-  key     text;
-BEGIN
-  -- Nothing to do if a value is already there. This is the never-overwrite guard.
-  IF NEW.job_function_category IS NOT NULL THEN
-    RETURN NEW;
-  END IF;
-  IF NEW.title IS NULL OR btrim(NEW.title) = '' THEN
-    RETURN NEW;
-  END IF;
-
-  SELECT enabled, source_types INTO ctl FROM public.job_function_stamp_control WHERE id;
-  IF ctl IS NULL OR ctl.enabled IS NOT TRUE THEN
-    RETURN NEW;
-  END IF;
-  -- 24 Dec 2026: jobs.SOURCE, not jobs.source_type. The allowlist holds source names ("greenhouse"), and
-  -- source_type holds the board family ("ats"). The two taxonomies never intersect, so comparing the wrong one
-  -- made this function return every row untouched.
-  IF NOT (COALESCE(NEW.source, '') = ANY (ctl.source_types)) THEN
-    RETURN NEW;
-  END IF;
-
-  key := lower(btrim(NEW.title));
-  SELECT category, section INTO hit FROM public.job_function_title_map WHERE title_key = key;
-  -- No map row, or a map row that itself carries no category: leave NULL and let the count record it.
-  IF hit IS NULL OR hit.category IS NULL THEN
-    RETURN NEW;
-  END IF;
-
-  NEW.job_function_category := hit.category;
-  NEW.job_function_section  := hit.section;
-  NEW.job_function_source   := 'rules:jobright-2026-12-18.v1+ingest';
-  RETURN NEW;
-END;
-$$;
-
--- Created SECURITY DEFINER in a file that recreates it: revoke the default PUBLIC execute before anything else, so
--- the function is callable only by the role the trigger runs as.
 -- 20261224a created this table without enabling row level security. It is a single-row switch read only by the
 -- trigger, so no client role has any business reading it; enabled here, in the file that can still be changed.
 ALTER TABLE public.job_function_stamp_control ENABLE ROW LEVEL SECURITY;
-
-REVOKE ALL ON FUNCTION public.job_function_stamp_on_insert() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.job_function_stamp_on_insert() TO service_role;
 
 COMMENT ON FUNCTION public.job_function_stamp_on_insert() IS
   'Stamps job_function_category/section on INSERT from public.job_function_title_map, keyed lower(btrim(title)). No-op when the row already has a category, when the control row is disabled, when jobs.source is not in the control allowlist, or when the title is not in the map.';

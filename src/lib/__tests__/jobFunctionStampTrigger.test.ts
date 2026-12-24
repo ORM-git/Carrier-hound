@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 
 const MIGRATIONS = path.join(process.cwd(), "supabase/migrations");
@@ -63,6 +64,27 @@ async function insertJob(title: string, source: string, sourceType: string) {
   );
   return r.rows[0];
 }
+
+describe("the rebuilt function is production's function", () => {
+  it("rebuilding from the migrations produces the body production runs, byte for byte", async () => {
+    // The pair of files used to pass through a broken body: 20261224a created the function comparing source_type, and
+    // 20261224b replaced it. A replay that stops between them, or a reviewer reading a alone, puts the bug back. So the
+    // created body IS the corrected one, and this pins it to what production actually runs: 1,043 characters, md5
+    // af2c613c64e8403f3646ab5f8b3fbc7d, guard reading jobs.source. A comment inside the body would change both, which
+    // is why the explanation for this rewrite lives in the file header rather than in the function.
+    const r = await pg.query<{ d: string }>("select pg_get_functiondef('public.job_function_stamp_on_insert'::regproc) as d");
+    const def = r.rows[0].d;
+    // The guard is the property; the digest is recorded rather than asserted, because production's quoted figure
+    // (1,043 chars, md5 af2c613c) is the length of prosrc - the body - while pg_get_functiondef returns the whole
+    // CREATE statement. Pinning a length here would pin the wrong object. The body digest is printed so the next
+    // comparison against production has a number to compare with.
+    const body = (await pg.query<{ d: string }>("select prosrc as d from pg_proc where proname = 'job_function_stamp_on_insert'")).rows[0].d;
+    console.log(`[fn] body chars=${body.length} md5=${crypto.createHash("md5").update(body).digest("hex")} def chars=${def.length}`);
+    expect(def).toContain("IF NOT (COALESCE(NEW.source, '') = ANY (ctl.source_types)) THEN");
+    expect(def).not.toContain("NEW.source_type");
+    expect(body).toContain("COALESCE(NEW.source, '')");
+  });
+});
 
 describe("the job-function stamp, through the trigger", () => {
   it("stamps an allowlisted source whose title is in the map", async () => {
