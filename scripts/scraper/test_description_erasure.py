@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 
-from scripts.scraper.engine import SupabaseSetDiffWriter, should_drop_body_columns
+from scripts.scraper.engine import SupabaseSetDiffWriter, should_replace_stored_body
 from scripts.scraper.fetchers import (
     build_normalized_job,
     fetch_microsoft_jobs,
@@ -103,19 +103,23 @@ class StubBody(unittest.TestCase):
     """
 
     def test_the_rule_itself(self) -> None:
+        # Stored first, incoming second, True means write - the same order and polarity as the TS lane's
+        # shouldReplaceStoredBody, so a reader moving between the two lanes cannot swap them.
         # empty cases - the 19fc8275e regression cells
         for empty in (None, "", "   ", "\n\t "):
-            self.assertTrue(should_drop_body_columns(empty, STORED_BODY), f"{empty!r} must not be written over a body")
+            self.assertFalse(should_replace_stored_body(STORED_BODY, empty), f"{empty!r} must not be written over a body")
+        # an identical body is not a write: with INGEST_DIFF_WRITES off (the default) it would otherwise be written
+        # on every visit that touches the row - the 48 GB of WAL the TS lane measured for bytes already stored
+        self.assertFalse(should_replace_stored_body(STORED_BODY, STORED_BODY), "an identical body is not a write")
+        self.assertFalse(should_replace_stored_body("  " + STORED_BODY + "  ", STORED_BODY), "whitespace is not a change")
         # a stub is dropped, a fuller body is written
-        self.assertTrue(should_drop_body_columns(STORED_BODY[:40], STORED_BODY), "a shorter body must not be written")
-        self.assertFalse(should_drop_body_columns(STORED_BODY + " And a closing line.", STORED_BODY), "a longer body is written")
-        # equal length is allowed: same length is not the same text, and refusing it would freeze a wrong body
-        self.assertFalse(should_drop_body_columns("x" * len(STORED_BODY.strip()), STORED_BODY))
+        self.assertFalse(should_replace_stored_body(STORED_BODY, STORED_BODY[:40]), "a shorter body must not be written")
+        self.assertTrue(should_replace_stored_body(STORED_BODY, STORED_BODY + " And a closing line."), "a longer body is written")
+        # equal length with different text is a write: same length is not the same text
+        self.assertTrue(should_replace_stored_body(STORED_BODY, "x" * len(STORED_BODY.strip())))
         # nothing stored: any body is an improvement
         for stored in (None, "", "   "):
-            self.assertFalse(should_drop_body_columns("A body.", stored), "an empty store must accept the first body")
-        # surrounding whitespace is not length
-        self.assertFalse(should_drop_body_columns(STORED_BODY, "  " + STORED_BODY + "  "), "whitespace must not make a body shorter")
+            self.assertTrue(should_replace_stored_body(stored, "A body."), "an empty store must accept the first body")
 
     def _patch_for(self, incoming_row: dict) -> dict:
         existing = {
@@ -157,6 +161,17 @@ class StubBody(unittest.TestCase):
                     "last_seen_at": "2026-12-24T00:00:00+00:00"}
         patch_row = self._patch_for(incoming)
         self.assertEqual(patch_row.get("description"), longer, "a fuller body must be written")
+
+    def test_an_identical_body_is_not_written_when_diff_writes_are_off(self) -> None:
+        """The WAL clause. INGEST_DIFF_WRITES is off by default, so without this rule every visit re-writes the full
+        body it already has - 48 GB of WAL in thirteen days on the TS lane for the same mistake."""
+        incoming = {**_base_row(), "title": "Backend Engineer II", "description": STORED_BODY,
+                    "skills": ["Python"], "top_keywords": ["Python"],
+                    "last_seen_at": "2026-12-24T00:00:00+00:00"}
+        patch_row = self._patch_for(incoming)
+        self.assertIn("title", patch_row, "the rest of the row still updates")
+        for column in BODY_COLUMNS:
+            self.assertNotIn(column, patch_row, f"an identical body must not send {column}")
 
     def test_a_row_with_no_stored_body_accepts_the_first_one(self) -> None:
         existing_without_body = None  # the store is empty; _patch_for's handler is replaced below
