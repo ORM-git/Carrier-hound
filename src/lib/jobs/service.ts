@@ -79,7 +79,7 @@ export interface LiveJob {
    */
   jobFunctionCategory?: string | null;
   /**
-   * The Jobright SECTION the row is filed under ("Backend Engineering", "System Reliability & Security"), carried on
+   * The taxonomy SECTION the row is filed under ("Backend Engineering", "System Reliability & Security"), carried on
    * every service-key read since 24 Dec 2026. This is the card's label.
    *
    * It exists because nothing ever set `jobFunctionCategory` on a row either: the column was selected only under an

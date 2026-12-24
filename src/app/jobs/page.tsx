@@ -258,7 +258,7 @@ function getTagColorClass(text: string): string {
  * affairs role in a Healthcare feed. The label came from `job.category`, the legacy 23-value column, split on `·` or
  * `,` and title-cased, so every card on the site carried a classifier label that had been replaced.
  *
- * This reads the row's Jobright SECTION instead, which is what the taxonomy actually files the job under. It never
+ * This reads the row's taxonomy SECTION instead, which is what the taxonomy actually files the job under. It never
  * falls back to `category`: a row with no section prints no label, because a missing label reads as "not known" and a
  * wrong one reads as a fact.
  *
