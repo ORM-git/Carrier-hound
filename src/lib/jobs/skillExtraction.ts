@@ -166,6 +166,22 @@ const ORDINARY_WORD_SKILLS = new Set([
   "Prototyping", "Wireframing", "Performance Optimization", "Data Analysis", "Data Visualization",
   "Data Modeling", "Valuation", "Financial Analysis", "Financial Modeling", "Business Development",
 ]);
+/**
+ * 24 Dec: the field each ordinary word belongs to, used to admit it when the TITLE is already in that field.
+ *
+ * The ordinary-word rule rejected "Onboarding" on a Customer Success Manager and "Market Research" on a Product
+ * Marketing Manager, both because the sentence around the word did not read like a requirement list. That is the
+ * same over-tightening the December reversal came from, one layer in: the word was real, the role was its own field,
+ * and only the sentence shape was wrong. A title inside the skill's field is stronger evidence than a sentence
+ * shape, so it is checked first and the requirement-context test only decides the rows the title does not cover.
+ */
+const ORDINARY_WORD_FIELD: Record<string, RegExp> = {
+  Onboarding: /\b(?:customer\s+success|onboarding|implementation|professional\s+services|hr|human\s+resources?|people|talent|recruit\w*|operations)\b/i,
+  "Market Research": /\b(?:marketing|growth|brand|research|insights?|strategy|product)\b/i,
+  Recruiting: /\b(?:hr|human\s+resources?|people|talent|recruit\w*|staffing)\b/i,
+  "Business Development": /\b(?:business\s+development|sales|partnerships?|account\s+management|growth)\b/i,
+};
+
 const REQUIREMENT_CONTEXT_RE = /\b(?:experience\s+(?:with|in|using)|proficien\w*|skilled?\s+(?:in|with)|knowledge\s+of|familiar\w*\s+with|ability\s+to|requirements?|qualifications?|you\s+will\s+(?:use|work\s+with)|must\s+have|hands-on|expertise\s+in|strong\s+\w+\s+skills?|skills?\s*(?::|include))\b/i;
 
 function sentenceAround(text: string, index: number): string {
@@ -314,7 +330,7 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
       }
     }
     // Rule 5: an ordinary English word counts only inside a requirements construction, or in the title.
-    if (ORDINARY_WORD_SKILLS.has(skill.name) && !skill.pattern.test(title)) {
+    if (ORDINARY_WORD_SKILLS.has(skill.name) && !skill.pattern.test(title) && !(ORDINARY_WORD_FIELD[skill.name]?.test(title))) {
       const hit = skill.pattern.exec(haystack);
       const sentence = hit ? sentenceAround(haystack, hit.index) : "";
       if (!REQUIREMENT_CONTEXT_RE.test(sentence)) {
