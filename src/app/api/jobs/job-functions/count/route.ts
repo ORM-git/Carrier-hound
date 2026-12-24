@@ -31,10 +31,10 @@ export const runtime = "edge";
  * is the only bound that protects a reader. A count that cannot answer inside the budget answers `ok:false`, and the
  * control then shows no number at all - a partial or stale figure on a confirm button is worse than a bare one.
  *
- * A PILL pick has no number: it is a join through `job_function_pill_map` that a column predicate cannot express, and
- * the set-returning relation that could answer it is the same 800x shape. The flyout shows a bare Confirm for it,
- * which is honest, and the top bar no longer offers a pill at all (owner, 24 Dec: "In /jobs just keep category, no
- * pills. For pills you would have to select in All Filters").
+ * A PILL pick is counted by `jobs_matching_job_function_pill_count` (20261224h): the join through
+ * `job_function_pill_map` is the one predicate a column query cannot express, and a pill is narrow (168-2,553 rows,
+ * 0.35-1.01s measured 24 Dec) where the dropped general function's category counts were 20s. A pill count that
+ * cannot answer inside the budget answers nothing, same rule as the column count.
  */
 const COUNT_BUDGET_MS = 900;
 
@@ -66,9 +66,48 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: true, count: null, reason: "no-filter" }, { headers: { "Cache-Control": "no-store" } });
   }
 
-  // A pill is not a column, so there is no predicate to count with. No number, not a wrong one.
+  // A pill is not a column: its predicate is the EXISTS join through job_function_pill_map, which the route's own
+  // column query cannot express, so it gets its own function (20261224h). That function is pill-only and narrow by
+  // construction - the general count function was dropped because a CATEGORY count through it took 20,860ms, while a
+  // pill is 168-2,553 rows and measured 0.35-1.01s on 24 Dec. Bounded here as well as in the function, for the same
+  // reason as the column count: the route's race is the only bound that protects a reader.
   if (args.p_pill?.length) {
-    return NextResponse.json({ ok: false, error: "unsupported" }, { status: 200, headers: { "Cache-Control": "no-store" } });
+    const supabaseForPill = getSupabaseAdminClient(env);
+    if (!supabaseForPill) {
+      return NextResponse.json({ ok: false, error: "unavailable" }, { status: 503 });
+    }
+    let pillTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const raced = await Promise.race([
+        Promise.resolve((supabaseForPill as any).rpc("jobs_matching_job_function_pill_count", { p_pill: args.p_pill })),
+        new Promise<null>((resolve) => {
+          pillTimer = setTimeout(() => resolve(null), COUNT_BUDGET_MS);
+        }),
+      ]);
+      if (raced === null) {
+        return NextResponse.json({ ok: false, error: "timeout" }, { status: 200, headers: { "Cache-Control": "no-store" } });
+      }
+      const pillError = (raced as any)?.error;
+      if (pillError) {
+        const message = String(pillError?.message || "");
+        const missing = String(pillError?.code || "") === "PGRST202" || /could not find the function|does not exist/i.test(message);
+        const budgetHit = String(pillError?.code || "") === "57014" || /statement timeout|canceling statement/i.test(message);
+        return NextResponse.json(
+          { ok: false, error: missing ? "not-deployed" : budgetHit ? "timeout" : "unavailable" },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      const pillCount = Number((raced as any)?.data);
+      if (!Number.isFinite(pillCount) || pillCount < 0) {
+        return NextResponse.json({ ok: false, error: "unavailable" }, { status: 200, headers: { "Cache-Control": "no-store" } });
+      }
+      return NextResponse.json(
+        { ok: true, count: pillCount },
+        { headers: { "Cache-Control": "public, s-maxage=120, stale-while-revalidate=60" } }
+      );
+    } finally {
+      if (pillTimer !== undefined) clearTimeout(pillTimer);
+    }
   }
 
   const cache = (globalThis as any).caches?.default as
