@@ -96,19 +96,20 @@ class RunnerMeasureTests(Base):
         report, _ = self.ingest({s: (lambda r: httpx.Response(429)) for s in BOARDS})
         a = by_source(report)["workday:a"]
         self.assertIsNone(a["retry_after_seconds_seen"])
-        self.assertEqual(a["status_counts"], {"429": fetchers.WORKDAY_MAX_RETRIES + 1})
+        # No header means a refusal, not pacing: exactly one request, then the board is deferred to a later run.
+        self.assertEqual(a["status_counts"], {"429": 1})
         self.assertEqual((a["trigger_status"], a["error_class"]), (429, "rate_limited_429"))
 
-    def test_missing_header_error_labels_fallback_not_retry_after(self):
+    def test_missing_header_is_reported_as_no_header_and_ends_the_board(self):
         self.seed_state_all_ok()
         report, _ = self.ingest({s: (lambda r: httpx.Response(429)) for s in BOARDS})
         a = by_source(report)["workday:a"]
         self.assertIsNone(a["retry_after_seconds_seen"])
-        self.assertIn("fallback backoff 32s", a["error"])
+        self.assertIn("no Retry-After", a["error"])
+        # Our own computed backoff must never be presented as a server instruction.
         self.assertNotIn("Retry-After 32s", a["error"])
-        # Sleeps are stubbed in this harness so the clock does not advance; the page budget is never spent and the
-        # retry cap is what ends the board: one attempt plus WORKDAY_MAX_RETRIES retries.
-        self.assertEqual(a["status_counts"], {"429": fetchers.WORKDAY_MAX_RETRIES + 1})
+        self.assertNotIn("fallback backoff", a["error"])
+        self.assertEqual(a["status_counts"], {"429": 1}, "one attempt per board per run")
 
     def test_persisted_deferral_is_not_presented_as_this_run_evidence(self):
         self.seed_state_all_ok()
@@ -222,7 +223,14 @@ class FetcherMeasureTests(Base):
                          (None, "page_budget", 0, 1))
 
     def test_retry_after_only_from_a_present_parseable_header(self):
-        for headers, seen in (({"Retry-After": "2"}, [2.0]), ({}, []), ({"Retry-After": "soon-ish"}, [])):
+        # The header is the discriminator, so the two cases must NOT share a request count. A parseable header is
+        # the server pacing us: it is honoured and retried, and the retry reaches the 200 that follows. No header,
+        # or one we cannot parse, is a refusal: one attempt, no retry, and the board ends there.
+        for headers, seen, counts in (
+            ({"Retry-After": "2"}, [2.0], {"429": 1, "200": 1}),
+            ({}, [], {"429": 1}),
+            ({"Retry-After": "soon-ish"}, [], {"429": 1}),
+        ):
             with self.subTest(headers=headers):
                 fetchers._WORKDAY_COOLDOWN_UNTIL.clear()
                 fetchers._WORKDAY_LAST_TENANT_START = 0.0
@@ -232,9 +240,12 @@ class FetcherMeasureTests(Base):
                 async def no_sleep(_s):
                     return None
                 with patch.object(fetchers.asyncio, "sleep", no_sleep):
-                    self.go(scripted(httpx.Response(429, headers=headers)), m)
+                    try:
+                        self.go(scripted(httpx.Response(429, headers=headers)), m)
+                    except fetchers.WorkdayRateLimited:
+                        pass
                 self.assertEqual(m["retry_after_seconds_seen"], seen, "the computed fallback delay is never recorded")
-                self.assertEqual(m["status_counts"], {"429": 1, "200": 1})
+                self.assertEqual(m["status_counts"], counts)
 
     def test_present_header_error_retains_retry_after_label(self):
         m = fetchers.new_workday_metrics()
@@ -282,7 +293,8 @@ class FetcherMeasureTests(Base):
             # A Retry-After above the ceiling is waited to the ceiling and retried, so one long 503 recovers.
             "recovered long Retry-After 503": ([httpx.Response(503, headers={"Retry-After": "90000"})], {}),
             "terminal 429 retries exhausted": ([httpx.Response(429)] * n, {}),
-            "recovered network error": ([httpx.ConnectError("x"), httpx.Response(429)], {}),
+            # A network error retries, but the headerless 429 that follows it is a refusal: the board ends there.
+            "network error then headerless 429 is terminal": ([httpx.ConnectError("x"), httpx.Response(429)], {}),
             "terminal network": ([httpx.ConnectError("x")] * n, {}),
             "cooldown_active": ([], {"preset_cooldown": 1000.0}),
             "page_budget": ([], {"preset_tenant": 1000.0, "env": {"WORKDAY_PAGE_WAIT_BUDGET_SECONDS": "5"}}),
