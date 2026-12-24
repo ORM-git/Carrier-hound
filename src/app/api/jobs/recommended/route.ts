@@ -2810,8 +2810,28 @@ async function getHandler(
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
     // two rows and the refill filled the page with twenty-five the reader could not take (the 50% cards).
-    const admitRows = (rows: any[] | null | undefined, placeAlreadyRelaxed = false): any[] =>
-      applyEligibilityFilter(applyLocationRows(applySkillExclusion(rows), placeAlreadyRelaxed), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+    // Three JS filters run on the pool after the database has answered, and until now they dropped rows silently: the
+    // response carried the survivors and nothing anywhere said how many each stage removed. That is why a pool of 405
+    // could reach the composition as 12 with no way to tell a null, an unparsable location and the reader's own saved
+    // exclusions apart - three explanations, all consistent with the same silence (main, 24 Dec 2026). Counts only:
+    // the filters are unchanged, the response is unchanged, and the line is written only when something was dropped.
+    const admitRows = (rows: any[] | null | undefined, placeAlreadyRelaxed = false): any[] => {
+      const candidates: any[] = Array.isArray(rows) ? rows : [];
+      const afterSkills = applySkillExclusion(candidates);
+      const afterLocation = applyLocationRows(afterSkills, placeAlreadyRelaxed);
+      const kept = applyEligibilityFilter(afterLocation, eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+      if (kept.length !== candidates.length) {
+        log.warn("Admission filters dropped rows from the candidate pool", {
+          in: candidates.length,
+          afterSkillExclusion: afterSkills.length,
+          afterLocation: afterLocation.length,
+          kept: kept.length,
+          placeAlreadyRelaxed,
+          eligibilityActive: isEligibilityActive,
+        });
+      }
+      return kept;
+    };
     // The cheap fallback reads the newest rows corpus-wide, and the authority above can drop every one of them: a
     // reader in India, twelve newest rows on-site in the United States, and the answer was a 503 while admissible
     // older rows sat in the table (measured in the test harness, 15 Dec). This tops up from the eligibility-NARROWED

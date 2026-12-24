@@ -131,7 +131,11 @@ describe("every path that serves a row for a location filter calls the one decid
     // The continuation rows reach the authority through admitRows(), the same decider applied to the same rows;
     // the relaxation work moved the call shape, not the rule. Proven both ways: removing applyLocationRows from
     // admitRows turns this red.
-    expect(route).toMatch(/applyLocationRows\(applySkillExclusion\(rows\), placeAlreadyRelaxed\)/);
+    // Same rule, new shape: the admission chain is now three named steps so each one's drop count can be logged
+    // (24 Dec 2026). The order is the assertion - skill exclusion, then the location authority, then eligibility -
+    // and it is still proven both ways: removing applyLocationRows from the chain turns this red.
+    expect(route).toMatch(/const afterSkills = applySkillExclusion\(candidates\)/);
+    expect(route).toMatch(/const afterLocation = applyLocationRows\(afterSkills, placeAlreadyRelaxed\)/);
   });
 
   it("the search route decides the scan and the page with it", () => {
