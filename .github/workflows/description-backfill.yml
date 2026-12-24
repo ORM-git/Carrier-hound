@@ -199,6 +199,60 @@ jobs:
           console.log('');
           console.log(`sources represented in the textless set: ${tally.size}`);
           if (failures.length) { console.log(''); console.log('FAILURES:'); for (const f of failures) console.log(`  ${f}`); }
+
+          // --- reconciliation: the same measures on the 5,000 newest active rows ---
+          // The brief measured 74.66% carrying text in job_descriptions, 18.20% only in jobs.description, 0.86% both,
+          // 6.28% neither, on the 5,000 newest active rows. The corpus-wide no-row share is 10.39%. If the newest
+          // cohort reproduces the brief, the difference is a backlog signature and both numbers are right.
+          console.log('');
+          console.log('--- newest 5,000 active rows (created_at desc) ---');
+          const newest = [];
+          for (let off = 0; off < 5000; off += 1000) {
+            const res = await fetch(`${url}/rest/v1/jobs?status=eq.active&select=id,description,source&order=created_at.desc&limit=1000&offset=${off}`, { headers: H });
+            if (!res.ok) { console.log(`newest page at ${off} FAILED HTTP ${res.status}`); break; }
+            const page = await res.json();
+            if (!page.length) break;
+            newest.push(...page);
+          }
+          const ndesc = new Map();
+          const nunchecked = new Set();
+          for (let i = 0; i < newest.length; i += 50) {
+            const ids = newest.slice(i, i + 50).map((r) => r.id);
+            const res = await fetch(`${url}/rest/v1/job_descriptions?select=job_id,description_text&job_id=in.(${ids.join(',')})`, { headers: H });
+            if (!res.ok) { for (const id of ids) nunchecked.add(id); continue; }
+            for (const b of await res.json()) {
+              const prev = ndesc.get(b.job_id) || '';
+              const next = b.description_text || '';
+              if (next.trim().length > prev.trim().length) ndesc.set(b.job_id, next);
+            }
+          }
+          let jdOnly = 0, ownOnly = 0, both = 0, neither = 0, noRow = 0, rowEmpty = 0, checked = 0;
+          const bySource = new Map();
+          for (const r of newest) {
+            if (nunchecked.has(r.id)) continue;
+            checked += 1;
+            const jd = (ndesc.get(r.id) || '').trim();
+            const own = (r.description || '').trim();
+            if (!ndesc.has(r.id)) noRow += 1;
+            else if (jd.length === 0) rowEmpty += 1;
+            if (jd.length > 0 && own.length > 0) both += 1;
+            else if (jd.length > 0) jdOnly += 1;
+            else if (own.length > 0) ownOnly += 1;
+            else {
+              neither += 1;
+              const k = r.source || '(none)';
+              bySource.set(k, (bySource.get(k) || 0) + 1);
+            }
+          }
+          const nn = checked || 1;
+          console.log(`checked ${checked} of ${newest.length} newest active rows (${nunchecked.size} unchecked)`);
+          console.log(`  text in job_descriptions only: ${jdOnly} (${(jdOnly / nn * 100).toFixed(2)}%)`);
+          console.log(`  text in jobs.description only: ${ownOnly} (${(ownOnly / nn * 100).toFixed(2)}%)`);
+          console.log(`  both:                          ${both} (${(both / nn * 100).toFixed(2)}%)`);
+          console.log(`  neither (no text anywhere):    ${neither} (${(neither / nn * 100).toFixed(2)}%)`);
+          console.log(`  of the neither: no job_descriptions row at all ${noRow}, row present but empty ${rowEmpty}`);
+          console.log('  neither, by source:');
+          for (const [src, c] of [...bySource.entries()].sort((a, b) => b[1] - a[1])) console.log(`    ${src}: ${c}`);
           NODE
 
   backfill:
