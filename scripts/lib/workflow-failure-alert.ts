@@ -89,7 +89,6 @@ export const SCHEDULED_CRON_WORKFLOWS: readonly string[] = Object.freeze([
   "Source Health Monitoring",
   "Weekly Database Reconciliation Audit",
   "Radar Aggregate Refresh",
-  "enrich-worker",
   "Company Logo Repair (gated)",
   "OSS License Guard",
   "Job description backfill",
