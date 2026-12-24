@@ -50,11 +50,11 @@ check(isScheduledCronWorkflow("Weekly Database Reconciliation Audit"), "weekly d
 check(isScheduledCronWorkflow("Scaled Job Ingestion & Cleanup Pipeline"), "scaled job ingestion pipeline is allowlisted");
 check(isScheduledCronWorkflow("Python Job Ingestion (every 6 hours)"), "python job ingestion cron is allowlisted");
 check(!isScheduledCronWorkflow("Python Job Ingestion (every 4 hours)"), "the retired '(every 4 hours)' name is not allowlisted - no workflow carries it");
-check(isScheduledCronWorkflow("enrich-worker"), "enrich-worker is allowlisted");
+check(!isScheduledCronWorkflow("enrich-worker"), "enrich-worker is no longer allowlisted - its schedule was paused on 24 Dec 2026 and it is dispatch-only");
 check(isScheduledCronWorkflow("Corpus Cleanup (daily)"), "corpus cleanup is allowlisted");
 check(isScheduledCronWorkflow("Deploy Drift Check"), "deploy drift check is allowlisted");
 check(isScheduledCronWorkflow("daily candidate matching & digest cron"), "case-insensitive allowlist matching works");
-check(SCHEDULED_CRON_WORKFLOWS.length === 21, `all 21 scheduled cron workflows are cataloged (found ${SCHEDULED_CRON_WORKFLOWS.length})`);
+check(SCHEDULED_CRON_WORKFLOWS.length === 20, `all 20 scheduled cron workflows are cataloged (found ${SCHEDULED_CRON_WORKFLOWS.length})`);
 
 // Non-cron workflows must be excluded
 check(!isScheduledCronWorkflow("Continuous Integration (Build, Lint & Test)"), "CI workflow is excluded");
@@ -259,7 +259,7 @@ async function runBehavioralTests(): Promise<void> {
     },
   };
   const heldRes = await processWorkflowAlert(
-    { ...sampleEvent, workflowName: "enrich-worker", runId: 12370000, runUrl: "https://github.com/ORM-git/Carrier-hound/actions/runs/12370000", createdAt: "2026-12-24T00:20:00Z" },
+    { ...sampleEvent, workflowName: "Source Health Monitoring", runId: 12370000, runUrl: "https://github.com/ORM-git/Carrier-hound/actions/runs/12370000", createdAt: "2026-12-24T00:20:00Z" },
     heldDeps
   );
   check(heldRes.eligible, "a failure during the hold is still eligible");

@@ -2,9 +2,21 @@ name: enrich-worker
 
 # Runs the model pass over the queue. Cron every 30 minutes, and the queue lives in the database, so a run that
 # stops resumes where it left off rather than starting over.
+# SCHEDULE PAUSED 24 Dec 2026 (owner's decision, main agent). The pass is not deleted and the job is unchanged: only
+# the cron is removed, so this file still runs on demand through workflow_dispatch below.
+#
+# Why: measured over its life it produces about 25 usable rows a day, not the 400-1,000 it was built for - 34% of its
+# attempts validate - and nothing in the site reads its output yet. It shares a Groq organisation with resume parsing
+# and job fit, so every run spends quota a reader needs. A worker whose output nobody reads and whose cost is a
+# reader-facing feature is a leak, not a worker.
+#
+# It writes to job_enrichment and job_enrichment_queue only, never to public.jobs or job_descriptions (see the header
+# of scripts/enrich-worker.ts), so pausing it cannot strand a half-written job row.
+#
+# Restore the cron after the validator is fixed and the output has a reader:
+#   schedule:
+#     - cron: "*/30 * * * *"
 on:
-  schedule:
-    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       limit:

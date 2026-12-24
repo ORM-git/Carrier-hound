@@ -40,7 +40,7 @@
     ".github/workflows/workflow-failure-alert.yml": "54b52d8b42d67c4c56eef3575a2201fcde5d7a96be0d2a08f7cd6c308e2d7f7c",
     ".github/workflows/dead-link-dry-run.yml": "1c8e146e29006dc8a81e53e2b6c60c29338f8a1fadc4a696c855bdd636b4b9b8",
     ".github/workflows/oracle-thin-once.yml": "fd48f6531d06f4e30359abebc0c44ede2d4b85810e779ee4f6c0a4b71a71aa96",
-    ".github/workflows/enrich-worker.yml": "f4770e834afece2637c688943580f9c969a4fe30f8ca7ed7cac66b52ee2d3c38",
+    ".github/workflows/enrich-worker.yml": "62dba94a5e64d4174d065378d1d6c7135713bd535e26597c6b4503321eeb2bc8",
     ".github/workflows/check-resume-reparse-parity.yml": "54cdc798de8c257a1ac918b1857b602e99b55424f769d37ecef31703c070c1b0",
     ".github/workflows/payments-pack-pr.yml": "d9c764ecc33223e8342f4058d67d429ebb08bec79139807b4dc4a92c287331fd",
     ".github/workflows/job-function-facets-refresh.yml": "f3944c4e38eaa03bbdbfe4c95f0cdc42253f290d118731cec6ae5cd8f2685b45",
