@@ -214,4 +214,37 @@ describe("the dry run", () => {
     expect(result.failures.map((f) => f.stage)).toContain("count-backlog");
     expect(result.backlogCandidates).toBeNull();
   });
+
+  // Row 330: the shape the failure actually takes. A count that comes back as JSON null with no error is the likeliest
+  // shape of a broken count, and it is the one a finite check cannot catch - Number(null) is 0, which is finite - so the
+  // guard would have printed the confident zero it exists to remove. Null routes to a failure here, and the run summary
+  // carries no number at all rather than a zero.
+  it("treats a null count with no error as a failure, not as zero (row 330)", async () => {
+    const { supabase } = fakeCorpus(1_000);
+    const nullCount: any = {
+      ...supabase,
+      from: () => {
+        const table = supabase.from();
+        return {
+          ...table,
+          select: (columns: string, options?: { count?: string; head?: boolean }) => {
+            if (options?.head) {
+              const absent: any = {
+                then: (resolve: (value: any) => any) => resolve({ count: null, error: null }),
+                eq: () => absent,
+                or: () => absent,
+                lt: () => absent,
+              };
+              return { eq: () => ({ or: () => absent }), or: () => absent };
+            }
+            return table.select(columns, options);
+          },
+        };
+      },
+    };
+
+    const result = await runJobCleanup(nullCount, { dryRun: true, skipUnseenCheck: true });
+    expect(result.failures.map((f) => f.stage)).toContain("count-backlog");
+    expect(result.backlogCandidates).toBeNull();
+  });
 });

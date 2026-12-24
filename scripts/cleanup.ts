@@ -1022,6 +1022,13 @@ export async function runJobCleanup(
     if (counted.error) {
       console.error(`❌ [Cleanup] Failed to count the expiry backlog:`, counted.error.message);
       failures.push({ stage: "count-backlog", message: counted.error.message });
+    } else if (counted.count === null) {
+      // Row 330: a count that came back absent is not a count of zero. countExpiryCandidates answers null rather than
+      // a number when the database returns no count, and this branch used to hand that null straight to
+      // backlogCandidates, where the run summary cannot tell "nothing to expire" from "we could not ask".
+      const why = `the expiry backlog count returned null, which is not a count`;
+      console.error(`❌ [Cleanup] ${why}`);
+      failures.push({ stage: "count-backlog", message: why });
     } else {
       backlogCandidates = counted.count;
     }
