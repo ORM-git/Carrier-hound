@@ -317,6 +317,60 @@ def values_equal(existing_value: Any, incoming_value: Any) -> bool:
 BODY_DERIVED_COLUMNS = ("description", "skills", "top_keywords")
 
 
+def should_replace_stored_body(stored: Any, incoming: Any) -> bool:
+    """True when this run's body should be written over the stored one.
+
+    Deliberately the mirror of `shouldReplaceStoredBody` in `src/lib/ingest/descriptionWrite.ts`: same argument order
+    (stored first) and same polarity (True means write). A swapped call in either language degrades to always-write,
+    which is the erasure bug this guard exists to stop, so the two lanes must not differ in either respect.
+
+    * no incoming body - None, "", whitespace: not a write (24 Dec 2026, 19fc8275e).
+    * identical to the stored body: not a write. The ingest re-reads the stored body on every visit that touches a row,
+      and with INGEST_DIFF_WRITES off - the default - that identical body would be written on every one of those
+      visits. The TS lane measured 48 GB of WAL in thirteen days doing exactly that (pg_stat_statements, statement
+      4630209700373934866) for the bytes already stored; this lane would pay the same bill.
+    * shorter than the stored body: not a write. A teaser, a summary or a truncated detail page never restores text.
+    * otherwise a write, including equal length with different text - same length is not the same text, and refusing it
+      would freeze a row on a body that is wrong rather than short - and an empty store, where the first body given is
+      an improvement however short.
+    """
+    next_body = str(incoming or "").strip()
+    if not next_body:
+        return False
+    current = str(stored or "").strip()
+    if next_body == current:
+        return False
+    return len(next_body) >= len(current)
+
+
+def _normalise_for_compare(value: Any) -> tuple[str, Any]:
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, (int, float)):
+        return ("num", float(value))
+    if isinstance(value, (list, tuple)):
+        return ("list", [str(v) for v in value])
+    if isinstance(value, dict):
+        return ("dict", json.dumps(value, sort_keys=True, default=str))
+    if isinstance(value, str):
+        return ("str", value)
+    if value is None:
+        return ("none", None)
+    return ("other", str(value))
+
+
+def values_equal(existing_value: Any, incoming_value: Any) -> bool:
+    """Type-aware equality: 1, 1.0 and a JSON number from PostgREST are the same value; a list is compared
+    element by element as strings so a keyword list that did not change does not force a write."""
+    return _normalise_for_compare(existing_value) == _normalise_for_compare(incoming_value)
+
+
+# Columns derived from a posting's body. A run that fetched no body omits all three rather than writing empties over
+# the stored ones: skills and top_keywords are computed from the description, so an empty description would empty them
+# too. See the update path in sync_jobs_set_diff.
+BODY_DERIVED_COLUMNS = ("description", "skills", "top_keywords")
+
+
 def should_drop_body_columns(incoming: Any, stored: Any) -> bool:
     """True when this write must not name the body-derived columns at all.
 
@@ -1212,9 +1266,12 @@ class SupabaseSetDiffWriter:
                 # writer that does not go through that builder cannot reintroduce the erasure.
                 #
                 # A SHORTER body is the same loss one size up (24 Dec 2026): a 30-character teaser replaces a 5,000
-                # character body and no later fetch restores it. The stored row is read for exactly this comparison,
-                # and it is the same rule the TS lane already applies.
-                if should_drop_body_columns(clean_upd.get("description"), existing_by_id.get(str(ex_id), {}).get("description")):
+                # character body and no later fetch restores it, and an IDENTICAL body is a write of bytes already
+                # stored (48 GB of WAL in thirteen days on the TS lane). The stored row is read for exactly this
+                # comparison, and the rule is the TS lane's, same order and same polarity.
+                if not should_replace_stored_body(
+                    existing_by_id.get(str(ex_id), {}).get("description"), clean_upd.get("description")
+                ):
                     for _body_column in BODY_DERIVED_COLUMNS:
                         clean_upd.pop(_body_column, None)
                 if diff_writes:
