@@ -696,6 +696,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     page = 1,
     pageSize = 25,
     category,
+    // The Jobright job function travels as three params, and the page has passed them since the filter shipped
+    // (`page.tsx:2124-2126`). They were declared on `GetJobsOptions` (:188-190) but never read off `options` here, so
+    // the feed went out without them however the reader had filtered - the list simply never narrowed. CI caught this
+    // as `Cannot find name` at the three `recParams.set` lines below: the identifiers did not exist in this scope.
+    jobFunctionCategory,
+    jobFunctionSection,
+    jobFunctionPill,
     representedCategories,
     search,
     remoteOnly,
@@ -885,6 +892,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
         }
         if (category && category !== "all") recParams.set("category", category);
+        // Live walk, 23 Dec (Pro, network watched): the reader picked Healthcare in the Category filter, pressed
+        // Confirm, the URL took `jobFunctionCategory=Healthcare`, the Active row filled - and the request carried no
+        // category at all, because this builder sent the legacy `category` and nothing else. The Jobright job
+        // function is a different taxonomy and travels as its own three params (`openRowsRequestParams` already sends
+        // them, which is why the open-rows batch knew about a filter the feed never applied).
+        if (jobFunctionCategory) recParams.set("jobFunctionCategory", jobFunctionCategory);
+        if (jobFunctionSection) recParams.set("jobFunctionSection", jobFunctionSection);
+        if (jobFunctionPill) recParams.set("jobFunctionPill", jobFunctionPill);
         if (remoteOnly) recParams.set("remoteOnly", "true");
         if (location && location !== "all") recParams.set("location", location);
         if (effectiveLevel && effectiveLevel !== "all") {

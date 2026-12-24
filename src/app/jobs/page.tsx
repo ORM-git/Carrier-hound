@@ -1302,10 +1302,19 @@ function JobsPageInner() {
     const qTab = params.get("tab");
     const qSort = params.get("sort") || params.get("sortBy");
     const qId = params.get("id") || params.get("jobId");
+    // Live walk, 23 Dec: `/jobs?jobFunctionCategory=Healthcare` dropped the param on load and fired an unfiltered
+    // request. The writer above has always synced these three; nothing read them back, so the filter could not
+    // survive a reload or a shared link.
+    const qJobFunctionCategory = params.get("jobFunctionCategory") || "";
+    const qJobFunctionSection = params.get("jobFunctionSection") || "";
+    const qJobFunctionPill = params.get("jobFunctionPill") || "";
 
     if (qYears.mode !== "inherit") setSelectedYears(qYears);
     if (qSearch) setSearch(qSearch);
     if (qCategory) setSelectedCategory(qCategory);
+    if (qJobFunctionCategory || qJobFunctionSection || qJobFunctionPill) {
+      setSelectedJobFunction({ category: qJobFunctionCategory, section: qJobFunctionSection, pill: qJobFunctionPill });
+    }
     // A stale remote=true next to Remote + Hybrid/Onsite (written by the old handlers) is not a Remote-only link.
     if (qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel))) setRemoteOnly(true);
     if (qLocation) setSelectedLocation(qLocation);
