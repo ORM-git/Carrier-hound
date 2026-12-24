@@ -13,6 +13,11 @@ export interface ActiveFilterValues {
   countryCode?: string;
   location?: string;
   category?: string;
+  // The taxonomy pick: the bar writes these three since 24 Dec 2026 instead of `category`. Typed here because this
+  // function is the one place that decides whether the pick counts, and the compiler should know the fields exist.
+  jobFunctionCategory?: string;
+  jobFunctionSection?: string;
+  jobFunctionPill?: string;
   level?: string;
   jobType?: string;
   workModel?: string;
