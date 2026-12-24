@@ -89,6 +89,10 @@ describe("a Job function tree pick reaches the URL", () => {
     await waitFor(() => {
       const calls = decodeURIComponent(h.calls.map((c: any) => JSON.stringify(c)).join(" "));
       expect(calls).toContain("Clinical Research Associate");
+      // The options object carries the pick, which is this cell's contract with the service. Whether the service then
+      // puts it on the wire is a separate question, and it was the one that failed live on 24 Dec - pinned in
+      // src/lib/jobs/__tests__/recommendedCarriesJobFunction.test.ts.
+      expect(calls).toContain('"jobFunctionPill":"Clinical Research Associate"');
     }, { timeout: 4000 });
   });
 });
