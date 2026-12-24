@@ -327,7 +327,12 @@ export async function GET(req: Request) {
             ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
             : originalSalary;
           const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
-          const unlockScoreFields = proScoreFields(j, displayAnswers, scoredAt);
+          // The scorer reads the same body the reader does (24 Dec). jobs.description is empty on almost every row -
+          // 40,504 active rows against 766,418 in job_descriptions - so scoring the raw row scored a job on no text
+          // at all and printed a different number here than /api/jobs/search printed for the same job. The map was
+          // already in hand; it was applied to the returned object one line too late.
+          const scoredRow = resolvedDesc === j.description ? j : { ...j, description: resolvedDesc };
+          const unlockScoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt);
           return {
             ...j,
             applyDestination: classifyApplyDestination(j.apply_url),
@@ -336,7 +341,7 @@ export async function GET(req: Request) {
             // 21 Dec 2026 (#3068): the third call site. A Pro row served without a computed score carries no revision -
             // the same rule as the search list, the search detail and the recommended route. This path stamped
             // unconditionally, so an unscored unlock row advertised a revision for a score that did not exist.
-            scoreRevision: unlockScoreFields.matchScore === null ? null : scoreInputRevision(j, true, scoredAt, displayAnswers),
+            scoreRevision: unlockScoreFields.matchScore === null ? null : scoreInputRevision(scoredRow, true, scoredAt, displayAnswers),
             ...unlockScoreFields,
             role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
             top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
@@ -510,7 +515,9 @@ export async function POST(req: Request) {
         ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
         : originalSalary;
       const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
-      const listScoreFields = proScoreFields(j, displayAnswers, scoredAt);
+      // Same rule on the list branch: the number is computed from the body the card shows, not from the column.
+      const scoredRow = resolvedDesc === j.description ? j : { ...j, description: resolvedDesc };
+      const listScoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt);
       return {
         ...j,
         applyDestination: classifyApplyDestination(j.apply_url),
@@ -518,7 +525,7 @@ export async function POST(req: Request) {
         ...(leanBatch
           ? leanProListFields({ title: j.title, description: resolvedDesc, skills: j.skills, category: j.category })
           : { description: resolvedDesc }),
-        scoreRevision: listScoreFields.matchScore === null ? null : scoreInputRevision(j, true, scoredAt, displayAnswers),
+        scoreRevision: listScoreFields.matchScore === null ? null : scoreInputRevision(scoredRow, true, scoredAt, displayAnswers),
         ...listScoreFields,
         role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
         top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
