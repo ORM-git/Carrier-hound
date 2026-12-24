@@ -2,7 +2,7 @@
 import React from "react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
-import JobFunctionPicker, { coarseCountLabel, selectionPills } from "../JobFunctionPicker";
+import JobFunctionPicker, { coarseCountLabel, jobFunctionPickParam, selectionPills } from "../JobFunctionPicker";
 import { parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
 
 /**
@@ -164,6 +164,14 @@ describe("the pick list survives pills that carry a comma", () => {
     const picked = ["Machine Learning, Deep Learning", "Backend Engineer"];
     expect(parseJobFunctionNames(picked.join("|"))).toEqual(picked);
     expect(selectionPills({ category: "", pill: picked.join("|") })).toEqual(picked);
+  });
+
+  it("carries a single pill that contains a comma without splitting it in two", () => {
+    // "Machine Learning, Deep Learning" is one pill in the taxonomy. Joined alone it would look like two values to a
+    // comma parser, so the one-pick case carries the pipe too.
+    const one = jobFunctionPickParam(["Machine Learning, Deep Learning"]);
+    expect(one).toBe("Machine Learning, Deep Learning|");
+    expect(parseJobFunctionNames(one)).toEqual(["Machine Learning, Deep Learning"]);
   });
 
   it("still splits an older comma-joined link", () => {
