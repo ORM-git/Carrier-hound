@@ -18,13 +18,14 @@
  * The bucket is shared now, so a director title reads the same here as it does in the Level facet.
  */
 import { isDirectorTitle } from "./experienceLevels";
-import { titleLevelWord } from "./titleLevel";
-
-const LEVEL_LABELS = { lead: "Staff", senior: "Senior", entry: "Entry", intern: "Intern" } as const;
 
 export function inferJobLevel(title: string): string {
+  const t = (title || "").toLowerCase();
   // Before senior/lead/associate: a Senior Director is a director, and an Associate Director is not entry.
   if (isDirectorTitle(title)) return "Director";
-  const level = titleLevelWord(title);
-  return level ? LEVEL_LABELS[level] : "Mid-Senior";
+  if (t.includes("staff") || t.includes("principal") || t.includes("lead")) return "Staff";
+  if (t.includes("senior") || t.includes("sr.")) return "Senior";
+  if (t.includes("junior") || t.includes("entry") || t.includes("associate")) return "Entry";
+  if (t.includes("intern")) return "Intern";
+  return "Mid-Senior";
 }
