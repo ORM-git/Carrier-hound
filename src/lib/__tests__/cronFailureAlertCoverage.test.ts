@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { SCHEDULED_CRON_WORKFLOWS } from "../../../scripts/lib/workflow-failure-alert";
 
 // js-yaml ships no types in this repo, and a test that only needs `load` does not justify adding @types for it.
 const yaml = createRequire(import.meta.url)("js-yaml") as { load: (text: string) => any };
@@ -47,6 +48,13 @@ function watchedWorkflowNames(): string[] {
   return Array.isArray(watched) ? watched.map(String) : [];
 }
 
+/** Every workflow name that exists as a file, scheduled or not. */
+function workflowFileNames(): string[] {
+  return readdirSync(WORKFLOW_DIR)
+    .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
+    .map((file) => String(loadWorkflow(file)?.name ?? file));
+}
+
 describe("cron failure alerts cover the workflows that exist", () => {
   it("watches every workflow that has a schedule", () => {
     const watched = new Set(watchedWorkflowNames());
@@ -57,5 +65,24 @@ describe("cron failure alerts cover the workflows that exist", () => {
   it("finds the scheduled workflows at all, so the check cannot pass on an empty set", () => {
     expect(scheduledWorkflowNames().length).toBeGreaterThan(5);
     expect(watchedWorkflowNames().length).toBeGreaterThan(5);
+  });
+
+  /**
+   * The trigger list above only decides whether the alerter runs. The runtime filter is SCHEDULED_CRON_WORKFLOWS in
+   * scripts/lib/workflow-failure-alert.ts, and on 23 Dec it still held three names no workflow carries any more
+   * (the python ingest had been renamed to "(every 6 hours)") while ten scheduled workflows were missing from it
+   * entirely - enrich-worker among them, which failed all six of its scheduled runs that day with nothing raised.
+   * A name that does not exist is a workflow that is silently unwatched, so both directions are checked here.
+   */
+  it("holds no name in the runtime allowlist that no workflow file carries", () => {
+    const existing = new Set(workflowFileNames());
+    const stale = SCHEDULED_CRON_WORKFLOWS.filter((name) => !existing.has(name));
+    expect(stale).toEqual([]);
+  });
+
+  it("covers every scheduled workflow in the runtime allowlist", () => {
+    const allowlisted = new Set(SCHEDULED_CRON_WORKFLOWS);
+    const unwatched = scheduledWorkflowNames().filter((name) => !allowlisted.has(name));
+    expect(unwatched).toEqual([]);
   });
 });

@@ -44,13 +44,17 @@ console.log("===================================================================
 // --- 1. Allowlist Tests ---
 console.log("1. Scheduled Cron Allowlist Tests");
 check(isScheduledCronWorkflow("Weekly Retention Purge Cron"), "retention purge cron is allowlisted");
-check(isScheduledCronWorkflow("Daily Early-Access Signup Digest Cron"), "early-access digest cron is allowlisted");
+check(!isScheduledCronWorkflow("Daily Early-Access Signup Digest Cron"), "the retired early-access digest name is not allowlisted - no workflow carries it");
 check(isScheduledCronWorkflow("Source Health Monitoring"), "source health monitoring is allowlisted");
 check(isScheduledCronWorkflow("Weekly Database Reconciliation Audit"), "weekly database reconciliation audit is allowlisted");
 check(isScheduledCronWorkflow("Scaled Job Ingestion & Cleanup Pipeline"), "scaled job ingestion pipeline is allowlisted");
-check(isScheduledCronWorkflow("Python Job Ingestion (every 4 hours)"), "python job ingestion cron is allowlisted");
+check(isScheduledCronWorkflow("Python Job Ingestion (every 6 hours)"), "python job ingestion cron is allowlisted");
+check(!isScheduledCronWorkflow("Python Job Ingestion (every 4 hours)"), "the retired '(every 4 hours)' name is not allowlisted - no workflow carries it");
+check(isScheduledCronWorkflow("enrich-worker"), "enrich-worker is allowlisted");
+check(isScheduledCronWorkflow("Corpus Cleanup (daily)"), "corpus cleanup is allowlisted");
+check(isScheduledCronWorkflow("Deploy Drift Check"), "deploy drift check is allowlisted");
 check(isScheduledCronWorkflow("daily candidate matching & digest cron"), "case-insensitive allowlist matching works");
-check(SCHEDULED_CRON_WORKFLOWS.length === 14, `all 14 scheduled cron workflows are cataloged (found ${SCHEDULED_CRON_WORKFLOWS.length})`);
+check(SCHEDULED_CRON_WORKFLOWS.length === 21, `all 21 scheduled cron workflows are cataloged (found ${SCHEDULED_CRON_WORKFLOWS.length})`);
 
 // Non-cron workflows must be excluded
 check(!isScheduledCronWorkflow("Continuous Integration (Build, Lint & Test)"), "CI workflow is excluded");
@@ -95,6 +99,16 @@ check(createPayload.action === "create", "initial failure generates 'create' act
 check(createPayload.title === "Cron failure: Weekly Retention Purge Cron 2026-11-08", "issue title matches daily dedupe key");
 check(createPayload.body.includes(sampleEvent.runUrl), "issue body includes the run URL");
 check(createPayload.body.includes("Weekly Retention Purge Cron"), "issue body includes workflow name");
+check(createPayload.body.includes("**Failures today**: 1"), "first failure of the day reports one failure");
+check(createPayload.body.includes("Last error**: _not captured_"), "a failure with no readable error says so rather than inventing one");
+
+const summarisedEvent: WorkflowRunEvent = {
+  ...sampleEvent,
+  failureSummary: 'job "enrich" failed at step "Run the worker": Process completed with exit code 4.',
+};
+const summarisedPayload = buildIssuePayload(summarisedEvent, null);
+check(summarisedPayload.body.includes("Process completed with exit code 4."), "issue body carries the last error when the caller read one");
+check(summarisedPayload.body.includes('job "enrich" failed at step "Run the worker"'), "issue body names the failing job and step");
 
 const existingIssue: ExistingIssueSummary = {
   id: 999,
@@ -108,17 +122,39 @@ const secondFailureEvent: WorkflowRunEvent = {
   runId: 12349999,
   runUrl: "https://github.com/ORM-git/Carrier-hound/actions/runs/12349999",
   createdAt: "2026-11-08T21:00:00Z",
+  failureSummary: 'job "retention" failed at step "Purge": statement timeout',
 };
 
 const updatePayload = buildIssuePayload(secondFailureEvent, existingIssue);
 check(updatePayload.action === "update", "subsequent failure on same day generates 'update' action");
 check(updatePayload.issueNumber === 42, "update targets existing issue number");
-check(updatePayload.body.includes("https://github.com/ORM-git/Carrier-hound/actions/runs/12349999"), "update appends new run URL");
-check(updatePayload.body.includes(sampleEvent.runUrl), "update preserves original run URL");
+check(updatePayload.body.includes("https://github.com/ORM-git/Carrier-hound/actions/runs/12349999"), "update carries the newest run URL");
+check(updatePayload.body.includes("**Failures today**: 2"), "second failure of the day reports two failures");
+check(updatePayload.body.includes("statement timeout"), "update carries the newest error");
+check(!updatePayload.body.includes("_not captured_"), "the newest error replaces the placeholder, it does not stack beside it");
+check(updatePayload.body.includes(sampleEvent.runUrl), "update keeps the earlier run URL in the day's list");
 
-// If identical run URL is reprocessed, body is not duplicated
+// A day of repeated failures grows the count, not the body: the run list is capped.
+let rollingBody = updatePayload.body;
+for (let i = 0; i < 20; i += 1) {
+  const nextEvent: WorkflowRunEvent = {
+    ...sampleEvent,
+    runId: 12400000 + i,
+    runUrl: `https://github.com/ORM-git/Carrier-hound/actions/runs/${12400000 + i}`,
+    createdAt: "2026-11-08T22:00:00Z",
+  };
+  rollingBody = buildIssuePayload(nextEvent, { ...existingIssue, body: rollingBody }).body;
+}
+check(rollingBody.includes("**Failures today**: 22"), "the count keeps rising across a day of failures");
+const rollingUrls = new Set(rollingBody.match(/https:\/\/github\.com\/[^\s")\]]*\/actions\/runs\/\d+/g) || []);
+check(rollingUrls.size === 10, `the body holds ten distinct run URLs, not twenty-two (found ${rollingUrls.size})`);
+
+// If identical run URL is reprocessed, it is not listed twice.
 const duplicatePayload = buildIssuePayload(sampleEvent, existingIssue);
-check(duplicatePayload.body === existingIssue.body, "duplicate run URL is not appended twice");
+const duplicateUrls = new Set(duplicatePayload.body.match(/https:\/\/github\.com\/[^\s")\]]*\/actions\/runs\/\d+/g) || []);
+check(duplicateUrls.size === 1, `duplicate run URL appears once in the body (found ${duplicateUrls.size})`);
+const duplicateBullets = duplicatePayload.body.split("\n").filter((line) => line.startsWith("- http")).length;
+check(duplicateBullets === 0, `a repeated run URL is not added to the earlier-failures list (found ${duplicateBullets})`);
 
 // --- 5. Decision Runner Integration Tests ---
 console.log("\n5. Decision Runner (processWorkflowAlert) Behavioral Tests");
@@ -128,6 +164,8 @@ async function runBehavioralTests(): Promise<void> {
   let updatedIssues: Array<{ num: number; body: string }> = [];
 
   const mockDeps = {
+    // Past the dated hold, so these cases exercise the ordinary dispatch path.
+    now: () => new Date("2027-01-05T00:00:00Z"),
     sendSentryAlert: async (cron: string, msg: string, extra?: any) => {
       sentryCalls.push({ cron, msg, extra });
     },
@@ -140,6 +178,9 @@ async function runBehavioralTests(): Promise<void> {
       return { number: 101 };
     },
     updateIssue: async (num: number, body: string) => {
+      // Mirror the real alerter: the issue's body is what the next failure reads the day's count from.
+      const target = createdIssues[0];
+      if (target) target.body = body;
       updatedIssues.push({ num, body });
       return { number: num };
     },
@@ -170,13 +211,63 @@ async function runBehavioralTests(): Promise<void> {
   check(sentryCalls.length === 1, "sentry called once");
   check(createdIssues.length === 1, "issue created once");
 
-  // Case D: Second failure on same day -> should alert and update issue
+  // Case D: Second failure on same day -> updates the issue, sends no second message
   const secondRes = await processWorkflowAlert(secondFailureEvent, mockDeps);
   check(secondRes.eligible, "second retention failure is eligible");
-  check(secondRes.sentryDispatched, "sentry alert was dispatched for second failure");
+  check(!secondRes.sentryDispatched, "no second message for the same workflow on the same day");
   check(secondRes.issueAction === "updated", "second failure updated existing issue");
+  check(secondRes.failuresToday === 2, "second failure reports a count of two");
   check(createdIssues.length === 1, "no duplicate issue created");
   check(updatedIssues.length === 1, "existing issue updated");
+  check(updatedIssues[0].body.includes("**Failures today**: 2"), "the update carries the day's count");
+  check(sentryCalls.length === 1, "still exactly one message for the day");
+
+  // Case D2: a third failure keeps counting without another message
+  const thirdRes = await processWorkflowAlert(
+    { ...sampleEvent, runId: 12350000, runUrl: "https://github.com/ORM-git/Carrier-hound/actions/runs/12350000", createdAt: "2026-11-08T23:30:00Z" },
+    mockDeps
+  );
+  check(thirdRes.failuresToday === 3, "third failure reports a count of three");
+  check(!thirdRes.sentryDispatched, "third failure sends no message either");
+  check(sentryCalls.length === 1, "one message for three failures on the day");
+
+  // Case D3: the next day starts a new issue and a new message
+  const nextDayRes = await processWorkflowAlert(
+    { ...sampleEvent, runId: 12360000, runUrl: "https://github.com/ORM-git/Carrier-hound/actions/runs/12360000", createdAt: "2026-11-09T02:00:00Z" },
+    mockDeps
+  );
+  check(nextDayRes.issueAction === "created", "a new day creates a new issue");
+  check(nextDayRes.sentryDispatched, "a new day is a first failure again, so it sends a message");
+  check(sentryCalls.length === 2, "two messages across two days");
+
+  // Case D4: while the dated hold is in force, the record is written and the message is held
+  const heldSentryCalls: string[] = [];
+  const heldIssueBodies: string[] = [];
+  const heldDeps = {
+    now: () => new Date("2026-12-24T00:30:00Z"),
+    sendSentryAlert: async (cron: string) => {
+      heldSentryCalls.push(cron);
+    },
+    findExistingIssue: async () => null,
+    createIssue: async (_title: string, body: string) => {
+      heldIssueBodies.push(body);
+      return { number: 202 };
+    },
+    updateIssue: async (num: number, body: string) => {
+      heldIssueBodies.push(body);
+      return { number: num };
+    },
+  };
+  const heldRes = await processWorkflowAlert(
+    { ...sampleEvent, workflowName: "enrich-worker", runId: 12370000, runUrl: "https://github.com/ORM-git/Carrier-hound/actions/runs/12370000", createdAt: "2026-12-24T00:20:00Z" },
+    heldDeps
+  );
+  check(heldRes.eligible, "a failure during the hold is still eligible");
+  check(!heldRes.sentryDispatched, "no message is dispatched during the hold");
+  check(heldSentryCalls.length === 0, "the hold sends nothing to Sentry");
+  check(heldRes.issueAction === "created", "the issue is still created during the hold, so the failure is on the record");
+  check(heldRes.messageHeldUntil === "2026-12-27T00:00:00Z", `the result names when the message becomes sendable (got ${heldRes.messageHeldUntil})`);
+  check(heldIssueBodies[0]?.includes("held until 2026-12-27"), "the issue says the message was held, and until when");
 
   // Case E: Fail-open on Sentry error
   const failingSentryDeps = {
