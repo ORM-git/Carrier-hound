@@ -1545,6 +1545,19 @@ function JobsPageInner() {
       setSessionFiltersReset(false);
       setSearch(qSearch);
       setSelectedCategory(qCategory);
+      // The URL-to-state direction, which the job-function params never had. The pick-to-URL direction works (fixed
+      // 24 Dec), but nothing read these three back out of the address bar, so a link, a reload or a shared URL arrived
+      // with the filter, the first request was built without it, and the sync effect then rewrote the address bar from
+      // the empty state - erasing the param. Measured live on the Pro session: /jobs?jobFunctionCategory=Healthcare
+      // loaded, the page requested /api/jobs/recommended?page=1&pageSize=25&... with no jobFunctionCategory at all, and
+      // location.href had lost the param by the time the request fired. Restored here, before the first fetch, so the
+      // first request carries it rather than the second - a restore after the fetch would flicker unfiltered to
+      // filtered, which is the #1856 shape this file already documents.
+      setSelectedJobFunction({
+        category: params.get("jobFunctionCategory") || "",
+        section: params.get("jobFunctionSection") || "",
+        pill: params.get("jobFunctionPill") || "",
+      });
       setRemoteOnly(qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel)));
       setSelectedLocation(qLocation);
       setSelectedLevel(qLevel);
