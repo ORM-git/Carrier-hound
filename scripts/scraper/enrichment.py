@@ -880,7 +880,7 @@ def assign_legacy_category(title: str | None, role_category: str) -> str:
     # explicit word list rather than design\w*, which would also claim "Designated" and "Designated hitter".
     if re.search(r"\b(design|designers?|ui|ux)\b", t):
         return "design"
-    if re.search(r"\b(product manager|product owner|product management|program manager|project manager|\btpm\b)\b", t):
+    if re.search(r"\b(product manager|product owner|product management|head of product|program manager|project manager|\btpm\b)\b", t):
         return "product"
     if re.search(r"\b(marketing|marketer|growth|seo|brand)\b", t):
         return "marketing"
@@ -888,7 +888,9 @@ def assign_legacy_category(title: str | None, role_category: str) -> str:
         return "sales"
     if re.search(r"\b(qa|quality assurance|test engineer|sdet)\b", t):
         return "qa-testing"
-    if re.search(r"\b(finance|financial|accountant|payroll)\b", t):
+    # "financial" but not "financial aid": a Financial Aid Advisor is a student-services role, not a finance
+    # one. A narrow exception rather than an education check - a new dimension brings its own false positives.
+    if re.search(r"\b(finance|financial(?!\s+aid)|accountant|payroll)\b", t):
         return "finance"
     if re.search(r"\b(recruiter|talent|human resources|\bhr\b|\bhrbp\b)\b", t):
         return "hr"

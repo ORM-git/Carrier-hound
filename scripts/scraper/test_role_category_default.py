@@ -94,6 +94,7 @@ def test_design_word_prefix_is_not_design(title):
         ("SDR", "sales"),
         ("Product Owner", "product"),
         ("Product Management", "product"),
+        ("Head of Product", "product"),
         ("Marketer", "marketing"),
         ("HRBP", "hr"),
     ],
@@ -101,6 +102,28 @@ def test_design_word_prefix_is_not_design(title):
 def test_title_forms_that_were_falling_through(title, expected):
     """Each of these named a function and landed `other` before the checks listed the form it uses."""
     assert assign_legacy_category(title, assign_role_category(title)) == expected
+
+
+def test_head_of_product_is_product():
+    assert assign_legacy_category("Head of Product", assign_role_category("Head of Product")) == "product"
+
+
+def test_sdr_engineer_is_a_known_false_positive():
+    """SDR is software-defined radio here, and this is a deliberate trade, not an oversight.
+
+    In this corpus SDR as sales development rep outnumbers software-defined radio many times over, and dropping
+    the token to protect one rare engineering title would put back the most common sales title the check missed.
+    The test names the wrong answer so the next reader sees a decision rather than a bug.
+    """
+    assert assign_legacy_category("SDR Engineer", assign_role_category("SDR Engineer")) == "sales"
+
+
+def test_financial_aid_advisor_is_not_finance():
+    """A student-services role that matches on the word "financial"; it lands `other`, which is the honest answer.
+
+    This is why the finance check reads `financial(?!\\s+aid)` - a narrow exception, not an education check.
+    """
+    assert assign_legacy_category("Financial Aid Advisor", assign_role_category("Financial Aid Advisor")) == "other"
 
 
 @pytest.mark.parametrize(
