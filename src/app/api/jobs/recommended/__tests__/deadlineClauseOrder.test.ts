@@ -157,3 +157,23 @@ describe("the deadline read's query is pinned, in order", () => {
     expect(body.relaxed?.rungs ?? []).toEqual(expect.arrayContaining(["work_model", "date"]));
   });
 });
+
+// The taxonomy, which this read never carried: a fallback page served "newest jobs from anywhere" under a banner that
+// said only the ORDER had changed. Measured live 24 Dec on the Pro account - ?jobFunctionCategory=Healthcare returned
+// 200, degraded "deadline-fallback", 25 rows, none of them healthcare. These two cells lock the clause that shipped.
+describe("the deadline read carries the reader's job function", () => {
+  it("a category pick reaches the cheap read as a column predicate", async () => {
+    const { calls } = await run("?jobFunctionCategory=Healthcare&pageSize=25");
+    const recorded = JSON.stringify(calls);
+    expect(recorded).toContain("job_function_category");
+    expect(recorded).toContain("Healthcare");
+  });
+
+  it("a section-only pick reaches it too, which is the case a category-only filter would have missed", async () => {
+    const { calls } = await run("?jobFunctionSection=Backend%20Engineering&pageSize=25");
+    const recorded = JSON.stringify(calls);
+    expect(recorded).toContain("job_function_section");
+    expect(recorded).toContain("Backend Engineering");
+  });
+});
+
