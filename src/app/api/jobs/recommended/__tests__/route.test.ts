@@ -4287,6 +4287,7 @@ describe("5b. A search term is the reader saying what they want", () => {
     const titles: string[] = (body.jobs ?? []).map((j: any) => String(j.title ?? ""));
     // eslint-disable-next-line no-console
     console.log("SEARCH=Nurse rows:", titles.length, "degraded:", body.degraded, "first:", titles[0]);
+
     // Diagnostic: same request, Pro subscription kept, saved preferences cleared.
     // eslint-disable-next-line no-console
 

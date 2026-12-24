@@ -1086,6 +1086,12 @@ async function getHandler(
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
     const companyParam = searchParams.get("company") || "";
     const searchParam = searchParams.get("q") || searchParams.get("search") || "";
+    /**
+     * A non-empty trimmed search term is the reader stating what they want, and it must relax the profile gate in BOTH
+     * places that apply one: the SQL relevance prefilter and the ranker's isRelevantToProfile. Defined here, at the
+     * scope both of those read from - inside the pool closure it was undefined where the ranker needed it (24 Dec).
+     */
+    const hasSearchTerm = Boolean(searchParam && searchParam.trim());
 
     // Candidate columns: only what ranking, capping and the Free card read. status/is_active/last_seen_at are
     // filtered in SQL, never read here. Pro-only payload columns are hydrated for the returned page only.
@@ -1637,7 +1643,6 @@ async function getHandler(
     //
     // Guarded on a NON-EMPTY trimmed term: a blank `search=` must leave For You personalised. `searchParam` is declared
     // at :1088 from `q` or `search`, which is the name the client sends (service.ts:941).
-    const hasSearchTerm = Boolean(searchParam && searchParam.trim());
     const relevancePrefilter = skipRelevance || explicitCategory || hasSearchTerm || !prefilterClause ? null : prefilterClause;
     if (relevancePrefilter) {
       query = query.or(relevancePrefilter);
@@ -2874,7 +2879,14 @@ async function getHandler(
       // is why a category with 1,935 matching rows was returning 19.
       const rankedJobs = relaxedFallbackPool
         ? rankJobsByRecommendation(candidateJobs, null, scoredAt)
-        : explicitCategory && (isPersonalized || hasResume)
+        // A SEARCH TERM IS THE SAME STATEMENT OF INTENT AS AN EXPLICIT CATEGORY, so it takes the same relaxation
+        // (24 Dec 2026). The route already relaxes the profile's role/field gate for a category - "the reader has
+        // already stated what they want" - and a search term states it more precisely. Without this the ranker's
+        // isRelevantToProfile gate dropped every row the term matched but the profile did not: measured in the route
+        // harness, the pool query returned 12 nurse rows for a reader whose saved role is "Frontend Developer" and
+        // the payload carried 0. The hard filters (seniority, country, salary, work model) stay; only the "is this
+        // your field" gate is dropped, exactly as for a category.
+        : (explicitCategory || hasSearchTerm) && (isPersonalized || hasResume)
         ? rankContinuation(candidateJobs, tierAnswers, scoredAt, {
             roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
           })
