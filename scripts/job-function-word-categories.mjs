@@ -134,3 +134,311 @@ export function resolveDirectorWord(titleKey) {
   }
   return { category: null, section: null, word: toks[0] ?? null, fired: "director-no-function-word" };
 }
+
+// ============================================================================
+// The 24 Dec 2026 rule set: collision precedence, seniority by domain, coverage.
+// Appended here so every rule that decides a job function lives in one file, is versioned
+// with it, and is covered by scripts/test-job-function-word-categories.mjs.
+// ============================================================================
+
+export const JOB_FUNCTION_RULES_VERSION = "job-function-rules-2026-12-24.v1";
+
+const SOFTWARE = "Software/Internet/AI";
+const HR_ADMIN_LEGAL = "Human Resource/Administrative/Legal";
+const PRODUCTION = "Production/Manufacturing";
+const REAL_ESTATE = "Real Estate/Architecture";
+
+/** Words that mean "this is a software title" when they appear anywhere in a title. */
+export const SOFTWARE_WORDS =
+  /(software|developer|developers|programmer|devops|site reliability|\bsre\b|back.?end|front.?end|full.?stack|machine learning|\bml\b|\bai\b|data engineer|data scien|data analyst|database|\ysql\b|cloud|platform engineer|\bapi\b|python|java|golang|react|android|\bios\b|web developer|web engineer|\bqa\b|test engineer|test automation|security engineer|cyber|network engineer|systems engineer|sysadmin|system administrator|it support|help ?desk|technical support|software architect|solutions architect|cloud architect)/;
+
+/**
+ * The technical vocabulary the word table did not know. Measured on 1,496 titles that a null pass had taken to no
+ * category even though they name software: "Developer", "OpenStack Engineer", "Vulnerability Engineer", "Sailpoint".
+ * A word table that does not know these words cannot be the definition of "has a software word".
+ */
+export const TECH_VOCABULARY =
+  /(openstack|kubernetes|k8s|docker|terraform|ansible|jenkins|gitlab|sailpoint|okta|splunk|datadog|snowflake|databricks|kafka|spark|hadoop|mulesoft|outsystems|\bpega\b|\baem\b|sharepoint|abap|cobol|\bphp\b|nodejs|node\.js|\brpa\b|salesforce (developer|admin|architect)|servicenow (developer|admin|architect)|\bdba\b|database administrator|cybersecurity|cyber security|devops|full.?stack|front.?end|back.?end|\bqa\b|test automation|mobile developer|android developer|\bios\b developer|web developer|api developer|integration developer|software developer|application developer|applications developer|systems administrator|network administrator|cloud engineer|platform engineer|data engineer|data scientist|machine learning engineer)/;
+
+/** Words that mean the title is about building systems, not writing software. */
+export const HARDWARE_WORDS =
+  /(mems|semiconductor|wafer|photonics|optics|\brf\b|analog|mixed signal|\bpcb\b|asic|fpga|electrical|electronics)/;
+export const MECHANICAL_WORDS =
+  /(mechanical|materials engineer|manufacturing engineer|industrial engineer|process engineer|metallurg|welding|hvac|tooling|tool and die|machinist)/;
+export const CIVIL_WORDS = /(civil engineer|civil engineering|structural engineer|construction)/;
+export const TRADES_WORDS =
+  /(mechanic|automotive|hvac|electrician|plumber|welder|heavy equipment|field technician|service technician|maintenance technician)/;
+export const HEALTH_LICENSED_WORDS =
+  /(nurse|physician|therapist|pharmacist|dental|dentist|hygienist|psychiatr|psycholog|sonograph|radiolog|phlebotom|paramedic|medical coder|coding specialist|\bhim\b|social worker|audiolog|optometr|podiatr|chiropract|veterinar)/;
+export const LEGAL_WORDS = /(attorney|paralegal|lawyer|counsel|solicitor|barrister|\blegal\b)/;
+export const EDUCATION_WORDS = /(teacher|tutor|lecturer|professor|educator)/;
+export const SENIORITY_WORDS = /(director|vice president|\bvp\b|head of|^head|chief|managing director)/;
+export const HR_WORDS =
+  /(\bhr\b|human resource|people|talent|recruit|personnel|workforce|hrbp|compensation|benefits|payroll|learning and develop|learning & develop|organisational develop|organizational develop|\bdei\b|diversity|staffing)/;
+
+/**
+ * Collision rules: a word that was allowed to decide a whole title, scoped to the category the title is wrongly in.
+ * `when` is tested against the normalised title; `from` is the category the row must currently carry.
+ */
+export const COLLISION_RULES = [
+  {
+    id: "fix:data-warehouse",
+    from: "Logistics/Supply Chain",
+    when: /(data warehouse|datawarehouse|\betl\b|\bdbt\b|snowflake|redshift|bigquery|analytics engineer|data engineer|data scien|business intelligence|\bsql\b|data platform)/,
+    to: SOFTWARE,
+    section: "Data & Analytics",
+    why: 'the word "warehouse" decided Logistics for data-warehouse roles',
+    proof: "Data Warehouse and ETL Developer",
+  },
+  {
+    id: "fix:consultant-sales",
+    from: "Consulting",
+    when: /(\bsales\b|retail|store|merchandis|cashier|showroom|salesperson)/,
+    to: "Sales",
+    section: null,
+    why: 'the word "consultant" decided Consulting for sales roles',
+    proof: "Wellness Sales Consultant",
+  },
+  {
+    id: "fix:trades-out-of-realestate",
+    from: REAL_ESTATE,
+    when: TRADES_WORDS,
+    to: PRODUCTION,
+    section: null,
+    why: "trade titles were left in Real Estate/Architecture",
+    proof: "Heavy Equipment Field Technician (Mechanic)",
+  },
+  {
+    id: "fix:health-out-of-software",
+    from: SOFTWARE,
+    when: HEALTH_LICENSED_WORDS,
+    to: "Healthcare",
+    section: null,
+    why: 'a software word ("AI", "systems") beat a licensed clinical word',
+    proof: "Registered Nurses - AI Training",
+  },
+  {
+    id: "fix:legal-out-of-software",
+    from: SOFTWARE,
+    when: LEGAL_WORDS,
+    to: "Legal Services",
+    section: null,
+    why: 'the rule listed attorney/paralegal/lawyer/counsel and missed the word "legal"',
+    proof: "Legal Professionals - AI Training",
+  },
+  {
+    id: "fix:education-out-of-software",
+    from: SOFTWARE,
+    when: EDUCATION_WORDS,
+    to: "Education and Training",
+    section: null,
+    why: "a teaching title carrying a software word",
+    proof: "Data Science & Analysis - AI Training",
+  },
+  {
+    id: "fix:production-engineering",
+    from: SOFTWARE,
+    when: MECHANICAL_WORDS,
+    to: PRODUCTION,
+    section: null,
+    why: "the old category default put mechanical and process titles in Software",
+    proof: "Mechanical engineering intern",
+  },
+  {
+    id: "fix:electrical-engineering",
+    from: SOFTWARE,
+    when: HARDWARE_WORDS,
+    to: "Electrical Engineering",
+    section: null,
+    why: "hardware titles carrying a software word",
+    proof: "Systems Engineering Intern - MEMS",
+  },
+  {
+    id: "fix:civil-engineering",
+    from: SOFTWARE,
+    when: CIVIL_WORDS,
+    to: REAL_ESTATE,
+    section: "Construction",
+    why: "civil and construction titles were in Software",
+    proof: "Civil Engineering Internship- Site Design",
+  },
+  {
+    id: "fix:business-strategy-out-of-software",
+    from: SOFTWARE,
+    when: /(business strategy|strategy associate|strategic planning|business planning)/,
+    to: "Consulting",
+    section: null,
+    why: 'the word "AI" beat a business/strategy function',
+    proof: "AI Business Strategy Associate",
+  },
+];
+
+/** Seniority titles resolve by domain before the function word, because the function word can be the wrong domain. */
+export const SENIORITY_DOMAIN_RULES = [
+  { when: /(mechanical|hvac|process engineer)/, to: PRODUCTION, section: null },
+  { when: /(electrical|electronics)/, to: "Electrical Engineering", section: null },
+  { when: /(civil|structural|construction|fire protection)/, to: REAL_ESTATE, section: "Construction" },
+  { when: /(hotel|hospitality|building|facilit|property|plant|maintenance)/, to: PRODUCTION, section: null },
+];
+
+/** Coverage rules: only for a title that has no category at all. Order is precedence. */
+export const COVERAGE_RULES = [
+  { id: "cover:psychiatry", when: /(psychiatr|psycholog)/, to: "Healthcare", proof: "Psychiatrist (MD)" },
+  { id: "cover:nursing", when: /(nurse|\brn\b|\blpn\b|\blvn\b)/, to: "Healthcare", proof: "Part-Time Nurse" },
+  {
+    id: "cover:clinical",
+    when: /(physician|dentist|dental|pharmacist|pharmacy technician|physical therapist|occupational therapist|speech therapist|respiratory therapist|radiolog|sonograph|phlebotom|paramedic|medical assistant|medical coder|audiolog|optometr|podiatr|chiropract|veterinar|therapist)/,
+    not: /(fitness|gym|yoga|pilates|martial|swim|personal trainer|massage)/,
+    to: "Healthcare",
+    proof: "Orthopedist",
+  },
+  {
+    id: "cover:lab-technician",
+    when: /(laboratory|lab|medical|clinical|pharmacy|phlebotomy|radiology|dental|ophthalmic|optometry|histology|pathology).{0,25}technician|technician.{0,25}(laboratory|lab|medical|clinical|pharmacy)/,
+    to: "Healthcare",
+    proof: "Microbiology Locum Biomedical Scientist",
+  },
+  {
+    id: "cover:electrical-technician",
+    when: /(electrical|electronics).{0,25}technician|technician.{0,25}(electrical|electronics)/,
+    to: "Electrical Engineering",
+    proof: "Journeyman Electrician (Licensed)",
+  },
+  {
+    id: "cover:maintenance-technician",
+    when: /(maintenance|facility|facilities|hvac|mechanical|industrial|building|plant|field service).{0,25}technician|technician.{0,25}(maintenance|facility|facilities|hvac|mechanical)/,
+    to: PRODUCTION,
+    proof: "Apartment Maintenance Technician",
+  },
+  {
+    id: "cover:it-technician",
+    when: /(^it |desktop|help ?desk|network|computer|systems|pc).{0,25}technician|technician.{0,25}(it support|help ?desk|network)/,
+    to: SOFTWARE,
+    proof: "IT Field Technician",
+  },
+  {
+    id: "cover:education",
+    when: /(teacher|tutor|lecturer|professor|educator|teaching assistant)/,
+    not: /(fitness|gym|yoga|pilates|martial|swim|personal trainer)/,
+    to: "Education and Training",
+    proof: "Math Teacher",
+  },
+  { id: "cover:accounting", when: /(accountant|bookkeep|auditor|tax preparer|accounts payable|accounts receivable)/, to: "Accounting", proof: "Accountant" },
+  {
+    id: "cover:finance",
+    when: /(financial analyst|credit analyst|investment analyst|treasury analyst|fp&a|pricing analyst|revenue analyst|risk analyst|fraud analyst|financial advisor|financial consultant|investment advisor|wealth advisor|mortgage advisor|finance|treasury|investment|underwriter|loan officer|mortgage)/,
+    to: "Finance",
+    proof: "Senior FP&A Analyst",
+  },
+  {
+    id: "cover:data-analyst",
+    when: /(data analyst|business intelligence analyst|\bbi analyst|reporting analyst|analytics analyst|data scientist|data engineer|security analyst|\bsoc analyst)/,
+    to: SOFTWARE,
+    proof: "Data Science & Analysis",
+  },
+  { id: "cover:legal", when: /(paralegal|attorney|lawyer|legal assistant|legal secretary|counsel)/, to: "Legal Services", proof: "Paralegal Virtual Assistant" },
+  {
+    id: "cover:hr",
+    when: /(recruiter|talent acquisition|human resources|\bhr\b|hr generalist|hr coordinator|people operations|hr administrator)/,
+    to: HR_ADMIN_LEGAL,
+    proof: "Head of People",
+  },
+  {
+    id: "cover:sales",
+    when: /(\bsales\b|retail|store manager|cashier|account executive|business develop|showroom)/,
+    not: /(dishwasher|cook|chef|housekeep|barista|server)/,
+    to: "Sales",
+    proof: "Renewals Specialist",
+  },
+  { id: "cover:customer-service", when: /(customer service|customer support|call cent|client services)/, to: "Customer Service", proof: "Patient Services Specialist" },
+  { id: "cover:marketing", when: /(marketing|brand manager|content|social media|\bseo\b|communications|public relations)/, to: "Marketing", proof: "Field Marketing Manager" },
+  {
+    id: "cover:logistics",
+    when: /(warehouse|logistics|supply chain|dispatcher|truck driver|\bcdl\b|delivery driver|inventory|forklift|crane operator|heavy equipment operator|shipping|receiving)/,
+    to: "Logistics/Supply Chain",
+    proof: "Supply Chain Analyst",
+  },
+  {
+    id: "cover:production",
+    when: /(production|manufacturing|assembler|machine operator|quality inspector|quality control)/,
+    not: /(housekeep|hotel|rooms|room attendant|janitor|cleaner)/,
+    to: PRODUCTION,
+    proof: "Production Operator - Days",
+  },
+  { id: "cover:software", when: /(software|developer|programmer)/, to: SOFTWARE, proof: "Golang Intern" },
+  {
+    id: "cover:education-advisor",
+    when: /(academic advisor|student advisor|education advisor|admissions advisor|academic counselor|school counselor)/,
+    to: "Education and Training",
+    proof: "Academic Advisor",
+  },
+  { id: "cover:tech-vocabulary", when: TECH_VOCABULARY, to: SOFTWARE, proof: "OpenStack Engineer" },
+];
+
+/** A bare "engineer" title carries no function: it must not be counted as software by default. */
+export const BARE_ENGINEER = /^(sr\.? |senior |staff |principal |lead |jr\.? |junior |entry.level |associate )?(software )?engineers?( (i|ii|iii|iv|v))?$/;
+
+/**
+ * Decide a title's category from its own words.
+ *
+ * @param {string} titleKey  lower(btrim(title))
+ * @param {string|null} current  the category the row carries now, or null when it has none
+ * @returns {{category: string|null, section: string|null, rule: string}} rule is the id that fired, or "unchanged"
+ */
+export function decideJobFunction(titleKey, current = null) {
+  const tk = String(titleKey ?? "").toLowerCase().trim();
+  if (!tk) return { category: current, section: null, rule: "unchanged" };
+
+  // 1. collision rules, scoped to the category the row is wrongly in
+  for (const r of COLLISION_RULES) {
+    if (current !== r.from) continue;
+    if (!r.when.test(tk)) continue;
+    if ((r.id === "fix:production-engineering" || r.id === "fix:electrical-engineering" || r.id === "fix:civil-engineering")
+        && SOFTWARE_WORDS.test(tk) && !HARDWARE_WORDS.test(tk) && !MECHANICAL_WORDS.test(tk) && !CIVIL_WORDS.test(tk)) continue;
+    if (r.id === "fix:electrical-engineering" && MECHANICAL_WORDS.test(tk)) continue;
+    if (r.id === "fix:business-strategy-out-of-software"
+        && /(software|developer|engineer|data|cloud|platform|api|security)/.test(tk)) continue;
+    return { category: r.to, section: r.section, rule: r.id };
+  }
+
+  // 2. seniority: a domain word decides, then the function word, then nothing
+  if (current === HR_ADMIN_LEGAL && SENIORITY_WORDS.test(tk) && !HR_WORDS.test(tk)) {
+    for (const d of SENIORITY_DOMAIN_RULES) {
+      if (d.when.test(tk)) return { category: d.to, section: d.section, rule: "fix:seniority-domain" };
+    }
+    const word = firstFunctionWord(tk);
+    if (word && word.category) return { category: word.category, section: null, rule: "fix:seniority-function-word" };
+    return { category: null, section: null, rule: "fix:seniority-no-function-word" };
+  }
+
+  // 3. the old software default: a bare engineer is not software, and an old category is a hint, not a decision
+  if (current === SOFTWARE && BARE_ENGINEER.test(tk) && !/software/.test(tk)) {
+    return { category: null, section: null, rule: "fix:bare-engineer" };
+  }
+
+  // 4. coverage, only where there is nothing to correct
+  if (current === null) {
+    for (const r of COVERAGE_RULES) {
+      if (r.not && r.not.test(tk)) continue;
+      if (!r.when.test(tk)) continue;
+      return { category: r.to, section: null, rule: r.id };
+    }
+  }
+
+  return { category: current, section: null, rule: "unchanged" };
+}
+
+/** The first function word in a title, using this module's own table. */
+function firstFunctionWord(tk) {
+  const toks = tk
+    .replace(/\b[mfdhw]\s*[/|]\s*[mfdhw](\s*[/|]\s*[mfdhw])?\b/g, " ")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  for (const t of toks) {
+    if (NON_FUNCTION_WORDS.has(t)) continue;
+    if (Object.prototype.hasOwnProperty.call(WORD_CATEGORY, t)) {
+      return { word: t, category: WORD_CATEGORY[t] };
+    }
+  }
+  return null;
+}
