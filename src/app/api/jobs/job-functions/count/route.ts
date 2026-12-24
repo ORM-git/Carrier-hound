@@ -31,7 +31,7 @@ export const runtime = "edge";
  * is the only bound that protects a reader. A count that cannot answer inside the budget answers `ok:false`, and the
  * control then shows no number at all - a partial or stale figure on a confirm button is worse than a bare one.
  *
- * A PILL pick is counted by `jobs_matching_job_function_pill_count` (20261224f): the join through
+ * A PILL pick is counted by `jobs_matching_job_function_pill_count` (20261224h): the join through
  * `job_function_pill_map` is the one predicate a column query cannot express, and a pill is narrow (168-2,553 rows,
  * 0.35-1.01s measured 24 Dec) where the dropped general function's category counts were 20s. A pill count that
  * cannot answer inside the budget answers nothing, same rule as the column count.
@@ -67,7 +67,7 @@ export async function GET(request: Request) {
   }
 
   // A pill is not a column: its predicate is the EXISTS join through job_function_pill_map, which the route's own
-  // column query cannot express, so it gets its own function (20261224f). That function is pill-only and narrow by
+  // column query cannot express, so it gets its own function (20261224h). That function is pill-only and narrow by
   // construction - the general count function was dropped because a CATEGORY count through it took 20,860ms, while a
   // pill is 168-2,553 rows and measured 0.35-1.01s on 24 Dec. Bounded here as well as in the function, for the same
   // reason as the column count: the route's race is the only bound that protects a reader.
