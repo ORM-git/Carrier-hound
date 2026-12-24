@@ -19,7 +19,7 @@ import { createScoreShadow, logScoreShadow } from "@/lib/jobs/recommendations";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { poolSelectColumns } from "@/lib/jobs/poolSelect";
 import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
-import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
+import { scoreBasisFor, scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
@@ -4064,7 +4064,7 @@ async function getHandler(
           // har time har job ke liye dikhna chahiye"). The tier still decides the position, so a broader row can print
           // a higher number below an exact one; the card's "Broader match" pill is what explains that.
           matchScore: servedRowScore,
-          scoreBasis: scoreBasisOf(servedRowScore),
+          scoreBasis: scoreBasisFor(servedRowScore, row),
           /* The parts the printed number was made of, computed HERE, from the full row (21 Dec). The feed computed
              the number from the full row and sent no breakdown with it, so a row opened from the feed had nothing
              to draw the four tiles from. Search and the Pro list have sent this field all along; the feed did not.
@@ -4120,7 +4120,7 @@ async function getHandler(
         // Guests stay null.
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
         matchScore: maskedRowScore,
-        scoreBasis: scoreBasisOf(maskedRowScore),
+        scoreBasis: scoreBasisFor(maskedRowScore, row),
         // Same gate, masked shape: a guest carries no score and a Free reader with no parsed resume carries none, so
         // neither carries a revision either.
         scoreRevision: maskedRowScore === null ? null : scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),

@@ -21,6 +21,7 @@ import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclus
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { scoreBasisFor } from "@/lib/jobs/scoreBasis";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 import { NextResponse } from "next/server";
 import { isTransientUpstreamError } from "@/lib/jobs/transientUpstreamError";
@@ -652,6 +653,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
         matchScore: (isPro || userId) ? sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) : null,
+        // The wire's own word for what that number is. A row scored over no posting text is `text-missing`: the number is
+        // real and it still ranks, but it is not printed, because a blind row measures higher than the same row with its
+        // text (77 against 89) and printing it promises a match the detail withdraws.
+        scoreBasis: (isPro || userId) ? scoreBasisFor(sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt), jobRow) : "not-computed",
         matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(jobRow, displayAnswers, isPro, scoredAt) : null,
         skills: isPro ? (jobRow.skills || []) : [],
         postedAt: jobRow.posted_at || jobRow.created_at,
@@ -2826,6 +2831,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // row rather than a fabricated zero, printing it is honest; the tier still decides the position and the
           // "Broader match" pill still marks it.
           matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          scoreBasis: scoreBasisFor(sharedDisplayScore(row, displayAnswers, isPro, scoredAt), row),
           // The card's "why this job matches" block reads these parts. Same call and inputs as the detail's.
           matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
