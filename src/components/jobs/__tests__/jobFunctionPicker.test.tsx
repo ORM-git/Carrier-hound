@@ -47,34 +47,8 @@ const catalogBody = () => ({
   approximate: false,
   categories: [...CATALOG_IDS.map((id) => ({ id, label: jobFunctionLabel(id), count: 10 })), { id: "other", label: "Other", count: 1 }],
 });
-// The top bar is category-only since 24 Dec 2026 (owner: "In /jobs just keep category, no pills. For pills you would
-// have to select in All Filters"), so its picker reads the TAXONOMY's categories from GET /api/jobs/job-functions, not
-// the legacy catalog. Both routes are stubbed here because the drawer and the sheet still read the legacy one.
-const TAXONOMY = {
-  ok: true,
-  categories: [
-    {
-      category: "Software/Internet/AI",
-      jobs: 100,
-      sections: [{ section: "Backend Engineering", jobs: 90, pills: [{ pill: "Backend Engineer", jobs: 50 }, { pill: "Full Stack Engineer", jobs: 40 }] }],
-    },
-    { category: "Healthcare", jobs: 50, sections: [{ section: "Clinical & Regulatory", jobs: 40, pills: [{ pill: "Clinical Research Associate", jobs: 12 }] }] },
-    { category: "Education", jobs: 20, sections: [] },
-    { category: "Construction/Trades", jobs: 10, sections: [] },
-  ],
-};
-const taxonomyBody = () => TAXONOMY;
 beforeEach(() => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: any) =>
-      String(url).includes("/api/jobs/job-functions/count")
-        ? new Response(JSON.stringify({ ok: true, count: 42 }), { status: 200 })
-        : String(url).includes("/api/jobs/job-functions")
-          ? new Response(JSON.stringify(taxonomyBody()), { status: 200 })
-          : new Response(JSON.stringify(catalogBody()), { status: 200 })
-    )
-  );
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(catalogBody()), { status: 200 })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -189,19 +163,14 @@ describe("canonical Job Function taxonomy", () => {
 });
 
 describe("JobFilterBar Job Function picker", () => {
-  // Rewritten 24 Dec 2026 with the owner's design call. The bar's control was the legacy catalog writing `category`;
-  // it is now the taxonomy's categories writing `job_function_category`, so the row is a taxonomy category and the
-  // submitted value is that category - the column the feed actually filters on.
-  it("category popover offers one row per taxonomy category; a row plus Confirm submits that category", async () => {
+  it("category popover offers one row per filterable category; a row plus Confirm submits its canonical id", async () => {
     const { onChange } = renderBar();
     fireEvent.click(screen.getByLabelText(/job category filter/i));
     expect(screen.getByRole("listbox", { name: "Job function categories" })).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole("option", { name: "Software/Internet/AI" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("option", { name: "Software/Internet/AI" }));
+    await waitFor(() => expect(screen.getByRole("option", { name: "Engineering & Software" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("option", { name: "Engineering & Software" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ jobFunctionCategory: "Software/Internet/AI", jobFunctionSection: "", jobFunctionPill: "", category: "" })
-    );
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ category: "engineering" }));
   });
 
   it("the sub-role panel is gone: no role pills and no second pane (owner, 9 Dec)", async () => {
@@ -210,27 +179,31 @@ describe("JobFilterBar Job Function picker", () => {
     expect(screen.queryByLabelText(/sub-roles/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Backend Engineer" })).toBeNull();
     await waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(0));
-    // One row per taxonomy category, and nothing else: the bar is category-only, so no section row and no pill row can
-    // appear here. Pills live in All Filters (owner, 24 Dec 2026).
+    // Every value the API can filter on is still one click away, under its canonical label, plus the
+    // owner's six extra categories (8 Dec "option a") at the end.
     const rows = screen.getAllByRole("option").map((o) => o.textContent);
-    expect(rows).toEqual(TAXONOMY.categories.map((c) => c.category));
-    // Picker-only values are still a concept the drawer carries, not the bar: pinned so the two cannot drift.
+    // The list is the data's, so every value the API filters on is there, Data included - the category the drawer
+    // could not offer on 12 Dec - plus the remainder bucket.
+    expect(rows).toEqual([...CATALOG_IDS.map((v) => jobFunctionLabel(v)), "Other"]);
+    expect(rows).toContain("Data Science & Analytics");
+    // Picker-only: the extra rows never enter the ranking/suggestion value set. Two since 13 Dec, when the owner had
+    // role titles added to the five categories that had none: those five are panes now, so they are picker values
+    // rather than picker-only rows, and only Program & Project Management and the remainder bucket are left here.
+    // The count is pinned so an extra cannot be added without this line changing.
     expect(EXTRA_CATEGORY_VALUES.length).toBe(2);
     for (const v of EXTRA_CATEGORY_VALUES) expect(JOB_FUNCTION_VALUES.includes(v)).toBe(false);
   });
 
-  it("a category row outside the big four still submits itself, and the trigger shows what is applied", async () => {
+  it("an extra category row submits its own slug and shows its label in the trigger", async () => {
     const { onChange } = renderBar();
     fireEvent.click(screen.getByLabelText(/job category filter/i));
     await waitFor(() => expect(screen.getByRole("option", { name: "Education" })).toBeTruthy());
     fireEvent.click(screen.getByRole("option", { name: "Education" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ jobFunctionCategory: "Education", category: "" }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ category: "education" }));
     cleanup();
-    // The trigger reads the applied taxonomy category. `category` is no longer what the bar writes, so a legacy value
-    // sitting there must not be what the trigger shows.
-    renderBar(vi.fn(), { jobFunctionCategory: "Construction/Trades" } as Partial<JobFilterValues>);
-    expect(screen.getByLabelText(/job category filter/i).textContent).toContain("Construction/Trades");
+    renderBar(vi.fn(), { category: "construction-trades" });
+    expect(screen.getByLabelText(/job category filter/i).textContent).toContain("Construction & Skilled Trades");
   });
 
   it("trigger and Active row chip show the canonical label, not the raw slug", () => {
@@ -248,38 +221,7 @@ describe("JobFilterBar Job Function picker", () => {
 });
 
 describe("All Filters drawer Job Function picker and Experience band", () => {
-  it("with the flag on the drawer opens the flyout, and a pill pick leaves as the pill", async () => {
-    // The LIVE path. GET /api/jobs/job-functions answers 200 with the taxonomy on both production hosts, so the drawer
-    // renders the two-pane flyout rather than the flat catalog list, and nothing pinned it until now - the cell below
-    // covers the flag-off fallback, which production does not serve.
-    //
-    // A pill is the only selectable unit in the flyout, and the pick leaves as `jobFunctionPill` with no category and
-    // no section: the drawer's onSelect writes what the flyout hands it, and the flyout hands it pills.
-    const { onApply } = openDrawer();
-    fireEvent.click(await screen.findByTestId("af-job-category-field-trigger"));
-    const flyout = await screen.findByRole("dialog", { name: "Select job functions" });
-    fireEvent.click(within(flyout).getByRole("button", { name: "Backend Engineer" }));
-    fireEvent.click(within(flyout).getByTestId("af-job-category-confirm"));
-    fireEvent.click(screen.getByText("Confirm"));
-    expect(onApply).toHaveBeenCalledWith(
-      expect.objectContaining({ category: "", jobFunctionCategory: "", jobFunctionSection: "", jobFunctionPill: "Backend Engineer" })
-    );
-  });
-
-  it("with the flag off the picker replaces the old category select and submits the catalog's canonical id", async () => {
-    // The flag-off contract, which is what this cell has always pinned: GET /api/jobs/job-functions answers 404 and
-    // the drawer shows the one-level catalog list it has always shown, submitting `category`. It used to pass without
-    // stubbing anything because the global stub answered that route with a legacy catalog body, which reads to the
-    // hook as "no taxonomy" - so the cell was pinning the fallback by accident. Now the tree is stubbed ON for the
-    // top bar's cells, this one asks for 404 explicitly and says so.
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: any) =>
-        String(url).includes("/api/jobs/job-functions")
-          ? new Response("", { status: 404 })
-          : new Response(JSON.stringify(catalogBody()), { status: 200 })
-      )
-    );
+  it("the picker replaces the old category select and submits the same canonical value", async () => {
     const { onApply } = openDrawer();
     expect(screen.queryByLabelText("Select job category")).toBeNull();
     await waitFor(() => expect(screen.getByRole("option", { name: "Engineering & Software" })).toBeTruthy());

@@ -76,7 +76,6 @@ export default function JobFunctionPicker({
   onSelect,
   selection,
   surface = "inline",
-  categoryOnly = false,
 }: {
   /** Currently submitted category value ("" = all). */
   value: string;
@@ -99,18 +98,6 @@ export default function JobFunctionPicker({
    * pill flyout would change two surfaces the owner did not ask about.
    */
   surface?: "sheet" | "inline";
-  /**
-   * The top bar's control: categories only, one level, no sections and no pills (owner, 24 Dec 2026 - "In /jobs just
-   * keep category, no pills. For pills you would have to select in All Filters").
-   *
-   * Two things make this a mode rather than a prop on the existing list. The list is the TAXONOMY's categories, not
-   * `GET /api/jobs/categories`: the pick has to write `job_function_category`, and the old catalog's ids are a different
-   * vocabulary, so a pick from it filtered on a column the feed no longer reads. And the click goes through `onSelect`
-   * with a category and nothing else, which is the one path that writes the taxonomy.
-   *
-   * A pill is unreachable here on purpose: it needs the join the flyout does, and the owner put the pills in All Filters.
-   */
-  categoryOnly?: boolean;
 }) {
   const [query, setQuery] = useState("");
 
@@ -126,80 +113,6 @@ export default function JobFunctionPicker({
     : options;
 
   const selectedLabel = value ? (options.find((o) => o.id === value)?.label ?? jobFunctionLabel(value)) : "";
-
-  // The top bar: one flat list of taxonomy categories, and a pick that writes the category and nothing else.
-  if (categoryOnly && onSelect) {
-    const pickedCategory = selection?.category || "";
-    const taxonomyCategories = tree.categories;
-    const visibleCategories = q
-      ? taxonomyCategories.filter((c) => c.category.toLowerCase().includes(q))
-      : taxonomyCategories;
-    return (
-      <div className="space-y-2" data-testid={`${idPrefix}-picker`}>
-        {pickedCategory && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-lg bg-[#DBEAFE] text-[#1D4ED8] text-[13px] font-semibold">
-              {pickedCategory}
-              <button
-                type="button"
-                onClick={() => onSelect(null)}
-                aria-label={`Clear job function ${pickedCategory}`}
-                className="w-6 h-6 inline-flex items-center justify-center rounded-md hover:bg-[#BFDBFE] transition cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </span>
-          </div>
-        )}
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            id={`${idPrefix}-search`}
-            aria-label="Search job functions"
-            type="text"
-            placeholder="Please select/enter your expected job function"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-2.5 rounded-lg bg-[#F1F5F9] text-[13px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus-visible:ring-[#93C5FD]"
-          />
-        </div>
-        <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-hidden min-h-[280px] max-h-[340px] flex flex-col">
-          <div className="flex-1 overflow-y-auto py-1.5" role="listbox" aria-label="Job function categories">
-            {visibleCategories.length === 0 && (
-              <p className="px-3 py-2 text-[12px] text-[#64748B]" data-testid={`${idPrefix}-empty`}>
-                {tree.degraded || (tree.loading && loadingSettled) ? "Categories are unavailable right now." : tree.loading ? "Loading categories..." : "No matching job functions."}
-              </p>
-            )}
-            {visibleCategories.map((c) => {
-              const active = pickedCategory === c.category;
-              return (
-                <button
-                  key={c.category}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => {
-                    if (active) {
-                      onSelect(null);
-                      return;
-                    }
-                    phCapture("category_selected", { category: c.category, surface: pickerSurface(), tier });
-                    // Category and nothing else: no section, no pill. Those live in All Filters.
-                    onSelect({ category: c.category, section: "", pill: "" });
-                  }}
-                  className={`w-full px-3 py-2.5 text-left text-[13px] transition cursor-pointer ${
-                    active ? "bg-[#DBEAFE] text-[#1D4ED8] font-semibold" : "text-[#0F172A] hover:bg-[#F1F5F9]"
-                  }`}
-                >
-                  <span className="truncate">{c.category}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-2" data-testid={`${idPrefix}-picker`}>
