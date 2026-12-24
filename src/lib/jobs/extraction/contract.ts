@@ -256,11 +256,29 @@ export function trimTruncatedTail(text: string): string {
 }
 
 /**
- * Applies the trim to every section item on a truncated row, and to nothing else. Returns the payload it was given
- * when the row is whole, so a caller cannot accidentally reword a complete posting.
+ * Cuts an over-length item to ITEM_MAX_CHARS at a sentence boundary, falling back to a word boundary, and never
+ * mid-word. Added 24 Dec 2026: two of the worker's last nine contract failures were "item longer than 400 chars"
+ * with `trimmed_items: 0` - the repair below only handled a *truncated* posting's cut tail, so an item the model
+ * simply wrote long was rejected instead of fitted. The gate is right; the repair was incomplete.
+ */
+export function fitItemToMax(text: string, max: number = ITEM_MAX_CHARS): string {
+  if (text.length <= max) return text;
+  const slice = text.slice(0, max);
+  const sentence = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
+  if (sentence > max * 0.5) return slice.slice(0, sentence + 1).trim();
+  const word = slice.lastIndexOf(" ");
+  const cut = word > 0 ? slice.slice(0, word) : slice;
+  return cut.replace(/[\s,;:.\-\u2013\u2014]+$/, "").trim();
+}
+
+/**
+ * Applies the trim to every section item on a truncated row, and fits any item over ITEM_MAX_CHARS on every row.
+ * The second half is a validation bound, not a rewording: an item longer than the contract allows is cut at a
+ * boundary before the gate sees it, so the row is fitted rather than rejected. Everything else is returned as it
+ * arrived, so a complete posting is never reworded.
  */
 export function trimTruncatedItems(payload: unknown, truncated: boolean): { payload: unknown; trimmed: number } {
-  if (!truncated || typeof payload !== "object" || payload === null) return { payload, trimmed: 0 };
+  if (typeof payload !== "object" || payload === null) return { payload, trimmed: 0 };
   const root = payload as Record<string, unknown>;
   const sections = root.sections;
   if (typeof sections !== "object" || sections === null || Array.isArray(sections)) return { payload, trimmed: 0 };
@@ -273,7 +291,8 @@ export function trimTruncatedItems(payload: unknown, truncated: boolean): { payl
       if (typeof item !== "object" || item === null) return item;
       const it = item as Record<string, unknown>;
       if (typeof it.text !== "string") return item;
-      const cleaned = trimTruncatedTail(it.text);
+      const tail = truncated ? trimTruncatedTail(it.text) : it.text;
+      const cleaned = fitItemToMax(tail);
       if (cleaned === it.text) return item;
       trimmed++;
       return { ...it, text: cleaned };
