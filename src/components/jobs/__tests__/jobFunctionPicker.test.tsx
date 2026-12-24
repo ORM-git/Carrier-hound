@@ -13,6 +13,7 @@ import {
   jobFunctionLabel,
 } from "@/lib/jobs/jobFunctions";
 import { ONBOARDING_CATEGORIES } from "@/data/onboardingCategories";
+import { curatedTree, mergeCounts } from "@/lib/jobs/jobFunctionTaxonomy";
 
 const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
 
@@ -81,6 +82,46 @@ describe("the section tree is a feature, not a silent fallback", () => {
 
     await waitFor(() => expect(screen.getByRole("listbox", { name: "Job function categories" })).toBeTruthy());
     expect(screen.queryByTestId("af-job-category-tree-degraded")).toBeNull();
+  });
+
+  // With JOB_FUNCTION_TAXONOMY_STATIC on, a counts snapshot that is missing or slower than its budget is answered with
+  // the definition alone: ok:true, counts:"none", and no `jobs` on any node. Built from curatedTree(), the function the
+  // route itself serves, so this is the route's body and not a guess at it.
+  it("renders every level without numbers when the route answers the definition with no counts", async () => {
+    const tree = curatedTree();
+    stubRoutes(() => new Response(JSON.stringify({ ok: true, categories: tree, counts: "none" }), { status: 200 }));
+
+    openDrawer();
+
+    const treeEl = await screen.findByRole("tree", { name: "Job function sections and pills" });
+    const category = tree.find((c) => c.sections.some((s) => s.pills.length > 0))!;
+    const section = category.sections.find((s) => s.pills.length > 0)!;
+    fireEvent.click(within(treeEl).getByRole("button", { name: `Expand ${category.category}` }));
+    fireEvent.click(within(treeEl).getByRole("button", { name: `Expand ${section.section}` }));
+
+    // Exact names: a count we do not have is absent, neither "0" nor "undefined".
+    expect(within(treeEl).getByRole("button", { name: category.category })).toBeTruthy();
+    expect(within(treeEl).getByRole("button", { name: section.section })).toBeTruthy();
+    expect(within(treeEl).getByRole("treeitem", { name: section.pills[0].pill })).toBeTruthy();
+  });
+
+  it("still shows the number beside each level when the route has counts", async () => {
+    const category = curatedTree().find((c) => c.sections.some((s) => s.pills.length > 0))!;
+    const section = category.sections.find((s) => s.pills.length > 0)!;
+    const pill = section.pills[0].pill;
+    const tree = mergeCounts(curatedTree(), [
+      { category: category.category, section: section.section, pill: null, jobs: 1000 },
+      { category: category.category, section: section.section, pill, jobs: 234 },
+    ]);
+    stubRoutes(() => new Response(JSON.stringify({ ok: true, categories: tree, counts: "snapshot" }), { status: 200 }));
+
+    openDrawer();
+
+    const treeEl = await screen.findByRole("tree", { name: "Job function sections and pills" });
+    fireEvent.click(within(treeEl).getByRole("button", { name: `Expand ${category.category}` }));
+    fireEvent.click(within(treeEl).getByRole("button", { name: `Expand ${section.section}` }));
+    expect(within(treeEl).getAllByText("1,234")).toHaveLength(2);
+    expect(within(treeEl).getByText("234")).toBeTruthy();
   });
 });
 

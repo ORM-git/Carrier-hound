@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 
-export type PillOption = { pill: string; jobs: number };
-export type SectionOption = { section: string; jobs: number; pills: PillOption[] };
-export type CategoryWithSections = { category: string; jobs: number; sections: SectionOption[] };
+// `jobs` is absent on every level when the route answers `counts: "none"`: the definition without its snapshot.
+export type PillOption = { pill: string; jobs?: number };
+export type SectionOption = { section: string; jobs?: number; pills: PillOption[] };
+export type CategoryWithSections = { category: string; jobs?: number; sections: SectionOption[] };
 
 type State = {
   categories: CategoryWithSections[];

@@ -25,6 +25,15 @@ function pickerSurface(): "demo" | "feed" {
 }
 
 /**
+ * The number beside a category, section or pill. The route serves the definition with no counts when its snapshot row
+ * cannot be read, and an unknown count shows nothing: a "0" would tell the reader the option is empty.
+ */
+function JobCount({ jobs }: { jobs?: number }) {
+  if (typeof jobs !== "number") return null;
+  return <span className="ml-1 text-[11px] text-[#94A3B8]">{jobs.toLocaleString()}</span>;
+}
+
+/**
  * Canonical Job Function picker (owner, 5 Dec; PC surfaces): selected chip with x, a search input,
  * and a single-select category list.
  *
@@ -189,7 +198,7 @@ export default function JobFunctionPicker({
                         }`}
                       >
                         <span className="truncate">{cat.category}</span>
-                        <span className="ml-1 text-[11px] text-[#94A3B8]">{cat.jobs.toLocaleString()}</span>
+                        <JobCount jobs={cat.jobs} />
                       </button>
                     </div>
 
@@ -236,7 +245,7 @@ export default function JobFunctionPicker({
                                 }`}
                               >
                                 <span className="truncate">{sec.section}</span>
-                                <span className="ml-1 text-[11px] text-[#94A3B8]">{sec.jobs.toLocaleString()}</span>
+                                <JobCount jobs={sec.jobs} />
                               </button>
                             </div>
                             {secOpen &&
@@ -257,7 +266,7 @@ export default function JobFunctionPicker({
                                     }`}
                                   >
                                     <span className="truncate">{pill.pill}</span>
-                                    <span className="ml-1 text-[11px] text-[#94A3B8]">{pill.jobs.toLocaleString()}</span>
+                                    <JobCount jobs={pill.jobs} />
                                   </button>
                                 );
                               })}
