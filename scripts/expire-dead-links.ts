@@ -23,6 +23,7 @@
 import * as fs from "fs";
 import { checkJobs, type ApplyJob, type CheckResult, type CheckerDeps, type FetchFn } from "./lib/apply-link-checker";
 import { planExpiries, safetyVerdict, type ExpiryPlan } from "./lib/deadLinkPolicy";
+import { BOARD_SEEN_WINDOW_DAYS } from "../src/lib/ingestion/boardSeenWindow";
 
 /** The direct-page families the row names as carrying the same rot. */
 export const DEFAULT_SOURCES = ["htmllist", "careerspage", "jsonld", "jsonapi", "embeddedjson", "wpjobs"];
