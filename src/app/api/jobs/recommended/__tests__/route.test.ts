@@ -5019,6 +5019,65 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(ask[1]).toBe(3);
   }, 20000);
 
+  // 24 Dec: the posting-body read now STARTS before hydration so the two overlap, instead of queueing behind it. Live
+  // measurement on a ranked Pro page: hydrate 808ms, then jobdesc 901ms, serially, with `hydrateids n=25,calls=1` - the
+  // ids it waited for were the ids it already had, and the reader paid 1.7s for two reads of the same twenty-five rows.
+  // The one case where the ids asked for are not the ids served is a refill. What these cells pin is COVERAGE: every
+  // row the response returns must have been asked for by one of the reads, in both cases. The body itself does not
+  // travel on a lean list row (route.ts blanks `description` on the list path on purpose, and scoring and keywords read
+  // it server-side), so coverage of the REQUEST is the observable that stands for "no row lost its text".
+  const allBodies = () => {
+    state.tables.jobs = state.tables.jobs.map((j: any) => ({ ...j, description: "" }));
+    state.tables.jobs_public = state.tables.jobs;
+    state.tables.job_descriptions = state.tables.jobs.map((j: any) => ({ job_id: j.id, description_text: `body-for-${j.id}` }));
+  };
+
+  it("every returned row is covered by the page read, and there is exactly one", async () => {
+    allBodies();
+    state.descRequestIds.length = 0;
+    state.descReads.length = 0;
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    const payload = await res.json();
+    expect(res.status, JSON.stringify(payload)).toBe(200);
+    const served = (payload.jobs || []).map((j: any) => String(j.id));
+    expect(served.length, "the fixture served a page").toBeGreaterThan(0);
+    expect(state.descRequestIds, "no refill, so exactly one description read").toHaveLength(1);
+    const asked = new Set(state.descRequestIds[0]);
+    const uncovered = served.filter((id) => !asked.has(id));
+    expect(uncovered, "every served row was asked for").toEqual([]);
+  }, 20000);
+
+  it("a refill is covered by a second read of the refilled rows alone, and every served row stays covered", async () => {
+    allBodies();
+    const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
+    const victim = String(before.jobs[0].id);
+    state.descRequestIds.length = 0;
+    state.descReads.length = 0;
+    state.queries = [];
+    const origPush = state.queries.push.bind(state.queries);
+    let changed = false;
+    state.queries.push = ((q: any) => {
+      if (!changed && !isHydrate(q)) {
+        state.tables.jobs.find((j: any) => j.id === victim).is_active = false;
+        changed = true;
+      }
+      return origPush(q);
+    }) as any;
+
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    const payload = await res.json();
+    expect(res.status, JSON.stringify(payload)).toBe(200);
+    expect(changed, "the row went inactive between ranking and hydration").toBe(true);
+
+    const askedFirst = new Set(state.descRequestIds[0] || []);
+    const servedIds = (payload.jobs || []).map((j: any) => String(j.id));
+    const uncovered = servedIds.filter((id) => !askedFirst.has(id));
+    expect(uncovered.length, "the refill put back a row the first read never asked for").toBeGreaterThan(0);
+    expect(state.descRequestIds[1], "the second read asks for exactly those rows, not the page again").toEqual(uncovered);
+    const covered = new Set([...(state.descRequestIds[0] || []), ...(state.descRequestIds[1] || [])]);
+    expect(servedIds.filter((id) => !covered.has(id)), "every served row was asked for by one of the two reads").toEqual([]);
+  }, 20000);
+
   it("a hydration query error with some jobs gone inactive serves the page instead of a 503", async () => {
     const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
     state.tables.jobs.find((j: any) => j.id === before.jobs[2].id).is_active = false;

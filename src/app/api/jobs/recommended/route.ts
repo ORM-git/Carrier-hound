@@ -2369,6 +2369,10 @@ async function getHandler(
     // which is the trade: the limit still holds and still counts the request before anything is served.
     const ipLimit = await ipLimitPromise;
     if (ipLimit) {
+      // CUMULATIVE from `limiterStartedAt` (set at the top of the handler, before the pool), not this request's
+      // wait for the limiter. The await above is reached after the pool has been paid for, so on a 2.4s pool this
+      // mark reads ~2.6s when the limiter itself cost ~170ms. Kept under the same name because the perf lane
+      // parses it; read it as elapsed-since-handler-start and subtract the pool.
       serverTiming.push(`ratelimit;dur=${Date.now() - limiterStartedAt}`);
       if (!ipLimit.allowed) {
         plainPoolHedge?.cancel();
@@ -3670,6 +3674,21 @@ async function getHandler(
     // Pro cards, details and the paid display score need the wide columns; fetch them for the returned rows only.
     // Tail rows are excluded: they carry their own columns already (see tailPageRows above).
     const pageRowsForHydration = tailPageRows.length > 0 ? paginatedJobs.slice(0, paginatedJobs.length - tailPageRows.length) : paginatedJobs;
+    // The description map is started HERE, before hydration, and not after it (24 Dec). It used to wait for hydration
+    // because hydration can REPLACE paginatedJobs with refilled rows - but the ids it waited for were almost always the
+    // ids it already had, and the wait was serial. Measured live on a ranked Pro page: hydrate 808ms, then jobdesc
+    // 901ms, with hydrateids n=25 calls=1, i.e. no refill at all, and the reader paid 1.7s for two reads of the same
+    // twenty-five ids. Started here the two overlap; a refill is covered below by one small read for the rows the
+    // first read never asked for. `jobDescReadMs` is captured inside the promise so the mark reports this read's own
+    // cost rather than whatever it happened to be waiting behind.
+    const jobDescStart = Date.now();
+    const jobDescIdsAsked = new Set<string>(paginatedJobs.map((r: any) => String(r.id)).filter(Boolean));
+    const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+    let jobDescReadMs = 0;
+    const descMapPromise: Promise<Map<string, string>> = (jobDescIdsAsked.size > 0
+      ? raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, new Map<string, string>())
+      : Promise.resolve(new Map<string, string>())
+    ).then((m) => { jobDescReadMs = Date.now() - jobDescStart; return m; });
     if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
       const hydrateStart = Date.now();
       timing.begin("hydrate");
@@ -3685,6 +3704,7 @@ async function getHandler(
       // reported). This read is small, starts here so it runs ALONGSIDE hydration rather than after it, and fails open
       // to the page exactly as it stands. Rows that a refill adds come from hydration and already carry their mark.
       const logoStart = Date.now();
+      let logoReadMs = 0;
       const logoPageIds = paginatedJobs.map((row: any) => String(row.id));
       const logoMarkPromise: Promise<Map<string, string>> = (async () => {
         try {
@@ -3709,7 +3729,7 @@ async function getHandler(
           log.warn("Company logo read failed; cards keep the mark they already had", { error: logoErr?.message || String(logoErr) });
           return new Map<string, string>();
         }
-      })();
+      })().then((m) => { logoReadMs = Date.now() - logoStart; return m; });
       // What hydration is actually asked for, and in how many calls. The slice is otherwise only inferable as total
       // minus strict minus tier, and the page's row count is not that number: tail rows are excluded from the page
       // slice, and a refill asks for the rest of the pool rather than for the one row it is replacing.
@@ -3772,13 +3792,38 @@ async function getHandler(
           return mark ? { ...row, companyLogoUrl: mark } : row;
         });
       }
-      serverTiming.push(`logo;dur=${Date.now() - logoStart}`);
+      // The logo read's OWN duration. It is awaited after hydration, so `Date.now() - logoStart` here would have
+      // reported hydration's duration whenever hydration was the slower of the two - a mark naming someone
+      // else's cost is worse than no mark, because it gets quoted as fact.
+      serverTiming.push(`logo;dur=${logoReadMs}`);
       // Always emitted, whichever way hydration went: without it the hydration slice can only be inferred as
       // total minus strict minus tier, and that residual also holds the pre-pool reads and formatting.
       serverTiming.push(`hydrate;dur=${Date.now() - hydrateStart}`);
       // How much that slice was asked to do, which its duration cannot say: 500ms carrying 25 ids in one call is a
       // different fact from 500ms carrying the page plus a refill of the rest of the pool in two.
       serverTiming.push(`hydrateids;dur=0;desc="n=${hydrateIds},calls=${hydrateCalls}"`);
+    }
+
+    // Collected here, after hydration has had its say. In the common case the map was started before hydration and is
+    // already in hand, so this costs nothing. A refill can add rows the first read never asked for; those get ONE small
+    // second read rather than the whole page being read again. The test is against the ids ASKED, not against the map's
+    // contents: a row with no stored body is legitimately absent from the map, and testing the map would re-read it on
+    // every page for ever.
+    {
+      const descMap = await descMapPromise;
+      const finalIds = paginatedJobs.map((r: any) => String(r.id)).filter(Boolean);
+      const uncovered = finalIds.filter((id) => !jobDescIdsAsked.has(id));
+      if (uncovered.length > 0) {
+        const refillStart = Date.now();
+        const refillBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+        const refillMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, uncovered), refillBudget, new Map<string, string>());
+        for (const [id, text] of refillMap) descMap.set(id, text);
+        serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length}"`);
+      }
+      for (const row of paginatedJobs as any[]) {
+        row.description = resolveDescription(row.description, descMap.get(String(row.id)));
+      }
+      serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},refill=${uncovered.length}"`);
     }
 
     timing.rows("rankedRows", cappedJobs.length);
@@ -4002,18 +4047,8 @@ async function getHandler(
     // ids. It is deliberately here and not at the pool: the first deploy read the POOL's ids (up to 500 rows), the
     // bodies are large, and the read could not fit in the cap - measured live as jobdesc;dur=1200 on every request,
     // the cap firing, the map empty, the page unchanged, and the reader paying 1.1-1.3s for it.
-    if (paginatedJobs.length > 0) {
-      const pageIds = paginatedJobs.map((r: any) => r.id).filter(Boolean);
-      const jobDescStart = Date.now();
-      // Bounded like every other read on this path: supabase-js has no timeout of its own, so a stalled table would
-      // otherwise hold the page open. On a budget the map is empty and the rows keep whatever their column carried.
-      const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
-      const pageDescMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, pageIds), jobDescBudget, new Map<string, string>());
-      for (const row of paginatedJobs as any[]) {
-        row.description = resolveDescription(row.description, pageDescMap.get(String(row.id)));
-      }
-      serverTiming.push(`jobdesc;dur=${Date.now() - jobDescStart}`);
-    }
+    // (The description map now runs above, alongside hydration: see the `descMapPromise` block. The serial version
+    // that read the page's ids here, after hydration had finished, was the 901ms second half of a 1.7s wait.)
 
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
