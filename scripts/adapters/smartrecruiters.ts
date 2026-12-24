@@ -230,6 +230,10 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     let detailFetchesCount = 0;
     let detailReused = 0;
     let detailDeferred = 0;
+    // Postings the per-board cap skipped. They used to `continue` without being counted anywhere, so the only number
+    // that could see them was the drain's "came back with no body at the source" - a fact about our cap printed as a
+    // fact about the source. 24 Dec 2026: 1,532 of the newest 5,000 textless rows were this source.
+    let detailSkippedByCap = 0;
     const detailMap = new Map<string, SmartRecruitersPostingDetail>();
     const storedMap = new Map<string, KnownJob>();
 
@@ -251,7 +255,10 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         detailReused++;
         continue;
       }
-      if (detailFetchesCount >= this.maxDetailFetchesPerBoard) continue;
+      if (detailFetchesCount >= this.maxDetailFetchesPerBoard) {
+        detailSkippedByCap++;
+        continue;
+      }
       if (now() >= detailDeadline) {
         detailDeferred = validJobs.length - idx;
         break;
@@ -269,11 +276,25 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       }
     }
 
-    if (detailReused || detailDeferred) {
+    if (detailReused || detailDeferred || detailSkippedByCap) {
       console.log(
         `   ⏱ [Detail Budget] ${slug}: ${detailFetchesCount} fetched, ${detailReused} reused from storage, ` +
-          `${detailDeferred} left for the next run.`
+          `${detailDeferred} left for the next run by the budget, ${detailSkippedByCap} skipped by the ` +
+          `${this.maxDetailFetchesPerBoard}-per-board cap.`
       );
+    }
+
+    // Tell the drain what WE skipped, so its "no body at the source" line stops carrying our cap. The two causes are
+    // reported as one count with the proximate reason: a posting the budget deadline stopped and a posting the cap
+    // stopped are both "not consulted this run", and neither is the source being silent.
+    if (ctx) {
+      const skipped = detailDeferred + detailSkippedByCap;
+      if (skipped > 0) {
+        ctx.report = {
+          ...(ctx.report ?? { pages: pageLog, reportedTotal: totalFound }),
+          unfetched: { count: skipped, reason: detailDeferred > 0 ? 'budget' : 'cap' },
+        };
+      }
     }
 
     return validJobs.map((j): NormalizedJob => {

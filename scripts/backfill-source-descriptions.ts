@@ -29,6 +29,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
+import type { AdapterFetchReport } from './adapters/types';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
@@ -543,6 +544,14 @@ type SourceSummary = {
   /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
   empty_at_source: number;
   /**
+   * Postings this run saw and did NOT consult for a body, because the per-board cap or the board's budget stopped it.
+   * Reported by the adapter, subtracted from empty_at_source so the two print side by side: one means we stopped, the
+   * other means the source was silent. Until 24 Dec 2026 they printed as the same number.
+   */
+  unfetched: number;
+  /** Why the adapter stopped consulting: cap, budget, ceiling, blocked or parse_error. */
+  unfetched_reason: string | null;
+  /**
    * Rows a board refused to give a body for, because the fallback path carried none at all. Neither progress nor a
    * failure: the source has nothing for those rows this run, and writing empty rows instead is what the refusal
    * exists to stop. Counted separately so a source that only ever refuses does not read as a failed run.
@@ -559,6 +568,7 @@ function summaryLine(type: string, stats: SourceSummary): string {
     `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
     `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
     `${stats.empty_at_source} came back with no body at the source` +
+    (stats.unfetched ? `, ${stats.unfetched} not fetched by us (${stats.unfetched_reason ?? 'unknown'})` : '') +
     (stats.fetch_failed ? `, ${stats.fetch_failed} board fetches failed` : '') +
     (stats.boards_refused ? `, ${stats.boards_refused} boards answered with no body` : '') +
     (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
@@ -643,6 +653,8 @@ async function main() {
       posted_at_differs: 0,
       posted_at_written: 0,
       empty_at_source: 0,
+      unfetched: 0,
+      unfetched_reason: null as string | null,
       refused_no_body: 0,
       boards_refused: 0,
     });
@@ -705,8 +717,13 @@ async function main() {
         });
       }
       let jobs;
+      let report: AdapterFetchReport | undefined;
       try {
-        jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter });
+        // A report object is passed in so the adapter's own account of what it did not consult survives the call.
+        // Without it the adapter either drops the report or builds one the drain never reads, which is how the cap
+        // ended up printed as the source being silent.
+        report = { pages: [], reportedTotal: null };
+        jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter, report });
       } catch (err) {
         const refusal = err as Error & { noBodyAtSource?: boolean };
         if (refusal.noBodyAtSource) {
@@ -738,7 +755,15 @@ async function main() {
       // A posting whose fetch succeeded and carried no body is empty at the source, not a failed fetch.
       // Rippling measured ~43% of these on expo; if the share is high across the second-fetch sources,
       // the request count understates what the backfill costs per row it actually fills.
-      stats.empty_at_source += jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
+      // The adapter returns a posting it did not consult with a null body (contract rule 1), so those postings are in
+      // this count by construction. Taking them back out is what makes the line mean "the source was silent".
+      const emptyThisBoard = jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
+      const unfetchedThisBoard = report?.unfetched?.count ?? 0;
+      if (unfetchedThisBoard > 0) {
+        stats.unfetched += unfetchedThisBoard;
+        stats.unfetched_reason = report?.unfetched?.reason ?? stats.unfetched_reason;
+      }
+      stats.empty_at_source += Math.max(0, emptyThisBoard - unfetchedThisBoard);
 
       const updates = descriptionUpdatesFor(jobs, stored);
       stats.attempted += updates.length;
