@@ -7479,3 +7479,82 @@ describe("a denied limiter wins over an early failure", () => {
     expect(denied.headers.get("retry-after")).toBe("3");
   }, 30000);
 });
+
+// 24 Dec 2026, measured live: `jobFunctionPill=Sales Manager&industriesInclude=["cybersecurity"]` answered 200 with
+// four rows, none of them Sales. Two filters that each narrow the feed were both accepted, and then the pool read
+// chose one: `buildPoolQuery` prefers the industry relation over `feedSource()`, so the pool never saw `p_pill`. The
+// gate that should have refused the pair was asked with a hardcoded `industryActive: false`, so it never fired.
+//
+// This is the interim fix and it is deliberately the same answer /api/jobs/search already gives: refuse the pair
+// rather than serve rows the reader did not ask for. The real fix is a pool read that carries BOTH predicates (a
+// follow-up, not this change), and until it lands a refusal is the only honest answer.
+describe("a pill and an industry filter cannot both be served", () => {
+  const URL_BOTH =
+    "http://localhost/api/jobs/recommended?page=1&pageSize=25&jobFunctionPill=Sales%20Manager&industriesInclude=%5B%22cybersecurity%22%5D";
+  const URL_PILL_ONLY = "http://localhost/api/jobs/recommended?page=1&pageSize=25&jobFunctionPill=Sales%20Manager";
+  const URL_INDUSTRY_ONLY =
+    "http://localhost/api/jobs/recommended?page=1&pageSize=25&industriesInclude=%5B%22cybersecurity%22%5D";
+
+  beforeEach(() => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+    process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
+    process.env.CM_INDUSTRY_FILTER_RPC = "1";
+    const base = state.tables.jobs[0];
+    state.tables["jobs_rpc_jobs_matching_job_function_filter"] = [{ ...base, id: "jf-ind-1" }];
+    state.tables["jobs_rpc_jobs_matching_industry_filter"] = [{ ...base, id: "ind-1" }, { ...base, id: "ind-2" }];
+    state.rpcCalls.length = 0;
+  });
+  afterEach(() => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
+    delete process.env.CM_INDUSTRY_FILTER_RPC;
+    delete state.tables["jobs_rpc_jobs_matching_job_function_filter"];
+    delete state.tables["jobs_rpc_jobs_matching_industry_filter"];
+  });
+
+  it("refuses the pair instead of serving another category's rows", async () => {
+    const res = await recommendedRoute(
+      new Request(URL_BOTH, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(503);
+    expect(body.code).toBe("JOB_FUNCTION_FILTER_UNAVAILABLE");
+    expect(body.jobs).toEqual([]);
+    // A refusal that queried first could still serve a page from the read it should not have made.
+    expect(state.rpcCalls.map((c) => c.name)).not.toContain("jobs_matching_industry_filter");
+  });
+
+  it("still serves the pill on its own", async () => {
+    const res = await recommendedRoute(
+      new Request(URL_PILL_ONLY, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    expect(res.status).toBe(200);
+    expect(state.rpcCalls.map((c) => c.name)).toContain("jobs_matching_job_function_filter");
+  });
+
+  it("still serves the industry filter on its own", async () => {
+    const res = await recommendedRoute(
+      new Request(URL_INDUSTRY_ONLY, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    expect(res.status).toBe(200);
+    expect(state.rpcCalls.map((c) => c.name)).toContain("jobs_matching_industry_filter");
+  });
+
+  it("answers the same refusal /api/jobs/search answers for the same pair", async () => {
+    const { GET: searchRoute } = await import("@/app/api/jobs/search/route");
+    const recRes = await recommendedRoute(
+      new Request(URL_BOTH, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    const searchRes = await searchRoute(
+      new Request(
+        "http://localhost/api/jobs/search?pageSize=5&jobFunctionPill=Sales%20Manager&industriesInclude=%5B%22cybersecurity%22%5D",
+        { headers: { Authorization: "Bearer tok-free-with-answers" } }
+      )
+    );
+    const searchBody = await searchRes.json();
+    // The disagreement was the bug: search refused this pair and the feed served it.
+    expect(searchRes.status).toBe(503);
+    expect(recRes.status).toBe(searchRes.status);
+    expect(searchBody.jobs).toEqual([]);
+  });
+});
