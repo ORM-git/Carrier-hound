@@ -274,12 +274,12 @@ export async function saveResumeProfile(
 async function loadOnboardingProfileForRanking(
   supabaseAdmin: any,
   userId: string
-): Promise<OnboardingResumeProfile | null> {
+): Promise<{ profile: OnboardingResumeProfile; freshAt: number | null } | null> {
   try {
     const [profileRes, pointerRes] = await Promise.all([
       supabaseAdmin
         .from(RESUME_PROFILES_TABLE)
-        .select("profile, parse_status, source_storage_path")
+        .select("profile, parse_status, source_storage_path, parsed_at")
         .eq("user_id", userId)
         .maybeSingle(),
       supabaseAdmin.from("onboarding_resume_uploads").select("storage_path").eq("user_id", userId).maybeSingle(),
@@ -289,10 +289,21 @@ async function loadOnboardingProfileForRanking(
     if (!row || row.parse_status !== "parsed") return null;
     if (!pointerRes?.data?.storage_path || pointerRes.data.storage_path !== row.source_storage_path) return null;
     const profile = normalizeStoredProfile(row.profile);
-    return hasProfileSignal(profile) ? profile : null;
+    if (!hasProfileSignal(profile)) return null;
+    return { profile, freshAt: parseFreshAt(row.parsed_at) };
   } catch {
     return null;
   }
+}
+
+/**
+ * A stored timestamp as a comparable number, or null when the row does not carry one. Null is deliberately distinct
+ * from 0: an undated row is not "very old", it is unknown, and the caller decides what an unknown timestamp loses to.
+ */
+function parseFreshAt(value: unknown): number | null {
+  if (typeof value !== "string" || value.trim().length === 0) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /**
@@ -303,7 +314,7 @@ async function loadOnboardingProfileForRanking(
 async function loadCandidateProfileForRanking(
   supabaseAdmin: any,
   userId: string
-): Promise<OnboardingResumeProfile | null> {
+): Promise<{ profile: OnboardingResumeProfile; freshAt: number | null } | null> {
   try {
     const { data, error } = await supabaseAdmin
       .from("candidate_profiles")
@@ -312,15 +323,16 @@ async function loadCandidateProfileForRanking(
       .maybeSingle();
     if (error || !data || !data.confirmed_at) return null;
     const profile = profileFromCandidateRow(data);
-    return hasProfileSignal(profile) ? profile : null;
+    if (!hasProfileSignal(profile)) return null;
+    return { profile, freshAt: parseFreshAt(data.confirmed_at) };
   } catch {
     return null;
   }
 }
 
 /**
- * Reads the user's resume signals for ranking, whichever door the resume came through. Onboarding wins when
- * both exist: it is the store parsed for this purpose, and the one the Step 2 summary describes.
+ * Reads the user's resume signals for ranking, whichever door the resume came through. When both doors answer, the
+ * NEWER one wins (see the rule below); onboarding only wins on presence when it is also at least as fresh.
  *
  * Both doors are read TOGETHER (owner, 16 Dec, measured): walked one after the other, a reader whose resume came
  * through the Resume page paid two sequential round trips for this read - the onboarding pair, then the candidate
@@ -348,8 +360,24 @@ export async function loadResumeProfileForRanking(
     timed("onboarding", loadOnboardingProfileForRanking(supabaseAdmin, userId)),
     timed("candidate", loadCandidateProfileForRanking(supabaseAdmin, userId)),
   ]);
-  // Order is the rule, not timing: the onboarding store wins whenever it has an answer.
-  return fromOnboarding ?? fromCandidate;
+  // Precedence is freshness, not presence. Presence alone let a signup parse that was FOUR DAYS OLDER than a confirmed
+  // Resume-page save win: the older profile carried no job titles, so the scorer had nothing to match, every card
+  // scored zero and the floor printed 35 on all 25. Measured 24 Dec on the affected account - onboarding parsed_at
+  // 20 Dec with 20 skills and no titles, candidate_profiles confirmed_at 24 Dec with 37 skills, onboarding won.
+  //
+  // The onboarding store still wins when it is the newer of the two, which is the path a reader takes at signup, and it
+  // wins alone when it is the only door with an answer. What it may no longer do is win while being older.
+  if (!fromOnboarding) return fromCandidate?.profile ?? null;
+  if (!fromCandidate) return fromOnboarding.profile;
+  const onboardingAt = fromOnboarding.freshAt;
+  const candidateAt = fromCandidate.freshAt;
+  // An undated onboarding row loses to a dated confirmed one: "unknown" is not evidence of being newer, and handing it
+  // the win on absence is exactly the silent preference this fix removes. The candidate door only answers with a
+  // confirmed_at, so candidateAt is the timestamp that is normally present.
+  if (onboardingAt === null) return fromCandidate.profile;
+  if (candidateAt === null) return fromOnboarding.profile;
+  // Ties go to onboarding: the two rows are as new as each other, and the signup store is the one Step 2 describes.
+  return onboardingAt >= candidateAt ? fromOnboarding.profile : fromCandidate.profile;
 }
 
 /**
