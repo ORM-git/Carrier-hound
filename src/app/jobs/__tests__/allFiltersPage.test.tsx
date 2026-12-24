@@ -92,8 +92,11 @@ describe("the All Filters drawer and the saved country", () => {
     expect(within(dialog).getByText("Country: IN")).toBeTruthy();
     fireEvent.click(within(dialog).getByText("Confirm"));
     await flush();
-    const replaced = h.router.replace.mock.calls.map((c: any[]) => String(c[0])).join(" ");
-    expect(replaced).toContain("country=IN");
+    // Read from the address bar, not from the router: a search-param change on this page is a history write (owner,
+    // 24 Dec - the address must move on the click, not when the answer lands), so a cell that watched router.replace
+    // would be pinning a mechanism the page no longer uses.
+    expect(window.location.search).toContain("country=IN");
+    expect(h.router.replace).not.toHaveBeenCalled();
   });
 });
 

@@ -636,6 +636,11 @@ function JobsPageInner() {
   // never a stale hardcoded list).
   const [suggestedSearches, setSuggestedSearches] = useState<SavedFilterPreset[] | null>(null);
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
+  // A tracker read that failed is not an empty tracker. The read already reports this (`{ apps, degraded }` at the
+  // call site), and the page dropped the flag, so a failed read filled the list with [] and the Saved/Applied tabs
+  // printed "No tracked applications yet" - a false claim about the reader's own data. Owner criterion 3, 24 Dec:
+  // an empty state is reachable only on success.
+  const [trackerReadFailed, setTrackerReadFailed] = useState(false);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
   const [appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
@@ -694,6 +699,25 @@ function JobsPageInner() {
   const [feedRequestStartedAt, setFeedRequestStartedAt] = useState<number | null>(null);
   const [bootstrapSlow, setBootstrapSlow] = useState(false);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // Owner, 24 Dec 2026 (the category chip that showed skeletons for eleven seconds and read as "nothing happens"):
+  // a filter change keeps the rows already on screen while the answer for the new question is in flight. Two keys
+  // say which question those rows answer (`feedKeyOnScreen`) and which one the page is asking now (`feedKeyAsked`).
+  // Both are state so the render is a comparison rather than a flag somebody has to remember to clear: they differ
+  // while an answer is outstanding, and they stay different if it failed, which is what puts the error card over a
+  // list the reader can no longer trust.
+  const [feedKeyOnScreen, setFeedKeyOnScreen] = useState<string | null>(null);
+  const [feedKeyAsked, setFeedKeyAsked] = useState<string | null>(null);
+  // The filter values those rows were fetched with, so the Active strip keeps naming them while the new filter is
+  // loading instead of labelling the old rows with the filter the reader just picked.
+  const [appliedFilterValues, setAppliedFilterValues] = useState<JobFilterValues | null>(null);
+  /** Rows on screen that answer a question the page is no longer asking. They stay visible (a blank column is what
+   *  the reader reported as "nothing happens"), they are never clickable, and the strip keeps the old label. */
+  const feedListStale =
+    feedKeyOnScreen !== null &&
+    feedKeyAsked !== null &&
+    feedKeyOnScreen !== feedKeyAsked &&
+    liveJobs.length > 0 &&
+    !isDegraded;
   // Query keys whose page already came back with rows but no computed score: one automatic retry each, so a
   // route that cannot score this reader never turns into a request loop.
   //
@@ -1236,6 +1260,12 @@ function JobsPageInner() {
   // The query the reader can see, without the version markers that re-key the feed when preferences or the
   // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
   const lastVisibleKeyRef = useRef<string>("");
+  // The filter values the rows on screen were fetched with, read by the response handler to fill the Active strip
+  // while a newer filter is loading. A ref because the feed effect is declared above the memo that builds it.
+  const filterValuesRef = useRef<JobFilterValues | null>(null);
+  // Who the rows on screen were fetched for. A kept list must never outlive the reader it was fetched for: a
+  // sign-out re-runs the feed, and Pro-unlocked rows held for a reader are not a guest's to see.
+  const rowsOwnerRef = useRef<string | null>(null);
 
   // The id a cold load was asked for, held across the URL-init effect's re-runs on [isPro]. The URL-sync
   // effect drops id= while the first detail read is still in flight (selectedJob is null and the read clears
@@ -1393,10 +1423,7 @@ function JobsPageInner() {
 
     const qs = current.toString();
     const newUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
-    const currentUrl = `${window.location.pathname}${window.location.search}`;
-    if (newUrl !== currentUrl) {
-      router.replace(newUrl, { scroll: false });
-    }
+    syncAddressBar(newUrl);
   }, [
     activeTab,
     debouncedSearch,
@@ -1736,6 +1763,7 @@ function JobsPageInner() {
         const trackerResult = await trackerRead;
         if (cancelled) return;
         const apps = trackerResult.apps;
+        setTrackerReadFailed(trackerResult.degraded);
         setTrackedApplications(apps);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -1804,6 +1832,7 @@ function JobsPageInner() {
     const handleTrackerUpdate = () => {
       getTrackedApplications(user?.id).then((apps) => {
         if (!cancelled) {
+          setTrackerReadFailed(false);
           setTrackedApplications(apps);
           const savedApps = apps.filter((a) => a.stage === "saved");
           setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -1811,7 +1840,11 @@ function JobsPageInner() {
           setAppliedJobIds(appliedApps.map((a) => a.jobId || "").filter(Boolean));
           setAppliedCount(appliedApps.length);
         }
-      });
+      })
+        // A failed re-read leaves the rows that are already there and says the read failed; it never empties them.
+        .catch(() => {
+          if (!cancelled) setTrackerReadFailed(true);
+        });
     };
 
     window.addEventListener("careermonke_pro_updated", handleSubUpdate);
@@ -2165,6 +2198,8 @@ function JobsPageInner() {
       jobType: requestIdentity.jobTypes,
       workModel: requestIdentity.workModel,
     });
+    // The question this run asks, in state: the render compares it with the question the rows on screen answer.
+    setFeedKeyAsked(visibleKey);
 
     if (queryKey === lastQueryKeyRef.current) {
       return;
@@ -2222,6 +2257,9 @@ function JobsPageInner() {
       setLoadingMore(false);
       setPage(restored.p);
       setLiveJobs(restored.r);
+      rowsOwnerRef.current = user?.id ?? null;
+      setFeedKeyOnScreen(visibleKey);
+      setAppliedFilterValues(filterValuesRef.current);
 
 
       setHasNextPage(restored.n);
@@ -2255,8 +2293,20 @@ function JobsPageInner() {
     // then repaint it, which is a flicker the reader reads as the site breaking. Skeletons are for a query with
     // nothing to show; a re-attempt for the same query keeps what is there. A failed re-attempt keeps the rows
     // too, and stops: the block is for when there is nothing to show.
-    const keepRowsOnScreen = liveJobsRef.current.length > 0 && visibleKey === lastVisibleKeyRef.current;
+    //
+    // Owner, 24 Dec 2026: a FILTER change keeps them too. It used to blank the column to 30 skeletons for the
+    // length of the request - 4 s on the category chip he tapped, 11 s to a full list - which is the "nothing
+    // happens at all" he reported. The rows stay, dimmed and inert (see feedListStale), and the answer replaces
+    // them when it lands. `sameVisibleQuery` is what separates "the same list, re-read" (keep it, say nothing)
+    // from "a different list, asked for" (keep it, say the strip is updating, and never let a card open).
+    const sameVisibleQuery = visibleKey === lastVisibleKeyRef.current;
     lastVisibleKeyRef.current = visibleKey;
+    const keepRowsOnScreen = liveJobsRef.current.length > 0 && rowsOwnerRef.current === (user?.id ?? null);
+    // Rows kept for the SAME question are still this question's answer, so a failure leaves them and paints no
+    // block over them (the 11 Dec rule). Rows kept for a DIFFERENT question are not, so a failure takes the error
+    // card: that state did not exist while a filter change blanked the list first and therefore never had a
+    // stale-but-plausible list to be wrong about.
+    const keptRowsAnswerThisQuestion = keepRowsOnScreen && sameVisibleQuery;
     setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
     // A reason and a wait belong to the answer that carried them: a new attempt starts unnamed, so a failure that
     // arrives without a name cannot inherit the last one's sentence.
@@ -2311,6 +2361,11 @@ function JobsPageInner() {
           lastWireRef.current = { key: wireKey, at: Date.now() };
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
+          rowsOwnerRef.current = user?.id ?? null;
+          // These rows answer the question this run asked: the strip may label them with it, and the next filter
+          // change is the only thing that can make them stale again.
+          setFeedKeyOnScreen(visibleKey);
+          setAppliedFilterValues(filterValuesRef.current);
           const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
           reportNonDeadlineDegradedAnswer(res);
           setFallbackRows(servedFallbackRows);
@@ -2375,9 +2430,10 @@ function JobsPageInner() {
           // Owner, 14 Dec: the server sets isDegraded whenever it answered degraded, rows or not. What this flag
           // decides is whether the page shows its failure block instead of the list, so the answer only counts as a
           // failure here when it left nothing to show. A fallback that carried rows renders them, and those rows
-          // carry their own marking. Rows held in memory are not rows on screen (a filter change keeps the old rows
-          // while the list shows skeletons), which is what !keepRowsOnScreen already says.
-          setIsDegraded(Boolean((res.isDegraded && res.jobs.length === 0) || isRequestFailure) && !keepRowsOnScreen);
+          // carry their own marking. Rows kept on screen for the SAME question are still that question's answer;
+          // rows kept for a different one are not, and a failure over them takes the error card. That is what
+          // !keptRowsAnswerThisQuestion says.
+          setIsDegraded(Boolean((res.isDegraded && res.jobs.length === 0) || isRequestFailure) && !keptRowsAnswerThisQuestion);
           // Facts only here, never the decision: the notice is derived at render (see showScoresNotice) so it can
           // follow a resume state that settles after this response. A reason the server already gave still wins,
           // because noticeReason prefers it.
@@ -2475,6 +2531,9 @@ function JobsPageInner() {
               if (isCurrentAttempt() && !res.error && !(res.isDegraded && res.jobs.length === 0)) {
                 liveJobsRef.current = res.jobs;
                 setLiveJobs(res.jobs);
+                rowsOwnerRef.current = user?.id ?? null;
+                setFeedKeyOnScreen(visibleKey);
+                setAppliedFilterValues(filterValuesRef.current);
                 const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
                 reportNonDeadlineDegradedAnswer(res);
                 setFallbackRows(servedFallbackRows);
@@ -2492,20 +2551,20 @@ function JobsPageInner() {
                 setIsDegraded(false);
                 setLoadingJobs(false);
               } else if (isCurrentAttempt()) {
-                setIsDegraded(!keepRowsOnScreen);
+                setIsDegraded(!keptRowsAnswerThisQuestion);
                 setLoadingJobs(false);
               }
             })
             .catch(() => {
               if (isCurrentAttempt()) {
-                setIsDegraded(!keepRowsOnScreen);
+                setIsDegraded(!keptRowsAnswerThisQuestion);
                 setLoadingJobs(false);
               }
             });
           return;
         }
         if (!isCurrentAttempt()) return;
-        setIsDegraded(!keepRowsOnScreen);
+        setIsDegraded(!keptRowsAnswerThisQuestion);
         setLoadingJobs(false);
       });
     // loadAhead is this render's closure over the same query; queryKey above owns re-running.
@@ -3319,18 +3378,18 @@ function JobsPageInner() {
   // entry, so the page looks exactly like one that is still loading. Measured on a signed-in profile 11 Dec, the
   // first card landed at 10.4s and at 22.0s, so the ceiling sits above that band and a slow page still paints.
   // Past it, show the honest error card (it carries Retry) instead of skeletons that never resolve. No length
-  // check disarms it: rows held in memory are not rows on screen (a filter change keeps the old rows while the
-  // list shows skeletons), and in that state a request that never returns must end in the error card rather than
-  // in skeletons forever.
+  // check disarms it: rows kept on screen are not this question's answer (a filter change keeps the old rows while
+  // its own request is outstanding), and in that state a request that never returns must end in the error card
+  // rather than in a dimmed list that never updates.
   useEffect(() => {
     if (isDegraded) return;
-    if (!loadingJobs && !awaitingFirstRows) return;
+    if (!loadingJobs && !awaitingFirstRows && !feedListStale) return;
     const stallTimer = setTimeout(() => {
       setIsDegraded(true);
       setLoadingJobs(false);
     }, FEED_STALL_DEADLINE_MS);
     return () => clearTimeout(stallTimer);
-  }, [isDegraded, loadingJobs, awaitingFirstRows]);
+  }, [isDegraded, loadingJobs, awaitingFirstRows, feedListStale]);
   // A background page re-ranked into the list must not move the card the reader is looking at: after the
   // DOM updates and before paint, scroll by however far that card moved (a no-op when nothing moved or
   // the browser's own scroll anchoring already held it).
@@ -3459,7 +3518,7 @@ function JobsPageInner() {
       p.delete("sortBy");
       const qs = p.toString();
       const newUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
-      router.replace(newUrl, { scroll: false });
+      syncAddressBar(newUrl);
     }
   };
 
@@ -3715,6 +3774,23 @@ function JobsPageInner() {
   // to the paywall either (that would charge a Pro for a moment of silence).
   const [awaitingPlanTap, setAwaitingPlanTap] = useState(false);
   const pendingTapJobRef = useRef<LiveJob | null>(null);
+
+  /** Re-read the tracker after a failed read, from the panel that says the read failed. */
+  const reloadTracker = async () => {
+    if (!user?.id) return;
+    try {
+      const apps = await getTrackedApplications(user.id);
+      setTrackerReadFailed(false);
+      setTrackedApplications(apps);
+      const savedApps = apps.filter((a) => a.stage === "saved");
+      setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
+      const appliedApps = apps.filter((a) => a.stage === "applied");
+      setAppliedJobIds(appliedApps.map((a) => a.jobId || "").filter(Boolean));
+      setAppliedCount(appliedApps.length);
+    } catch {
+      setTrackerReadFailed(true);
+    }
+  };
 
   const handleSelectJob = async (job: LiveJob) => {
     // Owner, 15 Dec: "koi b job me tap kare to paywall aana chahiye" - including inside the demo, where the cards are
@@ -4193,6 +4269,7 @@ function JobsPageInner() {
     effectiveViewHiddenJobs,
     sortBy,
   ]);
+  filterValuesRef.current = filterValues;
 
   // The badge on the All Filters button and the count in the drawer header are one number (audit, 13 Dec: the button
   // read 1 while the header read 2 for the same state). The drawer seeds its Country control from the saved country,
@@ -4697,6 +4774,10 @@ function JobsPageInner() {
                 {/* Contract assertions: sticky top-[64px] z-tk-sticky Active: Clear all mobileFiltersOpen SlidersHorizontal aria-label="Sort by" */}
                 <JobFilterBar
                   filters={filterValues}
+                  // While the reader's newest filter is loading over a list that is still the previous one, the strip
+                  // keeps naming the previous one and says it is updating. Labelling old rows with a filter they were
+                  // not fetched with is the one thing the strip must never do (owner, 24 Dec).
+                  appliedFilters={feedListStale ? appliedFilterValues : null}
                   search={search}
                   onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
@@ -4840,6 +4921,23 @@ function JobsPageInner() {
                       </span>
                     </div>
                   ) : null}
+                  {feedListStale && (
+                    /* The click's own answer, in the place the reader is looking. The column used to go blank here for
+                       the length of the request (4 s to 11 s measured on live, 24 Dec), which is what "nothing happens
+                       at all" meant. The cards below stay, dimmed and inert, until the new answer replaces them. */
+                    <div
+                      data-testid="feed-updating"
+                      role="status"
+                      aria-live="polite"
+                      className="text-xs text-[#475569] px-1 py-0.5 flex items-center gap-2"
+                    >
+                      <span
+                        className="h-3 w-3 rounded-full border-2 border-[#CBD5E1] border-t-[#2563EB] animate-spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                      <span>Updating results…</span>
+                    </div>
+                  )}
                   {loadingJobs || awaitingFirstRows ? (
                     /* Skeleton Loader matching layout exactly */
                     <div className="space-y-3" data-testid="jobs-skeleton-list">
@@ -4920,6 +5018,36 @@ function JobsPageInner() {
                             <span>{feedRetryWaitSeconds > 0 ? `Retry in ${feedRetryWaitSeconds}s` : "Retry"}</span>
                           </button>
                         )}
+                      </div>
+                    </div>
+                  ) : trackerReadFailed && (activeTab === "saved" || activeTab === "liked" || activeTab === "applied") && displayedJobs.length === 0 ? (
+                    /* The reader's own stored list, and the read that would fill it failed. The empty state below is
+                       reachable only on success: "No tracked applications yet" is a claim about the reader's data, and
+                       a failed query is not evidence for it. */
+                    <div
+                      data-testid="tracker-read-failed"
+                      role="alert"
+                      className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none"
+                    >
+                      <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+                        <AlertCircle className="w-6 h-6" />
+                      </div>
+                      <h3 className="text-base font-bold text-[#0F172A]">
+                        {activeTab === "applied" ? "Couldn't load your applications" : "Couldn't load your saved jobs"}
+                      </h3>
+                      <p className="text-xs text-[#475569] max-w-sm mx-auto" data-testid="tracker-read-failed-copy">
+                        {appliedCount > 0 && activeTab === "applied"
+                          ? `Your tracker shows ${appliedCount} application${appliedCount === 1 ? "" : "s"}. Reading them failed just now, so this is not an empty list.`
+                          : "Reading your tracker failed just now. This is not an empty list - your saved jobs and applications are still there."}
+                      </p>
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() => void reloadTracker()}
+                          className="inline-flex items-center justify-center h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold"
+                        >
+                          Retry
+                        </button>
                       </div>
                     </div>
                   ) : displayedJobs.length === 0 && !onDemoAddress && !(canLoadMore && (loadMoreError || autoLoadPaused)) ? (
@@ -5068,6 +5196,13 @@ function JobsPageInner() {
                             data-testid="job-card"
                             data-job-id={job.id}
                             data-tour={index === 0 ? "tour-job-details" : undefined}
+                            // Rows kept while a newer filter loads are the PREVIOUS list: they are not clickable,
+                            // because a tap would open a job the reader has already filtered away, and they say so
+                            // to assistive tech. pointer-events-none covers the mouse; the handler guard covers
+                            // Enter, a stray programmatic click, and the children's own buttons.
+                            data-feed-stale={feedListStale ? "true" : undefined}
+                            aria-busy={feedListStale || undefined}
+                            aria-disabled={feedListStale || undefined}
                             initial={shouldReduceMotion ? false : { opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={
@@ -5075,14 +5210,18 @@ function JobsPageInner() {
                                 ? { duration: 0.01 }
                                 : { duration: 0.22, delay: staggerDelay, ease: [0.22, 1, 0.36, 1] }
                             }
-                            onClick={() => handleSelectJob(job)}
-                            tabIndex={0}
+                            onClick={() => {
+                              if (feedListStale) return;
+                              handleSelectJob(job);
+                            }}
+                            tabIndex={feedListStale ? -1 : 0}
                             onKeyDown={(e) => {
+                              if (feedListStale) return;
                               if (e.key === "Enter" && e.target === e.currentTarget) {
                                 handleSelectJob(job);
                               }
                             }}
-                            className="group bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none transition-[box-shadow,border-color] duration-200 hover:ring-[#93C5FD] focus:ring-2 focus:ring-[#93C5FD] focus:outline-none cursor-pointer min-h-fit"
+                            className={`group bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none transition-[box-shadow,border-color] duration-200 hover:ring-[#93C5FD] focus:ring-2 focus:ring-[#93C5FD] focus:outline-none min-h-fit${feedListStale ? " opacity-60 pointer-events-none select-none cursor-default" : " cursor-pointer"}`}
                           >
                             {/* Owner, 14 Dec: every card is open while the five steps run; after the pricing return
                                 only the top row is, and every other card is masked exactly as it is today. Without this
@@ -5524,6 +5663,22 @@ function JobsPageFallback() {
       </div>
     </div>
   );
+}
+
+/** Write the address bar without a router transition.
+ *
+ * Owner, 24 Dec 2026: "URL on the click, not on the response." Every change this page syncs to the URL is a
+ * query-string change on the same path, and the page reads `location.search` itself. `router.replace` in the app
+ * router is a navigation: the address only changes once the new route's render commits, and on /jobs that commit
+ * waits on the feed request - measured live, a category click left `?category=` off the address for the whole 11 s
+ * the answer took. A history write is the whole of what this page needs from it: synchronous, no server render, and
+ * replaceState still adds no entry, so Back behaves exactly as it did.
+ */
+function syncAddressBar(nextUrl: string) {
+  if (typeof window === "undefined") return;
+  const current = `${window.location.pathname}${window.location.search}`;
+  if (nextUrl === current) return;
+  window.history.replaceState(window.history.state, "", nextUrl);
 }
 
 export default function JobsPage() {

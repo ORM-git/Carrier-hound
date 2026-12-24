@@ -40,7 +40,7 @@ phone=true;window.history.replaceState(null,"","/jobs?hidden=true");render(<Jobs
 fireEvent.click(screen.getByRole("button",{name:"Open filter settings"}));await flush();
 expect(screen.queryByLabelText("View Hidden Positions")).toBeNull();
 fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Update"}));await flush();
-expect(h.router.replace.mock.calls.at(-1)?.[0]).not.toContain("hidden=true");
+expect(window.location.search).not.toContain("hidden=true");
 });
 
 it("real phone Update sends multi-facet browse options and resets pagination; discard sends nothing", async () => {

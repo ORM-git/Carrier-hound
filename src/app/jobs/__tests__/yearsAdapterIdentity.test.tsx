@@ -102,10 +102,12 @@ describe("years and list filters adapter on the page", () => {
   it("URL years= is read on load, sent, and written back", async () => {
     await mount("/jobs?years=2-5");
     expect(last().requiredYears).toEqual({ mode: "range", min: 2, max: 5 });
-    // sync keeps the same URL (no replace that drops years)
-    expect(h.router.replace.mock.calls.every((c: any[]) => String(c[0]).includes("years=2-5"))).toBe(true);
+    // The address keeps the same years (nothing drops them), read from the address bar: search params are written with
+    // history.replaceState (owner, 24 Dec - the URL moves on the click, not when the answer lands), so router.replace
+    // is never called and a cell watching it would pass on an empty list of calls.
+    expect(window.location.search).toContain("years=2-5");
     await apply({ requiredYears: { mode: "any" } });
-    expect(h.router.replace.mock.calls.some((c: any[]) => String(c[0]).includes("years=any"))).toBe(true);
+    expect(window.location.search).toContain("years=any");
   });
   it("URL years=any is explicit Any; junk is inherit", async () => {
     await mount("/jobs?years=any");
