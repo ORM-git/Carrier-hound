@@ -4,6 +4,7 @@ import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequireme
 import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
 import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
+import { bandsForExperienceValue } from "@/lib/jobs/yearsBands";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { CANDIDATE_MATCH_TERM_CAP, extractTitleTerms } from "@/lib/jobs/titleTerms";
@@ -945,6 +946,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         appendCompanyTypeParams(recParams, companyTypesInclude, companyTypesExclude);
         appendPreferenceExclusionParams(recParams, prefExclusions);
         if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
+        // The bands the Experience control asks for, in the server's own vocabulary (24 Dec 2026). Sent alongside the
+        // old value, not instead of it: the flag is off until the predicate is verified, and while it is off the server
+        // ignores this parameter and the page's own re-filter still answers the reader.
+        const experienceBands = bandsForExperienceValue(experience);
+        if (experienceBands.length) recParams.set("yearsBands", experienceBands.join(","));
         if (salaryMin) recParams.set("salaryMin", String(salaryMin));
         if (salaryMin && options.belowFloor) recParams.set("belowFloor", "1");
         if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
@@ -1192,6 +1198,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
+      const searchExperienceBands = bandsForExperienceValue(experience);
+      if (searchExperienceBands.length) params.set("yearsBands", searchExperienceBands.join(","));
       if (salaryMin && options.belowFloor) params.set("belowFloor", "1");
       if (salaryMin) {
         params.set("salaryMin", String(salaryMin));

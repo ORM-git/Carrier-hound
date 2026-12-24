@@ -28,8 +28,49 @@ export function parseYearsBands(raw: string | null | undefined): string[] {
   return out;
 }
 
-/** `or(...)` expression: any selected band overlaps the job's stated range. null when nothing selected. */
+/**
+ * The row must STATE years before any band can match it (24 Dec 2026).
+ *
+ * `buildRequiredYearsClause` is deliberately null-tolerant: for a saved years range a job that states nothing is kept,
+ * because "no requirement stated" is not a requirement the reader failed. A BAND is a different question - "show me
+ * jobs that ask for 3-5 years" - and a job that states no years has not been shown to ask for anything. The client
+ * (`leanList.ts`, `statedYearsRange`) already answers this way, and the two layers must not disagree about the same
+ * band: the server would keep a null-year row and the client would then drop it, so the same filter would behave
+ * differently depending on which layer got there first.
+ */
+const STATES_YEARS = "or(min_experience_years.not.is.null,max_experience_years.not.is.null)";
+
+/** One band as an overlap clause over a row that states years. Null when the band restricts nothing. */
+function bandClause(band: RequiredYearsRange): string | null {
+  const clause = buildRequiredYearsClause(band);
+  return clause ? clause : null;
+}
+
+/**
+ * `and(...)` expression: the row states years AND its stated range overlaps any selected band.
+ *
+ * Null when nothing is selected. Rows with no stated years do not match - see STATES_YEARS above, and the flag's
+ * description in `flags.ts`, which says the same thing.
+ */
 export function yearsBandsOrExpression(bands: string[]): string | null {
-  const clauses = bands.map((b) => buildRequiredYearsClause(YEARS_BANDS[b])).filter((c): c is string => Boolean(c));
-  return clauses.length ? clauses.join(",") : null;
+  const clauses = bands.map((b) => bandClause(YEARS_BANDS[b])).filter((c): c is string => Boolean(c));
+  if (!clauses.length) return null;
+  return `and(${STATES_YEARS},or(${clauses.join(",")}))`;
+}
+
+/**
+ * The bands a reader's Experience control value asks for, so the client sends the same vocabulary the server reads.
+ *
+ * The control's values are the four the drawer and the bar have always shown; the bands are the server's own tokens.
+ * "5+ Years" is two bands because it has no upper bound: 5-8 and 8+ together are "5 or more". A value that is not a
+ * band ("All Experience") maps to nothing, so no parameter is sent and the flag has nothing to gate.
+ */
+export function bandsForExperienceValue(value: string | null | undefined): string[] {
+  const v = (value || "").trim().toLowerCase();
+  if (!v || v === "all" || v === "all experience") return [];
+  if (v.startsWith("1-3")) return ["1-3"];
+  if (v.startsWith("3-5")) return ["3-5"];
+  if (v.startsWith("5+")) return ["5-8", "8+"];
+  if (v.startsWith("8+")) return ["8+"];
+  return [];
 }

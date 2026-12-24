@@ -141,7 +141,7 @@ export const FLAGS: readonly FlagDefinition[] = [
   { envVar: "RECOMMENDED_FILTERED_DB_PAGING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended: with explicit filters the feed is filtered, ordered and paged in the database instead of the ranked pool; with no filters the feed continues past the ranked pool (~265) with DB-paged newest-first rows excluding shown ids. Bypasses guest/shared caches while on (watch DB load). Needs a live check past row 1000 before enabling. OFF = old pool behavior." },
   { envVar: "EXPERIENCE_BANDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/search yearsBands param (0-1,1-3,3-5,5-8,8+, multi-select): overlap with jobs.min/max_experience_years; jobs stating no years are kept. Needs the service key and the experience columns. OFF = param ignored." },
+    description: "/api/jobs/search and /api/jobs/recommended yearsBands param (0-1,1-3,3-5,5-8,8+, multi-select): the row must STATE years and its stated range must overlap a selected band - a job that states no years belongs to no band, which is what the client already does. Needs the service key and the experience columns. OFF = param ignored." },
   { envVar: "SALARY_MIN_NORMALIZED_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Min-salary filter in /api/jobs/search and /api/jobs/recommended compares USD-per-year against each row's own currency and period (static FX table). OFF = raw salary_min >= value, as before." },
   { envVar: "BOARD_SELF_HEAL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
