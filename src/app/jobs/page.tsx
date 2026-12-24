@@ -118,6 +118,7 @@ import { filtersLocked } from "@/lib/jobs/filterLock";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
+import { savedCategorySeed } from "@/lib/preferences/categorySeed";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -622,6 +623,17 @@ function JobsPageInner() {
     salaryFloorSeededRef.current = true;
     const seed = savedSalaryFloorSeed(requestSearch, preferences.minSalary);
     if (seed) setSelectedSalaryMin(seed);
+  }, [preferences, requestSearch]);
+
+  // Owner, 19 Dec 2026: he chose Sales in onboarding and a plain /jobs arrival showed Engineering, because the saved
+  // categories were written but never read by the control that applies them. Seeded from the saved row only when the
+  // request named none - the reader's own click and reload still win (see categorySeed.ts).
+  const categorySeededRef = useRef(false);
+  useEffect(() => {
+    if (categorySeededRef.current || !preferences) return;
+    categorySeededRef.current = true;
+    const seed = savedCategorySeed(requestSearch, preferences.categories);
+    if (seed) setSelectedCategory(seed);
   }, [preferences, requestSearch]);
 
   // Clear all/presets reset the session, not the account. Keep the empty sentinel when
