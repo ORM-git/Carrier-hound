@@ -35,10 +35,19 @@ const MAX_VALUE_LENGTH = 120;
  * "C/C++ Engineer"), so a comma inside a name is the one thing that cannot survive: it is the separator. Callers
  * that need an exact pill containing a comma send it as the only value, which this keeps whole.
  */
+/**
+ * Multi-value separator (24 Dec 2026). Twelve pill names carry a comma - "Machine Learning, Deep Learning",
+ * "Product Manager, B2B/SaaS" - so a comma-joined list cannot carry them: the picker joins a multi-pill selection
+ * with a pipe instead, and the pipe is the separator whenever one is present. A single pill (or an older
+ * comma-joined link) has no pipe and keeps splitting on the comma, so nothing already in the wild changes meaning.
+ */
+export const JOB_FUNCTION_LIST_SEPARATOR = "|";
+
 export function parseJobFunctionNames(raw: string | null | undefined): string[] {
   if (!raw) return [];
   const out: string[] = [];
-  for (const part of raw.split(",")) {
+  const separator = raw.includes(JOB_FUNCTION_LIST_SEPARATOR) ? JOB_FUNCTION_LIST_SEPARATOR : ",";
+  for (const part of raw.split(separator)) {
     const value = part.trim().replace(/\s+/g, " ");
     if (!value || value.toLowerCase() === "all") continue;
     if (value.length > MAX_VALUE_LENGTH) continue;

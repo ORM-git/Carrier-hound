@@ -751,6 +751,36 @@ paths:
         "200": { description: Category, section and pill counts }
         "404": { description: Flag off, or the counts function is not deployed }
         "503": { description: Service unavailable (no admin client) }
+  /api/jobs/job-functions/count:
+    get:
+      tags: [jobs]
+      summary: The one count the job function flyout's Confirm button shows
+      description: |
+        Counted through the same relation the feed reads (`jobs_matching_job_function_count`), so the number on the
+        confirm button and the list the feed returns cannot disagree. The shape is `{ ok, count, reason? }`.
+
+        Answers `{ ok: true, count: null, reason: "no-filter" }` when no job-function parameter is present, and
+        `{ ok: false, error: "unavailable" }` when the count cannot answer inside the RPC's 900ms statement timeout -
+        the control then shows no number at all rather than a partial or stale one. Answers 404 while
+        JOB_FUNCTION_PILL_FILTER_ENABLED is not the exact string "true", and 404 `not deployed` when the function is
+        not in the database yet. A number that answered is Cache-Control public, s-maxage=120,
+        stale-while-revalidate=60; every other answer is no-store.
+      parameters:
+        - name: jobFunctionCategory
+          in: query
+          required: false
+          schema: { type: string }
+        - name: jobFunctionSection
+          in: query
+          required: false
+          schema: { type: string }
+        - name: jobFunctionPill
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: A count, or an explicit no-filter / unavailable answer }
+        "404": { description: Flag off, or the count function is not deployed }
   /api/jobs/search:
     get:
       tags: [jobs]
