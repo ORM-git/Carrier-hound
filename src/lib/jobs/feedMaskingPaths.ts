@@ -173,6 +173,12 @@ export const FEED_PATHS: FeedPath[] = [
     proves: (source) => !source.includes("comp_masked"),
   },
   {
+    file: "src/app/api/jobs/job-functions/count/route.ts",
+    kind: "no-rows",
+    why: "the job-function count: one number from jobs_matching_job_function_count, no row served and nothing to mask",
+    proves: (source) => !source.includes("comp_masked"),
+  },
+  {
     file: "src/app/api/jobs/skill-suggestions/route.ts",
     kind: "no-rows",
     why: "skill suggestions, no rows",
