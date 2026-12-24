@@ -38,6 +38,11 @@ export function activeFilterGroupCount(values: ActiveFilterValues, opts: { years
     (on(values.countryCode) ? 1 : 0) +
     (on(values.location) ? 1 : 0) +
     (on(values.category) ? 1 : 0) +
+    // The taxonomy pick, which the bar writes instead of `category` since 24 Dec 2026. Without it a reader whose only
+    // filter was a job function had a count of 0, so the Active strip did not render at all - the pick applied, the
+    // request carried it, and nothing on the page said so (live, 24 Dec: the deterministic half of the direct-load
+    // report). One group, because the three levels are one control.
+    (on(values.jobFunctionCategory) || on(values.jobFunctionSection) || on(values.jobFunctionPill) ? 1 : 0) +
     (on(values.level) ? 1 : 0) +
     (on(values.jobType) ? 1 : 0) +
     (on(values.workModel) ? 1 : 0) +
