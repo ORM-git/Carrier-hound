@@ -36,6 +36,53 @@ describe("row 78 source-run evidence wiring helper", () => {
       .toEqual({ complete: false, reason: "empty_without_reported_total" });
   });
 
+  it("a report with no pages is not page evidence: the aggregate page is used and any total is kept", () => {
+    // prepareFetchContext creates the report object every adapter writes into, so an adapter that writes nothing
+    // leaves `pages` empty. Recording that as `no_pages` said "this fetch produced no pages" about a fetch that
+    // fetched and mapped - the opposite of what happened. It falls back to the aggregate single page instead.
+    const empty = buildSourceRunEvidence({
+      ...base,
+      outcome: { ok: true, fetched: 20, mapped: 18 },
+      report: { pages: [], reportedTotal: null },
+    });
+    expect(empty.pages).toEqual([{ index: 0, status: "ok", httpStatus: null, jobsReturned: 20 }]);
+    expect(empty.completeness).toEqual({ complete: false, reason: "total_unknown" });
+
+    // A single-request source that reports a total but no page accounting can still earn a complete verdict: the
+    // aggregate page's returned count is the fetched count, and the total agrees with both counts.
+    const withTotal = buildSourceRunEvidence({
+      ...base,
+      outcome: { ok: true, fetched: 169, mapped: 169 },
+      report: { pages: [], reportedTotal: 169 },
+    });
+    expect(withTotal.reportedTotal).toBe(169);
+    expect(withTotal.completeness).toEqual({ complete: true, reason: "all_pages_ok_total_matches" });
+
+    // And a total that disagrees is still incomplete: the fallback does not invent agreement.
+    const mismatch = buildSourceRunEvidence({
+      ...base,
+      outcome: { ok: true, fetched: 120, mapped: 120 },
+      report: { pages: [], reportedTotal: 169 },
+    });
+    expect(mismatch.completeness).toEqual({ complete: false, reason: "total_mismatch" });
+  });
+
+  it("a report with real page attempts is used verbatim, not replaced by the aggregate page", () => {
+    const e = buildSourceRunEvidence({
+      ...base,
+      outcome: { ok: true, fetched: 50, mapped: 50 },
+      report: {
+        pages: [
+          { index: 0, status: "ok", httpStatus: 200, jobsReturned: 25 },
+          { index: 1, status: "ok", httpStatus: 200, jobsReturned: 25 },
+        ],
+        reportedTotal: 50,
+      },
+    });
+    expect(e.pages).toHaveLength(2);
+    expect(e.completeness).toEqual({ complete: true, reason: "all_pages_ok_total_matches" });
+  });
+
   it("a failed run is page_error evidence with zero mapped jobs", () => {
     const e = buildSourceRunEvidence({ ...base, outcome: { ok: false } });
     expect(e.pages).toEqual([{ index: 0, status: "error", httpStatus: null, jobsReturned: 0 }]);
