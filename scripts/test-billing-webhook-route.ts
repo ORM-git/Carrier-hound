@@ -67,6 +67,15 @@ interface MockDbState {
     expectedMode?: string;
     amountPaise?: number | null;
   }>;
+  /** Calls to extend_subscription_to_gateway_period (24 Dec: access must not end before the paid period). */
+  rpcPeriodCalls?: Array<{
+    subId: string;
+    periodStart?: string | null;
+    periodEnd?: string | null;
+    expectedMode?: string;
+  }>;
+  /** When set, the period-extension RPC answers with this error instead of applying. */
+  rpcPeriodError?: { code?: string; message?: string } | null;
   errors?: {
     paymentOrdersLookup?: Error;
     subscriptionsLookup?: Error;
@@ -443,6 +452,35 @@ function createMockSupabase(db: MockDbState) {
             current_period_end: newEnd,
             payment_id: args.p_payment_id,
           },
+          error: null,
+        };
+      }
+
+      if (fnName === "extend_subscription_to_gateway_period") {
+        db.rpcPeriodCalls = db.rpcPeriodCalls || [];
+        db.rpcPeriodCalls.push({
+          subId: args.p_razorpay_subscription_id,
+          periodStart: args.p_period_start,
+          periodEnd: args.p_period_end,
+          expectedMode: args.p_expected_mode,
+        });
+
+        if (db.rpcPeriodError) {
+          return { data: null, error: db.rpcPeriodError };
+        }
+
+        const target = Array.from(db.subscriptions?.values() || []).find(
+          (s) => s.subscription_id === args.p_razorpay_subscription_id
+        );
+        if (!target) {
+          return { data: { success: false, code: "SUBSCRIPTION_NOT_FOUND" }, error: null };
+        }
+        const previous = target.current_period_end ? new Date(target.current_period_end).getTime() : 0;
+        const incoming = new Date(args.p_period_end).getTime();
+        const newEnd = Math.max(previous, incoming);
+        target.current_period_end = new Date(newEnd).toISOString();
+        return {
+          data: { success: true, changed: newEnd !== previous, current_period_end: target.current_period_end },
           error: null,
         };
       }
@@ -1218,36 +1256,361 @@ async function runTestSuite() {
   });
 
   // 15. Auto-Renewal & Subscription Lifecycle Events
-  await runTest("25. Dormancy: subscription events ignored with 200 AUTORENEW_DISABLED when NEXT_PUBLIC_AUTORENEW_ENABLED is off", async () => {
+  /* 24 Dec: the flag gates creating a mandate, never honouring one. This test used to assert the opposite -
+     that every subscription.* event was answered 200 {ignored: AUTORENEW_DISABLED} while the flag was off. That
+     answer is what Razorpay treats as delivered, so a charged customer would never be retried and never granted
+     access. The three assertions below are the regression guard: the event reaches the RPC, a paid cycle on a
+     bound mandate grants, and nothing is ever reported as ignored for being dormant. */
+  await runTest("25. Flag off still PROCESSES a subscription event (no 200 ack-and-ignore)", async () => {
     delete process.env.NEXT_PUBLIC_AUTORENEW_ENABLED;
-    const mockDb: MockDbState = {
+
+    // (a) A paid cycle on a mandate we do not own: processed, refused on the merits, never silently acked.
+    const unboundDb: MockDbState = {
+      orders: new Map(),
+      subscriptions: new Map(),
+      webhookEvents: new Set(),
+      failedEvents: [],
+      rpcFulfilCalls: [],
+      rpcRenewalCalls: [],
+    };
+    const paidBody = JSON.stringify({
+      event: "subscription.charged",
+      payload: {
+        subscription: { entity: { id: "sub_dormant_1" } },
+        payment: { entity: { id: "pay_dormant_1" } },
+      },
+    });
+    const paidRes = await POST(
+      buildMockRequest({
+        body: paidBody,
+        eventId: "evt_dormant_charged",
+        signature: computeHmacSignature(paidBody, TEST_WEBHOOK_SECRET),
+        mockDb: unboundDb,
+      })
+    );
+    assert.strictEqual(paidRes.status, 404);
+    const paidJson = await paidRes.json();
+    assert.strictEqual(paidJson.code, "SUBSCRIPTION_NOT_FOUND");
+    assert.notStrictEqual(paidJson.reason, "AUTORENEW_DISABLED");
+    assert.strictEqual(unboundDb.rpcRenewalCalls!.length, 1, "the paid event must reach fulfilment while the flag is off");
+
+    // (b) Lifecycle events on an unbound mandate are still evaluated, not dropped for dormancy.
+    const lifecycleDb: MockDbState = {
       orders: new Map(),
       subscriptions: new Map(),
       webhookEvents: new Set(),
       failedEvents: [],
       rpcFulfilCalls: [],
     };
-    for (const evt of ["subscription.activated", "subscription.charged", "subscription.pending", "subscription.halted", "subscription.cancelled"]) {
+    for (const evt of ["subscription.pending", "subscription.halted", "subscription.cancelled"]) {
       const body = JSON.stringify({
         event: evt,
-        payload: {
-          subscription: { entity: { id: "sub_dormant_1" } },
-          payment: { entity: { id: "pay_dormant_1" } },
-        },
+        payload: { subscription: { entity: { id: "sub_dormant_2" } } },
       });
-      const req = buildMockRequest({
-        body,
-        eventId: `evt_dormant_${evt}`,
-        signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
-        mockDb,
-      });
-      const res = await POST(req);
+      const res = await POST(
+        buildMockRequest({
+          body,
+          eventId: `evt_dormant_${evt}`,
+          signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
+          mockDb: lifecycleDb,
+        })
+      );
       assert.strictEqual(res.status, 200);
       const json = await res.json();
       assert.strictEqual(json.received, true);
-      assert.strictEqual(json.ignored, true);
-      assert.strictEqual(json.reason, "AUTORENEW_DISABLED");
+      assert.strictEqual(json.reason, "UNBOUND_MANDATE");
+      assert.notStrictEqual(json.reason, "AUTORENEW_DISABLED");
     }
+
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+  });
+
+  await runTest("25b. Flag off, bound mandate, paid cycle: access is granted anyway", async () => {
+    delete process.env.NEXT_PUBLIC_AUTORENEW_ENABLED;
+    const mockDb: MockDbState = {
+      orders: new Map([
+        [
+          "sub_rzp_flagoff",
+          {
+            id: "order_flagoff",
+            provider_order_id: "sub_rzp_flagoff",
+            user_id: "user_flagoff",
+            provider: "razorpay",
+            mode: "test",
+            status: "paid",
+            amount_paise: PLAN_PRICING.monthly.price_paise,
+            plan_code: "monthly",
+          },
+        ],
+      ]),
+      subscriptions: new Map([
+        [
+          "sub_row_flagoff",
+          {
+            id: "sub_row_flagoff",
+            subscription_id: "sub_rzp_flagoff",
+            user_id: "user_flagoff",
+            plan_id: "monthly",
+            status: "active",
+            current_period_end: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+            metadata: { mode: "test", processed_payments: ["pay_flagoff_1"] },
+          },
+        ],
+      ]),
+      webhookEvents: new Set(),
+      failedEvents: [],
+      rpcFulfilCalls: [],
+      rpcRenewalCalls: [],
+    };
+    const body = JSON.stringify({
+      event: "subscription.charged",
+      payload: {
+        subscription: { entity: { id: "sub_rzp_flagoff" } },
+        payment: { entity: { id: "pay_flagoff_2", amount: PLAN_PRICING.monthly.price_paise } },
+      },
+    });
+    const res = await POST(
+      buildMockRequest({
+        body,
+        eventId: "evt_flagoff_charged",
+        signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
+        mockDb,
+      })
+    );
+    assert.strictEqual(res.status, 200);
+    const json = await res.json();
+    assert.strictEqual(json.fulfilled, true, "a charged cycle must grant access with the flag off");
+    assert.strictEqual(json.renewed, true);
+    assert.strictEqual(mockDb.rpcRenewalCalls!.length, 1);
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+  });
+
+  await runTest("25c. The gateway's paid period is passed to the RPC and can outlast the plan day count", async () => {
+    // 31-day month, 30-day plan: the reader paid through the gateway's end date, so access must reach it.
+    const gatewayEnd = new Date(Date.now() + 31 * 24 * 60 * 60 * 1000);
+    const mockDb: MockDbState = {
+      orders: new Map([
+        [
+          "sub_rzp_period",
+          {
+            id: "order_period",
+            provider_order_id: "sub_rzp_period",
+            user_id: "user_period",
+            provider: "razorpay",
+            mode: "test",
+            status: "paid",
+            amount_paise: PLAN_PRICING.monthly.price_paise,
+            plan_code: "monthly",
+          },
+        ],
+      ]),
+      subscriptions: new Map([
+        [
+          "sub_row_period",
+          {
+            id: "sub_row_period",
+            subscription_id: "sub_rzp_period",
+            user_id: "user_period",
+            plan_id: "monthly",
+            status: "active",
+            // Lapsed a day ago, so the 30-day grant starts from now and lands a day short of the paid period.
+            current_period_end: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+            metadata: { mode: "test" },
+          },
+        ],
+      ]),
+      webhookEvents: new Set(),
+      failedEvents: [],
+      rpcFulfilCalls: [],
+      rpcRenewalCalls: [],
+      rpcPeriodCalls: [],
+    };
+    const body = JSON.stringify({
+      event: "subscription.charged",
+      payload: {
+        subscription: {
+          entity: {
+            id: "sub_rzp_period",
+            current_start: Math.floor(Date.now() / 1000),
+            current_end: Math.floor(gatewayEnd.getTime() / 1000),
+          },
+        },
+        payment: { entity: { id: "pay_period_1", amount: PLAN_PRICING.monthly.price_paise } },
+      },
+    });
+    const res = await POST(
+      buildMockRequest({
+        body,
+        eventId: "evt_period_charged",
+        signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
+        mockDb,
+      })
+    );
+    assert.strictEqual(res.status, 200);
+    const json = await res.json();
+    assert.strictEqual(json.periodExtended, true);
+    assert.strictEqual(mockDb.rpcPeriodCalls!.length, 1, "the gateway period must reach the extension RPC");
+    assert.strictEqual(mockDb.rpcPeriodCalls![0].subId, "sub_rzp_period");
+    assert.strictEqual(
+      new Date(mockDb.rpcPeriodCalls![0].periodEnd!).getTime(),
+      new Date(Math.floor(gatewayEnd.getTime() / 1000) * 1000).getTime(),
+      "the gateway's own current_end must be what we store, not a recomputed one"
+    );
+    const storedEnd = new Date(mockDb.subscriptions!.get("sub_row_period")!.current_period_end!).getTime();
+    assert.ok(
+      Math.abs(storedEnd - gatewayEnd.getTime()) < 2000,
+      `access must reach the paid period end (${new Date(storedEnd).toISOString()} vs ${gatewayEnd.toISOString()})`
+    );
+  });
+
+  await runTest("25d. A duplicate paid event does not extend the period twice", async () => {
+    const mockDb: MockDbState = {
+      orders: new Map([
+        [
+          "sub_rzp_dupe",
+          {
+            id: "order_dupe",
+            provider_order_id: "sub_rzp_dupe",
+            user_id: "user_dupe",
+            provider: "razorpay",
+            mode: "test",
+            status: "paid",
+            amount_paise: PLAN_PRICING.monthly.price_paise,
+            plan_code: "monthly",
+          },
+        ],
+      ]),
+      subscriptions: new Map([
+        [
+          "sub_row_dupe",
+          {
+            id: "sub_row_dupe",
+            subscription_id: "sub_rzp_dupe",
+            user_id: "user_dupe",
+            plan_id: "monthly",
+            status: "active",
+            current_period_end: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+            metadata: { mode: "test" },
+          },
+        ],
+      ]),
+      webhookEvents: new Set(),
+      failedEvents: [],
+      rpcFulfilCalls: [],
+      rpcRenewalCalls: [],
+      rpcPeriodCalls: [],
+    };
+    const body = JSON.stringify({
+      event: "subscription.charged",
+      payload: {
+        subscription: { entity: { id: "sub_rzp_dupe" } },
+        payment: { entity: { id: "pay_dupe_1", amount: PLAN_PRICING.monthly.price_paise } },
+      },
+    });
+
+    const first = await POST(
+      buildMockRequest({
+        body,
+        eventId: "evt_dupe_first",
+        signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
+        mockDb,
+      })
+    );
+    assert.strictEqual(first.status, 200);
+    const afterFirst = mockDb.subscriptions!.get("sub_row_dupe")!.current_period_end;
+
+    const second = await POST(
+      buildMockRequest({
+        body,
+        eventId: "evt_dupe_second",
+        signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
+        mockDb,
+      })
+    );
+    assert.strictEqual(second.status, 200);
+    const secondJson = await second.json();
+    assert.strictEqual(secondJson.alreadyProcessed, true, "the same payment_id must be recognised as processed");
+    assert.strictEqual(
+      mockDb.subscriptions!.get("sub_row_dupe")!.current_period_end,
+      afterFirst,
+      "a duplicate delivery must not add a second period"
+    );
+  });
+
+  await runTest("25e. A period-extension failure asks Razorpay to retry; a missing migration does not block the grant", async () => {
+    const buildDb = (rpcPeriodError: { code?: string; message?: string } | null): MockDbState => ({
+      orders: new Map([
+        [
+          "sub_rzp_period_err",
+          {
+            id: "order_period_err",
+            provider_order_id: "sub_rzp_period_err",
+            user_id: "user_period_err",
+            provider: "razorpay",
+            mode: "test",
+            status: "paid",
+            amount_paise: PLAN_PRICING.monthly.price_paise,
+            plan_code: "monthly",
+          },
+        ],
+      ]),
+      subscriptions: new Map([
+        [
+          "sub_row_period_err",
+          {
+            id: "sub_row_period_err",
+            subscription_id: "sub_rzp_period_err",
+            user_id: "user_period_err",
+            plan_id: "monthly",
+            status: "active",
+            current_period_end: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            metadata: { mode: "test" },
+          },
+        ],
+      ]),
+      webhookEvents: new Set(),
+      failedEvents: [],
+      rpcFulfilCalls: [],
+      rpcRenewalCalls: [],
+      rpcPeriodCalls: [],
+      rpcPeriodError,
+    });
+    const body = JSON.stringify({
+      event: "subscription.charged",
+      payload: {
+        subscription: {
+          entity: {
+            id: "sub_rzp_period_err",
+            current_end: Math.floor((Date.now() + 31 * 24 * 60 * 60 * 1000) / 1000),
+          },
+        },
+        payment: { entity: { id: "pay_period_err_1", amount: PLAN_PRICING.monthly.price_paise } },
+      },
+    });
+
+    const missingDb = buildDb({ code: "42883", message: "function does not exist" });
+    const missingRes = await POST(
+      buildMockRequest({
+        body,
+        eventId: "evt_period_missing_fn",
+        signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
+        mockDb: missingDb,
+      })
+    );
+    assert.strictEqual(missingRes.status, 200, "an unapplied migration must not stop a paid cycle from granting");
+    assert.strictEqual((await missingRes.json()).fulfilled, true);
+
+    const failingDb = buildDb({ code: "XX000", message: "deadlock detected" });
+    const failingRes = await POST(
+      buildMockRequest({
+        body,
+        eventId: "evt_period_failing",
+        signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
+        mockDb: failingDb,
+      })
+    );
+    assert.strictEqual(failingRes.status, 500);
+    assert.strictEqual((await failingRes.json()).code, "PERIOD_EXTEND_FAILED");
   });
 
   // Enable auto-renew for remaining tests
