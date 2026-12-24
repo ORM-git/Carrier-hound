@@ -141,7 +141,7 @@ const TECHNICAL_SKILL = /^(?:Python|Java|JavaScript|TypeScript|C\+\+|C#|Go|Golan
  * cue is in the sentence itself, not in a section heading: both live examples sit in body prose with no heading above
  * them. A sentence with no such cue keeps its skills, so "you will use the OpenAI API" survives.
  */
-const COMPANY_MENTION_RE = /\b(?:trusted by|used by|customers? include|our customers|partnered with|partners? include|customer logos?|logo wall|backed by|investors include|companies\s+\(?including)|\(including\b/i;
+const COMPANY_MENTION_RE = /\b(?:trusted by|used by|customers? include|our customers|partnered with|partners? include|customer logos?|logo wall|backed by|investors include|companies\s+\(?including|the company behind|representation of|on behalf of|our clients?|for our clients?|brand language|products and brand|our product|our platform)|\(including\b/i;
 
 /**
  * Rule 4 (24 Dec 2026): a page that is not a posting.
@@ -165,6 +165,7 @@ const ORDINARY_WORD_SKILLS = new Set([
   "Operations Management", "Product Management", "Market Research", "Content Strategy", "Copywriting",
   "Prototyping", "Wireframing", "Performance Optimization", "Data Analysis", "Data Visualization",
   "Data Modeling", "Valuation", "Financial Analysis", "Financial Modeling", "Business Development",
+  "Bash", "Shell",
 ]);
 /**
  * 24 Dec: the field each ordinary word belongs to, used to admit it when the TITLE is already in that field.
@@ -180,6 +181,8 @@ const ORDINARY_WORD_FIELD: Record<string, RegExp> = {
   "Market Research": /\b(?:marketing|growth|brand|research|insights?|strategy|product)\b/i,
   Recruiting: /\b(?:hr|human\s+resources?|people|talent|recruit\w*|staffing)\b/i,
   "Business Development": /\b(?:business\s+development|sales|partnerships?|account\s+management|growth)\b/i,
+  Bash: /\b(?:devops|sre|engineer\w*|developer|linux|sysadmin|platform|data|software|backend|back-end|infrastructure)\b/i,
+  Shell: /\b(?:devops|sre|engineer\w*|developer|linux|sysadmin|platform|data|software|backend|back-end|infrastructure)\b/i,
 };
 
 const REQUIREMENT_CONTEXT_RE = /\b(?:experience\s+(?:with|in|using)|proficien\w*|skilled?\s+(?:in|with)|knowledge\s+of|familiar\w*\s+with|ability\s+to|requirements?|qualifications?|you\s+will\s+(?:use|work\s+with)|must\s+have|hands-on|expertise\s+in|strong\s+\w+\s+skills?|skills?\s*(?::|include))\b/i;
@@ -324,7 +327,8 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
     const mention = skill.pattern.exec(haystack);
     if (mention) {
       const sentence = sentenceAround(haystack, mention.index);
-      if (COMPANY_MENTION_RE.test(sentence) || (companyName.length > 0 && sentence.toLowerCase().includes(companyName))) {
+      // A title hit is the role naming its own tool; only body evidence can be a client or employer mention.
+      if (!skill.pattern.test(title) && (COMPANY_MENTION_RE.test(sentence) || (companyName.length > 0 && sentence.toLowerCase().includes(companyName)))) {
         companyMentionRejected++;
         continue;
       }
