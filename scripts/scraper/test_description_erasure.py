@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 
-from scripts.scraper.engine import SupabaseSetDiffWriter
+from scripts.scraper.engine import SupabaseSetDiffWriter, should_drop_body_columns
 from scripts.scraper.fetchers import (
     build_normalized_job,
     fetch_microsoft_jobs,
@@ -91,6 +91,97 @@ class EngineUpdatePath(unittest.TestCase):
                 column, patches["row-1"],
                 f"a re-ingest that fetched no body must not send {column}: sending it erases the stored value",
             )
+
+
+class StubBody(unittest.TestCase):
+    """A shorter body is the empty case one size up (24 Dec 2026).
+
+    The empty guard landed this morning as 19fc8275e and closed the case where a run fetched nothing. A run that
+    fetches a teaser, a summary or a listing-page stub writes a body that is short but not empty, and it replaced the
+    stored one just as completely. The TS lane has refused that since 21 Dec; these cells pin the same rule on the
+    Python writer, and the empty case stays here as a regression cell so a refactor cannot quietly undo 19fc8275e.
+    """
+
+    def test_the_rule_itself(self) -> None:
+        # empty cases - the 19fc8275e regression cells
+        for empty in (None, "", "   ", "\n\t "):
+            self.assertTrue(should_drop_body_columns(empty, STORED_BODY), f"{empty!r} must not be written over a body")
+        # a stub is dropped, a fuller body is written
+        self.assertTrue(should_drop_body_columns(STORED_BODY[:40], STORED_BODY), "a shorter body must not be written")
+        self.assertFalse(should_drop_body_columns(STORED_BODY + " And a closing line.", STORED_BODY), "a longer body is written")
+        # equal length is allowed: same length is not the same text, and refusing it would freeze a wrong body
+        self.assertFalse(should_drop_body_columns("x" * len(STORED_BODY.strip()), STORED_BODY))
+        # nothing stored: any body is an improvement
+        for stored in (None, "", "   "):
+            self.assertFalse(should_drop_body_columns("A body.", stored), "an empty store must accept the first body")
+        # surrounding whitespace is not length
+        self.assertFalse(should_drop_body_columns(STORED_BODY, "  " + STORED_BODY + "  "), "whitespace must not make a body shorter")
+
+    def _patch_for(self, incoming_row: dict) -> dict:
+        existing = {
+            **_base_row(), "id": "row-1", "description": STORED_BODY,
+            "skills": ["Python"], "top_keywords": ["Python"],
+            "last_seen_at": "2026-12-01T00:00:00+00:00",
+        }
+        patches: dict[str, dict] = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET" and "/jobs" in request.url.path:
+                return httpx.Response(200, json=[existing])
+            if request.method == "PATCH" and "/jobs" in request.url.path:
+                row_id = request.url.params.get("id", "").removeprefix("eq.")
+                patches[row_id] = json.loads(request.content)
+                return httpx.Response(200, json=[{"id": row_id}])
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+        async def run():
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, [incoming_row], {})
+
+        asyncio.run(run())
+        return patches.get("row-1", {})
+
+    def test_a_stub_body_is_not_written_over_a_stored_one(self) -> None:
+        incoming = {**_base_row(), "title": "Backend Engineer II", "description": STORED_BODY[:40],
+                    "skills": ["Python"], "top_keywords": ["Python"],
+                    "last_seen_at": "2026-12-24T00:00:00+00:00"}
+        patch_row = self._patch_for(incoming)
+        self.assertIn("title", patch_row, "the rest of the row still updates")
+        for column in BODY_COLUMNS:
+            self.assertNotIn(column, patch_row, f"a stub must not send {column}")
+
+    def test_a_longer_body_is_written(self) -> None:
+        longer = STORED_BODY + " This posting also covers the description pipeline and its tests."
+        incoming = {**_base_row(), "description": longer, "skills": ["Python", "Go"], "top_keywords": ["Python"],
+                    "last_seen_at": "2026-12-24T00:00:00+00:00"}
+        patch_row = self._patch_for(incoming)
+        self.assertEqual(patch_row.get("description"), longer, "a fuller body must be written")
+
+    def test_a_row_with_no_stored_body_accepts_the_first_one(self) -> None:
+        existing_without_body = None  # the store is empty; _patch_for's handler is replaced below
+        incoming = {**_base_row(), "description": "A short but real body.", "skills": ["Python"],
+                    "top_keywords": ["Python"], "last_seen_at": "2026-12-24T00:00:00+00:00"}
+        patches: dict[str, dict] = {}
+        stored = {**_base_row(), "id": "row-1", "last_seen_at": "2026-12-01T00:00:00+00:00"}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET" and "/jobs" in request.url.path:
+                return httpx.Response(200, json=[stored])
+            if request.method == "PATCH" and "/jobs" in request.url.path:
+                row_id = request.url.params.get("id", "").removeprefix("eq.")
+                patches[row_id] = json.loads(request.content)
+                return httpx.Response(200, json=[{"id": row_id}])
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+        async def run():
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, [incoming], {})
+
+        asyncio.run(run())
+        self.assertEqual(patches.get("row-1", {}).get("description"), "A short but real body.",
+                         "an empty store must take the body it is given, however short")
 
 
 class NormalizedJob(unittest.TestCase):

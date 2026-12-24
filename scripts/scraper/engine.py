@@ -317,6 +317,28 @@ def values_equal(existing_value: Any, incoming_value: Any) -> bool:
 BODY_DERIVED_COLUMNS = ("description", "skills", "top_keywords")
 
 
+def should_drop_body_columns(incoming: Any, stored: Any) -> bool:
+    """True when this write must not name the body-derived columns at all.
+
+    Two cases, one rule, and the rule is that the stored body is the one we paid a fetch for:
+
+    * no incoming body - None, "", or whitespace. The run did not fetch one (24 Dec 2026, 19fc8275e): an adapter that
+      could not read a posting body puts "" in the row, and sending that is a write that erases the stored text.
+    * an incoming body SHORTER than the stored one - a summary, a stub, or a listing-page teaser. A shorter body is
+      never a fuller body, and writing it loses text no later fetch can restore. The TS lane has refused this since
+      21 Dec (`scripts/ingest.ts`: "a shorter incoming body is not written at all"); this is the same rule one size
+      up from the empty case, and it is what stops a backfill from erasing long bodies with short ones.
+
+    Equal length is allowed through: two bodies of the same length can differ in content, and refusing them would
+    freeze a row on a body that is wrong rather than short.
+    """
+    new = str(incoming or "").strip()
+    if not new:
+        return True
+    old = str(stored or "").strip()
+    return bool(old) and len(new) < len(old)
+
+
 def changed_columns_only(payload: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
     """Keep only the columns whose stored value differs from the payload.
 
@@ -1188,7 +1210,11 @@ class SupabaseSetDiffWriter:
                 # the stored text - data this pipeline paid a fetch for - is gone. Omitting a key leaves the stored
                 # value alone; sending null or "" overwrites it. Enforced here as well as in build_normalized_job so a
                 # writer that does not go through that builder cannot reintroduce the erasure.
-                if not (clean_upd.get("description") or "").strip():
+                #
+                # A SHORTER body is the same loss one size up (24 Dec 2026): a 30-character teaser replaces a 5,000
+                # character body and no later fetch restores it. The stored row is read for exactly this comparison,
+                # and it is the same rule the TS lane already applies.
+                if should_drop_body_columns(clean_upd.get("description"), existing_by_id.get(str(ex_id), {}).get("description")):
                     for _body_column in BODY_DERIVED_COLUMNS:
                         clean_upd.pop(_body_column, None)
                 if diff_writes:
