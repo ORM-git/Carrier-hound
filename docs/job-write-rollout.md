@@ -44,8 +44,23 @@ It is not persisted in `ingest_runs` (that row carries counts, not timings), so 
 
 What each step has to show:
 
-- **Bulk on**: `write_ms` per written job falls from the measured ~449 ms toward the 100 ms target. If it does not fall, the call is not the bottleneck and the number says so.
+- **Bulk on**: `write_ms` per written job falls from the pre-flag baseline toward the 100 ms target. If it does not fall, the call is not the bottleneck and the number says so.
 - **Board-seen on**: `write_ms` on the `written=0` sources falls to about the cost of one board row. If those sources still spend hundreds of ms, something is still stamping.
+
+### The baseline to compare against, re-taken 23 Dec 2026
+
+The figure this doc used to carry, ~449 ms per written job, does not reproduce on today's mix: it was below every fire measured. The number bulk is judged against is now the median of the flag-off fires, computed the same way (`Σwrite_ms / Σwritten` over the `[Source Summary]` lines of one fire's log):
+
+| fire (22 Dec, UTC) | written | ms per written job |
+| --- | --- | --- |
+| 11:17 | 6,400 | 980.3 |
+| 13:17 | 6,074 | 968.8 |
+| 15:17 | 9,644 | 764.7 |
+| 17:17 | 8,115 | 845.9 |
+| 17:32 | 6,832 | 1,058.8 |
+| 23:00 | 7,404 | 776.8 |
+
+**Median 907 ms per written job across six flag-off fires**, range 764.7 to 1,058.8, pooled 885.6 ms over 44,469 rows. Six fires from one day is a range with a middle, not a law: a fire that lands inside 765-1,059 tells you nothing changed, and one below 765 is the first evidence that the bulk call moved the number. A seventh fire in that window, 21:07, is excluded because the flag was on for it as a trial; its 619.5 ms is not evidence for the bulk path either way, since only 439 of its 8,996 written rows came back from `jobs_apply_updates`.
 
 One fire is enough for a direction; a day of fires is enough for a number. Neither is a reason to turn the next flag on early: the order is bulk, measure, then board-seen, and the reverse order is the one that can expire live jobs.
 
@@ -65,8 +80,7 @@ Turn `INGEST_BULK_UPDATES` off immediately if any of these is true:
 
 - any `[Bulk Updates]` warning appears in the fire's log (the call failed and the chunk went one-by-one);
 - `bulk_update_fn=false` in the capabilities line while the variable is `true`;
-- the fire's Σ`write_ms` / Σ`written` is not lower than the pre-flag fire's same figure - a new write path with no
-  measured gain is not worth its risk;
+- the fire's Σ`write_ms` / Σ`written` is not lower than the pre-flag baseline (median 907 ms, range 765-1,059): a fire inside that range is not a gain, and a new write path with no measured gain is not worth its risk;
 - any `[Write Error]` line, or the run row's status is `failed`.
 
 And the one that is not a condition but a rule: if anything about the fire looks wrong in a way none of the four names,

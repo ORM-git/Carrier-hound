@@ -307,8 +307,10 @@ export const INGEST_BOARD_SEEN_FLAG = 'INGEST_BOARD_SEEN';
 /**
  * Bulk updates (22 Dec 2026): changed jobs written 25 to a call instead of one request each.
  *
- * Measured on the same three logs: about 449 ms per changed job, most of it waiting, against a target of 100 ms or
- * less. The rows are the same rows and the guard is the same guard; only the number of round trips changes.
+ * Measured on 22 Dec 2026: median 907 ms per changed job across six flag-off fires (range 764.7 to 1,058.8,
+ * pooled 885.6 ms over 44,469 rows), most of it waiting, against a target of 100 ms or less. The 449 ms this
+ * comment used to carry does not reproduce on today's mix; docs/job-write-rollout.md carries the per-fire table.
+ * The rows are the same rows and the guard is the same guard; only the number of round trips changes.
  *
  * Default off, and it goes on AFTER board-seen has been measured on its own: two changes measured at once cannot
  * tell you which one moved the number.
