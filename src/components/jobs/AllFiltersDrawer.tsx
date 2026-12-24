@@ -705,6 +705,7 @@ export default function AllFiltersDrawer({
                   onChange={(v) => setDraft((p) => ({ ...p, category: v }))}
                   idPrefix="af-job-category"
                   tier={categoryTier}
+                  surface="sheet"
                   selection={{
                     category: draft.jobFunctionCategory || "",
                     section: draft.jobFunctionSection || "",

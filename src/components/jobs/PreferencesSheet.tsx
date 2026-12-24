@@ -782,6 +782,7 @@ export default function PreferencesSheet({
               value=""
               onChange={() => {}}
               idPrefix="phone-job-function"
+              surface="sheet"
               selection={activeJobFunction ?? null}
               onSelect={(sel) =>
                 onPickJobFunction(
