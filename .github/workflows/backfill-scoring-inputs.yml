@@ -59,6 +59,10 @@ jobs:
   plan:
     name: Decide the mode
     runs-on: ubuntu-latest
+    # This job decides the mode and writes an output; it holds the backfill-scoring-inputs group while it runs.
+    # Measured 24 Dec 2026: 2, 2, 3 and 3 seconds across four runs. Five minutes is the same headroom the sibling
+    # dry-run job gets in hours, and a dead runner here would otherwise block the group forever.
+    timeout-minutes: 5
     outputs:
       mode: ${{ steps.decide.outputs.mode }}
       limit_arg: ${{ steps.decide.outputs.limit_arg }}
