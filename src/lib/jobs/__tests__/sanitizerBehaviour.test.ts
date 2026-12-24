@@ -56,11 +56,14 @@ describe('stripHtml', () => {
     expect(stripHtml('&#65;&#66;')).toBe('AB');
   });
 
-  it('decodes in a fixed order, so a double-encoded entity ends up as a live character', () => {
-    // Pinned as it is: &amp; is decoded before &lt;, so "&amp;lt;b&amp;gt;" becomes the literal text "<b>"
-    // rather than the escaped text. Anything that later treats this output as HTML gets markup back.
-    expect(stripHtml('&amp;lt;b&amp;gt;')).toBe('<b>');
-    expect(stripHtml('&amp;amp;')).toBe('&amp;');
+  it('decodes before it strips, so escaped markup is stripped instead of returned as text', () => {
+    // Was '<b>' and '&amp;'. The decode used to run after the strip, so markup that arrived escaped came back as
+    // literal text - and greenhouse's board API escapes its whole content field, which is how six stored bodies
+    // ended up opening with `<div class="...">` (23 Dec 2026). The order moved with that fix: the output no longer
+    // carries markup at all, and a double-encoded entity is text rather than structure.
+    expect(stripHtml('&amp;lt;b&amp;gt;')).toBe('');
+    expect(stripHtml('&amp;amp;')).toBe('&');
+    expect(stripHtml('&lt;b&gt;bold&lt;/b&gt;')).toBe('bold');
   });
 
   it('removes script and style blocks with their contents', () => {
