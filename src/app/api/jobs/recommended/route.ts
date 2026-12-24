@@ -1011,6 +1011,27 @@ async function getHandler(
     if (categoryResolution.kind === "unknown") {
       return rateLimitedInstead(() => respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 }));
     }
+    // Industry include/exclude, read HERE rather than beside the excluded-skill check below, because whether an
+    // industry filter is active is an input to the job-function gate: `buildPoolQuery` prefers the industry relation
+    // over the feed source, so the two cannot both be applied by choosing one. Until 24 Dec this gate was asked with a
+    // hardcoded `industryActive: false`, so a pill plus a saved industry filter passed it, the pool read then took the
+    // industry relation, and the reader was served another category's jobs with nothing saying why (measured live 24
+    // Dec: `jobFunctionPill=Sales Manager&industriesInclude=["cybersecurity"]` answered 4 rows, none of them Sales).
+    // /api/jobs/search already refuses this pair; this route now refuses it the same way instead of serving rows the
+    // reader did not ask for. The real fix is a pool read that carries both predicates, and that is not this change.
+    // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
+    // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
+    // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
+    // /api/jobs/search: a malformed param is a 400, and an unready flag ignores the filter rather than failing the feed.
+    const industryParse = parseIndustryParams(searchParams);
+    if (!industryParse.ok) {
+      return rateLimitedInstead(() => respond({ error: "Invalid industries", jobs: [], totalCount: 0 }, { status: 400 }));
+    }
+    const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
+    const industryInclude = industryReady ? industryParse.include : [];
+    const industryExclude = industryReady ? industryParse.exclude : [];
+    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
+
     // Job function section/pill filter (the taxonomy tree), resolved once here so every read below can ask the same
     // question. Live, 22 Dec: the feed ignored these three params entirely, so the sheet's section and pill levels
     // rendered, the client sent the pick, and the reader was shown the unfiltered feed with no signal - worse than the
@@ -1026,7 +1047,8 @@ async function getHandler(
       flagOn: jobFunctionFlagOn,
       hasServiceKey,
       args: jobFunctionArgsForQuery,
-      industryActive: false,
+      // The real value, not a literal: this is the line that let a pill and an industry filter both look servable.
+      industryActive,
     });
     // The relation function is for the PILL and nothing else (mirrors search/route.ts:886-891, main 24 Dec). A section or
     // category pick is a plain equality on a column that already carries a partial index whose key order is this route's
@@ -1105,18 +1127,6 @@ async function getHandler(
       // selected by and the card can print that instead of the old classifier.
       jobFunctionActive: Boolean(jobFunctionDirect),
     });
-    // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
-    // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
-    // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
-    // /api/jobs/search: a malformed param is a 400, and an unready flag ignores the filter rather than failing the feed.
-    const industryParse = parseIndustryParams(searchParams);
-    if (!industryParse.ok) {
-      return rateLimitedInstead(() => respond({ error: "Invalid industries", jobs: [], totalCount: 0 }, { status: 400 }));
-    }
-    const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
-    const industryInclude = industryReady ? industryParse.include : [];
-    const industryExclude = industryReady ? industryParse.exclude : [];
-    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
     // Two relation RPCs cannot be combined: industry together with excluded skills fails closed (retryable).
     if (industryActive && excludedSkillKeys.length > 0) {
       return rateLimitedInstead(() => respond({ error: "Filters unavailable", jobs: [], totalCount: null, degraded: true }, { status: 503 }));
