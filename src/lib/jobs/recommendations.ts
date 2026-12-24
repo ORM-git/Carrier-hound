@@ -328,7 +328,7 @@ export interface ScoreOptions {
    * Which scorer to run. Absent means the current one (MATCH_SCORE_VERSION). 15 exists so the same row can be scored
    * by the scorer it replaces as well, for the shadow line below - not for a response path.
    */
-  scorerVersion?: 15 | 16;
+  scorerVersion?: 15 | 16 | 17;
   /** The request's shadow sample, when this row is one of the rows it sampled. Absent on every other call. */
   shadow?: ScoreShadow;
   /** This row's position in the request's rows, which is what the shadow samples on. */
@@ -588,7 +588,7 @@ export function seniorityFraction(gap: number): number {
  * never been safe to flip: a lean row clears the description, and without this the scorer would have lost the skills with
  * it. extractSkillsFromJob not being called from here is the root of row 2, not a missing query.
  */
-function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 = 16): string[] {
+function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 | 17 = 16): string[] {
   const clean = (list: unknown): string[] =>
     Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
   if (job.lean === true && Array.isArray(job.evidencedSkills)) return clean(job.evidencedSkills);
@@ -609,7 +609,7 @@ function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 = 16
 
 /** 1. Skills: resume skills vs the job's listed skills, else the skills the posting evidences, else a mention in the
  *  title/description. */
-function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 = 16): ResumePartResult {
+function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 | 17 = 16): ResumePartResult {
   // 15 compared skillKey only, which is why ReactJS covered none of React (7.2 case 1).
   const matchKey = scorerVersion === 15 ? skillKey : skillMatchKey;
   if (!resume || resume.skills.length === 0) {
@@ -739,7 +739,7 @@ function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume |
 }
 
 /** 3. Seniority: the level your resume's titles imply vs the level this job's title implies. */
-function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 = 16): ResumePartResult {
+function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 | 17 = 16): ResumePartResult {
   const mine = scorerVersion === 15 ? resumeTitleLevelV15(resume) : resumeTitleLevel(resume);
   if (mine === null) {
     return notStated("Your resume's titles do not state a level", "resume");
@@ -1323,7 +1323,7 @@ export function scoreJobRecommendation(
   // request's summary line, and an individual line is written only where the two differ. Callers that ask for a
   // specific version (the shadow itself) never recurse.
   if (opts?.scorerVersion === undefined && opts?.shadow && opts.shadow.takes(opts.shadowIndex ?? -1)) {
-    const previous = scorePrepared(job, prepared, now, { ...opts, scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 });
+    const previous = scorePrepared(job, prepared, now, { ...opts, scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 | 16 | 17 });
     opts.shadow.record(result.score, previous.score);
     if (result.score !== previous.score) logScoreVersionPair(job, result.score, previous.score);
   }
@@ -1535,7 +1535,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   //
   // The saved preferences no longer contribute: he rejected Role / Job type / Location on the live page. They stay as the feed's
   // filters, and the eligibility rules above (seniority, country, salary, relevance) still decide which rows are offered at all.
-  const scorerVersion: 15 | 16 = opts?.scorerVersion ?? 16;
+  const scorerVersion: 15 | 16 | 17 = opts?.scorerVersion ?? (MATCH_SCORE_VERSION as 15 | 16 | 17);
   const skillsPart = resumeSkillsPart(job, p.resume, scorerVersion);
   const experiencePart = resumeExperiencePart(job, p.resume);
   const seniorityPart = resumeSeniorityPart(job, p.resume, scorerVersion);
@@ -1615,8 +1615,17 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   //
   // ROLE_ONLY_CREDIT is deliberately below every stated stretch, so this lifts the class off zero without putting it
   // above a row that states real evidence. A row that matches nothing still scores 0: role points 0 -> mix 0.
+  // A reader with no resume has nothing to be compared against, and the number is the resume against the job: with no
+  // resume the role part is read from the reader's saved answers, so without this guard a reader who has uploaded
+  // nothing would score 24.75 on every posting whose title matches the role they picked, which is exactly the
+  // "a reader with no resume scores nothing" contract (recommendationsScoring.test.ts). The credit is for a resume that
+  // matched the role on a posting that states nothing, not for a preference.
+  // 17-only, like the 16-only rules above: 16 has to reproduce 16, or the shadow pair measures this change twice and
+  // the previous scorer stops being a control.
   const roleOnly =
-    statedWeight === 0 && rolePart.stated && rolePart.points > 0 ? ROLE_ONLY_CREDIT * (rolePart.points / SCORE_PART_MAX.role) : 0;
+    scorerVersion === 17 && statedWeight === 0 && p.resume !== null && rolePart.stated && rolePart.points > 0
+      ? ROLE_ONLY_CREDIT * (rolePart.points / SCORE_PART_MAX.role)
+      : 0;
   const mix = statedWeight === 0 ? roleOnly : (statedPoints + unmeasuredCredit * measuredMix) / totalWeight;
 
   // Recency is NOT part of the number any more (owner, 14 Dec): it orders rows that score the same. It is still returned in
