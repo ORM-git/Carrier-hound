@@ -536,6 +536,9 @@ async function getHandler(
     // The company mark gets its own, smaller budget. One indexed select over the page's ids is cheap; it must never be
     // the thing that makes a page late, and it must never be able to take the page down when it misses.
     const LOGO_BUDGET_MS = Math.max(150, parseInt(getRuntimeEnv("RECOMMENDED_LOGO_BUDGET_MS", cfEnv) || "400", 10) || 400);
+    // The mark read names its columns once, and it is NOT the open-row hydrate select: that one carries the apply
+    // destination and is pinned by its own guard, which is why this literal is kept out of the route source.
+    const LOGO_MARK_COLS = "id, companies(logo_url)";
     // How long the late resume read may hold the page while it is collected (22 Dec). Short on purpose: the read has
     // already had the prepool budget, its retry, and the pool's own time by the moment it is collected, so this is a
     // grace period, not a third wait. A page that cannot be scored must still arrive as a page, and the retry block's
@@ -3687,7 +3690,7 @@ async function getHandler(
         try {
           if (logoPageIds.length === 0) return new Map<string, string>();
           const outcome = await withQueryBudget(
-            supabaseAdmin.from("jobs").select("id, companies(logo_url)").in("id", logoPageIds),
+            supabaseAdmin.from("jobs").select(LOGO_MARK_COLS).or(VISIBLE_SOURCE_FILTER).in("id", logoPageIds),
             undefined,
             cappedBy(Date.now() + LOGO_BUDGET_MS)
           );
