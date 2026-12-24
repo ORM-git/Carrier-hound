@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 16,
+  "scoreVersion": 17,
   "captured_at": "2026-11-25T00:00:00Z",
   "dists": {
     "fe-senior-remote": {
@@ -30,7 +30,7 @@
     },
     "entry-any": {
       "n": 16,
-      "mean": 15.32,
+      "mean": 16.87,
       "p10": 0,
       "p50": 11.526428571428571,
       "p90": 42.263571428571424,

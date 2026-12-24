@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 16,
+  "scoreVersion": 17,
   "now": "2026-11-25T00:00:00Z",
   "jobs": [
     {
@@ -899,7 +899,7 @@
     {
       "job": "g15",
       "profile": "entry-any",
-      "score": 0,
+      "score": 24.75,
       "label": "low",
       "fitScore": 55.5,
       "fitLabel": "good"

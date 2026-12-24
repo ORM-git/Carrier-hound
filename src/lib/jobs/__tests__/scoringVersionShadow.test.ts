@@ -3,7 +3,7 @@ import { scoreJobRecommendation, createScoreShadow, logScoreShadow, logScoreVers
 import { MATCH_SCORE_VERSION, PREVIOUS_MATCH_SCORE_VERSION } from "../../matcher/scoring";
 
 /**
- * The 16 bump ships with the scorer it replaces still reachable, sampled per request so the feed does not pay a second
+ * The 17 bump ships with the scorer it replaces still reachable, sampled per request so the feed does not pay a second
  * scorer on every row, and summarised in one line the row-75 gate can read. The rules these cells pin:
  *  - at most SHADOW_SAMPLE_CAP rows per request, spread across the request, not taken from its head;
  *  - an individual line only where the two versions disagree;
@@ -19,9 +19,9 @@ const job = { id: "shadow-1", title: "Frontend Engineer", company: "Acme", descr
 const lines = (spy: any, prefix: string) => spy.mock.calls.map((c: any[]) => String(c[0])).filter((l: string) => l.startsWith(prefix));
 
 describe("the score version pair", () => {
-  it("is 16 now and 15 is still reachable", () => {
-    expect(MATCH_SCORE_VERSION).toBe(16);
-    expect(PREVIOUS_MATCH_SCORE_VERSION).toBe(15);
+  it("is 17 now and 16 is still reachable", () => {
+    expect(MATCH_SCORE_VERSION).toBe(17);
+    expect(PREVIOUS_MATCH_SCORE_VERSION).toBe(16);
   });
 
   it("caps the sample at 40 rows and spreads it across the request", () => {
@@ -47,9 +47,15 @@ describe("the score version pair", () => {
 
   it("scores a sampled row by both versions and logs the pair only when they differ", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    // Aliased resume: v16 and v15 disagree, so the row is logged and counted as changed.
+    // 24 Dec: 17 and 16 disagree on a posting that states nothing and whose title is the reader's own role - 17 gives it
+    // the role credit and 16 gave it 0 - so that row is the one logged and counted as changed. (The old aliased-skill
+    // resume is no longer the differing case: it states its skills, so 17 leaves it exactly where 16 had it.)
     const aliased = createScoreShadow(1);
-    const current = scoreJobRecommendation(job, answers(["ReactJS", "NodeJS", "Postgres"], 3), NOW, { shadow: aliased, shadowIndex: 0 });
+    const silentJob = { id: "shadow-1", title: "Software Engineer", category: "engineering" } as any;
+    const silentAnswers = { ...answers(["Python", "Go"], 1), roles: ["Software Engineer"] } as any;
+    // No job titles on the resume: with one, the industry part becomes stated and 17 and 16 agree again.
+    silentAnswers.resumeProfile.jobTitles = [];
+    const current = scoreJobRecommendation(silentJob, silentAnswers, NOW, { shadow: aliased, shadowIndex: 0 });
     // Canonical resume against a posting that STATES its level: both versions agree on all four parts, so no pair line
     // is written for it. (The plain `job` no longer qualifies as the agreeing control: since 24 Dec, 16 reads a level
     // from the resume's years and gives an unstated level 0.45, so on a row where either side is silent the two
@@ -95,6 +101,6 @@ describe("the score version pair", () => {
     const out = spy.mock.calls.map((c) => String(c[0]));
     spy.mockRestore();
     expect(out[0]).toBe("[ScoreVersion] request=recommended-page sampled=40 changed=7 meanDelta=3.21 maxDelta=41.60");
-    expect(out[1]).toBe("[ScoreVersion] v16=70 v15=60 job=abc");
+    expect(out[1]).toBe("[ScoreVersion] v17=70 v16=60 job=abc");
   });
 });
