@@ -54,9 +54,16 @@ describe("jobFunctionStampEnabled", () => {
     expect(jobFunctionStampEnabled("true", "ats", "")).toBe(false);
   });
 
-  it("allows only the listed source types", () => {
+  it("allows only the listed sources, which are source names and not source types", () => {
+    // The control row holds jobs.source values. 24 Dec: the SQL guard compared NEW.source_type ('ats') against
+    // ['greenhouse'] and returned every row untouched, so this case pins the taxonomy as well as the membership.
     expect(jobFunctionStampEnabled("true", "greenhouse", "greenhouse,lever")).toBe(true);
+    expect(jobFunctionStampEnabled("true", "lever", "greenhouse,lever")).toBe(true);
+    expect(jobFunctionStampEnabled("true", "oracle", "greenhouse,lever")).toBe(false);
+    // A source TYPE is not a source: 'ats' must never match a list of source names, and a list of types must never
+    // match a source name. Either pairing is the bug, so both are asserted.
     expect(jobFunctionStampEnabled("true", "ats", "greenhouse,lever")).toBe(false);
+    expect(jobFunctionStampEnabled("true", "greenhouse", "ats")).toBe(false);
   });
 });
 

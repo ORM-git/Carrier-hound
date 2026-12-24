@@ -36,6 +36,18 @@
 -- small population first. `job_function_source` records the vintage on every stamped row:
 -- 'rules:jobright-2026-12-18.v1+ingest'.
 
+-- ROLLBACK
+-- -------
+-- This file is applied in production (24 Dec 2026) and its body is not edited. To undo it, run as one autocommit
+-- statement outside the CLI's transaction:
+--   -- DROP TRIGGER IF EXISTS trg_job_function_stamp_on_insert ON public.jobs;
+--   -- DROP FUNCTION IF EXISTS public.job_function_stamp_on_insert();
+--   -- DROP TABLE IF EXISTS public.job_function_stamp_control;
+-- Dropping the trigger stops the stamp; rows it already wrote keep their values and are reverted from
+-- public.job_function_stamp_backup_20261224, which holds the pre-stamp category for 20,367 rows.
+-- NOTE: the safe undo for "the stamp is wrong on one source" is the control row, not a drop:
+--   -- ALTER public.job_function_stamp_control: set enabled = false.
+
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS public.job_function_stamp_control (

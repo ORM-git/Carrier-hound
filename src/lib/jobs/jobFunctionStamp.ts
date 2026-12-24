@@ -114,17 +114,26 @@ export async function loadJobFunctionRows(
   return map;
 }
 
-/** Flag and source allowlist. Off unless the flag is exactly "true"; one source type first. */
+/**
+ * Flag and source allowlist. Off unless the flag is exactly "true"; one source first.
+ *
+ * The allowlist holds **`jobs.source` values - source names** ("greenhouse", "lever"), not `jobs.source_type`
+ * values ("ats", "aggregator"). Those are two different taxonomies and confusing them is not hypothetical: the
+ * SQL guard shipped on 24 Dec compared `NEW.source_type` ('ats') against a list holding ['greenhouse'], which is
+ * false on every row, so the trigger returned every row untouched and 671 rows inserted in 45 minutes were
+ * stamped none. This function is the TypeScript mirror of that guard and takes whatever string the caller passes,
+ * so it cannot catch the mix-up itself - the callers must pass `job.source`, and the name here says so.
+ */
 export function jobFunctionStampEnabled(
   flagValue: string | undefined | null,
-  sourceType: string | null | undefined,
+  source: string | null | undefined,
   allowlist: string | undefined | null,
 ): boolean {
   if (flagValue !== "true") return false;
-  const types = String(allowlist ?? "")
+  const sources = String(allowlist ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  if (types.length === 0) return false;
-  return types.includes(String(sourceType ?? ""));
+  if (sources.length === 0) return false;
+  return sources.includes(String(source ?? ""));
 }
