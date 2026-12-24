@@ -557,6 +557,26 @@ async function readErrorField(res: Response): Promise<string | null> {
 }
 
 /**
+ * A failed response's own account of itself: the error string the page maps to a read, and the degraded name the route
+ * publishes on the body (`degraded`) or on `x-cm-degraded`.
+ *
+ * One body read, because a Response's body can only be consumed once: the previous code read it for `error` alone, so
+ * a 503 carrying `degraded: "deadline-empty"` lost the name and the card fell back to the generic sentence.
+ */
+async function readErrorBody(res: Response): Promise<{ error: string | null; degraded: string | null }> {
+  let body: any = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  const error = typeof body?.error === "string" ? body.error : null;
+  const fromBody = typeof body?.degraded === "string" ? body.degraded : null;
+  const fromHeader = res.headers?.get?.("x-cm-degraded") || null;
+  return { error, degraded: fromBody || fromHeader };
+}
+
+/**
  * Which degraded serves raise the notice above the list (20 Dec).
  *
  * Every reason here serves rows that are not the reader's ranked list, and every one of them was silent on a card:
@@ -959,7 +979,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const attemptRecommended = async (
           retryStalls: boolean
         ): Promise<
-          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null; failureReason?: FeedFailureReason | null; degradedEmpty?: GetJobsResult }
+          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null; failureReason?: FeedFailureReason | null; degradedEmpty?: GetJobsResult; degradedReason?: string | null }
           | { retryable: false; result: GetJobsResult }
         > => {
           let recRes: Response | null = null;
@@ -1032,11 +1052,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             // The route names the read it could not complete. Carry that name to the page: "a temporary issue
             // querying the jobs directory" is the wrong story for a filter or preference read, and the status alone
             // cannot tell the reader which one failed. A body that does not name a known read stays unnamed.
-            const failureReason = feedFailureReasonFromServerError(await readErrorField(recRes));
+            const { error: serverError, degraded: degradedName } = await readErrorBody(recRes);
+            const failureReason = feedFailureReasonFromServerError(serverError);
+            // A 503 is not one failure, and it can carry the route's own name for the one it is: the deadline fallback
+            // answers `degraded: "deadline-empty"` in the body and on `x-cm-degraded` (deadlineFallback.ts:587, :770).
+            // Reading only `error` threw that name away, so a deadline was painted with the generic sentence - the
+            // reader was told "a temporary issue querying the jobs directory" about a read that had simply run out of
+            // time, and the page could not say the one true thing: this filter set is too slow right now.
             log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`, {
               failureReason,
+              degradedReason: degradedName,
             });
-            return { retryable: true, failureReason };
+            return { retryable: true, failureReason, degradedReason: degradedName };
           }
           const json = await recRes.json();
           const rows = (json.jobs || []).map(normalizeLeanWireRow);
@@ -1145,7 +1172,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (secondRecommended.degradedEmpty) return secondRecommended.degradedEmpty;
         // Both attempts failed: the answer keeps the name the route gave, so the page can say which read it was.
         const failureReason = secondRecommended.failureReason ?? firstRecommended.failureReason ?? null;
-        return { ...DEGRADED_JOBS_RESULT, failureReason };
+        // The degraded name survives the failure too: without it the card cannot say which failure it is, and a
+        // deadline-empty would read as an unnamed outage for the second request in a row.
+        const degradedReason = secondRecommended.degradedReason ?? firstRecommended.degradedReason ?? null;
+        return { ...DEGRADED_JOBS_RESULT, failureReason, ...(degradedReason ? { degradedReason } : {}) };
       }
 
       const params = new URLSearchParams({
