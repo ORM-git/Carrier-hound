@@ -5043,7 +5043,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(served.length, "the fixture served a page").toBeGreaterThan(0);
     expect(state.descRequestIds, "no refill, so exactly one description read").toHaveLength(1);
     const asked = new Set(state.descRequestIds[0]);
-    const uncovered = served.filter((id) => !asked.has(id));
+    const uncovered = served.filter((id: string) => !asked.has(id));
     expect(uncovered, "every served row was asked for").toEqual([]);
   }, 20000);
 
@@ -5071,11 +5071,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
 
     const askedFirst = new Set(state.descRequestIds[0] || []);
     const servedIds = (payload.jobs || []).map((j: any) => String(j.id));
-    const uncovered = servedIds.filter((id) => !askedFirst.has(id));
+    const uncovered = servedIds.filter((id: string) => !askedFirst.has(id));
     expect(uncovered.length, "the refill put back a row the first read never asked for").toBeGreaterThan(0);
     expect(state.descRequestIds[1], "the second read asks for exactly those rows, not the page again").toEqual(uncovered);
     const covered = new Set([...(state.descRequestIds[0] || []), ...(state.descRequestIds[1] || [])]);
-    expect(servedIds.filter((id) => !covered.has(id)), "every served row was asked for by one of the two reads").toEqual([]);
+    expect(servedIds.filter((id: string) => !covered.has(id)), "every served row was asked for by one of the two reads").toEqual([]);
   }, 20000);
 
   it("a hydration query error with some jobs gone inactive serves the page instead of a 503", async () => {
