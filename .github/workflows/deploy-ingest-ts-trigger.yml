@@ -29,6 +29,10 @@ jobs:
     # restricted to main above; this closes the dispatch path.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # A dead runner here holds the deploy-ingest-ts-trigger group and blocks every later deploy, with nothing to
+    # release it: measured 24 Dec 2026, the five most recent deploys took 5, 7, 9, 9 and 9 seconds. Five minutes is
+    # roughly thirty times the slowest of those, so it cannot cut a working deploy and it cannot sit on the group.
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 
