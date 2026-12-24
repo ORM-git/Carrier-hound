@@ -16,7 +16,9 @@ const SITES: Record<string, number> = {
   // 4 since 22 Dec, down from 7. The drop is not a lost filter: the section/pill filter made the route serve both the
   // table and the filter RPC from one place, feedSource(), and the three reads that used to name the table now call it.
   // A count of 4 would hide them, so the block below follows feedSource() the same way this map follows .from().
-  "src/app/api/jobs/recommended/route.ts": 4,
+  // 5 since 24 Dec: the company-mark read. It serves a logo onto rows already on the page rather than selecting a
+  // page itself, and it carries VISIBLE_SOURCE_FILTER like every other read here - the count moves, the rule does not.
+  "src/app/api/jobs/recommended/route.ts": 5,
   "src/lib/jobs/deadlineFallback.ts": 1,
   "src/app/api/jobs/suggest/route.ts": 1,
   // 0 since 21 Dec: the corpus count moved into src/lib/jobs/activeJobsCount.ts, listed below. The route no longer
