@@ -187,6 +187,42 @@ const ORDINARY_WORD_FIELD: Record<string, RegExp> = {
 
 const REQUIREMENT_CONTEXT_RE = /\b(?:experience\s+(?:with|in|using)|proficien\w*|skilled?\s+(?:in|with)|knowledge\s+of|familiar\w*\s+with|ability\s+to|requirements?|qualifications?|you\s+will\s+(?:use|work\s+with)|must\s+have|hands-on|expertise\s+in|strong\s+\w+\s+skills?|skills?\s*(?::|include))\b/i;
 
+/**
+ * 24 Dec: the company-description region.
+ *
+ * Three false positives in a 24-row hand check were all the same thing - a skill matched inside the employer's own
+ * "About us" paragraph ("applying frontier AI to help unlock deeper scientific insights" on a pharmacology role,
+ * "commercialization services" on a district sales manager, a generic disclaimer page). The sentence test cannot see
+ * them because the sentences are ordinary prose about the company, not about the role.
+ *
+ * The region is found by heading and closed by the first role heading. A region with no detectable end would swallow
+ * the posting, so an unterminated heading region is capped at 1,200 characters.
+ */
+const ABOUT_HEADING_RE = /\b(?:about\s+(?:us|the\s+company|our\s+team)|who\s+we\s+are|our\s+mission|our\s+story|company\s+overview|about\s+the\s+company)\b/i;
+const REGION_END_RE = /\b(?:responsibilities|what\s+you(?:'|’|\s)?ll\s+do|the\s+role|about\s+the\s+role|your\s+(?:role|tasks|mission|responsibilities)|requirements|qualifications|key\s+duties|what\s+we(?:'|’|\s)?re\s+looking\s+for|the\s+opportunity)\b/i;
+
+function aboutRegion(text: string): { start: number; end: number } | null {
+  const m = ABOUT_HEADING_RE.exec(text);
+  if (!m) return null;
+  const start = m.index;
+  const rest = text.slice(start + m[0].length);
+  const e = REGION_END_RE.exec(rest);
+  const end = e ? start + m[0].length + e.index : Math.min(text.length, start + 1200);
+  return { start, end };
+}
+
+/** Every occurrence of the skill's pattern in the text, as indices. */
+function allIndices(pattern: RegExp, text: string): number[] {
+  const re = new RegExp(pattern.source, "gi");
+  const out: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    out.push(m.index);
+    if (m.index === re.lastIndex) re.lastIndex++;
+  }
+  return out;
+}
+
 function sentenceAround(text: string, index: number): string {
   const before = text.slice(0, index);
   const start = Math.max(before.lastIndexOf("."), before.lastIndexOf("\n"), before.lastIndexOf(";")) + 1;
@@ -288,6 +324,7 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
   const haystack = `${title}\n${description}`;
   // Lowercased once: rule 3 compares a sentence against the employer's name when the caller supplies it.
   const companyName = (input.company || "").trim().toLowerCase();
+  const region = aboutRegion(fullDescription);
   if (!haystack.trim()) {
     return { skills: [], fromTitle: false, contextRejected: 0, fieldRejected: 0, technicalTitleRejected: 0, companyMentionRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
   }
@@ -302,6 +339,7 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
   let technicalTitleRejected = 0;
   let companyMentionRejected = 0;
   let ordinaryWordRejected = 0;
+  let regionRejected = 0;
   let fromTitle = false;
   const nonTechnicalTitle = NON_TECHNICAL_TITLE.test(title) && !TECHNICAL_TITLE.test(title);
 
@@ -323,12 +361,20 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
       technicalTitleRejected++;
       continue;
     }
-    // Rule 3: the sentence names the employer, not the role (customer list, partnership statement).
-    const mention = skill.pattern.exec(haystack);
-    if (mention) {
-      const sentence = sentenceAround(haystack, mention.index);
-      // A title hit is the role naming its own tool; only body evidence can be a client or employer mention.
-      if (!skill.pattern.test(title) && (COMPANY_MENTION_RE.test(sentence) || (companyName.length > 0 && sentence.toLowerCase().includes(companyName)))) {
+    const idxs = allIndices(skill.pattern, haystack);
+    // Rule 6: every occurrence sits inside the company-description region. One occurrence outside it is a real skill.
+    if (region && idxs.length > 0 && idxs.every((i) => i >= region.start && i < region.end)) {
+      regionRejected++;
+      continue;
+    }
+    // Rule 3: every occurrence sits in a sentence that names the employer or a client. One occurrence in a sentence
+    // about the role is a real skill - the same all-occurrences test as Rule 6, for the same reason.
+    if (idxs.length > 0 && !skill.pattern.test(title)) {
+      const allMentions = idxs.every((i) => {
+        const sentence = sentenceAround(haystack, i);
+        return COMPANY_MENTION_RE.test(sentence) || (companyName.length > 0 && sentence.toLowerCase().includes(companyName));
+      });
+      if (allMentions) {
         companyMentionRejected++;
         continue;
       }
