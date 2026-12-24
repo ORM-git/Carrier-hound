@@ -43,4 +43,20 @@ describe("a direct load of a shared job-function link", () => {
     expect(window.location.search).toContain("jobFunctionCategory=Healthcare");
     expect(window.location.search).toContain("jobFunctionSection=");
   });
+
+  it("and the feed request carries the pick, not just the address bar", async () => {
+    // The cell above pins the address bar, and the address bar is not the product: a param that survives but never
+    // reaches the request is the same defect wearing a different hat. Live on 24 Dec the build erased the param and
+    // fired two /api/jobs/recommended calls carrying none of it. This asserts the other end - what the page hands the
+    // service - so a reader that stops the strip and still never asks for the filter fails here rather than in a
+    // screenshot the owner takes himself.
+    render(<JobsPage />);
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(0), { timeout: 4000 });
+    await waitFor(() => {
+      expect(h.calls.some((c: any) => c.jobFunctionCategory === "Healthcare")).toBe(true);
+    }, { timeout: 4000 });
+    const withPick = h.calls.find((c: any) => c.jobFunctionCategory === "Healthcare");
+    expect(withPick.jobFunctionSection).toBe("Clinical & Regulatory");
+    expect(withPick.jobFunctionPill).toBe("Clinical Research Associate");
+  });
 });
