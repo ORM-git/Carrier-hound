@@ -561,6 +561,36 @@ type SourceSummary = {
   boards_refused: number;
 };
 
+/**
+ * The report object handed to every adapter fetch.
+ *
+ * Production used to hand the adapter a context with no report at all. The contract defines `report.unfetched` so the
+ * drain can print "we stopped" apart from "the source was silent", and with no object to write into, an adapter either
+ * built one the drain never read or dropped the fact entirely - which is how a per-board cap printed as source silence
+ * for weeks. A fresh object per board, so one board's counters cannot leak into the next.
+ */
+export function adapterReportForFetch(): AdapterFetchReport {
+  return { pages: [], reportedTotal: null };
+}
+
+/** What an adapter reported it did not consult, or zeros when it reported nothing. */
+export function unfetchedFromReport(report: AdapterFetchReport | undefined): { count: number; reason: string | null } {
+  const count = report?.unfetched?.count;
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) return { count: 0, reason: null };
+  return { count: Math.floor(count), reason: report?.unfetched?.reason ?? null };
+}
+
+/**
+ * "Came back with no body at the source", with the postings we skipped taken back out.
+ *
+ * The adapter returns a posting it did not consult with a null body (contract rule 1), so those postings are inside the
+ * raw bodyless count by construction. Clamped at zero: over-subtracting would under-report genuine source silence,
+ * which is the same error in the other direction.
+ */
+export function emptyAtSourceResidual(bodylessThisBoard: number, unfetchedThisBoard: number): number {
+  return Math.max(0, bodylessThisBoard - unfetchedThisBoard);
+}
+
 /** The line a source prints when it finishes - and the line it prints when the run runs out of time instead. */
 function summaryLine(type: string, stats: SourceSummary): string {
   return (
@@ -722,7 +752,7 @@ async function main() {
         // A report object is passed in so the adapter's own account of what it did not consult survives the call.
         // Without it the adapter either drops the report or builds one the drain never reads, which is how the cap
         // ended up printed as the source being silent.
-        report = { pages: [], reportedTotal: null };
+        report = adapterReportForFetch();
         jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter, report });
       } catch (err) {
         const refusal = err as Error & { noBodyAtSource?: boolean };
@@ -757,13 +787,13 @@ async function main() {
       // the request count understates what the backfill costs per row it actually fills.
       // The adapter returns a posting it did not consult with a null body (contract rule 1), so those postings are in
       // this count by construction. Taking them back out is what makes the line mean "the source was silent".
-      const emptyThisBoard = jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
-      const unfetchedThisBoard = report?.unfetched?.count ?? 0;
-      if (unfetchedThisBoard > 0) {
-        stats.unfetched += unfetchedThisBoard;
-        stats.unfetched_reason = report?.unfetched?.reason ?? stats.unfetched_reason;
+      const bodylessThisBoard = jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
+      const skipped = unfetchedFromReport(report);
+      if (skipped.count > 0) {
+        stats.unfetched += skipped.count;
+        stats.unfetched_reason = skipped.reason ?? stats.unfetched_reason;
       }
-      stats.empty_at_source += Math.max(0, emptyThisBoard - unfetchedThisBoard);
+      stats.empty_at_source += emptyAtSourceResidual(bodylessThisBoard, skipped.count);
 
       const updates = descriptionUpdatesFor(jobs, stored);
       stats.attempted += updates.length;
