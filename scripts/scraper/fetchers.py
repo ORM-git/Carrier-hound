@@ -463,8 +463,6 @@ def build_normalized_job(
         "job_type": _detect_job_type(clean_title, department or "", employment_type),
         "category": legacy_category,
         "role_category": role_category,
-        "top_keywords": top_keywords,
-        "skills": top_keywords,
         "salary_text": salary_text,
         "salary_min": salary_min,
         "salary_max": salary_max,
@@ -474,7 +472,6 @@ def build_normalized_job(
         # True only when the fetcher read the period from the source's own field or salary text (checklist #21).
         "salary_period_stated": bool(salary_period_stated) and salary_period is not None
         and (salary_text is not None or salary_min is not None or salary_max is not None),
-        "description": clean_desc,
         "apply_url": apply_url.strip(),
         "source": source,
         "source_type": source_type,
@@ -492,6 +489,13 @@ def build_normalized_job(
         "is_active": True,
         "status": "active",
     }
+    # A body this fetch did not read is not a body, and writing one erases the one already stored: the three columns
+    # are derived from the description, so an empty description would empty skills and top_keywords with it. Omitted
+    # keys leave the stored values alone in the upsert; an empty string does not. 24 Dec 2026.
+    if clean_desc:
+        job["description"] = clean_desc
+        job["skills"] = top_keywords
+        job["top_keywords"] = top_keywords
     if remote_eligibility is not None:
         job["remote_eligibility"] = remote_eligibility
     return job
