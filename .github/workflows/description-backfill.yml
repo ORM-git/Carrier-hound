@@ -75,6 +75,16 @@ on:
         required: false
         type: string
         default: '5000'
+      cohort_from:
+        description: 'Fixed-cohort census: window start, ISO (default 2026-12-23T00:00:00Z)'
+        required: false
+        type: string
+        default: '2026-12-23T00:00:00Z'
+      cohort_to:
+        description: 'Fixed-cohort census: window end, ISO (default 2026-12-24T00:00:00Z)'
+        required: false
+        type: string
+        default: '2026-12-24T00:00:00Z'
       census:
         description: 'Read-only census of rows with no description text. Dispatch with source=none so no drain job runs.'
         required: false
@@ -101,6 +111,8 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           SAMPLE: ${{ github.event.inputs.limit }}
+          COHORT_FROM: ${{ github.event.inputs.cohort_from }}
+          COHORT_TO: ${{ github.event.inputs.cohort_to }}
         run: |
           node --input-type=module - <<'NODE'
           const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -199,6 +211,57 @@ jobs:
           console.log('');
           console.log(`sources represented in the textless set: ${tally.size}`);
           if (failures.length) { console.log(''); console.log('FAILURES:'); for (const f of failures) console.log(`  ${f}`); }
+
+          // --- fixed cohort: one 24-hour window of created_at, measured exactly and identified by a hash ---
+          // The newest-5,000 figure moves with ingest timing, so it cannot be compared across days. This measures a
+          // window that does not move: every row created inside it, counted once now and again later, with a hash of
+          // the id set so the second measurement is provably the same population.
+          const cFrom = process.env.COHORT_FROM || '2026-12-23T00:00:00Z';
+          const cTo = process.env.COHORT_TO || '2026-12-24T00:00:00Z';
+          console.log('');
+          console.log(`--- fixed cohort: created_at in [${cFrom}, ${cTo}) ---`);
+          const coh = [];
+          for (let off = 0; off < 60000; off += 1000) {
+            const res = await fetch(`${url}/rest/v1/jobs?select=id,source&created_at=gte.${cFrom}&created_at=lt.${cTo}&order=id.asc&limit=1000&offset=${off}`, { headers: H });
+            if (!res.ok) { console.log(`cohort page at ${off} FAILED HTTP ${res.status}`); break; }
+            const page = await res.json();
+            if (!page.length) break;
+            coh.push(...page);
+          }
+          const cdesc = new Map();
+          const cUnchecked = new Set();
+          for (let i = 0; i < coh.length; i += 50) {
+            const ids = coh.slice(i, i + 50).map((r) => r.id);
+            const res = await fetch(`${url}/rest/v1/job_descriptions?select=job_id,description_text&job_id=in.(${ids.join(',')})`, { headers: H });
+            if (!res.ok) { for (const id of ids) cUnchecked.add(id); continue; }
+            for (const b of await res.json()) {
+              const prev = cdesc.get(b.job_id) || '';
+              const next = b.description_text || '';
+              if (next.trim().length > prev.trim().length) cdesc.set(b.job_id, next);
+            }
+          }
+          let cNoRow = 0, cEmpty = 0, cText = 0, cChecked = 0;
+          const cBySource = new Map();
+          for (const r of coh) {
+            if (cUnchecked.has(r.id)) continue;
+            cChecked += 1;
+            const t = (cdesc.get(r.id) || '').trim();
+            if (!cdesc.has(r.id)) cNoRow += 1;
+            else if (t.length === 0) cEmpty += 1;
+            else { cText += 1; continue; }
+            const k = r.source || '(none)';
+            cBySource.set(k, (cBySource.get(k) || 0) + 1);
+          }
+          const { createHash } = await import('node:crypto');
+          const idHash = createHash('sha256').update(coh.map((r) => r.id).sort().join(',')).digest('hex');
+          console.log(`rows created in window: ${coh.length} (checked ${cChecked}, unchecked ${cUnchecked.size})`);
+          console.log(`  has text:            ${cText} (${(cText / (cChecked || 1) * 100).toFixed(2)}%)`);
+          console.log(`  row but empty:       ${cEmpty} (${(cEmpty / (cChecked || 1) * 100).toFixed(2)}%)`);
+          console.log(`  no job_descriptions row at all: ${cNoRow} (${(cNoRow / (cChecked || 1) * 100).toFixed(2)}%)`);
+          console.log(`  TEXTLESS: ${cNoRow + cEmpty} of ${cChecked}`);
+          console.log(`  id-set sha256: ${idHash}`);
+          console.log('  textless by source:');
+          for (const [src, c] of [...cBySource.entries()].sort((a, b) => b[1] - a[1])) console.log(`    ${src}: ${c}`);
 
           // --- reconciliation: the same measures on the 5,000 newest active rows ---
           // The brief measured 74.66% carrying text in job_descriptions, 18.20% only in jobs.description, 0.86% both,
