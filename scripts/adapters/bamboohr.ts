@@ -4,6 +4,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   normalizeDate,
   cleanText,
   cleanAndTruncateDescription,
@@ -122,7 +123,7 @@ export class BambooHRAdapter implements SourceAdapter {
           result?: { jobOpening?: { description?: string | null; datePosted?: string | null } };
         }>(`https://${slug}.bamboohr.com/careers/${jobId}/detail`);
         const opening = detail?.result?.jobOpening;
-        const desc = cleanAndTruncateDescription(opening?.description, 4000);
+        const desc = cleanAndTruncateDescription(opening?.description, DESCRIPTION_STORE_CHARS);
         if (desc) descriptionById.set(jobId, desc);
         const descFull = cleanDescriptionForExtraction(opening?.description);
         if (descFull) descriptionFullById.set(jobId, descFull);

@@ -4,6 +4,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -147,7 +148,7 @@ export class OracleCloudAdapter implements SourceAdapter {
         const body = [detail?.ExternalDescriptionStr, detail?.ExternalQualificationsStr, detail?.ExternalResponsibilitiesStr]
           .filter((x): x is string => !!x && !!x.trim())
           .join('\n\n');
-        const desc = cleanAndTruncateDescription(body, 4000);
+        const desc = cleanAndTruncateDescription(body, DESCRIPTION_STORE_CHARS);
         if (desc) fullDescriptionById.set(id, desc);
         const descFull = cleanDescriptionForExtraction(body);
         if (descFull) extractionBodyById.set(id, descFull);

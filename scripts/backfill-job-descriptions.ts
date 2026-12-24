@@ -5,7 +5,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { extractSkillsFromJob } from '../src/lib/matcher/scoring';
 import { planDuplicateExpiry, type DedupeRow } from '../src/lib/jobs/highVolumeEnrichment';
-import { cleanAndTruncateDescription, dedupeSlug } from './utils/sanitizer';
+import { cleanAndTruncateDescription, DESCRIPTION_STORE_CHARS, dedupeSlug } from './utils/sanitizer';
 import { politeFetchJson } from './utils/polite-fetch';
 import { isStubDescription } from './adapters/descriptionFetch';
 import { SourceConfig } from './types';
@@ -188,7 +188,7 @@ export async function backfillFromJobDescriptionsTable(
     for (const job of stubJobs) {
       const fullText = descMap.get(job.id);
       if (fullText && !isStubDescription(fullText)) {
-        const cleanedDesc = cleanAndTruncateDescription(fullText, 4000) || fullText.slice(0, 4000);
+        const cleanedDesc = cleanAndTruncateDescription(fullText, DESCRIPTION_STORE_CHARS) || fullText.slice(0, DESCRIPTION_STORE_CHARS);
         const skills = extractSkillsFromJob({
           title: job.title,
           description: cleanedDesc,
@@ -268,7 +268,7 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
           remoteJobsWithDesc = data.jobs.map((j: any) => ({
             title: j.title,
             location: j.location?.name || '',
-            description: cleanAndTruncateDescription(j.content, 4000) || '',
+            description: cleanAndTruncateDescription(j.content, DESCRIPTION_STORE_CHARS) || '',
             apply_url: j.absolute_url,
             source_job_id: `${slug}-${j.id}`,
           }));
@@ -280,7 +280,7 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
           remoteJobsWithDesc = data.jobs.map((j: any) => ({
             title: j.title,
             location: j.location || '',
-            description: cleanAndTruncateDescription(j.descriptionPlain || j.descriptionHtml, 4000) || '',
+            description: cleanAndTruncateDescription(j.descriptionPlain || j.descriptionHtml, DESCRIPTION_STORE_CHARS) || '',
             apply_url: j.applyUrl || j.jobUrl || `https://jobs.ashbyhq.com/${slug}/${j.id}`,
             source_job_id: `${slug}-${j.id}`,
           }));
@@ -292,7 +292,7 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
           remoteJobsWithDesc = data.map((j: any) => ({
             title: j.text,
             location: j.categories?.location || '',
-            description: cleanAndTruncateDescription(j.descriptionPlain || j.description, 4000) || '',
+            description: cleanAndTruncateDescription(j.descriptionPlain || j.description, DESCRIPTION_STORE_CHARS) || '',
             apply_url: j.applyUrl || j.hostedUrl,
             source_job_id: `${slug}-${j.id}`,
           }));

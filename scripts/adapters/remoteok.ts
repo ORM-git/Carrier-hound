@@ -2,6 +2,7 @@ import { SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -51,7 +52,7 @@ export class RemoteOKAdapter implements SourceAdapter {
         const location = cleanText(j.location || 'Remote');
         const remote = true; // RemoteOK is 100% remote
         const jobType = sourceEmploymentType(title, undefined);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(j.description);
 
         const salaryMin = typeof j.salary_min === 'number' && j.salary_min > 0 ? j.salary_min : null;

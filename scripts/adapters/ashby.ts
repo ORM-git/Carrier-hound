@@ -3,6 +3,7 @@ import { SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   stripHtml,
   cleanAndTruncateDescription,
@@ -137,7 +138,7 @@ export class AshbyAdapter implements SourceAdapter {
 
         const jobType = observedEmploymentType(title, j.employmentType);
         const rawDesc = j.descriptionPlain || stripHtml(j.descriptionHtml);
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(rawDesc);
 
         // Structured compensation extraction

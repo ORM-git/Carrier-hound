@@ -29,9 +29,18 @@ export function trimSummaryInPayload(payload: unknown): { payload: unknown; trim
 }
 
 export function trimSummary(summary: string | null | undefined, max: number = SUMMARY_MAX_CHARS): string {
-  const text = String(summary ?? '').replace(/\s+/g, ' ').trim();
-  if (text.length <= max) return text;
-  const cut = text.slice(0, max);
+  return trimToCeiling(summary, max);
+}
+
+/**
+ * Fits text to a ceiling without cutting a word in half: the last sentence end when it keeps at least 60% of the
+ * budget, otherwise the last space. Shared with the section-item repair in contract.ts, because two copies of this
+ * rule would drift and the section items are read by a person, not only counted.
+ */
+export function trimToCeiling(text: string | null | undefined, max: number): string {
+  const value = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (value.length <= max) return value;
+  const cut = value.slice(0, max);
   const lastStop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
   // A sentence boundary that keeps at least 60% of the budget reads better than a word cut.
   if (lastStop >= Math.floor(max * 0.6)) return cut.slice(0, lastStop + 1).trim();

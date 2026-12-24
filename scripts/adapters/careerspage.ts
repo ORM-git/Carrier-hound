@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, detectRemote, detectCategory, detectSeniority, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, detectRemote, detectCategory, detectSeniority, detectRemoteEligibility, DESCRIPTION_STORE_CHARS } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { extractHtmlList, HTMLLIST_TARGET_RE } from './htmllist';
 
@@ -344,7 +344,7 @@ export class CareersPageAdapter implements SourceAdapter {
       const remote = detectRemote(title, location);
       const jobId = createHash('sha1').update(`${pageHost}|${r.url}|${title}`).digest('hex').slice(0, 16);
       const detail = detailText.get(r.url);
-      const body = detail ? trimLeadingTitle(cleanText(detail), title).slice(0, 6000) : '';
+      const body = detail ? trimLeadingTitle(cleanText(detail), title).slice(0, DESCRIPTION_STORE_CHARS) : '';
       // A detail page that yields almost nothing readable says nothing about the role; leave it empty
       // rather than shipping a scrap of template text as a description.
       // A detail page that only yields its own title (often "<Role> — Careers — <Company>") says nothing

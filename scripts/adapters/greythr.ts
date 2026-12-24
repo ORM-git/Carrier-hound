@@ -2,7 +2,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 
 // greytHR careers portal. Public and unauthenticated, but it answers only to POST: GET on the same path is 405.
 // GET https://{tenant}.greythr.com/hire/api/career/published_jobs/  -> 405
@@ -75,7 +75,7 @@ export class GreythrAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, j.job_type),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.description, 4000),
+        description: cleanAndTruncateDescription(j.description, DESCRIPTION_STORE_CHARS),
         descriptionFull: cleanDescriptionForExtraction(j.description),
         apply_url: url,
         source_url: url,

@@ -3,6 +3,7 @@ import { decodeEntitiesDeep } from '../utils/xml-entities';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -73,7 +74,7 @@ export class TeamtailorAdapter implements SourceAdapter {
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = status.toLowerCase() === 'remote' || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, undefined);
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(rawDesc);
         const postedAt = normalizeDate(pubDate);
         const category = source.category || detectCategory(title, [department]);

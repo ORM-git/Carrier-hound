@@ -3,6 +3,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -83,7 +84,7 @@ export class PinpointAdapter implements SourceAdapter {
           remote_eligibility: detectRemoteEligibility(location, remote),
           job_type: sourceEmploymentType(title, j.employment_type_text ?? j.employment_type),
           seniority: detectSeniority(title),
-          description: cleanAndTruncateDescription(j.description, 4000),
+          description: cleanAndTruncateDescription(j.description, DESCRIPTION_STORE_CHARS),
           descriptionFull: cleanDescriptionForExtraction(j.description),
           apply_url: applyUrl,
           source_url: applyUrl,

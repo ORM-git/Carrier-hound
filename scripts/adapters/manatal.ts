@@ -2,7 +2,7 @@ import { employmentTypeCode, observedEmploymentType } from '../utils/sourceEmplo
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { placePart } from '../utils/placePart';
 
 // Manatal career pages (https://www.careers-page.com/{slug}) are backed by Manatal's documented open API:
@@ -68,7 +68,7 @@ export class ManatalAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: observedEmploymentType(title, employmentTypeCode(j.contract_details)),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(stripHtml(j.description || ''), 4000),
+        description: cleanAndTruncateDescription(stripHtml(j.description || ''), DESCRIPTION_STORE_CHARS),
         descriptionFull: cleanDescriptionForExtraction(stripHtml(j.description || '')),
         apply_url: url,
         source_url: url,

@@ -4,6 +4,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -134,7 +135,7 @@ export class JsonLdAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: observedEmploymentType(title, employmentTypeCode(p.employmentType)),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(str(p.description), 4000),
+        description: cleanAndTruncateDescription(str(p.description), DESCRIPTION_STORE_CHARS),
         descriptionFull: cleanDescriptionForExtraction(str(p.description)),
         apply_url: applyUrl,
         source_url: applyUrl,

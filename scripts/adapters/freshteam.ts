@@ -3,7 +3,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { tenantAllows } from '../utils/tenant-robots';
-import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 
 // Freshworks Freshteam careers portal. Public, unauthenticated, one GET per board:
 //   GET https://{tenant}.freshteam.com/jobs
@@ -128,7 +128,7 @@ export class FreshteamAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(c.title, undefined),
         seniority: detectSeniority(c.title),
-        description: cleanAndTruncateDescription(c.excerpt, 4000),
+        description: cleanAndTruncateDescription(c.excerpt, DESCRIPTION_STORE_CHARS),
         descriptionFull: cleanDescriptionForExtraction(c.excerpt),
         apply_url: url,
         source_url: url,
