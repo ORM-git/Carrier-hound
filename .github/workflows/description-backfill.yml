@@ -120,14 +120,26 @@ jobs:
           console.log('--- counts ---');
           const active = await count('active rows', 'status=eq.active');
           const withRow = await count('active rows WITH a job_descriptions row', 'status=eq.active&job_descriptions!inner(job_id)');
-          const rowNull = await count('  of those, description_text is null', 'status=eq.active&job_descriptions!inner(description_text)&job_descriptions.description_text=is.null');
-          const rowEmpty = await count('  of those, description_text is empty', 'status=eq.active&job_descriptions!inner(description_text)&job_descriptions.description_text=eq.');
           if (active !== null && withRow !== null) {
             console.log(`active rows with NO job_descriptions row at all: ${(active - withRow).toLocaleString('en-US')}`);
-            if (rowNull !== null && rowEmpty !== null) {
-              const textless = (active - withRow) + rowNull + rowEmpty;
-              console.log(`TEXTLESS TOTAL: ${textless.toLocaleString('en-US')} of ${active.toLocaleString('en-US')} active = ${(textless / active * 100).toFixed(2)}%`);
-            }
+          }
+          // The embedded filter (job_descriptions.description_text=is.null alongside !inner) is rejected by this
+          // PostgREST with HTTP 400, so the text column is counted on its own table. job_descriptions holds one row per
+          // active job, which the line above establishes to within 31 rows, so these are the same population.
+          const dcount = async (label, qs) => {
+            const res = await fetch(`${url}/rest/v1/job_descriptions?select=job_id&${qs}`, { headers: { ...H, Prefer: 'count=exact', Range: '0-0' } });
+            if (!res.ok) { failures.push(`${label}: HTTP ${res.status}`); console.log(`${label}: FAILED HTTP ${res.status}`); return null; }
+            const n = (res.headers.get('content-range') || '').split('/')[1];
+            if (n === undefined || n === '*') { failures.push(`${label}: no count`); console.log(`${label}: FAILED no count`); return null; }
+            console.log(`${label}: ${Number(n).toLocaleString('en-US')}`);
+            return Number(n);
+          };
+          const dTotal = await dcount('job_descriptions rows (all)', '');
+          const dNull = await dcount('  description_text is null', 'description_text=is.null');
+          const dEmpty = await dcount('  description_text is empty', 'description_text=eq.');
+          if (active !== null && withRow !== null && dNull !== null && dEmpty !== null) {
+            const textless = (active - withRow) + dNull + dEmpty;
+            console.log(`TEXTLESS TOTAL: ${textless.toLocaleString('en-US')} of ${active.toLocaleString('en-US')} active = ${(textless / active * 100).toFixed(2)}%`);
           }
 
           console.log('');
@@ -145,11 +157,19 @@ jobs:
             rows.push(...page);
             last = page[page.length - 1].id;
           }
+          // Chunks of 50, not 100: a hundred uuids overflow the query string and PostgREST answers 400, which would
+          // leave those rows looking like rows with no description at all. A failed chunk is recorded and its rows are
+          // excluded from the no-row count rather than being counted as missing.
           const desc = new Map();
-          for (let i = 0; i < rows.length; i += 100) {
-            const ids = rows.slice(i, i + 100).map((r) => r.id);
+          const unchecked = new Set();
+          for (let i = 0; i < rows.length; i += 50) {
+            const ids = rows.slice(i, i + 50).map((r) => r.id);
             const res = await fetch(`${url}/rest/v1/job_descriptions?select=job_id,description_text&job_id=in.(${ids.join(',')})`, { headers: H });
-            if (!res.ok) { failures.push(`sample bodies: HTTP ${res.status}`); console.log(`sample bodies FAILED HTTP ${res.status}`); break; }
+            if (!res.ok) {
+              failures.push(`sample bodies chunk at ${i}: HTTP ${res.status}`);
+              for (const id of ids) unchecked.add(id);
+              continue;
+            }
             for (const b of await res.json()) {
               const prev = desc.get(b.job_id) || '';
               const next = b.description_text || '';
@@ -158,7 +178,9 @@ jobs:
           }
           const tally = new Map();
           let noRow = 0, empty = 0, hasText = 0;
+          let skipped = 0;
           for (const r of rows) {
+            if (unchecked.has(r.id)) { skipped += 1; continue; }
             const t = (desc.get(r.id) || '').trim();
             if (!desc.has(r.id)) noRow += 1;
             else if (t.length === 0) empty += 1;
@@ -166,8 +188,8 @@ jobs:
             const k = r.source || '(none)';
             tally.set(k, (tally.get(k) || 0) + 1);
           }
-          const n = rows.length || 1;
-          console.log(`sampled ${rows.length} active rows by id order`);
+          const n = (rows.length - skipped) || 1;
+          console.log(`sampled ${rows.length} active rows by id order; ${skipped} unchecked (a body chunk failed)`);
           console.log(`  no job_descriptions row: ${noRow} (${(noRow / n * 100).toFixed(2)}%)`);
           console.log(`  row but empty/whitespace: ${empty} (${(empty / n * 100).toFixed(2)}%)`);
           console.log(`  has text:                 ${hasText} (${(hasText / n * 100).toFixed(2)}%)`);
