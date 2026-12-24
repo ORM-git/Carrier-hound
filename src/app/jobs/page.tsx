@@ -251,39 +251,31 @@ function getTagColorClass(text: string): string {
   return TINTS[index];
 }
 
-function formatPillLabel(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed) return "";
-  if (trimmed.includes("-") && !trimmed.includes(" ")) {
-    return trimmed
-      .split("-")
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(" ");
-  }
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-}
-
-function getCompanyTagPills(category?: string | null): string[] {
-  if (!category || typeof category !== "string") return [];
-  const pills: string[] = [];
-  const seen = new Set<string>();
-
-  const parts = category.includes("·")
-    ? category.split("·")
-    : category.includes(",")
-    ? category.split(",")
-    : [category];
-
-  for (const part of parts) {
-    const cleaned = formatPillLabel(part);
-    const lower = cleaned.toLowerCase();
-    if (cleaned && !seen.has(lower)) {
-      seen.add(lower);
-      pills.push(cleaned);
-    }
-  }
-
-  return pills;
+/**
+ * The card's one label, from the taxonomy, or nothing at all.
+ *
+ * Owner, 24 Dec 2026: "accuracy badhaoo ek dam" - and the card he photographed said "QA Testing" on a regulatory
+ * affairs role in a Healthcare feed. The label came from `job.category`, the legacy 23-value column, split on `·` or
+ * `,` and title-cased, so every card on the site carried a classifier label that had been replaced.
+ *
+ * This reads the row's taxonomy SECTION instead, which is what the taxonomy actually files the job under. It never
+ * falls back to `category`: a row with no section prints no label, because a missing label reads as "not known" and a
+ * wrong one reads as a fact.
+ *
+ * The chain is section -> taxonomy category -> nothing. Both are taxonomy values, so both are accurate; the category is
+ * the coarser one and it lifts the labelled share from 54.4% to 66.8% (SQL lane, 24 Dec). The remaining third is
+ * genuinely unclassified and prints no label.
+ *
+ * The pill is NOT a fallback even though the taxonomy has one: `job_function_pill` is not a column on `jobs` (it is a
+ * per-title row in `public.job_function_pill_map`) and a feed read does not join it.
+ *
+ * The second argument is `job.jobFunctionCategory` - the TAXONOMY column. Never `job.category`, which is the legacy
+ * 23-value classifier and is the bug this replaced.
+ */
+function getCardLabelPills(section?: string | null, taxonomyCategory?: string | null): string[] {
+  const pick = (v?: string | null) => (typeof v === "string" ? v.trim() : "");
+  const label = pick(section) || pick(taxonomyCategory);
+  return label ? [label] : [];
 }
 
 // Card score: the same displayMatchScore contract as the detail header and Match Insights.
@@ -5235,7 +5227,7 @@ function JobsPageInner() {
                         // at once (row 10). isEarlyApplicant bounds the age itself.
                         const isRecent = Boolean(isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
-                        const companyPills = getCompanyTagPills(job.category);
+                        const companyPills = getCardLabelPills(job.jobFunctionSection, job.jobFunctionCategory);
 
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the

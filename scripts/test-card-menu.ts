@@ -32,7 +32,7 @@ function run() {
     // QA2 9 Dec: the control must break the path the audit pins, which is now arrivalAgeLabel on
     // firstSeenAt. Corrupting formatDesktopPillTime (no longer used) proved nothing.
     jobsPageCode = jobsPageCode.replace(/arrivalAgeLabel\(job\.firstSeenAt\)/g, "formatBrokenPillTime(job.postedAt)");
-    jobsPageCode = jobsPageCode.replace(/getCompanyTagPills\(job\.category\)/g, "getCompanyTagPills((job as any))");
+    jobsPageCode = jobsPageCode.replace(/getCardLabelPills\(job\.jobFunctionSection, job\.jobFunctionCategory\)/g, "getCardLabelPills((job as any))");
     menuCompCode = menuCompCode.replace(/Remove From List/g, "Delete All");
     menuCompCode = menuCompCode.replace(/Already Applied/g, "");
     menuCompCode = menuCompCode.replace(/navigator\.share/g, "undefinedShare");
@@ -100,11 +100,20 @@ function run() {
   // -------------------------------------------------------------------------
   // 3. COMPANY & CATEGORY/TYPE COLORED PILLS
   // -------------------------------------------------------------------------
-  // Category words rendered as separate small colored pills with soft tints by stable hash; only real category
+  // Category words rendered as separate small colored pills with soft tints by stable hash; the label comes from the
+  // TAXONOMY, not the legacy `job.category` column (owner decision, 24 Dec 2026).
+  //
+  // This assertion used to name `getCompanyTagPills(job.category)` because the legacy column was the only field that
+  // could carry a label. The policy changed by decision: a card in a Healthcare feed printed "QA Testing" on a
+  // regulatory affairs role. The INTENT is unchanged and is still enforced - one pill per word, rendered separately,
+  // from a real field of the job - and the field moved to the taxonomy. The legacy call is now explicitly refused
+  // here, and `cardLabelFromTaxonomySection.test.tsx` proves it cannot come back: it renders a row whose legacy
+  // `category` says "qa-testing" beside taxonomy "Healthcare" and requires the label to read "Healthcare".
   const hasCompanyPills = cardCode.includes("data-testid=\"job-card-category-pills\"") &&
     cardCode.includes("companyPills.length > 0 &&") &&
     cardCode.includes("getTagColorClass(pill)") &&
-    jobsPageCode.includes("getCompanyTagPills(job.category)") &&
+    jobsPageCode.includes("getCardLabelPills(job.jobFunctionSection, job.jobFunctionCategory)") &&
+    !jobsPageCode.includes("getCompanyTagPills(job.category)") &&
     jobsPageCode.includes("bg-blue-50 text-[#1D4ED8]") &&
     jobsPageCode.includes("bg-emerald-50 text-emerald-800") &&
     jobsPageCode.includes("bg-violet-50 text-violet-800") &&
@@ -121,9 +130,9 @@ function run() {
     !jobsPageCode.includes("Recently posted") &&
     !jobsPageCode.includes("Just now");
   if (!hasCompanyPills || !hasNoAnyOrUnused) {
-    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash strictly from real job.category with no (job as any), and the card's age must come from the single cardAge renderer (cmArrivalAt + arrivalAgeLabel) on both viewports with no invented fallback string in the page.");
+    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash from the job's taxonomy section, falling back to its taxonomy category, and never from the legacy job.category column, with no (job as any), and the card's age must come from the single cardAge renderer (cmArrivalAt + arrivalAgeLabel) on both viewports with no invented fallback string in the page.");
   } else {
-    console.log("  [PASS] Category pills: real category with soft tints by stable hash, zero (job as any); card age from the single cardAge renderer on both viewports");
+    console.log("  [PASS] Category pills: taxonomy label with soft tints by stable hash, legacy category refused, zero (job as any); card age from the single cardAge renderer on both viewports");
   }
 
   // -------------------------------------------------------------------------

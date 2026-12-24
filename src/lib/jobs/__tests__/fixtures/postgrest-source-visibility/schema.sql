@@ -18,12 +18,28 @@ CREATE TABLE public.jobs (
   title text NOT NULL, location text NOT NULL, country text, country_code text,
   remote boolean DEFAULT false, is_remote boolean DEFAULT false, remote_scope text, remote_eligibility text,
   job_type text, category text, role_category text, top_keywords text[] DEFAULT '{}'::text[], seniority text,
+  -- Added 24 Dec with the card label: the pool select now carries BOTH taxonomy columns on every service-key read,
+  -- because the card prints the section (falling back to the taxonomy category) instead of the legacy `category`.
+  -- Without them the re-record answers 400 "column jobs.job_function_category does not exist" - a fixture that cannot
+  -- represent the request it is supposed to pin. Names and types as production has them (job_function_section is the
+  -- text column added in migration 20261220a; there is no job_function_pill column - the pill is a per-title table).
+  job_function_category text, job_function_section text,
   salary_text text, salary_min numeric, salary_max numeric, salary_period text, currency text DEFAULT 'USD',
   description text, skills text[], apply_url text, logo_url text,
   source text, source_type text, source_id text, source_job_id text, source_url text, source_priority smallint DEFAULT 2,
   dedupe_hash text, verified boolean DEFAULT false,
   posted_at timestamptz, discovered_at timestamptz, expires_at timestamptz, first_seen_at timestamptz, last_seen_at timestamptz,
   is_active boolean DEFAULT true, status text DEFAULT 'active', created_at timestamptz
+);
+
+-- Added 24 Dec with the card label: the recommended route also reads job_descriptions for rows whose own description
+-- is empty, and the fixture had no such table - so the re-record captured PGRST205 "Could not find the table" as if a
+-- missing table were the expected answer. A recording of a 404 is not evidence of anything.
+-- Shape as production has it (migration 20261001_phase1_storage_optimization.sql:53).
+CREATE TABLE public.job_descriptions (
+  job_id uuid PRIMARY KEY REFERENCES public.jobs(id) ON DELETE CASCADE,
+  description_text text,
+  updated_at timestamptz DEFAULT now()
 );
 
 CREATE TABLE public.user_preferences (
@@ -49,7 +65,8 @@ WHERE is_active = true OR status = 'active';
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
-GRANT SELECT ON public.jobs, public.companies, public.user_preferences TO service_role;
+GRANT SELECT ON public.jobs, public.companies, public.user_preferences, public.job_descriptions TO service_role;
+GRANT SELECT ON public.job_descriptions TO anon, authenticated;
 
 INSERT INTO public.companies (id, name, slug, domain) VALUES
   ('c0000000-0000-4000-8000-000000000001', 'Acme', 'acme', 'acme.example'),
