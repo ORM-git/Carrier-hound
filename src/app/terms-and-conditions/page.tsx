@@ -111,18 +111,14 @@ export default function TermsPage() {
           </li>
         </ul>
 
-        <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">4. Cancellation, Renewal, and Access After Cancellation</h2>
+        <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">4. Recurring Billing &amp; Cancellations</h2>
+        <p className="mb-2">
+          Paid membership plans are billed on a recurring basis (weekly, monthly, or quarterly) depending on the tier selected at checkout. By authorizing a payment mandate via Razorpay or Stripe, you consent to automated recurring deductions at your plan's stated rate until you cancel. You are responsible for cancelling your subscription at least 24 hours before the renewal timestamp if you do not wish to continue for the next billing cycle.
+        </p>
+        <p className="mb-2">
+          Cancelling your subscription is separate from closing your account.
+        </p>
         <ul className="list-disc pl-5 space-y-2 mb-2">
-          <li>
-            Prepaid plans (Weekly, Quarterly) do not renew automatically. Your plan expires at the end of its paid period and your account returns to the free tier unless you choose to buy again.
-          </li>
-          <li>
-            If you stop using the service before the period ends, you keep premium access until the end of the period you already paid for. We do not provide refunds or credits for unused time or unused generation sets, except the limited payment-failure cases described in the{" "}
-            <Link href="/refund-policy" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">
-              Cancellation &amp; Refund Policy
-            </Link>
-            .
-          </li>
           <li>
             You may delete your account at any time from your account settings or by contacting{" "}
             <a href="mailto:support@careermonke.com" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">

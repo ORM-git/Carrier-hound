@@ -597,14 +597,9 @@ export default function PricingPage() {
     },
     {
       q: "Does my plan renew automatically?",
-      a: isAutoRenewEnabled ? (
+      a: (
         <>
-          The Monthly plan auto-renews at flat {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.
-        </>
-      ) : (
-        <>
-          No. Plans are prepaid for a fixed duration and do not auto-renew. You pay once ({PREPAID_PRICE_SUMMARY}) and
-          access ends when the period is over unless you choose to buy again.
+          Yes. All CareerMonke subscription plans (Weekly, Monthly, and Quarterly) renew automatically at the end of each billing cycle using your authorized payment method (UPI AutoPay, Credit/Debit Card, or eMandate) until you cancel. You can cancel anytime from your account dashboard or by emailing support@careermonke.com at least 24 hours before your next renewal date to avoid being charged for the upcoming cycle.
         </>
       ),
     },
@@ -657,7 +652,7 @@ export default function PricingPage() {
         <p className="mt-2 md:mt-4 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
           <span className="">Full access to jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
-            {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
+            {`Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.`}
           </span>
         </p>
         {/* The period end the reader already owns, straight from plan-eligibility. Nothing else on this
