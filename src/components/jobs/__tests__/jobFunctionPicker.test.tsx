@@ -53,8 +53,12 @@ const catalogBody = () => ({
 const TAXONOMY = {
   ok: true,
   categories: [
-    { category: "Software/Internet/AI", jobs: 100, sections: [] },
-    { category: "Healthcare", jobs: 50, sections: [] },
+    {
+      category: "Software/Internet/AI",
+      jobs: 100,
+      sections: [{ section: "Backend Engineering", jobs: 90, pills: [{ pill: "Backend Engineer", jobs: 50 }, { pill: "Full Stack Engineer", jobs: 40 }] }],
+    },
+    { category: "Healthcare", jobs: 50, sections: [{ section: "Clinical & Regulatory", jobs: 40, pills: [{ pill: "Clinical Research Associate", jobs: 12 }] }] },
     { category: "Education", jobs: 20, sections: [] },
     { category: "Construction/Trades", jobs: 10, sections: [] },
   ],
@@ -64,9 +68,11 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: any) =>
-      String(url).includes("/api/jobs/job-functions")
-        ? new Response(JSON.stringify(taxonomyBody()), { status: 200 })
-        : new Response(JSON.stringify(catalogBody()), { status: 200 })
+      String(url).includes("/api/jobs/job-functions/count")
+        ? new Response(JSON.stringify({ ok: true, count: 42 }), { status: 200 })
+        : String(url).includes("/api/jobs/job-functions")
+          ? new Response(JSON.stringify(taxonomyBody()), { status: 200 })
+          : new Response(JSON.stringify(catalogBody()), { status: 200 })
     )
   );
 });
@@ -242,6 +248,24 @@ describe("JobFilterBar Job Function picker", () => {
 });
 
 describe("All Filters drawer Job Function picker and Experience band", () => {
+  it("with the flag on the drawer opens the flyout, and a pill pick leaves as the pill", async () => {
+    // The LIVE path. GET /api/jobs/job-functions answers 200 with the taxonomy on both production hosts, so the drawer
+    // renders the two-pane flyout rather than the flat catalog list, and nothing pinned it until now - the cell below
+    // covers the flag-off fallback, which production does not serve.
+    //
+    // A pill is the only selectable unit in the flyout, and the pick leaves as `jobFunctionPill` with no category and
+    // no section: the drawer's onSelect writes what the flyout hands it, and the flyout hands it pills.
+    const { onApply } = openDrawer();
+    fireEvent.click(await screen.findByTestId("af-job-category-field-trigger"));
+    const flyout = await screen.findByRole("dialog", { name: "Select job functions" });
+    fireEvent.click(within(flyout).getByRole("button", { name: "Backend Engineer" }));
+    fireEvent.click(within(flyout).getByTestId("af-job-category-confirm"));
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(onApply).toHaveBeenCalledWith(
+      expect.objectContaining({ category: "", jobFunctionCategory: "", jobFunctionSection: "", jobFunctionPill: "Backend Engineer" })
+    );
+  });
+
   it("with the flag off the picker replaces the old category select and submits the catalog's canonical id", async () => {
     // The flag-off contract, which is what this cell has always pinned: GET /api/jobs/job-functions answers 404 and
     // the drawer shows the one-level catalog list it has always shown, submitting `category`. It used to pass without
