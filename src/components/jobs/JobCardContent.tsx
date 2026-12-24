@@ -752,9 +752,13 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         {identityVisible ? (mobilePreviewCompany || job.company) : "Company hidden"}
                                       </span>
                                     </div>
-                                    {(job.jobFunctionCategory || job.category) ? (
+                                    {/* The taxonomy section, or nothing - the same rule as the desktop pill (24 Dec).
+                                        This line used to read `jobFunctionCategory || category`, which was doubly wrong:
+                                        nothing ever set jobFunctionCategory on a row, so it always printed the legacy
+                                        classifier, and a category is not the label the card is meant to carry. */}
+                                    {(job.jobFunctionSection || job.jobFunctionCategory) ? (
                                       <div className="text-xs text-[#475569] truncate mt-0.5">
-                                        <span className="capitalize">{job.jobFunctionCategory || job.category}</span>
+                                        <span className="capitalize">{job.jobFunctionSection || job.jobFunctionCategory}</span>
                                       </div>
                                     ) : null}
                                   </div>

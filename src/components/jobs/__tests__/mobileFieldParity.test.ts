@@ -10,6 +10,9 @@ function expectCanonicalMobileMode(source: string) {
   const mobile = source.slice(source.indexOf("MOBILE VIEW (under sm"), source.indexOf("function CircularMatchRing("));
   // One source for every fact (owner, 12 Dec): the card reads jobFacts, the same call the detail makes.
   expect(source).toContain("const facts = jobFacts(job);");
+  // Owner, 24 Dec: the card's label is the taxonomy section, never `job.category` - the legacy 23-value column, which
+  // printed "QA Testing" on a regulatory affairs role. The parity guard still holds: the mobile card carries a label,
+  // it is just the taxonomy one now, and the legacy value is refused below.
   // Owner, 13 Dec: mobile chips are text only (the icon was decoration and cost the label its space).
   expect(mobile).toMatch(/\{facts\.workModel\}/);
   expect(mobile).not.toContain('{job.remote ? "Remote" : "On-site"}');
@@ -19,7 +22,7 @@ describe("mobile field parity (item 20)", () => {
   // Owner, 5 Dec: location and salary are back on cards for every audience; non-Pro gets blurred placeholders.
   it("mobile card keeps location, type, work model, seniority, early-applicant, salary and CM arrival age (blurred placeholders for non-Pro)", () => {
     expectCanonicalMobileMode(card);
-    for (const s of ["{cityCell}", "{facts.jobType}", "{facts.workModel}", "{facts.level}", "{facts.experience}", "{salaryCell}", "Early applicant", "formatRelativeTime(arrivalAt)", "job.category"]) {
+    for (const s of ["{cityCell}", "{facts.jobType}", "{facts.workModel}", "{facts.level}", "{facts.experience}", "{salaryCell}", "Early applicant", "formatRelativeTime(arrivalAt)", "job.jobFunctionSection"]) {
       expect(mobileCard).toContain(s);
     }
     for (const locked of ['aria-label="Location locked"', 'aria-label="Salary locked"']) {

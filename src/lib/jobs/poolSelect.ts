@@ -51,7 +51,8 @@ export function poolSelectColumns(options: PoolSelectOptions): string {
     isPro,
     hasPreferredSkills,
     needsSkillsForExclusion,
-    jobFunctionActive,
+    // `jobFunctionActive` stays on PoolSelectOptions so every caller is unchanged, but nothing reads it here any more:
+    // both taxonomy columns ride on every service-key read, because the card's label needs them on a plain load too.
   } = options;
 
   let columns = hasServiceKey ? BASE_COLUMNS : PUBLIC_COLUMNS;
@@ -66,9 +67,30 @@ export function poolSelectColumns(options: PoolSelectOptions): string {
   if (needsSkillsForExclusion && !columns.includes("skills")) {
     columns += ", skills";
   }
-  // One column, and only for the reader who picked a category or section: the card prints it in place of `category`.
-  if (jobFunctionActive && hasServiceKey && !columns.includes("job_function_category")) {
+  // Both taxonomy columns, on EVERY service-key read (24 Dec 2026). `job_function_category` used to ride only when a
+  // pick was active, written for a world where the card did not read it. It reads it now: the label chain is
+  // section -> category -> nothing, and the category is the coarser half of the coverage.
+  //
+  // These are TAXONOMY values, not the legacy `job.category`. Both columns exist and they are different vocabularies;
+  // the card must never pick up the legacy one, which is the bug this replaced.
+  //
+  // Measured sizes (SQL lane, 24 Dec): 8-35 bytes, largest 35, inline, not TOASTed. Section covers 54.4% of active
+  // rows and the category lifts the labelled share to 66.8%; the rest is genuinely unclassified and prints nothing.
+  if (hasServiceKey && !columns.includes("job_function_category")) {
     columns += ", job_function_category";
+  }
+  // The card's label, on EVERY service-key read rather than only a filtered one (24 Dec 2026).
+  //
+  // The card printed `job.category`, the legacy 23-value column, so a regulatory affairs role in a Healthcare feed
+  // carried a pill reading "QA Testing". The taxonomy's own section is the honest label, and it has to ride on the
+  // row unconditionally: a reader on a plain, unfiltered load is looking at cards too, and that is the load the
+  // wrong label was photographed on.
+  //
+  // `job_function_section` is a text column on `jobs` (migration 20261220a:35). There is NO `job_function_pill`
+  // column - the pill lives in `public.job_function_pill_map`, a per-title lookup table - so the row carries the
+  // section only, and a row with no section prints no label rather than a guessed one.
+  if (hasServiceKey && !columns.includes("job_function_section")) {
+    columns += ", job_function_section";
   }
   return columns;
 }

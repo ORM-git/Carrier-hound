@@ -79,6 +79,19 @@ export interface LiveJob {
    */
   jobFunctionCategory?: string | null;
   /**
+   * The Jobright SECTION the row is filed under ("Backend Engineering", "System Reliability & Security"), carried on
+   * every service-key read since 24 Dec 2026. This is the card's label.
+   *
+   * It exists because nothing ever set `jobFunctionCategory` on a row either: the column was selected only under an
+   * active pick and no mapper ever copied it, so the card fell back to `category`, the legacy 23-value column, and a
+   * regulatory affairs role in a Healthcare feed printed "QA Testing". Null when the row has no section, which the
+   * card renders as no label at all - a missing label is honest, a wrong one is not.
+   *
+   * There is no `job_function_pill` column: the pill lives in `public.job_function_pill_map`, a per-title lookup, and
+   * a feed read does not join it. So the section is the whole of what a row can say.
+   */
+  jobFunctionSection?: string | null;
+  /**
    * Whether the route's own category predicate admitted this row (recommended feed only, and only when a category
    * filter is resolved). A bridged chip is answered by title terms, so its rows carry another category's value and
    * only this field can say they belong above the boundary.
@@ -2055,6 +2068,8 @@ function liveJobFromOpenRow(row: any): LiveJob {
     date: formatPostedDate(row.posted_at || row.created_at),
     salary: stripHtmlAndExecutableMarkup(row.salary || ""),
     category: row.category || "other",
+    jobFunctionCategory: row.job_function_category ?? null,
+    jobFunctionSection: row.job_function_section ?? null,
     role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
     remote: Boolean(row.remote),
     is_remote: Boolean(row.is_remote ?? row.remote),
@@ -2179,6 +2194,8 @@ export function poolRowToLiveJob(
     // stays absent here: only an explicit true masks, only an explicit false opens.
     comp_masked: compMaskedFromRow(row),
     category: row.category || "other",
+    jobFunctionCategory: row.job_function_category ?? null,
+    jobFunctionSection: row.job_function_section ?? null,
     role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
     top_keywords: resolvedKeywords,
     remote: Boolean(row.remote),
