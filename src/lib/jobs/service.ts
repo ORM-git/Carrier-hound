@@ -545,7 +545,7 @@ async function readErrorField(res: Response): Promise<string | null> {
  * on 15 Dec. A continuation timeout is not here: that answer continues a list the reader already has, and the notice
  * is a page-level statement about the list itself.
  */
-const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback"]);
+export const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback"]);
 
 function raisesDegradedNotice(reason: unknown): boolean {
   return typeof reason === "string" && NOTICE_DEGRADED_REASONS.has(reason);

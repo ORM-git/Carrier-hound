@@ -22,6 +22,7 @@ export default function FeedDegradedNotice({
   needsResume = false,
   resumeUnknown = false,
   scored = false,
+  wider = false,
 }: {
   reason?: string | null;
   /** The last N days of postings, when the server narrowed this page to a posted_at window. */
@@ -52,6 +53,13 @@ export default function FeedDegradedNotice({
    * the disclosure stays.
    */
   scored?: boolean;
+  /**
+   * Whether the rows on this page really are wider than the reader's filters - the page's own signal, read from the
+   * rows themselves (a fallback row carries no provenance). Live walk, 23 Dec, mobile: the notice said "this list is
+   * wider than your filters" over 52 cards that all matched the Part-time filter the reader had applied. The claim is
+   * now made only when the rows say so, not inferred from the reason that raised the notice.
+   */
+  wider?: boolean;
 }) {
   // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
   // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
@@ -131,6 +139,32 @@ export default function FeedDegradedNotice({
       </div>
     );
   }
+  if (reason === "pool-timeout-fallback") {
+    // The reason `service.ts` lists and this component had no sentence for (walk, 23 Dec, mobile): it fell through to
+    // the last branch and claimed a widened list. What this serve actually did is build the page from the cheap recent
+    // read after the pool budget expired, so that is what it says. It makes no claim about the reader's filters either
+    // way - the page's `wider` signal is what decides that, below.
+    return (
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-pool-fallback">
+          {wider
+            ? "Search is slow right now, so this list is wider than your filters."
+            : "The search took too long, so this list was built from the newest jobs."}
+        </span>
+        {windowSpan}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="feed-degraded-retry"
+            className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
   if (reason === "pool-timeout") {
     // Main, 20 Dec: the plain pool is not the cheap corpus-wide fallback. It carries the reader's own filters (route.ts:
     // "the same plain query as before, carrying the unchanged user filters"), so the one thing it does not carry is the
@@ -158,10 +192,13 @@ export default function FeedDegradedNotice({
   }
   return (
     <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
-      {/* "Wider than your filters" is true of the pool fallbacks and false of a windowed search page, which kept every
-          filter and narrowed the time range instead. With a reason, both are true: a wider pool AND a shorter window. */}
-      {(!days || Boolean(reason)) && (
+      {/* "Wider than your filters" is a claim about the rows, so it is made only when the page says the rows are wider.
+          Every reason that raises this notice has its own sentence above; this branch is for a reason added later
+          without one, and for a windowed page with no reason at all. Neither may borrow the widening claim. */}
+      {wider ? (
         <span>Search is slow right now, so this list is wider than your filters.</span>
+      ) : (
+        <span data-testid="feed-degraded-generic">This list took longer than usual to build, so it may not be ranked the way it usually is.</span>
       )}
       {windowSpan}
     </div>
