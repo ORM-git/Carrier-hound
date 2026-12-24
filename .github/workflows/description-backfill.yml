@@ -199,6 +199,12 @@ jobs:
             # hourly shard uses. 509 boards x 12 is 6,108, so the per-board cap never binds this backlog; the row
             # limit does, and it is what a fire costs. Raise it once a fire has run clean and the drain rate is known.
             softgarden) DEFAULT_LIMIT=600; PER_BOARD=12 ;;
+            # rippling is the one source whose limit binds rather than the boards running out: on the 23 Dec 01:42Z
+            # fire it had 1,656 candidates against the 1,250 default, wrote 1,258 (eight past the limit, so the limit
+            # is what stopped it) and finished in 67 minutes - about 18.7 rows a minute, so 1,700 rows is roughly 91
+            # minutes against the 150-minute wall. Sized to clear its candidates in one fire with room to spare. Every
+            # other source stopped on boards exhausted, where a higher limit buys nothing.
+            rippling) DEFAULT_LIMIT=1700 ;;
             *) DEFAULT_LIMIT=1250 ;;
           esac
           LIMIT="${DISPATCH_LIMIT:-$DEFAULT_LIMIT}"
