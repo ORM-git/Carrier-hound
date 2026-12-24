@@ -107,7 +107,7 @@ async function main() {
     "company career pages",
     "Current prices are shown on the",
     "Pricing page",
-    "Weekly and Quarterly plans are prepaid for a fixed period and do not renew automatically",
+    "Weekly, Monthly and Quarterly plans are prepaid for a fixed period and do not renew automatically",
     "Add-on packs:",
     "expire together with the subscription",
     "Razorpay",
