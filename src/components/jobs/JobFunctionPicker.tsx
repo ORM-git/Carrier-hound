@@ -263,10 +263,17 @@ function JobFunctionFlyout({
   const commitRef = useRef<() => void>(() => {});
 
   // A pick applied elsewhere (a shared link, the phone sheet) is what the field must show.
+  // The key is extracted rather than joined inside the array so the dependency is a plain variable the lint rule can
+  // check: the array identity of `applied` changes on every render, and the joined key is what actually matters.
+  const appliedKey = applied.join("|");
+  // The latest selection, read through a ref so the effect depends only on the joined key: the array identity of
+  // `applied` changes on every render, and the key is what actually changes when a pick arrives from elsewhere.
+  const appliedRef = useRef(applied);
+  appliedRef.current = applied;
   useEffect(() => {
-    setDraft(applied);
+    setDraft(appliedRef.current);
     setTouched(false);
-  }, [applied.join("|")]);
+  }, [appliedKey]);
 
   useEffect(() => {
     if (!activeCategory && categories.length) setActiveCategory(categories[0].category);
