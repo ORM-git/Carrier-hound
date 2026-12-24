@@ -54,6 +54,23 @@ export interface CheckSharedRateLimitOptions {
 }
 
 const ALERT_DEDUPE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+
+/**
+ * How long `check_rate_limit` may take before the request stops waiting for it (24 Dec).
+ *
+ * The function itself is a single-row primary-key upsert, so its own work is single-digit milliseconds; measured on the
+ * owner's page it took 1440ms warm and 5545ms cold, because the RPC needs a second connection while the feed query is
+ * holding one, on the same pooler. `ratelimit;dur` on that read was 5545 of a 6500ms deadline, and 1581ms of it was on
+ * the critical path after the pool had already returned - which is the difference between the page ranking and the page
+ * falling back to floor-scored rows.
+ *
+ * A store that is too slow to answer is the same failure as a store that answers with an error, and this module already
+ * falls through to the caller's in-memory limiter when that happens. It simply never covered slowness: only an error or
+ * an empty payload triggered the fallback, so a slow store was waited out indefinitely. This constant closes that gap
+ * rather than adding a new behaviour - the limit is exactly as strict as it was on the healthy path, and while the store
+ * is slow each isolate enforces its own count, which is already what happens today on a store error.
+ */
+export const RATE_LIMIT_RPC_TIMEOUT_MS = 250;
 const alertDedupeStore = new Map<string, number>();
 const fallbackWarnDedupeStore = new Map<string, number>();
 
@@ -106,7 +123,15 @@ function notifySentryIfInitialized(message: string, extra?: Record<string, any>)
   }
 }
 
-function recordSharedStoreFailure(key: string, reason: string, details?: any) {
+function recordSharedStoreFailure(
+  key: string,
+  reason: string,
+  details?: any,
+  // A slow store is not a down store (24 Dec). The state is recorded either way, so a caller can still see that the
+  // shared store did not answer, but only a real failure raises the alert: `[RATE-LIMIT-SHARED-STORE-DOWN]` has to keep
+  // meaning what it says, or a continuous slow spell buries the one outage it exists to catch.
+  options?: { alert?: boolean },
+) {
   const keyClass = getKeyClass(key);
   const now = Date.now();
   const lastAlert = alertDedupeStore.get(keyClass) || 0;
@@ -114,8 +139,12 @@ function recordSharedStoreFailure(key: string, reason: string, details?: any) {
   if (now - lastAlert >= ALERT_DEDUPE_WINDOW_MS) {
     alertDedupeStore.set(keyClass, now);
     const msg = `[RATE-LIMIT-SHARED-STORE-DOWN] Shared rate limit store failure (${reason}) for key class '${keyClass}' (key: '${key}')`;
-    log.error(msg, { detail: details !== undefined ? details : "" });
-    notifySentryIfInitialized(msg, { key, keyClass, reason, details: details ? String(details) : undefined });
+    if (options?.alert === false) {
+      log.warn(msg, { detail: details !== undefined ? details : "", alerted: false });
+    } else {
+      log.error(msg, { detail: details !== undefined ? details : "" });
+      notifySentryIfInitialized(msg, { key, keyClass, reason, details: details ? String(details) : undefined });
+    }
   }
 }
 
@@ -163,14 +192,46 @@ export async function checkSharedRateLimit(
       };
     }
   } else {
+    const rpcStartedAt = Date.now();
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
-      const { data, error } = await rpcWithRetry(() => client.rpc("check_rate_limit", {
+      // One call, raced against a budget. The losing branch is left to settle on its own with a catch attached, so a
+      // late rejection can never surface as an unhandled rejection after the response has already gone out.
+      const call = rpcWithRetry(() => client.rpc("check_rate_limit", {
         p_key: key,
         p_max_requests: maxRequests,
         p_window_seconds: windowSeconds,
       }));
+      const raced = await Promise.race([
+        call.then((result: any) => ({ kind: "settled" as const, result })),
+        new Promise<{ kind: "timeout" }>((resolve) => {
+          timeoutHandle = setTimeout(() => resolve({ kind: "timeout" }), RATE_LIMIT_RPC_TIMEOUT_MS);
+        }),
+      ]);
 
-      if (error) {
+      if (raced.kind === "timeout") {
+        call.catch(() => {});
+        const elapsedMs = Date.now() - rpcStartedAt;
+        // Named for what it is and carrying the elapsed time: how often this fires is itself the measurement, and a
+        // store that is merely slow must not be reported to the caller as a broken one.
+        recordSharedStoreFailure(
+          key,
+          "rpc_timeout",
+          `check_rate_limit did not answer within ${RATE_LIMIT_RPC_TIMEOUT_MS}ms (elapsed ${elapsedMs}ms)`,
+          { alert: false },
+        );
+        log.warn("[rate-limit] check_rate_limit timed out, falling back to the local counter", {
+          keyClass: getKeyClass(key),
+          budgetMs: RATE_LIMIT_RPC_TIMEOUT_MS,
+          elapsedMs,
+        });
+      }
+
+      const { data, error } = raced.kind === "settled" ? raced.result : { data: null, error: null };
+
+      if (raced.kind === "timeout") {
+        // Nothing else to read: the fallback below is the answer.
+      } else if (error) {
         recordSharedStoreFailure(key, "rpc_error", error);
       } else if (!data) {
         recordSharedStoreFailure(key, "empty_payload", "check_rate_limit RPC returned empty data");
@@ -188,6 +249,8 @@ export async function checkSharedRateLimit(
       }
     } catch (err) {
       recordSharedStoreFailure(key, "rpc_exception", err);
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
     }
   }
 
