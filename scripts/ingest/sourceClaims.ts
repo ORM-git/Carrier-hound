@@ -32,7 +32,11 @@ export const SOURCE_CLAIM_TTL_SECONDS = 7200;
 /** Ids per call. 1,500 boards is 15 calls, against 5-6 round trips per source the run already spends. */
 export const SOURCE_CLAIM_CHUNK = 100;
 
-export function sourceClaimsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+/**
+ * The flag, off unless it is set to a truthy word. Takes a plain record rather than NodeJS.ProcessEnv so a cell can
+ * pass a literal without a cast; process.env satisfies it.
+ */
+export function sourceClaimsEnabled(env: Record<string, string | undefined> = process.env): boolean {
   const raw = (env[INGEST_SOURCE_CLAIMS_FLAG] || '').trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
