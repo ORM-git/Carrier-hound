@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { recordFailedEvent } from "@/lib/events/failedEvents";
+import { recordWebhookRejection } from "@/lib/billing/webhookRejection";
 import { recordProviderPayment } from "@/lib/billing/paymentOrderPaymentId";
 import { reopenExpiredOrderForCapture } from "@/lib/billing/expiredOrderRecovery";
 import { retireUnentitledMandate } from "@/lib/billing/retireMandate";
@@ -100,6 +101,7 @@ async function readBoundedRawBody(
   return { rawBytes: result, oversize: false };
 }
 
+
 export async function POST(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   const deps = (req as any).__testDeps || {};
@@ -158,6 +160,8 @@ export async function POST(req: Request) {
       req.headers.get("X-Razorpay-Signature");
 
     if (!signature) {
+      log.warn("[Razorpay Webhook] Delivery refused: missing signature header");
+      await recordWebhookRejection("MISSING_SIGNATURE", req.headers, 0, supabaseAdmin);
       return NextResponse.json(
         { error: "Missing signature header", code: "MISSING_SIGNATURE" },
         { status: 400 }
@@ -168,6 +172,7 @@ export async function POST(req: Request) {
     const { rawBytes, oversize } = await readBoundedRawBody(req, MAX_BODY_BYTES);
     if (oversize) {
       log.warn("[Razorpay Webhook] Payload exceeded size limit", { maxBytes: MAX_BODY_BYTES });
+      await recordWebhookRejection("PAYLOAD_TOO_LARGE", req.headers, MAX_BODY_BYTES, supabaseAdmin);
       return NextResponse.json(
         { error: "Payload too large", code: "PAYLOAD_TOO_LARGE" },
         { status: 413 }
@@ -182,6 +187,9 @@ export async function POST(req: Request) {
     );
 
     if (!isValidSignature) {
+      // The one that matters: a rotated secret lands here on every delivery, and before this line it landed nowhere.
+      log.error("[Razorpay Webhook] Delivery refused: signature does not match RAZORPAY_WEBHOOK_SECRET");
+      await recordWebhookRejection("INVALID_SIGNATURE", req.headers, rawBytes.byteLength, supabaseAdmin);
       return NextResponse.json(
         { error: "Invalid webhook signature", code: "INVALID_SIGNATURE" },
         { status: 400 }
