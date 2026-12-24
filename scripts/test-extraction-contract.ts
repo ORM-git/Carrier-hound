@@ -16,7 +16,8 @@ import {
   type Extraction,
 } from '../src/lib/jobs/extraction/contract';
 import { describeInput } from '../src/lib/jobs/extraction/input';
-import { classifyModelError, numberedLines } from '../src/lib/jobs/extraction/transport';
+import { classifyModelError, extractViaGroq, numberedLines, parseRetryAfterMs } from '../src/lib/jobs/extraction/transport';
+import { TokenPacer } from '../src/lib/jobs/extraction/pace';
 import { trimSummaryInPayload, SUMMARY_MAX_CHARS } from '../src/lib/jobs/extraction/summary';
 
 const POSTING = [
@@ -420,8 +421,130 @@ const codes = (payload: unknown) => {
   // 29 - no marker anywhere means no change, even on a truncated row.
   const noMarker: any = base();
   assert.strictEqual(trim(noMarker, true).trimmed, 0, 'nothing ends in a marker, so nothing is trimmed');
+
+  // 34 - the budget is arithmetic, not hope: 8,000 tokens a minute per key against ~1,600 a row is ten rows a minute
+  // on two keys and five on one, and a run only claims what it can afford to write.
+  const t0 = 1_000_000;
+  const twoKeys = new TokenPacer({ keys: ['k1', 'k2'], perKeyWindowTokens: 8000, tokensPerRow: 1600, windowMs: 60_000, now: () => t0 });
+  assert.strictEqual(twoKeys.rowsPerMinute(), 10, 'two keys carry ten rows a minute');
+  assert.strictEqual(twoKeys.batchCap(20), 200, 'a twenty-minute run may claim two hundred rows');
+  assert.strictEqual(new TokenPacer({ keys: ['k1'], perKeyWindowTokens: 8000, tokensPerRow: 1600 }).rowsPerMinute(), 5, 'one key carries five');
+  assert.strictEqual(twoKeys.batchCap(0), 10, 'a zero-minute budget still allows one minute of work, never zero rows');
+
+  // 35 - the pacer spends before the call, so it runs out on paper and waits instead of spending a request to find out.
+  const budget = new TokenPacer({ keys: ['k1', 'k2'], perKeyWindowTokens: 8000, tokensPerRow: 1600, windowMs: 60_000, now: () => t0 });
+  for (let i = 0; i < 10; i += 1) {
+    const { waitMs } = budget.next(t0);
+    assert.strictEqual(waitMs, 0, `row ${i + 1} is inside the first minute's budget`);
+  }
+  const eleventh = budget.next(t0);
+  assert.strictEqual(eleventh.waitMs, 60_000, 'the eleventh row waits out the window rather than firing and collecting a 429');
+  assert.ok(budget.waitedMs >= 60_000, 'the wait is recorded for the run summary');
+  const afterWait = budget.next(t0 + 60_000);
+  assert.strictEqual(afterWait.waitMs, 0, 'once the window has passed there is room again');
+
+  // 36 - a key that refused is spent for its window whatever the arithmetic believed.
+  const refusedPacer = new TokenPacer({ keys: ['k1', 'k2'], perKeyWindowTokens: 8000, tokensPerRow: 1600, windowMs: 60_000, now: () => t0 });
+  refusedPacer.noteRefusal('k1', 60_000, t0);
+  const nextAfterRefusal = refusedPacer.next(t0);
+  assert.strictEqual(nextAfterRefusal.key, 'k2', 'the other key is used first, with no wait');
+  assert.strictEqual(nextAfterRefusal.waitMs, 0);
+  refusedPacer.noteRefusal('k2', 60_000, t0);
+  assert.ok(refusedPacer.next(t0).waitMs > 0, 'with both keys refused the pacer waits instead of hammering them');
+
+  // 37 - a 429 is waited out on the key that gave it, for as long as retry-after says, and the row still lands.
+  const groqOpts = { model: 'openai/gpt-oss-20b' };
+  const okBody = { choices: [{ message: { content: JSON.stringify(base()) } }], usage: { prompt_tokens: 10, completion_tokens: 5 } };
+  const waits: number[] = [];
+  let calls = 0;
+  const retryAfterFetch = (async () => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: (k: string) => (k.toLowerCase() === 'retry-after' ? '2' : null) },
+        text: async () => JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'Rate limit reached on tokens per minute' } }),
+      } as unknown as Response;
+    }
+    return { ok: true, status: 200, json: async () => okBody } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const retried = await extractViaGroq('body', {
+    ...groqOpts,
+    keys: ['k1', 'k2'],
+    fetchImpl: retryAfterFetch,
+    retry: { attempts: 2, sleep: async (ms: number) => { waits.push(ms); } },
+  });
+  assert.deepStrictEqual(waits, [2000], 'retry-after is honoured, in milliseconds, before retrying');
+  assert.strictEqual(calls, 2, 'the retry goes to the same key, so the second key is untouched');
+  assert.strictEqual(retried.key, 'k1', 'the row reports which key served it');
+
+  const expectRejects = async (label: string, fn: () => Promise<unknown>, pattern: RegExp): Promise<void> => {
+    try {
+      await fn();
+    } catch (err) {
+      assert.match((err as Error).message, pattern, label);
+      return;
+    }
+    assert.fail(`${label}: expected a rejection`);
+  };
+
+  // 38 - with no retry-after the wait is a short exponential on the same key, not an immediate hop to the next one.
+  const backoffs: number[] = [];
+  let backoffCalls = 0;
+  const alwaysRefuses = (async () => {
+    backoffCalls += 1;
+    return {
+      ok: false,
+      status: 429,
+      headers: { get: () => null },
+      text: async () => JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'Rate limit reached on tokens per minute' } }),
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+  await expectRejects(
+    'groq, every key refuses',
+    () => extractViaGroq('body', {
+      ...groqOpts,
+      keys: ['k1'],
+      fetchImpl: alwaysRefuses,
+      retry: { attempts: 3, sleep: async (ms: number) => { backoffs.push(ms); } },
+    }),
+    /every key refused the request \(last 429 rate_limit_exceeded: Rate limit reached on tokens per minute\)/,
+  );
+  assert.deepStrictEqual(backoffs, [500, 1000], 'the backoff doubles on the same key before the key is given up');
+  assert.strictEqual(backoffCalls, 3, 'three attempts on one key, not three keys');
+
+  // 39 - the refusal keeps the provider's words, which is what names the fix, and still classifies as the provider's fault.
+  const refusalMessage = 'groq: every key refused the request (last 429 rate_limit_exceeded: Rate limit reached on tokens per minute)';
+  assert.strictEqual(classifyModelError(refusalMessage), 'provider', 'a refusal with detail is still the provider problem');
+
+  // 40 - an auth failure is not a rate limit: it is fatal for the row, it is not retried, and it keeps the body.
+  let authCalls = 0;
+  const authFetch = (async () => {
+    authCalls += 1;
+    return { ok: false, status: 401, headers: { get: () => null }, text: async () => 'invalid api key' } as unknown as Response;
+  }) as unknown as typeof fetch;
+  await expectRejects(
+    'groq, bad key',
+    () => extractViaGroq('body', {
+      ...groqOpts,
+      keys: ['k1', 'k2'],
+      fetchImpl: authFetch,
+      retry: { attempts: 3, sleep: async () => { throw new Error('a 401 must not be waited out'); } },
+    }),
+    /groq returned 401: invalid api key/,
+  );
+  assert.strictEqual(authCalls, 1, 'a 401 stops at the first key instead of burning every key and every attempt');
+
+  // 41 - retry-after is seconds or an HTTP date, and nonsense means "no advice" rather than a guess.
+  assert.strictEqual(parseRetryAfterMs('3'), 3000);
+  assert.strictEqual(parseRetryAfterMs('0'), 0);
+  assert.strictEqual(parseRetryAfterMs('soon'), undefined);
+  assert.strictEqual(parseRetryAfterMs(null), undefined);
+  assert.strictEqual(parseRetryAfterMs(new Date(t0 + 5000).toUTCString(), t0), 5000);
+  assert.strictEqual(parseRetryAfterMs('9999'), 15_000, 'a wild retry-after is capped, so one refusal cannot stall the run');
 }
 
-console.log('extraction contract: 33 cells passed');
+console.log('extraction contract: 41 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 
