@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Functions that existed before the grant rule. Each was created without a revoke and predates the policy; they are listed rather than fixed in bulk because some are load-bearing for the site. Anything NOT in this list must carry its revoke in the file that creates it. 24 Dec 2026: job_function_stamp_on_insert is listed because 20261224a is applied in production and its body is not edited; the revoke ships in 20261224b, the file that recreates the function.",
+  "note": "Functions that existed before the grant rule. Each was created without a revoke and predates the policy; they are listed rather than fixed in bulk because some are load-bearing for the site. Anything NOT in this list must carry its revoke in the file that creates it.",
   "generated": "2026-12-22",
   "names": {
     "ai_concurrency_acquire": "supabase/migrations/20261104a_global_ai_budget.sql",
@@ -37,7 +37,6 @@
     "issue_pricing_offer": "supabase/migrations/20261204a_pricing_offers.sql",
     "job_category_counts": "supabase/migrations/20261212a_jobs_category_counts.sql",
     "job_function_facet_counts": "supabase/migrations/20261220c_job_function_filter_rpc.sql",
-    "job_function_stamp_on_insert": "supabase/migrations/20261224a_job_function_stamp_trigger.sql",
     "jobs_matching_job_function_filter": "supabase/migrations/20261220c_job_function_filter_rpc.sql",
     "jobs_role_key": "supabase/migrations/20261107a_jobs_role_dedupe.sql",
     "jobs_slug": "supabase/migrations/20261107a_jobs_role_dedupe.sql",

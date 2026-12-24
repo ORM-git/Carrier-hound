@@ -54,5 +54,4 @@ trigger: trg_touch_updated_at_tailored_resumes | 20261107g_touch_updated_at_trig
 trigger: jobs_touch_last_seen | 20261116d_repair_642_identity_and_similarity_safety.sql | jobs
 trigger: companies_logo_review_guard | 20261123_company_logo_review_state.sql | companies
 trigger: raw_source_snapshots_no_update | 20261130a_raw_source_snapshots.sql | raw_source_snapshots
-trigger: trg_job_function_stamp_on_insert | 20261224a_job_function_stamp_trigger.sql | jobs
 ```
