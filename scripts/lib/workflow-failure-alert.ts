@@ -36,7 +36,20 @@ export interface WorkflowAlertDeps {
   findExistingIssue?: (title: string) => Promise<ExistingIssueSummary | null>;
   createIssue?: (title: string, body: string) => Promise<{ number: number }>;
   updateIssue?: (issueNumber: number, body: string) => Promise<{ number: number }>;
+  /** Injected clock, so the quiet window below is testable without waiting for a date. */
+  now?: () => Date;
 }
+
+/**
+ * While the owner is away, an alert becomes a record and not a message.
+ *
+ * The allowlist fix on 23 Dec switched the alert path on for ten workflows that had never been able to raise one. The
+ * owner is on exam leave until 27 Dec, so a workflow that fails every half hour would mail him repeatedly on a holiday.
+ * The issue is still created and updated - that is how the failure reaches the agent watching the repo - but nothing is
+ * dispatched to Sentry until this instant passes. Remove this constant when it has passed; it is a dated hold, not a
+ * policy.
+ */
+export const ALERT_MESSAGE_HOLD_UNTIL = "2026-12-27T00:00:00Z";
 
 export interface WorkflowAlertResult {
   eligible: boolean;
@@ -47,6 +60,8 @@ export interface WorkflowAlertResult {
   issueTitle: string;
   /** How many times this workflow has failed today, including this one. */
   failuresToday?: number;
+  /** Set when the message was held back rather than sent, with the instant it becomes sendable again. */
+  messageHeldUntil?: string;
 }
 
 /**
@@ -165,7 +180,7 @@ function readAlertState(body: string | undefined): CronAlertState {
   }
 }
 
-function renderIssueBody(event: WorkflowRunEvent, state: CronAlertState): string {
+function renderIssueBody(event: WorkflowRunEvent, state: CronAlertState, heldUntil?: string): string {
   const error = (event.failureSummary || "").trim();
   const earlier = state.runs.filter((url) => url !== event.runUrl);
   const lines = [
@@ -176,6 +191,9 @@ function renderIssueBody(event: WorkflowRunEvent, state: CronAlertState): string
     `- **Last failure**: ${event.createdAt} - ${event.runUrl}`,
     `- **Last error**: ${error || "_not captured_"}`,
   ];
+  if (heldUntil) {
+    lines.push(`- **Message**: held until ${heldUntil} (the owner is away); this issue is the record until then.`);
+  }
   if (earlier.length > 0) {
     lines.push(``, `Earlier failures today, most recent first:`, ...earlier.map((url) => `- ${url}`));
   }
@@ -196,7 +214,8 @@ function renderIssueBody(event: WorkflowRunEvent, state: CronAlertState): string
  */
 export function buildIssuePayload(
   event: WorkflowRunEvent,
-  existingIssue?: ExistingIssueSummary | null
+  existingIssue?: ExistingIssueSummary | null,
+  options: { heldUntil?: string } = {}
 ): { action: "create" | "update"; title: string; body: string; issueNumber?: number } {
   const title = buildCronFailureDedupeKey(event.workflowName, event.createdAt);
   const previous = readAlertState(existingIssue?.body);
@@ -204,7 +223,7 @@ export function buildIssuePayload(
     failures: previous.failures + 1,
     runs: [event.runUrl, ...previous.runs.filter((url) => url !== event.runUrl)].slice(0, MAX_RUNS_LISTED),
   };
-  const body = renderIssueBody(event, state);
+  const body = renderIssueBody(event, state, options.heldUntil);
 
   if (!existingIssue) {
     return { action: "create", title, body };
@@ -260,9 +279,11 @@ export async function processWorkflowAlert(
   const previousFailures = existing ? readAlertState(existing.body).failures : 0;
   const failuresToday = previousFailures + 1;
 
-  // 4. Dispatch Sentry captureMessage on the day's first failure only (fail-open)
+  // 4. Dispatch Sentry captureMessage on the day's first failure only, and not at all while the dated hold is in force
+  const now = deps.now ? deps.now() : new Date();
+  const messageHeldUntil = now < new Date(ALERT_MESSAGE_HOLD_UNTIL) ? ALERT_MESSAGE_HOLD_UNTIL : undefined;
   let sentryDispatched = false;
-  if (!existing) {
+  if (!existing && !messageHeldUntil) {
     try {
       const { cronTag, message, extra } = buildSentryAlertMessage(event);
       const sentryFn = deps.sendSentryAlert || reportCronFailureMessage;
@@ -276,7 +297,7 @@ export async function processWorkflowAlert(
   // 5. Create or update the day's deduped GitHub issue (fail-open)
   let issueAction: "created" | "updated" | "none" = "none";
   try {
-    const payload = buildIssuePayload(event, existing);
+    const payload = buildIssuePayload(event, existing, { heldUntil: messageHeldUntil });
 
     if (payload.action === "create" && deps.createIssue) {
       await deps.createIssue(payload.title, payload.body);
@@ -296,5 +317,6 @@ export async function processWorkflowAlert(
     dedupeKey,
     issueTitle: dedupeKey,
     failuresToday,
+    messageHeldUntil,
   };
 }

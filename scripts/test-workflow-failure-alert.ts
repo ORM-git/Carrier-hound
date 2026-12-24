@@ -164,6 +164,8 @@ async function runBehavioralTests(): Promise<void> {
   let updatedIssues: Array<{ num: number; body: string }> = [];
 
   const mockDeps = {
+    // Past the dated hold, so these cases exercise the ordinary dispatch path.
+    now: () => new Date("2027-01-05T00:00:00Z"),
     sendSentryAlert: async (cron: string, msg: string, extra?: any) => {
       sentryCalls.push({ cron, msg, extra });
     },
@@ -237,6 +239,35 @@ async function runBehavioralTests(): Promise<void> {
   check(nextDayRes.issueAction === "created", "a new day creates a new issue");
   check(nextDayRes.sentryDispatched, "a new day is a first failure again, so it sends a message");
   check(sentryCalls.length === 2, "two messages across two days");
+
+  // Case D4: while the dated hold is in force, the record is written and the message is held
+  const heldSentryCalls: string[] = [];
+  const heldIssueBodies: string[] = [];
+  const heldDeps = {
+    now: () => new Date("2026-12-24T00:30:00Z"),
+    sendSentryAlert: async (cron: string) => {
+      heldSentryCalls.push(cron);
+    },
+    findExistingIssue: async () => null,
+    createIssue: async (_title: string, body: string) => {
+      heldIssueBodies.push(body);
+      return { number: 202 };
+    },
+    updateIssue: async (num: number, body: string) => {
+      heldIssueBodies.push(body);
+      return { number: num };
+    },
+  };
+  const heldRes = await processWorkflowAlert(
+    { ...sampleEvent, workflowName: "enrich-worker", runId: 12370000, runUrl: "https://github.com/ORM-git/Carrier-hound/actions/runs/12370000", createdAt: "2026-12-24T00:20:00Z" },
+    heldDeps
+  );
+  check(heldRes.eligible, "a failure during the hold is still eligible");
+  check(!heldRes.sentryDispatched, "no message is dispatched during the hold");
+  check(heldSentryCalls.length === 0, "the hold sends nothing to Sentry");
+  check(heldRes.issueAction === "created", "the issue is still created during the hold, so the failure is on the record");
+  check(heldRes.messageHeldUntil === "2026-12-27T00:00:00Z", `the result names when the message becomes sendable (got ${heldRes.messageHeldUntil})`);
+  check(heldIssueBodies[0]?.includes("held until 2026-12-27"), "the issue says the message was held, and until when");
 
   // Case E: Fail-open on Sentry error
   const failingSentryDeps = {
