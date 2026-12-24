@@ -1,0 +1,85 @@
+/**
+ * The rule the ingest stamp applies, offline. Production runs it as a BEFORE INSERT trigger
+ * (supabase/migrations/20261224a_job_function_stamp_trigger.sql); these cases pin the behaviour the
+ * trigger must match, so the two cannot drift without a red test.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  JOB_FUNCTION_RULE_SOURCE,
+  jobFunctionColumnsFor,
+  jobFunctionStampEnabled,
+  loadJobFunctionRows,
+  titleKeyForJobFunction,
+} from "../jobFunctionStamp";
+
+const MAP = new Map([
+  ["software engineer", { category: "Software/Internet/AI", section: "Backend Engineering" }],
+  ["registered nurse", { category: "Healthcare", section: "Clinical & Regulatory" }],
+  ["director of sales", { category: "Sales", section: "Sales Management" }],
+]);
+
+describe("titleKeyForJobFunction", () => {
+  it("lowercases and trims, and changes nothing else", () => {
+    expect(titleKeyForJobFunction("  Senior  Software Engineer ")).toBe("senior  software engineer");
+    expect(titleKeyForJobFunction(null)).toBe("");
+  });
+});
+
+describe("jobFunctionColumnsFor", () => {
+  it("writes category, section and the rule source on a map hit", () => {
+    expect(jobFunctionColumnsFor("Software Engineer", MAP)).toEqual({
+      job_function_category: "Software/Internet/AI",
+      job_function_section: "Backend Engineering",
+      job_function_source: JOB_FUNCTION_RULE_SOURCE,
+    });
+  });
+
+  it("writes nothing for a title the map does not carry", () => {
+    expect(jobFunctionColumnsFor("Chief Vibes Officer", MAP)).toEqual({});
+  });
+
+  it("writes nothing when the row already has a category", () => {
+    expect(jobFunctionColumnsFor("Software Engineer", MAP, { category: "Sales" })).toEqual({});
+  });
+
+  it("writes nothing when there is no map loaded", () => {
+    expect(jobFunctionColumnsFor("Software Engineer", null)).toEqual({});
+  });
+});
+
+describe("jobFunctionStampEnabled", () => {
+  it("is off unless the flag is exactly true", () => {
+    expect(jobFunctionStampEnabled("false", "ats", "ats")).toBe(false);
+    expect(jobFunctionStampEnabled(undefined, "ats", "ats")).toBe(false);
+    expect(jobFunctionStampEnabled("true", "ats", "")).toBe(false);
+  });
+
+  it("allows only the listed source types", () => {
+    expect(jobFunctionStampEnabled("true", "greenhouse", "greenhouse,lever")).toBe(true);
+    expect(jobFunctionStampEnabled("true", "ats", "greenhouse,lever")).toBe(false);
+  });
+});
+
+describe("loadJobFunctionRows", () => {
+  it("asks for the unique keys of a batch and returns what it found", async () => {
+    const calls: string[][] = [];
+    const client = {
+      from: () => ({
+        select: () => ({
+          in: async (_col: string, keys: string[]) => {
+            calls.push(keys);
+            return {
+              data: keys.includes("software engineer")
+                ? [{ title_key: "software engineer", category: "Software/Internet/AI", section: "Backend Engineering" }]
+                : [],
+              error: null,
+            };
+          },
+        }),
+      }),
+    };
+    const map = await loadJobFunctionRows(client as any, ["Software Engineer", " software engineer ", null, ""]);
+    expect(calls).toEqual([["software engineer"]]);
+    expect(map.get("software engineer")).toEqual({ category: "Software/Internet/AI", section: "Backend Engineering" });
+  });
+});
