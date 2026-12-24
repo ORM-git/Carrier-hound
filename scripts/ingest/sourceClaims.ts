@@ -8,7 +8,7 @@
  * ran last deciding what a reader sees.
  *
  * This claims the boards a run is about to fetch, skips the ones another live run holds, and releases them when the
- * run is done. The functions live in supabase/migrations/20261224a_ingest_source_claims.sql.
+ * run is done. The functions live in supabase/migrations/20261224d_ingest_source_claims.sql.
  *
  * It removes the concurrent case only. Two lanes still take turns rewriting each other on successive visits; stopping
  * that needs a cadence rule reading last_visited_at, which the table carries so the rule can come later without a

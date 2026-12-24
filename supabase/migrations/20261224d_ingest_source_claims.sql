@@ -21,6 +21,16 @@
 -- one for a 30-board Python run, against a 100-minute deadline that already spends 5-6 round trips per source.
 --
 -- NOT APPLIED. Owner SQL. Both lanes are unchanged until the functions exist and the code's flag is on.
+--
+-- ROLLBACK (manual): both lanes keep working with the flag off, so the rollback is the flag plus this file, in that
+-- order.
+--   1. turn INGEST_SOURCE_CLAIMS off in both workflows (or leave it off: it is off at merge);
+--   2. drop function if exists public.ingest_release_sources(text[], text);
+--   3. drop function if exists public.ingest_claim_sources(text[], text, text, integer);
+--   4. drop table if exists public.ingest_source_claims;
+-- Dropping the table loses only claims in flight and the last_visited_at history, which nothing reads yet. Do not drop
+-- it while a fire is running: the claims of that fire vanish and its release is a no-op, which is the same state the
+-- lanes were in before this existed.
 
 create table if not exists public.ingest_source_claims (
   source_id          text        primary key,

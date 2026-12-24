@@ -1,7 +1,7 @@
 /**
  * scripts/test-ingest-source-claims.ts
  *
- * The claim functions, run for real: supabase/migrations/20261224a_ingest_source_claims.sql in an in-process Postgres
+ * The claim functions, run for real: supabase/migrations/20261224d_ingest_source_claims.sql in an in-process Postgres
  * (PGlite). The properties that matter are all about who wins, so reading the SQL could not settle them:
  *
  *   1. two runs claiming the same board at the same time: the first gets it, the second does not;
@@ -17,7 +17,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { claimSources, releaseSources, sourceClaimsEnabled } from "./ingest/sourceClaims";
 
-const sql = readFileSync("supabase/migrations/20261224a_ingest_source_claims.sql", "utf8");
+const sql = readFileSync("supabase/migrations/20261224d_ingest_source_claims.sql", "utf8");
 
 async function main() {
   const db = new PGlite();

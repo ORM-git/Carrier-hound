@@ -6,7 +6,7 @@ with both lanes working, and in one this lane rewrote every row of two boards - 
 greenhouse:figma 152 - minutes after the TypeScript run had written them. This lane's own previous runs updated 0 rows
 on those same boards, so the rewrite was caused by the other lane's version, not by the postings changing.
 
-The claim functions live in supabase/migrations/20261224a_ingest_source_claims.sql. This module is the Python half:
+The claim functions live in supabase/migrations/20261224d_ingest_source_claims.sql. This module is the Python half:
 claim the boards before fetching them, skip the ones a live run holds, release them at the end.
 
 Off unless INGEST_SOURCE_CLAIMS is on, and fail-open on any error: a claim table that stops the crawl would be worse

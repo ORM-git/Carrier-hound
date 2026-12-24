@@ -65,7 +65,7 @@ concurrency:
   # row a reader sees depends on scheduling.
   #
   # So boards are now claimed across lanes before they are fetched: table public.ingest_source_claims, functions
-  # ingest_claim_sources / ingest_release_sources, migration 20261224a, both lanes' halves behind
+  # ingest_claim_sources / ingest_release_sources, migration 20261224d, both lanes' halves behind
   # INGEST_SOURCE_CLAIMS. That removes the concurrent write; the alternating rewrite on successive visits still needs
   # a cadence rule, and the table already carries last_visited_at / last_visited_lane for it.
   group: python-ingest-pipeline

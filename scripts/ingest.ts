@@ -5092,7 +5092,7 @@ async function main() {
   // failed call leaves the run exactly as it was.
   let claimRunId: string | null = null;
   let claimedIds: string[] = [];
-  if (sourceClaimsEnabled()) {
+  if (sourceClaimsEnabled() && supabase) {
     claimRunId = runRowId ? `ts-${runRowId}` : `ts-${process.env.GITHUB_RUN_ID ?? 'local'}-${Date.now()}`;
     const requested = sources.map((src) => buildSourceId(src.type, src.target));
     const claim = await claimSources(supabase, requested, claimRunId);
@@ -5139,7 +5139,7 @@ async function main() {
 
   // Release what this run held, and record the visit for the cadence rule that comes later. A run that dies before
   // this point leaves claims that expire with the run's own lifetime, which is why the TTL is the job timeout.
-  if (claimRunId && claimedIds.length) {
+  if (claimRunId && claimedIds.length && supabase) {
     const released = await releaseSources(supabase, claimedIds, claimRunId);
     console.log(`   \u{1F513} [Source Claims] released ${released} board(s)`);
   }
