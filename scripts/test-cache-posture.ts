@@ -618,6 +618,7 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     // Stores its own answer in the Workers Cache API (caches.default in the handler): a separate fact from the
     // Cache-Control header, and the same pair the job-functions route above carries.
     usesWorkerCacheApi: true,
+    needsRemediation: false,
     // 24 Dec: the one number the flyout's Confirm button shows, counted through the same relation the feed reads
     // (jobs_matching_job_function_count) rather than the sheet's facet snapshot. The count is the same for every
     // reader, so a shared two-minute cache is safe; the RPC carries a 900ms statement timeout and a count that
