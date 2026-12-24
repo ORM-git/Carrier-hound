@@ -107,7 +107,9 @@ import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlPa
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 import {
+  DEADLINE_EMPTY_SENTENCE,
   feedFailureSentence,
+  isDeadlineEmpty,
   isPoolTimeoutEmpty,
   POOL_TIMEOUT_EMPTY_SENTENCE,
   type FeedFailureReason,
@@ -5032,6 +5034,8 @@ function JobsPageInner() {
                             control that changes the answer. Every other failure keeps its sentence and its Retry. */}
                         {poolTimeoutNoRetry
                           ? POOL_TIMEOUT_EMPTY_SENTENCE
+                          : isDeadlineEmpty(feedDegradedReason)
+                          ? DEADLINE_EMPTY_SENTENCE
                           : feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
                             "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>

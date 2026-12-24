@@ -33,6 +33,21 @@ export const isPoolTimeoutEmpty = (reason: string | null | undefined): boolean =
 export const POOL_TIMEOUT_EMPTY_SENTENCE =
   "This filter set is taking too long to search. Clearing a filter will make it faster.";
 
+/**
+ * The deadline fallback's name for the same class of answer, and the one that is NOT a dead end (24 Dec 2026).
+ *
+ * The route answers 503 `degraded: "deadline-empty"` when the read hit its deadline with nothing to serve
+ * (deadlineFallback.ts:587, :770). Measured live on a Pro session the same evening: 503 with 0 rows at 10,067ms, and
+ * the identical request 25 seconds later answered 200 with 25 rows at 3,539ms. So unlike `pool-timeout-empty` a Retry
+ * is worth offering here - it clears by itself - but the sentence has to name the wait, because "a temporary issue
+ * querying the jobs directory" is a claim about the data and this is a claim about time.
+ */
+export const isDeadlineEmpty = (reason: string | null | undefined): boolean => reason === "deadline-empty";
+
+/** What that card says: the wait it was, and the control that makes the next attempt cheaper. */
+export const DEADLINE_EMPTY_SENTENCE =
+  "This filter set is taking too long to search right now. Try again, or clear a filter to make it faster.";
+
 /** The route's error string, mapped to the read it names. Null when the route did not name one. */
 export function feedFailureReasonFromServerError(error: unknown): FeedFailureReason | null {
   if (typeof error !== "string") return null;

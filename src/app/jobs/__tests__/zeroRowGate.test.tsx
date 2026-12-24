@@ -71,6 +71,32 @@ describe("a column with zero rows always says something", () => {
     expect(screen.queryByText(/No positions match your active filters/)).toBeNull();
   }, 20000);
 
+  it("names the deadline on a 503 that carried one, and offers the Retry instead of the empty banner", async () => {
+    // 24 Dec 2026, live Pro session: /api/jobs/recommended answered 503 with `degraded: "deadline-empty"` and zero rows
+    // at 10,067ms, and the identical request 25 seconds later answered 200 with 25 rows at 3,539ms. The answer the page
+    // receives now carries that name, so the card can say the true thing - this filter set is too slow right now - and
+    // keep the Retry, because unlike a spent pool budget this one clears by itself.
+    h.transport = async () => ({
+      jobs: [],
+      totalCount: null,
+      nextCursor: null,
+      hasNextPage: false,
+      isDegraded: true,
+      error: "degraded",
+      degradedReason: "deadline-empty",
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    // The sentence names the wait, not the data.
+    expect(screen.getByTestId("feed-failure-copy").textContent || "").toContain("taking too long to search");
+    // The way out is on screen: a retry, because this answer clears by itself.
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
+    // And the negative assertion: a failed read must never read as a filter set that matched nothing.
+    expect(screen.queryByText(/No positions match your active filters/)).toBeNull();
+  }, 20000);
+
   it("says what the filters are beside the degraded statement, never instead of it", async () => {
     h.transport = async () => ({
       jobs: [],
