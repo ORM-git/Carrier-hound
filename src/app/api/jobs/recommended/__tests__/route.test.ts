@@ -5414,7 +5414,11 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
       expect(after.scoreRevision).not.toBe(before.scoreRevision);
     }
     expect(after.description).toBe("");
-    expect(after.experienceBuckets).toContain("8+ Years");
+    // 24 Dec 2026: the buckets are a years answer now. This sentence says "8+ years" without tying the claim to the
+    // candidate ("of experience"), and the one extractor that decides years rejects a bare number for exactly that
+    // reason - it is how an employer's own age became a chip once. So the row states no years, and a row that states
+    // none belongs to no band. The cell's own subject - a changed description moving the revision - is unchanged.
+    expect(after.experienceBuckets).toEqual([]);
   });
 
   it("Free/guest rows are unchanged: no lean fields, empty description and skills, masked company", async () => {

@@ -125,7 +125,10 @@ describe("row 72: Pro search list is lean, the single-job detail stays complete"
     const row = list.jobs.find((j: any) => j.id === ID);
     expect(row.description).toBe("");
     expect(row.lean).toBe(true);
-    expect(row.experienceBuckets).toContain("5+ Years");
+    // 24 Dec 2026: the buckets are a years answer now, not a keyword one. This fixture's title says "Senior" and its
+    // body states no years at all, and "senior in the title" was exactly how a row with no years satisfied a band. It
+    // belongs to no band until the years are known, which is the honest answer and the reason the bands get smaller.
+    expect(row.experienceBuckets).toEqual([]);
     expect(row.skills).toEqual([]);   // raw skills stay server-side on lean rows
     expect(row.evidencedSkills).toEqual(expect.arrayContaining(["TypeScript"]));
     expect(row.applyUrl).toBe(JOB.apply_url);
