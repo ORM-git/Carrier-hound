@@ -6,7 +6,7 @@
 // said it had failed. These cells pin the read.
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { h, installBrowserStandIns, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
