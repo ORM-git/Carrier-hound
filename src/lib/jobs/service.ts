@@ -73,6 +73,12 @@ export interface LiveJob {
   experience?: string | null;
   category: string;
   /**
+   * The taxonomy a job-function pick selected on, when one is active (24 Dec). The card prints this in place of
+   * `category`, which is the old classifier: under a Healthcare pick 12 of 100 rows read other/engineering/sales and
+   * the card contradicted the filter the reader had just chosen. Null on every request without a pick.
+   */
+  jobFunctionCategory?: string | null;
+  /**
    * Whether the route's own category predicate admitted this row (recommended feed only, and only when a category
    * filter is resolved). A bridged chip is answered by title terms, so its rows carry another category's value and
    * only this field can say they belong above the boundary.
