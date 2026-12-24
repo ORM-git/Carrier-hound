@@ -36,6 +36,50 @@ describe("row 78 source-run evidence wiring helper", () => {
       .toEqual({ complete: false, reason: "empty_without_reported_total" });
   });
 
+  it("a declared single-response source whose adapter recorded no page attempt is modeled as its one page", () => {
+    // The production shape for ashby, workable and lever: the adapter makes one request and records nothing, and the
+    // ingest now hands this layer an empty page list (it used to hand it undefined). Without this the declaration would
+    // be inert - completeness needs one page - and 3,156 ashby boards would stay unprovable while the Python lane
+    // called the same boards complete.
+    const e = buildSourceRunEvidence({
+      ...base,
+      outcome: { ok: true, fetched: 42, mapped: 42 },
+      report: { pages: [], reportedTotal: null },
+      singleResponseSource: true,
+    });
+    expect(e.pages).toEqual([{ index: 0, status: "ok", httpStatus: null, jobsReturned: 42 }]);
+    expect(e.completeness).toEqual({ complete: true, reason: "single_response_source" });
+  });
+
+  it("the synthetic page is only for a declared source: an undeclared one with no recorded page is no_pages", () => {
+    // "We did not look" and "we looked and cannot prove it" are different claims, and the difference is the whole
+    // reason the guard exists. An undeclared adapter that records nothing keeps the empty list.
+    const e = buildSourceRunEvidence({
+      ...base,
+      outcome: { ok: true, fetched: 42, mapped: 42 },
+      report: { pages: [], reportedTotal: null },
+    });
+    expect(e.pages).toEqual([]);
+    expect(e.completeness).toEqual({ complete: false, reason: "no_pages" });
+  });
+
+  it("a declared source that did record pages keeps them: the declaration never overrides real evidence", () => {
+    const e = buildSourceRunEvidence({
+      ...base,
+      outcome: { ok: true, fetched: 12, mapped: 12 },
+      report: {
+        pages: [
+          { index: 0, status: "ok", httpStatus: 200, jobsReturned: 10 },
+          { index: 1, status: "ok", httpStatus: 200, jobsReturned: 2 },
+        ],
+        reportedTotal: null,
+      },
+      singleResponseSource: true,
+    });
+    expect(e.pages).toHaveLength(2);
+    expect(e.completeness.complete).toBe(false);
+  });
+
   it("a failed run is page_error evidence with zero mapped jobs", () => {
     const e = buildSourceRunEvidence({ ...base, outcome: { ok: false } });
     expect(e.pages).toEqual([{ index: 0, status: "error", httpStatus: null, jobsReturned: 0 }]);

@@ -78,6 +78,7 @@ import {
   type AiEnrichmentRunner,
 } from '../src/lib/ingest/aiEnrichment';
 import { cleanupExitCode, runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
+import { isSingleResponseSource } from './adapters/singleResponseSources';
 import {
   IngestionRunSummary,
   NormalizedJob,
@@ -4593,6 +4594,9 @@ async function main() {
           outcome: { ok: true, fetched: rawJobs.length, mapped: rawJobs.length },
           report: fetchCtx.report,
           capped: Boolean(MAX_PER_SOURCE),
+          // The one-response declaration, so a source whose API returns the whole board can produce a complete read.
+          // Declared per adapter type in scripts/adapters/singleResponseSources.ts, with the exclusions and why.
+          singleResponseSource: isSingleResponseSource(source.type),
         });
       }
 
