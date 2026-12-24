@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
-import { parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_LIST_SEPARATOR, parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
 import { useCategoryCatalog } from "./useCategoryCatalog";
 import { useJobFunctionCatalog } from "./useJobFunctionCatalog";
 import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
@@ -34,6 +34,20 @@ function pickerSurface(): "demo" | "feed" {
  * emits is exactly what the feed filters on.
  */
 export type JobFunctionSelection = { category: string; section?: string | null; pill?: string | null };
+
+/**
+ * The pick list as the one param value the feed reads.
+ *
+ * Joined with the pipe, never a comma: twelve pill names contain a comma ("Machine Learning, Deep Learning"), so a
+ * comma-joined list cannot carry them. A SINGLE pick that contains a comma still needs the pipe to be present, or the
+ * parser would fall back to splitting it on its own comma and look for two pills that do not exist - so that one case
+ * carries a trailing separator, which parses back to the one name.
+ */
+export function jobFunctionPickParam(pills: string[]): string {
+  if (!pills.length) return "";
+  const joined = pills.join(JOB_FUNCTION_LIST_SEPARATOR);
+  return pills.length === 1 && pills[0].includes(",") ? `${joined}${JOB_FUNCTION_LIST_SEPARATOR}` : joined;
+}
 
 /** Pills as the pick list this control edits: the joined `pill` value, parsed. */
 export function selectionPills(selection?: JobFunctionSelection | null): string[] {
@@ -248,16 +262,11 @@ function JobFunctionFlyout({
   /** The latest commit, for the outside-click listener, which must not close over a stale draft. */
   const commitRef = useRef<() => void>(() => {});
 
-  // The applied selection as one stable string. `applied` is a fresh array every render, so depending on it directly
-  // would reset the draft on every keystroke and on every count that lands; the key carries the same information
-  // without the identity churn.
-  const appliedKey = applied.join("|");
   // A pick applied elsewhere (a shared link, the phone sheet) is what the field must show.
   useEffect(() => {
     setDraft(applied);
     setTouched(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- appliedKey IS applied's content; see the note above.
-  }, [appliedKey]);
+  }, [applied.join("|")]);
 
   useEffect(() => {
     if (!activeCategory && categories.length) setActiveCategory(categories[0].category);
@@ -338,7 +347,7 @@ function JobFunctionFlyout({
       return;
     }
     phCapture("job_function_confirmed", { pills: draft.length, surface: pickerSurface(), tier });
-    onSelect({ category: "", section: "", pill: draft.join("|") });
+    onSelect({ category: "", section: "", pill: jobFunctionPickParam(draft) });
     setOpen(false);
   };
   commitRef.current = confirm;
