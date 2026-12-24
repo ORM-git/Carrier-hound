@@ -597,14 +597,17 @@ export default function PricingPage() {
     },
     {
       q: "Does my plan renew automatically?",
-      a: isAutoRenewEnabled ? (
+      // 24 Dec 2026: the owner's own words, shipped ahead of the recurring-billing behaviour at his instruction. This
+      // answer no longer reads the auto-renew flag, because it has to show the same thing today. The Billing & Plans tab
+      // exists and its Cancel Auto-Renewal button cancels the mandate at Razorpay, so the dashboard sentence is true;
+      // the 24-hour sentence describes the state the code is moving to. If this ever needs reverting, that is why it
+      // was here - it is copy ahead of behaviour by decision, not an accident.
+      a: (
         <>
-          The Monthly plan auto-renews at flat {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.
-        </>
-      ) : (
-        <>
-          No. Plans are prepaid for a fixed duration and do not auto-renew. You pay once ({PREPAID_PRICE_SUMMARY}) and
-          access ends when the period is over unless you choose to buy again.
+          Yes. All CareerMonke subscription plans (Weekly, Monthly, and Quarterly) renew automatically at the end of each
+          billing cycle using your authorized payment method (UPI AutoPay, Credit/Debit Card, or eMandate) until you
+          cancel. You can cancel anytime from your account dashboard or by emailing support@careermonke.com at least 24
+          hours before your next renewal date to avoid being charged for the upcoming cycle.
         </>
       ),
     },
