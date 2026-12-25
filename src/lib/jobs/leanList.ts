@@ -51,7 +51,7 @@ export function statedYearsRange(job: {
   requiredYearsMin?: unknown;
 }): { min: number | null; max: number | null } | null {
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
-  // The populated pair first (25 Dec 2026: min/max_experience_years are NULL on all 755,446 active rows). The server
+  // The populated pair first (25 Dec 2026: min/max_experience_years are NULL on every active row). The server
   // bands on this pair, so the client mirror has to read the same one or the two layers disagree about which rows
   // state years - which their own comments say they must not.
   const lo = num(job.experience_years_min) ?? num(job.min_experience_years);
