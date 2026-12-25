@@ -500,8 +500,11 @@ export function extractCandidateRelevanceTerms(
   return extractTitleTerms(roleTexts, candidate?.skills || []);
 }
 
-const PUBLIC_SELECT_COLUMNS =
-  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at";
+// The years pair is on the list (25 Dec 2026): the view carries it and the card prints it, but no Free-path
+// statement asked for it, so every Free card rendered the fallback "0+ years" for a row that states 5. The card
+// renderer already reads this pair first (jobFacts.experienceFact); it was being handed rows without it.
+export const PUBLIC_SELECT_COLUMNS =
+  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, experience_years_min, experience_years_max";
 
 import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";

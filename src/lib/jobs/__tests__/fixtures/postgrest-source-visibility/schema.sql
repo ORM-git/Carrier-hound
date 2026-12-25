@@ -60,9 +60,15 @@ CREATE TABLE public.user_preferences (
   eligibility_filter boolean, preferred_skills text[]
 );
 
+-- Added 25 Dec with the Free selects' years pair: #3607 makes the jobs_public reads ask for
+-- experience_years_min/max, and production's view has carried them since 2026-12-25T16:15:45Z (36 to 38 columns,
+-- ACL unchanged, no CASE arm - years are not paywalled). Without them here the re-record answers 400
+-- "column jobs_public.experience_years_min does not exist" and pins a 503 as if the route were broken; the fixture
+-- has to be able to represent the request it pins, and the view has to look like the one production serves.
 CREATE VIEW public.jobs_public AS
 SELECT id, title, location, remote, remote_scope, remote_eligibility, job_type, category, country, country_code,
   seniority, verified, source_type, first_seen_at, last_seen_at, discovered_at, posted_at, created_at, status, is_active,
+  experience_years_min, experience_years_max,
   'Verified Employer'::text AS company, NULL::text AS salary_text, NULL::text AS description, NULL::text AS apply_url,
   '{}'::text[] AS skills, role_category, COALESCE(top_keywords, '{}'::text[]) AS top_keywords,
   COALESCE(is_remote, remote, false) AS is_remote
