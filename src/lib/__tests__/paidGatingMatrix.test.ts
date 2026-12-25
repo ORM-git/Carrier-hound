@@ -561,6 +561,40 @@ describe("S10 netlify jobs-top10", () => {
     expect(res.statusCode).toBe(status);
     expectNoLeak(`S10 ${tier}`, JSON.parse(res.body));
   });
+
+  // The twin is the deployment that was actually serving two numbers, and until this cell nothing drove its Pro path:
+  // every field this change adds there was unpinned, so reverting its `displaySumScore(shared.score)` to the raw
+  // `shared.score` would have left every check in the repo green - the script that compares scoring functions never
+  // compares the two handlers' served rows. Same assertions as S6's Pro cell, made against the handler's own body.
+  it("Pro: the twin serves one number, its own parts and a revision on every row", async () => {
+    seed({ scoredPro: true });
+    const { handler } = await import("../../../netlify/functions/jobs-top10");
+    const res = await handler(netlifyEvent(TOKENS.pro, {}, "POST", { candidate, limit: 10 }));
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const row of body.jobs) {
+      const job = row.job;
+      expect(typeof job.matchScore, `matchScore on ${job.id}`).toBe("number");
+      expect(row.diagnostics.score, `diagnostics.score is the same number on ${job.id}`).toBe(job.matchScore);
+      expect("breakdown" in row.diagnostics, `no second breakdown on ${job.id}`).toBe(false);
+      expect(job.matchBreakdown, `matchBreakdown on ${job.id}`).not.toBeNull();
+      const shares = job.matchBreakdown.shares;
+      expect(shares, `shares on ${job.id}`).toBeTruthy();
+      const sum = shares.skills + shares.experience + shares.seniority + shares.industry;
+      if (job.matchScore > sum) {
+        expect(job.matchBreakdown.floorApplied, `a floored number is marked on ${job.id}`).toBe(true);
+      } else {
+        expect(job.matchBreakdown.floorApplied, `an unfloored number carries no floor mark on ${job.id}`).toBeFalsy();
+        expect(sum, `the shares add up to the headline on ${job.id}`).toBe(job.matchScore);
+      }
+      expect(typeof job.scoreRevision, `scoreRevision on ${job.id}`).toBe("string");
+      expect(job.scoreRevision.length, `scoreRevision is not empty on ${job.id}`).toBeGreaterThan(0);
+      expect("descriptionState" in job, `descriptionState is present on ${job.id}`).toBe(true);
+    }
+    const served = body.jobs.map((r: any) => r.job.matchScore);
+    for (let i = 1; i < served.length; i++) expect(served[i - 1], `ordered by the number it prints at ${i}`).toBeGreaterThanOrEqual(served[i]);
+  });
 });
 
 // ---- S11-S14 client service fallback / cache-miss paths --------------------------------------------------
