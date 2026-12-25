@@ -554,7 +554,9 @@ describe("pricing offer + mobile per-day design", () => {
 
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).toContain("40% off applied");
-    expect(card.textContent).toContain("then ₹799/month");
+    // 25 Dec 2026: auto-renew is built but its flag is off, so nothing renews and the card must not promise a second
+    // period. The discount and the one-time price stay exactly as they were.
+    expect(card.textContent).not.toContain("then ₹");
     expect(card.textContent).toContain("first month");
     expect(card.textContent).toContain("₹479");
     expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
@@ -574,14 +576,14 @@ describe("pricing offer + mobile per-day design", () => {
     const weekly = container.querySelector('[data-plan-card="weekly"]')!;
     expect(weekly.textContent).toContain("first week");
     expect(weekly.textContent).toContain("40% off applied");
-    expect(weekly.textContent).toContain("then ₹499/week");
+    expect(weekly.textContent).not.toContain("then ₹");
     expect(weekly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Weekly · ₹299");
     await act(async () => {
       container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="quarterly"]')!.click();
     });
     const quarterly = container.querySelector('[data-plan-card="quarterly"]')!;
     expect(quarterly.textContent).toContain("first 3 months");
-    expect(quarterly.textContent).toContain("then ₹1,799 every 3 months");
+    expect(quarterly.textContent).not.toContain("then ₹");
     expect(quarterly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Quarterly · ₹1,079");
 
     // Guests must sign in before the claim is honored: claim navigates to login, no checkout fired.
@@ -794,7 +796,7 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cm-offer")!.getAttribute("data-cm-offer-locked")).toBeNull();
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).toContain("40% off applied");
-    expect(card.textContent).toContain("then ₹799/month");
+    expect(card.textContent).not.toContain("then ₹");
     expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
   });
 
