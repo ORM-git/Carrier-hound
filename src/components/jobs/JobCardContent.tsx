@@ -221,7 +221,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
         <li key={req.id} data-requisition-id={req.id} className="flex items-center gap-2 min-w-0">
           <MapPin className="w-3.5 h-3.5 text-[#475569] shrink-0" />
           <span className="truncate" title={req.location || undefined}>{req.location || "Location unlisted"}</span>
-          {req.applyUrl ? (
+          {/* Per-requisition apply links are Pro's: on an open row they were a second door to the employer's
+              site for the reader the paywall covers (owner, 25 Dec 2026). A guest included - see the Apply button
+              above for the reason. */}
+          {req.applyUrl && isPro ? (
             <a
               href={req.applyUrl}
               target="_blank"
@@ -589,23 +592,25 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
                                   ) : serverOpenedRow && job.applyUrl ? (
-                                    // A row the server opened carries the employer's own apply destination. The condition
-                                    // reads the card's own open marker (serverOpenedRow, above) as well as the field, so a
-                                    // masked row can never render a destination even if a payload or a fixture hands it
-                                    // one; the server blanks it too, at the same mask that sets comp_masked. Without this
-                                    // branch the card offered to apply and then answered with the paywall: the card asking
-                                    // for money for something it had just offered (live, 21 Dec 2026).
-                                    <a
-                                      href={job.applyUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={(e) => e.stopPropagation()}
-                                      data-testid="card-open-apply"
+                                    // Owner, 25 Dec 2026, via main: nobody the paywall covers may reach the employer ATS
+                                    // from the Apply control - the apply is what the plan sells. Live walk the same day:
+                                    // on a Free session all five open cards' Apply was a plain link to the employer's own
+                                    // site (medhavi.keka.com, comeet, lever, greenhouse), while the card body correctly
+                                    // went to /pricing?next=/jobs?id=... and came back unlocked after payment. Same pill,
+                                    // same label, same arrow as the link it replaces: only the destination changes, and it
+                                    // is the destination the card body already uses. A guest is not exempt - logging out
+                                    // would take the same five cards, so the link would still be a way to the job without
+                                    // an account (owner, 25 Dec: "band kardo"). Pro keeps the employer link, and a row the
+                                    // server did not open keeps the locked control.
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleLockedAction(e, job.id)}
+                                      data-testid="card-open-apply-paywall"
                                       className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
                                     >
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
-                                    </a>
+                                    </button>
                                   ) : (
                                     <button
                                       type="button"
@@ -971,19 +976,19 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
                                   ) : serverOpenedRow && job.applyUrl ? (
-                                    // Same rule as the desktop button above: an open row's apply goes to the employer.
-                                    <a
-                                      href={job.applyUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={(e) => e.stopPropagation()}
+                                    // Same rule as the desktop Apply button above: an open row's apply opens the payment
+                                    // screen with the job as the return target, never the employer's site. A guest goes
+                                    // to /signup carrying the same return target.
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleLockedAction(e, job.id)}
                                       data-mobile-list-apply="true"
-                                      data-testid="card-open-apply"
+                                      data-testid="card-open-apply-paywall"
                                       className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
                                     >
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
-                                    </a>
+                                    </button>
                                   ) : (
                                     <button
                                       type="button"
