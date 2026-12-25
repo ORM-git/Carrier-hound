@@ -365,6 +365,51 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  deadlock-retry-postgres:
+    name: Deadlock Retry (real PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      # The suite needs the PostgreSQL SERVER binaries (initdb, pg_ctl, postgres), not a connection URL: it creates
+      # its own disposable cluster on 127.0.0.1 and refuses any database it did not create. The runner image carries
+      # the server but not always on PATH, so locate it and install the package only when it is absent.
+      - name: Locate the PostgreSQL server binaries
+        run: |
+          set -euo pipefail
+          bin="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "${bin}" ] || [ ! -x "${bin}/initdb" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql
+            bin="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)"
+          fi
+          test -x "${bin}/initdb"
+          test -x "${bin}/postgres"
+          echo "PG_BIN=${bin}" >> "$GITHUB_ENV"
+          "${bin}/initdb" --version
+
+      - name: Install the postgres client
+        run: npm install --no-save --no-audit --no-fund pg@8
+
+      # A unit cell that hands the wrapper a { code: '40P01' } object proves the branch and nothing about the
+      # ordering. This runs the ordering: two sessions, each holding one row and reaching for the other's, on a
+      # disposable cluster. The script exits 2 when the environment is refused, so a missing prerequisite is a red
+      # here rather than a green that never ran.
+      - name: Real deadlock, two sessions on a disposable cluster
+        run: npx tsx scripts/test-deadlock-retry-postgres.ts
+
   coverage-gate:
     name: Coverage Gate (merged from 2 shards)
     # Needs the shards' reports. A failed shard leaves this job skipped, which
@@ -408,7 +453,7 @@ jobs:
     # nobody is merging. `!cancelled()` keeps the gate honest for real failures and
     # quiet for deliberate cancellations.
     if: ${{ !cancelled() }}
-    needs: [static-checks, python-scraper, build, script-suites, script-suites-export, unit-tests, coverage-gate]
+    needs: [static-checks, python-scraper, build, script-suites, script-suites-export, unit-tests, coverage-gate, deadlock-retry-postgres]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 

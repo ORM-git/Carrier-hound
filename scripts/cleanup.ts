@@ -1,4 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js';
+import { deadlockRetryDelayMs, isDeadlockError } from '../src/lib/jobs/deadlock';
 import { extractRunCoverage } from '../src/lib/observability/sourceHealth';
 import { isEmployerAtsSourceType } from '../src/lib/jobs/atsSourceTypes';
 import {
@@ -645,6 +646,8 @@ export interface CleanupFailure {
 
 export interface CleanupResult {
   markedExpired: number;
+  /** Expiry chunks Postgres aborted as a deadlock loser (40P01) and the run sent once more. */
+  deadlockRetried?: number;
   permanentlyDeleted: number;
   preservedBoardJobs?: number;
   /** Rows past the purge cutoff that a complete read did not clear: held back, not deleted. */
@@ -935,6 +938,7 @@ export async function runJobCleanup(
   console.log(`   - Permanent purge cutoff: ${deleteCutoff} (${permanentDeleteDays} days)`);
 
   let markedExpired = 0;
+  let deadlockRetried = 0;
   let permanentlyDeleted = 0;
   /** Rows past the purge cutoff held back because their board's last read was not complete. */
   let purgeRowsShielded = 0;
@@ -1324,6 +1328,11 @@ export async function runJobCleanup(
       }
 
       markedExpired = jobsToExpire.length;
+      // How often a chunk had to be sent twice because Postgres aborted it as a deadlock loser. Reported per run so
+      // "rare as predicted" is a number and not an opinion.
+      if (deadlockRetried > 0) {
+        console.log(`   [Cleanup] ${deadlockRetried} expiry chunk(s) hit a deadlock (40P01) and were retried once.`);
+      }
 
       if (!dryRun) {
         // The stamp rides in the SAME update that expires the row (owner, 25 Dec 2026). `expired_at` and
@@ -1343,15 +1352,32 @@ export async function runJobCleanup(
           else idsByReason.set(reason, [String(j.id)]);
         }
         for (const [reason, ids] of idsByReason) {
-          for (let i = 0; i < ids.length; i += chunkSize) {
-            const chunk = ids.slice(i, i + chunkSize);
+          // Sorted before sending (owner, 25 Dec 2026): two concurrent chunk updates over overlapping sets then walk
+          // in the same order and cannot deadlock with each other at all. That removes the cleanup-to-cleanup cycle
+          // entirely, leaving only cleanup versus ingest, which the one retry below covers.
+          const sortedIds = [...ids].sort();
+          for (let i = 0; i < sortedIds.length; i += chunkSize) {
+            const chunk = sortedIds.slice(i, i + chunkSize);
             const updatePayload: Record<string, any> = { status: 'expired', expired_at: nowIso, expiry_reason: reason };
             if (!res.error) updatePayload.is_active = false;
 
-            const { error: updateError } = await supabase
-              .from('jobs')
-              .update(updatePayload)
-              .in('id', chunk);
+            // Only the STATEMENT is wrapped, never the loop or the tally: this update is idempotent (it sets the same
+            // columns on the same ids), so a statement Postgres aborted as the loser of a deadlock can be sent again.
+            const sendChunk = () =>
+              supabase
+                .from('jobs')
+                .update(updatePayload)
+                .in('id', chunk);
+
+            let { error: updateError } = await sendChunk();
+            if (updateError && isDeadlockError(updateError)) {
+              // One retry, jittered: the loser re-entering at the same instant re-deadlocks on the same rows. A second
+              // 40P01 is counted as a write failure exactly as before - two in a row means the ordering conflict is
+              // structural, not a race.
+              deadlockRetried += 1;
+              await new Promise((r) => setTimeout(r, deadlockRetryDelayMs()));
+              ({ error: updateError } = await sendChunk());
+            }
 
             if (updateError) {
               console.error(`❌ [Cleanup] Failed marking batch inactive:`, updateError.message);
@@ -1524,6 +1550,8 @@ export async function runJobCleanup(
 
   return {
     markedExpired,
+    deadlockRetried,
+
     permanentlyDeleted,
     preservedBoardJobs: preservedBoardJobs.length,
     purgeRowsShielded,
