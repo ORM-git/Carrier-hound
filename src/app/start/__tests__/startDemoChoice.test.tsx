@@ -182,6 +182,10 @@ describe("the sign-in branch after the demo", () => {
   });
 
   it("still sends a reader who has finished onboarding straight to where they were going", async () => {
+    // The URL is set here rather than inherited from whatever the previous case left behind: with no `next`, the
+    // destination is the feed, which is the case this one is about. The with-a-destination half lives in
+    // startCarriesDestination.test.tsx, because it is a different question.
+    window.history.replaceState({}, "", "/start");
     globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ onboardingCompleted: true }) })) as unknown as typeof fetch;
     render(<StartPage />);
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/jobs"));

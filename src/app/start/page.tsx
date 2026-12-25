@@ -185,7 +185,12 @@ export default function StartPage() {
         }
         if (status?.onboardingCompleted) {
           setPhase("complete");
-          go("/jobs");
+          // The destination travels with the reader here too. This branch used to hardcode "/jobs", so every finished
+          // account arriving with a `next` lost it - which is how the demo card's Apply button ended at the bare feed:
+          // /signup?next=/jobs?id=<job> is rewritten to /start?next=/jobs?id=<job>, and this line threw the id away
+          // before the feed could open the job the reader had just applied to. `returnTo` is already validated above
+          // and defaults to "/jobs", so the no-destination case is unchanged.
+          go(returnTo);
           return;
         }
         // Payment comes before onboarding now (owner, 16 Dec 2026), so an account that has already paid is not being
