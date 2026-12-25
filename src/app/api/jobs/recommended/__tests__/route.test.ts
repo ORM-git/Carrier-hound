@@ -2328,11 +2328,17 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
-    it("a verified cursor on the deadline answer is still handed straight back", async () => {
-      // The other side of the same rule, so the fix cannot be read as "this path never promises more".
-      // A filtered page 1 walks the ladder and hands back a TAIL cursor, which is the cursor this path can verify and
-      // echo. An unfiltered page 1 now mints a ranked cursor, and the deadline path verifies only tail cursors, so it
-      // would re-anchor instead of echoing - a different rule, proved by its own cell below.
+    it("a deadline answer advances a recency cursor to the last row it served, and still echoes a ranked one", async () => {
+      // Renamed 25 Dec 2026 with the change it now tests: this cell used to assert that a verified TAIL cursor came
+      // back unchanged, and a cell named for the old rule sitting on the change that reinterprets it is how the echo
+      // gets restored by whoever next reads the name. What it asserts now is the new pairing - the cursor follows the
+      // rows this page served, so the walk cannot re-serve them.
+      //
+      // The echo is NOT gone from this path. A verified RANKED cursor is still handed straight back, asserted by its own
+      // cell: a fallback page never walked the rank, so advancing a ranked cursor would move a reader past rows nobody
+      // served - the owner's 14 Dec rule, still the rule for that cursor. The recency case is the opposite: once the
+      // read honours the anchor, echoing a recency cursor serves the same rows again on the next request, a guaranteed
+      // loop.
       const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&category=engineering"));
       const firstBody = await first.json();
       expect(firstBody.nextCursor).toBeTruthy();
@@ -2903,10 +2909,18 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
-    it("a deadline answer keeps the cursor it was called with, so the walk is not moved past rows nobody served", async () => {
-      // Owner, 14 Dec: the deadline answer's rows were never part of the ranked walk, so anchoring the next request at
-      // their last row either re-served a band the walk had passed or skipped one. The answer now hands back the cursor
-      // it was called with, and says there is more, so the next request re-asks the same position.
+    it("a deadline answer moves a recency walk to the last row it served, and never past a row nobody saw", async () => {
+      // Renamed 25 Dec 2026. The owner's 14 Dec rule is unchanged and is what this cell still guards: "the walk is not
+      // moved past rows nobody served". What changed is how the rule is honoured. It was written when the cheap read
+      // ignored the anchor and served the newest rows from the top, so an echo was the only safe answer; the read now
+      // applies the tail keyset below the anchor, so every row served is strictly below the reader's position and
+      // advancing to the last of them moves past nothing. Echoing here would serve rows below the anchor and then send
+      // the reader back to the anchor, which serves them again.
+      //
+      // This cell proves the ADVANCE, not the keyset: mintFromServed anchors at the last served row whether or not the
+      // read honoured the incoming anchor, so it would pass with the keyset removed. The keyset itself is proved by the
+      // first cell of deadlineFallbackCursorAdvances.test.ts (page 2 is exactly job-029, job-030, disjoint from page 1).
+      // Two cells, two facts.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       // The cursor is signed now (owner, 15 Dec), so a hand-built one is not a cursor at all: it reads as "no cursor".
       // This mints a real one, then checks the two behaviours the rule needs - a signed cursor comes back unchanged, and
