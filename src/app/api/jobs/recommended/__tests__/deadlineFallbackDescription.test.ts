@@ -126,10 +126,14 @@ describe("a fallback card carries the posting text", () => {
       expect(pro.body.isPro, `column=${columnText}`).toBe(true);
       expect(free.jobs.length).toBeGreaterThan(0);
       expect(pro.jobs.length).toBeGreaterThan(0);
+      // By id, not by position: the three fixture rows can land in the same millisecond, and the score tie-break then
+      // reads recency, so which row is served first is not something this cell gets to assume.
+      const freeCard = free.jobs.find((j: any) => j.id === "job-1");
+      const proCard = pro.jobs.find((j: any) => j.id === "job-1");
       // The row is otherwise a card: this is not a cell that passes because nothing was served.
-      expect(free.jobs[0].title).toBe(pro.jobs[0].title);
+      expect(freeCard && proCard, "job-1 must be on both pages").toBeTruthy();
       for (const card of free.jobs) expect(card.description, `column=${columnText}`).toBe("");
-      expect(pro.jobs[0].description, `column=${columnText}`).toBe(
+      expect(proCard!.description, `column=${columnText}`).toBe(
         columnText ?? "Stored in job_descriptions, not in the column.",
       );
     }
