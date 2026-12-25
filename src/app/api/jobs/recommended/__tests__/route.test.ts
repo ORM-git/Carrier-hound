@@ -4720,10 +4720,13 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
   });
 
   it("reaches a job by its work model without ever reading job_locations", async () => {
-    // Property pin (26 Dec 2026). Production has 50,481 active jobs with no `job_locations` row, and the worry was
-    // that the work-model filter joins through that table and silently drops one job in fifteen. It does not: the
-    // filter reads `jobs.remote_scope` on the row itself. This cell holds both halves - the row is served, and no read
-    // in the request touches `job_locations`, so a future join that would drop those rows goes red here.
+    // Property pin (26 Dec 2026). Production has 50,571 active jobs with no `job_locations` row, and the worry was
+    // that the work-model filter joins through that table and silently drops them. It does not: the filter reads
+    // `jobs.remote_scope` on the row itself. This cell holds both halves - the row is served, and no read in the
+    // request touches `job_locations`, so a future join that would drop those rows goes red here.
+    //
+    // The gap is a backfill, not an inherent limit: every one of those 50,571 rows has `jobs.location` non-empty and
+    // `remote_scope` set, so nothing is lost by reading the row.
     const remoteRow = row("wm-remote", "Software Engineer", {
       category: "software", status: "active", is_active: true, remote: true, is_remote: true,
       remote_scope: "remote", remote_eligibility: "worldwide",
@@ -4743,10 +4746,14 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     // Full-time selection only, with the trade written down at :54-60: a posting that states nothing is far more often
     // full-time than part-time, and a genuine part-time role stored as `job` is unreachable under Part-time.
     //
-    // The upstream problem is the data, not the filter: 53.2% of rows carry the literal `job`, so Part-time filters a
-    // 2.4% bucket. That is an extraction defect being measured separately, and this cell exists so nobody "fixes" the
-    // filter to compensate for it - the moment `job` starts matching Part-time, this goes red and the change has to be
-    // deliberate.
+    // The upstream problem is the data, and it is now measured: of the 380,933 rows that carry the literal `job`,
+    // ~26,600 are reclassifiable by title keyword and ~86,500 more are projected from the description (a 12.77% page
+    // sample, not a count), leaving **~268,000 with nothing at all** - boards that return no employment-type field. So
+    // the filter treats `job` as full-time because the alternative today is dropping 380,933 rows, and the honest fix
+    // is upstream: a `job` value that means "unknown", which is the owner's call, not ours.
+    //
+    // This cell exists so nobody "fixes" the filter to compensate: the moment `job` starts matching Part-time, it goes
+    // red and the change has to be deliberate.
     const unstated = row("jt-job", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "job" });
     const partTime = row("jt-part", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "part-time" });
     // A row that genuinely says full-time, so the Full-time page is not empty: an empty page steps the ladder, the

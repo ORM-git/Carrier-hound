@@ -131,12 +131,18 @@ export function matchesJobTypeFilter(type: string | null | undefined, value?: st
 // Same precedence as workModelLabel (workModel.ts): a Hybrid or On-site signal wins over the remote flag, so a job
 // labelled Hybrid never appears under Remote, and a remote=false job labelled Hybrid never appears under On-site.
 // Which column is authoritative for the work model (26 Dec 2026). These clauses read `jobs.remote_scope` on the row
-// itself, and nothing in the filter path reads `job_locations` - so a job with no `job_locations` row (50,481 of
-// 760,496 active at the last count) is served normally rather than dropped. The two sources disagree per job
-// (`jobs.remote_scope` measures 82.0% onsite / 12.3% remote / 5.7% hybrid; `job_locations.work_model` 78.3 / 14.5 /
-// 7.1), and when they do, THIS filter follows the row's own column. Anything that prints a work model from
-// `job_locations` can therefore contradict the filter that served the card - a difference to settle in the data, not
-// by joining this path through a table a fifteenth of the corpus has no row in.
+// itself, and nothing in the filter path reads `job_locations` - so a job with no `job_locations` row (50,571 active at
+// the last count, all of them with `jobs.location` non-empty and `remote_scope` set, so the gap is a backfill rather
+// than a hole) is served normally rather than dropped.
+//
+// `remote_scope` wins on coverage; `job_locations.work_model` is the fresher correction, and the two barely differ:
+// they disagree on 96 of 701,488 joined rows (0.0137%) - 94 where `jobs` says remote and the location row says onsite,
+// 2 the other way - while `job_locations.last_seen_at` is the later stamp on 99.67% of rows, because a board visit
+// stamps the location row every time and `jobs.last_seen_at` only when the job row changed.
+//
+// So: filter on the row, and do not "fix" this by joining `job_locations` - a fifteenth of the corpus has no row there,
+// and the join is not one-to-one either (701,488 primary rows against 701,364 active jobs with a location row, so at
+// least 124 jobs carry more than one `is_primary` row).
 const NOT_HYBRID = "and(or(location.is.null,location.not.ilike.%hybrid%),or(remote_scope.is.null,remote_scope.neq.hybrid))";
 const NOT_ONSITE_SCOPE = "or(remote_scope.is.null,and(remote_scope.neq.onsite,remote_scope.neq.on-site,remote_scope.neq.on_site))";
 const NOT_REMOTE_SCOPE = "or(remote_scope.is.null,and(remote_scope.neq.remote,remote_scope.neq.worldwide,remote_scope.neq.any))";
