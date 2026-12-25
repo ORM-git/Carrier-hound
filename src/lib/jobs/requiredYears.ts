@@ -179,9 +179,16 @@ export function isRequiredYearsRangeActive(range: RequiredYearsRange | null | un
 }
 
 /** A job's stated range as [lo, hi] (hi = Infinity for "N+"), or null when it states nothing. */
-function jobInterval(job: { min_experience_years?: number | null; max_experience_years?: number | null }): [number, number] | null {
-  const lo = job.min_experience_years ?? null;
-  const hi = job.max_experience_years ?? null;
+function jobInterval(job: {
+  experience_years_min?: number | null;
+  experience_years_max?: number | null;
+  min_experience_years?: number | null;
+  max_experience_years?: number | null;
+}): [number, number] | null {
+  // The populated pair first; the older names stay as a fallback for a payload or fixture that carries them. Both
+  // layers must read the same columns or the clause and this predicate disagree about which rows state years.
+  const lo = job.experience_years_min ?? job.min_experience_years ?? null;
+  const hi = job.experience_years_max ?? job.max_experience_years ?? null;
   if (!finite(lo) && !finite(hi)) return null;
   return [finite(lo) ? lo : 0, finite(hi) ? hi : Infinity];
 }
@@ -192,7 +199,12 @@ function jobInterval(job: { min_experience_years?: number | null; max_experience
  * "3+ years" does not, "up to 1 year" passes.
  */
 export function matchesRequiredYears(
-  job: { min_experience_years?: number | null; max_experience_years?: number | null },
+  job: {
+    experience_years_min?: number | null;
+    experience_years_max?: number | null;
+    min_experience_years?: number | null;
+    max_experience_years?: number | null;
+  },
   range: RequiredYearsRange | null | undefined
 ): boolean {
   if (!isRequiredYearsRangeActive(range)) return true;
@@ -211,7 +223,10 @@ export function matchesRequiredYears(
  * Numbers are validated finite values formatted by this function, never raw input.
  */
 export function buildRequiredYearsClause(range: RequiredYearsRange | null | undefined): string | null {
-  return buildYearsClauseOn(range, YEARS_BOUND_COLUMNS);
+  // The populated pair (25 Dec 2026). Over the empty pair this clause was `or(col.is.null,col.lte.N)` on a column that
+  // is NULL on every row, which admits everything: a reader who set a required-years filter got the whole feed, and the
+  // filter looked like it worked.
+  return buildYearsClauseOn(range, YEARS_STATED_COLUMNS);
 }
 
 /**
@@ -234,9 +249,6 @@ export function buildYearsClauseOn(
   if (sel.min !== null && sel.min > 0) parts.push(`or(${cols.max}.is.null,${cols.max}.gte.${sel.min})`);
   return parts.length ? `and(${parts.join(",")})` : null;
 }
-
-/** The pair the years drawer has always filtered on. EMPTY on production - see buildYearsClauseOn. */
-export const YEARS_BOUND_COLUMNS = { min: "min_experience_years", max: "max_experience_years" } as const;
 
 /** The pair ingest actually fills (numeric(4,1)), and the one every years predicate should read. */
 export const YEARS_STATED_COLUMNS = { min: "experience_years_min", max: "experience_years_max" } as const;

@@ -64,3 +64,20 @@ describe("lean Pro list helpers", () => {
     expect(experienceTextMatches("anything else", "x")).toBe(true);
   });
 });
+
+/**
+ * The client mirror reads the pair the server bands on (25 Dec 2026). Server bands read experience_years_min/max; the
+ * mirror read min/max_experience_years, which are NULL on every active row, so the two layers disagreed about which
+ * rows state years.
+ */
+describe("statedYearsRange reads the populated pair first", () => {
+  it("a lean row carrying the populated pair states its years", () => {
+    expect(statedYearsRange({ experience_years_min: 5, experience_years_max: 8 })).toEqual({ min: 5, max: 8 });
+    expect(statedYearsRange({ experience_years_min: 3, experience_years_max: null })).toEqual({ min: 3, max: null });
+  });
+
+  it("the older names still answer, and an unstated row still states nothing", () => {
+    expect(statedYearsRange({ min_experience_years: 5, max_experience_years: 8 })).toEqual({ min: 5, max: 8 });
+    expect(statedYearsRange({ title: "Software Engineer", description: "No numbers here" })).toBeNull();
+  });
+});

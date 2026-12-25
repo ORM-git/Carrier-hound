@@ -35,7 +35,7 @@ interface OrQuery<Q> {
   or(expr: string): Q;
 }
 
-/** Applies the range to a jobs query. Needs jobs.min_experience_years / max_experience_years. */
+/** Applies the range to a jobs query. Reads jobs.experience_years_min / experience_years_max, the pair that carries data. */
 export function applyRequiredYears<Q extends OrQuery<Q>>(query: Q, range: RequiredYearsRange | null | undefined): Q {
   const clause = buildRequiredYearsClause(range);
   return clause ? query.or(`${clause}`) : query;

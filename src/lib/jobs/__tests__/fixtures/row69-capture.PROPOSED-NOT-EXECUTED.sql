@@ -18,7 +18,10 @@ grant select, insert, delete on table public.feed_sessions to service_role;
 -- Filter AST (jsonb): {"and":[..]} | {"or":[..]} | {"col":c,"op":o,"not":bool,"val":v}. Allowlisted columns/ops, values via %L.
 create or replace function public.feed_filter_sql(f jsonb, depth int default 0) returns text language plpgsql immutable
 set search_path = pg_catalog, public, pg_temp as $f$
-declare cols text[] := array['title','company','company_slug','location','category','job_type','remote','remote_scope','country_code','source','source_type','salary_min','description','min_experience_years','max_experience_years','posted_at','is_active','status','id'];
+-- experience_years_min / experience_years_max added 25 Dec 2026: the search route's years clause now filters on the
+-- populated pair, so without them here any years filter on this path raises filter_column (caught by
+-- captureRpc.local.test.ts).
+declare cols text[] := array['title','company','company_slug','location','category','job_type','remote','remote_scope','country_code','source','source_type','salary_min','description','min_experience_years','max_experience_years','experience_years_min','experience_years_max','posted_at','is_active','status','id'];
  parts text[]; el jsonb; col text; op text; v jsonb; s text;
 begin
  if depth > 8 then raise exception 'filter_too_deep' using errcode='22023'; end if;

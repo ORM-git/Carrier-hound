@@ -353,8 +353,15 @@ describe.each([
   beforeEach(() => {
     for (const r of rows as any[]) {
       const y = years[r.title];
-      r.min_experience_years = y ? y[0] : null;
-      r.max_experience_years = y ? y[1] : null;
+      // The pair the clause reads (25 Dec 2026). These rows used to state their years on
+      // min_experience_years / max_experience_years, the pair that is NULL on every active row, so after the clause was
+      // repointed every row read as "states no years" and the null arm admitted all of them - the cells then saw rows
+      // the range should have excluded. The fixture states them where the predicate looks, and clears the old pair so
+      // the row says one thing rather than two.
+      r.experience_years_min = y ? y[0] : null;
+      r.experience_years_max = y ? y[1] : null;
+      r.min_experience_years = null;
+      r.max_experience_years = null;
     }
   });
   const UNKNOWN = ["C++ Developer", "CX Developer", "Sales Engineer", "Software Intern", "Unknown Date Engineer", "Writer"];
