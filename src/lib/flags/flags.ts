@@ -169,6 +169,12 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended: after 900ms of an unresolved strict pool on an uncached anonymous first page, start the same plain read the timeout fallback would run. Strict retains priority and the hedge is aborted if strict answers. OFF = try plain only after strict times out. Enable only after a load check." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
+  { envVar: "CM_EXCLUDED_SKILLS_KEYS", rule: "strict_one", defaultEnabled: false, scope: "server",
+    // 25 Dec 2026: the search route filters the rows it already fetched and never calls the RPC, so gating its keys on
+    // CM_EXCLUDED_SKILLS_RPC made a shipped filter inert while protecting nothing. Its own variable, same rule. Read
+    // through the EXCLUDED_SKILLS_KEYS_FLAG constant in src/lib/preferences/advancedFilters.ts, which is why the
+    // registry script resolves constant-named reads (see scripts/test-flags-registry.ts).
+    description: "Search route: saved excluded skills are applied to the rows already fetched, in memory, with no RPC. OFF = the saved exclusion is silently ignored (no filter, no error card)." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

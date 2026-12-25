@@ -44,9 +44,24 @@ for (const f of files) {
   runtimeCompare.lastIndex = 0;
   while ((m = runtimeCompare.exec(text)) !== null) found.add(m[1] || m[2]);
   // Any runtime read of a name that looks like a switch, however it is compared later.
-  // shortcut: flags with other names (e.g. CM_*_RPC) read into a variable first are only caught when registered; extend the suffix list if one slips.
+  // Names that do not end in _ENABLED/_DISABLE (CM_*_RPC, CM_*_KEYS) are only caught when registered, or by the
+  // constant resolution just below; extend the suffix list if one slips past both.
   flagNamed.lastIndex = 0;
   while ((m = flagNamed.exec(text)) !== null) found.add(m[1] || m[2]);
+  // A flag read through a constant - `getRuntimeEnv(EXCLUDED_SKILLS_KEYS_FLAG, cfEnv)` - is a normal way to write it,
+  // and no pattern above can see the name, because the literal is not in the call. Resolve the constant in the same
+  // file. Without this the registry silently under-reports every flag written that way, and a registry that
+  // under-reports is worse than none: the next person trusts it.
+  const constStrings = new Map<string, string>();
+  const constDecl = /const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*["']([A-Z0-9_]+)["']/g;
+  let d: RegExpExecArray | null;
+  while ((d = constDecl.exec(text)) !== null) constStrings.set(d[1], d[2]);
+  const indirect = /(?:getRuntimeEnv\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*[,)]|process\.env\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\])/g;
+  let ind: RegExpExecArray | null;
+  while ((ind = indirect.exec(text)) !== null) {
+    const resolved = constStrings.get(ind[1] || ind[2]);
+    if (resolved) found.add(resolved);
+  }
 }
 
 const registered = new Set(FLAGS.map((f) => f.envVar));
@@ -98,6 +113,9 @@ check("one_or_true: exact 1 or true is on, nothing else",
   && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));
 check("CM_EXCLUDED_SKILLS_RPC rule matches excludedSkillsRpcReady",
   /return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
+check("CM_EXCLUDED_SKILLS_KEYS rule matches excludedSkillsKeysEnabled",
+  getFlagDefinition("CM_EXCLUDED_SKILLS_KEYS")?.rule === "strict_one"
+  && /function excludedSkillsKeysEnabled[\s\S]{0,200}?return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
 check("AI streaming rule matches the stream route's own check",
   /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
 check("off_by_explicit_false: unset, empty, unrecognised are on",
