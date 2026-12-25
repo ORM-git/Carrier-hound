@@ -106,6 +106,39 @@ function main() {
     check('and the rotation is still the fallback', /node scripts\/ingest-shard-rotation\.mjs/.test(wf));
   }
 
+  // ---- 7. One lane's records only (26 Dec) ---------------------------------------------------
+  {
+    // The Python pipeline writes `<run_id>-python` cycles into the same table with its own two-cohort sharding, so
+    // its shard 0/1 rows are not this lane's attempts. Measured on 25 Dec: 20 TypeScript fires over 38.85 h with
+    // ZERO TypeScript attempts at shard 1, because a Python shard-1 row every six hours kept it looking fresh.
+    //
+    // Fixture: every shard has one record except that shard 1's ONLY record is the Python lane's, recent. The
+    // previous fire is shard 0, so the cap takes 0 off the table for both runs.
+    const records: Array<{ shard: number; startedAt: string; complete: boolean }> = [];
+    for (let sh = 2; sh < 12; sh++) records.push({ shard: sh, startedAt: at(sh + 1), complete: false });
+    records.push({ shard: 0, startedAt: at(23), complete: false });   // previous fire
+    records.push({ shard: 1, startedAt: at(22), complete: false });   // Python lane's row only
+    const laneFiltered = records.filter((r) => r.startedAt !== at(22));
+
+    const both = chooseCarriedShard({ runNumber: 400, shards: 12, records });
+    const mine = chooseCarriedShard({ runNumber: 400, shards: 12, records: laneFiltered });
+    check('the Python row makes shard 1 look attempted, so the carry skips it', both.shard !== 1, both);
+    check('with the other lane excluded, shard 1 is picked as never attempted', mine.shard === 1, mine);
+    check('and the reason says never attempted', /never attempted/.test(mine.reason), mine.reason);
+  }
+
+  // ---- 8. The workflow filters the other lane, and records why it picked what it picked --------
+  {
+    const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ingest.yml'), 'utf8');
+    check('the carry excludes the Python lane from its records', /test\("-python\$"\)/.test(wf));
+    check('it counts what it excluded instead of dropping it silently', /EXCLUDED=/.test(wf));
+    check('the profile step records which path chose the shard', /shard_source=\$\{SHARD_SOURCE\}/.test(wf));
+    check('the guard job exposes shard_source to the ingest job',
+      /shard_source: \$\{\{ steps\.profile\.outputs\.shard_source \}\}/.test(wf));
+    check('and the ingest job passes it to the script', /--shard-source \$SHARD_SOURCE/.test(wf));
+    check('all three sources are named', /'dispatch'/.test(wf) && /'carry'/.test(wf) && /'rotation-fallback'/.test(wf));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }

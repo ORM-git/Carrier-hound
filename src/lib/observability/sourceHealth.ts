@@ -1,10 +1,18 @@
 import { isStaleRunningRow, STALE_RUN_MINUTES } from "./staleRun";
 
+/** Why a fire covers the shard it does. `carry` chose it from what actually ran, `dispatch` means the workflow's
+ *  shard input named it (a recovery fire), `rotation-fallback` means the carry could not read the records and the
+ *  run-number rotation decided. Recorded rather than inferred: on 25 Dec two fires took shards the carry rule
+ *  cannot explain and the row could not say which path produced them. */
+export type ShardSource = "carry" | "dispatch" | "rotation-fallback";
+
 /** Source-health classification. Pure and deterministic: caller supplies
  * measured run rows and a sampled time. */
 export interface IngestRunCoverage {
   cycle_id?: string | null;
   shard_id?: number | null;
+  /** Which path chose `shard_id`. Null when the fire did not say, which is every row written before this field. */
+  shard_source?: ShardSource | null;
   expected_shards?: number | null;
   /** Shard ids this cycle claims to cover. A light run covers a rotating pair of the twelve shards,
    *  so its cycle is complete with two rows. Absent means the cycle claims every id in
@@ -65,6 +73,8 @@ export interface RunCoverageInput {
   shardId: number | null;
   totalShards: number | null;
   isScheduledRun: boolean;
+  /** Which path chose the shard, when the caller knows it. Absent leaves the field null rather than guessed. */
+  shardSource?: ShardSource | null;
   /** Shards this run actually covers; empty/absent keeps the full-run claim. */
   coveredShards?: readonly number[] | null;
   /** When this fire started, for the completion estimate. Absent leaves the estimate null rather than invented. */
@@ -114,6 +124,7 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
     return {
       cycle_id: cycleId,
       shard_id: input.shardId ?? 0,
+      shard_source: input.shardSource ?? null,
       expected_shards: cycleShards,
       total_shards_in_cycle: cycleShards,
       shard_started_at: input.shardStartedAt ?? null,
@@ -123,6 +134,7 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   return {
     cycle_id: cycleId,
     shard_id: input.shardId ?? declared[0],
+    shard_source: input.shardSource ?? null,
     expected_shards: declared.length,
     covered_shards: accumulated,
     total_shards_in_cycle: cycleShards,
