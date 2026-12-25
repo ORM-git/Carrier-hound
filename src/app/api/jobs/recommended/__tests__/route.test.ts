@@ -7012,6 +7012,13 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
 // the response is byte for byte what the separate-read path answered. The goldens were captured from a5c5e2d before
 // this change with the clock frozen at 2026-12-14T00:00:00Z; if a scoring change moves scoreRevision, update the
 // fixture - the hash moving is the point of the second half.
+// Re-baselined for the served description state (score issue, 25 Dec 2026): each of the five rows in both bodies gained
+// ONE key, `descriptionState`. The two bodies do not agree on it, and that is the recording rather than a slip: the ON
+// path's rows state a short description, well under the 400-character snippet floor, so they answer "snippet"; the OFF
+// path's rows are served with no posting text to resolve, so they answer "empty". The OFF five first carried "snippet"
+// here because the ON path's rows were reasoned about instead of recorded - they were corrected from a regeneration of
+// this file (PREPOOL_GOLDEN_WRITE) on the next head, not typed from a derivation. Same rows, same order, every other
+// byte identical.
 it("the prepool group reads the resume profile once, not twice", async () => {
   process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
   const p = "u_free_answers/onboarding/current.pdf";

@@ -114,7 +114,7 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
-import { readStoredDescriptions, resolveDescriptionRead, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
+import { readStoredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -4144,9 +4144,7 @@ async function getHandler(
         serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length}"`);
       }
       for (const row of paginatedJobs as any[]) {
-        const descriptionRead = resolveDescriptionRead(row.description, descMap.get(String(row.id)));
-        row.description = descriptionRead.text;
-        row.descriptionState = descriptionRead.state;
+        hydrateScoreInputRow(row, descMap.get(String(row.id)));
       }
       serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},refill=${uncovered.length}"`);
     }
@@ -4419,6 +4417,11 @@ async function getHandler(
             ? row.top_keywords.slice(0, 8)
             : extractTopKeywords(row.title || "Untitled Position", row.description, row.skills, 8),
           // Lean list row: the description and raw skills stay server-side (scoring above already read them); detail is fetched on open.
+          // The state the body read came to, carried on the row the reader gets (25 Dec 2026). Both routes hydrated the
+          // row and then built the payload field by field, so the state was written and dropped on the way out: a card
+          // could not say whether a posting has no body or the body was never read. Cell 4 of cardDetailOneNumber
+          // asserts this field, which is why it caught it.
+          descriptionState: row.descriptionState ?? null,
           ...leanProListFields(row),
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
@@ -4472,6 +4475,11 @@ async function getHandler(
         applyUrl: "",
         applyDestination: classifyApplyDestination(""),
         description: "",
+        // The state the body read came to, carried on the row the reader gets (25 Dec 2026). Both routes hydrated the
+        // row and then built the payload field by field, so the state was written and dropped on the way out: a card
+        // could not say whether a posting has no body or the body was never read. Cell 4 of cardDetailOneNumber asserts
+        // this field, which is why it caught it.
+        descriptionState: row.descriptionState ?? null,
         skills: [],
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
@@ -4542,6 +4550,10 @@ async function getHandler(
         applyUrl: "",
         applyDestination: classifyApplyDestination(""),
         description: "",
+        // The state survives the mask: the text is emptied here, but whether a body exists is not paid data, and a
+        // card that cannot tell "no body" from "never read" is the defect this whole change is about. The mask
+        // receives the row this page already built, so the state comes from it rather than from a scope it left.
+        descriptionState: job.descriptionState ?? null,
         skills: [],
         logoUrl: null,
         logo_url: null,

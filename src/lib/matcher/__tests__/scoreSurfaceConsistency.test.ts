@@ -118,7 +118,8 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     expect(flat(search)).toContain("scoreRevision: (isPro || userId) && sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) !== null ? scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers) : null,");
     expect(flat(search)).toContain("scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
     expect(flat(search)).toContain("matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,");
-    expect(flat(pro)).toContain("scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    // Score issue, 25 Dec 2026: the detail scores the resolved body (`scoredRow`), as both list branches do.
+    expect(flat(pro)).toContain("scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(scoredRow, true, scoredAt, displayAnswers),");
     expect(flat(pro)).toContain("...scoreFields,");
     // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap. The
     // property this guards is unchanged - one number from the same inputs at one instant - so the assertion follows
@@ -275,5 +276,32 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
     expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;");
     expect(src("src/app/api/jobs/recommended/route.ts")).toContain("scoreBasis: scoreBasisOf(maskedRowScore),");
     expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswers ||");
+  });
+});
+
+// Score issue, 25 Dec 2026. Every surface that prints a number has to score the posting body, not the row as it was
+// read: `jobs.description` is empty on most rows and the body lives in `job_descriptions`, and on the Free path
+// `jobs_public` hard-codes `NULL::text AS description`, so a surface that scores the row as read scores no text at all
+// by construction. The feed, the Free detail, the Pro detail and the deadline fallback are driven through their
+// handlers in cardDetailOneNumber.test.ts; top10 needs a Pro session and an entitlement read this file cannot make, so
+// its half is a literal-source check. That check is what fails the moment a call site stops calling the rule, which is
+// the regression it exists for - it does not prove the handler runs it, and it does not claim to.
+describe("every surface that prints a number scores the posting body, not the row as read", () => {
+  const surfaces: Array<[string, string]> = [
+    ["src/app/api/jobs/recommended/route.ts", "hydrateScoreInputRow(row"],
+    ["src/app/api/jobs/search/route.ts", "hydrateScoreInputRow(row"],
+    ["src/app/api/jobs/pro/route.ts", "scoreInputRow(row"],
+    ["src/lib/jobs/deadlineFallback.ts", "scoreInputRow(row"],
+    ["src/app/api/jobs/top10/route.ts", "hydrateScoreInputRow(row"],
+    ["netlify/functions/jobs-top10.ts", "hydrateScoreInputRow(row"],
+  ];
+
+  it.each(surfaces)("%s resolves the body through the one rule", (file, call) => {
+    const text = src(file);
+    expect(text).toContain("descriptionRead");
+    expect(text).toContain(call);
+    // And the state the read came to travels on the row it serves, so a card can word a missing body instead of
+    // inferring one. Absent means the call site hydrated and then dropped it on the way out.
+    expect(text).toContain("descriptionState");
   });
 });

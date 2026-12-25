@@ -149,6 +149,34 @@ export function resolveDescriptionRead(
   return { state: text.trim().length < floor ? "snippet" : "complete", text, source: "stored" };
 }
 
+/**
+ * The row the score is computed from: the same row with its posting body resolved (score issue, 25 Dec 2026).
+ *
+ * One rule for every place that prints a number for a row - the feed card, a Free reader's detail
+ * (/api/jobs/search?id=), a Pro reader's detail (/api/jobs/pro?id=) and the deadline fallback page - so a row cannot be
+ * scored on its body on one surface and on its empty column on another. Live on a873cb44f the detail of one posting
+ * read 42 under an 82 card, its parts adding up to 42 on inputs that had no text in them.
+ *
+ * Returns the row itself when the text does not change, and a copy otherwise: the caller's row keeps what it read, so a
+ * description state computed from it still says where the text came from.
+ */
+export function scoreInputRow<T extends { description?: unknown }>(row: T, stored: StoredDescriptionRead | undefined): T {
+  const text = resolveDescriptionRead(row.description, stored).text;
+  return text === row.description ? row : { ...row, description: text };
+}
+
+/**
+ * The same rule, applied to a row the caller owns and will serve: the body goes on the row and the state beside it. The
+ * feed page and the search reads hydrate their rows this way and then score them, so the number they print is
+ * `scoreInputRow` of what they read.
+ */
+export function hydrateScoreInputRow(row: { description?: unknown; descriptionState?: unknown }, stored: StoredDescriptionRead | undefined): DescriptionRead {
+  const read = resolveDescriptionRead(row.description, stored);
+  row.description = read.text;
+  row.descriptionState = read.state;
+  return read;
+}
+
 /** The body as a string, for callers that only need the text. */
 export function textOf(read: DescriptionRead | undefined): string {
   return read?.text ?? "";
