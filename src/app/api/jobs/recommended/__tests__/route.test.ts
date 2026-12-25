@@ -1777,6 +1777,36 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("the cheap recent read carries is_active even when the reader has no category pick", async () => {
+      // 25 Dec 2026: is_active used to ride in the category slot of applyReaderClauses, which only runs an insert when
+      // its step is in the plan - so a reader with no category pick lost the predicate, and with it every
+      // posted_at-ordered index (they are all partial on is_active). Measured live: 752,168 rows, 281,855 buffers, 15.3s
+      // on a seq scan, against an index scan at total cost 253.48. The pool read and the country-bounded read always
+      // applied it directly; this is the third reader, and it is the one that serves a degraded page.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        state.reads = [];
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("Server-Timing")).toContain("cheap;dur=");
+        // Every posted_at-ordered read this request issued carries the predicate. The reader here has no category pick,
+        // which is exactly the case that used to drop it.
+        const orderedReads = state.reads.filter((r) =>
+          (r.calls || []).some((c: string) => String(c).includes("posted_at"))
+        );
+        expect(orderedReads.length).toBeGreaterThan(0);
+        const withoutIsActive = orderedReads.filter(
+          (r) => !(r.filters || []).some((f: string) => f.startsWith("eq.is_active="))
+        );
+        expect(withoutIsActive.length, "a posted_at-ordered read went out without is_active").toBe(0);
+      } finally {
+        restore();
+      }
+    });
+
     it("pool, plain pool and windowed pool all time out: the cheap recent read serves cards, not an empty page", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(3);

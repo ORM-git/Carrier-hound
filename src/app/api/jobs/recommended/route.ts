@@ -2192,9 +2192,13 @@ async function getHandler(
       });
       let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       query = applyJobFunctionDirect(query);
-      // is_active is not a reader filter; it sits between eligibility and category in the query this read has always
-      // built, so it is inserted there rather than moved to one end.
-      query = applyReaderClauses(query, cheapPlan, { category: hasServiceKey ? (q: any) => q.eq("is_active", true) : undefined });
+      // is_active is not a reader filter, and it must NOT ride in a reader clause slot (25 Dec 2026): it used to be
+      // inserted before the category step, and `applyReaderClauses` only runs an insert when its step is in the plan - so
+      // a reader with no category pick silently lost the predicate. Without it, every posted_at-ordered index is
+      // unusable (they are all partial on is_active) and this read becomes a seq scan: measured live, 752,168 rows,
+      // 281,855 buffers, 15.3s, against an index scan at total cost 253.48 where the scan costs 312,849.05.
+      if (hasServiceKey) query = query.eq("is_active", true);
+      query = applyReaderClauses(query, cheapPlan);
       // The reader's location, applied to the QUERY, exactly as the deadline fallback applies it to its own read
       // (deadlineFallback.ts:355). Without it this read returns the newest rows in the corpus, the JS location filter
       // then removes every one of them, and the "a degraded answer with no rows is a failure" check at the response
