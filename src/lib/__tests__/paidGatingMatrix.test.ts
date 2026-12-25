@@ -522,7 +522,15 @@ describe("S6 POST /api/jobs/top10", () => {
       // takes the profile this way, and it is the same profile the reader has saved.
       resumeProfile: { jobTitles: ["Backend Engineer"], skills: [S.skill, "Node.js"], preferredRoles: [], education: [], yearsOfExperience: 4, location: null },
     });
-    const detailRow = seeded.get(rows[0].id);
+    // The row the ROUTE scored, not the fixture row: the route hydrates the description out of job_descriptions before
+    // scoring (`hydrateScoreInputRow(row, storedById.get(id))`), and real corpus rows keep their text there with an
+    // empty description column. Scoring the un-hydrated row against a number the route computed from the hydrated one
+    // is how this cell failed at four heads, each time on a real difference between what the route scores and what the
+    // test scored - the same shape that produced tonight's page-order inversion.
+    const { hydrateScoreInputRow, readStoredDescriptions } = await import("@/lib/jobs/descriptionRead");
+    const storedById = await readStoredDescriptions((globalThis as any).__mockSupabaseClient, [rows[0].id]);
+    const detailRow = { ...(seeded.get(rows[0].id) as any) };
+    hydrateScoreInputRow(detailRow, storedById.get(String(detailRow.id)));
     const detailRaw = sharedRawScore(detailRow as any, detailAnswers as any, true, Date.now());
     expect(detailRaw, "the detail's arithmetic produces a number for this reader").not.toBeNull();
     expect(
