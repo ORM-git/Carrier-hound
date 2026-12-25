@@ -707,7 +707,13 @@ export async function cheapDegradedResponse(
       // reader can read a masked card's apply link out of.
       applyUrl: isOpen ? (row.apply_url || "") : "",
       applyDestination: classifyApplyDestination(isOpen ? (row.apply_url || "") : ""),
-      description: resolveDescription(row.description, descMap.get(String(row.id))),
+      // Description is a PAID field, and this is the masked branch (25 Dec 2026, #3513 review): the first cut of row
+      // 334 resolved it here as well as in the pro shape above, which handed every guest and Free reader the full
+      // posting body on every fallback card. Description is withheld from a Free reader everywhere else - the
+      // recommended route's masked shape sets "" with that comment (route.ts:4259), the search route sets "" for a
+      // non-Pro reader - so this branch keeps the empty string it had before, and the pro shape above is the one that
+      // carries the text. `skills` is empty here for the same reason.
+      description: "",
       skills: [],
       postedAt: row.posted_at || row.created_at,
       firstSeenAt: row.first_seen_at ?? null,

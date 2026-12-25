@@ -6,8 +6,13 @@
  * the state reported as the feed looking broken. The text sits in `job_descriptions` for three rows in four, which is
  * exactly what the ranked feed and search already read; this path read neither.
  *
- * The cells below pin the two halves that can regress separately: the fallback reads the stored text when the column
- * is empty, and it still prefers the column when the column has something to say.
+ * The cells below pin the halves that can regress separately: the fallback reads the stored text when the column is
+ * empty, it still prefers the column when the column has something to say, and - the half the first cut of this change
+ * got wrong (#3513 review, 25 Dec 2026) - only a Pro reader is served it at all. Description is a paid field: the
+ * recommended route's masked shape sets "" for a Free reader, search sets "" for a non-Pro reader, and this path's
+ * masked branch resolves it for nobody. A cell that only asserted "" for a Free reader would prove the leak closed
+ * while the text had quietly stopped reaching the readers who pay for it, so the paywall cell asserts both readers on
+ * the same fixture.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -68,7 +73,7 @@ function fakeClient(rows: any[]) {
 const ANSWERS = { roles: ["Engineer"], experienceLevel: "senior" };
 
 describe("a fallback card carries the posting text", () => {
-  async function run(columnText: string | null) {
+  async function run(columnText: string | null, opts: { isPro: boolean } = { isPro: true }) {
     const rows = jobRows(columnText);
     (globalThis as any).__mockSupabaseClient = fakeClient(rows);
     const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
@@ -76,9 +81,12 @@ describe("a fallback card carries the posting text", () => {
     const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
       headers: { Authorization: "Bearer test-token" },
     });
-    const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, { isPro: false, userId: "u-1", answers: ANSWERS }, { server: [], stage: [], on: false }, Date.now() + 3000);
+    const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, { isPro: opts.isPro, userId: "u-1", answers: ANSWERS }, { server: [], stage: [], on: false }, Date.now() + 3000);
     const body = await res.json();
-    return body.jobs || [];
+    // The response says which row shape it built: `isPro: true` only when this path resolved the reader as Pro AND had
+    // the service key to build the paid shape. Every cell asserts it, so a cell that meant to test the pro shape can
+    // never pass - or fail - because it quietly got the masked one instead.
+    return { jobs: body.jobs || [], body };
   }
 
   beforeEach(() => {
@@ -92,14 +100,38 @@ describe("a fallback card carries the posting text", () => {
     delete process.env.LOCK_LOCATION_SALARY_ENABLED;
   });
 
-  it("reads the stored text when the column is empty", async () => {
-    const jobs = await run(null);
+  it("a Pro reader reads the stored text when the column is empty", async () => {
+    const { jobs, body } = await run(null);
+    expect(body.isPro, "this cell is about the pro row shape").toBe(true);
     expect(jobs.length).toBeGreaterThan(0);
-    expect(jobs[0].description).toBe("Stored in job_descriptions, not in the column.");
+    expect(jobs.map((j: any) => [j.id, j.description]), "every card on the page").toContainEqual(["job-1", "Stored in job_descriptions, not in the column."]);
   });
 
-  it("keeps the column's own text when the column has some", async () => {
-    const jobs = await run("Written by a small board source.");
-    expect(jobs[0].description).toBe("Written by a small board source.");
+  it("a Pro reader keeps the column's own text when the column has some", async () => {
+    const { jobs, body } = await run("Written by a small board source.");
+    expect(body.isPro, "this cell is about the pro row shape").toBe(true);
+    expect(jobs.map((j: any) => [j.id, j.description]), "every card on the page").toContainEqual(["job-1", "Written by a small board source."]);
+  });
+
+  // The paywall, both halves on one fixture. Description is paid: a Free reader's card carries "" here exactly as it
+  // does on the ranked feed (route.ts:4259) and on search. The Pro half is not decoration - without it this cell
+  // passes on a build that withholds the text from everyone, which is the state row 334 was opened about.
+  it("a Free reader's card carries no description, from the same fixture that gives a Pro reader the text", async () => {
+    for (const columnText of [null, "Written by a small board source."]) {
+      const free = await run(columnText, { isPro: false });
+      const pro = await run(columnText, { isPro: true });
+      // Both halves are the shape they claim to be. A "free" run that got the paid shape would pass the "" loop by
+      // accident on one build and fail on the next, which is not a cell anyone can read.
+      expect(free.body.isPro, `column=${columnText} (a free reader must not get the paid shape)`).not.toBe(true);
+      expect(pro.body.isPro, `column=${columnText}`).toBe(true);
+      expect(free.jobs.length).toBeGreaterThan(0);
+      expect(pro.jobs.length).toBeGreaterThan(0);
+      // The row is otherwise a card: this is not a cell that passes because nothing was served.
+      expect(free.jobs[0].title).toBe(pro.jobs[0].title);
+      for (const card of free.jobs) expect(card.description, `column=${columnText}`).toBe("");
+      expect(pro.jobs[0].description, `column=${columnText}`).toBe(
+        columnText ?? "Stored in job_descriptions, not in the column.",
+      );
+    }
   });
 });
