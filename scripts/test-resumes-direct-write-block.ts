@@ -15,6 +15,26 @@ import assert from "assert";
 import fs from "fs";
 import path from "path";
 
+/**
+ * Split SQL on top-level semicolons (dollar-quote aware), for files PGlite must run one statement at a time.
+ * Same helper as scripts/test-ingest-pglite-integration.ts: a multi-statement exec runs inside one implicit
+ * transaction, and `create index concurrently` is refused there.
+ */
+function splitSql(sql: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let dollar: string | null = null;
+  for (let i = 0; i < sql.length; i++) {
+    const tag = sql.slice(i).match(/^\$[A-Za-z_]*\$/)?.[0];
+    if (tag && (dollar === null || dollar === tag)) { dollar = dollar === null ? tag : null; cur += tag; i += tag.length - 1; continue; }
+    if (dollar === null && sql.startsWith("--", i)) { const nl = sql.indexOf("\n", i); const end = nl === -1 ? sql.length : nl; cur += sql.slice(i, end); i = end - 1; continue; }
+    if (dollar === null && sql[i] === ";") { if (cur.trim()) out.push(cur); cur = ""; continue; }
+    cur += sql[i];
+  }
+  if (cur.trim()) out.push(cur);
+  return out.filter((s) => s.replace(/--[^\n]*/g, "").trim());
+}
+
 const MIGRATION = "20261116d_resumes_block_direct_writes.sql";
 const SKIPPED = new Set([
   "20261108a_pg_cron_scheduled_jobs.sql",
@@ -112,7 +132,11 @@ async function main() {
   // Later migrations must not re-open the table.
   for (const f of files.filter((f) => f > MIGRATION)) {
     if (SKIPPED.has(f)) continue;
-    await pg.exec(fs.readFileSync(path.join(dir, f), "utf8"));
+    const later = fs.readFileSync(path.join(dir, f), "utf8");
+    // A file carrying `create index concurrently` (20261225c) cannot be exec'd as one multi-statement string:
+    // PGlite runs that inside a transaction and Postgres refuses CONCURRENTLY there. Statement at a time instead.
+    if (/\bCONCURRENTLY\b/i.test(later)) for (const stmt of splitSql(later)) await pg.exec(stmt);
+    else await pg.exec(later);
   }
 
   const ins = (uid: string, owner: string) =>
