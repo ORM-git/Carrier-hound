@@ -1,8 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
-import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
-import { answersFromCandidate, hasResumeSignals, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
+import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
+import { answersFromCandidate, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "../../src/lib/jobs/service";
 import { CandidateProfile } from "../../src/lib/resume/types";
@@ -10,8 +10,6 @@ import { isJobEligible } from "../../src/lib/jobs/eligibility";
 import { safeLog } from "./_logger";
 import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 import { hydrateScoreInputRow, readStoredDescriptions } from "../../src/lib/jobs/descriptionRead";
-import { loadDisplayScoreAnswers, sharedDisplayBreakdown } from "../../src/lib/jobs/displayScore";
-import { experienceFact } from "../../src/lib/jobs/jobFacts";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -74,16 +72,13 @@ function getTop10CacheKey(
   candidate: CandidateProfile,
   limit: number,
   currency?: string,
-  eligibility?: boolean,
-  /** The reader's own saved profile, which is what the number is computed from (26 Dec 2026). Without it a reader who
-   * saved a resume or changed their roles kept the old number for the cache's whole life. */
-  answersFingerprint = "none"
+  eligibility?: boolean
 ): string {
   const headline = (candidate.headline || "").trim().toLowerCase();
   const skills = (candidate.skills || []).map((s) => s.trim().toLowerCase()).sort().join(",");
   const loc = (candidate.location || "").trim().toLowerCase();
   const expCount = (candidate.experience || []).length;
-  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}:${answersFingerprint}`;
+  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}`;
 }
 
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
@@ -225,17 +220,7 @@ export async function handler(event: any) {
     const preferredCurrency = event.queryStringParameters?.currency || body.currency || userSalaryCurrency || undefined;
 
     // Check In-Memory Cache (reduces repeat latency from ~6s to <10ms)
-    // The reader's OWN saved profile, the same answers the card and the Pro detail score (26 Dec 2026). The body's
-    // candidate stays required and stays the relevance prefilter; it is the scoring fallback only when the reader has
-    // saved nothing.
-    const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
-    // A preferences row is not enough to score with: the number is the resume against the job, so a reader with
-    // preferences and no readable resume has nothing to score and the raw-zero gate would drop the whole page. The
-    // body's candidate scores in that case, which is the owner's rule that the feed still shows matches.
-    const usingStored = Boolean(storedAnswers && hasResumeSignals(storedAnswers.resumeProfile));
-    // The WHOLE answers object: the scorer reads eleven fields, so a hand-picked subset is how this rots.
-    const answersFingerprint = usingStored ? JSON.stringify(storedAnswers) : "none";
-    const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
+    const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive);
     const cached = top10Cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < TOP10_CACHE_TTL_MS) {
       return {
@@ -251,7 +236,7 @@ export async function handler(event: any) {
     let query = supabaseAdmin
       .from("jobs")
       .select(
-        "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, experience_years_min, experience_years_max"
+        "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
       ).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
@@ -288,7 +273,7 @@ export async function handler(event: any) {
       const { data: fallbackPool } = await supabaseAdmin
         .from("jobs")
         .select(
-          "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, experience_years_min, experience_years_max"
+          "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
         ).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active")
@@ -315,25 +300,13 @@ export async function handler(event: any) {
       for (const row of jobsToScore as any[]) hydrateScoreInputRow(row, storedById.get(String(row.id)));
     }
 
-    // 5. ONE computation for the number and its parts, the same one the app route and the card use (26 Dec 2026).
-    // This twin passed the RAW ranking score into withSharedScore while the app route passed
-    // displaySumScore(ranking), so the two deployments could answer two different numbers for the same row; and both
-    // served computeFitDiagnostics' own breakdown as the parts, which cannot reconstruct either number.
-    const scoredAt = Date.now();
-    const sharedAnswers = usingStored ? storedAnswers! : answersFromCandidate(candidate, null);
-    // The explainer reads the same answers the number does, expressed as the CandidateProfile it takes.
-    const explainCandidate: CandidateProfile = usingStored
-      ? ({
-          name: "", email: "", phone: "", location: "",
-          headline: (storedAnswers!.resumeProfile?.jobTitles || [])[0] || "",
-          summary: "", skills: [...(storedAnswers!.resumeProfile?.skills || [])],
-          experience: [], education: [], certifications: [], confirmedAt: "", updatedAt: "",
-        } as unknown as CandidateProfile)
-      : candidate;
+    // 5. Score with the shared recommendation scorer (relevance gate included); computeFitDiagnostics only
+    // explains the match (matched/missing skills) and carries the shared score.
+    const sharedAnswers = answersFromCandidate(candidate, null);
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {
-      const shared = scoreJobRecommendation(row, sharedAnswers, scoredAt);
+      const shared = scoreJobRecommendation(row, sharedAnswers);
       if (shared.score <= 0) return [];
       const originalSalary =
         formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
@@ -355,11 +328,7 @@ export async function handler(event: any) {
         salary_text: displaySalary || originalSalary || "",
       };
 
-      const displayScore = displaySumScore(shared.score);
-      const fit = withSharedScore(computeFitDiagnostics(explainCandidate, standardizedJob), displayScore);
-      // `score`/`scoreGrade` stay and are the row's matchScore, not a second number; `breakdown` goes - it was the
-      // second set of parts, from a different scorer. The parts to read are the row's `matchBreakdown`.
-      const { breakdown: _secondSetOfParts, ...diagnostics } = fit;
+      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), shared.score);
 
       const liveJob: LiveJob = {
         id: row.id,
@@ -379,15 +348,7 @@ export async function handler(event: any) {
         directSource: Boolean(row.apply_url),
         applyUrl: row.apply_url || "",
         description: row.description || "",
-        // `?? null`: without it the key vanished from the JSON whenever the row was not hydrated, which reads as a
-        // field that was never meant to exist.
-        descriptionState: row.descriptionState ?? null,
-        // The years chip, from the pair the select now carries (26 Dec 2026). This twin's select never asked for it.
-        experience: experienceFact(row),
-        // The number, its parts and its provenance from the one call above.
-        matchScore: displayScore,
-        matchBreakdown: sharedDisplayBreakdown(row, sharedAnswers, true, scoredAt),
-        scoreRevision: scoreInputRevision(row, true, scoredAt, sharedAnswers),
+        descriptionState: row.descriptionState,
         skills: Array.isArray(row.skills) ? row.skills : [],
         postedAt: row.posted_at || row.first_seen_at,
       };
