@@ -38,19 +38,10 @@ export interface FlagDefinition {
  * The flags that ship ON, and the instruction behind each one.
  *
  * This is the only way a flag is on when the host says nothing. It is a named list rather than a widened type so a
- * reader can see that exactly one flag behaves this way and why, and so adding a second one is a visible act with a
- * sentence attached to it.
+ * reader can see which flags behave this way and why, and so adding another one is a visible act with a sentence
+ * attached to it.
  */
 export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
-  {
-    envVar: "RECOMMENDED_STAGE_MARKS",
-    // Owner, 18 Dec, via main: what ships on is the flag's AVAILABILITY, not its output. The route only emits the marks
-    // to a caller that sends `x-cm-timing: full`, so an anonymous reader still gets one number - the owner's 16 Dec
-    // property is untouched. Declared here because the registry requires any flag that evaluates on to be declared,
-    // and a registry that says off while the route hands out marks would be the same lie as a string compare nobody
-    // reads. `0` turns it off without a deploy, which keeps it a flag rather than a constant.
-    reason: "stage marks are gated by the x-cm-timing header, so shipping the flag on changes nothing a reader sees",
-  },
   {
     envVar: "TIER_CONTINUATION_ENABLED",
     // Owner, 13 Dec, on two screenshots of a filtered feed that ended: "khatam nhi hona chyiye ... ek engineering
@@ -168,8 +159,6 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
   { envVar: "RECOMMENDED_PLAIN_POOL_HEDGE", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended: after 900ms of an unresolved strict pool on an uncached anonymous first page, start the same plain read the timeout fallback would run. Strict retains priority and the hedge is aborted if strict answers. OFF = try plain only after strict times out. Enable only after a load check." },
-  { envVar: "RECOMMENDED_STAGE_MARKS", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/recommended adds per-stage Server-Timing marks to the degraded shape, and only to a caller that asks with `x-cm-timing: full`. Off, or without the header, the header is one coarse total." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",

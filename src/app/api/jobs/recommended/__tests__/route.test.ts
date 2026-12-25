@@ -731,24 +731,21 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(plainTiming).toContain("builder;dur=");
     });
 
-    it("stage marks are off by default and name the real waits when the flag is on", async () => {
+    it("stage marks are off by default and name the real waits for a signed-in caller that asks", async () => {
       // 18 Dec (owner): the endpoint takes 6-8s while the statement it runs takes 53ms, and the breakdown needed to
       // find the rest is invisible from outside. These marks are that breakdown. The numbers are elapsed time measured
       // at both ends, never computed.
       //
-      // A caller asks for them with `x-cm-timing: full`, and the flag has to agree. The owner's decision stands: an
-      // anonymous reader gets one number, so the header alone is not enough and the flag alone is not either - this
-      // case asserts both halves, because either one silently defaulting to on is the failure that matters.
-      delete process.env.RECOMMENDED_STAGE_MARKS;
+      // A caller asks for them with `x-cm-timing: full`, and the identity has to be confirmed. The owner's decision
+      // stands: an anonymous reader gets one number, so the header alone is not enough.
       const noHeader = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
       const noHeaderTiming = noHeader.headers.get("Server-Timing") || "";
       expect(noHeaderTiming, `an anonymous read must stay one coarse total: ${noHeaderTiming}`).toMatch(/^total;dur=\d+$/);
       expect(noHeaderTiming).not.toContain("prebuilder");
       expect(noHeaderTiming).not.toContain("rung");
 
-      // The header alone must be enough: the flag ships on, so a caller that asks gets the marks with nothing set in
-      // the environment. Without this case the SHIP_ON entry could be deleted and every other assertion would still
-      // hold, because the "1" case below sets the flag by hand.
+      // The header alone must be enough once the reader is confirmed, with nothing set in the environment: the flag
+      // that used to gate this has been graduated into the code, so the header and the identity are the whole gate.
       // The header alone is NOT enough any more (21 Dec, via main): a guest keeps the coarse total, because the marks
       // name every phase and its duration and that is free reconnaissance on a public route. A signed-in caller that
       // asks still gets them, which is the case below.
@@ -767,20 +764,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const signedInAskingTiming = signedInAsking.headers.get("Server-Timing") || "";
       expect(signedInAskingTiming, `a signed-in caller that asks must get the marks: ${signedInAskingTiming}`).toContain("rung");
 
-      process.env.RECOMMENDED_STAGE_MARKS = "0";
-      // A guest, deliberately: the signed-in path always emits some stage marks of its own (strict, pool, poolcache are
-      // pushed unconditionally), so `^total;dur=` is only a meaningful assertion about the FLAG on the guest path.
-      const headerButFlagOff = await recommendedRoute(
-        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
-      );
-      const headerButFlagOffTiming = headerButFlagOff.headers.get("Server-Timing") || "";
-      expect(headerButFlagOffTiming, `the flag still has to agree: ${headerButFlagOffTiming}`).toMatch(/^total;dur=\d+$/);
-
-      process.env.RECOMMENDED_STAGE_MARKS = "1";
-      try {
-        // The flag on and NO header is the case that makes the header a gate rather than decoration: without this,
-        // removing the header branch entirely leaves every assertion above still true, because the flag alone would
-        // produce the marks and the anonymous case would still see a bare total. This is the one that reddens.
+      {
+        // A confirmed reader and NO header is the case that makes the header a gate rather than decoration: without
+        // this, removing the header branch entirely leaves every assertion above still true, because a signed-in
+        // request would produce the marks anyway and the anonymous case would still see a bare total. This is the one
+        // that reddens.
         const flagOnNoHeader = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
         const flagOnNoHeaderTiming = flagOnNoHeader.headers.get("Server-Timing") || "";
         expect(flagOnNoHeaderTiming, `the flag alone must not switch the marks on: ${flagOnNoHeaderTiming}`).toMatch(/^total;dur=\d+$/);
@@ -800,8 +788,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // pinning the guest shape on a signed-in request, so it could not survive the marks being gated on sign-in.
         expect(onTiming, `a resolved reader gets builder, not total: ${onTiming}`).toContain("builder;dur=");
         expect(onTiming).not.toMatch(/(^|, )total;dur=/);
-      } finally {
-        delete process.env.RECOMMENDED_STAGE_MARKS;
       }
     });
 
@@ -810,8 +796,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // in the response said how many rows or bytes the read moved - so "transfer or JS" was an inference. The mark now
       // carries both, and its own dur is the cost of measuring them, so the instrument can be subtracted rather than
       // assumed cheap.
-      process.env.RECOMMENDED_STAGE_MARKS = "1";
-      try {
+      {
         const on = await recommendedRoute(
           new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
@@ -827,8 +812,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(bare, `an anonymous read stays one number: ${bare}`).toMatch(/^total;dur=\d+$/);
         expect(bare).not.toContain("poolshape");
         expect(bare).not.toContain("bytes=");
-      } finally {
-        delete process.env.RECOMMENDED_STAGE_MARKS;
       }
     });
 
@@ -843,7 +826,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // when nothing else is known. That is the one span between "request received" and "the query work started" that
       // nobody has ever seen on an anonymous read.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "500";
-      process.env.RECOMMENDED_STAGE_MARKS = "1";
       const hook = Symbol.for("careermonke.queryBudgetRace");
       // One rung is abandoned, so its pair exists; then the ladder never answers and the deadline fires.
       let calls = 0;
@@ -893,7 +875,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         delete (globalThis as any)[hook];
         delete (globalThis as any).__mockSupabaseClient;
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
-        delete process.env.RECOMMENDED_STAGE_MARKS;
       }
     }, 30000);
 
@@ -902,7 +883,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // marks, so five rungs read rung1, rung3, rung5, rung7, rung9. The old case only ever looked at rung1, which is
       // exactly why it passed. This one walks more than one rung and asserts the numbers are 1..n with no gaps.
       const hook = Symbol.for("careermonke.queryBudgetRace");
-      process.env.RECOMMENDED_STAGE_MARKS = "1";
       // Every rung gives up, so the ladder keeps walking: that is the only way to see more than one number.
       (globalThis as any)[hook] = async (_work: Promise<unknown>, _ms: number, onTimeout: unknown) => onTimeout;
       try {
@@ -918,7 +898,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(markers).toEqual(rungs);
       } finally {
         delete (globalThis as any)[hook];
-        delete process.env.RECOMMENDED_STAGE_MARKS;
       }
     });
 

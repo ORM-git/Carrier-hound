@@ -603,17 +603,17 @@ async function getHandler(
     // The marks decision belongs HERE, before auth and the prepool group, not after the pool work where it used to be.
     // A signed-in request can spend its whole deadline in auth and the prepool reads; a decision taken at the end of
     // the handler is a decision the expiry response never sees, so the deadline answer - the one this instrument was
-    // built for - came back with no marks at all. Reading the header and the flag up front lets the marks collected
-    // before the deadline be the marks the deadline answer carries.
+    // built for - came back with no marks at all. Reading the header up front lets the marks collected before the
+    // deadline be the marks the deadline answer carries.
+    //
+    // The marks used to sit behind RECOMMENDED_STAGE_MARKS as well as this header. That flag's off-branch protected
+    // nothing a reader could see - the header was the real gate and a confirmed identity is the other half - so it was
+    // graduated into the code on 25 Dec and its ship-on slot freed. The header and the identity are the whole gate.
     //
     // `marks.on` still turns on only when the identity is CONFIRMED, below. An unconfirmed or still-in-flight auth is
     // a guest for this purpose: publishing on "presented a token" would be the hole with extra steps.
     marks.requested = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
-    const marksRequested =
-      marks.requested &&
-      isFlagEnabled("RECOMMENDED_STAGE_MARKS", {
-        RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv),
-      });
+    const marksRequested = marks.requested;
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.replace("Bearer ", "").trim() : "";
     // The reader is the bearer's user OR the user of the session cookie the browser is holding (owner report, 22 Dec
