@@ -222,3 +222,38 @@ describe("the widening is decided per request", () => {
     expect(tight.res.headers.get("Retry-After")).toBe("2");
   });
 });
+
+/**
+ * A degraded deadline answer keeps the word the reader typed (25 Dec 2026).
+ *
+ * This path carried the category, the location, the job type, the seniority, the eligibility subset and the salary
+ * floor, and not the search term. So a search that reached the deadline was answered with the newest rows in the
+ * corpus under the reader's own query - the page said there are no nurses and showed a warehouse job. The cheap recent
+ * read had the same hole; both are fixed by the same clause (lib/jobs/searchTermClause.ts, carried through the
+ * readerClauses plan). This cell is red before that clause exists.
+ */
+describe("the deadline answer serves only rows that contain the term", () => {
+  const row = (id: string, title: string, category: string) => ({
+    id, title, company: `Company ${id}`, company_id: `co_${id}`, category,
+    job_type: "full-time", location: "Austin, Texas, United States", country_code: "US",
+    country: "United States", remote: false, remote_scope: "onsite", remote_eligibility: null,
+    status: "active", is_active: true, verified: true,
+    posted_at: new Date().toISOString(), created_at: new Date().toISOString(),
+    salary_min: 90000, salary_max: 120000, currency: "USD", salary_period: "year",
+    salary_text: "$90k - $120k", apply_url: `https://careers.example.com/${id}`,
+    description: `Description ${id}`, skills: ["Triage"], logo_url: `https://cdn.example.com/${id}.png`,
+  });
+  const SEARCH_URL = "http://localhost/api/jobs/recommended?page=1&pageSize=5&search=Nurse";
+
+  it("keeps the term, and does not fall back to the newest rows in the corpus", async () => {
+    const nurses = Array.from({ length: 2 }, (_, i) => row(`nurse-${i}`, `Nurse ${i}`, "healthcare"));
+    const others = Array.from({ length: 4 }, (_, i) => row(`other-${i}`, `Warehouse Associate ${i}`, "logistics"));
+    const { client, ...db } = filteringClient([...others, ...nurses]);
+    (globalThis as any).__mockSupabaseClient = db;
+    const { res, body } = await call(SEARCH_URL, 3000);
+    expect(res.status).toBe(200);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const job of body.jobs) expect(String(job.title)).toMatch(/Nurse/);
+    expect(body.jobs.some((job: any) => String(job.id).startsWith("other-"))).toBe(false);
+  });
+});

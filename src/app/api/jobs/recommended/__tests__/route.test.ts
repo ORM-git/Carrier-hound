@@ -2101,6 +2101,50 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    // A DEGRADED SEARCH MUST NOT SERVE ROWS THAT DO NOT MATCH THE TERM (25 Dec 2026). The cheap recent read carried
+    // source, status, country and category and NOT the search term, and nothing re-applied the term in memory. So a
+    // search that outran its budget was answered with the newest rows in the corpus: the page said the corpus has no
+    // nurses and handed the reader a warehouse job. A 503 at least asks the reader to try again; this told them
+    // something false about the product. This cell is red on the code before the term was added to that read.
+    it("a degraded search never serves rows that do not match the term", async () => {
+      const row = (id: string, title: string, ageDays: number, category: string) => ({
+        id, title, company: `Company ${id}`, company_id: `co_${id}`, category,
+        job_type: "full-time", location: "Austin, Texas, United States", country_code: "US",
+        country: "United States", remote: false, remote_scope: "onsite", remote_eligibility: null,
+        status: "active", is_active: true, verified: true,
+        posted_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+        created_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+        salary_min: 90000, salary_max: 120000, currency: "USD", salary_period: "year",
+        salary_text: "$90k - $120k", apply_url: `https://careers.example.com/${id}`,
+        description: `Description ${id}`, skills: ["Triage"], logo_url: `https://cdn.example.com/${id}.png`,
+      });
+      // The nurses are old and the non-nurses are fresh on purpose: the windowed rungs carry the term and find nothing,
+      // and the cheap read is what answers - which is the read this cell is about. A fresh nurse row would let a rung
+      // answer and the cell would then be pinning the rung instead.
+      const nurses = Array.from({ length: 3 }, (_, i) => row(`nurse-${i}`, `Nurse ${i}`, 30 + i, "healthcare"));
+      const others = Array.from({ length: 5 }, (_, i) => row(`other-${i}`, `Warehouse Associate ${i}`, 0.1 + i / 10, "logistics"));
+      state.tables.jobs = [...others, ...nurses];
+      state.tables.jobs_public = state.tables.jobs;
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&search=Nurse", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.jobs.length).toBeGreaterThan(0);
+        // Every card contains the term. A fresh non-matching row here is the defect, not a variance.
+        for (const job of body.jobs) expect(String(job.title)).toMatch(/Nurse/);
+        expect(body.jobs.some((j: any) => String(j.id).startsWith("other-"))).toBe(false);
+        // And it is still the degraded read: this cell is about the term travelling, not about the page being healthy.
+        expect(body.degraded).toBeTruthy();
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
     it("a window past the ranked pool answers the end of the list, and does not spend the ladder on it", async () => {
       // Live 17 Dec, build e939a67b1edb: page=5000 answered 503 pool-timeout-empty after 4.0-5.2s on eight of eight
       // attempts, asking for a retry that could never succeed. Page 41 at 25 rows starts at index 1000, the first
