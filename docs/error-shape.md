@@ -51,13 +51,16 @@ into the canonical rule, and adding a row is not how a red guard is made green.
 | Shape keys | Where / why |
 | --- | --- |
 | `error, code, howToContinue, jobs, maxPage, nextCursor, page, reason, totalCount` | `/api/jobs/search` 400 when a bare `page` is past the addressable bound. `code` is `OFFSET_PAGE_OUT_OF_RANGE` so a client branches on the field instead of string-matching the message, `page` and `maxPage` say what was asked and where the limit is, `howToContinue` names the way forward, and the empty job payload keeps the shape a client already parses. |
+| `error, code, conflict, degraded, jobs, totalCount, hasNextPage, hasMore, nextCursor` | `/api/jobs/search` 503 when a job-function pick and an industry filter are asked for together. `code` is `JOB_FUNCTION_FILTER_UNAVAILABLE` so a surface branches on the refusal instead of parsing prose, `conflict` says which half of the pair was picked (`pill`, `section` or `category`) so the card can name the two filters instead of guessing, and the empty job payload keeps the shape a client already parses. **The feed route sends the same body and never reaches this guard:** it is written as an argument to `respond({...})` inside `rateLimitedInstead`, and the scanner classifies helper forms as unverified rather than checking them. This row exists for the search route, and the feed route's body is unchecked rather than different - an allowlist entry with no note is how the next reader concludes only one route needed it. |
 
 ## Partial-content payloads (not error bodies)
 
 `/api/jobs/search` degraded 503s and one 500 return job-list payloads
 (`degraded/jobs/totalCount/hasNextPage/hasMore/nextCursor` or
 `jobs/totalCount`) without an `error` key so clients keep rendering results.
-These are allowlisted as partial-content payloads, not errors.
+These are allowlisted as partial-content payloads, not errors. The
+job-function/industry refusal is the one exception: it carries `error`, `code`
+and `conflict`, and is recorded in the post-legacy table above.
 
 ## Guard coverage, honestly
 
