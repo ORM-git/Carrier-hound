@@ -17,6 +17,8 @@ const h = vi.hoisted(() => ({
   snapshotRows: null as null | any[],
   snapshotComputedAt: null as null | string,
   liveCount: 4242,
+  pillCount: 777,
+  pillRpcCalls: 0,
   jobsQueries: 0,
   snapshotReads: 0,
 }));
@@ -50,6 +52,13 @@ vi.mock("@supabase/supabase-js", () => ({
       for (const m of ["select", "or", "eq", "in", "is", "order", "limit"]) builder[m] = () => builder;
       return builder;
     },
+    rpc: async (name: string) => {
+      if (name === "jobs_matching_job_function_pill_count") {
+        h.pillRpcCalls += 1;
+        return { data: h.pillCount, error: null };
+      }
+      return { data: { allowed: true, retry_after: 0, current_count: 1 }, error: null };
+    },
   }),
 }));
 
@@ -73,6 +82,8 @@ beforeEach(() => {
   h.snapshotRows = SNAPSHOT;
   h.snapshotComputedAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
   h.liveCount = 4242;
+  h.pillCount = 777;
+  h.pillRpcCalls = 0;
   h.jobsQueries = 0;
   h.snapshotReads = 0;
 });
@@ -120,5 +131,23 @@ describe("the confirm count reads the snapshot", () => {
     // never say on the strength of a snapshot that does not mention the pick.
     expect(body.count).toBe(4242);
     expect(h.jobsQueries).toBe(1);
+  });
+
+  it("a pill pick answers from the snapshot, and counts only the pill's own rows", async () => {
+    // The pill is narrower than its section: Registered Nurse is 96 inside Clinical's 63,000, so answering the section
+    // would be a number for a question the reader did not ask.
+    const body = await (await call("jobFunctionPill=Registered%20Nurse")).json();
+    expect(body.ok).toBe(true);
+    expect(body.count).toBe(96);
+    expect(body.source).toBe("snapshot");
+    expect(h.pillRpcCalls).toBe(0);
+  });
+
+  it("a pill the snapshot does not carry falls back to the RPC instead of answering zero", async () => {
+    const body = await (await call("jobFunctionPill=Unlisted%20Pill")).json();
+    // Zero would tell the reader there is nothing under that pill, which is exactly what a snapshot that does not
+    // mention it cannot say.
+    expect(body.count).toBe(777);
+    expect(h.pillRpcCalls).toBe(1);
   });
 });
