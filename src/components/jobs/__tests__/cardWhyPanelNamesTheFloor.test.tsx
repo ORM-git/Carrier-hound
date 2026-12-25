@@ -64,24 +64,50 @@ const barValues = () =>
     Number((el.style.width || "0").replace("%", "")),
   );
 
-describe("a floored card's panel says the number is a minimum", () => {
-  it("names the floor and the measured sum the parts actually make", () => {
-    // The walk's own numbers: 35 shown, parts 6 + 1 + 1 + 0.
+// Owner, 25 Dec 2026 ("floor as a part, decided"): the sentence above the bars is gone. A floored total whose parts do
+// not sum is a number a reader cannot check, so the points the floor added are drawn as a part of their own, labelled
+// Floor, after the four, and the bars add up to the number on the card exactly. Display only: the score is unchanged.
+const barLabels = () =>
+  (Array.from(panel().querySelectorAll("span.w-\\[112px\\]")) as HTMLElement[]).map((el) => el.textContent);
+
+describe("a floored card's panel draws the floor as a part", () => {
+  it("the walk's numbers: 6 + 1 + 1 + 0 + Floor 27 = 35, and no sentence", () => {
     renderCard(floored(35, { skills: 6, experience: 1, seniority: 1, industry: 0 }), 35);
     openPanel();
-    const line = panel().querySelector('[data-testid="card-why-floor"]');
-    expect(line?.textContent).toBe("35% is the minimum we show; these parts measure 8%.");
-    // And the parts really do add up to the number the sentence names, so the line cannot drift from the bars.
-    expect(barValues().reduce((n, v) => n + v, 0)).toBe(8);
+    expect(panel().querySelector('[data-testid="card-why-floor"]')).toBeNull();
+    expect(panel().textContent || "").not.toMatch(/minimum/i);
+    expect(barLabels()).toEqual(["Skills", "Experience", "Seniority", "Industry", "Floor"]);
+    expect(barValues()).toEqual([6, 1, 1, 0, 27]);
+    expect(barValues().reduce((n, v) => n + v, 0)).toBe(35);
+  });
+
+  it("the live acceptance rows: parts 32 and 25 under a printed 35 become 32 + 3 and 25 + 10", () => {
+    renderCard(floored(35, { skills: 10, experience: 8, seniority: 14, industry: 0 }), 35);
+    openPanel();
+    expect(barValues().at(-1)).toBe(3);
+    expect(barValues().reduce((n, v) => n + v, 0)).toBe(35);
+    cleanup();
+    renderCard(floored(35, { skills: 0, experience: 7, seniority: 18, industry: 0 }), 35);
+    openPanel();
+    expect(barValues().at(-1)).toBe(10);
+    expect(barValues().reduce((n, v) => n + v, 0)).toBe(35);
+  });
+
+  it("a floored row whose parts already make the number draws no Floor bar, never a +0", () => {
+    renderCard(floored(35, { skills: 20, experience: 15, seniority: 0, industry: 0 }), 35);
+    openPanel();
+    expect(barLabels()).not.toContain("Floor");
+    expect(barValues().reduce((n, v) => n + v, 0)).toBe(35);
   });
 });
 
 describe("a normal card's panel is unchanged", () => {
-  it("carries no floor line and its parts still add up to the badge", () => {
+  it("carries no floor line, no Floor bar, and its parts still add up to the badge", () => {
     // The walk's reconciling card: 46% shown, parts 15 + 25 + 6 + 0.
     renderCard(normal(46, { skills: 15, experience: 25, seniority: 6, industry: 0 }), 46);
     openPanel();
     expect(panel().querySelector('[data-testid="card-why-floor"]')).toBeNull();
+    expect(barLabels()).not.toContain("Floor");
     expect(barValues().reduce((n, v) => n + v, 0)).toBe(46);
   });
 });

@@ -12,6 +12,7 @@ import { salaryCellLabel } from "@/lib/jobs/salaryCell";
 import { cityLabel, locationSummary } from "@/lib/jobs/locationParts";
 import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
@@ -279,13 +280,12 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const whySentence = whyBars.length
     ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${formatWholeNumber(b.value)}%`).join(" and ")}.`
     : null;
-  // Live walk, 23 Dec: a floored card showed 35% FAIR MATCH above a panel reading skills 6%, experience 1%, seniority
-  // 1%, industry 0% - parts that add up to 8. The badge was right about the floor and the panel was right about the
-  // parts, and nothing said the two were measuring different things, so a reader who opened the panel to understand
-  // 35 found arithmetic that disagreed with it. The floor is deliberate (owner, 21 Dec) and stays; the panel now says
-  // which number it is looking at. One line, the same words the card's own MINIMUM mark uses, so the two agree.
-  const whyFloored = job.matchBreakdown?.floorApplied === true;
-  const whyMeasured = whyBars.reduce((total, bar) => total + bar.value, 0);
+  // Live walk, 23 Dec: a floored card showed 35% above a panel whose parts added up to 8, and the panel said so in a
+  // sentence. Owner, 25 Dec 2026 ("floor as a part, decided"): a total whose parts do not sum is a number a reader
+  // cannot check, so the sentence goes and the difference becomes a bar of its own.
+  // Display only: nothing is rescored, and no bar is drawn when the floor added nothing.
+  const whyFloorPart = whyBars.length ? floorPartValue(matchScore, job.matchBreakdown) : null;
+  if (whyFloorPart !== null) whyBars.push({ label: FLOOR_PART_LABEL, value: whyFloorPart });
   // One block for both layouts: a summary line that costs the collapsed card nothing, and the bars behind it.
   const whyBlock = whyBars.length ? (
     <div data-testid="card-why-match" className="w-full">
@@ -300,13 +300,6 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
       </button>
       {whyOpen && (
         <div className="mt-1.5 space-y-1.5">
-          {/* The number above the panel is a minimum, not the sum of the bars under it. Said plainly, before the parts,
-              because a reader who came here to understand the number needs that first. */}
-          {whyFloored && typeof matchScore === "number" ? (
-            <p data-testid="card-why-floor" className="text-[11px] font-semibold text-[#334155] leading-snug">
-              {formatWholeNumber(matchScore)}% is the minimum we show; these parts measure {formatWholeNumber(whyMeasured)}%.
-            </p>
-          ) : null}
           <p className="text-[11px] text-[#475569] leading-snug">{whySentence}</p>
           {whyBars.map((bar) => (
             <div key={bar.label} className="flex items-center gap-2">
