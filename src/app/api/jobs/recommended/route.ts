@@ -111,6 +111,7 @@ import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
 import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
+import { orderRunsByPrintedNumber } from "@/lib/jobs/printedOrder";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
@@ -4918,7 +4919,14 @@ async function getHandler(
           }
         : ladderContinuation;
     const payload: Record<string, any> = {
-      jobs: formattedJobs,
+      // Owner, 25 Dec 2026 (feed order: "PAGE re-sort now"): the page goes out in the order of the number each card
+      // prints, inside the runs the route already decided (exact category, tier). The cursors above read paginatedJobs,
+      // so the continuation is unchanged; only the order on the wire moves.
+      jobs: orderRunsByPrintedNumber(
+        formattedJobs,
+        (job: any) => `${job.categoryMatch === undefined ? "" : String(job.categoryMatch)}|${tierProvenance?.get(job.id)?.tier ?? (strictPoolIds.has(job.id) ? 0 : 1)}`,
+        (job: any) => (typeof job.matchScore === "number" ? job.matchScore : null),
+      ),
       // Which order these rows are in, and why when they are not ranked (22 Dec). Present on every answer, so no
       // consumer has to infer the contract from our source or from a re-sort it happens to apply.
       order: orderWord,
