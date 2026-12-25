@@ -16,7 +16,7 @@ import {
 
 import { matchesPostgrestOr } from "./postgrestLogicTree";
 
-type Row = { title: string | null; job_type: string | null };
+type Row = { title: string | null; job_type: string | null; seniority_level?: string | null };
 /** Rows the server returns for a selection (a top-level `or` filter keeps rows evaluating TRUE). */
 const serverSelects = (rows: Row[], level: string) => {
   const clause = buildExperienceLevelOrClause(level);
@@ -177,6 +177,53 @@ describe("server/client agreement", () => {
     expect(doubleCounted, "the only overlap is senior titles that mid also serves").toBe(
       serverSelects(CORPUS, "senior").length - seniorOnly.length
     );
+  });
+});
+
+// The Level facet's column arm (26 Dec 2026). `seniority` is 65.9% unknown in production, but `seniority_level`
+// carries senior/lead/director/entry/intern with no unknown among them - so the facet was blind to a row whose title
+// names no keyword and whose column says exactly what it is. The arm is OR-ed beside the title clause, never in place
+// of it, and these cells pin both halves: the column now decides when the title says nothing, and every row the title
+// arm served before is still served.
+describe("the seniority_level column arm (26 Dec 2026)", () => {
+  const COLUMN_CORPUS: Row[] = [
+    // Identical titles, different columns: the case the facet could not see.
+    { title: "Software Engineer", job_type: "full-time", seniority_level: "senior" },
+    { title: "Software Engineer", job_type: "full-time", seniority_level: "entry" },
+    // Title and column disagree: the OR keeps the row under BOTH levels, which is the honest reading of two sources.
+    { title: "Senior Backend Engineer", job_type: "full-time", seniority_level: "entry" },
+    // The column states nothing usable: the title decides, exactly as before.
+    { title: "Senior Backend Engineer", job_type: "full-time", seniority_level: "unknown" },
+    { title: "Analyst", job_type: "full-time", seniority_level: null },
+    { title: "Software Engineer", job_type: "full-time" },
+  ];
+  const byTitle = (level: string) => serverSelects(COLUMN_CORPUS, level).map((r) => `${r.title}|${r.seniority_level ?? "-"}`);
+
+  it("serves a row the column places in a level even when its title says nothing", () => {
+    expect(byTitle("senior")).toContain("Software Engineer|senior");
+    expect(byTitle("senior")).not.toContain("Software Engineer|entry");
+    expect(byTitle("entry")).toContain("Software Engineer|entry");
+    expect(byTitle("entry")).not.toContain("Software Engineer|senior");
+  });
+
+  it("keeps every row the title arm served before the column existed", () => {
+    // The title says senior, the column says entry: the OR serves it under senior (and under entry too).
+    expect(byTitle("senior")).toContain("Senior Backend Engineer|entry");
+    expect(byTitle("entry")).toContain("Senior Backend Engineer|entry");
+    // And a column that states nothing leaves the title in charge, unchanged.
+    expect(byTitle("senior")).toContain("Senior Backend Engineer|unknown");
+    expect(byTitle("mid")).toContain("Analyst|-");
+  });
+
+  it("for all 31 selections over a corpus that states the column, the server clause returns exactly what the client accepts", () => {
+    for (const subset of ALL_SUBSETS) {
+      const level = subset.join(",");
+      const server = serverSelects(COLUMN_CORPUS, level).map((r) => `${r.title}|${r.seniority_level ?? "-"}`);
+      const client = COLUMN_CORPUS.filter((r) =>
+        matchesExperienceLevelFilter({ title: r.title, job_type: r.job_type, seniority_level: r.seniority_level }, level)
+      ).map((r) => `${r.title}|${r.seniority_level ?? "-"}`);
+      expect(server, level).toEqual(client);
+    }
   });
 });
 

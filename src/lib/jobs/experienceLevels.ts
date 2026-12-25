@@ -178,11 +178,16 @@ export function classifyJobExperienceLevel(title?: string | null, jobType?: stri
 
 /** Client-side predicate: does this job pass the Level facet? (OR across selected levels.) */
 export function matchesExperienceLevelFilter(
-  job: { title?: string | null; type?: string | null; job_type?: string | null },
+  job: { title?: string | null; type?: string | null; job_type?: string | null; seniority_level?: string | null },
   rawLevel?: string | string[] | null
 ): boolean {
   if (!isExperienceLevelFilterActive(rawLevel)) return true;
   const selected = parseExperienceLevels(rawLevel);
+  // The column arm, mirroring `levelColumnArm` in the server clauses (26 Dec 2026): the same OR, applied to the same
+  // five levels, so a row the column puts in a level is served by the drawer for that level exactly when the server
+  // clause serves it.
+  const columnLevel = canonicalLevelOfColumn(job.seniority_level);
+  if (columnLevel && selected.includes(columnLevel)) return true;
   const tier = classifyJobExperienceLevel(job.title, job.job_type ?? job.type);
   if (selected.includes(tier)) return true;
   // Owner, 12 Dec: senior roles are visible at the mid level. The server's mid clause no longer excludes senior
@@ -210,15 +215,26 @@ const noDirector = DIRECTOR_PHRASES.map((w) => `title.not.imatch."${directorPgPa
 const anyInternTitle = `title.imatch."${internTitlePgPattern}"`;
 const noInternTitle = `title.not.imatch."${internTitlePgPattern}"`;
 
+/**
+ * The column arm (26 Dec 2026). `seniority` is 65.9% `unknown` in production, but `seniority_level` carries
+ * `senior`, `lead`, `director`, `entry` and `intern` with no `unknown` among them - so a row whose TITLE names no
+ * keyword, but whose column says what it is, was invisible to this facet. The arm is OR-ed in beside the title
+ * clause rather than replacing it: every row the title arm serves today is still served, and the ranking already
+ * agrees with the title. A row can therefore appear under two levels when the column and the title disagree; that is
+ * the honest reading of two sources saying different things, and the client mirror applies the same OR so the drawer
+ * and the feed cannot disagree.
+ */
+const levelColumnArm = (level: CanonicalExperienceLevel): string => `seniority_level.eq.${level}`;
+
 const LEVEL_CLAUSES: Record<CanonicalExperienceLevel, string> = {
   // The intern facet is the stored type OR a title that names an internship, with the same priority the client
   // predicate applies: a title that also carries a director, lead, senior or entry word belongs to that level, not
   // here ("Director of Internship Programs", "Senior Intern"). Without that guard the two sides disagree.
-  intern: `or(job_type.eq.${INTERN_JOB_TYPE},and(${anyInternTitle},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(SENIOR_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)}))`,
-  director: `and(${NOT_INTERN},${anyDirector})`,
-  lead: `and(${NOT_INTERN},${noDirector},${anyTitle(LEAD_KEYWORDS)})`,
-  senior: `and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${anyTitle(SENIOR_KEYWORDS)})`,
-  entry: `and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(SENIOR_KEYWORDS)},${anyTitle(ENTRY_KEYWORDS)})`,
+  intern: `or(job_type.eq.${INTERN_JOB_TYPE},and(${anyInternTitle},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(SENIOR_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)}),${levelColumnArm("intern")})`,
+  director: `or(and(${NOT_INTERN},${anyDirector}),${levelColumnArm("director")})`,
+  lead: `or(and(${NOT_INTERN},${noDirector},${anyTitle(LEAD_KEYWORDS)}),${levelColumnArm("lead")})`,
+  senior: `or(and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${anyTitle(SENIOR_KEYWORDS)}),${levelColumnArm("senior")})`,
+  entry: `or(and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(SENIOR_KEYWORDS)},${anyTitle(ENTRY_KEYWORDS)}),${levelColumnArm("entry")})`,
   // Owner, 12 Dec: senior roles are visible at the mid level. Senior and sr. come out of the exclusion list; the
   // rest stay, so a mid reader still does not get director, VP, head of, chief, staff, principal, lead, junior,
   // entry or associate titles. This also resolves the contradiction where a saved title like "Senior Software
@@ -228,6 +244,13 @@ const LEVEL_CLAUSES: Record<CanonicalExperienceLevel, string> = {
   // carries a higher keyword is already that higher level on both sides.
   mid: `and(${NOT_INTERN},${noInternTitle},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)})`,
 };
+
+/** The canonical level a `seniority_level` value names, or null when the column states nothing usable. */
+export function canonicalLevelOfColumn(raw?: string | null): CanonicalExperienceLevel | null {
+  const v = (raw || "").trim().toLowerCase();
+  if (!v || v === "unknown") return null;
+  return (CANONICAL_EXPERIENCE_LEVELS as readonly string[]).includes(v) ? (v as CanonicalExperienceLevel) : null;
+}
 
 /** The single PostgREST `or` expression for a selection, or null when the facet does not filter. */
 export function buildExperienceLevelOrClause(rawLevel?: string | string[] | null): string | null {

@@ -37,7 +37,10 @@ const BASE_COLUMNS =
   "salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code, " +
   // The years pair ingest fills (25 Dec 2026). NOT min/max_experience_years: those are NULL on every active row, so
   // selecting them costs transfer and answers nothing. The band filter and the card's years chip both read this pair.
-  "experience_years_min, experience_years_max";
+  "experience_years_min, experience_years_max, " +
+  // The Level facet's column arm (26 Dec 2026): the client mirror classifies from this value, so the row has to carry
+  // it or the drawer and the feed disagree about which level a row belongs to.
+  "seniority_level";
 
 const PUBLIC_COLUMNS =
   "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, " +

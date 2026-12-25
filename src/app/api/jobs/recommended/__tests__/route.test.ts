@@ -4778,6 +4778,22 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(part.ids, "a row that states no type must not answer a Part-time filter").not.toContain("jt-job");
   });
 
+  it("serves a row by its seniority_level when its title names no level", async () => {
+    // Driven through the route (26 Dec 2026): two rows with the SAME title, one the column calls senior and one it
+    // calls entry. Before the column arm both were mid and both selections served neither; now each selection serves
+    // its own row and only its own, which is the whole claim the arm makes.
+    const base = { category: "software", status: "active", is_active: true };
+    const senior = row("col-senior", "Software Engineer", { ...base, seniority_level: "senior" });
+    const entry = row("col-entry", "Software Engineer", { ...base, seniority_level: "entry" });
+    useRows([senior, entry]);
+    const seniorPage = await ask("&level=senior");
+    expect(seniorPage.ids).toContain("col-senior");
+    expect(seniorPage.ids).not.toContain("col-entry");
+    const entryPage = await ask("&level=entry");
+    expect(entryPage.ids).toContain("col-entry");
+    expect(entryPage.ids).not.toContain("col-senior");
+  });
+
   it("does not plan the legacy category rung for a job-function pick", async () => {
     // A pick from the sheet is not the legacy `?category=` filter. It steps the job_function rung, which drops the pick
     // and names itself on the row; the legacy category rung stays unplanned here, because the rung that gives way has
