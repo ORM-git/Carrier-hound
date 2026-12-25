@@ -15,6 +15,8 @@
  * 40001 (serialization failure) is a different class with different rules and is NOT covered here.
  */
 
+import { withJitter } from "../reliability/jitter";
+
 /** Postgres aborted this statement as the loser of a deadlock. */
 export function isDeadlockError(e: any): boolean {
   if (!e) return false;
@@ -31,9 +33,17 @@ export function isDeadlockError(e: any): boolean {
  *
  * Mutable so a test can drive the retry without spending the wait.
  */
-export const deadlockRetry = { minMs: 150, maxMs: 500, random: () => Math.random() };
+export const deadlockRetry: { minMs: number; maxMs: number; random?: () => number } = { minMs: 150, maxMs: 500 };
 
+/**
+ * The delay, from the shared jitter helper rather than a second RNG here: `withJitter` already owns the allowlisted
+ * random source and its bounds, and its RNG is injectable, which is what a test pins when it sets minMs = maxMs = 0.
+ * A symmetric fraction around the midpoint reproduces [minMs, maxMs] exactly.
+ */
 export function deadlockRetryDelayMs(): number {
-  const span = Math.max(0, deadlockRetry.maxMs - deadlockRetry.minMs);
-  return deadlockRetry.minMs + Math.floor(deadlockRetry.random() * (span + 1));
+  const { minMs, maxMs } = deadlockRetry;
+  if (!(maxMs > minMs)) return Math.max(0, Math.round(minMs));
+  const mid = (minMs + maxMs) / 2;
+  const fraction = Math.min((maxMs - minMs) / (maxMs + minMs), 0.999);
+  return withJitter(mid, { fraction, rand: deadlockRetry.random });
 }
