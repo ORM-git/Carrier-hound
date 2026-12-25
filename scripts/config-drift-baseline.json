@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-24",
+  "generated": "2026-12-25",
   "files": {
     "netlify.toml": "b42bd3338db5ee53b7531363eb910a12e39cd8e870db199506387598ccbfe4fc",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
@@ -22,7 +22,7 @@
     ".github/workflows/category-backfill.yml": "d4c47bf23b23aa214b85c4ce1d540f939b23187f3f0929965736691c274e49d5",
     ".github/workflows/company-industry-backfill.yml": "0ebf1791dce88ff5717e8f786d52a6befd32ffb394ff175d4d2f5e318fe17956",
     ".github/workflows/company-logo-repair.yml": "5e108c7cd4ddaafa4fd3e80c9ecd9a8037d8dbc134ab43105d16ba8734c51e01",
-    ".github/workflows/db-health-probe.yml": "36f461556c0f015823252c1e15aff193c623dd51104a4274d565581d72bf7101",
+    ".github/workflows/db-health-probe.yml": "57e05cf60028a3a8c94092f4c49abdcacdb1b8ea409541f1943a335ac48d7bd2",
     ".github/workflows/db-reconciliation.yml": "6cdec18a1e349633f34e15243fc5bc522ed71d4d6e097b23888ba8987bf54d3f",
     ".github/workflows/deploy-ingest-ts-trigger.yml": "a15e56fab5289ef66c6d2c4438d46e6fb4a7829e05998d916c410e96b3725d0a",
     ".github/workflows/description-backfill.yml": "a1c874f28f0ff373ffb8e5a7eeb8cb1e87db4135d1fb58161a554380bea7d95a",

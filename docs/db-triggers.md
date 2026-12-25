@@ -8,7 +8,7 @@ in the same PR. Atomic quota mutations intentionally use RPC functions
 as one atomic statement per call; triggers below are for audit, derived
 data, and normalization only.
 
-Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for `20261107d_row_version_optimistic_lock.sql` (not applied): 11 triggers across 5 migration files. Updated for `20261107g_touch_updated_at_triggers.sql` (not applied): 16 triggers across 6 migration files. Updated 30 Nov 2026 for `20261130a_raw_source_snapshots.sql` (not applied): 19 triggers.
+Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for `20261107d_row_version_optimistic_lock.sql` (not applied): 11 triggers across 5 migration files. Updated for `20261107g_touch_updated_at_triggers.sql` (not applied): 16 triggers across 6 migration files. Updated 30 Nov 2026 for `20261130a_raw_source_snapshots.sql` (not applied): 19 triggers. Updated 25 Dec 2026 for `20261225e_jobs_pool_sync_trigger.sql` (not applied; the job_pool projection's sync trigger): 21 triggers.
 
 | Trigger | Table | Timing / event | Function | Purpose |
 | --- | --- | --- | --- | --- |
@@ -32,6 +32,7 @@ Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for
 | `companies_logo_review_guard` | `companies` | BEFORE UPDATE OF logo_url, logo_hash, logo_status | `companies_logo_review_guard()` | Company-logo review guard (migration `20261123`, not applied): blocks logo changes that would override an owner hold or keep-initials decision or reuse a rejected image hash. |
 
 | `raw_source_snapshots_no_update` | `raw_source_snapshots` | BEFORE UPDATE | `raw_source_snapshots_immutable()` | Raw source snapshots are immutable (migration `20261130a`, not applied): refuses every UPDATE; a changed payload is a new row. Never touches other tables. |
+| `trg_job_pool_sync` | `jobs` | AFTER INSERT OR UPDATE OF <the columns job_pool copies>, OR DELETE | `job_pool_sync_row()` | Keeps the narrow `job_pool` row in step with `jobs` (migration `20261225e`, not applied): copies the columns the feed reads, deletes the narrow row when a posting stops being a candidate on `status` or `is_active`, and on a delete of the job itself. |
 
 <!-- guard-entries: one per line, parsed by dbTriggersDoc.test.ts -->
 ```guard
@@ -55,4 +56,5 @@ trigger: jobs_touch_last_seen | 20261116d_repair_642_identity_and_similarity_saf
 trigger: companies_logo_review_guard | 20261123_company_logo_review_state.sql | companies
 trigger: raw_source_snapshots_no_update | 20261130a_raw_source_snapshots.sql | raw_source_snapshots
 trigger: trg_job_function_stamp_on_insert | 20261224a_job_function_stamp_trigger.sql | jobs
+trigger: trg_job_pool_sync | 20261225e_jobs_pool_sync_trigger.sql | jobs
 ```
