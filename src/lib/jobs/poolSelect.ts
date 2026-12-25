@@ -50,12 +50,7 @@ const PUBLIC_COLUMNS =
   // /api/jobs/recommended's Free pool selects with, so the Free card's years chip had no data at all: measured on
   // build 6f00a4629622, 70 cards, 70 chips, every one "0+ years". Two constants, one fixed, is how a fix lands on the
   // path nobody's request takes.
-  "experience_years_min, experience_years_max, " +
-  // The Level facet's column arm on the NO-service-key read too (26 Dec 2026). The client mirror classifies from this
-  // value, and a deployment without the service key reads public.jobs_public, which now carries the column
-  // (20261226b_jobs_public_seniority_level.sql). Without it here the Free pool's rows would carry no level at all and
-  // the drawer would disagree with the server clause about the same row.
-  "seniority_level";
+  "experience_years_min, experience_years_max";
 
 /** The columns that ride in the pool only for the readers whose score reads them. */
 export const CONDITIONAL_SCORING_COLUMNS = ["description", "skills", "scoring_inputs"] as const;
