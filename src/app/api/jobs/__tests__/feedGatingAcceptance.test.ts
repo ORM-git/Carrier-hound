@@ -446,14 +446,23 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
       // off. The rungs a card can show are still there, still planned, and `date` is the only one that left.
       const { LADDER_RUNGS, planRungs } = await import("@/lib/jobs/relaxationLadder");
       expect(LADDER_RUNGS).not.toContain("date");
-      expect(LADDER_RUNGS).toEqual(["job_type", "seniority", "place", "category", "other_countries"]);
-      expect(planRungs({ job_type: true, seniority: true, place: true, category: true, other_countries: true })).toEqual([
-        "job_type",
-        "seniority",
-        "place",
+      // A SET, not the sequence. Which relaxations exist is what this cell guards; the ladder's ORDER is asserted once,
+      // in the planRungs expectation below, where a reader sees it as behaviour. Pinning the array here as well meant
+      // this cell had to be edited every time a rung was added or moved - it went red on the work-model rung (25 Dec)
+      // with the ladder behaving exactly as intended - and an edit forced by a correct change is how a real regression
+      // gets waved through. An edit to this list is now deliberate: a rung was added or removed.
+      expect([...LADDER_RUNGS].sort()).toEqual([
         "category",
+        "job_type",
         "other_countries",
+        "place",
+        "seniority",
+        "work_model",
       ]);
+      // Order, softest first, with the work model after place and before the reader's own category (24 Dec).
+      expect(
+        planRungs({ job_type: true, seniority: true, place: true, work_model: true, category: true, other_countries: true })
+      ).toEqual(["job_type", "seniority", "place", "work_model", "category", "other_countries"]);
     });
 
   it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free", async (route) => {

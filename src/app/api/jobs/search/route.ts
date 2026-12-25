@@ -2234,11 +2234,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // category until it is genuinely exhausted, then loosen the other filters one at a time - could not happen here
       // at all: a category search that ran out widened job type and country and never left the category.
       category: Boolean(categoryResolution.kind === "resolved" || (category && category.trim().toLowerCase() !== "all")),
+      // The work model became a rung again on 24 Dec (owner, via Claude and main), after place and before the
+      // category. `workModelActive` below asks the same question for the tail's own labelling.
+      work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
       other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
     });
     // The work-model chip filters in the query, and the tail is the one state that clears it, so the tail must be able
     // to name it: an on-site row under a "Remote" chip that says nothing is the same silent widening in a different
-    // coat. It is not a rung, so it does not appear in `plannedRungs`.
+    // coat. It became a rung again on 24 Dec, so it now appears in `plannedRungs` as well as here.
     const workModelActive = Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly);
     const servedIds = new Set<string>((rows as any[]).map((r: any) => String(r.id)));
     // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
@@ -2333,6 +2336,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // widens the country, and every row it adds says which filter gave way.
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
+          // The work model clears both clauses the strict filter applies, and the rung excludes the strict rows.
+          // Both, not just `workModel`: with Remote ticked the strict query carries remote.eq.true as its own clause,
+          // so clearing only the work-model or-list left the rung's query identical to the strict one and the rung did
+          // nothing on this path (reviewer, 25 Dec, 19bf4e2b). /api/jobs/recommended already clears both; this is that
+          // pattern, not a second one.
+          work_model: { workModel: "", remoteOnly: false },
           category: { category: "" },
           other_countries: { countryCode: "", location: "" },
         };

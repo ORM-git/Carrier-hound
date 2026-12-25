@@ -74,7 +74,7 @@ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { readScoringInputs, leanScoringRow } from "@/lib/jobs/scoringInputs";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { buildExperienceLevelOrClause, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
-import { jobTypeEqualityValues, jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { jobTypeEqualityValues, jobTypeOrClause, workModelExclusionClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@/lib/jobs/contradictoryFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
@@ -227,7 +227,7 @@ const FRESHER_OR_CLAUSE =
  * anchor, which is the behaviour it has today and a known limitation rather than a wrong negation - a rung that behaves
  * as before is a shorter list, while a rung with a wrong negation is a list that ends early or repeats.
  */
-type StrictDimension = "job_type" | "category" | "seniority" | "date" | "country";
+type StrictDimension = "job_type" | "category" | "seniority" | "date" | "country" | "work_model";
 
 
 
@@ -1354,6 +1354,14 @@ async function getHandler(
     const applyStrictExclusion = (query: any, dimension: StrictDimension): any => {
       if (dimension === "country") {
         const exclusion = countryExclusionClause();
+        return exclusion ? query.or(exclusion) : query;
+      }
+      if (dimension === "work_model") {
+        // The work model is the one dimension whose strict predicate is an AND of two separately-applied clauses -
+        // `remote.eq.true` when the reader asked for remote only, and the work-model or-list - so its complement is an
+        // OR of their negations and the generic single-clause negation below cannot express it. The clause lives in
+        // jobFilters beside the positive one, so the two cannot drift.
+        const exclusion = workModelExclusionClause(strictFilters.remoteOnly, strictFilters.workModel);
         return exclusion ? query.or(exclusion) : query;
       }
       if (dimension === "date") {
@@ -3300,6 +3308,10 @@ async function getHandler(
         // kept the level and dropped something else.
         seniority: { filters: { level: "", experience: "" }, excludeStrict: "seniority" },
         place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
+        // The work model, back on the ladder (24 Dec) after place and before the category. The rung clears both of the
+        // clauses the strict filter applies - `remoteOnly` and the work-model or-list - and excludes the strict rows,
+        // so a reader who asked for remote never sees an on-site row inside their own list.
+        work_model: { filters: { workModel: "", remoteOnly: false }, excludeStrict: "work_model" },
         // The reader's own category, second to last: it gives way only after every softer filter has, and only before
         // the feed leaves the country (settled 14 Dec).
         category: { filters: { category: "" }, excludeStrict: "category" },
@@ -3317,11 +3329,11 @@ async function getHandler(
       const declaredOrder: Relaxation[] = planRungs({
         // No date rung (20 Dec): the tail keeps the reader's date window instead of clearing it, so there is nothing to
         // plan here. A page cached before the change can still carry the relaxation, and RUNG_LABEL still names it.
-        // No work_model rung (owner, 13 Dec, second report): a relaxed work model answers a "Remote" chip with on-site
-        // rows. The chip filters in the query, and nothing below may open it again.
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
         seniority: hasLevelFilter || hasExperienceFilter,
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
+        // A work-model filter is either the remote-only switch or a named model; either one is a filter the reader set.
+        work_model: Boolean(remoteOnly || (workModelParam && workModelParam.trim() && workModelParam.toLowerCase() !== "all")),
         // The category gives way second to last, after place and before country (settled 14 Dec).
         category: explicitCategory,
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")

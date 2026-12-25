@@ -2,17 +2,20 @@
 import { describe, expect, it } from "vitest";
 import { LADDER_RUNGS, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, orderRelaxations, planRungs, rungLabels } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
+import { workModelExclusionClause } from "@/lib/jobs/jobFilters";
 
 describe("rung order", () => {
-  it("is job type, level, location, category, country - the category second to last, the work model never", () => {
-    // Inverted 20 Dec: `date` left the ladder. The tail now keeps the reader's date window instead of clearing it, so a
-    // 24h search no longer serves a four-day-old row through a date rung - the defect this replaces. The order of the
-    // rest is unchanged: the category gives way only after every softer filter has, and the country is last.
-    expect([...LADDER_RUNGS]).toEqual(["job_type", "seniority", "place", "category", "other_countries"]);
+  it("is job type, level, location, work model, category, country - the category second to last", () => {
+    // 20 Dec: `date` left the ladder - the tail keeps the reader's date window instead of clearing it, so a 24h search
+    // no longer serves a four-day-old row through a date rung.
+    // 24 Dec: the WORK MODEL came back (owner, via Claude and main), after place and before category. It was taken off
+    // on 13 Dec because a relaxed work model answered a "Remote" chip with on-site rows and nothing said why; it
+    // returns with the rule that made it safe - a rung's rows are the ones the strict filter did not admit, so the
+    // reader's own list never carries an on-site row, and the widened row carries its own pill.
+    expect([...LADDER_RUNGS]).toEqual(["job_type", "seniority", "place", "work_model", "category", "other_countries"]);
     // A date flag is no longer plannable at all: the cast is what lets the old key be named, and the empty result is
     // the point.
     expect(planRungs({ date: true } as never)).toEqual([]);
-    expect([...LADDER_RUNGS]).not.toContain("work_model");
   });
 
   it("never contains the salary floor (owner, 13 Dec)", () => {
@@ -25,14 +28,16 @@ describe("rung order", () => {
     expect(rungLabels(["salary"])).toEqual(["Salary"]);
   });
 
-  it("plans the category last but one, and never the work model, whatever is asked for", () => {
-    // The category is planned only in its own place: after every softer filter and before country. The work model
-    // cannot be planned at all, so a reader who ticked Remote never sees an on-site row from a rung.
+  it("plans the category last but one, and the work model before it", () => {
+    // The category is planned only in its own place: after every softer filter and before country. The work model sits
+    // immediately before it (24 Dec), so a reader who ticked Remote keeps their remote list and sees on-site rows only
+    // after the category itself is about to give way.
     expect(planRungs({ category: true })).toEqual(["category"]);
-    expect(planRungs({ category: true, work_model: true } as never)).toEqual(["category"]);
+    expect(planRungs({ category: true, work_model: true })).toEqual(["work_model", "category"]);
     // `date` is not a rung any more, so asking for it changes nothing (20 Dec).
     expect(planRungs({ category: true, date: true } as never)).toEqual(["category"]);
     expect(planRungs({ category: true, other_countries: true, place: true })).toEqual(["place", "category", "other_countries"]);
+    expect(planRungs({ place: true, work_model: true, category: true })).toEqual(["place", "work_model", "category"]);
   });
 
   it("keeps country last, with the category immediately before it", () => {
@@ -103,8 +108,26 @@ describe("a summary is put back into ladder order", () => {
     // live shape of this: "other_countries" arriving before "category" because the country row happened to score higher.
     expect(orderRelaxations(["other_countries", "category"])).toEqual(["category", "other_countries"]);
     expect(orderRelaxations(["category", "job_type", "place"])).toEqual(["job_type", "place", "category"]);
-    // Reasons that are not rungs keep a fixed place after the rungs.
-    expect(orderRelaxations(["work_model", "other_countries", "salary"])).toEqual(["other_countries", "salary", "work_model"]);
+    // The work model is a rung again (24 Dec), so it sorts BEFORE the category rather than after every rung, and the
+    // reasons that are not rungs keep a fixed place after them.
+    expect(orderRelaxations(["work_model", "other_countries", "salary"])).toEqual(["work_model", "other_countries", "salary"]);
+    expect(orderRelaxations(["category", "work_model", "place"])).toEqual(["place", "work_model", "category"]);
     expect(orderRelaxations([])).toEqual([]);
+  });
+});
+
+describe("the work-model rung's exclusion", () => {
+  it("admits unknown work models and keeps the reader's remote list intact", () => {
+    const remote = workModelExclusionClause(true, "");
+    // The NULL arm is the whole point: `remote.not.eq.true` alone leaves a NULL-remote row in neither set.
+    expect(remote).toContain("remote.is.null");
+    expect(remote).toContain("remote.not.eq.true");
+    // A named model adds the negation of the strict or-list rather than replacing the remote arm.
+    const named = workModelExclusionClause(true, "hybrid");
+    expect(named).toContain("remote.is.null");
+    expect(named).not.toBe(remote);
+    // With no work-model filter set at all there is nothing to complement.
+    expect(workModelExclusionClause(false, "")).toBeNull();
+    expect(workModelExclusionClause(false, "all")).toBeNull();
   });
 });

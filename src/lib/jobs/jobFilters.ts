@@ -4,6 +4,8 @@
  * Rows with NULL job_type never match an active Job Type filter (SQL three-valued logic), as before.
  */
 
+import { negateClause } from "@/lib/jobs/clauseNegation";
+
 /** Lowercased, trimmed, comma-separated selections without empties or "all". */
 export function filterTokens(value?: string | null): string[] {
   return (value || "")
@@ -56,6 +58,24 @@ const EQUALITY_ONLY_TYPES = new Set(["part", "full", "contract", "intern"]);
  * - no other selection admits them. Part-time, contract and internship still mean exactly what they say.
  */
 export const UNSTATED_JOB_TYPE = "job";
+
+/**
+ * The complement of the work-model filter, for the relaxation ladder's rung.
+ *
+ * - It is an OR of negations, not the negation of an or-list: the strict filter applies `remote.eq.true` AND the
+ *   work-model or-list as two separate clauses, so the rows the rung may add are those that fail either one.
+ * - A NULL `remote` is admitted explicitly. `remote.not.eq.true` does not match a NULL, so without the
+ *   `remote.is.null` arm those rows are in neither the strict set nor the rung - invisible. Unknowns rank above a
+ *   known mismatch (owner, 24 Dec, via Claude).
+ */
+export function workModelExclusionClause(remoteOnly: boolean, workModel?: string | null): string | null {
+  const parts: string[] = [];
+  if (remoteOnly) parts.push("remote.not.eq.true", "remote.is.null");
+  const strict = workModelOrClause(workModel);
+  const negated = strict ? negateClause(strict) : null;
+  if (negated) parts.push(negated);
+  return parts.length > 0 ? parts.join(",") : null;
+}
 
 export function jobTypeOrClause(value?: string | null): string | null {
   const keys = jobTypeKeys(value);
