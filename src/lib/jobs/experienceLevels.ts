@@ -178,7 +178,15 @@ export function classifyJobExperienceLevel(title?: string | null, jobType?: stri
 
 /** Client-side predicate: does this job pass the Level facet? (OR across selected levels.) */
 export function matchesExperienceLevelFilter(
-  job: { title?: string | null; type?: string | null; job_type?: string | null; seniority_level?: string | null },
+  job: {
+    title?: string | null;
+    type?: string | null;
+    job_type?: string | null;
+    /** The row as the pool reads it. */
+    seniority_level?: string | null;
+    /** The row as the API hands it to the client. Either spelling is accepted so the two sides cannot drift. */
+    seniorityLevel?: string | null;
+  },
   rawLevel?: string | string[] | null
 ): boolean {
   if (!isExperienceLevelFilterActive(rawLevel)) return true;
@@ -186,7 +194,7 @@ export function matchesExperienceLevelFilter(
   // The column arm, mirroring `levelColumnArm` in the server clauses (26 Dec 2026): the same OR, applied to the same
   // five levels, so a row the column puts in a level is served by the drawer for that level exactly when the server
   // clause serves it.
-  const columnLevel = canonicalLevelOfColumn(job.seniority_level);
+  const columnLevel = canonicalLevelOfColumn(job.seniority_level ?? job.seniorityLevel);
   if (columnLevel && selected.includes(columnLevel)) return true;
   const tier = classifyJobExperienceLevel(job.title, job.job_type ?? job.type);
   if (selected.includes(tier)) return true;

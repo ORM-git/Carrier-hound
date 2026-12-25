@@ -4792,6 +4792,11 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     const entryPage = await ask("&level=entry");
     expect(entryPage.ids).toContain("col-entry");
     expect(entryPage.ids).not.toContain("col-senior");
+    // The row must CARRY the column, not just be served by the clause (26 Dec 2026): if `seniority_level` were missing
+    // from the pool select, the client mirror would fall back to the title, every other cell would stay green, and the
+    // feature would quietly do nothing on the page. This assertion is the only thing that notices.
+    const servedRow = (seniorPage.body.jobs ?? []).find((j: any) => String(j.id) === "col-senior");
+    expect(servedRow?.seniorityLevel, "the row the client gets no longer carries the column").toBe("senior");
   });
 
   it("does not plan the legacy category rung for a job-function pick", async () => {
