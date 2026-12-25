@@ -82,26 +82,29 @@ describe('a value records the body it came from, and only a materially longer bo
     expect(out.scoring_inputs!.skills).not.toEqual(['spreadsheets']);
   });
 
-  it('does not derive again for a body that grew but did not double', () => {
+  it('derives again for a body that grew by the floor, even when it did not double', () => {
+    // 25 Dec 2026: the doubling requirement was a cost guard with a consequence nobody wanted - a description arriving
+    // in pieces never moved the stored value, so the score could not fall when better evidence said the match was worse.
     const stored = { v: 1, skills: ['python'], requiredYearsMin: null, from: 1000 };
-    expect(bodyGrewMaterially(1000, 1000 + SCORING_INPUTS_REDERIVE_MIN_GROWTH)).toBe(false);
-    const grown = LONG_BODY.slice(0, 1200);
-    expect(grown.length).toBe(1200);
-    expect(scoringInputsForLateBody(stored, { title: 'Engineer', description: grown, category: 'engineering' })).toEqual({});
+    expect(bodyGrewMaterially(1000, 1000 + SCORING_INPUTS_REDERIVE_MIN_GROWTH)).toBe(true);
+    expect(bodyGrewMaterially(1000, 1000 + SCORING_INPUTS_REDERIVE_MIN_GROWTH - 1)).toBe(false);
   });
 
-  it('does not derive again for a body that doubled but grew less than the floor', () => {
-    // 40 -> 80 is a doubling, and 40 characters of new text is not a materially longer body.
+  it('uses growth alone as the gate, whatever the ratio', () => {
+    // 40 -> 80 is a doubling and 40 characters of new text is not a materially longer body; 300 -> 599 is not a
+    // doubling and 299 characters is.
     expect(bodyGrewMaterially(40, 80)).toBe(false);
     expect(bodyGrewMaterially(300, 600)).toBe(true);
-    expect(bodyGrewMaterially(300, 599)).toBe(false);
+    expect(bodyGrewMaterially(300, 599)).toBe(true);
   });
 
-  it('never derives again over a value that carries no provenance', () => {
-    // Every value written before 18 Dec looks like this, and it must keep the behaviour it has today: cannot judge it,
-    // so it stands. That is what makes adding `from` safe without bumping the version.
+  it('derives once over a value that carries no provenance', () => {
+    // Every value written before 18 Dec looks like this. Leaving it alone forever meant those rows could never improve
+    // from a longer body; deriving once is bounded, because the value is written back with its `from`.
     const stored = { v: 1, skills: ['python'], requiredYearsMin: 4 };
-    expect(scoringInputsForLateBody(stored, { title: 'Engineer', description: LONG_BODY, category: 'engineering' })).toEqual({});
+    const out = scoringInputsForLateBody(stored, { title: 'Engineer', description: LONG_BODY, category: 'engineering' });
+    expect(out.scoring_inputs).toBeDefined();
+    expect(out.scoring_inputs!.from).toBe(LONG_BODY.length);
   });
 
   it('does not replace a value that states something with a longer body that states nothing', () => {

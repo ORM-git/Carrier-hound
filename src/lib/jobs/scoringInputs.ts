@@ -25,11 +25,16 @@ export const SCORING_INPUTS_VERSION = 1;
 export const SCORING_INPUTS_MIN_BODY = 60;
 
 /**
- * The two numbers that decide when a stored value may be derived again from a longer body: the body must have at least
- * DOUBLED and grown by at least this many characters. Both, so an ordinary rewrite pays nothing for a derivation and a
- * small correction never churns the value.
+ * When a stored value may be derived again from a longer body.
+ *
+ * 25 Dec 2026: the rule used to require the body to have DOUBLED as well as grown by 200 characters. That was a cost
+ * guard, and it had a consequence nobody wanted: a description arriving in pieces never moved the stored skills or
+ * years, because 1,800 characters growing to 3,000 is not double. The score is now meant to fall when better evidence
+ * says the match is worse (owner, 25 Dec: "whatever description we have, use it"), and it cannot fall if the value it
+ * reads never changes. So the ratio is gone and the absolute growth is the only gate: any meaningful growth re-derives.
+ * The cost this re-admits is one derivation per body that grows by 200+ characters, which is bounded by the number of
+ * times a body actually grows.
  */
-export const SCORING_INPUTS_REDERIVE_RATIO = 2;
 export const SCORING_INPUTS_REDERIVE_MIN_GROWTH = 200;
 
 export interface ScoringInputs {
@@ -88,21 +93,26 @@ export function saysNothing(inputs: { skills: string[]; requiredYearsMin: number
 
 /** Whether a body grew enough to justify deriving its value again, measured against the body it replaces. */
 export function bodyGrewMaterially(fromChars: number, nextChars: number): boolean {
-  return (
-    nextChars >= fromChars * SCORING_INPUTS_REDERIVE_RATIO &&
-    nextChars - fromChars >= SCORING_INPUTS_REDERIVE_MIN_GROWTH
-  );
+  return nextChars - fromChars >= SCORING_INPUTS_REDERIVE_MIN_GROWTH;
 }
 
 /**
  * Whether a stored value may be derived again, given the length of the body in hand now.
  *
- * A value with no `from` cannot be judged, so it is never derived again - the pre-18-Dec values keep exactly the
- * behaviour they have today, which is the point of not bumping the version.
+ * A value with no `from` cannot be judged by growth, so it is derived once and then judged like any other.
+ *
+ * What this guard is NOT: it is not a floor against a worse answer. A derivation that finds FEWER skills or LOWER
+ * requirements wins and replaces the stored value - the score is allowed to fall when better evidence says the match is
+ * worse (owner, 25 Dec 2026). The one thing it refuses is a NULL derivation overwriting a value that stated something:
+ * an extractor that finds nothing in a longer body is reporting a failure of extraction, not evidence about the job, and
+ * erasing a stated requirement on the strength of a failed read is the wrong trade in every direction.
  */
 export function shouldRederiveScoringInputs(stored: ScoringInputs, bodyChars: number): boolean {
-  if (stored.from === undefined) return false;
   if (bodyChars < SCORING_INPUTS_MIN_BODY) return false;
+  // A value with no recorded body length cannot be judged by growth, and leaving it alone forever is the bug this
+  // replaces: the pre-18-Dec values would never see a longer body. Deriving once is bounded (the value is written with
+  // its `from` afterwards, so it is judged by growth from then on) and it is the only way those rows ever improve.
+  if (stored.from === undefined) return true;
   return bodyGrewMaterially(stored.from, bodyChars);
 }
 
