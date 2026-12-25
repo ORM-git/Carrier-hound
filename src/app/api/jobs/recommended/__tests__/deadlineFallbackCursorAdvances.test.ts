@@ -29,6 +29,9 @@ function jobRows(n = TOTAL_ROWS) {
     company: `Company ${i + 1}`,
     company_id: `co_${i + 1}`,
     category: "engineering",
+    // The cheap read applies the taxonomy predicate (deadlineFallback.ts:496-500), so a fixture without the column
+    // matches nothing and the page comes back deadline-empty - which is exactly how the first head of this test failed.
+    job_function_category: "Software/Internet/AI",
     remote: false,
     remote_scope: "onsite",
     job_type: "full-time",
@@ -144,7 +147,13 @@ describe("a degraded page still advances (25 Dec 2026)", () => {
 
   it("a ranked cursor is echoed, not advanced: a reader mid-rank keeps their place", async () => {
     const { signRankedFeedCursor } = await import("@/lib/pagination/feedTailCursorSigning");
-    const ranked = await signRankedFeedCursor({ offset: 25, pool: "p1", at: new Date(NOW).toISOString(), id: "job-025" } as any, "test-service-key");
+    // The ranked cursor's real shape (rankedFeedCursor.ts): off, an 8-hex pool fingerprint, the anchor's at and id. The
+    // first head passed { offset, pool: "p1" }, which parses as nothing, so the answer fell to mintFromServed and the
+    // cell read `undefined` - the test was wrong, not the echo.
+    const ranked = await signRankedFeedCursor(
+      { off: 25, pool: "abcdef01", at: new Date(NOW).toISOString(), id: "00000000-0000-4000-8000-000000000025" },
+      "test-service-key"
+    );
     expect(ranked).toBeTruthy();
     const res = await fallback(base(`&cursor=${encodeURIComponent(ranked!)}`));
     expect(res.body.nextCursor).toBe(ranked);
