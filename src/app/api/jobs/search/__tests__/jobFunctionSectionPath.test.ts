@@ -201,7 +201,7 @@ describe("a section pick is served by the table, not by the relation function", 
       .sort();
     // The rung adds one row that the predicate does not select. Parity is over the rows the pick actually matched: take
     // the widened row out and the answer is exactly the function's own selection.
-    expect(direct.filter((id) => id !== SALES.id)).toEqual(expected);
+    expect(direct.filter((id: string) => id !== SALES.id)).toEqual(expected);
     expect(direct).toContain(SALES.id);
   });
 
