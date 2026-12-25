@@ -285,7 +285,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         { status: 400 }
       );
     }
-    const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
+    // `limit` is the parameter the public API and docs/privacy-smoke-checklist.md use (`?limit=5`); `pageSize` is the
+    // internal one. Reading only `pageSize` meant every `?limit=N` was silently ignored and every caller got 25 rows -
+    // measured live: `?limit=1` and `?limit=25` returned byte-identical 19,793-byte bodies. An explicit `pageSize` still
+    // wins, so no existing caller changes.
+    const rawPageSize = parseInt(searchParams.get("pageSize") || searchParams.get("limit") || "25", 10);
     // Server-side cap: 50 rows per page, whatever the client asks. A non-numeric value falls back to 25.
     const pageSize = Number.isFinite(rawPageSize) ? Math.min(MAX_API_PAGE_SIZE, Math.max(1, rawPageSize)) : 25;
 
