@@ -593,7 +593,11 @@ function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 | 17
     Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
   if (job.lean === true && Array.isArray(job.evidencedSkills)) return clean(job.evidencedSkills);
   const description = typeof job.description === "string" ? job.description : "";
-  if (!description.trim()) return [];
+  // A row with no description is not a row without evidence (owner decision, 25 Dec 2026: "whatever description we
+  // have, use it to show score and category; whatever is happening will get added gradually"). This used to return an
+  // empty array here, which made a missing description a reason to skip the skills part of the score entirely - the
+  // one thing the owner ruled out. The title is text like any other and the extractor already reads it, so the row is
+  // scored from what it carries and improves on its own when enrichment fills the body in.
   try {
     return clean(extractSkillsFromJob({
       title: job.title,
