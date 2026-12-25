@@ -577,11 +577,13 @@ async function main() {
   const blockedSources: string[] = [];
   const summary: Record<string, SourceSummary> = {};
 
-  // 145, not 105. The job's own wall is 150 minutes, and a 105-minute budget left the last 45 unused while the
-  // fire stopped itself early and went red for stopping correctly: on 22 Dec oracle wrote 2,234 rows, stopped at
-  // 105 minutes and exited 6 with 45 minutes of wall still on the clock. Five minutes of margin is for the write
-  // of the last board and the summary itself.
-  const budgetMinutes = Number(valueOf('minutes') || 145);
+  // 125, not 105 and not 145. The job's wall is 150 minutes; the budget is checked BETWEEN boards, so the last board
+  // may start one tick before the deadline and still run its full BOARD_BUDGET_MS (20 minutes). A 145-minute budget
+  // therefore allowed a board to start at 144.9 and finish at 164.9 - past the wall - and GitHub reports a job killed
+  // at its timeout as "cancelled", which is exactly the class of run this is meant to stop: every cancelled drain job
+  // on 16-21 Dec ran precisely 120 minutes and printed nothing. 125 + 20 + 5 leaves the write and the summary room
+  // inside the wall.
+  const budgetMinutes = Number(valueOf('minutes') || 125);
   const startedAt = Date.now();
   const deadlineAt = startedAt + budgetMinutes * 60_000;
   let deadlineHit = false;
