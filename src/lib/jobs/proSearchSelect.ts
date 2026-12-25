@@ -80,8 +80,28 @@ export const PRO_COMPANY_COLUMNS = [
   "domain",
 ] as const;
 
+/** The named columns with no embed. This is what a read through a RELATION FUNCTION must ask for. */
+export const PRO_SELECT_NO_COMPANIES = PRO_JOB_COLUMNS.join(", ");
+
 /** What the Pro query asks for: the named columns plus the same companies embed `*` carried. */
-export const PRO_SELECT = `${PRO_JOB_COLUMNS.join(", ")}, companies(${PRO_COMPANY_COLUMNS.join(", ")})`;
+export const PRO_SELECT = `${PRO_SELECT_NO_COMPANIES}, companies(${PRO_COMPANY_COLUMNS.join(", ")})`;
+
+/**
+ * The Pro select for one read (25 Dec 2026).
+ *
+ * THE EMBED IS ONLY VALID ON THE TABLE. An industry filter or a pill replaces the relation with a function that returns
+ * SETOF public.jobs, and a function has no embedded relationship: `companies(...)` on that relation answers a PostgREST
+ * embed error, so the route's ladder re-runs the whole query without it (`isEmbedUnsupported`, search/route.ts:1971).
+ * Every Pro search with an industry filter or a pill therefore paid one failed round trip before the real one. This is
+ * the same query the retry would have sent, one round trip earlier.
+ *
+ * The 42703 fallback keeps its meaning: on the table a wrong column name still falls back to `*` WITH the embed, and on
+ * a relation it falls back to a bare `*`, which is the only thing a function can answer.
+ */
+export function proSelectFor(options: { relationRpc: boolean; fellBack: boolean }): string {
+  if (options.relationRpc) return options.fellBack ? "*" : PRO_SELECT_NO_COMPANIES;
+  return options.fellBack ? PRO_SELECT_STAR : PRO_SELECT;
+}
 
 /**
  * The select this replaced. Kept for the 42703 retry: if the named list names a column the table does not have, the
