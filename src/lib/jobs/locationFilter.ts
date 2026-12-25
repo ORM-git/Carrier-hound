@@ -1,4 +1,5 @@
 import { TRUSTED_CITIES } from "@/lib/geo/cities";
+import { normalizeUserCountries } from "@/lib/jobs/eligibility";
 
 /**
  * What a typed or picked location means as a filter.
@@ -12,6 +13,25 @@ import { TRUSTED_CITIES } from "@/lib/geo/cities";
  * So a value resolves to a set of substrings, taken from the same city registry the radar uses, and the query ORs
  * them. One list, so the radar and the filter cannot disagree about what a city is.
  */
+
+/**
+ * The country code a place filter is scoped to, resolved ONCE, by the same normaliser the country clause uses.
+ *
+ * The clause accepts codes and names alike - `normalizeUserCountries([raw]).codes`, which is what turns "India" into
+ * IN - so a predicate comparing the raw string to the stored code drops every row the clause just admitted. Measured
+ * shape (19 Dec, the same empty page the country clause's own comment records): `country=India&location=Kota` matched
+ * Indian rows in SQL and then served none of them. "any" and "all" are the bar's own clears, so they scope nothing.
+ *
+ * Resolve here, once, and pass the code to `locationAdmitsRow`. A second normaliser inside the predicate is how the
+ * two spellings drift apart again.
+ */
+export function resolvePlaceCountryCode(raw?: string | null): string {
+  const value = String(raw ?? "").trim();
+  if (!value) return "";
+  if (/^(all|any|anywhere|worldwide)$/i.test(value)) return "";
+  const codes = normalizeUserCountries([value]).codes;
+  return codes.length > 0 ? String(codes[0]).toUpperCase() : "";
+}
 
 export interface ResolvedLocationFilter {
   /** "remote" keeps the caller's existing remote clause; "patterns" means match any of these substrings. */

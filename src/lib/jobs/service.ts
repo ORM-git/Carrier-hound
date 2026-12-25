@@ -1,5 +1,5 @@
 import { trackFeedImpression } from "@/lib/analytics/userEvents";
-import { filterRowsByLocation, locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
+import { filterRowsByLocation, locationOrClause, resolveLocationFilter, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
@@ -1951,7 +1951,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       };
       // The pool read's clause is a substring prefilter, so it also returns rows from other places whose text contains
       // the pattern. The same authority the routes use decides what this path serves, before anything is ranked.
-      const admittedPoolRows = filterRowsByLocation(data || [], location, countryCode);
+      const admittedPoolRows = filterRowsByLocation(data || [], location, resolvePlaceCountryCode(countryCode));
       const mappedJobs: LiveJob[] = admittedPoolRows.map((row: any) =>
         poolRowToLiveJob(row, { isPro, scoredAt, freeCardScore })
       );
