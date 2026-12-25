@@ -145,8 +145,10 @@ const WIDE_ROW = {
   canonical_domain: "acme.example",
   description: "We are hiring a controls engineer. PLC and SCADA. 5+ years of experience required.",
   skills: ["plc", "scada", "python"],
-  min_experience_years: 5,
-  max_experience_years: 8,
+  // The pair the select names (25 Dec 2026). Stated on the old names here, the projected answer would lose them while
+  // the `*` answer kept them, and the equality cell - the whole point of this file - would fail.
+  experience_years_min: 5,
+  experience_years_max: 8,
   applicant_count: 12,
   // The one omitted column the payload actually reads: sponsorLikely is built from it, so the equality test has to
   // bind it or a list that drops it would pass by construction. Live on 690,114 of 760,756 rows (681,419 active).
