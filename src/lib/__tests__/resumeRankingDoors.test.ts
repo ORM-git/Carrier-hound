@@ -143,14 +143,17 @@ describe("loadResumeProfileForRanking reads both doors", () => {
 
   // Owner, 16 Dec: the two doors are now read together rather than one after the other, so the preference order has to
   // be proved as a rule instead of a side effect of sequencing. Two cases, both doors holding a usable resume that
-  // disagrees with the other: the onboarding answer must win whichever read resolves first.
-  it("the onboarding answer wins whichever door resolves first", async () => {
+  // disagrees with the other: the newer door's answer must win whichever read resolves first.
+  it("the newer door's answer wins whichever door resolves first", async () => {
     const rows = {
       candidate: candidateRow({ skills: ["SQL"] }),
       pointer: { storage_path: PATH },
       onboardingProfile: {
         parse_status: "parsed",
         source_storage_path: PATH,
+        // Newer than the candidate fixture's confirmed_at (2026-11-20): precedence is freshness, so a cell that means
+        // "the onboarding row answers" has to date it newer than the other door, not merely present.
+        parsed_at: "2026-12-01T00:00:00Z",
         profile: { ...EMPTY_RESUME_PROFILE, skills: ["COBOL"], jobTitles: ["Mainframe Developer"], preferredRoles: [], yearsOfExperience: 9 },
       },
     };
@@ -176,6 +179,7 @@ describe("loadResumeProfileForRanking reads both doors", () => {
     const onboardingProfile = {
       parse_status: "parsed",
       source_storage_path: PATH,
+      parsed_at: "2026-12-01T00:00:00Z",
       profile: { ...EMPTY_RESUME_PROFILE, skills: ["COBOL"], jobTitles: ["Mainframe Developer"], preferredRoles: [], yearsOfExperience: 9 },
     };
     const onlyOnboarding = await loadResumeProfileForRanking(
@@ -193,13 +197,16 @@ describe("loadResumeProfileForRanking reads both doors", () => {
     expect(onlyCandidate).toEqual(profileFromCandidateRow(candidateRow()));
   });
 
-  it("onboarding wins when both doors hold a resume", async () => {
+  it("the newer onboarding profile wins when both doors hold a resume", async () => {
     const admin = fakeAdmin({
       candidate: candidateRow({ skills: ["SQL"] }),
       pointer: { storage_path: PATH },
       onboardingProfile: {
         parse_status: "parsed",
         source_storage_path: PATH,
+        // Newer than the candidate fixture's confirmed_at (2026-11-20): precedence is freshness, so a cell that means
+        // "the onboarding row answers" has to date it newer than the other door, not merely present.
+        parsed_at: "2026-12-01T00:00:00Z",
         profile: { ...EMPTY_RESUME_PROFILE, skills: ["COBOL"], jobTitles: ["Mainframe Developer"], preferredRoles: [], yearsOfExperience: 9 },
       },
     });
