@@ -4240,6 +4240,9 @@ async function getHandler(
           country: displayCountry(row.country_code, row.country),
           type: wireJobType(row.job_type),
           directSource: Boolean(row.verified ?? true),
+          // The body read above already resolved this row's text from both places it lives, so "empty" here is the same
+          // fact the detail page prints after the tap. Computed before leanProListFields strips the description.
+          thinDescription: !String(row.description || "").trim(),
           applyUrl: row.apply_url || "",
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Derived from the FULL row BEFORE the lean strip (the client used to compute these from the row's own skills/description).

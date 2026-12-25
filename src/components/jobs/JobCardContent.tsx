@@ -376,6 +376,20 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       {job.title}
                                     </h2>
 
+                                    {/* Main, 23 Dec 2026: a row whose posting body we do not hold should say so before the tap,
+                                        not after it. The detail page already tells the truth once you are in it; this is the same fact
+                                        one step earlier, so nobody spends a tap to find an empty posting. Only printed when the row is
+                                        known to have no body - the flag is set server-side from the same read that fills the body. */}
+                                    {job.thinDescription === true && (
+                                      <span
+                                        data-testid="card-thin-description"
+                                        title="The source posting carries no description; the full details are on the original listing."
+                                        className="inline-flex items-center h-5 px-1.5 rounded text-[11px] font-medium border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] leading-none self-start"
+                                      >
+                                        No description from the source
+                                      </span>
+                                    )}
+
                                     {/* Company and category/type pills */}
                                     {/* One line, always. With flex-wrap inside a fixed h-5 row, a long company name pushed
                                         the category pill onto a second line that painted over the location row below it

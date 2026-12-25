@@ -134,6 +134,10 @@ export interface LiveJob {
   /** The posting states visa sponsorship is available (work_authorization_requirements.sponsorship.status ===
    *  "stated_yes"). Pro rows only, and only when the posting says so: 378 of 689k active rows on 14 Dec. */
   sponsorLikely?: boolean;
+  /** The posting body we hold is empty for this row - neither jobs.description nor job_descriptions.description_text.
+   *  Set on the page rows from the same read that fills `description`, so the card can say so before the tap instead of
+   *  the detail page saying it after (Main, 23 Dec 2026). Absent means "not known to be thin", never "has a body". */
+  thinDescription?: boolean;
   company_id?: string | null;
   companyId?: string | null;
   companyGroupId?: string | null;
