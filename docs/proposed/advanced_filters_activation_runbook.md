@@ -17,3 +17,7 @@ Everything here is OFF by default. Nothing below is authorized yet. The owner ru
 3. MANDATORY before turning CM_PREFERRED_SKILLS_RANKING or the saved-constraints gate ON: bump MATCH_SCORE_VERSION in the same release, so every browser drops its old cached scores. Then verify a real refetch: load the feed after deploy and confirm cards show freshly computed scores, not cached ones. Showing stale numbers is not an accepted option.
 4. Only then flip the flag. Check GET /api/jobs/capabilities reports the expected values.
 5. Rollback: set the flags OFF. Bump the version again if scores were shown while ON.
+
+## What the drawer actually sends for years (25 Dec 2026)
+
+The Experience control sends two params: `experience` (for example `3-5 Years`) **and** the bands derived from it, `yearsBands=3-5` - `src/lib/jobs/service.ts` derives the second from the first before the request goes out. The server reads only `yearsBands`; `experience` reaches no clause on either route. So if the drawer is ever changed to send `experience` alone, the years filter silently stops filtering and nothing errors - the same failure class as a band token being dropped on the way to the query.
