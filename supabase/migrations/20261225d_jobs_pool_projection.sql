@@ -34,7 +34,6 @@ CREATE TABLE IF NOT EXISTS public.job_pool (
   job_id                  uuid PRIMARY KEY REFERENCES public.jobs(id) ON DELETE CASCADE,
   posted_at               timestamptz,
   first_seen_at           timestamptz,
-  work_model              text,
   remote                  boolean,
   remote_scope            text,
   remote_eligibility      text,
@@ -73,6 +72,7 @@ grant select, insert, update, delete on table public.job_pool to service_role;
 CREATE INDEX IF NOT EXISTS job_pool_place_posted_idx
   ON public.job_pool (place_key, posted_at DESC NULLS LAST);
 
--- The no-city and work-model shapes, and the canary's own group-by.
-CREATE INDEX IF NOT EXISTS job_pool_work_model_posted_idx
-  ON public.job_pool (work_model, posted_at DESC NULLS LAST);
+-- The no-city shape.
+CREATE INDEX IF NOT EXISTS job_pool_no_city_posted_idx
+  ON public.job_pool (posted_at DESC NULLS LAST)
+  WHERE place_key IS NULL;

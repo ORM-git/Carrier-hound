@@ -56,18 +56,17 @@ BEGIN
   END IF;
 
   INSERT INTO public.job_pool (
-    job_id, posted_at, first_seen_at, work_model, remote, remote_scope, remote_eligibility,
+    job_id, posted_at, first_seen_at, remote, remote_scope, remote_eligibility,
     job_type, title, location, country_code, city, place_key, category,
     job_function_category, job_function_section, salary_min, salary_max, pool_updated_at
   ) VALUES (
-    NEW.id, NEW.posted_at, NEW.first_seen_at, NEW.work_model, NEW.remote, NEW.remote_scope, NEW.remote_eligibility,
+    NEW.id, NEW.posted_at, NEW.first_seen_at, NEW.remote, NEW.remote_scope, NEW.remote_eligibility,
     NEW.job_type, NEW.title, NEW.location, NEW.country_code, NEW.city, lower(btrim(NEW.city)), NEW.category,
     NEW.job_function_category, NEW.job_function_section, NEW.salary_min, NEW.salary_max, now()
   )
   ON CONFLICT (job_id) DO UPDATE SET
     posted_at             = EXCLUDED.posted_at,
     first_seen_at         = EXCLUDED.first_seen_at,
-    work_model            = EXCLUDED.work_model,
     remote                = EXCLUDED.remote,
     remote_scope          = EXCLUDED.remote_scope,
     remote_eligibility    = EXCLUDED.remote_eligibility,
@@ -91,7 +90,7 @@ $$;
 DROP TRIGGER IF EXISTS trg_job_pool_sync ON public.jobs;
 CREATE TRIGGER trg_job_pool_sync
   AFTER INSERT OR UPDATE OF
-    status, is_active, posted_at, first_seen_at, work_model, remote, remote_scope, remote_eligibility,
+    status, is_active, posted_at, first_seen_at, remote, remote_scope, remote_eligibility,
     job_type, title, location, country_code, city, category,
     job_function_category, job_function_section, salary_min, salary_max
   OR DELETE

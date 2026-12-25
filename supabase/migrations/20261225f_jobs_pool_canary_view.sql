@@ -13,26 +13,18 @@
 --    missed something. It must be 0 after the backfill and must not grow.
 -- 2. drift_narrow_orphan: narrow rows with no active job. Must be 0; a non-zero value means a delete path bypassed
 --    the trigger (a TRUNCATE, a disabled trigger, a bulk load with triggers off).
--- 3. The population itself, per work_model and per place key, plus the no-city bucket, so a shape that starts
+-- 3. The population itself, per place key, plus the no-city bucket, so a shape that starts
 --    returning nothing can be traced to a population change rather than a code change.
--- 4. work_model_populated: how many narrow rows actually carry a work_model. The read path must not assume it.
 --
 -- Cost: three counts over jobs (index-only on the PK plus a status predicate) and two group-bys on a table with a
--- (work_model, posted_at) index. It is a read-only view, so nothing runs it unless asked.
+-- (place_key, posted_at) index. It is a read-only view, so nothing runs it unless asked.
 --
 -- Access. Views are tables for grants, and an ordinary view runs as its OWNER, so RLS on job_pool does not gate them
 -- (10 of the 11 views already in this tree are plain views with grants rather than security_invoker, so this follows
 -- the tree's own pattern). The reader is a service-role script; anon and authenticated have no business seeing the
 -- corpus census, so they lose it here.
-revoke all on table public.job_pool_canary from public, anon, authenticated;
-revoke all on table public.job_pool_by_work_model from public, anon, authenticated;
-revoke all on table public.job_pool_top_places from public, anon, authenticated;
-grant select on table public.job_pool_canary to service_role;
-grant select on table public.job_pool_by_work_model to service_role;
-grant select on table public.job_pool_top_places to service_role;
-
--- ROLLBACK: DROP VIEW IF EXISTS public.job_pool_canary; DROP VIEW IF EXISTS public.job_pool_by_work_model;
---           DROP VIEW IF EXISTS public.job_pool_top_places;
+-- The grants go AFTER the views exist. Revoking on a view that has not been created yet is a hard error, so the
+-- block used to sit above the CREATEs and this file could not apply anywhere, production included (25 Dec).
 
 CREATE OR REPLACE VIEW public.job_pool_canary AS
 SELECT
@@ -43,20 +35,20 @@ SELECT
      WHERE NOT EXISTS (SELECT 1 FROM public.jobs j
                         WHERE j.id = p.job_id AND j.status = 'active' AND j.is_active IS NOT FALSE)) AS drift_narrow_orphan,
   (SELECT count(*) FROM public.job_pool)                                               AS narrow_rows,
-  (SELECT count(*) FROM public.job_pool WHERE place_key IS NULL)                        AS no_place_key,
-  (SELECT count(*) FROM public.job_pool WHERE work_model IS NOT NULL)                   AS work_model_populated;
+  (SELECT count(*) FROM public.job_pool WHERE place_key IS NULL)                        AS no_place_key;
 
--- The two group-bys the script prints, as separate views so the canary stays one row of scalars above and the
+-- The place group-by the script prints, as its own view so the canary stays one row of scalars above and the
 -- per-bucket numbers can be read on their own.
-CREATE OR REPLACE VIEW public.job_pool_by_work_model AS
-SELECT COALESCE(work_model, '(none)') AS work_model, count(*) AS rows
-FROM public.job_pool
-GROUP BY 1
-ORDER BY rows DESC;
-
 CREATE OR REPLACE VIEW public.job_pool_top_places AS
 SELECT COALESCE(place_key, '(no city)') AS place_key, count(*) AS rows
 FROM public.job_pool
 GROUP BY 1
 ORDER BY rows DESC
 LIMIT 40;
+
+revoke all on table public.job_pool_canary from public, anon, authenticated;
+revoke all on table public.job_pool_top_places from public, anon, authenticated;
+grant select on table public.job_pool_canary to service_role;
+grant select on table public.job_pool_top_places to service_role;
+
+-- ROLLBACK: DROP VIEW IF EXISTS public.job_pool_canary; DROP VIEW IF EXISTS public.job_pool_top_places;

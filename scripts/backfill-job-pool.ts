@@ -27,7 +27,7 @@
 import { createClient } from "@supabase/supabase-js";
 
 const COLUMNS =
-  "id, posted_at, first_seen_at, work_model, remote, remote_scope, remote_eligibility, job_type, title, location, " +
+  "id, posted_at, first_seen_at, remote, remote_scope, remote_eligibility, job_type, title, location, " +
   "country_code, city, category, job_function_category, job_function_section, salary_min, salary_max";
 
 type JobRow = Record<string, unknown> & { id: string; city: string | null };
@@ -70,7 +70,7 @@ async function main() {
   let scanned = 0;
   let inserted = 0;
   let lastId = "";
-  const buckets = { withCity: 0, noCity: 0, withWorkModel: 0 };
+  const buckets = { withCity: 0, noCity: 0 };
 
   while (true) {
     if (limit > 0 && scanned >= limit) break;
@@ -101,7 +101,6 @@ async function main() {
       job_id: row.id,
       posted_at: row.posted_at ?? null,
       first_seen_at: row.first_seen_at ?? null,
-      work_model: row.work_model ?? null,
       remote: row.remote ?? null,
       remote_scope: row.remote_scope ?? null,
       remote_eligibility: row.remote_eligibility ?? null,
@@ -121,7 +120,6 @@ async function main() {
     for (const p of payload) {
       if (p.place_key) buckets.withCity += 1;
       else buckets.noCity += 1;
-      if (p.work_model) buckets.withWorkModel += 1;
     }
 
     if (!dryRun) {
@@ -140,7 +138,7 @@ async function main() {
 
   console.log(
     `${dryRun ? "DRY RUN" : "APPLIED"}: scanned ${scanned}, ${dryRun ? "would insert" : "offered"} ${inserted}; ` +
-      `with city ${buckets.withCity}, no city ${buckets.noCity}, work_model present ${buckets.withWorkModel}`,
+      `with city ${buckets.withCity}, no city ${buckets.noCity}`,
   );
 
   const after = await supabase.from("job_pool_canary").select("*").maybeSingle();

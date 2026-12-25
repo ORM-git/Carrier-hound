@@ -28,13 +28,12 @@ async function main() {
   }
   const supabase = createClient(url, key, { auth: { persistSession: false } });
 
-  const [totals, byWorkModel, topPlaces] = await Promise.all([
+  const [totals, topPlaces] = await Promise.all([
     supabase.from("job_pool_canary").select("*").maybeSingle(),
-    supabase.from("job_pool_by_work_model").select("*"),
     supabase.from("job_pool_top_places").select("*"),
   ]);
 
-  const missingView = [totals, byWorkModel, topPlaces].find((r) => r.error);
+  const missingView = [totals, topPlaces].find((r) => r.error);
   if (missingView?.error) {
     console.error(`Canary views are not readable: ${missingView.error.message}`);
     console.error("Apply 20261225f_jobs_pool_canary_view.sql first.");
@@ -48,7 +47,7 @@ async function main() {
   if (json) {
     console.log(
       JSON.stringify(
-        { totals: t, byWorkModel: byWorkModel.data ?? [], topPlaces: topPlaces.data ?? [] },
+        { totals: t, topPlaces: topPlaces.data ?? [] },
         null,
         2,
       ),
@@ -56,12 +55,8 @@ async function main() {
   } else {
     console.log(
       `job_pool: ${t.narrow_rows ?? 0} rows | drift missing ${driftMissing} | drift orphan ${driftOrphan} | ` +
-        `no place key ${t.no_place_key ?? 0} | work_model populated ${t.work_model_populated ?? 0}`,
+        `no place key ${t.no_place_key ?? 0}`,
     );
-    console.log("by work_model:");
-    for (const row of (byWorkModel.data || []) as { work_model: string; rows: number }[]) {
-      console.log(`  ${row.work_model}: ${row.rows}`);
-    }
     console.log("top places:");
     for (const row of (topPlaces.data || []) as { place_key: string; rows: number }[]) {
       console.log(`  ${row.place_key}: ${row.rows}`);
