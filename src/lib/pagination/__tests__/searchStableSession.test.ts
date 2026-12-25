@@ -342,9 +342,16 @@ describe("wire helpers", () => {
 describe("stable session x shared caches", () => {
   beforeEach(() => {
     rowsCache.reset();
+    // The in-memory exclusion has its own switch (25 Dec 2026): gating the keys on the RPC's flag made a shipped
+    // filter inert, because the route never calls that RPC. A cell that is about the exclusion path has to turn the
+    // keys on, or `excludedSkillKeys` is empty and the route is right to consult the cache.
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     process.env.CM_EXCLUDED_SKILLS_RPC = "1";
   });
-  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_RPC; });
+  afterEach(() => {
+    delete process.env.CM_EXCLUDED_SKILLS_KEYS;
+    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+  });
 
   it("a page with saved skill exclusions never consults the shared rows cache, so a cached row without skills cannot ignore the exclusion", async () => {
     // What the cache would hand back if it were asked: one row, no `skills` field, an id the reader has excluded.

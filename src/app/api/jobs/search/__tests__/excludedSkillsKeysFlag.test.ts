@@ -37,7 +37,7 @@ vi.mock("@supabase/supabase-js", () => {
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
 const NOW = Date.now();
-const mk = (id: string, o: Record<string, unknown>) => ({
+const mk = (id: string, o: Record<string, unknown> = {}) => ({
   id, title: "Backend Engineer", company: "Acme", location: "Pune, India", category: "engineering",
   remote: false, remote_scope: "onsite", remote_eligibility: null, country_code: "IN", job_type: "full-time",
   verified: true, posted_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
