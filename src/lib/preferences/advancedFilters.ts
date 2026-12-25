@@ -91,6 +91,20 @@ export function excludedSkillsRpcReady(value: string | undefined | null): boolea
   return value === "1";
 }
 
+/**
+ * Whether the SEARCH route applies excluded skills to the rows it already fetched (25 Dec 2026).
+ *
+ * Its own variable, deliberately: that route never calls `jobs_without_excluded_skills` - it filters in memory - so
+ * gating its keys on the RPC's flag made a shipped filter inert, and tying the two together means turning the filter
+ * off also turns off a database story it has nothing to do with. One variable, default off, so production can switch
+ * the filter on and back off in one step if a shape the tests do not cover turns up.
+ */
+export const EXCLUDED_SKILLS_KEYS_FLAG = "CM_EXCLUDED_SKILLS_KEYS";
+
+export function excludedSkillsKeysEnabled(value: string | undefined | null): boolean {
+  return value === "1";
+}
+
 // --- Server capability (what the server can honestly apply right now) ------------------------------
 export interface AdvancedCapabilities {
   /** Saved constraints are applied to the feed at all (the owner gate). With this false nothing below applies. */

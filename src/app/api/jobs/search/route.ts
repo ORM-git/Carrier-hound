@@ -14,7 +14,7 @@ import { PRO_SELECT, PRO_SELECT_STAR, isUndefinedColumnError } from "@/lib/jobs/
 import { readStoredDescriptions, resolveDescriptionRead, storedReadFromText } from "@/lib/jobs/descriptionRead";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsKeysEnabled, EXCLUDED_SKILLS_KEYS_FLAG, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -777,8 +777,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // that only runs when the keys are non-empty. Until that is identified, the gate is back and the route is inert
     // for a saved exclusion, which is a wrong list but not an error card. The wrapper stays: when the gate is lifted
     // again the filter still cannot 500 on a row.
+    // The keys are gated on their own variable (25 Dec 2026), not on the RPC's: this route never calls that RPC - it
+    // filters the rows it already fetched - so gating the keys on it made a shipped filter inert while protecting
+    // nothing. CM_EXCLUDED_SKILLS_KEYS=1 turns the filter on; CM_EXCLUDED_SKILLS_RPC still gates the RPC, which this
+    // route does not use. Default off, so production can put it back in one variable.
     const excludedSkillKeys =
-      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+      hasServiceKey && excludedSkillsKeysEnabled(getRuntimeEnv(EXCLUDED_SKILLS_KEYS_FLAG, cfEnv)) ? excludedParse.keys : [];
     // The throw that made this route answer 500 for any excludedSkills value on 14 Dec (ef04af16) was never
     // reproduced, and a filter must never turn a feed into an error card. So the exclusion runs behind this wrapper:
     // if it throws on a row shape we have not seen, the row is kept and the route still answers.

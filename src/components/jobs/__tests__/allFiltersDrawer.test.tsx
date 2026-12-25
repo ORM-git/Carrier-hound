@@ -135,7 +135,7 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(screen.queryByText("Unavailable")).toBeNull();
   });
 
-  it("excluded skills are stored but say so honestly while the database function is missing", async () => {
+  it("excluded skills are stored but say so honestly while the filter is not applied", async () => {
     const prefs = { roles: [], preferredIndustries: [], excludedIndustries: [], preferredCompanyTypes: [], excludedCompanyTypes: [], preferredSkills: [], excludedSkills: [], preferenceExclusions: {} } as any;
     const onSavePreferences = vi.fn(async (_next: any) => {});
     open({}, vi.fn(), vi.fn(), {
@@ -144,7 +144,7 @@ describe("All Filters drawer (desktop, four sections)", () => {
       accountPlan: "pro",
       capabilities: { industryFilter: true, companyTypeFilter: true, titleExclusions: true, preferredSkillsRanking: true, excludedSkillsFilter: false },
     });
-    expect(screen.getByText(/Saved, but not applied to your feed yet: filtering by excluded skill/)).toBeTruthy();
+    expect(screen.getByText(/Saved, but not applied to your feed yet: this filter does not change the list/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Add Excluded skills"), { target: { value: "Salesforce" } });
     fireEvent.submit(screen.getByLabelText("Add Excluded skills").closest("form")!);
     fireEvent.click(screen.getByText("Confirm"));

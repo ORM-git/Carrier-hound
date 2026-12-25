@@ -1015,15 +1015,17 @@ export default function AllFiltersDrawer({
                 <div className={CARD}>
                   {preferredSkillsAvailable &&
                     tagList("Preferred skills", prefDraft.preferredSkills, (v) => setPrefDraft((p) => ({ ...p, preferredSkills: v })), "Skills you want more of. Pro ordering moves jobs that list them up.")}
-                  {/* Excluded skills are stored now and applied once the database function exists: the control is
-                      shown with the truth rather than as a stub that pretends it filters. */}
+                  {/* Excluded skills are saved either way; whether they are APPLIED is the server's answer, and the
+                      sentence below states it. The old copy said a database function was "not deployed" - that function
+                      exists in production and is unreachable, and the search route never calls it, so the sentence sent
+                      anyone who read it after the wrong thing (25 Dec 2026). */}
                   {tagList(
                     "Excluded skills",
                     prefDraft.excludedSkills,
                     (v) => setPrefDraft((p) => ({ ...p, excludedSkills: v })),
                     excludedSkillsAvailable
                       ? "Hides jobs that list one of these skills. Jobs with no skill data stay in."
-                      : "Saved, but not applied to your feed yet: filtering by excluded skill needs a database function that is not deployed."
+                      : "Saved, but not applied to your feed yet: this filter does not change the list you are looking at."
                   )}
                 </div>
               )}
