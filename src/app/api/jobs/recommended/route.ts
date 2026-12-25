@@ -3366,10 +3366,16 @@ async function getHandler(
       // rung and never at the place by name, because the order is the ladder's (a job type and a level open before the
       // place does); the header and the body then name whichever rung actually served. Bounded to one rung per answer by
       // the block below, and never attempted on a degraded answer, which has its own single widening.
-      const placeFilterSet = Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all");
+      // Owner, 25 Dec 2026, via main: the gate was scoped to a place, and that scope was the same defect one filter
+      // over. A reader who asked for contract roles in a corpus of full-time rows got the bare empty list, with the
+      // job-type rung one read away and the page never asking for it - the reader reads "the product is empty" for a
+      // reason that has nothing to do with the product. The gate is for the EMPTY PAGE, not for the filter that
+      // produced it, so it asks the only question that matters: did page one serve anything at all. What keeps it
+      // honest is unchanged - declaredOrder is only the filters this reader actually set, so a page one with nothing
+      // to step stays the empty list it is, and a page that served nothing because its reads failed is degraded and
+      // never reaches here.
       if (
         !rungWalk &&
-        placeFilterSet &&
         from === 0 &&
         !feedCursor && !rankedCursor && !dbCursor && !tailCursor &&
         !degradedReason && !poolWindowServed &&
@@ -3378,7 +3384,7 @@ async function getHandler(
       ) {
         rungWalk = true;
         rungWalkStart = null;
-        log.warn("Page one served nothing for the reader's place; stepping the ladder in this answer", { rungs: declaredOrder, page, pageSize });
+        log.warn("Page one served nothing; stepping the ladder in this answer", { rungs: declaredOrder, page, pageSize });
       }
       // The rung batch: ONE rung, read from the same keyset anchor, in ladder order, never skipping. A rung that is dry
       // below the anchor is passed over only because it served nothing (so the page still shows a single rung), and the

@@ -1,0 +1,234 @@
+// The ladder walk harness for /api/jobs/recommended.
+//
+// Every ladder decision in this route is a decision about a WALK, not about one answer: a page hands a rung to the
+// cursor, the next request walks it from an anchor, and the page in between is what the reader actually sees. So this
+// file drives the route request by request and records the page each rung renders - which rows, which rung the page
+// says gave way, what each row claims about itself, and whether the page promises another one.
+//
+// It exists for the empty-page gate: a page one that serves nothing must step the ladder instead of answering a bare
+// empty list. A gate is only right if the page it produces shows ONE rung, names that rung, and promises the next one
+// honestly, so the harness asserts exactly that on every page of every walk rather than on the one page a cell names.
+//
+// Mocked Supabase only (same evaluation approach as route.test.ts and tierContinuation.test.ts); never a real database.
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { isCompanyMarkRead as isCompanyMark } from "./jobsReadLabel";
+
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
+
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0 }));
+
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const preds: Array<(r: any) => boolean> = [];
+    const orders: Array<{ col: string; asc: boolean }> = [];
+    let range: [number, number] | null = null;
+    let isCompanyMarkRead = false;
+    const run = () => {
+      if (table.startsWith("jobs")) {
+        state.jobQueries += 1;
+        if (!isCompanyMarkRead) state.poolQueries += 1;
+      }
+      let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
+      data.sort((a, b) => {
+        for (const o of orders) {
+          if (a[o.col] === b[o.col]) continue;
+          if (a[o.col] == null) return 1;
+          if (b[o.col] == null) return -1;
+          return (a[o.col] > b[o.col] ? 1 : -1) * (o.asc ? 1 : -1);
+        }
+        return 0;
+      });
+      if (range) data = data.slice(range[0], range[1] + 1);
+      return { data, error: null };
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "select") return (cols: string) => ((isCompanyMarkRead = isCompanyMarkRead || isCompanyMark(cols)), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((isCompanyMarkRead = isCompanyMarkRead || c === "id"), preds.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
+        if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
+        if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
+        // A relaxed rung's read carries the complement of its strict dimension. Without these the fake would silently
+        // ignore the exclusion and a rung that re-serves a strict row would still look green.
+        if (prop === "not") return (c: string, op: string, v: unknown) => (preds.push((r) => evalPostgrestNode(`${c}.${op}.${v}`, r) === false), b);
+        if (prop === "gte") return (c: string, v: any) => (preds.push((r) => r[c] != null && r[c] >= v), b);
+        if (prop === "gt") return (c: string, v: any) => (preds.push((r) => r[c] != null && r[c] > v), b);
+        if (prop === "lt") return (c: string, v: any) => (preds.push((r) => r[c] != null && r[c] < v), b);
+        if (prop === "lte") return (c: string, v: any) => (preds.push((r) => r[c] != null && r[c] <= v), b);
+        if (prop === "is") return (c: string, v: any) => (preds.push((r) => (v === "null" ? r[c] == null : String(r[c]) === String(v))), b);
+        if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
+        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async (t: string) => {
+      if (t === "tok-free") return { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null };
+      return { data: { user: null }, error: { message: "invalid" } };
+    } },
+    from,
+  };
+  return { createClient: () => client };
+});
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+const DAY = 864e5;
+const base = Date.now() - 5 * DAY;
+const UID = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+const job = (id: string, o: Record<string, unknown>) => ({
+  id, company: `Co ${id}`, company_id: `co_${id}`, category: "engineering", remote: false, remote_scope: "onsite", job_type: "full-time",
+  salary_min: 100000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$100k - $120k",
+  source_type: "direct", source: "direct", status: "active", is_active: true,
+  posted_at: new Date(base).toISOString(), created_at: new Date(base).toISOString(), ...o,
+});
+
+// Full-time engineering rows in India. The reader below asks for contract roles, so the strict pool is empty and the
+// job-type rung is the first thing that can answer - the shape the empty-page gate is about.
+const FT1 = job(UID(1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(base + 2 * DAY).toISOString() });
+const FT2 = job(UID(2), { title: "Backend Developer", location: "Pune, India", country_code: "IN", country: "IN", posted_at: new Date(base + DAY).toISOString() });
+
+let GET: (r: Request) => Promise<Response>;
+
+type Page = {
+  n: number;
+  ids: string[];
+  /** The rungs the page says gave way, from `relaxed.rungs`. Empty on a strict page. */
+  rungs: string[];
+  /** The reader-facing names for those rungs, from `relaxed.labels`. */
+  labels: string[];
+  /** Each row's own claim about itself, from `tierProvenance.relaxations`. */
+  rowRungs: string[][];
+  hasNextPage: boolean;
+  nextCursor: string | null;
+  /** The rung the cursor hands on, read out of the cursor the page returned. */
+  cursorRung: string | null;
+  degraded: string | null;
+};
+
+const onePage = async (qs: string, cursor: string | null, pageSize: number): Promise<Page & { body: any }> => {
+  const url = `http://localhost/api/jobs/recommended?pageSize=${pageSize}&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+  const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
+  const body = await res.json();
+  return {
+    n: 0,
+    ids: (body.jobs || []).map((j: any) => j.id),
+    rungs: body.relaxed?.rungs ?? [],
+    labels: body.relaxed?.labels ?? [],
+    rowRungs: (body.jobs || []).map((j: any) => j.tierProvenance?.relaxations ?? []),
+    hasNextPage: Boolean(body.hasNextPage),
+    nextCursor: body.nextCursor ?? null,
+    cursorRung: body.nextCursor ? (parseFeedTailCursor(body.nextCursor)?.rung ?? null) : null,
+    degraded: body.degraded ?? null,
+    body,
+  };
+};
+
+/**
+ * Drive the route from page one until the cursor stops or the cap is reached, and record every page it renders.
+ * This is the harness: a cell that needs to know what a rung looks like to a reader asks this, not the payload of one
+ * hand-picked request.
+ */
+const walk = async (qs = "", opts: { pageSize?: number; max?: number } = {}): Promise<Page[]> => {
+  const pageSize = opts.pageSize ?? 50;
+  const pages: Page[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < (opts.max ?? 8); i++) {
+    const p = await onePage(qs, cursor, pageSize);
+    pages.push({ ...p, n: i + 1 });
+    if (!p.nextCursor) break;
+    cursor = p.nextCursor;
+  }
+  return pages;
+};
+
+/** A page's own words, for a failure message: what the reader would have seen. */
+const render = (pages: Page[]) => pages.map((p) =>
+  `page ${p.n}: ${p.ids.length} row(s)${p.ids.length ? ` [${p.ids.join(", ")}]` : ""}` +
+  `${p.rungs.length ? ` rung=${p.rungs.join("+")} label=${p.labels.join("+")}` : " strict"}` +
+  `${p.cursorRung ? ` -> hands on ${p.cursorRung}` : ""} hasNextPage=${p.hasNextPage}` +
+  `${p.degraded ? ` degraded=${p.degraded}` : ""}`
+).join("\n");
+
+/**
+ * The invariants every ladder page must keep, checked on every page of every walk rather than on the page a cell
+ * happens to name. Each one is a way a page can be wrong while its row count still looks right.
+ */
+const expectHonestPages = (pages: Page[]) => {
+  const seen = new Set<string>();
+  for (const p of pages) {
+    // 1. One rung per page. Two rungs on one page is a page whose header cannot name what the reader is looking at.
+    expect(p.rungs.length, `page ${p.n} names more than one rung: ${render(pages)}`).toBeLessThanOrEqual(1);
+    // 2. Every row on a rung page claims the same rung the page claims. A row that names a different one is a row the
+    //    header lies about.
+    for (const rr of p.rowRungs) {
+      if (p.rungs.length === 1) expect(rr, `page ${p.n} row provenance ${JSON.stringify(rr)} vs page ${JSON.stringify(p.rungs)}: ${render(pages)}`).toEqual(p.rungs);
+      else expect(rr, `a strict page carries a row with provenance ${JSON.stringify(rr)}: ${render(pages)}`).toEqual([]);
+    }
+    // 3. No row served twice across the walk. A repeated row is the walk failing to advance, whatever it promises.
+    for (const id of p.ids) {
+      expect(seen.has(id), `row ${id} served twice: ${render(pages)}`).toBe(false);
+      seen.add(id);
+    }
+    // 4. An empty page is the end of the list, unless the page itself says a read did not answer (degraded), where
+    //    "we do not know" is the honest answer and hasNextPage true is correct.
+    if (p.ids.length === 0 && !p.degraded) {
+      expect(p.hasNextPage, `page ${p.n} is empty and promises another: ${render(pages)}`).toBe(false);
+    }
+  }
+};
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+  });
+  GET = (await import("@/app/api/jobs/recommended/route")).GET;
+}, 30000);
+
+beforeEach(() => {
+  process.env.TIER_CONTINUATION_ENABLED = "true";
+  state.jobQueries = 0;
+  state.poolQueries = 0;
+  const jobs = [FT1, FT2];
+  state.tables = {
+    jobs, jobs_public: jobs, subscriptions: [],
+    // No country and no place: the only rung this reader can step is the job type they asked for.
+    user_preferences: [{ user_id: "u1", roles: [], experience_level: null, remote_preference: null, locations: [], employment_types: [], categories: [] }],
+  };
+});
+afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
+
+// Harness self-check, not a cell for any change: a reader whose strict filters match something gets the strict page,
+// and the harness has to be able to say so before anything it says about a rung page means anything.
+describe("the harness reads a strict page", () => {
+  it("serves the strict rows with no rung named and nothing relaxed", async () => {
+    const pages = await walk();
+    expect(pages).toHaveLength(1);
+    expect(pages[0].ids.sort()).toEqual([FT1.id, FT2.id].sort());
+    expect(pages[0].rungs).toEqual([]);
+    expect(pages[0].hasNextPage).toBe(false);
+    expectHonestPages(pages);
+  });
+});
+
+// The empty-page gate (main, 25 Dec 2026, from the owner's "jobright jaisa filter aur feed chahiye"): a page one that
+// serves nothing is not an honest empty state, it is a broken feed - the reader set a filter, the corpus has rows one
+// rung away, and the page answers nothing. The gate already stepped the ladder for a place; a job type with no
+// inventory is the same page and got the bare empty list.
+describe("page one that serves nothing steps the ladder", () => {
+  it("serves the job-type rung instead of an empty list when no place is set", async () => {
+    // The reader asks for contract roles; every row in the corpus is full-time. Strict read: nothing.
+    const pages = await walk("&jobType=contract");
+    expect(pages[0].ids.length, `page one served nothing: ${render(pages)}`).toBeGreaterThan(0);
+    // And it is the rung that answers, named on the page, with its rows claiming the same rung.
+    expect(pages[0].rungs).toEqual(["job_type"]);
+    expect(pages[0].labels).toEqual(["Job type"]);
+    expectHonestPages(pages);
+  });
+});
