@@ -2887,6 +2887,20 @@ function JobsPageInner() {
   // Load More / Retry: the user's own intent. Retry resumes the unfinished chain at the failed
   // continuation; otherwise one more bounded refill.
   const handleLoadMore = () => {
+    // A fallback page's cursor is not a way forward (23 Dec 2026, main's call). The page already refuses to adopt it as
+    // the reader's anchor - `if (!servedFallbackRows) cursorRef.current = ...` on the page-1 apply - because a fallback
+    // answer never walked the ranked list, so its cursor is the position the walk was already at. The click path used
+    // to adopt it anyway through `lastGoodCursorRef`, which is set for every answer that carries a cursor: the reader
+    // on a deadline-fallback page pressed Load More and continued a ranked walk from a recency anchor, so the list
+    // stopped growing while the button stayed on screen - measured live as 25 rows, no error, no end-of-list, a click
+    // that produced nothing. On a fallback page the way forward is the ranked read from the top, which is the same
+    // request the notice's "Try again" makes, so both controls now do the one thing that can produce the reader's list.
+    if (fallbackRows) {
+      setIsDegraded(false);
+      setLoadingJobs(true);
+      setRetryNonce((n) => n + 1);
+      return;
+    }
     // Re-probe the last cursor that produced rows when the page no longer holds one: asking is the reader's right, and
     // a response that cleared the cursor does not get to take it away.
     if (!cursorRef.current && lastGoodCursorRef.current) {
