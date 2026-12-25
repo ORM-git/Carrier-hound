@@ -1211,6 +1211,8 @@ async function getHandler(
     const cursorRungAnchor: RungAnchor | null = feedCursor?.rungAnchor ?? null;
     // Set when this batch walks a rung rather than the strict pool, and the rung it starts from (null = the first rung).
     let rungWalk = false;
+    // Whether this batch may fill a short page from more than one rung. Only an empty page one sets it (25 Dec 2026).
+    let shortPageFill = false;
     let rungWalkStart: Relaxation | null = null;
     // The rung the next request must walk, when this batch decided it (undefined = the page's own length decides).
     let rungWalkNext: Relaxation | null | undefined = undefined;
@@ -3484,6 +3486,13 @@ async function getHandler(
       ) {
         rungWalk = true;
         rungWalkStart = null;
+        // Page one came up empty, so this walk may fill the page from more than one rung (25 Dec 2026). This is the ONLY
+        // way a batch may mix rungs: a batch that continues from a cursor keeps the settled 15 Dec rule - one rung per
+        // batch, the rung in the cursor - because that rule exists so a continuation page stays coherent and the client
+        // can tell which filter gave way. Page one has no cursor to carry a rung, and an empty page one that stops at
+        // the first rung to serve two rows reads as the end of the list. Do not widen this flag: four cells in
+        // tierContinuation.test.ts pin the one-rung rule for every other batch.
+        shortPageFill = true;
         log.warn("Page one served nothing; stepping the ladder in this answer", { rungs: declaredOrder, page, pageSize });
       }
       // The rung batch: ONE rung, read from the same keyset anchor, in ladder order, never skipping. A rung that is dry
@@ -3506,7 +3515,7 @@ async function getHandler(
         // main): a flat 900ms sitting on top of a 2.5s read is how a short-page fix becomes a pool-timeout on a slow
         // afternoon. It never extends the deadline it is spending, and it is read before every extra rung.
         const shortPageDeadline = Math.min(Date.now() + SHORT_PAGE_WALK_BUDGET_MS, tierDeadline);
-        while (idx >= 0 && idx < declaredOrder.length && served.length < pageSize) {
+        while (idx >= 0 && idx < declaredOrder.length && (shortPageFill ? served.length < pageSize : served.length === 0)) {
           if (served.length > 0) {
             // Bounded on purpose: two extra rungs, and only while the response budget allows. A full page assembled
             // from five reads at a second each is worse than a short page that arrives in 300ms.
