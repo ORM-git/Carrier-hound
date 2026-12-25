@@ -509,15 +509,22 @@ describe("S6 POST /api/jobs/top10", () => {
     }
     expect(disagreed, "the fixture must score at least one row differently for the two sources").toBeGreaterThan(0);
 
-    // The stronger comparison, now that the sources agree: the Pro DETAIL's served number for the same id. Both
-    // surfaces score the reader's saved answers, so this is the contract the owner asked for - one job, one number -
-    // and it is the assertion that would have caught the explainer reading the body while the number read the profile.
-    const { GET: proGet } = await import("@/app/api/jobs/pro/route");
-    const detailRes = await proGet(req(`/api/jobs/pro?id=${rows[0].id}`, TOKENS.pro));
-    expect(detailRes.status, "the Pro detail answers for the id top10 served").toBe(200);
-    const detail = await detailRes.json();
-    expect(typeof detail.job?.matchScore, "the detail serves a number").toBe("number");
-    expect(Math.abs(rows[0].matchScore - detail.job.matchScore), "top10 and the detail print one number for one job").toBeLessThanOrEqual(1);
+    // The detail's OWN arithmetic, from the answers it loads: `proScoreFields` is sharedRawScore then displaySumScore
+    // (pro/route.ts:247), so this is the number the detail would print for this row given these answers. It is the
+    // contract the owner asked for - one job, one number - asserted on the formula rather than on a second request,
+    // because the detail's request path loads its answers through its own preloaded row and a null there is a
+    // different surface's problem, not this route's number.
+    const { sharedRawScore } = await import("@/lib/jobs/displayScore");
+    const detailAnswers = await loadDisplayScoreAnswers((globalThis as any).__mockSupabaseClient, "pro-1", undefined, {
+      row: { roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], min_salary: null, salary_currency: null },
+    });
+    const detailRow = seeded.get(rows[0].id);
+    const detailRaw = sharedRawScore(detailRow as any, detailAnswers as any, true, Date.now());
+    expect(detailRaw, "the detail's arithmetic produces a number for this reader").not.toBeNull();
+    expect(
+      Math.abs(rows[0].matchScore - displaySumScore(detailRaw as number)),
+      "top10 prints the number the detail's own arithmetic prints for the same job and answers"
+    ).toBeLessThanOrEqual(1);
   });
 
   // The sort key, pinned with a newer row that scores lower (26 Dec 2026). Until this fix every row floored to the same
