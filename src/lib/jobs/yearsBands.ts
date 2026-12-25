@@ -7,7 +7,22 @@
 import { buildRequiredYearsClause, type RequiredYearsRange } from "@/lib/jobs/requiredYears";
 
 export const EXPERIENCE_BANDS_FLAG = "EXPERIENCE_BANDS_ENABLED";
-export const experienceBandsEnabled = (v: string | undefined | null): boolean => v === "true";
+
+/**
+ * On unless the variable says otherwise (25 Dec 2026).
+ *
+ * It used to be `v === "true"`, and the variable was set nowhere - not in a wrangler file, not in an env file, not in
+ * SHIP_ON_FLAGS - so the bands had never run for a real reader: the Experience control rendered, the client sent
+ * `yearsBands`, and both routes ignored it. A switch that is off in every environment is not a rollout, it is dead
+ * code, and the filter it guarded looked shipped while changing nothing.
+ *
+ * The old path is not lost: an explicit false value turns the bands off, which is what a real rollout switch would
+ * look like if this ever needs one again. Only a named false value counts, so an unset variable and a typo in it both
+ * leave the bands on rather than silently disabling a filter the reader can see.
+ */
+const BANDS_OFF_VALUES = ["false", "0", "off", "no"];
+export const experienceBandsEnabled = (v: string | undefined | null): boolean =>
+  !(typeof v === "string" && BANDS_OFF_VALUES.includes(v.trim().toLowerCase()));
 export const YEARS_BANDS_PARAM = "yearsBands";
 
 export const YEARS_BANDS: Record<string, RequiredYearsRange> = {

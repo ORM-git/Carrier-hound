@@ -1073,6 +1073,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     let ftsDisabled = false;
     let relatedAppended = false;
+    /**
+     * Whether the read being built is the experience rung giving the years band away (25 Dec 2026).
+     *
+     * The band is applied as its own clause on every read, so a rung that only emptied a FilterBar field would build
+     * the strict query again. Set around the rung's own build and reset in a finally, because the clauses are applied
+     * while the builder is being constructed.
+     */
+    let rungDropsYearsBands = false;
     // Which of the four query shapes below actually ran. Only read by the ?diag=1 line further down, which exists so a
     // feed anomaly can be pinned from one load instead of from guesswork.
     let queryShape = "unset";
@@ -1114,7 +1122,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         .eq("is_active", true)
         .eq("status", "active");
 
-      if (yearsBandsExpr) query = query.or(yearsBandsExpr);
+      if (yearsBandsExpr && !rungDropsYearsBands) query = query.or(yearsBandsExpr);
+      // The experience rung serves the rows the band cannot see - the ones that state no years at all - so they appear
+      // BELOW the stated matches instead of being hidden. A row that states a different band is not served here: the
+      // reader asked a question about years and "states something else" is a different answer from "states nothing".
+      if (yearsBandsExpr && rungDropsYearsBands) {
+        query = query.or("and(min_experience_years.is.null,max_experience_years.is.null)");
+      }
 
       // The section and category predicates on the table itself, for the picks that do not need the title join. `.in()`
       // rather than an `or=` expression: it is the form the partial index can serve, and the key order of that index is the
@@ -2253,6 +2267,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // visible at the call site. The tail names them separately, because the tail does clear them.
     const plannedRungs: LadderRung[] = planRungs({
       job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
+      // The Experience band is a preference the reader ticked, so it opens early - but only on an EMPTY page: a band
+      // the corpus can answer must never be given away under a page that has rows.
+      experience: Boolean(yearsBandsExpr),
       seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
         || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
       place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
@@ -2364,6 +2381,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // widens the country, and every row it adds says which filter gave way.
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
+          // The band is not a FilterBar field; the rung drops it through `rungDropsYearsBands`, so this entry is empty.
+          experience: {},
           // The work model clears both clauses the strict filter applies, and the rung excludes the strict rows.
           // Both, not just `workModel`: with Remote ticked the strict query carries remote.eq.true as its own clause,
           // so clearing only the work-model or-list left the rung's query identical to the strict one and the rung did
@@ -2432,7 +2451,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             // out. Ask for more than the page needs when the predicate will run, so the page can still fill; the cap
             // keeps a rung from turning into a scan.
             const rungFetch = need + 1 + (isEligibilityFilterActive ? Math.min(need * 3, 75) : 0);
-            const rungQuery: any = buildSearchQuery(null, rungAnchor, rungFrom, rungFetch, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
+            let rungQuery: any;
+            rungDropsYearsBands = rung === "experience";
+            try {
+              rungQuery = buildSearchQuery(null, rungAnchor, rungFrom, rungFetch, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
+            } finally {
+              rungDropsYearsBands = false;
+            }
             // The offset belongs to the first rung read: the rows it skips are the ones the pages before this one
             // served, and every rung after this one starts at its own top.
             rungFrom = 0;
