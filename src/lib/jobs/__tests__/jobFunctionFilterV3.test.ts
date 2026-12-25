@@ -97,3 +97,57 @@ describe("jobFunctionFilterServable", () => {
     });
   });
 });
+
+// A filter value is a name in the definition, and the URL that carries it is typed by a person or copied from a chat.
+// The columns hold the definition's spelling and the comparison is exact, so the case of the parameter decided whether
+// the page answered: measured live on careermonke.com 25 Dec 2026, `jobFunctionCategory=Healthcare` returned jobs while
+// `healthcare` and `HEALTHCARE` each answered 200 with an empty list and no explanation.
+describe("jobFunctionFilterArgs resolves a name to the definition's spelling", () => {
+  it("answers the same category in any case", () => {
+    for (const value of ["Healthcare", "healthcare", "HEALTHCARE", "  HeAlThCaRe  "]) {
+      expect(jobFunctionFilterArgs({ category: value })).toEqual({
+        p_category: ["Healthcare"],
+        p_section: null,
+        p_pill: null,
+      });
+    }
+  });
+  it("resolves sections and pills the same way", () => {
+    expect(jobFunctionFilterArgs({ section: "clinical & regulatory" })).toEqual({
+      p_category: null,
+      p_section: ["Clinical & Regulatory"],
+      p_pill: null,
+    });
+    expect(jobFunctionFilterArgs({ pill: "backend engineer" })).toEqual({
+      p_category: null,
+      p_section: null,
+      p_pill: ["Backend Engineer"],
+    });
+  });
+  it("keeps a pill name with a comma whole even when it arrives in another case", () => {
+    expect(jobFunctionFilterArgs({ pill: "machine learning, deep learning" })).toEqual({
+      p_category: null,
+      p_section: null,
+      p_pill: ["Machine Learning, Deep Learning"],
+    });
+  });
+  it("resolves each level against its own list, never across levels", () => {
+    // "Healthcare" is a category and also the first word of sections and pills; a section value must stay a section.
+    const args = jobFunctionFilterArgs({ category: "healthcare", section: "healthcare it" });
+    expect(args).toEqual({ p_category: ["Healthcare"], p_section: ["Healthcare IT"], p_pill: null });
+  });
+  it("collapses two spellings of one name into one value", () => {
+    expect(jobFunctionFilterArgs({ category: "Product,product,PRODUCT" })).toEqual({
+      p_category: ["Product"],
+      p_section: null,
+      p_pill: null,
+    });
+  });
+  it("leaves a name the definition does not know alone rather than guessing at one", () => {
+    expect(jobFunctionFilterArgs({ category: "Astrology" })).toEqual({
+      p_category: ["Astrology"],
+      p_section: null,
+      p_pill: null,
+    });
+  });
+});

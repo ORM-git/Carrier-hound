@@ -15,7 +15,7 @@
  * a pill is a name in Jobright's list, not a search string.
  */
 
-import { knownPillNames } from "@/lib/jobs/jobFunctionTaxonomy";
+import { canonicalJobFunctionNames, canonicalPillName } from "@/lib/jobs/jobFunctionTaxonomy";
 
 export const JOB_FUNCTION_PILL_FILTER_FLAG = "JOB_FUNCTION_PILL_FILTER_ENABLED";
 export const JOB_FUNCTION_FILTER_RPC = "jobs_matching_job_function_filter";
@@ -54,7 +54,9 @@ export function parseJobFunctionNames(raw: string | null | undefined): string[] 
   // the Machine Learning names it answered nothing at all. A genuine list ("Sales Manager,Data Scientist") is not a
   // pill name, so it falls through to the split below unchanged.
   const whole = raw.trim().replace(/\s+/g, " ");
-  if (whole.length <= MAX_VALUE_LENGTH && !whole.includes(JOB_FUNCTION_LIST_SEPARATOR) && knownPillNames().has(whole)) {
+  // Asked case-insensitively (25 Dec 2026): the same name in another case is the same pill, and a comma inside it is
+  // still part of the name. `jobFunctionFilterArgs` resolves the spelling; this only has to decide the split.
+  if (whole.length <= MAX_VALUE_LENGTH && !whole.includes(JOB_FUNCTION_LIST_SEPARATOR) && canonicalPillName(whole)) {
     return [whole];
   }
   const separator = raw.includes(JOB_FUNCTION_LIST_SEPARATOR) ? JOB_FUNCTION_LIST_SEPARATOR : ",";
@@ -75,14 +77,36 @@ export type JobFunctionFilterArgs = {
 };
 
 /** The RPC arguments, or null when nothing was asked for. Empty arrays are sent as null so the SQL predicate is skipped. */
+/**
+ * A parsed list in the definition's own spelling, deduped after resolution (two spellings of one name are one value).
+ *
+ * The filter columns hold the definition's spelling and the comparison is exact, so a name that arrives in another
+ * case matched no rows and the page answered its empty card: measured live 25 Dec, `jobFunctionCategory=Healthcare`
+ * returned jobs and `jobFunctionCategory=healthcare` returned 200 with an empty list. The name means the same thing
+ * in any case, so it is resolved here, once, for every level and for every route that reads these params.
+ *
+ * A name the definition does not know is passed through untouched: it is not this function's job to decide what an
+ * unknown value means, and rewriting it would answer a page the reader did not ask for.
+ */
+function canonicalNames(names: string[], level: "categories" | "sections" | "pills"): string[] {
+  if (!names.length) return names;
+  const index = canonicalJobFunctionNames()[level];
+  const out: string[] = [];
+  for (const name of names) {
+    const resolved = index.get(name.toLowerCase()) ?? name;
+    if (!out.includes(resolved)) out.push(resolved);
+  }
+  return out;
+}
+
 export function jobFunctionFilterArgs(input: {
   category?: string | null;
   section?: string | null;
   pill?: string | null;
 }): JobFunctionFilterArgs | null {
-  const p_category = parseJobFunctionNames(input.category);
-  const p_section = parseJobFunctionNames(input.section);
-  const p_pill = parseJobFunctionNames(input.pill);
+  const p_category = canonicalNames(parseJobFunctionNames(input.category), "categories");
+  const p_section = canonicalNames(parseJobFunctionNames(input.section), "sections");
+  const p_pill = canonicalNames(parseJobFunctionNames(input.pill), "pills");
   if (!p_category.length && !p_section.length && !p_pill.length) return null;
   return {
     p_category: p_category.length ? p_category : null,

@@ -1,0 +1,180 @@
+// A job-function name answers the same in any case.
+//
+// Measured live on careermonke.com, 25 Dec 2026, signed out: /api/jobs/search?jobFunctionCategory=Healthcare answered
+// 200 with 19,443 bytes of jobs, while the same request with `healthcare` or `HEALTHCARE` answered 200 with
+// {"jobs":[],"totalCount":null} and nothing on the page to say why. The filter columns hold the taxonomy's own
+// spelling and the comparison against them is exact, so the case of a URL parameter - typed by a person, or copied out
+// of a chat - decided whether a 64,301-row category rendered its empty card.
+//
+// These cells are on the route, not on the parser, because the parser being right is not the property that matters: the
+// route has to send the definition's spelling to the column. A test of jobFunctionFilterArgs alone stays green if the
+// route stops reading its params through it, which is the wiring this pins.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+
+const state = vi.hoisted(() => ({
+  tables: {} as Record<string, any[]>,
+  users: {} as Record<string, any>,
+  reads: [] as Array<{ table: string; cols: string; ins: Array<{ col: string; values: unknown[] }>; limit: number | null }>,
+}));
+
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const preds: Array<(r: any) => boolean> = [];
+    const ins: Array<{ col: string; values: unknown[] }> = [];
+    let limit: number | null = null;
+    const orders: Array<{ col: string; asc: boolean }> = [];
+    const record = { table, cols: "", ins, limit: null as number | null };
+    const run = () => {
+      let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
+      data.sort((a, b) => {
+        for (const o of orders) {
+          if (a[o.col] === b[o.col]) continue;
+          if (a[o.col] == null) return 1;
+          if (b[o.col] == null) return -1;
+          return (a[o.col] > b[o.col] ? 1 : -1) * (o.asc ? 1 : -1);
+        }
+        return 0;
+      });
+      if (limit !== null) data = data.slice(0, limit);
+      return { data, count: data.length, error: null };
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") {
+          record.cols = String((b as any).__cols ?? "");
+          record.limit = limit;
+          state.reads.push(record);
+          return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        }
+        if (prop === "select") return (cols: string) => { (b as any).__cols = cols; return b; };
+        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (ins.push({ col: c, values: v }), preds.push((r) => v.includes(r[c])), b);
+        if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
+        if (prop === "gte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] >= v), b);
+        if (prop === "lte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] <= v), b);
+        if (prop === "not") return (c: string, op: string, v: string) => (preds.push((r) => !(op === "ilike" && String(r[c] ?? "").toLowerCase().includes(v.replace(/^%|%$/g, "").toLowerCase()))), b);
+        if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
+        if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
+        if (prop === "range") return (f: number, t: number) => ((limit = t - f + 1), b);
+        if (prop === "limit") return (n: number) => ((limit = n), b);
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async (t: string) => ({ data: { user: state.users[t] ?? null }, error: null }) },
+    from,
+    rpc: (name: string, args: any) => {
+      const runner = () => {
+        if (name === "jobs_matching_job_function_filter") {
+          const cats: string[] = args?.p_category ?? [];
+          const secs: string[] = args?.p_section ?? [];
+          const data = (state.tables.jobs || []).filter(
+            (r) =>
+              (!cats.length || cats.includes(r.job_function_category)) &&
+              (!secs.length || secs.includes(r.job_function_section)),
+          );
+          return Promise.resolve({ data, error: null });
+        }
+        return Promise.resolve({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null });
+      };
+      const proxy: any = new Proxy({}, {
+        get(_t, prop) {
+          if (prop === "then") return (res: any, rej: any) => runner().then(res, rej);
+          return () => proxy;
+        },
+      });
+      return proxy;
+    },
+  };
+  return { createClient: () => client };
+});
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+const NOW = Date.now();
+const mk = (id: string, o: Record<string, unknown>) => ({
+  id, title: "Registered Nurse", company: "Acme", location: "Bengaluru, India", category: "healthcare",
+  remote: false, remote_scope: "onsite", remote_eligibility: null, country_code: "IN", job_type: "full-time",
+  verified: true, posted_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
+  apply_url: "", description: "", skills: [], top_keywords: [], company_id: "co_1", status: "active", is_active: true,
+  salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null,
+  job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory",
+  companies: { name: "Acme", logo_url: null }, ...o,
+});
+
+const NURSE = mk("00000000-0000-4000-8000-000000000201", {});
+const NURSE2 = mk("00000000-0000-4000-8000-000000000202", { title: "Senior Nurse" });
+const SALES = mk("00000000-0000-4000-8000-000000000203", {
+  job_function_category: "Sales", job_function_section: "Inside Sales", category: "sales", title: "Account Executive",
+});
+
+let search: (r: Request) => Promise<Response>;
+const get = (qs: string) =>
+  search(new Request(`http://localhost/api/jobs/search?${qs}&eligibility=off`, { headers: { Authorization: "Bearer tok-in" } }));
+const ids = (body: any) => (body.jobs || []).map((j: any) => String(j.id)).sort();
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789",
+    __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+    JOB_FUNCTION_PILL_FILTER_ENABLED: "true",
+  });
+  search = (await import("@/app/api/jobs/search/route")).GET;
+}, 60000);
+
+beforeEach(() => {
+  state.reads = [];
+  state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
+  state.tables = {
+    user_preferences: [{ user_id: "u_in", locations: [], eligibility_filter: false, salary_currency: null }],
+    subscriptions: [],
+    jobs: [NURSE, NURSE2, SALES],
+    jobs_public: [NURSE, NURSE2, SALES],
+    job_function_pill_map: [],
+  };
+});
+
+afterAll(() => {
+  delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
+});
+
+describe("a job-function name answers the same in any case", () => {
+  it("serves the category for the lowercase spelling of its name", async () => {
+    // The live symptom: this request answered {"jobs":[]} for a category that has 64,301 rows.
+    const res = await get("pageSize=25&page=1&jobFunctionCategory=healthcare");
+    const body: any = await res.json();
+    expect(res.status).toBe(200);
+    expect(ids(body)).toEqual([NURSE.id, NURSE2.id].sort());
+  });
+
+  it("serves it for the uppercase spelling too", async () => {
+    const res = await get("pageSize=25&page=1&jobFunctionCategory=HEALTHCARE");
+    expect(ids(await res.json())).toEqual([NURSE.id, NURSE2.id].sort());
+  });
+
+  it("sends the definition's spelling to the column, not the spelling that arrived", async () => {
+    const res = await get("pageSize=25&page=1&jobFunctionCategory=healthcare");
+    expect(res.status).toBe(200);
+    const read = state.reads.find((r) => r.table === "jobs" && r.ins.some((i) => i.col === "job_function_category"));
+    expect(read, "the category predicate has to be on the table read").toBeTruthy();
+    expect(read!.ins.find((i) => i.col === "job_function_category")!.values).toEqual(["Healthcare"]);
+  });
+
+  it("does the same for a section name", async () => {
+    const res = await get("pageSize=25&page=1&jobFunctionSection=clinical%20%26%20regulatory");
+    expect(ids(await res.json())).toEqual([NURSE.id, NURSE2.id].sort());
+    const read = state.reads.find((r) => r.table === "jobs" && r.ins.some((i) => i.col === "job_function_section"));
+    expect(read!.ins.find((i) => i.col === "job_function_section")!.values).toEqual(["Clinical & Regulatory"]);
+  });
+
+  it("leaves a name the taxonomy does not know alone, so it still answers nothing rather than something", async () => {
+    const res = await get("pageSize=25&page=1&jobFunctionCategory=Astrology");
+    expect(res.status).toBe(200);
+    expect(ids(await res.json())).toEqual([]);
+  });
+});

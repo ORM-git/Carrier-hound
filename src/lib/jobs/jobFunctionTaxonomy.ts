@@ -130,6 +130,48 @@ export function knownPillNames(): Set<string> {
   return out;
 }
 
+/**
+ * The vocabulary by lowercase name, per level (25 Dec 2026).
+ *
+ * A filter value is a NAME in the definition, and the URL that carries it is typed by a person or copied from a
+ * chat, so its case is not part of what it means. The database columns hold the definition's own spelling, and the
+ * comparison against them is exact, so a lowercase name matched nothing: measured live on careermonke.com 25 Dec,
+ * `/api/jobs/search?jobFunctionCategory=Healthcare` answered 19,443 bytes of jobs while `healthcare` and
+ * `HEALTHCARE` each answered 200 with `{"jobs":[]}` and no error - a 64,301-row category rendering the empty
+ * card because of the casing of a URL parameter.
+ *
+ * Per level, so a section can never be resolved to a category of the same name. A name the definition does not know
+ * is left alone by the resolver: an unknown value is a different question (should it be refused by name?) and
+ * silently rewriting it would answer a page nobody asked for.
+ */
+type CanonicalNameIndex = { categories: Map<string, string>; sections: Map<string, string>; pills: Map<string, string> };
+let canonicalIndex: CanonicalNameIndex | null = null;
+export function canonicalJobFunctionNames(): CanonicalNameIndex {
+  if (canonicalIndex) return canonicalIndex;
+  const categories = new Map<string, string>();
+  const sections = new Map<string, string>();
+  const pills = new Map<string, string>();
+  for (const category of curatedTree()) {
+    categories.set(category.category.toLowerCase(), category.category);
+    for (const section of category.sections) {
+      const sectionKey = section.section.toLowerCase();
+      if (!sections.has(sectionKey)) sections.set(sectionKey, section.section);
+      for (const pill of section.pills) {
+        const pillKey = pill.pill.toLowerCase();
+        if (!pills.has(pillKey)) pills.set(pillKey, pill.pill);
+      }
+    }
+  }
+  canonicalIndex = { categories, sections, pills };
+  return canonicalIndex;
+}
+
+/** The definition's own spelling for a pill name, whatever case it arrived in. Null when the definition has no such pill. */
+export function canonicalPillName(name: string): string | null {
+  const key = name.trim().replace(/\s+/g, " ").toLowerCase();
+  return canonicalJobFunctionNames().pills.get(key) ?? null;
+}
+
 export function knownNames(base: TaxonomyCategory[]): { categories: Set<string>; sections: Set<string> } {
   const categories = new Set<string>();
   const sections = new Set<string>();
