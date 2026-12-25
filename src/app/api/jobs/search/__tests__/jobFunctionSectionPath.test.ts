@@ -11,7 +11,7 @@
 // relation stays for the pill, where the title join is genuinely needed. These cells pin that, and the first one is the
 // production symptom itself: with the relation hanging - which is what a 3.5s read looks like from the route - a section
 // pick has to answer 200 with rows.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
 const state = vi.hoisted(() => ({
@@ -207,5 +207,30 @@ describe("a section pick is served by the table, not by the relation function", 
     expect(res.status).toBe(200);
     expect(state.rpcCalls.length).toBe(1);
     expect(state.rpcCalls[0].args).toMatchObject({ p_pill: ["Registered Nurse"] });
+  });
+});
+
+describe("a pill and an industry filter: the refusal names itself", () => {
+  // 25 Dec 2026, measured live on build b9214b2b: this route answered the pair with a 503 that carried no code and no
+  // string at all - `{degraded: true, jobs: []}` - so any surface reading it had nothing to say. The feed answered the
+  // same pair with a code but no detail. Both now send the same shape, so one mapping serves both.
+  beforeEach(() => {
+    process.env.CM_INDUSTRY_FILTER_RPC = "1";
+  });
+  afterEach(() => {
+    delete process.env.CM_INDUSTRY_FILTER_RPC;
+  });
+
+  it("answers 503 with a code, a string and the pair, instead of an unnamed empty page", async () => {
+    const res = await get(
+      "pageSize=25&page=1&jobFunctionPill=Sales%20Manager&industriesInclude=%5B%22cybersecurity%22%5D"
+    );
+    const body: any = await res.json();
+    expect(res.status).toBe(503);
+    expect(body.code).toBe("JOB_FUNCTION_FILTER_UNAVAILABLE");
+    expect(body.error).toBe("Job function filter is unavailable");
+    expect(body.conflict).toEqual({ jobFunction: "pill", industry: true });
+    expect(body.jobs).toEqual([]);
+    expect(body.degraded).toBe(true);
   });
 });

@@ -62,6 +62,11 @@ const LEGACY_TOP_LEVEL_ALIASES = new Set([
 // shape cannot justify itself, the route should emit a canonical body instead.
 const SANCTIONED_VARIANTS = new Set([
   "code,error,howToContinue,jobs,maxPage,nextCursor,page,reason,totalCount",
+  // The pair refusal (25 Dec 2026). `code` lets a surface branch on it instead of parsing prose, and `conflict`
+  // names which half of the pair was picked so the card can say which two filters to choose between. Recorded,
+  // not fitted: the fields are what makes the answer usable. See the note in docs/error-shape.md - the feed
+  // route sends the same body and never reaches this guard, because it is written as a helper argument.
+  "code,conflict,degraded,error,hasMore,hasNextPage,jobs,nextCursor,totalCount",
 ]);
 // Partial-content payloads (degraded job-list responses), not error bodies.
 const PARTIAL_PAYLOAD = new Set([
@@ -763,6 +768,7 @@ describe("uniform error shape guard (Backend sheet rank 72)", () => {
     ];
     const variantOrder = [
       "error, code, howToContinue, jobs, maxPage, nextCursor, page, reason, totalCount",
+      "error, code, conflict, degraded, jobs, totalCount, hasNextPage, hasMore, nextCursor",
     ];
     expect(docOrder.length + variantOrder.length).toBe(
       LEGACY.size + SANCTIONED_VARIANTS.size,

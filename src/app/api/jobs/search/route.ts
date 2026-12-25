@@ -42,7 +42,7 @@ import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSessi
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -877,7 +877,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const jobFunctionPillOnly = Boolean(jobFunctionArgsForQuery?.p_pill?.length);
     if (jobFunctionFlagOn && jobFunctionArgs && jobFunctionPillOnly && jobFunctionFilter.reason === "industry-conflict") {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+        {
+          // The same refusal the feed answers, named the same way (25 Dec 2026). This route answered it with no code
+          // and no string at all, so a surface had nothing to say and the reader got a blank list: a 503 that names
+          // nothing is worse than the feed's card, which at least said something wrong. One shape, two routes.
+          error: "Job function filter is unavailable",
+          code: "JOB_FUNCTION_FILTER_UNAVAILABLE",
+          conflict: jobFunctionConflictDetail(jobFunctionArgsForQuery),
+          degraded: true,
+          jobs: [],
+          totalCount: null,
+          hasNextPage: false,
+          hasMore: false,
+          nextCursor: null,
+        },
         { status: 503 }
       );
     }
