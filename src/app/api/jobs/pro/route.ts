@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 import { displaySumScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
@@ -210,7 +211,7 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
         .order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(5);
       jobsByCompany.set(companyId, error ? { status: "error", jobs: [] } : {
         status: "ready",
-        jobs: (sameCompanyJobs || []).filter((job: any) => isEligibleCompanyJob(job, companyId, currentJobId)).slice(0, 5).map((job: any) => ({ id: job.id, title: job.title || "Untitled Position", company: job.company || "", location: job.location || "", postedAt: job.posted_at || null, logoUrl: job.companies?.logo_url || null })),
+        jobs: (sameCompanyJobs || []).filter((job: any) => isEligibleCompanyJob(job, companyId, currentJobId)).slice(0, 5).map((job: any) => ({ id: job.id, title: job.title ? cleanJobTitle(job.title) : "Untitled Position", company: job.company || "", location: job.location || "", postedAt: job.posted_at || null, logoUrl: job.companies?.logo_url || null })),
       });
     } catch {
       jobsByCompany.set(companyId, { status: "error", jobs: [] });
