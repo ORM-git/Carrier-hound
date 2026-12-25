@@ -4232,6 +4232,12 @@ function JobsPageInner() {
   const activeFiltersCount =
     (search.trim() ? 1 : 0) +
     (selectedCategory ? 1 : 0) +
+    // The taxonomy pick is a filter too (25 Dec 2026). The bar has written `jobFunctionCategory` instead of `category`
+    // since 24 Dec, and this count did not see it, so a category page with nothing to show answered "No positions
+    // currently found" - the sentence the page uses when the reader has set no filter at all - instead of "No positions
+    // match your active filters". That is the sentence the owner quoted on 25 Dec. Counted as one group, the same way
+    // activeFilterGroupCount already counts it, so the badge and this count cannot disagree.
+    (selectedJobFunction.category || selectedJobFunction.section || selectedJobFunction.pill ? 1 : 0) +
     (selectedCountryCode ? 1 : 0) +
     (remoteOnly || selectedWorkModel ? 1 : 0) +
     (selectedLocation ? 1 : 0) +

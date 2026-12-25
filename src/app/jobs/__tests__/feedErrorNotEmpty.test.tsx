@@ -41,6 +41,19 @@ describe("a failure is never reported as an empty market", () => {
     // Revert-first: restore `res.error === "degraded"` and this fails - the reader lands on the empty-market line.
   }, 20000);
 
+  it("a category page with nothing to show names the pick, not the market", async () => {
+    // 25 Dec 2026, the owner's own words: "Healthcare me abhi bhi no positions currently found likh rha he". The page's
+    // filter count did not include the taxonomy pick the bar has written since 24 Dec, so a page whose only filter was
+    // the category fell through to the sentence it uses when the reader has set nothing at all - and that sentence says
+    // the market is empty, not that the pick matched nothing. Same empty answer, the honest sentence.
+    window.history.replaceState(null, "", "/jobs?jobFunctionCategory=Healthcare");
+    h.transport = async () => ({ jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false });
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(document.body.textContent).toContain("No positions match your active filters"), { timeout: 8000 });
+    expect(document.body.textContent).not.toContain("No positions currently found");
+  }, 20000);
+
   it("a genuinely empty answer with no error still shows the empty-market message", async () => {
     h.transport = async () => ({ jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false });
     render(<JobsPage />);
