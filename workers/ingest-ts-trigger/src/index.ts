@@ -1,9 +1,13 @@
 /**
  * Cloudflare cron fallback for the workflows this repo cannot rely on GitHub to schedule.
  *
- * GitHub's `schedule:` trigger stopped delivering for every workflow in this repo at 11 Dec 11:28:33Z and was
- * already skipping fires intermittently before that (a 7-hour gap on 10 Dec, a 6h45 gap on 11 Dec, on a
- * two-hourly schedule). So the fallback dispatcher that used to cover only ingest.yml now covers every workflow
+ * GitHub's `schedule:` trigger is unreliable, not dead. It skipped fires badly around 10-11 Dec 2026 (a 7-hour gap
+ * on 10 Dec, a 6h45 gap on 11 Dec, on a two-hourly schedule) and this file used to say it had stopped delivering for
+ * every workflow at 11 Dec 11:28:33Z. That is false for ingest.yml: five of the twenty ingest runs in the 24 hours to
+ * 25 Dec 20:40Z arrived as `schedule` events (run 356 at 2026-12-24T19:58:53Z, 359 at 00:15:18Z, 366 at
+ * 06:16:17Z, 370 at 13:59:16Z, 373 at 19:50:11Z), so what follows covers gaps in a live trigger rather than replacing
+ * a dead one - and a comment claiming otherwise hides a third source of fires for this workflow. The fallback
+ * dispatcher, which used to cover only ingest.yml, now covers every workflow
  * whose absence actually costs something - see FALLBACK_WORKFLOWS - and ON_GITHUB_SCHEDULER names the ones
  * deliberately left alone, with the reason. A test asserts that every scheduled workflow in the repo appears in
  * one of those two lists, so a new cron cannot arrive uncovered and silent.
