@@ -8,7 +8,7 @@ import {
   findDeadEnabledTargets,
   findNewDeadTargets,
   staleBaselineEntries,
-  DEAD_TARGET_MIN_FAILURES,
+  DEAD_TARGET_MIN_ATTEMPTS,
 } from "./lib/dead-targets";
 import {
   classifyProbe,
@@ -46,6 +46,7 @@ const nullReason = findDeadEnabledTargets(
   [
     { source: "ashby", board: "fine", completeness_reason: null as unknown as string, created_at: "2026-12-10T23:00:00Z" },
     { source: "ashby", board: "fine", completeness_reason: null as unknown as string, created_at: "2026-12-10T15:00:00Z" },
+    { source: "ashby", board: "fine", completeness_reason: null as unknown as string, created_at: "2026-12-10T07:00:00Z" },
   ],
   targets
 );
@@ -58,16 +59,29 @@ const rateLimited = findDeadEnabledTargets(
   [
     ev("ashby", "fine", "page_rate_limited", "2026-12-10T23:00:00Z"),
     ev("ashby", "fine", "page_rate_limited", "2026-12-10T15:00:00Z"),
+    ev("ashby", "fine", "page_rate_limited", "2026-12-10T07:00:00Z"),
   ],
   targets
 );
 check(
-  "a board refused on every fetch is a dead target",
-  rateLimited.length === 1 && rateLimited[0].id === "ashby-fine" && rateLimited[0].failures === 2
+  "a board refused on every fetch is flagged",
+  rateLimited.length === 1 && rateLimited[0].id === "ashby-fine" && rateLimited[0].failures === 3
 );
 check(
-  "one refusal is not yet a dead target",
+  "one refusal is not yet a record",
   findDeadEnabledTargets([ev("ashby", "fine", "page_rate_limited", "2026-12-10T23:00:00Z")], targets).length === 0
+);
+// The rule is a rate, so one success in the window means the target works and must not be flagged.
+check(
+  "one success among the attempts means it is not flagged",
+  findDeadEnabledTargets(
+    [
+      ev("ashby", "fine", "page_error", "2026-12-10T23:00:00Z"),
+      ev("ashby", "fine", "page_error", "2026-12-10T15:00:00Z"),
+      ev("ashby", "fine", "total_unknown", "2026-12-10T07:00:00Z"),
+    ],
+    targets
+  ).length === 0
 );
 
 // The three that were found by hand, failing on every fetch.
@@ -75,23 +89,30 @@ const dead = findDeadEnabledTargets(
   [
     ev("greenhouse", "liberate", "page_error", "2026-12-10T23:36:36Z"),
     ev("greenhouse", "liberate", "page_error", "2026-12-10T15:24:39Z"),
+    ev("greenhouse", "liberate", "page_error", "2026-12-10T07:12:00Z"),
     ev("greenhouse", "externaljobboards", "page_error", "2026-12-10T23:30:28Z"),
     ev("greenhouse", "externaljobboards", "page_error", "2026-12-10T15:19:43Z"),
+    ev("greenhouse", "externaljobboards", "page_error", "2026-12-10T06:40:00Z"),
     ev("ashby", "Dapster", "page_error", "2026-12-10T23:04:25Z"),
     ev("ashby", "Dapster", "page_error", "2026-12-10T14:55:11Z"),
+    ev("ashby", "Dapster", "page_error", "2026-12-10T06:05:00Z"),
   ],
   targets
 );
 check("all three dead targets are reported", dead.map((d) => d.id).sort().join(",") === "ashby-dapster,greenhouse-exadel,greenhouse-liberate");
 check("the board token is kept as the target, not lowercased", dead.some((d) => d.id === "ashby-dapster" && d.board === "Dapster"));
-check("failures are counted", dead.find((d) => d.id === "greenhouse-liberate")?.failures === 2);
+check("failures are counted", dead.find((d) => d.id === "greenhouse-liberate")?.failures === 3);
 check("the latest failure time is reported", dead.find((d) => d.id === "greenhouse-liberate")?.lastFailureAt === "2026-12-10T23:36:36Z");
 
 // A disabled target is the fix, so it must not be reported.
 check(
   "a disabled target is not reported",
   findDeadEnabledTargets(
-    [ev("greenhouse", "retired", "page_error", "2026-12-10T23:00:00Z"), ev("greenhouse", "retired", "page_error", "2026-12-10T15:00:00Z")],
+    [
+      ev("greenhouse", "retired", "page_error", "2026-12-10T23:00:00Z"),
+      ev("greenhouse", "retired", "page_error", "2026-12-10T15:00:00Z"),
+      ev("greenhouse", "retired", "page_error", "2026-12-10T07:00:00Z"),
+    ],
     targets
   ).length === 0
 );
@@ -124,7 +145,11 @@ check(
 check(
   "matching ignores case",
   findDeadEnabledTargets(
-    [ev("ASHBY", "dapster", "page_error", "2026-12-10T23:00:00Z"), ev("ashby", "DAPSTER", "page_error", "2026-12-10T15:00:00Z")],
+    [
+      ev("ASHBY", "dapster", "page_error", "2026-12-10T23:00:00Z"),
+      ev("ashby", "DAPSTER", "page_error", "2026-12-10T15:00:00Z"),
+      ev("ASHBY", "DAPSTER", "page_error", "2026-12-10T07:00:00Z"),
+    ],
     targets
   ).map((d) => d.id).join(",") === "ashby-dapster"
 );
@@ -140,7 +165,7 @@ check(
 );
 check("an empty baseline reports everything", findNewDeadTargets(dead, []).length === 3);
 
-check("the threshold is two failures", DEAD_TARGET_MIN_FAILURES === 2);
+check("the threshold is three attempts, all failed", DEAD_TARGET_MIN_ATTEMPTS === 3);
 
 // --- the probe: a persistent failure is not a dead target until the provider says the board is gone.
 
