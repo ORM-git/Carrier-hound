@@ -162,9 +162,19 @@ describe("the bands are the default path, with no variable set", () => {
   it("keeps the row that states no years, below the rows that state a matching band", async () => {
     const body = await (await get("pageSize=25&page=1&search=nurse&yearsBands=8%2B")).json();
     const served = rows(body);
-    expect(served.map((r: any) => r.id)).toEqual([SENIOR.id, UNSTATED.id]);
+    // The head of the list, not the whole list (25 Dec 2026). The fixture states one 8+ row, so the strict pool is one
+    // row and the relaxation ladder fills the rest of the page by giving up the band - those rows come back carrying
+    // rungs and are not answers to the band. Pinning the tail would assert a page no reader receives, and pinning the
+    // ladder off would make this file pass by disabling the path production runs. What the cell exists for is the
+    // head: a match first, the unstated row directly below it, and nothing else claiming to be a match.
+    expect(served[0].id).toBe(SENIOR.id);
     expect(served[0].rungs).toEqual([]);
+    expect(served[1].id).toBe(UNSTATED.id);
     expect(served[1].rungs).toEqual(["experience"]);
+    // No false matches: the band's own answer is the only row that carries no rung, so a band that stops matching
+    // fails here, and a row that states a different band can never be served as a match.
+    expect(served.filter((r: any) => r.rungs.length === 0).map((r: any) => r.id)).toEqual([SENIOR.id]);
+    expect(served.slice(2).every((r: any) => r.rungs.length > 0), "rows past the head are widened rows, not matches").toBe(true);
   });
 
   it("a band returns only the rows whose stated range overlaps it, as matches", async () => {
