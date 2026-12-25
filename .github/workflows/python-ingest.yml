@@ -17,6 +17,13 @@ name: Python Job Ingestion (every 6 hours)
 # across runs) and fair rotation live in a JSON state file carried between runs by actions/cache (no DB table).
 # Only write-production-expire runs save that state; dry runs restore it read-only. A Workday write run in which
 # every board was deferred (nothing written) exits 3, so the job is not green and does not count as fresh.
+#
+# Three outcomes, deliberately distinct (owner 25 Dec 2026): ok (ran and wrote), deferred (rate limited, every
+# selected board carrying a recorded cooldown - not green, not red, and it does not count toward coverage), and
+# failed (a board failed, a deferral with no recorded cooldown, or a cohort that deferred twice in a row, which
+# means the cooldown is not clearing). The aggregate job is green only when every cohort is ok, reports DEFERRED
+# when none failed and at least one deferred, and reddens the fire only on a failure. The consecutive-deferral
+# streak is carried per cohort in its own cache file, because the clause has to work for both cohorts.
 on:
   schedule:
     # 00:20, 06:20, 12:20, 18:20 UTC: both cohorts, write + production + expire (unchanged authority).
@@ -203,6 +210,16 @@ jobs:
           key: workday-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: workday-state-
 
+      - name: Restore deferral streak
+        # Both cohorts, and per cohort: two cohorts share one workflow run and one cache key cannot take two
+        # savers, so each cohort carries its own file. Without this the non-workday cohort - the larger half of
+        # the ingest - would read 0 every run and the second-deferral clause could never fire for it.
+        uses: actions/cache/restore@v4
+        with:
+          path: .ingest-state/deferral-streak-${{ matrix.cohort }}.json
+          key: deferral-streak-${{ matrix.cohort }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: deferral-streak-${{ matrix.cohort }}-
+
       - name: Workday profile for this fire
         id: workday_profile
         # Owner rule: big at night, small by day, and skip when the database is busy. The night profile belongs to the
@@ -323,22 +340,37 @@ jobs:
             echo "_Reporting only. This line does not change the cohort's exit code, and no later step reads it._"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Cohort summary
+        if: always()
+        env:
+          COHORT: ${{ matrix.cohort }}
+          EXIT_CODE: ${{ steps.run.outputs.exit_code }}
+          # Consecutive-deferral state. The summary reads it before classifying and writes it after, so the second
+          # deferral in a row is red while the first is not.
+          STREAK_FILE: .ingest-state/deferral-streak-${{ matrix.cohort }}.json
+        run: |
+          mkdir -p reports
+          python -m scripts.scraper.ingest_report cohort --cohort "$COHORT" --exit-code "$EXIT_CODE" \
+            --report "reports/python-ingest-$COHORT.json" --out "reports/python-ingest-summary-$COHORT.json" \
+            --streak-file "$STREAK_FILE"
+
+      - name: Save deferral streak
+        # After the cohort summary, which is where the streak is written. always(), so a summary step that throws
+        # saves the restored state unchanged rather than losing it; continue-on-error, because a missing file must
+        # never turn a cohort red - this is bookkeeping, not the cohort's result.
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .ingest-state/deferral-streak-${{ matrix.cohort }}.json
+          key: deferral-streak-${{ matrix.cohort }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Save Workday cooldown state
         if: always() && matrix.cohort == 'workday' && needs.plan.outputs.mode == 'write-production-expire'
         uses: actions/cache/save@v4
         with:
           path: .ingest-state/workday-sources.json
           key: workday-state-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Cohort summary
-        if: always()
-        env:
-          COHORT: ${{ matrix.cohort }}
-          EXIT_CODE: ${{ steps.run.outputs.exit_code }}
-        run: |
-          mkdir -p reports
-          python -m scripts.scraper.ingest_report cohort --cohort "$COHORT" --exit-code "$EXIT_CODE" \
-            --report "reports/python-ingest-$COHORT.json" --out "reports/python-ingest-summary-$COHORT.json"
 
       - name: Upload report
         if: always()
@@ -365,7 +397,7 @@ jobs:
           pattern: python-ingest-*-${{ github.run_id }}
           path: reports
 
-      - name: Aggregate (green only when every cohort is green)
+      - name: Aggregate (green only when every cohort wrote; deferred is neither green nor red)
         env:
           EXPECT: ${{ needs.plan.outputs.expect }}
         run: python -m scripts.scraper.ingest_report aggregate --dir reports --expect "$EXPECT"

@@ -360,13 +360,20 @@ class CohortRunTests(unittest.TestCase):
 
 class ReportAggregationTests(unittest.TestCase):
     def test_aggregate_is_honest(self):
+        # Owner 25 Dec 2026: three outcomes, never two. "degraded" is gone - a mix of ok and failed is a failure
+        # (something broke), and the middle state is reserved for a cohort that legitimately deferred and wrote
+        # nothing, which is neither green nor red.
         ok = {"cohort": "non-workday", "status": "ok"}
         bad = {"cohort": "workday", "status": "failed"}
+        deferred = {"cohort": "workday", "status": "deferred_noop"}
         self.assertEqual(ingest_report.aggregate([ok, {**bad, "status": "ok"}], ["non-workday", "workday"])[0], "ok")
-        self.assertEqual(ingest_report.aggregate([ok, bad], ["non-workday", "workday"])[0], "degraded")
-        self.assertEqual(ingest_report.aggregate([ok], ["non-workday", "workday"])[0], "degraded")  # missing != ok
+        self.assertEqual(ingest_report.aggregate([ok, bad], ["non-workday", "workday"])[0], "failed")
+        self.assertEqual(ingest_report.aggregate([ok], ["non-workday", "workday"])[0], "failed")  # missing != ok
         self.assertEqual(ingest_report.aggregate([], ["non-workday", "workday"])[0], "failed")
         self.assertEqual(ingest_report.aggregate([bad], ["workday"])[0], "failed")
+        self.assertEqual(ingest_report.aggregate([ok, deferred], ["non-workday", "workday"])[0], "deferred")
+        self.assertEqual(ingest_report.aggregate([deferred], ["workday"])[0], "deferred")
+        self.assertEqual(ingest_report.aggregate([deferred, bad], ["non-workday", "workday"])[0], "failed")
 
     def test_cohort_summary_missing_report_is_unknown_not_zero(self):
         s = ingest_report.cohort_summary(None, "1", "workday")

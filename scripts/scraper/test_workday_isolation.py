@@ -265,7 +265,14 @@ class RotationAndStateTests(Base):
         self.assertNotEqual(run_ingestion.NOOP_EXIT_CODE, 0)
         s = ingest_report.cohort_summary(report, run_ingestion.NOOP_EXIT_CODE, "workday")
         self.assertEqual(s["status"], "deferred_noop")
-        self.assertEqual(ingest_report.aggregate([{"cohort": "non-workday", "status": "ok"}, s], ["non-workday", "workday"])[0], "degraded")
+        # Owner 25 Dec 2026: a legitimate deferral is its own outcome - not ok (it wrote nothing, so it cannot count
+        # toward coverage) and not failed (it must not redden the fire while the cooldown is real).
+        overall, table = ingest_report.aggregate([{"cohort": "non-workday", "status": "ok"}, s], ["non-workday", "workday"])
+        self.assertEqual(overall, "deferred")
+        self.assertNotEqual(overall, "ok")
+        self.assertNotEqual(overall, "failed")
+        self.assertIn("| workday | deferred_noop | no |", table)
+        self.assertIn("Coverage: 1 of 2 cohort(s) wrote", table)
         self.assertTrue(any("no-op" in a for a in ingest_report.annotations(s)))
 
     def test_all_deferred_after_a_prior_429_is_a_noop_not_success(self):
@@ -303,7 +310,9 @@ class RotationAndStateTests(Base):
 
     def test_workflow_saves_state_only_for_production_writes(self):
         wf = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "python-ingest.yml").read_text(encoding="utf-8")
-        save = wf[wf.index("Save Workday cooldown state"):wf.index("Cohort summary")]
+        # The save now comes after the cohort summary, because the summary writes the deferral streak this cache
+        # carries; so the slice runs from the save step to the next step after it, not to the summary.
+        save = wf[wf.index("Save Workday cooldown state"):wf.index("Upload report")]
         self.assertIn("needs.plan.outputs.mode == 'write-production-expire'", save)
         self.assertIn("WORKDAY_STATE_PATH", wf)
 
