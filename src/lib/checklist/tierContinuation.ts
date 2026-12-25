@@ -19,7 +19,7 @@ export const EVIDENCE_BASIS = "fixture-derived" as const;
 export const POLICY_ID = "owner-2026-12-01-row49-row50+2026-12-09-reading-b" as const;
 export const FILLS_SLOT = "row71_tier_continuation" as const;
 
-export const RELAXATIONS = ["category", "job_function", "salary", "seniority", "place", "work_model", "date", "job_type", "other_countries"] as const;
+export const RELAXATIONS = ["category", "job_function", "salary", "seniority", "place", "work_model", "date", "job_type", "experience", "other_countries"] as const;
 export type Relaxation = (typeof RELAXATIONS)[number];
 export interface TierDefinition { tier: number; relaxes: Relaxation | null }
 export interface TierPlan { declaredOrder: Relaxation[]; tiers: TierDefinition[] }

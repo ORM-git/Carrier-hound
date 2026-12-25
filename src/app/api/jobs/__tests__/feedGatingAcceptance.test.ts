@@ -453,6 +453,7 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
       // gets waved through. An edit to this list is now deliberate: a rung was added or removed.
       expect([...LADDER_RUNGS].sort()).toEqual([
         "category",
+        "experience",
         "job_function",
         "job_type",
         "other_countries",

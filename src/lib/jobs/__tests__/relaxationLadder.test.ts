@@ -17,7 +17,11 @@ describe("rung order", () => {
     // after every softer filter and before the feed leaves the country. Only one of the two is ever planned: a pick
     // never plans `category`, and `?category=` never plans this one, so the order between them is the contract's, not a
     // behaviour a reader can reach with both set.
-    expect([...LADDER_RUNGS]).toEqual(["job_type", "seniority", "place", "work_model", "category", "job_function", "other_countries"]);
+    //
+    // 25 Dec: the EXPERIENCE band joined the ladder, immediately after the job type - it is a preference the reader
+    // ticked, so it opens as early as one, but only for an empty page (see the rung's own note in relaxationLadder.ts).
+    // The list stays an exact array: a rung added without appearing here is a rung nobody is watching.
+    expect([...LADDER_RUNGS]).toEqual(["job_type", "experience", "seniority", "place", "work_model", "category", "job_function", "other_countries"]);
     // A date flag is no longer plannable at all: the cast is what lets the old key be named, and the empty result is
     // the point.
     expect(planRungs({ date: true } as never)).toEqual([]);
