@@ -94,7 +94,7 @@ export const FEED_ANSWERS_CACHE_TTL_SECONDS = 6 * 60 * 60;
  * What the deadline answer may spend once the deadline itself has fired: the plan, the answers, and the one cheap read.
  *
  * Named as one number because it is the difference between the deadline and the ceiling. The request's ceiling is
- * deadline + this allowance + transfer, and today that is 6500 + 3100 = 9600ms. Reducing the allowance is how the
+ * deadline + this allowance + transfer, and today that is 9000 + 3100 = 12100ms. Reducing the allowance is how the
  * ceiling comes down, and that is a reader-visible trade (a complete page later against a degraded page sooner), so it
  * is decided on its merits rather than by editing this line.
  */
