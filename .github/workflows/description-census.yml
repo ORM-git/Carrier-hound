@@ -1,0 +1,114 @@
+name: Description census
+
+# READ-ONLY. Counts how much of the active corpus has no description text anywhere, and samples which sources the
+# textless rows come from. It writes nothing, dispatches nothing, and touches no table but jobs and job_descriptions.
+#
+# Why a sample as well as counts. The counts answer "how many" exactly. The sample answers "where", and PostgREST has no
+# group-by, so the alternative is one exact count per source - about forty queries, which at the wrong moment of the
+# ingest cycle is forty minutes of database time for a number a ten-thousand-row sample gives to within a percent.
+#
+# The two ways a row can be textless are counted separately on purpose: no `job_descriptions` row at all is a row we
+# never wrote, and a row whose text is null or empty is a row we wrote and got nothing into. They have different causes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: 'Rows to sample for the source distribution (default 10000)'
+        required: false
+        type: string
+        default: '10000'
+
+permissions:
+  contents: read
+
+jobs:
+  census:
+    name: Census (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Counts and source sample
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SAMPLE: ${{ github.event.inputs.sample }}
+        run: |
+          node --input-type=module - <<'NODE'
+          const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+          if (!url || !key) { console.error('No Supabase credentials in the environment.'); process.exit(1); }
+          const H = { apikey: key, Authorization: `Bearer ${key}` };
+          const failures = [];
+          const count = async (label, qs) => {
+            const res = await fetch(`${url}/rest/v1/jobs?select=id&${qs}`, { headers: { ...H, Prefer: 'count=exact', Range: '0-0' } });
+            if (!res.ok) { failures.push(`${label}: HTTP ${res.status}`); console.log(`${label}: FAILED HTTP ${res.status}`); return null; }
+            const n = (res.headers.get('content-range') || '').split('/')[1];
+            if (n === undefined || n === '*') { failures.push(`${label}: no count`); console.log(`${label}: FAILED no count`); return null; }
+            console.log(`${label}: ${Number(n).toLocaleString('en-US')}`);
+            return Number(n);
+          };
+
+          console.log('--- counts ---');
+          const active = await count('active rows', 'status=eq.active');
+          // Rows that have at least one job_descriptions row (inner embed = only parents with a child).
+          const withRow = await count('active rows WITH a job_descriptions row', 'status=eq.active&job_descriptions!inner(job_id)');
+          const rowNull = await count('  ...of those, description_text is null', 'status=eq.active&job_descriptions!inner(description_text)&job_descriptions.description_text=is.null');
+          const rowEmpty = await count('  ...of those, description_text is the empty string', 'status=eq.active&job_descriptions!inner(description_text)&job_descriptions.description_text=eq.');
+          if (active !== null && withRow !== null) {
+            console.log(`active rows with NO job_descriptions row at all: ${(active - withRow).toLocaleString('en-US')}`);
+            if (rowNull !== null && rowEmpty !== null) {
+              const textless = (active - withRow) + rowNull + rowEmpty;
+              console.log(`TEXTLESS TOTAL (no row + null + empty): ${textless.toLocaleString('en-US')} of ${active.toLocaleString('en-US')} active = ${(textless / active * 100).toFixed(2)}%`);
+            }
+          }
+
+          console.log('');
+          console.log('--- source sample ---');
+          const want = Math.max(1000, Math.min(50000, Number(process.env.SAMPLE) || 10000));
+          const rows = [];
+          let last = '';
+          while (rows.length < want) {
+            let qs = `status=eq.active&select=id,source&order=id.asc&limit=1000`;
+            if (last) qs += `&id=gt.${last}`;
+            const res = await fetch(`${url}/rest/v1/jobs?${qs}`, { headers: H });
+            if (!res.ok) { failures.push(`sample page: HTTP ${res.status}`); console.log(`sample page FAILED HTTP ${res.status}`); break; }
+            const page = await res.json();
+            if (!page.length) break;
+            rows.push(...page);
+            last = page[page.length - 1].id;
+          }
+          const desc = new Map();
+          for (let i = 0; i < rows.length; i += 100) {
+            const ids = rows.slice(i, i + 100).map((r) => r.id);
+            const res = await fetch(`${url}/rest/v1/job_descriptions?select=job_id,description_text&job_id=in.(${ids.join(',')})`, { headers: H });
+            if (!res.ok) { failures.push(`sample bodies: HTTP ${res.status}`); console.log(`sample bodies FAILED HTTP ${res.status}`); break; }
+            for (const b of await res.json()) {
+              const prev = desc.get(b.job_id) || '';
+              const next = b.description_text || '';
+              if (next.trim().length > prev.trim().length) desc.set(b.job_id, next);
+            }
+          }
+          const tally = new Map();
+          let noRow = 0, empty = 0, hasText = 0;
+          for (const r of rows) {
+            const t = (desc.get(r.id) || '').trim();
+            if (!desc.has(r.id)) noRow += 1;
+            else if (t.length === 0) empty += 1;
+            else { hasText += 1; continue; }
+            const k = r.source || '(none)';
+            tally.set(k, (tally.get(k) || 0) + 1);
+          }
+          const n = rows.length || 1;
+          console.log(`sampled ${rows.length} active rows by id order`);
+          console.log(`  no job_descriptions row: ${noRow} (${(noRow / n * 100).toFixed(2)}%)`);
+          console.log(`  row but empty/whitespace: ${empty} (${(empty / n * 100).toFixed(2)}%)`);
+          console.log(`  has text:                 ${hasText} (${(hasText / n * 100).toFixed(2)}%)`);
+          console.log('');
+          console.log('textless rows by source (no row + empty), of the sample:');
+          const sorted = [...tally.entries()].sort((a, b) => b[1] - a[1]);
+          for (const [src, c] of sorted) console.log(`  ${src}: ${c} (${(c / n * 100).toFixed(2)}% of sample)`);
+          console.log('');
+          console.log(`sources represented in the textless set: ${sorted.length}`);
+          if (failures.length) { console.log(''); console.log('FAILURES:'); for (const f of failures) console.log(`  ${f}`); }
+          NODE
