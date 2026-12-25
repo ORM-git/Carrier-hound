@@ -4,7 +4,7 @@
 -- Generated from the live pg_get_viewdef at 16:12:46Z, with two columns appended before the FROM
 -- clause and nothing else changed. No CASE arm: years are not paywalled, the view's masked
 -- fields are location, salary_text, salary_min, salary_max, currency and salary_period only.
--- Rollback: jobs_public_before_20261225.sql (the previous definition, verbatim).
+-- Rollback: re-apply supabase/migrations/20261216c_jobs_public_capture_live.sql (the previous definition, verbatim).
 
 CREATE OR REPLACE VIEW public.jobs_public AS
  SELECT jobs.id,
