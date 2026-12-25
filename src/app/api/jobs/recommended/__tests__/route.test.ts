@@ -4754,6 +4754,15 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     //
     // This cell exists so nobody "fixes" the filter to compensate: the moment `job` starts matching Part-time, it goes
     // red and the change has to be deliberate.
+    //
+    // DELETE THIS PIN when either becomes true: `job` starts meaning "unknown" (the upstream fix, and the owner's call),
+    // or that ~268,000 moves materially. A pin with no removal condition is how a measured compromise becomes permanent
+    // by default.
+    //
+    // And the guess stays in the filter: the card does NOT print a type for these rows. `formatJobType`
+    // (src/lib/jobs/formatJobType.ts) returns null for "job", "unknown", "other" and the rest of the placeholder set -
+    // "specifically: never inventing Full-time" - and every route's wire mapping goes through it. So admitting `job`
+    // under Full-time decides what the filter SHOWS; it never tells a reader the posting is full-time.
     const unstated = row("jt-job", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "job" });
     const partTime = row("jt-part", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "part-time" });
     // A row that genuinely says full-time, so the Full-time page is not empty: an empty page steps the ladder, the
