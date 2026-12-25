@@ -21,3 +21,13 @@ Everything here is OFF by default. Nothing below is authorized yet. The owner ru
 ## What the drawer actually sends for years (25 Dec 2026)
 
 The Experience control sends two params: `experience` (for example `3-5 Years`) **and** the bands derived from it, `yearsBands=3-5` - `src/lib/jobs/service.ts` derives the second from the first before the request goes out. The server reads only `yearsBands`; `experience` reaches no clause on either route. So if the drawer is ever changed to send `experience` alone, the years filter silently stops filtering and nothing errors - the same failure class as a band token being dropped on the way to the query.
+
+## When a filter's column pair is repointed (25 Dec 2026)
+
+The years filter reads `jobs.experience_years_min` / `experience_years_max`, not `min_experience_years` / `max_experience_years` - the older pair is NULL on every active row. Repointing a clause to a new pair leaves three kinds of thing behind, and all three of them keep passing on their own:
+
+- a **test fixture** that states its values on the old columns: every row then reads as "states nothing", and the null arm - which keeps unstated rows on purpose - admits all of them, so a filter that should exclude looks like it does nothing;
+- a **SQL allow-list** that names the old columns (the capture path's `feed_filter_sql`): a filter on the new pair raises `filter_column` and the filter is refused outright, not degraded;
+- a **client mirror** that reads the old names, so the two layers disagree about which rows state years.
+
+So after a repoint, grep the old names across `src/`, `scripts/` and any capture SQL, and treat every hit as either a fix or a line recording why it stays. A fixture that still describes the old columns keeps passing, which is why none of these announce themselves.
