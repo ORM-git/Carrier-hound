@@ -22,7 +22,11 @@ describe("a resume uploaded at onboarding Step 2 counts as onboarding work", () 
     expect(writes(db)).toEqual([]);
   });
 
-  it("parsed onboarding profile with its matching pointer -> completed", async () => {
+  // Changed 26 Dec 2026: the resume is onboarding WORK, and it finishes the account only beside the preferences the
+  // feed is built from (src/lib/auth/onboardingSignals.ts, and the incident in
+  // __tests__/onboardingPreferencesPrecondition.test.ts). The resume half of this assertion is unchanged; the
+  // preferences row is what the account was missing.
+  it("parsed onboarding profile with its matching pointer, and the preferences it needs -> completed", async () => {
     const db = createFakeSupabase();
     db.insert("onboarding_resume_uploads", { user_id: "u-res-2", storage_path: "u-res-2/onboarding/2.pdf" });
     db.insert("onboarding_resume_profiles", {
@@ -30,7 +34,19 @@ describe("a resume uploaded at onboarding Step 2 counts as onboarding work", () 
       parse_status: "parsed",
       source_storage_path: "u-res-2/onboarding/2.pdf",
     });
+    db.insert("user_preferences", { user_id: "u-res-2", onboarding_completed: true, roles: ["PM"], deleted_at: null });
     expect(await checkAccountOnboardingCompleted(db.client, "u-res-2")).toBe(true);
+  });
+
+  it("parsed onboarding profile with no preferences row -> not completed (the 16 Dec regression)", async () => {
+    const db = createFakeSupabase();
+    db.insert("onboarding_resume_uploads", { user_id: "u-res-2b", storage_path: "u-res-2b/onboarding/2.pdf" });
+    db.insert("onboarding_resume_profiles", {
+      user_id: "u-res-2b",
+      parse_status: "parsed",
+      source_storage_path: "u-res-2b/onboarding/2.pdf",
+    });
+    expect(await checkAccountOnboardingCompleted(db.client, "u-res-2b")).toBe(false);
   });
 
   // Changed by instruction (owner, 15 Dec), not for convenience: this assertion used to pin the opposite, and it was
@@ -102,9 +118,10 @@ describe("checkAccountOnboardingCompleted", () => {
     expect(await checkAccountOnboardingCompleted(db.client, "u2")).toBe(false);
   });
 
-  it("legacy substantive profile still counts (read-only, no self-heal write)", async () => {
+  it("legacy substantive profile still counts beside saved preferences (read-only, no self-heal write)", async () => {
     const db = createFakeSupabase();
     db.insert("profiles", { user_id: "u3", full_name: "Legacy User", target_roles: [] });
+    db.insert("user_preferences", { user_id: "u3", onboarding_completed: true, roles: ["PM"], deleted_at: null });
     expect(await checkAccountOnboardingCompleted(db.client, "u3")).toBe(true);
     expect(writes(db)).toEqual([]);
     expect(db.rowsOf("profiles")[0].onboarding_completed_at).toBeUndefined();
@@ -133,7 +150,7 @@ describe("checkAccountOnboardingCompleted", () => {
 
   it("missing deleted_at column (pre-migration) falls back to the unfiltered read for live rows only", async () => {
     const db = createFakeSupabase({ missingDeletedAt: ["user_preferences", "candidate_profiles"] });
-    db.insert("user_preferences", { user_id: "u6", onboarding_completed: true });
+    db.insert("user_preferences", { user_id: "u6", onboarding_completed: true, roles: ["PM"] });
     expect(await checkAccountOnboardingCompleted(db.client, "u6")).toBe(true);
     expect(db.calls.filter((c) => c === "select:user_preferences").length).toBe(2);
   });

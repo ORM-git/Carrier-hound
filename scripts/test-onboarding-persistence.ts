@@ -188,11 +188,37 @@ async function runOnboardingSuite() {
     confirmed_at: "2026-11-14T09:55:00Z",
     raw_resume_text: "Senior frontend engineer, 6 years, React and TypeScript.",
   });
+  // Changed 26 Dec 2026 (src/lib/auth/onboardingSignals.ts): completion now also requires the preferences row the
+  // feed is built from. A marker with no user_preferences row is the account that made 12 of 17 new profiles read as
+  // "onboarded" while their feed had no roles and no country. The fixture therefore carries the row a real completed
+  // account always has, and the case below pins what happens without it.
+  dbState.user_preferences.set("user-completed", {
+    user_id: "user-completed",
+    roles: ["Frontend Engineer"],
+    onboarding_completed: true,
+  });
   const isDirectCompleted = await checkAccountOnboardingCompleted(mockClient as any, "user-completed");
   assert.strictEqual(
     isDirectCompleted,
     true,
-    "User with profiles.onboarding_completed_at must be marked completed."
+    "User with profiles.onboarding_completed_at and the preferences row must be marked completed."
+  );
+
+  // The same account with no preferences row: not completed, whatever its marker or its resume says.
+  dbState.profiles.set("user-marker-no-prefs", {
+    user_id: "user-marker-no-prefs",
+    onboarding_completed_at: "2026-11-14T10:00:00Z",
+  });
+  dbState.candidate_profiles.set("user-marker-no-prefs", {
+    user_id: "user-marker-no-prefs",
+    confirmed_at: "2026-11-14T09:55:00Z",
+    raw_resume_text: "Senior frontend engineer, 6 years, React and TypeScript.",
+  });
+  const isMarkerWithoutPrefs = await checkAccountOnboardingCompleted(mockClient as any, "user-marker-no-prefs");
+  assert.strictEqual(
+    isMarkerWithoutPrefs,
+    false,
+    "A marker and a resume without a user_preferences row must NOT be completed: the feed has no roles to rank with."
   );
 
   // 1c. Existing user with saved legacy profile (full_name / target_roles)
@@ -202,11 +228,30 @@ async function runOnboardingSuite() {
     target_roles: ["Frontend Developer"],
     onboarding_completed_at: null,
   });
+  dbState.user_preferences.set("user-legacy-profile", {
+    user_id: "user-legacy-profile",
+    roles: ["Frontend Developer"],
+    onboarding_completed: true,
+  });
   const isLegacyCompleted = await checkAccountOnboardingCompleted(mockClient as any, "user-legacy-profile");
   assert.strictEqual(
     isLegacyCompleted,
     true,
-    "Existing user with saved profile (full_name) must be treated as completed."
+    "Existing user with saved profile (full_name) and the preferences row must be treated as completed."
+  );
+
+  // A saved name on its own is not the preferences the feed ranks with (same rule as above).
+  dbState.profiles.set("user-legacy-name-only", {
+    user_id: "user-legacy-name-only",
+    full_name: "Jane Doe",
+    target_roles: ["Frontend Developer"],
+    onboarding_completed_at: null,
+  });
+  const isNameOnlyCompleted = await checkAccountOnboardingCompleted(mockClient as any, "user-legacy-name-only");
+  assert.strictEqual(
+    isNameOnlyCompleted,
+    false,
+    "A legacy name with no user_preferences row must NOT count as completed."
   );
   // The check runs during sign-in and must never write completion (no self-healing).
   const healedProfile = dbState.profiles.get("user-legacy-profile");
@@ -222,11 +267,31 @@ async function runOnboardingSuite() {
     confirmed_at: "2026-10-01T00:00:00Z",
     skills: ["React", "TypeScript"],
   });
+  dbState.user_preferences.set("user-candidate", {
+    user_id: "user-candidate",
+    roles: ["Frontend Developer"],
+    onboarding_completed: true,
+  });
   const isCandidateCompleted = await checkAccountOnboardingCompleted(mockClient as any, "user-candidate");
   assert.strictEqual(
     isCandidateCompleted,
     true,
-    "Existing user with confirmed candidate profile must be treated as completed."
+    "Existing user with confirmed candidate profile and the preferences row must be treated as completed."
+  );
+
+  // The 16 Dec regression itself: a confirmed resume with no preferences row. The reader reached /resume from the
+  // feed, never saw /onboarding, and was served the corpus-wide feed. This is the cell that reds if the
+  // preferences precondition is removed from evaluateAccountOnboarding.
+  dbState.candidate_profiles.set("user-resume-only", {
+    user_id: "user-resume-only",
+    confirmed_at: "2026-12-17T10:44:00Z",
+    skills: ["React", "TypeScript"],
+  });
+  const isResumeOnlyCompleted = await checkAccountOnboardingCompleted(mockClient as any, "user-resume-only");
+  assert.strictEqual(
+    isResumeOnlyCompleted,
+    false,
+    "A confirmed resume with no user_preferences row must NOT count as completed (the 16 Dec regression)."
   );
   const healedCandidateProfile = dbState.profiles.get("user-candidate");
   assert.strictEqual(
