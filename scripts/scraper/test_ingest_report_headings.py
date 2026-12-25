@@ -15,7 +15,10 @@ def workday_report(guard: str, failed: list[str], persisted: dict, deferred: lis
         "selected_sources": ["workday:a", "workday:b", "workday:deloitte"],
         "completed_sources": [s for s in ("workday:a", "workday:b") if s not in failed + (deferred or [])],
         "failed_sources": [{"source": s, "source_type": "workday", "error": "HTTP 429 Too Many Requests"} for s in failed],
-        "deferred_sources": [{"source": s, "reason": "cooldown", "next_eligible_at": None} for s in deferred or []],
+        # The reason the runner actually writes (workday_schedule.py:91). A bare "cooldown" is not a string any
+        # code path produces, and a deferral whose reason the classifier does not recognise is red by design.
+        "deferred_sources": [{"source": s, "reason": "persisted cooldown: rate limited", "next_eligible_at": None}
+                             for s in deferred or []],
         "persisted_counts": persisted,
         "db": {"persistence_failed": False, "failed_writes": 0, "expired": 0},
         "guard_block_reason": guard,
