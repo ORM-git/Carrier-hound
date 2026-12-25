@@ -243,6 +243,25 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
         expect(j.logoUrl ?? null).toBeNull();
       }
       expect(j.matchScore === null).toBe(!e.scored);
+      // Claude, 25 Dec, on the A2 allowance: an allowance is not an assertion. If the hydration stopped running for a
+      // signed-in reader, both sides of that comparison would answer null, compare equal and stay green - so the state
+      // is pinned to the tier here, on the rows themselves. The two routes hydrate different populations, and the pin
+      // says which rather than assuming one:
+      //   - search reads the posting text only for Pro and for a reader whose card prints a number (search/route.ts,
+      //     needsDescriptionHydration = isPro || scoreReadsSkills), so a guest's row there is neither scored nor
+      //     hydrated and carries null;
+      //   - recommended reads it for every reader - the hydration loop has no tier gate (recommended/route.ts), which
+      //     its own "guest all" baseline shows by carrying the state on all seven rows.
+      // Either way, the population the read ran for names what the read came to, and that is what a stopped hydrate
+      // takes away. The two answers mean different things and must not be read as one: `empty` means the read ran and
+      // resolved nothing, `null` means the body was never asked for - so "no text to resolve" is not "the read did not
+      // happen".
+      if (tier === "guest" && route === "search") {
+        expect(j.matchScore, `${route} ${tier} ${id} is unscored`).toBeNull();
+        expect(j.descriptionState, `${route} ${tier} ${id} is not hydrated`).toBeNull();
+      } else {
+        expect(j.descriptionState, `${route} ${tier} ${id} names the read behind its score`).toBeTruthy();
+      }
     }
     expect(body.isPro).toBe(tier === "pro");
   });
