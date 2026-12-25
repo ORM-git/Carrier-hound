@@ -13,7 +13,7 @@ describe("required-years readiness probe", () => {
   it("ready only when a head select of both columns answers with error null", async () => {
     const { c, select } = client(async () => ({ error: null }));
     expect(await probeRequiredYearsColumns(c, opts)).toBe(true);
-    expect(select).toHaveBeenCalledWith("min_experience_years,max_experience_years", { head: true });
+    expect(select).toHaveBeenCalledWith("experience_years_min,experience_years_max", { head: true });
   });
   it("missing columns, throws, no client, missing or malformed response and timeouts are all false", async () => {
     expect(await probeRequiredYearsColumns(client(async () => ({ error: { code: "42703" } })).c, opts)).toBe(false);

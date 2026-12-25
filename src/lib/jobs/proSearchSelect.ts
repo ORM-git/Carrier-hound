@@ -64,8 +64,10 @@ export const PRO_JOB_COLUMNS = [
   "canonical_domain",
   "description",
   "skills",
-  "min_experience_years",
-  "max_experience_years",
+  // The pair ingest fills (25 Dec 2026). min/max_experience_years are NULL on every active row, so a row selected with
+  // them could not render the years chip.
+  "experience_years_min",
+  "experience_years_max",
   "applicant_count",
   "work_authorization_requirements",
 ] as const;

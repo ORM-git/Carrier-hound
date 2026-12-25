@@ -1,6 +1,6 @@
 /**
  * Technical readiness of the numeric required-years predicate: can the service identity query
- * jobs.min_experience_years / max_experience_years right now. Bounded read-only probe in the style of
+ * jobs.experience_years_min / experience_years_max right now. Bounded read-only probe in the style of
  * /api/health/ready: a head select that returns no rows and no content, a timeout that also aborts the
  * underlying request when the client supports it, and anything other than an explicit success response
  * (an object whose error is null) is false: errors, timeouts, throws, a missing response or a missing client.
@@ -27,7 +27,7 @@ export async function probeRequiredYearsColumns(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const ctrl = typeof AbortController === "function" ? new AbortController() : null;
   try {
-    let builder = client.from("jobs").select("min_experience_years,max_experience_years", { head: true }).limit(1);
+    let builder = client.from("jobs").select("experience_years_min,experience_years_max", { head: true }).limit(1);
     if (ctrl && typeof builder.abortSignal === "function") builder = builder.abortSignal(ctrl.signal);
     const attempt = Promise.resolve(builder).then(
       (r) => typeof r === "object" && r !== null && (r as { error?: unknown }).error === null,

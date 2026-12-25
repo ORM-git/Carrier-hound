@@ -80,8 +80,8 @@ export const DEMO_CORPUS_COLUMNS = [
   "is_remote",
   "remote_scope",
   "remote_eligibility",
-  "min_experience_years",
-  "max_experience_years",
+  "experience_years_min",
+  "experience_years_max",
   "description",
   "posted_at",
 ].join(", ");
