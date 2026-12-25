@@ -77,9 +77,16 @@ try {
   const init = spawnSync(bin("initdb"), ["-D", data, "-A", "trust", "-U", "postgres", "--no-sync"], { encoding: "utf8" });
   if (init.status !== 0) refuse(`initdb failed: ${init.stderr || init.stdout}`);
   const conf = path.join(data, "postgresql.conf");
-  fs.appendFileSync(conf, `\nport = ${port}\nlisten_addresses = '127.0.0.1'\ndeadlock_timeout = 200ms\nlock_timeout = 0\n`);
+  // unix_socket_directories is set explicitly: a Debian/Ubuntu build defaults to /var/run/postgresql, which the
+  // runner user cannot create, and pg_ctl then fails with "could not start server" and nothing else. The socket lives
+  // in the disposable directory with the rest of the cluster.
+  fs.appendFileSync(conf, `\nport = ${port}\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = '${dir}'\ndeadlock_timeout = 200ms\nlock_timeout = 0\n`);
   const start = spawnSync(bin("pg_ctl"), ["-D", data, "-l", path.join(dir, "server.log"), "-w", "start"], { encoding: "utf8" });
-  if (start.status !== 0) refuse(`pg_ctl start failed: ${start.stderr || start.stdout}`);
+  if (start.status !== 0) {
+    let serverLog = "";
+    try { serverLog = fs.readFileSync(path.join(dir, "server.log"), "utf8").trim(); } catch { /* no log written */ }
+    refuse(`pg_ctl start failed: ${start.stderr || start.stdout}${serverLog ? `\nserver log:\n${serverLog}` : ""}`);
+  }
   started = true;
 
   const url = `postgres://postgres@127.0.0.1:${port}/postgres`;
