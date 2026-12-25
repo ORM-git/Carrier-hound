@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-24",
+  "generated": "2026-12-25",
   "files": {
     "netlify.toml": "b42bd3338db5ee53b7531363eb910a12e39cd8e870db199506387598ccbfe4fc",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
@@ -33,7 +33,7 @@
     ".github/workflows/license-guard.yml": "b7cd53a3d9b77c0fe947c04fd91c37595c27cf642476ef18d13e1cd18d7a948a",
     ".github/workflows/oracle-descriptions-backfill.yml": "dc1d28baae6d15e4343be98c43042f8d0c73c687ccb7473a3061235f6d2d0020",
     ".github/workflows/postgrest-fixture-record.yml": "a32acd3efbc01bb019aa25543cbd63cc5269278de110b0fb71c3b46544ad89fc",
-    ".github/workflows/python-ingest.yml": "1ec0bafcd4a10cb8fbe4c797a9a4a42bba4e968994f3715762364cb0a8b19249",
+    ".github/workflows/python-ingest.yml": "d2dfc471bca7a50af0207270ee9abb7c671e7d6932f1457e3c08c2d169b7c15a",
     ".github/workflows/radar-refresh-cron.yml": "dbb9a7f6933299348f0e63b49d882039e10eb8ac32e9b744af9e40b4f26fcd0c",
     ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
