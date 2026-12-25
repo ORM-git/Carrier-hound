@@ -292,6 +292,12 @@ export interface GetJobsResult {
   /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
   degradedReason?: string | null;
   /**
+   * Filters the reader set that this answer could NOT honour, each with the reason (25 Dec 2026). Distinct from
+   * `relaxed`, which is the ladder loosening a rung: this is a filter that could not be applied at all, and the page
+   * must say so or the reader is shown a filtered-looking list that is not filtered.
+   */
+  droppedFilters?: Array<{ filter: string; reason: string }>;
+  /**
    * The server narrowed this page to the last N days of postings because the full query hit its statement timeout
    * (`windowed` + `windowDays`, or `x-cm-windowed`). A windowed page is the reader's own filters over a shorter time
    * range - not a wider list - so the page says which range it is showing instead of presenting a shorter list as the
@@ -1343,6 +1349,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             ? { windowedDays: json.windowDays }
             : (() => { const w = Number(res.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
           appliedEligibility: json.appliedEligibility || null,
+          ...(Array.isArray(json.droppedFilters) && json.droppedFilters.length > 0 ? { droppedFilters: json.droppedFilters } : {}),
           ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
         };
