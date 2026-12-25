@@ -4658,6 +4658,44 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(ids.every((id) => id.startsWith("stated-")), "no unstated row appears beside them").toBe(true);
     expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
 
+  it("does not end the list when a rung's read is trimmed by the page", async () => {
+    const hprod = Array.from({ length: 10 }, (_, i) => row(`hprod-${i}`, "Product Manager", { category: "software" }));
+    const bother = Array.from({ length: 60 }, (_, i) => row(`bother-${i}`, "Registered Nurse", {
+      category: "software",
+      job_function_category: "Healthcare",
+      job_function_section: "Nursing",
+      location: "Bengaluru, Karnataka, India",
+      company: i < 12 ? "Bulk Employer" : `Employer bother-${i}`,
+      company_id: i < 12 ? "co_bulk" : `co_bother-${i}`,
+    }));
+    useRows([...hprod, ...bother]);
+    state.reads = [];
+    const { ids, body } = await ask("&jobFunctionCategory=Product&location=Bengaluru");
+    expect(ids.length).toBe(50);
+    expect(body.nextCursor ?? null, "the list must not end while a rung's read was trimmed").not.toBeNull();
+    expect(String(body.nextCursor)).toContain("job_function");
+  });
+
+  it("stops the short-page walk after two extra rungs when a further rung would serve", async () => {
+    // The walk's bound, made visible (25 Dec 2026): three planned rungs each serve one row, so the page is short and
+    // non-empty after every one of them, and a fourth rung is still planned. Without the bound the walk reads it.
+    // Each row is visible to exactly one rung's filter set, and all of them carry the pool's own filters.
+    const base = { category: "software", status: "active", is_active: true, job_function_category: "Product", country_code: "IN", posted_at: "2026-03-10T00:00:00Z" };
+    const jt = row("jt-0", "Software Engineer", { ...base, jobType: "contract", job_type: "contract", location: "Bengaluru, Karnataka, India" });
+    const pl = row("pl-0", "Software Engineer", { ...base, jobType: "full-time", job_type: "full-time", location: "Hyderabad, Telangana, India" });
+    const jf = row("jf-0", "Software Engineer", { ...base, jobType: "full-time", job_type: "full-time", location: "Bengaluru, Karnataka, India", job_function_category: "Healthcare" });
+    const oc = row("oc-0", "Software Engineer", { ...base, jobType: "full-time", job_type: "full-time", location: "Austin, TX, United States", country_code: "US", job_function_category: "Healthcare", remote: true, is_remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide" });
+    useRows([jt, pl, jf, oc]);
+    state.reads = [];
+    const { ids, body } = await ask("&jobFunctionCategory=Product&jobType=full-time&location=Bengaluru");
+    expect(ids, "three rungs served, one row each").toEqual(["jf-0", "jt-0", "pl-0"]);
+    expect(body.relaxed?.rungs ?? []).toEqual(["job_type", "place", "job_function"]);
+    // One serving rung plus two extra is the limit. A fourth page-serving read is what the bound prevents, and with the
+    // bound raised to 99 this read happens (measured: four).
+    const rungReads = state.reads.filter((r) => (r.calls || []).some((c: string) => /^range:0\.\.50$/.test(c)));
+    expect(rungReads.length, "the bound, not a dry ladder, is what ends this walk").toBeLessThanOrEqual(3);
+  });
+
   it("stops after two extra rungs however many the reader's filters would plan", async () => {
     // The other half of the change (25 Dec 2026): stepping while the page is short must not turn one request into a
     // read per planned rung. This request plans five rungs (job type, place, category, job function, country) and the
