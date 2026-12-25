@@ -215,12 +215,14 @@ jobs:
         # evening fire delayed by five hours could inherit the night profile - and it would then be running at night
         # against an idle database, which is the case the profile exists for.
         #
-        # What the numbers are: 74 Workday boards at 3 attempts a fire is ~25 fires, and the cron fires four times a
-        # day, so a rotation takes ~12 days at the rate actually observed (1-2 completions a fire, because Workday
-        # answers 429). 20 attempts a night against a 9000s budget is ~20 boards in 45-50 minutes of work at the 120s
-        # tenant spacing. Expected, not promised: see the PR body on whether the 429s are per-tenant or per-IP.
+        # What the numbers are: the cron is '20 0-23/6', so four fires a day at 00:20, 06:20, 12:20 and 18:20Z. The
+        # 00:20Z fire is the night one (hour 00 of the 00-03 window, 20 boards / 9000s); the other three are day fires
+        # at 12 boards / 2400s each. That is 56 boards attempted a day against 74, so a full rotation takes ~1.3 days.
+        # It is a projection and it is conditional: it holds only if a refused board stops spending its whole budget in
+        # backoff, which is what the no-header path is for. The 120s tenant spacing, not the run budget, is what bounds
+        # board starts - 12 starts is 1,440s of the 2,400s day budget, and 20 a night is 2,400s of 9,000s.
         run: |
-          max_boards=3
+          max_boards=12
           run_budget=2400
           hour=""
           if [ "${{ github.event_name }}" = "schedule" ]; then
@@ -247,19 +249,23 @@ jobs:
           # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).
           WORKDAY_STATE_PATH: .ingest-state/workday-sources.json
           # Workday answered 429 to 59 of 68 requests on 10 Dec, and 9 of 10 boards spent their whole page
-          # budget on it. A 429 is the service asking for a lower rate, so the run asks for less: three boards,
-          # two pages each, the widest tenant spacing the runner allows. This is a load decision, not a way past
-          # a block: a real per-IP bot block answers 403, and no amount of spacing gets through one. The cohort
-          # still exits 1 when it fails and still raises the cron alert.
+          # budget on it. A 429 is the service asking for a lower rate, so the run asks for less per board: two
+          # pages each and the widest tenant spacing the runner allows, spread over twelve boards a fire. This is a
+          # load decision, not a way past a block: a real per-IP bot block answers 403, and no amount of spacing
+          # gets through one. The cohort still exits 1 when it fails and still raises the cron alert.
           # The page cap is a coverage cut, not a rate-limit note, and it is not free. WORKDAY_PAGE_SIZE is 20,
           # so two pages cap a board at 40 postings where five pages reached 100. fetch_workday_cxs returns those
           # 40 with pagination_complete false and does not raise, so the board still counts as completed, writes
           # its 40 jobs, and is not revisited until its rotation comes round again: postings 41 and beyond
           # silently stop being ingested. Raising max_pages is the only thing that brings them back.
-          # Cost, stated plainly: 74 Workday boards at 3 per run is 25 runs, and the cron fires 6 times a day
-          # ('47 2-23/4'), so a full rotation takes about 4 days instead of 1.
-          # Cap and budget come from the profile step above: 3 boards / 2400s by day, 20 / 9000s for the night
-          # fire. The day numbers are the load decision of 10 Dec and are unchanged; only the night window differs.
+          # Cost, stated plainly: 74 Workday boards at 12 a day fire and 20 at the night fire is 56 boards a day
+          # against a four-fire cron ('20 0-23/6'), so a full rotation takes about 1.3 days instead of 6.
+          # Cap and budget come from the profile step above: 12 boards / 2400s by day, 20 / 9000s for the night
+          # fire. The day cap moved from 3 to 12 on 25 Dec (owner, via main): the lane was being refused at 93.5%
+          # (29 of 31 requests answered 429 on the reference run), a refused board spent its whole 180s budget in
+          # backoff and yielded nothing, and 71 of 74 boards never got an attempt. Raising the cap lowers the load
+          # rather than raising it, because one attempt per board once the no-header path lands takes requests per
+          # run from 31 to about 12-14.
           WORKDAY_MAX_BOARDS_PER_RUN: ${{ steps.workday_profile.outputs.max_boards }}
           WORKDAY_MAX_PAGES_PER_BOARD: '2'
           WORKDAY_TENANT_SPACING_SECONDS: '120'
