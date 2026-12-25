@@ -7,7 +7,7 @@ import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
-import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { readFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
@@ -2344,8 +2344,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         );
         expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
         const body = await res.json();
-        expect(body.nextCursor).toBe(firstBody.nextCursor);
+        // Same rule, same proof as the cell above: the cursor follows the rows this page served, and it is no longer an
+        // echo of the one it was called with (25 Dec 2026).
+        expect(body.nextCursor).not.toBe(firstBody.nextCursor);
         expect(body.hasNextPage).toBe(true);
+        const nextAnchor = await readFeedTailCursor(body.nextCursor, process.env.SUPABASE_SERVICE_ROLE_KEY || null);
+        const lastServed = body.jobs[body.jobs.length - 1];
+        expect(String(nextAnchor?.id)).toBe(String(lastServed.id));
         // The answer says what it is doing and the cursor agrees with the claim (22 Dec): the deadline read serves the
         // cheap newest-first rows and continues with a tail cursor, so both the order it is in and the order it hands on
         // are recency. Asserted together because either one alone lets the body name one order and continue in another.
@@ -2918,8 +2923,19 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.status).toBe(200);
         const body = await res.json();
         expect(body.degraded).toBe("deadline-fallback");
-        expect(body.nextCursor).toBe(cursor);
+        // 25 Dec 2026: the answer no longer ECHOES the cursor it was called with. The rule this cell carries is the
+        // owner's 14 Dec one - "the walk is not moved past rows nobody served" - and it was written when the cheap read
+        // ignored the anchor and served the newest rows from the top, so an echo was the only way to honour it. The read
+        // now applies the tail keyset below the anchor, so every row it serves is strictly below the reader's position
+        // and advancing from the last row served moves past nothing. Echoing instead would serve rows below the anchor
+        // and then send the reader back to the anchor, which serves them again - the loop this change exists to fix.
+        // So the rule is proved directly here: the cursor follows the rows that were actually served.
         expect(body.hasNextPage).toBe(true);
+        expect(body.nextCursor).toBeTruthy();
+        expect(body.nextCursor).not.toBe(cursor);
+        const nextAnchor = await readFeedTailCursor(body.nextCursor, process.env.SUPABASE_SERVICE_ROLE_KEY || null);
+        const lastServed = body.jobs[body.jobs.length - 1];
+        expect(String(nextAnchor?.id)).toBe(String(lastServed.id));
 
         // An unsigned cursor is no cursor: the answer does not hand it back, because handing it back would tell the
         // caller it had been honoured when nothing was read from it.
