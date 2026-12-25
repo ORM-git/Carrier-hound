@@ -1,4 +1,5 @@
 import { LruCache } from "../src/lib/cache/lru";
+import { deadlockRetryDelayMs, isDeadlockError } from '../src/lib/jobs/deadlock';
 import {
   BOARD_SELF_HEAL_FLAG,
   carryForward,
@@ -2466,6 +2467,15 @@ const isLockTimeout = (e: any): boolean =>
 const isRetryableWriteError = (e: any): boolean => isStatementTimeout(e) || isLockTimeout(e);
 
 /**
+ * A deadlock (40P01): Postgres aborted the loser of two statements walking the same rows in opposite order.
+ *
+ * Deliberately NOT part of `isRetryableWriteError`. A statement timeout and a held row are contention on one side and
+ * are retried through the ladder; a deadlock is an ordering conflict that Postgres has already resolved, and it gets
+ * one jittered retry at the call sites whose statement is idempotent - the batch upsert below. Owner, 25 Dec 2026.
+ */
+const isDeadlock = (e: any): boolean => isDeadlockError(e);
+
+/**
  * How long to wait before retrying a lock timeout. The statement already waited the role's lock_timeout (5s)
  * before it failed, so a 500ms retry lands inside the same hold; this waits past the window instead.
  * Mutable so a test can drive the retry without spending the wait.
@@ -2809,6 +2819,21 @@ export async function insertNewJobs(
               return;
             }
             ({ data: insertedRows, error: insErr } = retriedInsert.value);
+          }
+          // A deadlock gets its own single retry, here and only here, because this statement is idempotent: the upsert
+          // is keyed on (source, source_job_id), so sending it again cannot double-count. Jittered 150-500ms rather
+          // than the lock path's six seconds - Postgres has already aborted the loser and the winner is running, so
+          // there is nothing to wait out, only an ordering to break. A second 40P01 falls through to the row-by-row
+          // fallback exactly as a second lock timeout does, and is counted as a write failure (owner, 25 Dec 2026).
+          if (insErr && isDeadlock(insErr)) {
+            stats.deadlockRetried = (stats.deadlockRetried || 0) + 1;
+            await new Promise((r) => setTimeout(r, deadlockRetryDelayMs()));
+            const retriedDeadlock = await jobsWrite(doInsert, { rows: toInsert.length });
+            if (retriedDeadlock.status === 'deferred') {
+              countDeferred(stats, toInsert.length);
+              return;
+            }
+            ({ data: insertedRows, error: insErr } = retriedDeadlock.value);
           }
 
           if (!insErr && insertedRows) {
