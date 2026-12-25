@@ -456,7 +456,10 @@ describe("S6 POST /api/jobs/top10", () => {
     ];
     db.tables.onboarding_resume_profiles = [{
       user_id: "pro-1", parse_status: "parsed", source_storage_path: "resumes/pro-1.pdf",
-      profile: { jobTitles: ["Backend Engineer"], skills: [S.skill], preferredRoles: [], education: [], yearsOfExperience: 4, location: null },
+      // Two skills, matching both of the corpus rows' two: the body candidate matches one of them, so the two answer
+      // sets MUST score differently. One skill each was the first attempt, and both sets matched exactly one, so the
+      // precondition below failed at `expected 0 to be greater than 0`.
+      profile: { jobTitles: ["Backend Engineer"], skills: [S.skill, "Node.js"], preferredRoles: [], education: [], yearsOfExperience: 4, location: null },
     }];
     const { loadDisplayScoreAnswers } = await import("@/lib/jobs/displayScore");
     const { answersFromCandidate, scoreJobRecommendation } = await import("@/lib/jobs/recommendations");
@@ -482,6 +485,16 @@ describe("S6 POST /api/jobs/top10", () => {
       if (storedScore !== bodyScore) disagreed += 1;
     }
     expect(disagreed, "the fixture must score at least one row differently for the two sources").toBeGreaterThan(0);
+
+    // The stronger comparison, now that the sources agree: the Pro DETAIL's served number for the same id. Both
+    // surfaces score the reader's saved answers, so this is the contract the owner asked for - one job, one number -
+    // and it is the assertion that would have caught the explainer reading the body while the number read the profile.
+    const { GET: proGet } = await import("@/app/api/jobs/pro/route");
+    const detailRes = await proGet(req(`/api/jobs/pro?id=${rows[0].id}`, TOKENS.pro));
+    expect(detailRes.status, "the Pro detail answers for the id top10 served").toBe(200);
+    const detail = await detailRes.json();
+    expect(typeof detail.job?.matchScore, "the detail serves a number").toBe("number");
+    expect(Math.abs(rows[0].matchScore - detail.job.matchScore), "top10 and the detail print one number for one job").toBeLessThanOrEqual(1);
   });
 
   // The sort key, pinned with a newer row that scores lower (26 Dec 2026). Until this fix every row floored to the same

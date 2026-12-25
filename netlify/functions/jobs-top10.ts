@@ -229,14 +229,8 @@ export async function handler(event: any) {
     // candidate stays required and stays the relevance prefilter; it is the scoring fallback only when the reader has
     // saved nothing.
     const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
-    const answersFingerprint = storedAnswers
-      ? JSON.stringify([
-          storedAnswers.roles ?? [],
-          storedAnswers.resumeProfile?.skills ?? [],
-          storedAnswers.resumeProfile?.jobTitles ?? [],
-          storedAnswers.resumeProfile?.yearsOfExperience ?? null,
-        ])
-      : "none";
+    // The WHOLE answers object: the scorer reads eleven fields, so a hand-picked subset is how this rots.
+    const answersFingerprint = storedAnswers ? JSON.stringify(storedAnswers) : "none";
     const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
     const cached = top10Cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < TOP10_CACHE_TTL_MS) {
@@ -323,6 +317,15 @@ export async function handler(event: any) {
     // served computeFitDiagnostics' own breakdown as the parts, which cannot reconstruct either number.
     const scoredAt = Date.now();
     const sharedAnswers = storedAnswers ?? answersFromCandidate(candidate, null);
+    // The explainer reads the same answers the number does, expressed as the CandidateProfile it takes.
+    const explainCandidate: CandidateProfile = storedAnswers
+      ? ({
+          name: "", email: "", phone: "", location: "",
+          headline: (storedAnswers.resumeProfile?.jobTitles || [])[0] || "",
+          summary: "", skills: [...(storedAnswers.resumeProfile?.skills || [])],
+          experience: [], education: [], certifications: [], confirmedAt: "", updatedAt: "",
+        } as unknown as CandidateProfile)
+      : candidate;
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {
@@ -349,7 +352,7 @@ export async function handler(event: any) {
       };
 
       const displayScore = displaySumScore(shared.score);
-      const fit = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), displayScore);
+      const fit = withSharedScore(computeFitDiagnostics(explainCandidate, standardizedJob), displayScore);
       // `score`/`scoreGrade` stay and are the row's matchScore, not a second number; `breakdown` goes - it was the
       // second set of parts, from a different scorer. The parts to read are the row's `matchBreakdown`.
       const { breakdown: _secondSetOfParts, ...diagnostics } = fit;

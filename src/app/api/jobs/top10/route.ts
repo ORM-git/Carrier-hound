@@ -198,14 +198,11 @@ export async function POST(req: Request) {
     // relevance prefilter below - it decides which rows are candidates - and is used as the scoring fallback only when
     // the reader has no saved answers at all, which is stated in the response's own revision rather than left to guess.
     const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
-    const answersFingerprint = storedAnswers
-      ? JSON.stringify([
-          storedAnswers.roles ?? [],
-          storedAnswers.resumeProfile?.skills ?? [],
-          storedAnswers.resumeProfile?.jobTitles ?? [],
-          storedAnswers.resumeProfile?.yearsOfExperience ?? null,
-        ])
-      : "none";
+    // The WHOLE answers object, not a hand-picked subset: the scorer reads roles, experience level, work model,
+    // locations, employment types, categories, minimum salary, currency, the resume and the preferred skills
+    // (displayScore.ts:68, and the gates at recommendations.ts:1148-1153, :1278-1284). A subset is how this rots the
+    // next time the scorer reads one more field and the key does not move.
+    const answersFingerprint = storedAnswers ? JSON.stringify(storedAnswers) : "none";
 
     // Check In-Memory Cache (brings latency down from ~6s to <10ms for returning dashboard loads)
     const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
@@ -294,6 +291,25 @@ export async function POST(req: Request) {
     // The saved profile when there is one; the body's candidate only as the fallback for a reader who has saved
     // nothing, so the route still answers instead of refusing.
     const sharedAnswers = storedAnswers ?? answersFromCandidate(candidate, null);
+    // computeFitDiagnostics takes a CandidateProfile, so the saved answers are expressed as one - the resume's skills,
+    // titles and headline - rather than the body's candidate. When the reader has saved nothing this is the body's
+    // candidate, which is then also what scored the row.
+    const explainCandidate: CandidateProfile = storedAnswers
+      ? ({
+          name: "",
+          email: "",
+          phone: "",
+          location: "",
+          headline: (storedAnswers.resumeProfile?.jobTitles || [])[0] || "",
+          summary: "",
+          skills: [...(storedAnswers.resumeProfile?.skills || [])],
+          experience: [],
+          education: [],
+          certifications: [],
+          confirmedAt: "",
+          updatedAt: "",
+        } as unknown as CandidateProfile)
+      : candidate;
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {
@@ -321,7 +337,12 @@ export async function POST(req: Request) {
 
       // The one number, from the same call the card and the detail use, so the row's parts sum to it.
       const displayScore = displaySumScore(shared.score);
-      const fit = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), displayScore);
+      // The explainer reads the SAME answers the number does (26 Dec 2026). It used to read the request body's
+      // candidate while the number, the parts and the revision came from the saved profile, so a row explained a
+      // saved-profile number with the body's matched and missing skills - and the two surfaces then agreed on the
+      // number and disagreed on the skills. The Pro detail answers both from displayAnswers (pro/route.ts:408-410);
+      // this is the same rule with the same inputs.
+      const fit = withSharedScore(computeFitDiagnostics(explainCandidate, standardizedJob), displayScore);
       // `score` and `scoreGrade` stay for a caller that already reads them - they are the same number as the row's
       // matchScore now, not a second one. `breakdown` goes: it was the second set of parts, computed by a different
       // scorer, and it is what made a row print a number its own parts could not reconstruct. The parts a caller should
