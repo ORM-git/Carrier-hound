@@ -2367,6 +2367,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // pattern, not a second one.
           work_model: { workModel: "", remoteOnly: false },
           category: { category: "" },
+          // A pick from the job-function sheet is a column predicate (`job_function_category` / `_section`), not a
+          // FilterBar field, so this rung clears nothing here - the same shape `experience` uses for the band. The entry
+          // exists because the map is keyed by LadderRung: a rung that gives way on the feed must have a name on this
+          // surface too, even while this route does not plan it (25 Dec 2026).
+          job_function: {},
           other_countries: { countryCode: "", location: "" },
         };
         const firstRungIndex = Math.max(0, startRung - 1);

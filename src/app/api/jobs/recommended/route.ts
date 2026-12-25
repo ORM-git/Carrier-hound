@@ -94,6 +94,7 @@ import {
   jobFunctionArgsForReader,
   jobFunctionFilterArgs,
   jobFunctionFilterServable,
+  jobFunctionPickResolves,
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
 } from "@/lib/jobs/jobFunctionFilterV3";
@@ -228,7 +229,7 @@ const FRESHER_OR_CLAUSE =
  * anchor, which is the behaviour it has today and a known limitation rather than a wrong negation - a rung that behaves
  * as before is a shorter list, while a rung with a wrong negation is a list that ends early or repeats.
  */
-type StrictDimension = "job_type" | "category" | "seniority" | "date" | "country" | "work_model";
+type StrictDimension = "job_type" | "category" | "seniority" | "date" | "country" | "work_model" | "job_function";
 
 
 
@@ -1339,9 +1340,37 @@ async function getHandler(
       return level ?? experience;
     };
 
+    /**
+     * The job-function pick as a logic tree, so the rung that gives the reader's own subject away can exclude it.
+     *
+     * A job-function pick is not `strictFilters.category`. It is a pair of column predicates that every read applies
+     * through `applyJobFunctionDirect`, and until 25 Dec 2026 the ladder knew only the legacy column: for a pick made
+     * from the sheet, the category rung cleared a filter the reader had never set, so its query came out identical to
+     * the strict one - which the ladder's own header says is not a rung - and `planRungs` was not even asked for it.
+     * Measured on the feed 25 Dec 2026: `jobFunctionCategory=Product&countryCode=IN&datePosted=24h` answered an empty
+     * page over 10,126 active Product jobs with `relaxed: null`, so the page could neither fall back nor say why.
+     *
+     * Values are double-quoted because a taxonomy name is a name, not a token: a section can carry a comma and a pill a
+     * slash, and PostgREST reads an unquoted comma as the next item of the list.
+     */
+    const quoteLogicValue = (value: string) => `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+    const strictJobFunctionClause = (): string | null => {
+      if (!jobFunctionDirect) return null;
+      const parts: string[] = [];
+      if (jobFunctionDirect.p_category?.length) {
+        parts.push(`job_function_category.in.(${jobFunctionDirect.p_category.map(quoteLogicValue).join(",")})`);
+      }
+      if (jobFunctionDirect.p_section?.length) {
+        parts.push(`job_function_section.in.(${jobFunctionDirect.p_section.map(quoteLogicValue).join(",")})`);
+      }
+      if (!parts.length) return null;
+      return parts.length === 1 ? parts[0] : `and(${parts.join(",")})`;
+    };
+
     const strictDimensionClause = (dimension: StrictDimension): string | null => {
       if (dimension === "job_type") return jobTypeOrClause(strictFilters.jobType);
       if (dimension === "category") return strictCategoryClause();
+      if (dimension === "job_function") return strictJobFunctionClause();
       if (dimension === "seniority") return strictSeniorityClause();
       return null;
     };
@@ -1397,7 +1426,7 @@ async function getHandler(
       return query.or(negated);
     };
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
@@ -1409,7 +1438,9 @@ async function getHandler(
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
     // A section or category pick is a column predicate, so it rides on the table read and the count still works.
-    query = applyJobFunctionDirect(query);
+    // The category rung gives the pick away, so that one read asks for the rows OUTSIDE it (`dropJobFunction`, plus the
+    // rung's own exclusion); every other read site still applies the pick.
+    query = rung?.dropJobFunction ? query : applyJobFunctionDirect(query);
 
     if (hasServiceKey) {
       query = query.eq("is_active", true);
@@ -3319,7 +3350,7 @@ async function getHandler(
       // does not need the reader's cursor as its anchor. A rung with no `excludeStrict` (place, see StrictDimension) keeps
       // reading from the reader's own anchor - the behaviour it has today, written down as a limitation rather than
       // guessed at with a negation that cannot be expressed.
-      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean; excludeStrict?: StrictDimension }>> = {
+      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean; excludeStrict?: StrictDimension; dropJobFunction?: boolean }>> = {
         // Level + Experience together are one seniority filter. This tier drops the level on purpose, and the
         // saved-role exceptions are still built from the STRICT level: that is deliberate and harmless, because a
         // tier that ignores the level has nothing for an exception to override. It would matter only if the tier
@@ -3332,7 +3363,16 @@ async function getHandler(
         work_model: { filters: { workModel: "", remoteOnly: false }, excludeStrict: "work_model" },
         // The reader's own category, second to last: it gives way only after every softer filter has, and only before
         // the feed leaves the country (settled 14 Dec).
+        //
+        // A pick made from the sheet is not `strictFilters.category` (25 Dec 2026): it is `applyJobFunctionDirect`, so
+        // this rung has to drop that predicate and exclude it, or its query is the strict one again. Which of the two
+        // the rung gives way on is decided by which one the reader set; a request that carries both keeps the legacy
+        // behaviour, because that is the older, better-tested shape.
         category: { filters: { category: "" }, excludeStrict: "category" },
+        // A pick from the sheet, in its own slot (25 Dec 2026, owner-facing rule: a resolved pick must not answer an
+        // empty page, and the rung that gives way must be the one the reader set). It drops the job-function predicate
+        // and excludes the strict rows, so what it can return is a row the pick did not serve.
+        job_function: { filters: {}, excludeStrict: "job_function", dropJobFunction: true },
         date: { filters: { date: "" }, excludeStrict: "date" },
         job_type: { filters: { jobType: "" }, excludeStrict: "job_type" },
         // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the
@@ -3352,8 +3392,12 @@ async function getHandler(
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
         // A work-model filter is either the remote-only switch or a named model; either one is a filter the reader set.
         work_model: Boolean(remoteOnly || (workModelParam && workModelParam.trim() && workModelParam.toLowerCase() !== "all")),
-        // The category gives way second to last, after place and before country (settled 14 Dec).
+        // The category gives way second to last, after place and before country (settled 14 Dec). A pick made from the
+        // job-function sheet is the reader's category too: `strictFilters.category` is only the legacy spelling of it,
+        // and asking for the rung off that one left a sheet pick with no category rung at all (25 Dec 2026).
         category: explicitCategory,
+        // A name the taxonomy does not know plans nothing: there is nothing to give up, because the pick means nothing.
+        job_function: Boolean(jobFunctionDirect) && jobFunctionPickResolves(jobFunctionDirect),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
         // The ladder owns the rung -> relaxation name mapping, so a rung can never be planned under one name and
@@ -3378,7 +3422,7 @@ async function getHandler(
         const probeOutcome = await readTerminalRead(() => withQueryBudget(
           buildPoolQuery(tierAnswersFor(rung), false, false, undefined,
             { ...strictFilters, ...probeSpec.filters }, Boolean(probeSpec.worldwideOnly), undefined, undefined, undefined, false,
-            { excludeStrict: probeSpec.excludeStrict, limit: 1 }),
+            { excludeStrict: probeSpec.excludeStrict, limit: 1, dropJobFunction: probeSpec.dropJobFunction }),
           Math.max(400, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())),
         ));
         // A probe that could not run is not proof of an empty rung: keep the chain open rather than end a feed on a read
@@ -3444,7 +3488,7 @@ async function getHandler(
             buildPoolQuery(tierAnswersFor(rung), false, false,
               rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize, keyset: true } : undefined,
               { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly), undefined, undefined, undefined, false,
-              { excludeStrict: spec.excludeStrict, limit: pageSize + 1 }),
+              { excludeStrict: spec.excludeStrict, limit: pageSize + 1, dropJobFunction: spec.dropJobFunction }),
             budgetMs,
           ));
           let rungOutcome = await readRung(Math.max(RUNG_READ_FLOOR_MS, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())));
@@ -3532,7 +3576,7 @@ async function getHandler(
           // leave the page to answer at its deadline. The strict rows are already in hand; the ladder must never be
           // able to cost them.
           const tierOutcome = await withQueryBudget(
-            buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)),
+            buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly), undefined, undefined, undefined, false, { dropJobFunction: spec.dropJobFunction }),
             Math.max(400, Math.min(TIER_QUERY_CAP_MS, remainingMs)),
           );
           if (tierOutcome.kind === "timeout") return { kind: "timeout" as const };

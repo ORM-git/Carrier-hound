@@ -232,3 +232,61 @@ describe("page one that serves nothing steps the ladder", () => {
     expectHonestPages(pages);
   });
 });
+
+// A pick made from the job-function sheet is the reader's own category, so it needs a category rung (25 Dec 2026).
+//
+// The ladder knew only the legacy `category` parameter. A sheet pick is not that parameter: it is a column predicate
+// applied by `applyJobFunctionDirect`, and `planRungs` was not even asked for the category rung when the pick came
+// from the sheet. Measured on the live feed: `jobFunctionCategory=Product&countryCode=IN&datePosted=24h` answered an
+// empty page over 10,126 active Product jobs with `relaxed: null` - a page that could neither fall back nor say why.
+//
+// The corpus below is that shape without the date filter: every Product row is outside the reader's country, and the
+// row one rung away is a Sales row inside it. Strict read: nothing. The category rung has to find that row, name
+// itself, and say on the row that it gave way.
+describe("a job-function pick has a rung of its own", () => {
+  const PRODUCT_US = job(UID(11), {
+    title: "Product Manager", location: "San Francisco, United States", country_code: "US", country: "US",
+    job_function_category: "Product", job_function_section: "Product Management",
+  });
+  const SALES_IN = job(UID(12), {
+    title: "Account Executive", location: "Bengaluru, India", country_code: "IN", country: "IN",
+    job_function_category: "Sales", job_function_section: "Inside Sales",
+  });
+
+  beforeEach(() => {
+    process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
+    const jobs = [PRODUCT_US, SALES_IN];
+    state.tables = {
+      jobs, jobs_public: jobs, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: [], experience_level: null, remote_preference: null, locations: [], employment_types: [], categories: [] }],
+    };
+  });
+  afterEach(() => { delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED; });
+
+  it("steps the job_function rung instead of answering an empty page with nothing to say", async () => {
+    // A resolved pick with no rows of its own is not a typo: the reader asked for something real and the corpus is
+    // thin, so the page widens one rung and says which one. It is the job_function rung, not the legacy category one -
+    // the rung that gives way has to be the filter the reader actually set, or the row's pill names a filter he never
+    // used, and `?category=` would lose its own path (25 Dec 2026, main: the two are separate rungs).
+    const pages = await walk("&jobFunctionCategory=Product&countryCode=IN");
+    expect(pages[0].ids.length, `page one served nothing: ${render(pages)}`).toBeGreaterThan(0);
+    expect(pages[0].ids).toEqual([SALES_IN.id]);
+    // The page says which filter gave way, and the row says the same thing.
+    expect(pages[0].rungs).toEqual(["job_function"]);
+    expect(pages[0].labels).toEqual(["Job function"]);
+    expect(pages[0].rowRungs).toEqual([["job_function"]]);
+    expectHonestPages(pages);
+  });
+
+  it("serves the strict page, with no rung named, while the pick still has rows", async () => {
+    const jobs = [PRODUCT_US, job(UID(13), {
+      title: "Product Manager", location: "Bengaluru, India", country_code: "IN", country: "IN",
+      job_function_category: "Product", job_function_section: "Product Management",
+    }), SALES_IN];
+    state.tables = { ...state.tables, jobs, jobs_public: jobs };
+    const pages = await walk("&jobFunctionCategory=Product&countryCode=IN");
+    expect(pages[0].ids).toEqual([UID(13)]);
+    expect(pages[0].rungs).toEqual([]);
+    expectHonestPages(pages);
+  });
+});
