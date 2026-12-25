@@ -254,14 +254,14 @@ describe("the list is pinned so a new column is a deliberate act", () => {
       "top_keywords", "remote", "is_remote", "remote_scope", "remote_eligibility", "country", "country_code",
       "job_type", "verified", "posted_at", "created_at", "first_seen_at", "salary_min", "salary_max", "currency",
       "salary_period", "salary_text", "apply_url", "logo_url", "canonical_domain", "description", "skills",
-      "min_experience_years", "max_experience_years", "applicant_count", "work_authorization_requirements",
+      "experience_years_min", "experience_years_max", "applicant_count", "work_authorization_requirements",
     ]);
     expect(PRO_COMPANY_COLUMNS).toEqual(["name", "logo_url", "category", "industry", "canonical_domain", "domain"]);
     expect(PRO_SELECT).toBe(
       "id, title, company, company_id, location, category, role_category, top_keywords, remote, "
       + "is_remote, remote_scope, remote_eligibility, country, country_code, job_type, verified, posted_at, created_at, "
       + "first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, apply_url, logo_url, "
-      + "canonical_domain, description, skills, min_experience_years, max_experience_years, applicant_count, "
+      + "canonical_domain, description, skills, experience_years_min, experience_years_max, applicant_count, "
       + "work_authorization_requirements, "
       + "companies(name, logo_url, category, industry, canonical_domain, domain)",
     );
