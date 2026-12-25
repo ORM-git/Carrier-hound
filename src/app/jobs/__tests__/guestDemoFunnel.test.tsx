@@ -594,6 +594,33 @@ describe("the state the pricing return leaves", () => {
   });
 });
 
+/**
+ * The pinned card belongs to the visit that ran the tour (25 Dec 2026).
+ *
+ * Deleting the flag restores the bug with every other demo cell green, so these two are the pair that pins it: the
+ * completion visit keeps its one open row (that is the state the funnel ends in), and a return visit - the marker puts
+ * the reader into the same state without a tour - does not get the card pinned above the feed it came to read.
+ */
+describe("the demo's open card is pinned for the completion visit, not for a return", () => {
+  it("completion visit: the open row is still on top of the feed", { timeout: 25000 }, async () => {
+    window.history.replaceState({}, "", "/demo?category=engineering&phase=post_pricing");
+    h.transport = async () => page([fixtureJob(9, { id: "feed-9", title: "Masked Feed Role", category: "engineering" })], false);
+    render(<JobsPage />);
+    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
+  });
+
+  it("return visit: the marker puts the reader in the one-open state, and nothing is pinned", { timeout: 25000 }, async () => {
+    h.user = { id: "user-return", email: "reader@example.com" } as never;
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    h.transport = async () => page([fixtureJob(9, { id: "feed-9", title: "Masked Feed Role", category: "engineering" })], false);
+    render(<JobsPage />);
+    // The downgrade lands once the session is known, so the feed row is the state to wait for.
+    expect((await screen.findAllByText("Masked Feed Role")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Demo Role 1")).toBeNull();
+  });
+});
+
 describe("ship dark", () => {
   it("falls back to the sign-up path when the demo routes are off", async () => {
     demoRoutesLive = false;
