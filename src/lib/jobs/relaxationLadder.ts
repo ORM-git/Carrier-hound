@@ -12,7 +12,11 @@
  * rung list from `planRungs` today; /api/jobs/search is the next change and will import the same function, so the two
  * routes cannot drift once both are wired:
  *
- *   date posted, job type, level, location, work model, category, country
+ *   job type, level, location, work model, category, country
+ *
+ * Date posted is NOT on the ladder (owner, 9 Dec T6): a 24h filter never reaches an older row, which is the one promise
+ * the feed makes about the date it prints. The order line above used to carry it, which made this header say the
+ * opposite of what the code does - the same defect class as a stale member list.
  *
  * The WORK MODEL is ON the ladder (owner, 24 Dec, via Claude and main). It was taken off on 13 Dec for a reason that
  * still governs its shape: a relaxed work model answers a "Remote" chip with on-site rows, which is answering a
