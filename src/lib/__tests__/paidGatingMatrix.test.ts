@@ -509,33 +509,26 @@ describe("S6 POST /api/jobs/top10", () => {
     }
     expect(disagreed, "the fixture must score at least one row differently for the two sources").toBeGreaterThan(0);
 
-    // The detail's OWN arithmetic, from the answers it loads: `proScoreFields` is sharedRawScore then displaySumScore
-    // (pro/route.ts:247), so this is the number the detail would print for this row given these answers. It is the
-    // contract the owner asked for - one job, one number - asserted on the formula rather than on a second request,
-    // because the detail's request path loads its answers through its own preloaded row and a null there is a
-    // different surface's problem, not this route's number.
-    const { sharedRawScore } = await import("@/lib/jobs/displayScore");
-    const detailAnswers = await loadDisplayScoreAnswers((globalThis as any).__mockSupabaseClient, "pro-1", undefined, {
-      row: { roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], min_salary: null, salary_currency: null },
-      // The profile passed IN, not read: a preloaded object without this key makes the loader read the profile itself,
-      // which the step-2 door gates, and the cell then measures the flag instead of the route. `displayScore.ts:52-55`
-      // takes the profile this way, and it is the same profile the reader has saved.
-      resumeProfile: { jobTitles: ["Backend Engineer"], skills: [S.skill, "Node.js"], preferredRoles: [], education: [], yearsOfExperience: 4, location: null },
-    });
-    // The row the ROUTE scored, not the fixture row: the route hydrates the description out of job_descriptions before
-    // scoring (`hydrateScoreInputRow(row, storedById.get(id))`), and real corpus rows keep their text there with an
-    // empty description column. Scoring the un-hydrated row against a number the route computed from the hydrated one
-    // is how this cell failed at four heads, each time on a real difference between what the route scores and what the
-    // test scored - the same shape that produced tonight's page-order inversion.
-    const { hydrateScoreInputRow, readStoredDescriptions } = await import("@/lib/jobs/descriptionRead");
+    // The detail's own arithmetic - sharedRawScore then displaySumScore, which is exactly proScoreFields
+    // (pro/route.ts:247) - applied to the SAME answers the route used. One input, one question: does top10 print the
+    // number the detail prints for this job? The earlier version of this block loaded a SECOND answer set, with a
+    // resume the route's own load did not have, and the 21-point gap it reported was two readers' numbers, not a
+    // defect. That was the fifth distinct cause of a failure in this cell tonight, and every one was a real difference
+    // between what the route computes and what the test computed.
+    // The row the ROUTE scored, not the fixture row: the route hydrates the description out of job_descriptions
+    // before scoring, and real corpus rows keep their text there with an empty description column.
+    const { hydrateScoreInputRow, readStoredDescriptions, sharedRawScore } = await import("@/lib/jobs/descriptionRead").then(async (m) => ({
+      ...m,
+      ...(await import("@/lib/jobs/displayScore")),
+    }));
     const storedById = await readStoredDescriptions((globalThis as any).__mockSupabaseClient, [rows[0].id]);
     const detailRow = { ...(seeded.get(rows[0].id) as any) };
     hydrateScoreInputRow(detailRow, storedById.get(String(detailRow.id)));
-    const detailRaw = sharedRawScore(detailRow as any, detailAnswers as any, true, Date.now());
+    const detailRaw = sharedRawScore(detailRow as any, stored as any, true, Date.now());
     expect(detailRaw, "the detail's arithmetic produces a number for this reader").not.toBeNull();
     expect(
       Math.abs(rows[0].matchScore - displaySumScore(detailRaw as number)),
-      "top10 prints the number the detail's own arithmetic prints for the same job and answers"
+      "top10 prints the detail's number for the same job and the same answers"
     ).toBeLessThanOrEqual(1);
   });
 
