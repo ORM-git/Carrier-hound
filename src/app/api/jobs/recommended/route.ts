@@ -18,6 +18,7 @@ import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedC
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { createScoreShadow, logScoreShadow } from "@/lib/jobs/recommendations";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { experienceFact } from "@/lib/jobs/jobFacts";
 import { poolSelectColumns } from "@/lib/jobs/poolSelect";
 import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
@@ -4480,6 +4481,10 @@ async function getHandler(
         // could not say whether a posting has no body or the body was never read. Cell 4 of cardDetailOneNumber asserts
         // this field, which is why it caught it.
         descriptionState: row.descriptionState ?? null,
+        // The card's years chip, derived here from the row the select now carries (25 Dec 2026). The Pro shape gets
+        // this from leanProListFields; the masked shape is built by hand and never had it, so a Free card fell back to
+        // "0+ years" on every row even once the pair was on the row. One derivation (experienceFact), both shapes.
+        experience: experienceFact(row),
         skills: [],
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
@@ -4554,6 +4559,10 @@ async function getHandler(
         // card that cannot tell "no body" from "never read" is the defect this whole change is about. The mask
         // receives the row this page already built, so the state comes from it rather than from a scope it left.
         descriptionState: job.descriptionState ?? null,
+        // The mask receives the row this page already built, and that row now carries the label: the text is emptied
+        // here, the years answer is not paid data, and a masked card that lost it would print "0+ years" - the live
+        // defect this change fixes. `row` is not in scope in this callback; `job` is.
+        experience: job.experience ?? null,
         skills: [],
         logoUrl: null,
         logo_url: null,

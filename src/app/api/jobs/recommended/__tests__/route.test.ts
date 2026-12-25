@@ -5864,6 +5864,29 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
       }
     }
   });
+
+  it("the Free card's years chip has data: the Free pool select asks for the pair and the row carries the label", async () => {
+    // Live, 25 Dec 2026, build 6f00a4629622, Free session: 70 cards, 70 chips, every one "0+ years", and 23 rows whose
+    // payload had no `experience` key at all - absent, not null. Both halves were missing on this path: the select
+    // (poolSelect.ts PUBLIC_COLUMNS, a different constant from the one #3607 fixed) and the payload field (this route's
+    // masked shape is built by hand, and the Pro shape's leanProListFields was the only place the label was set). The
+    // cell names both, so fixing one half and calling it done reds here.
+    state.tables.jobs = state.tables.jobs.map((r: any) => ({ ...r, experience_years_min: 3, experience_years_max: 5 }));
+    state.queries.length = 0;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length, "the cell needs rows to prove anything").toBeGreaterThan(0);
+    const poolReads = state.queries.filter((q: any) => q.table.startsWith("jobs") && q.cols.includes("category"));
+    expect(poolReads.length, "no pool-shaped jobs read was issued").toBeGreaterThan(0);
+    for (const q of poolReads) {
+      expect(q.cols, "the Free pool select asks for the pair").toContain("experience_years_min");
+      expect(q.cols).toContain("experience_years_max");
+    }
+    for (const job of body.jobs) {
+      expect(job.experience, `row ${job.id} carries its years label`).toBe("3-5 yrs");
+    }
+  }, 25000);
 });
 
 // The guest ranked-list cache these two suites covered is gone: /jobs requires a session (owner, 13 Dec 15:04),

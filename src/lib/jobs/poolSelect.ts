@@ -41,7 +41,13 @@ const BASE_COLUMNS =
 
 const PUBLIC_COLUMNS =
   "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, " +
-  "created_at, status, is_active, category, country, country_code";
+  "created_at, status, is_active, category, country, country_code, " +
+  // The years pair, on the NO-service-key read too (25 Dec 2026, live). #3607 added it to service.ts's
+  // PUBLIC_SELECT_COLUMNS, which is the search route's Free read - not this one. This constant is what
+  // /api/jobs/recommended's Free pool selects with, so the Free card's years chip had no data at all: measured on
+  // build 6f00a4629622, 70 cards, 70 chips, every one "0+ years". Two constants, one fixed, is how a fix lands on the
+  // path nobody's request takes.
+  "experience_years_min, experience_years_max";
 
 /** The columns that ride in the pool only for the readers whose score reads them. */
 export const CONDITIONAL_SCORING_COLUMNS = ["description", "skills", "scoring_inputs"] as const;

@@ -27,6 +27,7 @@ import { eligibilityIndexedFilter } from "@/lib/jobs/eligibilityPredicate";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { readStoredDescriptions, resolveDescriptionRead, scoreInputRow, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
+import { experienceFact } from "@/lib/jobs/jobFacts";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
@@ -335,7 +336,7 @@ export async function cheapDegradedResponse(
     // description and the salary columns are here because a page from this path must be able to carry a real score
     // (owner, 15 Dec): a card that says "Not scored yet" is the state a reader reads as broken. description is the
     // expensive column, which is why the row count below is cut when this path has answers to score with.
-    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code, skills, description";
+    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code, skills, description, experience_years_min, experience_years_max";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
     //
     // `company` joins that list for the one reader whose page will open rows, because those rows print it. The open
@@ -353,7 +354,10 @@ export async function cheapDegradedResponse(
     // covers the paid shape; every other signed-in reader can have open rows, so every one of them reads the columns
     // those rows print. The picker still decides per row - this widens what is read, never what is shown.
     const opensRows = signedIn && !proShape;
-    const maskedCols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
+    // The years pair on both shapes (25 Dec 2026): a fallback page is not an edge case on this route - eight of eight
+    // samples take one - and its cards print the same chip as the feed's. Without the pair every card of a deadline
+    // answer fell back to "0+ years", which is the defect the Free feed had for the same reason.
+    const maskedCols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description, experience_years_min, experience_years_max";
     // The open rows need their apply destination (21 Dec): the five cards a signed-in Free reader gets are real cards,
     // and without apply_url their apply affordance fell through to the detail page instead of the employer's own site.
     // It is read for the whole page and blanked below for every row that is not open - the same shape as `company`,
@@ -745,6 +749,9 @@ export async function cheapDegradedResponse(
       applyUrl: row.apply_url || "",
       applyDestination: classifyApplyDestination(row.apply_url || ""),
       description: descriptionRead.text,
+      // The card's years chip, from the pair this read now selects. One derivation (experienceFact) for the feed, both
+      // details and this page, so a fallback card cannot print different years for a job than its ranked card does.
+      experience: experienceFact(row),
       descriptionState: descriptionRead.state,
       skills: [],
       postedAt: row.posted_at || row.created_at,
@@ -780,6 +787,7 @@ export async function cheapDegradedResponse(
       // non-Pro reader - so this branch keeps the empty string it had before, and the pro shape above is the one that
       // carries the text. `skills` is empty here for the same reason.
       description: "",
+      experience: experienceFact(row),
       skills: [],
       postedAt: row.posted_at || row.created_at,
       firstSeenAt: row.first_seen_at ?? null,
