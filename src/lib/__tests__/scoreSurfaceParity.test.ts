@@ -172,6 +172,21 @@ describe("dashboard Top Ten shows the same number as feed and detail", () => {
     // The number and its parts are now pinned by a cell that drives the route and reads the row
     // (paidGatingMatrix, S6 "one number, its own parts, and a revision on every row"). Only the gate stays here,
     // because a gate is a statement about which rows are dropped, and that is a thing a source line can state.
-    expect(src).toContain("if (shared.score <= 0) return [];");
+    // 26 Dec 2026, option (a): the gate now applies only to a row that was scored. An unscored row - a reader with no
+    // resume - is not a zero-match row, so it is served with a null number rather than dropped by this line.
+    //
+    // Both deployments, and the SAME line in both. The first version of this guard matched one exact string, which
+    // meant it had to be edited every time the line it guards changed - and a pin that is edited on every change is a
+    // pin that gets edited carelessly. What the guard is actually for is that the two surfaces agree about which rows
+    // they drop, so it reads the line out of each file and compares them to each other.
+    const gateLine = (file: string) => {
+      const source = readFileSync(join(process.cwd(), file), "utf8");
+      const found = source.match(/^\s*if \([^\n]*shared\.score <= 0\) return \[\];$/m);
+      expect(found, `${file} still drops a scored row at or below zero`).not.toBeNull();
+      return found![0].trim();
+    };
+    const appGate = gateLine("src/app/api/jobs/top10/route.ts");
+    const twinGate = gateLine("netlify/functions/jobs-top10.ts");
+    expect(twinGate, "the twin drops the same rows the app route drops").toBe(appGate);
   });
 });

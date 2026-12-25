@@ -160,6 +160,11 @@ const sub = (user_id: string) => ({
 // unscored shape while their comments described a scored reader. The parity cell in S6 is the one that finally failed
 // on it. If this signature ever grows a third parameter, make it an object before adding a fourth.
 function seed(paid: Partial<Record<string, unknown>> = {}, opts: { scoredPro?: boolean } = {}) {
+  // A scored Pro reader needs the Step 2 door open, or the route never reads the resume and the fixture measures the
+  // unscored shape while its caller describes a scored reader (26 Dec 2026). Set here, at the fixture that claims it,
+  // rather than in each cell: three cells assert a number and all three failed on the head that removed the body
+  // fallback, because none of them had opened the door. `afterEach` deletes it.
+  if (opts.scoredPro) process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
   // Two roles and one duplicate of the first (main, 19 Dec). Both rows used to share one title and one company_id,
   // which is one role: under the distinct-role rule that page correctly carries ONE open card, so the old pin of two
   // no longer described the rule. Two roles keep min(5, roles) meaningful, and the duplicate keeps the fold pinned.
@@ -615,6 +620,9 @@ describe("S6 POST /api/jobs/top10", () => {
     for (const row of body.jobs) {
       const job = row.job;
       // One number: the row and its diagnostics cannot disagree, because they are the same value.
+      // The other half of the invariant (26 Dec 2026): a reader WITH a resume gets a number on every row. Its pair is
+      // the no-resume cell below, which asserts null on every row - so a regression in either direction reds one of
+      // the two, and neither can pass by the other's absence.
       expect(typeof job.matchScore, `matchScore on ${job.id}`).toBe("number");
       expect(row.diagnostics.score, `diagnostics.score is the same number on ${job.id}`).toBe(job.matchScore);
       // The parts come from the same call as the number, so they add up to it - or the number is the stated floor and
@@ -734,6 +742,9 @@ describe("S10 netlify jobs-top10", () => {
     expect(body.jobs.length).toBeGreaterThan(0);
     for (const row of body.jobs) {
       const job = row.job;
+      // The other half of the invariant (26 Dec 2026): a reader WITH a resume gets a number on every row. Its pair is
+      // the no-resume cell below, which asserts null on every row - so a regression in either direction reds one of
+      // the two, and neither can pass by the other's absence.
       expect(typeof job.matchScore, `matchScore on ${job.id}`).toBe("number");
       expect(row.diagnostics.score, `diagnostics.score is the same number on ${job.id}`).toBe(job.matchScore);
       expect("breakdown" in row.diagnostics, `no second breakdown on ${job.id}`).toBe(false);
