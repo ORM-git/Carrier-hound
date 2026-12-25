@@ -6423,7 +6423,11 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       // is the assertion that fails when that happens, whatever the count says.
       const pageDeadline = ends[0];
       expect(Math.max(...ends), "no budgeted read may end past the page's shared deadline").toBe(pageDeadline);
-      const budget = Number(process.env.RECOMMENDED_QUERY_BUDGET_MS ?? 0) || 4300;
+      // The route's own arithmetic at the 9000 deadline (25 Dec): 9000 - 300 assembly = 8700, capped by the configured
+      // 8000, minus the fallback reserve min(2500, 8000/3) = 2500, so the strict pool draws 5500. It drew 4300 at the
+      // 6500 deadline. The literal is the production shape, not a tolerance: a read that brings its own timer ends past
+      // the shared deadline and fails above whatever this number is.
+      const budget = Number(process.env.RECOMMENDED_QUERY_BUDGET_MS ?? 0) || 5500;
       expect(pageDeadline - started, "the deadline the reads share, before the one floor").toBeLessThanOrEqual(budget);
       // And the only permitted overshoot: the hydrate's 250ms floor, once. Not one floor per read.
       expect(pageDeadline - started + 250, "one floor, not one per read").toBeLessThanOrEqual(budget + 250);

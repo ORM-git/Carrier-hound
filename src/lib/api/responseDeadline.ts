@@ -46,16 +46,27 @@ export const SEARCH_DEADLINE_ENV = "JOBS_SEARCH_RESPONSE_DEADLINE_MS";
  * a slow day, without letting the page drift back toward the number that started this work. Every stage inside the
  * route derives its own deadline from this one, so lowering it shortens the whole request rather than one stage.
  *
+ * RAISED TO 9000 ON 25 DEC, for the guest whose place filter never got an answer. Measured signed out on this route:
+ * a lone `location=San Francisco` answers 25 rows in 3.6s, and the same place plus `jobType` and `remoteOnly` was cut
+ * at 6217ms with a 503 `deadline-empty`. The place predicate is not the cost - the search route serves the same
+ * filter in 817ms of database time - it is the pool build and the ladder above it, which 6500 does not fit. So the
+ * choice is a slower answer or no answer: at 9000 the same request lands inside the bound, and a reader who picked a
+ * city stops meeting an error that tells them nothing about the filter. The trade is stated rather than hidden: the
+ * worst case a reader waits is now this plus FALLBACK_ALLOWANCE_MS (12.1s), and the search route has carried 9000
+ * since 24 Dec for the same class of cut. Not a licence to raise it again - a bound that keeps growing is the 20s
+ * this constant came from.
+ *
  * The rule for anyone adding a stage: per-stage budgets bound each read, one wall-clock deadline bounds the
  * request, and the second is what the user experiences. Adding a stage budget does not make the total safe.
  */
-export const DEFAULT_RESPONSE_DEADLINE_MS = 6500;
+export const DEFAULT_RESPONSE_DEADLINE_MS = 9000;
 
 /**
  * The search route's own default deadline (24 Dec 2026).
  *
- * Separate from DEFAULT_RESPONSE_DEADLINE_MS on purpose: that one also defaults the recommended route, and the recommended
- * route's 6500 is not what this change is about. Raising the shared constant would have moved both.
+ * Separate from DEFAULT_RESPONSE_DEADLINE_MS on purpose: that one also defaults the recommended route, and the two move
+ * on their own evidence - search on 24 Dec, recommended on 25 Dec, both 9000 now. They stay two numbers so that changing
+ * one is changing one.
  *
  * Why 9000. The windowed search budget is `deadline - SEARCH_WINDOWED_RESERVE_MS (3100)`, so at 6500 it is 3400ms, and
  * that figure was sized against "the slowest measured single read (1818ms, San Francisco)". Measured on 24 Dec a cold

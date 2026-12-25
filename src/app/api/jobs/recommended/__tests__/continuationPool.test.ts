@@ -218,6 +218,12 @@ describe("a location filter survives the pool timing out", () => {
     };
     // The pool read is slow and the reader's budget is short, which is the live shape: the pool loses its budget while
     // the cheap recent read, which is a small range, answers at once. A wide range is the pool; a page-sized one is not.
+    // The pool budget is pinned for this cell. The fixture needs a read that outlives the pool budget while the request
+    // still has time, and that budget is derived from the deadline (25 Dec, at 9000: 8700 after assembly, capped at the
+    // configured 8000, minus a 2500 fallback reserve = 5500), so a 4.5s read no longer outlives it. Pinning the override
+    // - the route's own comment says it exists for tests - keeps this cell about which filters the cheap read carries,
+    // not about a constant two files away.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "4300";
     state.poolDelayMs = 4500;
     try {
       const { status, body } = await call("&location=San%20Francisco");
@@ -228,6 +234,7 @@ describe("a location filter survives the pool timing out", () => {
       expect(body.jobs.every((j: any) => /san francisco/i.test(String(j.location))), JSON.stringify(body.jobs.map((j: any) => j.location).slice(0, 5))).toBe(true);
     } finally {
       state.poolDelayMs = 0;
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     }
   });
 });
@@ -253,6 +260,12 @@ describe("a salary floor survives the pool timing out", () => {
       jobs: rows, jobs_public: rows, subscriptions: [],
       user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
     };
+    // The pool budget is pinned for this cell. The fixture needs a read that outlives the pool budget while the request
+    // still has time, and that budget is derived from the deadline (25 Dec, at 9000: 8700 after assembly, capped at the
+    // configured 8000, minus a 2500 fallback reserve = 5500), so a 4.5s read no longer outlives it. Pinning the override
+    // - the route's own comment says it exists for tests - keeps this cell about which filters the cheap read carries,
+    // not about a constant two files away.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "4300";
     state.poolDelayMs = 4500;
     try {
       const { status, body } = await call("&salaryMin=100000&salaryMinCurrency=USD");
@@ -262,6 +275,7 @@ describe("a salary floor survives the pool timing out", () => {
       expect(served.filter((id: string) => id.startsWith("low-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
     } finally {
       state.poolDelayMs = 0;
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     }
   });
 });
@@ -286,6 +300,12 @@ describe("a job-type filter survives the pool timing out", () => {
       jobs: rows, jobs_public: rows, subscriptions: [],
       user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Chicago, IL"] }],
     };
+    // The pool budget is pinned for this cell. The fixture needs a read that outlives the pool budget while the request
+    // still has time, and that budget is derived from the deadline (25 Dec, at 9000: 8700 after assembly, capped at the
+    // configured 8000, minus a 2500 fallback reserve = 5500), so a 4.5s read no longer outlives it. Pinning the override
+    // - the route's own comment says it exists for tests - keeps this cell about which filters the cheap read carries,
+    // not about a constant two files away.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "4300";
     state.poolDelayMs = 4500;
     try {
       const { status, body } = await call("&jobType=full-time");
@@ -295,6 +315,7 @@ describe("a job-type filter survives the pool timing out", () => {
       expect(served.filter((id: string) => id.startsWith("ctr-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
     } finally {
       state.poolDelayMs = 0;
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     }
   });
 });

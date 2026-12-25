@@ -5,7 +5,7 @@
 // a cursor and no total, and no rows in hand is still the 503.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  DEFAULT_RESPONSE_DEADLINE_MS,
+  SEARCH_DEFAULT_RESPONSE_DEADLINE_MS,
   SEARCH_DEADLINE_ENV,
   SEARCH_LADDER_FLOOR_MS,
   SEARCH_POST_BUDGET_RESERVE_MS,
@@ -220,18 +220,20 @@ describe("the windowed reserve covers the ladder floor and the send, as two name
     expect(SEARCH_WINDOWED_RESERVE_MS).toBe(SEARCH_SEND_RESERVE_MS + SEARCH_POST_BUDGET_RESERVE_MS);
     expect(SEARCH_WINDOWED_RESERVE_MS).toBeGreaterThanOrEqual(SEARCH_LADDER_FLOOR_MS + SEARCH_SEND_RESERVE_MS);
 
-    // The production shape: configured 8000 against a 6500 deadline expires the scan at 3.4s, leaving the floor 2.4s
-    // and the send 0.7s inside the deadline.
+    // The production shape: configured 8000 against the search route's own 9000 deadline expires the scan at 5.9s,
+    // leaving the floor 2.4s and the send 0.7s inside the deadline. This reads SEARCH_DEFAULT_RESPONSE_DEADLINE_MS and
+    // not the shared constant: the two are separate numbers so either route can move on its own evidence (25 Dec, when
+    // the recommended feed's default went 6500 -> 9000 and this one did not move).
     const now = 1_000_000;
-    const budget = resolveWindowedBudgetMs(8000, now + DEFAULT_RESPONSE_DEADLINE_MS, now);
-    expect(budget).toBe(DEFAULT_RESPONSE_DEADLINE_MS - SEARCH_WINDOWED_RESERVE_MS);
-    expect(budget).toBe(3400);
+    const budget = resolveWindowedBudgetMs(8000, now + SEARCH_DEFAULT_RESPONSE_DEADLINE_MS, now);
+    expect(budget).toBe(SEARCH_DEFAULT_RESPONSE_DEADLINE_MS - SEARCH_WINDOWED_RESERVE_MS);
+    expect(budget).toBe(5900);
     expect(budget).toBeGreaterThanOrEqual(2000);
 
     // A nearly-expired request keeps the floor rather than a negative budget, and a configured budget under the derived
     // one still wins; a caller with no deadline is untouched.
     expect(resolveWindowedBudgetMs(8000, now + 300, now)).toBe(SEARCH_WINDOWED_MIN_BUDGET_MS);
-    expect(resolveWindowedBudgetMs(2500, now + DEFAULT_RESPONSE_DEADLINE_MS, now)).toBe(2500);
+    expect(resolveWindowedBudgetMs(2500, now + SEARCH_DEFAULT_RESPONSE_DEADLINE_MS, now)).toBe(2500);
     expect(resolveWindowedBudgetMs(8000, undefined, now)).toBe(8000);
   });
 });

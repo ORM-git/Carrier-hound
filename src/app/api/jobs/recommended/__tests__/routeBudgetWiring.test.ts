@@ -57,12 +57,13 @@ describe("rows 45/74 recommended route timing wrapper (offline)", () => {
     expect(budgetCalls).toContain("/api/jobs/recommended");
     // The deadline wrapper is what makes a stalled request answerable, so it has to be on this path too.
     expect(route).toContain("withResponseDeadline<");
-    // 15s, and the reason is the route rather than the test being slow: the handler runs under
-    // withResponseDeadline, whose default is DEFAULT_RESPONSE_DEADLINE_MS = 6500ms. On a slow CI box the handler does
-    // not finish fast, so the route answers at its own deadline - 6.5s - which is above vitest's 5s per-test default,
-    // and the run reports a timeout instead of the assertion it would have passed. The budget here has to sit above
-    // the route's own bound or the test is measuring the wrong clock.
-  }, 15000);
+    // 20s, and the reason is the route rather than the test being slow: the handler runs under withResponseDeadline,
+    // whose default is DEFAULT_RESPONSE_DEADLINE_MS = 9000ms since 25 Dec (6500 before that). On a slow CI box the
+    // handler does not finish fast, so the route answers at its own deadline plus the deadline fallback's allowance -
+    // 9000 + 3100 = 12100ms - which is well above vitest's 5s per-test default, and the run reports a timeout instead
+    // of the assertion it would have passed. The budget here has to sit above the route's own bound or the test is
+    // measuring the wrong clock.
+  }, 20000);
 
   it("has an explicit time budget entry instead of the 5s fallback", () => {
     expect(ROUTE_TIME_BUDGETS_MS["/api/jobs/recommended"]).toBe(3000);

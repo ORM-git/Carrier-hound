@@ -3,7 +3,7 @@
 // The recommended feed has been wrapped in one deadline since 10-11 Dec; search never was. Its per-stage budgets add
 // up, and the awaits above the query budget (auth.getUser, entitlement, preferences, resume) have no budget at all.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_DEADLINE_ENV, cutReasonFor } from "@/lib/api/responseDeadline";
+import { DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_DEADLINE_ENV, cutReasonFor } from "@/lib/api/responseDeadline";
 
 const state = vi.hoisted(() => ({ hang: false }));
 
@@ -110,8 +110,11 @@ describe("the search route answers inside a wall-clock ceiling", () => {
   });
 
   it("keeps the sibling route's number", () => {
-    // One number for two routes serving the same page: if it is ever wrong, it is wrong in one place.
-    expect(DEFAULT_RESPONSE_DEADLINE_MS).toBe(6500);
+    // One number for two routes serving the same page: if it is ever wrong, it is wrong in one place. They are two
+    // constants so either route can move on its own evidence - this cell is what keeps them equal while they should be
+    // equal, and it is the cell that reds if only one of them is raised.
+    expect(DEFAULT_RESPONSE_DEADLINE_MS).toBe(9000);
+    expect(SEARCH_DEFAULT_RESPONSE_DEADLINE_MS).toBe(DEFAULT_RESPONSE_DEADLINE_MS);
   });
 });
 
