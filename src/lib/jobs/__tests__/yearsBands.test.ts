@@ -12,16 +12,16 @@ import { bandsForExperienceValue, parseYearsBands, yearsBandsOrExpression } from
 describe("yearsBandsOrExpression", () => {
   it("requires the row to state years, so a null-year row belongs to no band", () => {
     const expr = yearsBandsOrExpression(["3-5"])!;
-    expect(expr).toContain("or(min_experience_years.not.is.null,max_experience_years.not.is.null)");
+    expect(expr).toContain("or(experience_years_min.not.is.null,experience_years_max.not.is.null)");
     expect(expr.startsWith("and(")).toBe(true);
   });
 
   it("carries one overlap clause per selected band", () => {
     const expr = yearsBandsOrExpression(["3-5", "8+"])!;
     // 3-5: min <= 5 and max >= 3; 8+: min >= 8 only.
-    expect(expr).toContain("min_experience_years.lte.5");
-    expect(expr).toContain("max_experience_years.gte.3");
-    expect(expr).toContain("max_experience_years.gte.8");
+    expect(expr).toContain("experience_years_min.lte.5");
+    expect(expr).toContain("experience_years_max.gte.3");
+    expect(expr).toContain("experience_years_max.gte.8");
     expect(expr.split("and(").length).toBeGreaterThan(1);
   });
 
