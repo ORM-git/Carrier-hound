@@ -106,19 +106,26 @@ jobs:
           # Empty on every scheduled fire and on every dispatch that does not ask: the rotation is used unchanged.
           # Passed through the environment rather than into the script text, so a value can never become code.
           REQUESTED_SHARD: ${{ github.event.inputs.shard }}
+          # Read-only, and used only to choose the shard: the last few dozen ingest_runs rows say which shards have
+          # actually run. Absent or unreadable, the chooser falls back to the run-number rotation.
+          SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
         run: |
           set -euo pipefail
           # Every fire is one wave, scheduled or dispatched: a fire that runs all twelve shards is fourteen
           # hours of work and cannot finish, so there is no "full" profile left to choose.
           PROFILE=light
-          # One shard per fire, rotating through all twelve. The index comes from the run number, which counts
-          # fires; deriving it from the hour steps by two on an even-hour cadence and would visit only the even
-          # shards, leaving the odd ones unfetched for as long as nobody looked.
-          A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12 "${REQUESTED_SHARD:-}")
+          # One shard per fire, and WHICH shard comes from the runs that actually ran, not from the run number.
+          # `run_number % 12` counted fires and assumed every fire happened; on 25 Dec six of twelve shards went
+          # unrun in one cycle because skipped fires still consumed run numbers, and nothing noticed. The chooser
+          # takes the shard whose newest completed run is oldest, so a fire that never happens cannot burn a shard.
+          # It fails open to the run-number rotation when the database cannot be read, and a dispatch that names a
+          # shard still gets exactly that shard.
+          A=$(node scripts/ingest-shard-choice.mjs "${{ github.run_number }}" 12 "${REQUESTED_SHARD:-}")
           if [ -n "${REQUESTED_SHARD:-}" ]; then
             echo "Shard: ${A} of 12, requested by the dispatch input"
           else
-            echo "Shard: ${A} of 12, from the run-number rotation"
+            echo "Shard: ${A} of 12, chosen from the runs that ran"
           fi
           LIGHT=",${A},"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
