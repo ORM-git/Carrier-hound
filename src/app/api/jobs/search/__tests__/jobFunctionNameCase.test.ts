@@ -116,6 +116,18 @@ const get = (qs: string) =>
   search(new Request(`http://localhost/api/jobs/search?${qs}&eligibility=off`, { headers: { Authorization: "Bearer tok-in" } }));
 const ids = (body: any) => (body.jobs || []).map((j: any) => String(j.id)).sort();
 
+// The job_function rung is on now, so a pick that comes up short loosens and keeps showing jobs: the two matching rows
+// first, then a row that does not match the pick, identified in the data rather than on the card. These cells used to
+// assert "a pick serves exactly the matching rows", which was true before the rung existed.
+const expectWidenedJobFunction = (body: any) => {
+  const served = (body.jobs || []).map((j: any) => String(j.id));
+  expect(served.slice(0, 2).sort(), "the matching rows are served first").toEqual([NURSE.id, NURSE2.id].sort());
+  expect(served, "and the widened row is served rather than the page ending").toContain(SALES.id);
+  const widened = (body.jobs || []).find((j: any) => String(j.id) === SALES.id);
+  expect(widened.tierProvenance?.relaxations, "the widened row says which rung it came from").toContain("job_function");
+  expect(Object.keys(widened).filter((k) => /label/i.test(k)), "the marker is data, not a card label").toEqual([]);
+};
+
 beforeAll(async () => {
   Object.assign(process.env, {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
@@ -149,12 +161,12 @@ describe("a job-function name answers the same in any case", () => {
     const res = await get("pageSize=25&page=1&jobFunctionCategory=healthcare");
     const body: any = await res.json();
     expect(res.status).toBe(200);
-    expect(ids(body)).toEqual([NURSE.id, NURSE2.id].sort());
+    expectWidenedJobFunction(body);
   });
 
   it("serves it for the uppercase spelling too", async () => {
     const res = await get("pageSize=25&page=1&jobFunctionCategory=HEALTHCARE");
-    expect(ids(await res.json())).toEqual([NURSE.id, NURSE2.id].sort());
+    expectWidenedJobFunction(await res.json());
   });
 
   it("sends the definition's spelling to the column, not the spelling that arrived", async () => {
@@ -167,7 +179,7 @@ describe("a job-function name answers the same in any case", () => {
 
   it("does the same for a section name", async () => {
     const res = await get("pageSize=25&page=1&jobFunctionSection=clinical%20%26%20regulatory");
-    expect(ids(await res.json())).toEqual([NURSE.id, NURSE2.id].sort());
+    expectWidenedJobFunction(await res.json());
     const read = state.reads.find((r) => r.table === "jobs" && r.ins.some((i) => i.col === "job_function_section"));
     expect(read!.ins.find((i) => i.col === "job_function_section")!.values).toEqual(["Clinical & Regulatory"]);
   });
