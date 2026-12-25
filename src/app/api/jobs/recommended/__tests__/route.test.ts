@@ -509,6 +509,8 @@ const isOpenRowRead = (r: any) =>
   );
 
 let recommendedRoute: (r: Request) => Promise<Response>;
+// The service key the file's beforeAll set, saved by a describe that overrides it and put back after.
+let serviceKeyBefore: string | undefined;
 const originalFetch = globalThis.fetch;
 
 beforeAll(async () => {
@@ -7630,6 +7632,7 @@ describe("the forced deadline is unreachable without both keys (22 Dec)", () => 
 describe("a job-function section narrows the feed", () => {
   let jobsBefore: any[] = [];
   beforeEach(() => {
+    serviceKeyBefore = process.env.SUPABASE_SERVICE_ROLE_KEY;
     process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
     process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
     const base = state.tables.jobs[0];
@@ -7648,7 +7651,10 @@ describe("a job-function section narrows the feed", () => {
     state.rpcCalls.length = 0;
   });
   afterEach(() => {
-    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    // Restore, never delete: the file's beforeAll sets this key once for every describe, so deleting it here left
+    // every later describe without a service client (500 on every request) unless the shell happened to export it.
+    if (serviceKeyBefore === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = serviceKeyBefore;
     delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
     delete state.tables["jobs_rpc_jobs_matching_job_function_filter"];
     state.tables.jobs = jobsBefore;
@@ -7799,6 +7805,7 @@ describe("a pill and an industry filter cannot both be served", () => {
     "http://localhost/api/jobs/recommended?page=1&pageSize=25&industriesInclude=%5B%22cybersecurity%22%5D";
 
   beforeEach(() => {
+    serviceKeyBefore = process.env.SUPABASE_SERVICE_ROLE_KEY;
     process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
     process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
     process.env.CM_INDUSTRY_FILTER_RPC = "1";
@@ -7808,7 +7815,10 @@ describe("a pill and an industry filter cannot both be served", () => {
     state.rpcCalls.length = 0;
   });
   afterEach(() => {
-    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    // Restore, never delete: the file's beforeAll sets this key once for every describe, so deleting it here left
+    // every later describe without a service client (500 on every request) unless the shell happened to export it.
+    if (serviceKeyBefore === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = serviceKeyBefore;
     delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
     delete process.env.CM_INDUSTRY_FILTER_RPC;
     delete state.tables["jobs_rpc_jobs_matching_job_function_filter"];
