@@ -150,6 +150,41 @@ export function nextRefillTarget(args: {
 }
 
 /**
+ * Whether a decision may take the gesture escape (row 48, 25 Dec 2026).
+ *
+ * The escape exists so a reader who asks for more gets one page even when the pages have been rendering nothing, and it
+ * was deliberately limited to a real gesture - wheel, key, touchmove - because scroll fires for programmatic moves too,
+ * and a stationary reader must not be able to pull the feed (16 Dec).
+ *
+ * What that missed is the desktop reader who drags the scrollbar to the bottom: the sentinel is on screen, they can see
+ * there is nothing below it, and the page refuses to load because a drag is not a wheel. `scroll` fires for a drag and no
+ * `wheel` does, and the distinction between the two is one the reader cannot see and should not have to.
+ *
+ * The reproduction behind this row (25 Dec: nine bottom-scrolls, list grew to 491 and then added nothing while "Load More
+ * Positions" sat on screen and one click took it to 554) turned out to be a CDP `scroll --to bottom`: measured with wheel
+ * listeners on both window and document, one call produced 0 wheel events and 31 scroll events. So that run says nothing
+ * about a wheel or trackpad reader, who fires the gesture escape and is assumed working by design rather than tested. The
+ * widening is justified by the gate's own rule - a reader who moved the page themselves to a sentinel they can see is
+ * asking for the next page - not by that run.
+ *
+ * So the escape also opens when the sentinel is visible AND the reader has moved the page themselves - `readerScrolled`
+ * is the page's existing "the reader moved this, not us" signal (it covers wheel, touch, keys, scrollbar drag and jump),
+ * so a stationary reader, or our own anchor correction, still cannot take it. That is the whole widening: no new
+ * mechanism, no change to the look-ahead bound.
+ */
+export function refillEscapeAllowed(args: {
+  /** A real gesture produced this decision (wheel, key, touchmove). */
+  gesture: boolean;
+  /** The tail sentinel is on screen, so the reader is at the end of what is rendered. */
+  sentinelVisible: boolean;
+  /** The reader moved the page themselves, rather than us correcting the anchor. */
+  readerScrolled: boolean;
+}): boolean {
+  if (args.gesture) return true;
+  return args.sentinelVisible && args.readerScrolled;
+}
+
+/**
  * True when a continuation cannot make progress: the server repeated a cursor (`sent` or one already
  * consumed), or dropped the cursor of a cursor-paged stream while still reporting more. Page-numbered
  * streams (no cursor sent, none returned) always progress.

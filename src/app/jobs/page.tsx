@@ -91,7 +91,7 @@ import {
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
-import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillEscapeAllowed, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { passesFilter } from "@/lib/jobs/relaxedRow";
 import { locationAdmitsRow } from "@/lib/jobs/locationFilter";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
@@ -2037,6 +2037,8 @@ function JobsPageInner() {
   const cardlessDecisionsRef = useRef(0);
   const seenAtDecisionRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  /** Whether the tail sentinel is on screen: the reader is at the end of what is rendered (row 48). */
+  const sentinelVisibleRef = useRef(false);
   /** The demo's own tail sentinel: the tour's list asks for its next corpus page from here (owner, 19 Dec). */
   const demoCorpusSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
@@ -2874,7 +2876,14 @@ function JobsPageInner() {
       // True only for a decision a real gesture produced (wheel, key, touch). Owner, 16 Dec, via main: this used to be
       // the literal `true`, so the gesture check inside nextRefillTarget was a no-op and the reader's own scroll was
       // refused by the cardless gate. The automatic paths pass nothing and keep the yield rule.
-      gestureEscapeAllowed: opts?.gesture === true,
+      // Row 48: a real gesture still buys the escape, and so does a reader who has scrolled to a sentinel they can see.
+      // `readerScrolledRef` is the page's own "the reader moved this, not us" signal, so a stationary reader and our
+      // own anchor correction still cannot take it.
+      gestureEscapeAllowed: refillEscapeAllowed({
+        gesture: opts?.gesture === true,
+        sentinelVisible: sentinelVisibleRef.current,
+        readerScrolled: readerScrolledRef.current,
+      }),
     });
     if (normal === null) return;
     // Count a page taken on the yield escape, so one gesture cannot pull the whole feed.
@@ -2989,6 +2998,7 @@ function JobsPageInner() {
     if (!automaticPaused) {
       observer = new IntersectionObserver(
         (entries) => {
+          sentinelVisibleRef.current = entries.some((e) => e.isIntersecting);
           if (autoLoadArmedRef.current && entries.some((e) => e.isIntersecting)) {
             autoLoadArmedRef.current = false;
             reachPage(loadedPageRef.current);
