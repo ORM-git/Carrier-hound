@@ -1275,6 +1275,14 @@ async function getHandler(
     // Owner, 11 Dec: an explicit category is the reader's own relevance statement. Everything downstream of the SQL
     // (the pool pre-filter and the profile's role/field gate) must not narrow it.
     const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
+    // The same statement in the other vocabulary (25 Dec 2026). Since 24 Dec the bar sends the pick as jobFunctionCategory,
+    // Section or Pill and no longer sends `category`, so the rule above stopped seeing it and the profile gate narrowed
+    // the reader's own pick: a Product pick for a reader with software roles served one card.
+    // Read from the filter this request really applies (jobFunctionDirect / jobFunctionRelation), not from the raw
+    // params, so a pick that never reached the query cannot switch the profile gate off.
+    // Kept apart from explicitCategory because that one also plans the ladder's category rung, which clears and
+    // complements the legacy `category` filter. A job-function pick has no such filter for the rung to give way on.
+    const explicitField = explicitCategory || Boolean(jobFunctionDirect || jobFunctionRelation);
 
     // Computed once, above the budget check, and handed to every pool reader including the timeout fallbacks.
     // The plain fallback used to rebuild the pool from `{} as OnboardingAnswers`, which dropped the saved-role
@@ -1681,7 +1689,7 @@ async function getHandler(
     //
     // Guarded on a NON-EMPTY trimmed term: a blank `search=` must leave For You personalised. `searchParam` is declared
     // at :1088 from `q` or `search`, which is the name the client sends (service.ts:941).
-    const relevancePrefilter = skipRelevance || explicitCategory || hasSearchTerm || !prefilterClause ? null : prefilterClause;
+    const relevancePrefilter = skipRelevance || explicitField || hasSearchTerm || !prefilterClause ? null : prefilterClause;
     if (relevancePrefilter) {
       query = query.or(relevancePrefilter);
     }
@@ -2988,7 +2996,7 @@ async function getHandler(
         // harness, the pool query returned 12 nurse rows for a reader whose saved role is "Frontend Developer" and
         // the payload carried 0. The hard filters (seniority, country, salary, work model) stay; only the "is this
         // your field" gate is dropped, exactly as for a category.
-        : (explicitCategory || hasSearchTerm) && (isPersonalized || hasResume)
+        : (explicitField || hasSearchTerm) && (isPersonalized || hasResume)
         ? rankContinuation(candidateJobs, tierAnswers, scoredAt, {
             roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
           })

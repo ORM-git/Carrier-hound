@@ -4433,6 +4433,123 @@ describe("5b. A search term is the reader saying what they want", () => {
   });
 });
 
+describe("5c. A job-function pick is the reader saying what they want", () => {
+  // Live, 25 Dec 2026: a reader with software roles picked Product and was served one card. In the same session,
+  // jobFunctionCategory=Healthcare served 11 rows and category=healthcare served 25. The bar moved the pick to jobFunctionCategory on 24 Dec and the rule
+  // that an explicit category is not narrowed by the profile stayed keyed on `category`.
+  const row = (id: string, title: string, over: Record<string, unknown> = {}) => ({
+    ...generateTestCorpus(1)[0],
+    id,
+    title,
+    company: `Employer ${id}`,
+    company_id: `co_${id}`,
+    category: "product",
+    job_function_category: "Product",
+    job_function_section: "Product Management",
+    location: "Hyderabad, Telangana, India",
+    country_code: "IN",
+    remote: false,
+    is_remote: false,
+    remote_scope: "onsite",
+    salary_min: null,
+    salary_max: null,
+    salary_text: null,
+    currency: null,
+    salary_period: null,
+    skills: [],
+    description: "Own the roadmap.",
+    ...over,
+  });
+  const inside = Array.from({ length: 12 }, (_, i) => row(`pm-${i}`, "Product Manager"));
+  // The one row the profile gate used to let through: its legacy category is an engineering one.
+  const onlySurvivor = row("survivor", "Director - Product Development - Java", { category: "software" });
+  const otherFunction = row("nurse", "Registered Nurse", { category: "healthcare", job_function_category: "Healthcare" });
+  // Inside the pick, and outside a filter that must stay hard.
+  const wrongCountry = row("wrong-country", "Product Manager", { country_code: "US", location: "Austin, TX, United States" });
+  const belowFloor = row("below-floor", "Product Manager", {
+    salary_min: 30000, salary_max: 40000, currency: "USD", salary_period: "year", salary_text: "$30k - $40k",
+  });
+  const tooSenior = row("too-senior", "Senior Product Manager", { seniority: "senior" });
+  const remoteRow = row("remote-row", "Product Manager", {
+    location: "Remote, India", remote: true, is_remote: true, remote_scope: "country",
+  });
+  const picked = [...inside, onlySurvivor].map((r) => r.id).sort();
+
+  const ask = async (query: string) => {
+    const res = await recommendedRoute(
+      req(`http://localhost/api/jobs/recommended?page=1&pageSize=50&country_code=IN${query}`, "tok-pro-with-answers")
+    );
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body).slice(0, 300)).toBe(200);
+    return { ids: (body.jobs ?? []).map((j: any) => String(j.id)).sort() as string[], body };
+  };
+  const useRows = (rows: any[]) => {
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+    state.tables.jobs_rpc_jobs_matching_job_function_filter = rows.filter((r) => r.job_function_category === "Product");
+  };
+
+  beforeEach(() => {
+    process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
+    // The ladder is on by default. This file turns it off, and with it off an ungated continuation read refills a
+    // short page whenever a country is set, which hides exactly the defect these cells exist to catch.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    state.tables.user_preferences = [{
+      user_id: "u_pro_answers",
+      roles: ["Software Engineer", "Frontend Developer", "Full Stack Developer"],
+      experience_level: null,
+      remote_preference: "remote",
+      locations: null,
+      employment_types: null,
+      categories: null,
+      min_salary: 80000,
+      salary_currency: "USD",
+      onboarding_completed: false,
+    }];
+    useRows([...inside, onlySurvivor, otherFunction, wrongCountry, belowFloor]);
+  });
+  afterEach(() => {
+    delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    delete state.tables.jobs_rpc_jobs_matching_job_function_filter;
+  });
+
+  // Exact id lists on purpose: each one also proves the country filter and the saved salary floor still drop their row.
+  it.each([
+    ["category", "&jobFunctionCategory=Product"],
+    ["section", "&jobFunctionSection=Product%20Management"],
+    ["pill", "&jobFunctionPill=Product%20Manager"],
+  ])("serves the whole %s pick, minus only what a hard filter drops", async (_level, query) => {
+    // The section fixture on the nurse row would let it through a section-only pick, so it is moved out of the section.
+    useRows([...inside, onlySurvivor, { ...otherFunction, job_function_section: "Nursing" }, wrongCountry, belowFloor]);
+    expect((await ask(query)).ids).toEqual(picked);
+  });
+
+  it("keeps the level and work-model filters hard inside a pick", async () => {
+    useRows([...inside, tooSenior, remoteRow]);
+    const senior = await ask("&jobFunctionCategory=Product&level=senior");
+    expect(senior.ids).toEqual(["too-senior"]);
+    const remote = await ask("&jobFunctionCategory=Product&workModel=remote");
+    expect(remote.ids).toEqual(["remote-row"]);
+  });
+
+  it("still applies the profile gate when nothing is picked", async () => {
+    expect((await ask("")).ids).toEqual(["survivor"]);
+    expect((await ask("&jobFunctionCategory=all")).ids).toEqual(["survivor"]);
+  });
+
+  it("does not plan the legacy category rung for a job-function pick", async () => {
+    // The rung clears `category`. A job-function request has none, so the rung would re-read the pick it already served.
+    useRows([otherFunction]);
+    state.reads = [];
+    const { ids } = await ask("&jobFunctionCategory=Product");
+    expect(ids).toEqual([]);
+    const poolReads = state.reads.filter((r) => !isOpenRowRead(r));
+    // The strict pool and the other-countries rung, which is the only filter here that can give way.
+    expect(poolReads.length).toBe(2);
+  });
+});
+
 describe("6. Non-success HTTP from /api/jobs/recommended is a retryable error, not an empty feed", () => {
   const prefs: any = { roles: ["Software Engineer"], experienceLevel: "intern", remotePreference: "remote", locations: ["India"] };
   const call = () => getLiveJobs({ baseUrl: "http://localhost", sortBy: "match", page: 1, pageSize: 25, candidate: null, preferences: prefs });
