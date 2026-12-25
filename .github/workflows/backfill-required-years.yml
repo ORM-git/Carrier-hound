@@ -1,0 +1,77 @@
+name: Backfill required years
+
+# Fills jobs.min_experience_years / max_experience_years from each row's own body, one wave per dispatch.
+#
+# Why this exists: the feed's years-band filter reads that pair, and until 25 Dec 2026 only the Python pipeline wrote
+# it - for about 105 seed sources out of a 22,907-source config - while the TypeScript ingest wrote a different pair
+# nothing reads. The ingest write is fixed in the same change; this pass fills the rows already in the corpus.
+#
+# Dispatch only, never scheduled. It runs alongside the normal cycle rather than inside it, and a wave is bounded so a
+# dispatch cannot become an hour of unobserved writes. Dry by default: `write` has to be asked for.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'jsonb (wave A: project the contract the ingest already wrote), text (wave B: re-derive from the body), or compare (neither writes; counts where the two disagree)'
+        required: true
+        type: choice
+        options:
+          - jsonb
+          - text
+          - compare
+        default: jsonb
+      wave:
+        description: 'Rows to scan in this wave (max 5000)'
+        required: false
+        default: '500'
+      after_id:
+        description: 'Cursor from the previous wave (next_cursor in its log line). Empty starts from the beginning.'
+        required: false
+        default: ''
+      write:
+        description: 'Apply the wave. Unchecked is a dry run that writes nothing and prints what it would write.'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backfill-required-years
+  cancel-in-progress: false
+
+jobs:
+  wave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run one wave
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          set -euo pipefail
+          ARGS="--mode=${{ inputs.mode }} --wave=${{ inputs.wave }}"
+          if [ -n "${{ inputs.after_id }}" ]; then ARGS="$ARGS --after-id=${{ inputs.after_id }}"; fi
+          if [ "${{ inputs.write }}" = "true" ] && [ "${{ inputs.mode }}" != "compare" ]; then ARGS="$ARGS --write"; fi
+          echo "running: npx tsx scripts/backfill-required-years.ts $ARGS"
+          npx tsx scripts/backfill-required-years.ts $ARGS | tee wave.log
+          {
+            echo '### Required-years backfill wave'
+            echo ''
+            echo '```'
+            grep '^WAVE ' wave.log || tail -20 wave.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
