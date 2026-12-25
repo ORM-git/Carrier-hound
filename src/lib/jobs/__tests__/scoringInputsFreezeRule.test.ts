@@ -86,6 +86,8 @@ describe('a value records the body it came from, and only a materially longer bo
     // 25 Dec 2026: the doubling requirement was a cost guard with a consequence nobody wanted - a description arriving
     // in pieces never moved the stored value, so the score could not fall when better evidence said the match was worse.
     const stored = { v: 1, skills: ['python'], requiredYearsMin: null, from: 1000 };
+    // The value it reads back is the one the gate judges: a recorded length, not a remembered one.
+    expect(readScoringInputs(stored).from).toBe(1000);
     expect(bodyGrewMaterially(1000, 1000 + SCORING_INPUTS_REDERIVE_MIN_GROWTH)).toBe(true);
     expect(bodyGrewMaterially(1000, 1000 + SCORING_INPUTS_REDERIVE_MIN_GROWTH - 1)).toBe(false);
   });
