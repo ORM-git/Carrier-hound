@@ -463,8 +463,16 @@ describe("S6 POST /api/jobs/top10", () => {
       expect(job.matchBreakdown, `matchBreakdown on ${job.id}`).not.toBeNull();
       const shares = job.matchBreakdown.shares;
       expect(shares, `shares on ${job.id}`).toBeTruthy();
-      if (!job.matchBreakdown.floorApplied) {
-        const sum = shares.skills + shares.experience + shares.seniority + shares.industry;
+      const sum = shares.skills + shares.experience + shares.seniority + shares.industry;
+      // The floor rule, both ways round. displaySumScore prints ZERO_MATCH_DISPLAY (35) for a raw score below it - the
+      // owner's own 14 Dec instruction - and the surface that prints it MUST mark it as a minimum, so nobody reads 35
+      // as though the parts had added up to it. So: a number above its own parts is marked; a number equal to its
+      // parts is not. Asserted as an equivalence rather than as "this fixture is floored", so it holds whichever rows
+      // the corpus produces and cannot go stale when the fixture's scores move.
+      if (job.matchScore > sum) {
+        expect(job.matchBreakdown.floorApplied, `a floored number is marked as a minimum on ${job.id}`).toBe(true);
+      } else {
+        expect(job.matchBreakdown.floorApplied, `an unfloored number carries no floor mark on ${job.id}`).toBeFalsy();
         expect(sum, `the shares add up to the headline on ${job.id}`).toBe(job.matchScore);
       }
       // The second set of parts is gone. Two breakdowns on one row is how the number stopped being checkable.
