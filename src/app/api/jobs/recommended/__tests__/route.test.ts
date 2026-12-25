@@ -4533,6 +4533,16 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(remote.ids).toEqual(["remote-row"]);
   });
 
+  it("gives no rung to a pick the taxonomy does not know", async () => {
+    // An unresolved name is a typo or a stale link, not a choice the system can honour: the category rung drops the
+    // pick and serves rows outside it, and doing that here would answer a reader who asked for "Astrology" with rows
+    // that match nothing he asked for - a fuller page and a worse answer than the empty one (main, 25 Dec 2026).
+    useRows([otherFunction]);
+    const { ids, body } = await ask("&jobFunctionCategory=Astrology");
+    expect(ids).toEqual([]);
+    expect(body.relaxed?.rungs ?? []).toEqual([]);
+  });
+
   it("still applies the profile gate when nothing is picked", async () => {
     expect((await ask("")).ids).toEqual(["survivor"]);
     expect((await ask("&jobFunctionCategory=all")).ids).toEqual(["survivor"]);

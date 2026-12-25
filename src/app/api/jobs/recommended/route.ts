@@ -94,6 +94,7 @@ import {
   jobFunctionArgsForReader,
   jobFunctionFilterArgs,
   jobFunctionFilterServable,
+  jobFunctionPickResolves,
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
 } from "@/lib/jobs/jobFunctionFilterV3";
@@ -3370,7 +3371,7 @@ async function getHandler(
         category: {
           filters: { category: "" },
           excludeStrict: explicitCategory ? "category" : "job_function",
-          dropJobFunction: !explicitCategory && Boolean(jobFunctionDirect),
+          dropJobFunction: !explicitCategory && Boolean(jobFunctionDirect) && jobFunctionPickResolves(jobFunctionDirect),
         },
         date: { filters: { date: "" }, excludeStrict: "date" },
         job_type: { filters: { jobType: "" }, excludeStrict: "job_type" },
@@ -3394,7 +3395,7 @@ async function getHandler(
         // The category gives way second to last, after place and before country (settled 14 Dec). A pick made from the
         // job-function sheet is the reader's category too: `strictFilters.category` is only the legacy spelling of it,
         // and asking for the rung off that one left a sheet pick with no category rung at all (25 Dec 2026).
-        category: explicitCategory || Boolean(jobFunctionDirect),
+        category: explicitCategory || (Boolean(jobFunctionDirect) && jobFunctionPickResolves(jobFunctionDirect)),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
         // The ladder owns the rung -> relaxation name mapping, so a rung can never be planned under one name and

@@ -134,6 +134,26 @@ export function jobFunctionArgsForReader(input: {
   return input.hasServiceKey ? input.args : null;
 }
 
+/**
+ * Whether every value in a parsed pick is a name the taxonomy actually has (25 Dec 2026).
+ *
+ * The ladder gives the reader's own category away when a page comes up empty or short, and for a pick from the sheet
+ * that rung drops the pick and serves rows outside it. That is right for a thin category and wrong for a name the
+ * taxonomy does not know: an unresolved name is a typo or a stale link, not a choice the system can honour, and
+ * filling the page with rows that match nothing the reader asked for is a worse answer than an empty page - the same
+ * lie as a chip that says one thing while the list shows another.
+ *
+ * Resolution is per level and against the definition, which is also what makes it exact: the parser has already
+ * resolved case, so anything still unknown here is genuinely not in the taxonomy.
+ */
+export function jobFunctionPickResolves(args: JobFunctionFilterArgs | null): boolean {
+  if (!args) return false;
+  const index = canonicalJobFunctionNames();
+  const known = (list: string[] | null, level: "categories" | "sections" | "pills") =>
+    !list || list.every((name) => index[level].has(name.toLowerCase()));
+  return known(args.p_category, "categories") && known(args.p_section, "sections") && known(args.p_pill, "pills");
+}
+
 export function jobFunctionFilterServable(input: {
   flagOn: boolean;
   hasServiceKey: boolean;
