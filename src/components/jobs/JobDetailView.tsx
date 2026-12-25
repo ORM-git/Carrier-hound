@@ -11,6 +11,7 @@ function applyLinkTitle(applyUrl: string | null | undefined): string {
     : `${label}. Initial URL only; ownership and redirects not verified.`;
 }
 import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
+import { descriptionStateOf } from "@/lib/jobs/descriptionRead";
 
 import { copyTextToClipboard } from "@/lib/clipboard";
 import React, { useMemo, useState, useEffect, useCallback } from "react";
@@ -354,6 +355,10 @@ export default function JobDetailView({
   preferredCompanyTypes,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
+  // Row 334: what the server said about its own read of the body, so the absence below is worded for what it is.
+  // Absent on any payload built before the state existed; those keep the older sentence rather than guessing.
+  const descriptionState = descriptionStateOf(job);
+  const descriptionUnavailable = descriptionState === "unavailable";
   // Unknown plan: the plan-gated facts render neither a value nor a lock, so nothing in that slot until the answer.
   const hidePlanSlots = planUnknown === true;
   // While the plan is unread the lock chrome is not rendered either: a lock that unlocks is the same wrong claim
@@ -1381,12 +1386,22 @@ export default function JobDetailView({
                 {jobDescriptionText(job.description)}
               </div>
             ) : isUnlocked ? (
-              // Row 256. A Pro row with no stored body used to print "Open the linked posting ...", which reads as a
-              // route rather than as a fact: the reader is told to go somewhere instead of being told there is nothing
-              // here. Say the posting has no description, and give the outbound link as the route, which is what the
-              // sentence was promising without a link.
-              <div data-testid="detail-description-absent" className="text-[#475569] text-[15px] leading-[24px] space-y-1">
-                <p>This posting didn&apos;t include a description.</p>
+              // Row 256, then row 334. This block used to print "This posting didn't include a description" for every
+              // Pro row without a body, which is a claim about the source made on evidence that was only ever about us:
+              // a failed read and a posting that genuinely carries no text arrived here identically. The server now
+              // sends the state, so the two are worded for what they are. `empty` still only means "nothing in what we
+              // store" - the stronger sentence needs a stored per-row fetch result (row 335), and is not made here.
+              <div
+                data-testid={descriptionUnavailable ? "detail-description-unavailable" : "detail-description-absent"}
+                className="text-[#475569] text-[15px] leading-[24px] space-y-1"
+              >
+                <p>
+                  {descriptionUnavailable
+                    ? "We couldn't load this posting's description just now."
+                    : descriptionState === "empty"
+                      ? "No description is stored for this posting."
+                      : "This posting didn't include a description."}
+                </p>
                 {job.applyUrl ? (
                   <p>
                     The complete details and application instructions are on{" "}

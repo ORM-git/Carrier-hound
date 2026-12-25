@@ -11,7 +11,7 @@ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { hasResumeSignals } from "@/lib/jobs/recommendations";
 import { PRO_SELECT, PRO_SELECT_STAR, isUndefinedColumnError } from "@/lib/jobs/proSearchSelect";
-import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
+import { readStoredDescriptions, resolveDescriptionRead, storedReadFromText } from "@/lib/jobs/descriptionRead";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -528,8 +528,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const readsScoreInputs = isPro || Boolean(displayAnswers?.resumeProfile);
       const rowsRead = (rawRows || []) as any[];
       if (rowsRead.length > 0 && readsScoreInputs) {
-        const descMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rowsRead.map((row) => row.id)));
-        for (const row of rowsRead) row.description = resolveDescription(row.description, descMap.get(row.id));
+        const descMap = await withDbTiming(readStoredDescriptions(supabaseAdmin, rowsRead.map((row) => row.id)));
+        for (const row of rowsRead) {
+          const descriptionRead = resolveDescriptionRead(row.description, descMap.get(row.id));
+          row.description = descriptionRead.text;
+          row.descriptionState = descriptionRead.state;
+        }
       }
 
       if (rowsRead.length === 0) {
@@ -2777,13 +2781,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // answers with the key (null), so this does not mistake "no text stored" for "no embed".
       const embedded = rows.some((r: any) => r && Object.prototype.hasOwnProperty.call(r, "job_descriptions"));
       if (embedded) {
+        // The embed is the same stored text, read by a different path: the key being present is the read succeeding,
+        // and a null value under it is `none` rather than a failure. It resolves through the same function as the
+        // separate read, so the search page and the pro page cannot state different things about one posting.
         for (const r of rows as any[]) {
-          r.description = resolveDescription(r.description, r.job_descriptions?.description_text ?? undefined);
+          const descriptionRead = resolveDescriptionRead(r.description, storedReadFromText(r.job_descriptions?.description_text));
+          r.description = descriptionRead.text;
+          r.descriptionState = descriptionRead.state;
         }
       } else {
-        const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
+        const pageDescMap = await withDbTiming(readStoredDescriptions(supabaseAdmin, rows.map((r: any) => r.id)));
         for (const r of rows as any[]) {
-          r.description = resolveDescription(r.description, pageDescMap.get(r.id));
+          const descriptionRead = resolveDescriptionRead(r.description, pageDescMap.get(r.id));
+          r.description = descriptionRead.text;
+          r.descriptionState = descriptionRead.state;
         }
       }
     }

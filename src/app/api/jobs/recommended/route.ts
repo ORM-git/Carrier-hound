@@ -114,7 +114,7 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
-import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
+import { readStoredDescriptions, resolveDescriptionRead, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -3919,9 +3919,11 @@ async function getHandler(
     const jobDescIdsAsked = new Set<string>(paginatedJobs.map((r: any) => String(r.id)).filter(Boolean));
     const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
     let jobDescReadMs = 0;
-    const descMapPromise: Promise<Map<string, string>> = (jobDescIdsAsked.size > 0
-      ? raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, new Map<string, string>())
-      : Promise.resolve(new Map<string, string>())
+    // The budget's fallback used to be an empty map, which the reader could not tell from "this posting has no body".
+    // It is now one `unavailable` entry per id asked for, so a timeout states itself instead of going quiet.
+    const descMapPromise = (jobDescIdsAsked.size > 0
+      ? raceWithBudget(readStoredDescriptions(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, unavailableStoredMap([...jobDescIdsAsked]))
+      : Promise.resolve(unavailableStoredMap([]))
     ).then((m) => { jobDescReadMs = Date.now() - jobDescStart; return m; });
     if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
       const hydrateStart = Date.now();
@@ -4050,12 +4052,14 @@ async function getHandler(
       if (uncovered.length > 0) {
         const refillStart = Date.now();
         const refillBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
-        const refillMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, uncovered), refillBudget, new Map<string, string>());
-        for (const [id, text] of refillMap) descMap.set(id, text);
+        const refillMap = await raceWithBudget(readStoredDescriptions(supabaseAdmin, uncovered), refillBudget, unavailableStoredMap(uncovered));
+        for (const [id, read] of refillMap) descMap.set(id, read);
         serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length}"`);
       }
       for (const row of paginatedJobs as any[]) {
-        row.description = resolveDescription(row.description, descMap.get(String(row.id)));
+        const descriptionRead = resolveDescriptionRead(row.description, descMap.get(String(row.id)));
+        row.description = descriptionRead.text;
+        row.descriptionState = descriptionRead.state;
       }
       serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},refill=${uncovered.length}"`);
     }
