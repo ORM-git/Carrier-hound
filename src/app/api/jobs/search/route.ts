@@ -42,7 +42,7 @@ import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSessi
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -1085,6 +1085,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // feed anomaly can be pinned from one load instead of from guesswork.
     let queryShape = "unset";
 
+    // Set only while a rung's own read is being built (25 Dec 2026). A job-function pick is a column predicate, so the
+    // rung that gives it away has to build its query WITHOUT it - the same rule the feed applies with `dropJobFunction`.
+    // Declared here rather than threaded through eight positional arguments: the builder reads it, one call site sets it.
+    let rungDropsJobFunction = false;
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -1133,7 +1137,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // The section and category predicates on the table itself, for the picks that do not need the title join. `.in()`
       // rather than an `or=` expression: it is the form the partial index can serve, and the key order of that index is the
       // order applied at the end of this builder, so the page is 26 rows read rather than the whole matching set carried.
-      if (jobFunctionDirect) {
+      if (jobFunctionDirect && !rungDropsJobFunction) {
         if (jobFunctionDirect.p_section?.length) query = query.in("job_function_section", jobFunctionDirect.p_section);
         if (jobFunctionDirect.p_category?.length) query = query.in("job_function_category", jobFunctionDirect.p_category);
       }
@@ -2283,6 +2287,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // category. `workModelActive` below asks the same question for the tail's own labelling.
       work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
       other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
+      // A pick from the job-function sheet is the reader's own statement of what they want, the same claim `category`
+      // makes for the legacy spelling - so it has a rung, planned on the pick RESOLVING (25 Dec 2026). An unresolved
+      // name plans nothing: there is nothing to give up, because the pick means nothing. This is the feed's shape
+      // (#3557), not the earlier one that folded the pick into the category rung.
+      job_function: Boolean(jobFunctionDirect) && jobFunctionPickResolves(jobFunctionDirect),
     });
     // The work-model chip filters in the query, and the tail is the one state that clears it, so the tail must be able
     // to name it: an on-site row under a "Remote" chip that says nothing is the same silent widening in a different
@@ -2453,10 +2462,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             const rungFetch = need + 1 + (isEligibilityFilterActive ? Math.min(need * 3, 75) : 0);
             let rungQuery: any;
             rungDropsYearsBands = rung === "experience";
+            rungDropsJobFunction = rung === "job_function";
             try {
               rungQuery = buildSearchQuery(null, rungAnchor, rungFrom, rungFetch, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
             } finally {
               rungDropsYearsBands = false;
+              rungDropsJobFunction = false;
             }
             // The offset belongs to the first rung read: the rows it skips are the ones the pages before this one
             // served, and every rung after this one starts at its own top.
