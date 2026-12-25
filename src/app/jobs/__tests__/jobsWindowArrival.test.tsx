@@ -100,6 +100,27 @@ describe("a reader the gate served with a category already picked", () => {
     expect(calls.some((c) => c.url.includes("/api/jobs/recommended"))).toBe(false);
   });
 
+  it("a taxonomy pick in the URL is not overridden by the demo's default category", async () => {
+    // 25 Dec 2026, from a signed-in Free reader's own screenshot: the URL named only jobFunctionCategory=healthcare,
+    // and the page added category=engineering from the demo default (no cm_demo_category cookie, so
+    // demoCategoryOrDefault returns "engineering"). The feed request then carried both, so the pick was intersected
+    // with a filter the reader never set and "Engineering & Software" appeared in the bar as a chip nobody clicked.
+    setCookie("cm_demo_window", "1");
+    stubDemoRoutes();
+    window.history.replaceState(null, "", "/jobs?jobFunctionCategory=Healthcare");
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelector('[data-demo="1"]')).toBeTruthy());
+    // The demo window still opens on its own default: that is the owner's 19 Dec call and this change leaves it alone.
+    const sessionCall = calls.find((c) => c.url.includes("/api/jobs/demo/session"));
+    expect(sessionCall!.body).toContain("engineering");
+    // What it may not do is become a filter on the reader's own feed.
+    expect(window.location.search).not.toContain("category=engineering");
+    const feedCalls = calls.filter((c) => c.url.includes("/api/jobs/recommended") || c.url.includes("/api/jobs/search"));
+    expect(feedCalls.every((c) => !/[?&]category=engineering/.test(c.url))).toBe(true);
+  });
+
   it("drops the arrival mark once it has read it", async () => {
     setCookie("cm_demo_window", "1");
     setCookie("cm_demo_category", "engineering");
