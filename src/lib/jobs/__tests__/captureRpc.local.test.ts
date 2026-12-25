@@ -119,7 +119,8 @@ describe("capture covers the route's real filter block", () => {
     // #3592 repointed the clause to experience_years_min/max and updated the table and the allow-list, but the INSERT
     // still seeded only the old pair - which is NULL on every production row. With the populated pair also NULL here,
     // the years cases passed on a null-tolerant clause that admits everything: a wrong mapping on the pair production
-    // actually states (170,846 rows, 22.58%) would have passed this file. This cell is the one that fails when the
+    // actually states (52,172 of 753,225 active rows on 25 Dec 2026, predicate is_active and status='active'; 120,384
+    // more state a minimum with no maximum) would have passed this file. This cell is the one that fails when the
     // clause reads a column nothing states.
     const db = await setup();
     const { q, ast } = rec(); applySearchFilters(q, { ...base, requiredYears: { min: 2, max: 5 } });
