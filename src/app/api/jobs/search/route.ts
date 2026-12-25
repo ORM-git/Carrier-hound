@@ -862,7 +862,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const jobFunctionFlagOn = jobFunctionPillFilterEnabled(getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv));
     // The args a reader may actually use: a guest gets null here, explicitly, because jobs_public has no
     // job_function columns and a passed-through pill would answer an unfiltered feed that looks filtered.
-    const jobFunctionArgsForQuery = jobFunctionArgsForReader({ args: jobFunctionArgs, hasServiceKey });
+    const jobFunctionArgsForQueryInit = jobFunctionArgsForReader({ args: jobFunctionArgs, hasServiceKey });
     const jobFunctionFilter = jobFunctionFilterServable({
       flagOn: jobFunctionFlagOn,
       hasServiceKey,
@@ -874,13 +874,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // must not be refused with it. Measured live on build 4e00aae8, 25 Dec, signed in: industriesInclude=["ai-ml"] with
     // jobFunctionCategory answered 503 {degraded:true, jobs:[]}, and the same for jobFunctionSection, while the industry
     // alone and the category alone each answered 200 with 25 rows. A reader can click both, so the pairing has to answer.
-    const jobFunctionPillOnly = Boolean(jobFunctionArgsForQuery?.p_pill?.length);
-    if (jobFunctionFlagOn && jobFunctionArgs && jobFunctionPillOnly && jobFunctionFilter.reason === "industry-conflict") {
-      return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-        { status: 503 }
-      );
+    // A pill needs the relation function, and the relation cannot share the query source with the industry RPC. When the
+    // reader asks for both, the industry is honoured and the pill is dropped - a 503 is never the answer to a filter
+    // combination a reader can click (main, 25 Dec 2026). The drop is named in `droppedFilters` so the page can say
+    // which filter could not be applied; `relaxed` is the ladder's own vocabulary and a pill is not a ladder rung, so
+    // the two facts keep two fields. A pill with no industry is untouched and still goes through the relation.
+    const droppedFilters: Array<{ filter: string; reason: string }> = [];
+    let jobFunctionArgsForQuery = jobFunctionArgsForQueryInit;
+    if (jobFunctionFlagOn && jobFunctionArgsForQuery?.p_pill?.length && industryActive) {
+      jobFunctionArgsForQuery = { ...jobFunctionArgsForQuery, p_pill: null };
+      droppedFilters.push({ filter: "job_function_pill", reason: "industry" });
     }
+    const jobFunctionPillOnly = Boolean(jobFunctionArgsForQuery?.p_pill?.length);
     // The relation function is for the PILL and nothing else (main, 23 Dec 2026). A section or category pick is a plain
     // equality on a column that already has an index whose key order is exactly this route's order -
     // jobs_active_section_feed_idx (job_function_section, posted_at DESC NULLS LAST, id DESC) and its category twin - so
@@ -3012,6 +3017,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
+      // Filters the reader set that this answer could not honour, named so the page can say which one (25 Dec 2026).
+      // Distinct from `relaxed`: that is the ladder loosening a rung, this is a filter that could not be applied at all.
+      ...(droppedFilters.length > 0 ? { droppedFilters } : {}),
       totalCount: approximateTotalCount,
       totalCountScope,
       // There is room on this page and a floor is still applied: rows below it may be the rest of the feed. The client

@@ -730,6 +730,8 @@ function JobsPageInner() {
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
   // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
+  /** Filters the server could not honour for this answer (25 Dec 2026): named on the page, never dropped silently. */
+  const [feedDroppedFilters, setFeedDroppedFilters] = useState<Array<{ filter: string; reason: string }>>([]);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
   // The server narrowed this page to the last N days of postings because the full query hit its statement timeout.
@@ -2470,6 +2472,7 @@ function JobsPageInner() {
           setScoresUnavailableKey(scoresUnavailablePage ? visibleKey : null);
           setFeedWiderSet(Boolean(res.widerSet));
           setFeedDegradedReason(res.degradedReason ?? null);
+          setFeedDroppedFilters(Array.isArray(res.droppedFilters) ? res.droppedFilters : []);
           // Per response, so a new search clears a window the previous one was served under.
           setFeedWindowDays(typeof res.windowedDays === "number" && res.windowedDays > 0 ? res.windowedDays : null);
           setFeedFailureReason(res.failureReason ?? null);
@@ -5189,6 +5192,17 @@ function JobsPageInner() {
                           about a list that is neither ranked nor the newest rows - and its Try again refetched the
                           feed rather than the saved list. The saved, liked and applied tabs are built from the
                           reader's tracker records, not from this response. */}
+                      {feedDroppedFilters.length > 0 && displayedJobs.length > 0 && (
+                        /* The server honoured one filter and could not honour another. Saying which is the whole
+                           difference between a filtered list and a list that only looks filtered (25 Dec 2026: an
+                           industry plus a job-function pill answered 503; now the industry's rows are served and this
+                           line names the role filter that could not come with it). */
+                        <p role="status" data-testid="feed-dropped-filters" className="text-xs text-[#64748B]">
+                          {feedDroppedFilters.some((d) => d.filter === "job_function_pill" && d.reason === "industry")
+                            ? "Your role filter could not be applied together with an industry filter, so this list shows the industry's jobs."
+                            : "One of your filters could not be applied to this list."}
+                        </p>
+                      )}
                       {activeTab === "recommended" && (noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
                         /* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
                            filters the reader set. Saying so is the difference between a fallback and a silent
