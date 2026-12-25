@@ -7816,6 +7816,12 @@ describe("the assembled reader query is pinned, in order", () => {
     await recommendedRoute(req(`http://localhost/api/jobs/recommended?${QS}&_cb=pin-pool`, "tok-pro"));
     const arms = state.reads.filter((r) => r.table.startsWith("jobs")).map((r) => shape(r.calls));
     expect(arms.length).toBeGreaterThan(0);
+    // Moved for the level column arm (26 Dec 2026, #3624): the level filter is the ONE arm that changed, and it changed
+    // from `and(<title arms>)` to `or(and(<title arms>),seniority_level.eq.<level>)` - a row whose title names no level
+    // but whose column states one is now served by that selection, which is the whole point of the arm. Fourteen arms in,
+    // fourteen out, the same order: nothing was added and nothing else moved. The arm is also no longer wrapped a second
+    // time (`buildExperienceLevelOrClause` returns a complete expression), so the diff a reviewer reads is the arm
+    // itself rather than `or(or(...))`.
     expect(arms[0]).toEqual([
       "or:source_type.is.null,source_type.neq.jobspy",
       "eq:status=active",
@@ -7823,7 +7829,7 @@ describe("the assembled reader query is pinned, in order", () => {
       "in:category=software,engineering,engineering-and-software,technology,architecture,dev,developer",
       "or:location.ilike.%chicago%,location.ilike.%evanston%,location.ilike.%naperville%",
       "in:job_type=full-time,full_time,job",
-      'or:and(or(job_type.is.null,job_type.neq.internship),title.not.imatch."(^|[^a-z0-9_])director([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])vp([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])vice president([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])head of([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])chief([^a-z0-9_]|$)",title.not.ilike.%staff%,title.not.ilike.%principal%,title.not.ilike.%lead%,or(title.ilike.%senior%,title.ilike.%sr.%))',
+      'or:or(and(or(job_type.is.null,job_type.neq.internship),title.not.imatch."(^|[^a-z0-9_])director([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])vp([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])vice president([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])head of([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])chief([^a-z0-9_]|$)",title.not.ilike.%staff%,title.not.ilike.%principal%,title.not.ilike.%lead%,or(title.ilike.%senior%,title.ilike.%sr.%)),seniority_level.eq.senior)',
       'or:and(or(remote.eq.true,location.ilike.%remote%),and(or(location.is.null,location.not.ilike.%hybrid%),or(remote_scope.is.null,remote_scope.neq.hybrid)),or(remote_scope.is.null,and(remote_scope.neq.onsite,remote_scope.neq.on-site,remote_scope.neq.on_site)))',
       "gte:posted_at=<cutoff>",
       "or:salary_period_inferred.is.null,salary_period_inferred.eq.false",

@@ -104,6 +104,15 @@ async function buildDb(variant: Variant) {
   // CASCADE removes only: idx_jobs_source_id_source_job_id_uniq (source_id); jobs_verified_status_idx, the verified
   // default and the jobs_public view (verified). None is on the ingest write path.
   if (variant !== 'canonical') await db.exec('ALTER TABLE public.jobs DROP COLUMN source_id CASCADE;');
+  // 20261226a (the level column, 26 Dec 2026): a legacy database is older than this migration, so it has no
+  // seniority_level. It has to be dropped here or the scenario stops being a legacy one. ingest.ts probes this ONE
+  // column to decide whether to write its whole five-column group (seniority_level, experience_years_min,
+  // experience_years_max, seniority_experience, seniority_experience_version), and experience_years_min/max are created
+  // by no migration in this repo - they exist in production only, which is why production never saw this. With the
+  // column left in, the probe turned true and every legacy write failed with 42703 "column experience_years_min does
+  // not exist". The one-probe-for-five-columns hazard is filed as its own issue; this drop restores what the scenario
+  // means.
+  if (variant !== 'canonical') await db.exec('ALTER TABLE public.jobs DROP COLUMN seniority_level CASCADE;');
   if (variant === 'legacy-no-verified') await db.exec('ALTER TABLE public.jobs DROP COLUMN verified CASCADE;');
   return db;
 }

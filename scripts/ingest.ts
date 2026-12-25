@@ -950,6 +950,19 @@ let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), 
 let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
 let hasEmployerIdentityColumn = false; // 20261206f (checklist #34), NOT APPLIED until the owner applies it
 let hasSeniorityExperienceColumns = false; // 20261206g (checklist #16), NOT APPLIED until the owner applies it
+/**
+ * The seniority/experience group is FIVE columns, and they are probed one by one (26 Dec 2026).
+ *
+ * Until today one probe (`select('seniority_level')`) stood for all five, which was safe only while every one of them
+ * was missing together. Migration 20261226a creates `seniority_level` alone, so on a database built from this repo the
+ * probe turned true while `experience_years_min` / `experience_years_max` still did not exist - they are created by no
+ * migration here and exist in production only - and every legacy write answered 42703 (caught by
+ * scripts/test-ingest-pglite-integration.ts, P4). A probe is a question about one column; a group that can arrive in
+ * pieces needs one question per piece.
+ */
+let hasSeniorityLevelColumn = false;
+let hasExperienceYearsColumns = false;
+let hasSeniorityContractColumns = false;
 let hasRemoteTimezoneColumn = false; // 20261206q (row 19 timezone), NOT APPLIED until the owner applies it; probed
 let hasJobLocationsTable = false; // 20261206k (row 20), applied in prod 6 Dec; probed so older DBs still write everything else
 let hasEligibleCountriesColumn = false; // 20261001 (checklist #19); probed so a DB without it still writes everything else
@@ -1059,7 +1072,12 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     const { error: empIdErr } = await supabase.from('jobs').select('employer_identity').limit(1);
     hasEmployerIdentityColumn = !empIdErr;
     const { error: senExpErr } = await supabase.from('jobs').select('seniority_level').limit(1);
-    hasSeniorityExperienceColumns = !senExpErr;
+    hasSeniorityLevelColumn = !senExpErr;
+    const { error: senYrsErr } = await supabase.from('jobs').select('experience_years_min, experience_years_max').limit(1);
+    hasExperienceYearsColumns = !senYrsErr;
+    const { error: senCtrErr } = await supabase.from('jobs').select('seniority_experience, seniority_experience_version').limit(1);
+    hasSeniorityContractColumns = !senCtrErr;
+    hasSeniorityExperienceColumns = hasSeniorityLevelColumn || hasExperienceYearsColumns || hasSeniorityContractColumns;
     const { error: eligErr } = await supabase.from('jobs').select('eligible_countries').limit(1);
     const { error: rtzErr } = await supabase.from('jobs').select('remote_timezone_constraint').limit(1);
     hasRemoteTimezoneColumn = !rtzErr;
@@ -5150,7 +5168,21 @@ async function main() {
               if (hasSeniorityExperienceColumns) {
                 // An extraction failure must never fail a job write.
                 try {
-                  Object.assign(row, seniorityExperienceIngestColumns(j));
+                  // One column at a time (26 Dec 2026): the five in this group do not arrive together, so a field is
+                  // written only when its own column was probed. In production all five exist and this is the same
+                  // write it always was; on a database built from this repo, `seniority_level` exists alone.
+                  const senCols = seniorityExperienceIngestColumns(j);
+                  const present: Record<string, unknown> = {};
+                  if (hasSeniorityLevelColumn) present.seniority_level = senCols.seniority_level;
+                  if (hasExperienceYearsColumns) {
+                    present.experience_years_min = senCols.experience_years_min;
+                    present.experience_years_max = senCols.experience_years_max;
+                  }
+                  if (hasSeniorityContractColumns) {
+                    present.seniority_experience = senCols.seniority_experience;
+                    present.seniority_experience_version = senCols.seniority_experience_version;
+                  }
+                  Object.assign(row, present);
                 } catch (senErr) {
                   recordDegradation('seniority/experience', senErr);
                 }

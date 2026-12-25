@@ -263,9 +263,13 @@ export function canonicalLevelOfColumn(raw?: string | null): CanonicalExperience
 /** The single PostgREST `or` expression for a selection, or null when the facet does not filter. */
 export function buildExperienceLevelOrClause(rawLevel?: string | string[] | null): string | null {
   if (!isExperienceLevelFilterActive(rawLevel)) return null;
-  return parseExperienceLevels(rawLevel)
-    .map((lvl) => LEVEL_CLAUSES[lvl])
-    .join(",");
+  const clauses = parseExperienceLevels(rawLevel).map((lvl) => LEVEL_CLAUSES[lvl]);
+  if (clauses.length === 0) return null;
+  // One level is already a complete expression: since the column arm (26 Dec 2026) every level clause is an `or(...)`
+  // of its title arms and `seniority_level.eq.<level>`. Two or more are a comma list and need the wrapper. Wrapping a
+  // single one again is how `or(or(...))` reached the hottest read in the app - two nested ORs the planner pays for on
+  // every level-filtered page, for no change in meaning.
+  return clauses.length > 1 ? `or(${clauses.join(",")})` : clauses[0];
 }
 
 /** Applies the Level facet to a Supabase query builder (one `.or()`, AND-ed with other filters). */

@@ -1337,7 +1337,9 @@ async function getHandler(
     const strictSeniorityClause = (): string | null => {
       const levelClause = buildExperienceLevelOrClause(strictFilters.level);
       const exceptions = levelExceptionClause(levelExceptionTerms(strictFilters.level, answers.roles || []));
-      const level = levelClause ? `or(${exceptions ? `${levelClause},${exceptions}` : levelClause})` : null;
+      // No outer wrapper when there is nothing to OR it with: `buildExperienceLevelOrClause` already returns an
+      // expression (26 Dec 2026). The exceptions still need one, because they are a second branch of the same OR.
+      const level = levelClause ? (exceptions ? `or(${levelClause},${exceptions})` : levelClause) : null;
       const experience = experienceStrictTree(strictFilters.experience);
       if (level && experience) return `and(${level},${experience})`;
       return level ?? experience;
