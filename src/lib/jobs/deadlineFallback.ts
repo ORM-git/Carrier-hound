@@ -765,11 +765,10 @@ export async function cheapDegradedResponse(
     // left, and the retry from that cursor serves the page the fallback displaced (owner, 14 Dec: the chain must not
     // shorten because a read was slow). That holds for BOTH cursor kinds - a ranked cursor is verified here too, so a
     // reader walking rank keeps their place instead of being re-anchored to a tail cursor they never asked for (22 Dec).
-    const incomingCursorVerified = incomingCursor
-      ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) || Boolean(await readRankedFeedCursor(incomingCursor, cursorSecret))
-      : false;
     // A verified RANKED cursor is echoed; anything else (a recency cursor, or one we cannot verify) advances from the
     // rows just served. Echoing a recency cursor is what made page 2 of a degraded category a copy of page 1.
+    // (The earlier `incomingCursorVerified` covered both kinds and is gone: with a recency cursor no longer echoed, its
+    // only reader was the echo, and an unused binding is a lint error rather than a harmless leftover.)
     const incomingRankedVerified = incomingCursor
       ? Boolean(await readRankedFeedCursor(incomingCursor, cursorSecret))
       : false;
