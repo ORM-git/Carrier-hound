@@ -516,9 +516,15 @@ async function getHandler(
     // hands back the caller's fallback when it misses - the same discipline the query stages already use, applied
     // to the reads that run outside them.
     // A distinct value for "the resume read did not arrive", because `settleWithin` answers a timeout and a rejection
-    // with the same fallback a successful empty read returns - three cases, one spelling. Only the resume read uses it:
-    // entitlement must fail closed and the preferences row has no equivalent second meaning.
+    // with the same fallback a successful empty read returns - three cases, one spelling. Entitlement must fail closed,
+    // and the preferences row needs its own sentinel for the reason below rather than sharing this one.
     const RESUME_UNREAD = { resumeUnread: true } as const;
+    // The preferences read has the same three-cases-one-spelling problem, and here it decides something (26 Dec):
+    // `!prefs` is how the prefs-less country bound knows the reader saved nothing, and a budgeted read that missed
+    // answers the exact shape a reader with no row does. A reader WITH a row could therefore reach that branch on a
+    // slow load and have the bound their own row states overwritten by one derived from their resume. An unknown is
+    // not an absent, so this read gets its own sentinel and the derivation waits for a settled answer.
+    const PREFS_UNREAD = { prefsUnread: true } as const;
     const settleWithin = async <T>(work: Promise<T> | PromiseLike<T>, ms: number, fallback: T): Promise<T> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       // Assimilated first: a Supabase builder is a thenable with only .then (no .catch), so calling .catch on the
@@ -721,7 +727,7 @@ async function getHandler(
                 .eq("user_id", user.id)
                 .maybeSingle(),
               PREPOOL_READ_BUDGET_MS,
-              { data: null, error: null } as { data: any; error: any }
+              PREFS_UNREAD as any
             ), "prefs"),
             isOnboardingStep2EnabledServer(cfEnv)
               ? marked(cachedProfile && "resumeProfile" in cachedProfile
@@ -737,6 +743,10 @@ async function getHandler(
           ]);
           resumeUnread = resumeProfile === (RESUME_UNREAD as any);
           if (resumeUnread) resumeProfile = null;
+          // Same unwrap for preferences. Only a real answer - a row, or an empty read that came back - may be read as
+          // "this reader saved nothing"; the sentinel means we did not hear back, and that stays unknown below.
+          let prefsSettled = prefsResult !== (PREFS_UNREAD as any);
+          if (!prefsSettled) prefsResult = { data: null, error: null };
           prepoolReadsMs = Date.now() - readsStart;
           prepoolEntitlementMs = settleMarks.ent ?? null;
           prepoolPrefsMs = settleMarks.prefs ?? null;
@@ -769,16 +779,22 @@ async function getHandler(
           const retryBlockDeadline = retryBlockStart + RETRY_BLOCK_BUDGET_MS;
           const retryRoom = () => Math.max(0, Math.min(RETRY_READ_BUDGET_MS, retryBlockDeadline - Date.now()));
           if (!prefsResult.data) {
-            const retriedPrefs = await settleWithin<{ data: any; error: any }>(
+            const retriedPrefs = await settleWithin<{ data: any; error: any } | typeof PREFS_UNREAD>(
               supabaseAdmin
                 .from("user_preferences")
                 .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
                 .eq("user_id", user.id)
                 .maybeSingle(),
               retryRoom(),
-              { data: null, error: null }
+              PREFS_UNREAD
             );
-            if (retriedPrefs?.data) prefsResult = retriedPrefs;
+            // A retry that answered settles the question either way, row or no row; one that missed its budget
+            // leaves it exactly as open as the group read did. `in` rather than `!==`: the sentinel is an object, so
+            // identity narrowing is not something the type system does for a union of two object shapes.
+            if (!("prefsUnread" in retriedPrefs)) {
+              prefsSettled = true;
+              if (retriedPrefs.data) prefsResult = retriedPrefs;
+            }
           }
           // The sentinel is why this condition is written the long way: a missed budget must still be retried, and
           // `!resumeProfile` alone would be false for a sentinel that had not been unwrapped yet.
@@ -888,6 +904,31 @@ async function getHandler(
               country: (prefs as any).country || (Array.isArray(prefs.locations) && prefs.locations.length > 0 ? normalizeUserCountries(prefs.locations).names[0] : null) || null,
               countryCode: (prefs as any).country_code || (Array.isArray(prefs.locations) && prefs.locations.length > 0 ? normalizeUserCountries(prefs.locations).codes[0] : null) || null,
             };
+          }
+
+          // A reader with a resume and NO user_preferences row (owner's account, 26 Dec 2026) reached the pool with no
+          // country bound at all, so the read was the newest RECOMMENDED_POOL_SIZE rows corpus-wide and almost none of
+          // the rows that match them could be inside that window: three cards, every one floored at 35. The profile's
+          // own location is a bound the reader DID state, so derive it from there - and derive only that. Roles and
+          // categories stay unconstrained when there is no prefs row, because a wrong bound is worse than a wide one,
+          // and nothing the reader never expressed is invented.
+          //
+          // `prefsSettled` is the whole safety of it (26 Dec). The first version keyed on `!prefs`, and that was true of
+          // the code and false of the clock: the preferences read is budgeted, and a read that missed its budget answers
+          // the same null a reader with no row does - so a reader WITH preferences could reach this branch on a slow
+          // load and have the bound their own row stated overwritten by one derived from their resume. The branch now
+          // needs a settled answer, which is the same fail-open rule the onboarding evaluator already uses: an unknown
+          // does not block, and here it does not derive.
+          if (!prefs && prefsSettled) {
+            const profileLocation = (resumeProfile as any)?.location;
+            if (typeof profileLocation === "string" && profileLocation.trim()) {
+              const derived = normalizeUserCountries([profileLocation]);
+              if (derived.codes.length > 0) {
+                dbAnswers.country = derived.names[0] ?? null;
+                dbAnswers.countryCode = derived.codes[0];
+                serverTiming.push(`profilebound;desc="${derived.codes[0]}"`);
+              }
+            }
           }
 
           // Parsed onboarding resume / LinkedIn PDF: soft ranking boost, behind the Step 2 flag.
