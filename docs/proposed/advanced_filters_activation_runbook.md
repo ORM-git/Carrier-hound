@@ -9,7 +9,11 @@ Everything here is OFF by default. Nothing below is authorized yet. The owner ru
 
 ## Activation order (each step needs the owner's explicit go)
 1. Apply 20261126b, then 20261126c. Check privileges (service_role only for the RPC) and run a preview EXPLAIN on real data.
-2. Set CM_EXCLUDED_SKILLS_RPC only after step 1 checks pass.
+2. Turn the skills exclusion on with **two** settings, and know which one actually gates it:
+   - `CM_EXCLUDED_SKILLS_RPC=1` - the owner readiness flag, and the switch that decides whether saved excluded skills are filtered **at all** on `/api/jobs/search`. While it is unset the saved exclusion is silently ignored: no filter and no error card. On the recommended route the same flag decides whether the `jobs_without_excluded_skills` RPC may be called.
+   - `SUPABASE_SERVICE_ROLE_KEY` - the service key. The search route's gate is `hasServiceKey && CM_EXCLUDED_SKILLS_RPC`, so with the flag on and the key missing the filter is still inert.
+
+   Both, after step 1 passes. There is no separate "keys" switch: the variable is `CM_EXCLUDED_SKILLS_RPC` (registered in `src/lib/flags/flags.ts`). `PREFERENCE_EXCLUSIONS_ENABLED` is a different flag, for the four preference exclusions (cleared/citizen-only jobs, IC vs manager titles, staffing agencies, work authorization), and it does not gate skills.
 3. MANDATORY before turning CM_PREFERRED_SKILLS_RANKING or the saved-constraints gate ON: bump MATCH_SCORE_VERSION in the same release, so every browser drops its old cached scores. Then verify a real refetch: load the feed after deploy and confirm cards show freshly computed scores, not cached ones. Showing stale numbers is not an accepted option.
 4. Only then flip the flag. Check GET /api/jobs/capabilities reports the expected values.
 5. Rollback: set the flags OFF. Bump the version again if scores were shown while ON.
