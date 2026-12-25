@@ -3493,7 +3493,9 @@ export async function insertRunStart(
 ): Promise<string | null> {
   if (!hasIngestRunsTable || !supabase || opts.isDryRun) return null;
   // A row a dead run left saying running is closed before this run adds its own, so the table never shows two
-  // in-flight runs when only one is alive.
+  // in-flight runs when only one is alive. GitHub is asked first, because a cancelled run is dead long before it
+  // is three hours old; the age sweep then closes whatever GitHub could not judge.
+  await closeRunsGithubSaysAreOver(supabase, new Date(opts.startedAt));
   await closeStaleRunRows(supabase, new Date(opts.startedAt));
   try {
     const effectiveCycleId = CYCLE_ID || (opts.isShardedRun ? `cycle-${opts.startedAt}` : `standalone-${opts.startedAt}`);
@@ -3588,6 +3590,121 @@ export async function closeStaleRunRows(
     console.warn(`   stale ingest_runs rows not closed: ${err?.message || err}`);
     return 0;
   }
+}
+
+/**
+ * Close the rows whose GitHub run has already concluded, whatever their age.
+ *
+ * The 3-hour sweep above decides on age, and age is the one thing a cancelled run does not leave behind: a job
+ * killed at 86 minutes leaves a row that says `running` and looks exactly like a live run until three hours have
+ * passed. On 24 Dec that cost real time - the 00:18 row still read `running` with `finished_at: null` ninety
+ * minutes after its job had ended, and it blocked the 07:45 sample trigger, which waits on "no ingest_runs row
+ * running". A later run had to be told by hand that the run was dead.
+ *
+ * GitHub is the authority on whether a run is alive: the row carries the run id in
+ * `per_source_counts.coverage.cycle_id` as `<run_id>-<run_attempt>`, and the API answers `completed` with a
+ * conclusion as soon as the job ends. So this asks, and closes only what GitHub says is over.
+ *
+ * What it deliberately does NOT do:
+ *   - it does not lower STALE_RUN_CLOSE_HOURS. The 3-hour sweep stays exactly as it is, and still closes rows
+ *     this cannot judge (no cycle id, no token, an API that will not answer);
+ *   - it does not treat the 2-minute heartbeat as a liveness test. A quiet run is not a dead one - the heartbeat
+ *     pauses while a fire is fetching, and judging on its absence is the mistake that cost 1,639 boards on 24 Dec;
+ *   - it never closes a row on a suspicion. No run id, an unreadable API, a status that is not `completed`, or a
+ *     row younger than GITHUB_CLOSE_MIN_AGE_MINUTES: all of those leave the row alone and fall back to the sweep.
+ */
+export const GITHUB_CLOSE_MIN_AGE_MINUTES = 10;
+
+/** The GitHub run id inside a cycle id, or null when the row does not carry one. Never guesses. */
+export function runIdFromCycleId(cycleId: unknown): string | null {
+  if (typeof cycleId !== 'string') return null;
+  const match = /^(\d{6,})(?:-(\d+))?$/.exec(cycleId.trim());
+  return match ? match[1] : null;
+}
+
+export type GithubRunState = { status: string; conclusion: string | null; updatedAt: string | null };
+
+/** GitHub's own answer for one run, or null when it cannot be read. Null means unknown, never "still running". */
+export async function fetchGithubRunState(
+  runId: string,
+  opts: { repo?: string; token?: string; fetchImpl?: typeof fetch } = {}
+): Promise<GithubRunState | null> {
+  const repo = opts.repo || process.env.GITHUB_REPOSITORY || '';
+  const token = opts.token ?? (process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '');
+  const doFetch = opts.fetchImpl ?? fetch;
+  if (!repo || !runId) return null;
+  try {
+    const res = await doFetch(`https://api.github.com/repos/${repo}/actions/runs/${runId}`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'carrier-hound-ingest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    if (!data || typeof data.status !== 'string') return null;
+    return {
+      status: data.status,
+      conclusion: typeof data.conclusion === 'string' ? data.conclusion : null,
+      updatedAt: typeof data.updated_at === 'string' ? data.updated_at : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Close the running rows whose GitHub run concluded. Returns how many were closed.
+ *
+ * Best effort throughout: an API that will not answer, a row without a cycle id, or a database that cannot take
+ * the close must never stop the run that noticed it.
+ */
+export async function closeRunsGithubSaysAreOver(
+  supabase: SupabaseClient | null,
+  now: Date = new Date(),
+  opts: { tableKnown?: boolean; repo?: string; token?: string; fetchImpl?: typeof fetch } = {}
+): Promise<number> {
+  const tableKnown = opts.tableKnown ?? hasIngestRunsTable;
+  if (!tableKnown || !supabase) return 0;
+  const minAge = new Date(now.getTime() - GITHUB_CLOSE_MIN_AGE_MINUTES * 60_000).toISOString();
+  let closed = 0;
+  try {
+    const { data, error } = await supabase
+      .from('ingest_runs')
+      .select('id,started_at,per_source_counts')
+      .eq('status', 'running')
+      .lt('started_at', minAge);
+    if (error) {
+      console.warn(`   running rows not checked against GitHub: ${error.message}`);
+      return 0;
+    }
+    const rows = Array.isArray(data) ? data : [];
+    for (const row of rows) {
+      const cycleId = (row as any)?.per_source_counts?.coverage?.cycle_id;
+      const runId = runIdFromCycleId(cycleId);
+      if (!runId) continue; // no run id: the 3-hour sweep stays the judge for this row
+      const state = await fetchGithubRunState(runId, opts);
+      if (!state || state.status !== 'completed') continue;
+      const reason = `stale: GitHub run ${runId} concluded ${state.conclusion ?? 'unknown'}; closed by a later run`;
+      const finishedAt = state.updatedAt && !Number.isNaN(Date.parse(state.updatedAt)) ? state.updatedAt : now.toISOString();
+      const { error: updateError } = await supabase
+        .from('ingest_runs')
+        .update({ status: 'failed', finished_at: finishedAt, error: reason })
+        .eq('id', (row as any).id)
+        .eq('status', 'running');
+      if (updateError) {
+        console.warn(`   running row ${(row as any).id} not closed: ${updateError.message}`);
+        continue;
+      }
+      closed++;
+      console.log(`[Run Record] closed running row ${(row as any).id}: ${reason}`);
+    }
+  } catch (err: any) {
+    console.warn(`   running rows not checked against GitHub: ${err?.message || err}`);
+    return closed;
+  }
+  return closed;
 }
 
 /** How often a working run refreshes its own ingest_runs heartbeat. Two minutes: one row update, not one per job. */
