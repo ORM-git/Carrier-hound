@@ -20,8 +20,19 @@ export default function SessionLossWatcher() {
     let subscription: { unsubscribe: () => void } | null = null;
     try {
       const supabase = createClient();
-      const { data } = supabase.auth.onAuthStateChange((event: string) => {
-        if (cancelled || event !== "SIGNED_OUT") return;
+      // A visitor who never had a session has nothing to lose (main, 25 Dec 2026, from the guest wheel dead-end). The
+      // auth client emits SIGNED_OUT for an anonymous visitor too, and recording that as an unexpected loss put "Your
+      // session ended unexpectedly" on the login page a first-time guest had just been sent to from the pricing wheel.
+      // Only a session that existed and then went away is a loss; a null INITIAL_SESSION is not one.
+      let hadSession = false;
+      const { data } = supabase.auth.onAuthStateChange((event: string, session: any) => {
+        if (cancelled) return;
+        if (session) {
+          hadSession = true;
+          return;
+        }
+        if (event !== "SIGNED_OUT" || !hadSession) return;
+        hadSession = false;
         try {
           noteSignedOut();
         } catch {
