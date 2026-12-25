@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, clampMatchScore, displayMatchScore, displayScoreFromRankedRow, displaySumScore, remapMatchScore } from "@/lib/matcher/scoring";
-import { sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
+import { sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 
 describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", () => {
   // Owner, 9 Dec: the shown percentage is a monotone remap of the raw score with a floor of 50, and nothing displays
@@ -142,6 +142,27 @@ describe("dashboard Top Ten shows the same number as feed and detail", () => {
       expect(diag.score).toBe(clampMatchScore(sharedDisplayScore(row, answers, true, now)!));
     }
   });
+  // The floor mark, on a row that actually floors (26 Dec 2026). The corpus above is made of rows that match, so none
+  // of them floors - which means an equivalence cell over that corpus can stay green with the mark removed. This row is
+  // built to land under the floor, and the precondition is ASSERTED rather than assumed: if a scorer change lifts it
+  // above ZERO_MATCH_DISPLAY, this cell says so instead of passing quietly through a branch it never entered.
+  it("a row under the display floor is served with the floor MARKED, and its parts carry the measurement", () => {
+    const flooredRow = {
+      id: "f0", title: "Warehouse Operative", location: "Columbus, Ohio", remote: false, job_type: "full-time",
+      category: "logistics", skills: [], description: "", salary_text: "",
+      posted_at: new Date(now - 200 * 86400000).toISOString(),
+    };
+    const raw = scoreJobRecommendation(flooredRow as never, answers, now).score;
+    expect(displaySumScore(raw), "the fixture must land under the floor for this cell to mean anything").toBe(ZERO_MATCH_DISPLAY);
+    const n = sharedDisplayScore(flooredRow as never, answers, true, now)!;
+    expect(n).toBe(ZERO_MATCH_DISPLAY);
+    const b = sharedDisplayBreakdown(flooredRow as never, answers, true, now)!;
+    expect(b.floorApplied, "a floored number is marked as a minimum").toBe(true);
+    const shares = b.shares!;
+    const sum = shares.skills + shares.experience + shares.seniority + shares.industry;
+    expect(sum, "the parts carry the measurement, below the printed floor").toBeLessThan(n);
+  });
+
   it("top10 keeps the raw <= 0 gate", () => {
     const src = readFileSync(join(process.cwd(), "src/app/api/jobs/top10/route.ts"), "utf8");
     // This used to be two assertions, the second of which read the route's source for the exact expression

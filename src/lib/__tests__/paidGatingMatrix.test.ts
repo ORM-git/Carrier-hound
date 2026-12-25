@@ -484,6 +484,15 @@ describe("S6 POST /api/jobs/top10", () => {
       // never meant to exist, which is how a night went into asking whether the route carried it at all.
       expect("descriptionState" in job, `descriptionState is present on ${job.id}`).toBe(true);
     }
+    // The order is by the number the row prints (26 Dec 2026). Until this fix every row floored to the same value, so
+    // the sort key was a constant and a list called "Top 10 matches" was ordered by its tie-break alone - recency.
+    // This asserts the key, not a particular order: the served numbers are non-increasing down the list. Ties still
+    // fall back to recency on purpose (equal fit, newer posting first); the defect was that ties were the ONLY thing
+    // deciding, and that is what this pins shut.
+    const served = body.jobs.map((r: any) => r.job.matchScore);
+    for (let i = 1; i < served.length; i++) {
+      expect(served[i - 1], `the list is ordered by the number it prints at ${i}`).toBeGreaterThanOrEqual(served[i]);
+    }
   });
 });
 
