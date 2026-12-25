@@ -192,6 +192,22 @@ describe("user preferences end to end (migration 20261117 applied)", () => {
     expect(parseWorkAuth((await getUserPreferences(USER_ID)).workAuth)).toEqual(ids);
   });
 
+  // The save the whole 16 Dec incident is about: the route must still land a row carrying the roles the feed ranks
+  // with, and that row must be what the completion check reads. This asserts the write; the check half is pinned in
+  // src/lib/auth/__tests__/onboardingPreferencesPrecondition.test.ts ("resume plus a preferences row carrying roles
+  // -> completed") and in scripts/test-onboarding-persistence.ts case 1f.
+  it("a completed save lands a roles-bearing row, not just a completion flag", async () => {
+    const res = await POST(onboardingRequest(VALID_BODY));
+    expect(res.status).toBe(200);
+    const saved = await row();
+    expect(saved.roles).toEqual(["Frontend Engineer"]);
+    expect(saved.employment_types).toEqual(["contract"]);
+    expect(saved.onboarding_completed).toBe(true);
+    const reloaded = await getUserPreferences(USER_ID);
+    expect(reloaded.roles).toEqual(["Frontend Engineer"]);
+    expect(reloaded.onboardingCompleted).toBe(true);
+  });
+
   it.each(["authorized + other", "unknown", 42, ["authorized"]])("API rejects invalid authorization and preserves saved choice %j", async (bad) => {
     const ok = await POST(onboardingRequest({ ...VALID_BODY, workAuth: "other" }));
     expect(ok.status).toBe(200);
