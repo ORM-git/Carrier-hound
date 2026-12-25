@@ -4581,6 +4581,23 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
   });
 
+  it("a page the experience rung only partly fills ends there, and does not fall through to the next rung", async () => {
+    // The roles narrowing is a hard filter, not a rung, so the rows the experience rung can serve are the unstated
+    // ones that also match the reader's roles. When those are too few to fill the page, the walk still stops on the
+    // first rung that served anything - the ladder steps only while the page is EMPTY, which is the same contract every
+    // rung has had since 13 Dec, and the next request continues at this rung. Pinned here so a change to that contract
+    // is a deliberate one, and so nobody reads a two-row page as the band still being broken.
+    const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+    const few = Array.from({ length: 2 }, (_, i) => bandRow(`un-${i}`, day(i), { min: null, max: null }));
+    const nurses = Array.from({ length: 60 }, (_, i) => row(`nurse-${i}`, "Registered Nurse", { category: "healthcare", job_function_category: "Healthcare", posted_at: day(i) }));
+    useRows([...few, ...nurses]);
+    state.reads = [];
+    const { ids, body } = await ask("&yearsBands=8%2B");
+    expect(ids.length, "the page carries the two rows the rung could serve").toBe(2);
+    expect(ids.every((id) => id.startsWith("un-")), "and nothing the later rungs would have served").toBe(true);
+    expect(body.relaxed?.rungs ?? [], "the rung that served them is the one named").toEqual(["experience"]);
+  });
+
   it("does not plan the legacy category rung for a job-function pick", async () => {
     // A pick from the sheet is not the legacy `?category=` filter. It steps the job_function rung, which drops the pick
     // and names itself on the row; the legacy category rung stays unplanned here, because the rung that gives way has
