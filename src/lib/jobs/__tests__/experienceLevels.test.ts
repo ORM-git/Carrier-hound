@@ -130,10 +130,11 @@ describe("classifyJobExperienceLevel (existing heuristic, no new title keywords)
     expect(classifyJobExperienceLevel("Software Engineer")).toBe("mid");
   });
 
-  it("intern comes only from the existing job_type field, never a title guess", () => {
+  it("intern comes from job_type, and from an intern/internship word in the title (25 Dec 2026)", () => {
     expect(classifyJobExperienceLevel("Anything", "internship")).toBe("intern");
-    expect(classifyJobExperienceLevel("Software Engineering Intern", "full-time")).toBe("mid");
+    expect(classifyJobExperienceLevel("Software Engineering Intern", "full-time")).toBe("intern");
     expect(classifyJobExperienceLevel("International Sales Manager", null)).toBe("mid");
+    expect(classifyJobExperienceLevel("Internal Audit Manager", "job")).toBe("mid");
   });
 });
 
@@ -226,7 +227,7 @@ describe("applyExperienceLevelQuery", () => {
     for (const subset of ALL_SUBSETS) {
       const clause = buildExperienceLevelOrClause(subset.join(","));
       if (clause === null) continue; // all six levels: no filter
-      expect(clause).toMatch(/^[a-z0-9_.%(),\\ "^|\[\]$-]+$/); // only allowlisted constant characters (quoted imatch patterns included)
+      expect(clause).toMatch(/^[a-z0-9_.%(),\\ "^|\[\]$?-]+$/); // only allowlisted constant characters (quoted imatch patterns included)
     }
   });
 });
@@ -329,6 +330,69 @@ describe("Director / Executive level (owner-approved: director, vp, vice preside
       const server = serverSelects(CORPUS, level).map((r) => r.title);
       const client = CORPUS.filter((r) => matchesExperienceLevelFilter(r, level)).map((r) => r.title);
       expect(server).toEqual(client);
+    }
+  });
+});
+
+/**
+ * The intern title arm (owner-approved, 25 Dec 2026).
+ *
+ * `job_type = internship` was the only source, and 53% of the corpus stores `job` for "no type stated", so an
+ * internship titled in its own words and stored otherwise was invisible to the Intern facet. These cells pin the
+ * three things that make the arm safe: it serves those rows, it never serves a word that merely starts with "intern",
+ * and it moves a row out of mid so one job still lands in one tier on both sides of the wire.
+ */
+describe("intern title arm (25 Dec 2026)", () => {
+  const ROWS: Row[] = [
+    { title: "Marketing Intern", job_type: "job" },
+    { title: "Summer Internship - Data", job_type: "full-time" },
+    { title: "Interns, Platform", job_type: "contract" },
+    { title: "Internal Audit Manager", job_type: "job" },
+    { title: "International Sales Manager", job_type: "job" },
+    { title: "Internet Services Engineer", job_type: "job" },
+    { title: "Director of Internship Programs", job_type: "full-time" },
+    { title: "Senior Intern", job_type: "job" },
+    { title: "Software Engineer", job_type: "job" },
+  ];
+
+  it("serves an intern/internship title whatever the stored job_type is", () => {
+    const got = serverSelects(ROWS, "intern").map((r) => r.title);
+    expect(got).toEqual(["Marketing Intern", "Summer Internship - Data", "Interns, Platform"]);
+  });
+
+  it("never treats internal, international or internet as an internship", () => {
+    const got = serverSelects(ROWS, "intern").map((r) => r.title);
+    for (const notIntern of ["Internal Audit Manager", "International Sales Manager", "Internet Services Engineer"]) {
+      expect(got, notIntern).not.toContain(notIntern);
+      expect(classifyJobExperienceLevel(notIntern, "job"), notIntern).not.toBe("intern");
+    }
+    expect(matchesExperienceLevelFilter({ title: "Internal Audit Manager", job_type: "job" }, "intern")).toBe(false);
+  });
+
+  it("leaves a higher keyword in charge: a director or senior title with an intern word is not an intern row", () => {
+    expect(classifyJobExperienceLevel("Director of Internship Programs", "full-time")).toBe("director");
+    expect(classifyJobExperienceLevel("Senior Intern", "job")).toBe("senior");
+    const intern = serverSelects(ROWS, "intern").map((r) => r.title);
+    expect(intern).not.toContain("Director of Internship Programs");
+    expect(intern).not.toContain("Senior Intern");
+    expect(serverSelects(ROWS, "director").map((r) => r.title)).toEqual(["Director of Internship Programs"]);
+  });
+
+  it("takes an intern title out of mid, so one job still lands in one tier", () => {
+    const mid = serverSelects(ROWS, "mid").map((r) => r.title);
+    // Internal Audit, International Sales and Internet Services are NOT internships, so mid keeps them; only the
+    // three intern titles leave, which is the whole point of the arm.
+    expect(mid).toEqual(["Internal Audit Manager", "International Sales Manager", "Internet Services Engineer", "Software Engineer"]);
+    expect(mid).not.toContain("Marketing Intern");
+  });
+
+  it("server clause and client predicate agree on every row, for every level", () => {
+    for (const level of CANONICAL_EXPERIENCE_LEVELS) {
+      const server = serverSelects(ROWS, level).map((r) => r.title);
+      const client = ROWS.filter((r) => matchesExperienceLevelFilter({ title: r.title, job_type: r.job_type }, level)).map(
+        (r) => r.title
+      );
+      expect(server, level).toEqual(client);
     }
   });
 });
