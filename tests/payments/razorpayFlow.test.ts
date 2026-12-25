@@ -46,7 +46,9 @@ type RpcImpl = (name: string, args: any) => any;
 
 function fakeAdmin(rpcImpl: RpcImpl) {
   const webhookEvents = new Map<string, any>();
-  const writes: { table: string; op: string; row: any; error: any }[] = [];
+  const writes: { table: string; op: string; row: any; error: any; data?: any[] | null }[] = [];
+  /** Injected failure for delete(), so a cell can prove what the route does when the claim cannot be released. */
+  const state: { deleteError: any } = { deleteError: null };
   const rpc = vi.fn(async (name: string, args: any) => ({ data: rpcImpl(name, args), error: null }));
   const from = (table: string) => {
     const filters: Record<string, any> = {};
@@ -64,21 +66,50 @@ function fakeAdmin(rpcImpl: RpcImpl) {
         writes.push({ table, op: "upsert", row, error: null });
         return { error: null };
       },
-      insert: async (row: any) => {
-        // Mirrors the unique event_id constraint: a second insert of the same id errors.
+      insert: (row: any, options?: { ignoreDuplicates?: boolean }) => {
+        // Mirrors the unique event_id constraint AND the atomic claim the route makes: a plain insert of a
+        // taken id errors (23505), while `insert(..., { ignoreDuplicates: true }).select("event_id")` is
+        // ON CONFLICT DO NOTHING - one row back when the claim was taken, [] when the id was already claimed.
+        // A double that answered the same either way would let the claimed-versus-duplicate branch pass
+        // without being tested at all, which is the failure this pack exists to avoid.
+        const duplicate = table === "webhook_events" && webhookEvents.has(row.event_id);
         const error =
-          table === "webhook_events" && webhookEvents.has(row.event_id)
+          duplicate && !options?.ignoreDuplicates
             ? { code: "23505", message: "duplicate key value violates unique constraint" }
             : null;
-        if (!error && table === "webhook_events") webhookEvents.set(row.event_id, row);
-        writes.push({ table, op: "insert", row, error });
-        return { error };
+        if (!duplicate && table === "webhook_events") webhookEvents.set(row.event_id, row);
+        const result: { data: any[] | null; error: any } = {
+          data: error ? null : duplicate ? [] : [{ event_id: row.event_id }],
+          error,
+        };
+        // `data` is recorded with the attempt because it is the only thing that separates a claim from a
+        // duplicate: one row back means this delivery took the claim, [] means it lost it. Counting attempts
+        // cannot tell those apart, and a cell that counts attempts alone is satisfied by a second delivery that
+        // never asked.
+        writes.push({ table, op: "insert", row, error, data: result.data });
+        // Thenable so `await insert(...)` still reads as { data, error }, and carrying select() because the
+        // claim is `insert(...).select("event_id")` and nothing else.
+        const inserted: any = {
+          select: () => inserted,
+          maybeSingle: async () => ({ data: (result.data ?? [])[0] ?? null, error: result.error }),
+          then: (resolve: any, reject: any) => Promise.resolve(result).then(resolve, reject),
+        };
+        return inserted;
       },
       update: (row: any) => (writes.push({ table, op: "update", row, error: null }), chain),
+      // The claim is RELEASED with delete().eq() when a delivery fails. Without this the release throws, the claim
+      // stays, and the provider's retry is answered as a duplicate of a delivery that failed - a lost grant.
+      delete: () => ({
+        eq: async (col: string, val: any) => {
+          if (state.deleteError) return { data: null, error: state.deleteError };
+          if (table === "webhook_events" && col === "event_id") webhookEvents.delete(val);
+          return { data: null, error: null };
+        },
+      }),
     };
     return chain;
   };
-  return { client: { from, rpc }, rpc, writes, webhookEvents };
+  return { client: { from, rpc }, rpc, writes, webhookEvents, state };
 }
 
 function post(body: object) {
@@ -228,10 +259,18 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
       });
       expect(db.rpc).not.toHaveBeenCalled();
       expect(db.writes.filter((w) => w.table === "subscriptions")).toEqual([]);
-      // The only write is the dedupe receipt; the incident itself goes through recordFailedEvent, keyed by the
-      // payment, not by the delivery id.
+      // The only write is the delivery's receipt, and the operation is now INSERT, deliberately: the receipt is
+      // the atomic claim taken at the top of the handler (ON CONFLICT DO NOTHING), not an upsert written after
+      // the fact. An upsert cannot tell the delivery that won the claim from one that arrived late, which is the
+      // whole point of the claim. Before #1863 this line read op: "upsert", and this cell is what moved with it.
       expect(db.writes).toEqual([
-        { table: "webhook_events", op: "upsert", row: { event_id: "evt_payfail_1", provider: "razorpay", event_type: "payment.failed" }, error: null },
+        {
+          table: "webhook_events",
+          op: "insert",
+          row: { event_id: "evt_payfail_1", provider: "razorpay", event_type: "payment.failed" },
+          error: null,
+          data: [{ event_id: "evt_payfail_1" }],
+        },
       ]);
       expect(h.recordFailedEvent).toHaveBeenCalledTimes(1);
       expect(h.recordFailedEvent.mock.calls[0][0]).toMatchObject({
@@ -309,7 +348,11 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
       expect(db.rpc).toHaveBeenCalledTimes(1);
     });
 
-    it("paid event: handler has NO webhook_events pre-check; it calls the RPC again and relies on already_processed", async () => {
+    // THE DEFECT THIS CELL WAS WRITTEN FOR, kept visible: until #1863 a paid event had NO pre-check at all. The
+    // handler called the renewal RPC on every delivery and relied on the RPC's payment-id match to absorb the
+    // repeat, so two concurrent deliveries both reached the RPC. That is what the atomic claim fixes, and this
+    // cell now asserts the claim: the duplicate never reaches the RPC.
+    it("paid event: the duplicate is absorbed by the atomic claim, so the RPC runs once (there was no pre-check before #1863)", async () => {
       let calls = 0;
       const { handler, db } = makeHandler(() =>
         ++calls === 1 ? { success: true, already_processed: false, is_pro: true } : { success: true, already_processed: true, is_pro: true }
@@ -317,9 +360,19 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
       await handler(post(activatedEvent("evt_replay_act")));
       const second = await handler(post(activatedEvent("evt_replay_act")));
       expect(second.statusCode).toBe(200);
-      expect(JSON.parse(second.body)).toMatchObject({ fulfilled: true, alreadyProcessed: true });
-      // Actual behaviour: idempotency for paid cycles lives in the SQL RPC (payment_id match), not the handler.
-      expect(db.rpc).toHaveBeenCalledTimes(2);
+      // The duplicate is answered from the claim, not from the RPC's already_processed flag.
+      expect(JSON.parse(second.body)).toMatchObject({ alreadyProcessed: true, eventId: "evt_replay_act" });
+      expect(db.rpc).toHaveBeenCalledTimes(1);
+      // Two deliveries, two insert attempts: the first takes the claim, the second is the ON CONFLICT DO NOTHING
+      // that discovers it. What separates a claim from a duplicate is the ROW COUNT each attempt returned, not the
+      // number of attempts: two is correct here, and one would mean the second delivery never asked.
+      const claims = db.writes.filter((w) => w.table === "webhook_events" && w.op === "insert");
+      expect(claims).toHaveLength(2);
+      expect(claims.filter((w) => (w.data ?? []).length === 1)).toHaveLength(1);
+      expect(claims.filter((w) => (w.data ?? []).length === 0)).toHaveLength(1);
+      // And the claim state itself, so the pair above is checked against what the table holds as well as against
+      // what the route was told.
+      expect([...db.webhookEvents.keys()].filter((id) => id === "evt_replay_act")).toHaveLength(1);
     });
 
     // payment.failed no longer takes this generic path (#908 moved it to the record-only incident path), so this
@@ -366,4 +419,73 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
     expect(db.rpc).not.toHaveBeenCalled();
     expect(db.writes).toEqual([]);
   });
+
+  describe("the webhook_events double behaves like the atomic claim", () => {
+    // #3545: the route claims an event with `insert(..., { ignoreDuplicates: true }).select("event_id")`.
+    // These two cells keep the double honest, because a double that cannot tell a claim from a duplicate makes
+    // the route's claimed-versus-duplicate cells pass without reaching the branch they name.
+    it("answers one row for a claim and [] for a duplicate", async () => {
+      const db = fakeAdmin(() => ({ success: true }));
+      const claim = (id: string) =>
+        db.client
+          .from("webhook_events")
+          .insert({ event_id: id, provider: "razorpay" }, { ignoreDuplicates: true })
+          .select("event_id");
+
+      const first = await claim("evt_double_claim");
+      expect(first.error).toBeNull();
+      expect(first.data).toHaveLength(1);
+
+      const second = await claim("evt_double_claim");
+      expect(second.error).toBeNull();
+      expect(second.data).toHaveLength(0);
+    });
+
+    it("fails if insert() ever stops carrying .select(), which the claim depends on", () => {
+      const db = fakeAdmin(() => ({ success: true }));
+      const inserted: any = db.client.from("webhook_events").insert({ event_id: "evt_double_shape" });
+      expect(typeof inserted.select).toBe("function");
+      expect(typeof inserted.then).toBe("function");
+      expect(typeof inserted.select().then).toBe("function");
+    });
+  });
+
+  describe("a failed delivery releases its claim", () => {
+    // The half of the atomic claim nothing proved until #3545: the claim must be given back when the delivery fails,
+    // or the provider's retry is answered as a duplicate of a failed delivery and the grant is lost for good.
+    it("releases the claim, and the provider's retry claims the same event id again and fulfils", async () => {
+      let attempt = 0;
+      const { handler, db } = makeHandler(() => {
+        attempt += 1;
+        if (attempt === 1) throw new Error("transient RPC failure");
+        return { success: true, already_processed: false, is_pro: true };
+      });
+      const first = await handler(post(activatedEvent("evt_release_1")));
+      // Exactly 500, the handler's own error, not any 5xx: a 503 here would be BILLING_DISABLED, which means the
+      // route never ran and this cell would pass without proving a release at all.
+      expect(first.statusCode).toBe(500);
+      expect(db.webhookEvents.has("evt_release_1")).toBe(false);
+
+      const second = await handler(post(activatedEvent("evt_release_1")));
+      expect(second.statusCode).toBe(200);
+      expect(db.webhookEvents.has("evt_release_1")).toBe(true);
+      expect(db.rpc).toHaveBeenCalledTimes(2);
+    });
+
+    it("records the failure when the release itself fails, because the retry will be answered as processed", async () => {
+      const { handler, db } = makeHandler(() => {
+        throw new Error("transient RPC failure");
+      });
+      db.state.deleteError = { message: "delete blocked" };
+      const res = await handler(post(activatedEvent("evt_release_2")));
+      expect(res.statusCode).toBe(500);
+      // The claim survives, which is exactly why a failed release has to be visible somewhere other than a log line.
+      expect(db.webhookEvents.has("evt_release_2")).toBe(true);
+      expect(h.recordFailedEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ source: "razorpay_webhook_release_failed" })
+      );
+    });
+  });
+
 });
+

@@ -29,9 +29,21 @@ const SECRET = "whsec_netlify_mandate_test";
 
 function mockDb(order: any, rpcResult: any) {
   const rpc = vi.fn(async () => ({ data: rpcResult, error: null }));
+  const seen = new Set<string>();
   const from = (table: string) => {
     const chain: any = {
       select: () => chain,
+      is: () => chain,
+      delete: () => {
+        const del: any = {
+          eq: (_k: string, v: any) => {
+            seen.delete(v);
+            return del;
+          },
+          then: (resolve: any) => resolve({ data: null, error: null }),
+        };
+        return del;
+      },
       eq: () => chain,
       order: () => chain,
       limit: () => chain,
@@ -41,7 +53,15 @@ function mockDb(order: any, rpcResult: any) {
         return chain;
       },
       upsert: async () => ({ error: null }),
-      insert: async () => ({ error: null }),
+      insert: (row: any) => {
+        const claimedId = row?.event_id ?? "evt_claim";
+        const duplicate = seen.has(claimedId);
+        seen.add(claimedId);
+        const claimResult = duplicate ? { data: [], error: null } : { data: [{ event_id: claimedId }], error: null };
+        const pending: any = Promise.resolve(claimResult);
+        pending.select = () => Promise.resolve(claimResult);
+        return pending;
+      },
       then: (resolve: any) => resolve({ data: null, error: null }),
     };
     return chain;

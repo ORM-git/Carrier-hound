@@ -59,10 +59,32 @@ function makeStore(seed: { orders?: any[] } = {}) {
       update: (u: any) => (writes.push([table, "update"]), (upd = u), b),
       insert: (obj: any) => {
         writes.push([table, "insert"]);
-        if (failNext[table]) return { select: () => ({ maybeSingle: async () => ({ data: null, error: { message: "fixture insert failure" } }) }) };
+        if (failNext[table]) {
+          const failure = { data: null, error: { message: "fixture insert failure" } };
+          const pending: any = Promise.resolve(failure);
+          pending.maybeSingle = async () => failure;
+          return { select: () => pending, then: (r: any) => r(failure) };
+        }
         const row = { ...obj, id: `${table}_${++seq}` };
         rows.push(row);
-        return { select: () => ({ maybeSingle: async () => ({ data: { id: row.id }, error: null }) }), then: (r: any) => r({ error: null }) };
+        // insert ... on conflict (event_id) do nothing returning event_id: the claim reads the returned row set,
+        // so select() must be awaitable AND still offer maybeSingle() for the plain write paths.
+        const claimed = rows.some((r) => r !== row && obj?.event_id !== undefined && r.event_id === obj.event_id);
+        const result = claimed ? { data: [], error: null } : { data: [{ event_id: row.event_id ?? row.id }], error: null };
+        const pending: any = Promise.resolve(result);
+        pending.maybeSingle = async () => ({ data: { id: row.id }, error: null });
+        return { select: () => pending, then: (r: any) => r({ error: null }) };
+      },
+      delete: () => {
+        writes.push([table, "delete"]);
+        const del: any = {
+          eq: (c: string, v: any) => {
+            for (let i = rows.length - 1; i >= 0; i--) if (rows[i][c] === v) rows.splice(i, 1);
+            return del;
+          },
+          then: (r: any) => r({ data: null, error: null }),
+        };
+        return del;
       },
       upsert: async (obj: any) => {
         writes.push([table, "upsert"]);
@@ -397,8 +419,11 @@ describe("negative controls", () => {
   });
 
   it("removing the replay record-only guards: the incident row dead-letters", async () => {
-    let src = "export const RECORD_ONLY_SOURCES: readonly string[] = [\"razorpay_verify\", \"razorpay_payment_incident\"];";
-    const mod = await mutant(FAILED_EVENTS_FILE, src, "export const RECORD_ONLY_SOURCES: readonly string[] = [];");
+    // Read the declaration as it stands rather than restating it: the list grows as new record-only sources are
+    // added, and a hard-coded copy silently stops mutating anything the day an entry is appended.
+    const src = fs.readFileSync(FAILED_EVENTS_FILE, "utf8").match(/export const RECORD_ONLY_SOURCES: readonly string\[\] = \[[\s\S]*?\n\];/)?.[0];
+    expect(src).toBeTruthy();
+    const mod = await mutant(FAILED_EVENTS_FILE, src!, "export const RECORD_ONLY_SOURCES: readonly string[] = [];");
     const store = makeStore({ orders: [order()] });
     await mod.recordFailedEvent({ source: "razorpay_payment_incident", eventId: "refund.processed:rfnd_1", payload: {}, error: "x", supabaseClient: store.client });
     for (let i = 0; i < 6; i++) await mod.replayFailedEvents({ supabaseClient: store.client, force: true });
