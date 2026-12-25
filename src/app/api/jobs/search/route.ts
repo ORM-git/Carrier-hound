@@ -10,7 +10,7 @@ import { loadDisplayScoreAnswers, preferredSkillsRankingOn, sharedDisplayBreakdo
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { hasResumeSignals } from "@/lib/jobs/recommendations";
-import { PRO_SELECT, PRO_SELECT_STAR, isUndefinedColumnError } from "@/lib/jobs/proSearchSelect";
+import { PRO_SELECT, PRO_SELECT_STAR, isUndefinedColumnError, proSelectFor } from "@/lib/jobs/proSearchSelect";
 import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
@@ -814,8 +814,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // select and the hydration cannot disagree about it.
     const needsDescriptionHydration = isPro || scoreReadsSkills;
     // Read per query rather than once, so the 42703 fallback can swap the Pro list for `*` on the retry.
-    const selectColumnsWithSkills = () => {
-      const base = isPro && hasServiceKey ? proSelect() : selectColumns;
+    // `relationRpc` is passed in rather than read here: it is decided where the relation is chosen (:1071), and a read
+    // through a function must not ask for the companies embed (25 Dec 2026 - see proSelectFor).
+    const selectColumnsWithSkills = (relationRpc = false) => {
+      const base = isPro && hasServiceKey
+        ? proSelectFor({ relationRpc, fellBack: proSelectFellBack })
+        : selectColumns;
       const withSkills = (needsSkillsForExclusion || scoreReadsSkills) && !base.includes("skills") ? `${base}, skills` : base;
       // The posting text rides on the page query (24 Dec). job_descriptions.job_id is a primary key referencing jobs.id,
       // so PostgREST returns it as a to-one embedded resource: one round trip instead of two, for the same 25 texts the
@@ -1082,7 +1086,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               countMode ? { count: countMode } : undefined
             )
           : supabaseAdmin.from(targetTable))
-        .select(selectOverride ?? selectColumnsWithSkills(), countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
+        .select(selectOverride ?? selectColumnsWithSkills(relationRpc), countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
 
