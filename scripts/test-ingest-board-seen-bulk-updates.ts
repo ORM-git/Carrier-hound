@@ -297,7 +297,6 @@ async function main() {
     bigBoard.push({ id: `id-a${i}`, source_id: 'greenhouse:acme', source_job_id: `a${i}`, last_seen_at: iso(60) });
   }
   for (const [label, overrides, jobs] of [
-    ['empty listing', { skipReason: 'empty' as const, returned: new Set<string>() }, boardJobs()],
     ['partial listing', { skipReason: 'incomplete' as const }, boardJobs()],
     ['more than half vanished', { returned: new Set(['a1']) }, bigBoard],
   ] as Array<[string, Partial<DisappearanceCheck>, Array<{ id: string; source_id: string; source_job_id: string; last_seen_at: string }>]>) {
@@ -311,6 +310,31 @@ async function main() {
     );
     assert.strictEqual(stamps.length, 1, `${label}: the collected ids are stamped in one statement`);
     assert.deepStrictEqual(filterValue(stamps[0].filters, 'id'), ['id-a1', 'id-a2'], `${label}: both ids are stamped`);
+  }
+
+  // -----------------------------------------------------------------------------------------------------------------
+  // 3b. A complete listing that returned nothing WRITES a board row and expires nothing (25 Dec 2026).
+  // -----------------------------------------------------------------------------------------------------------------
+  // Before this, 'empty' fell into the group above: one last_seen_at per job and no board row, which left an empty
+  // board unshielded - and a board that is read and found empty is exactly a board whose stored jobs are gone. The
+  // row means "this board was seen", not "this board had jobs".
+  {
+    const client = makeClient({ jobs: boardJobs() });
+    const outcome = await applyBoardSeen(
+      client,
+      entry({ check: boardCheck({ skipReason: 'empty' as const, returned: new Set<string>() }), ids: ['id-a1', 'id-a2'] })
+    );
+    assert.strictEqual(outcome.mode, 'board', 'an empty complete board is judged, not stamped');
+    assert.strictEqual((outcome as any).expired, 0, 'and expires nothing');
+    const boardRows = client.recorded.filter((r: Recorded) => r.kind === 'rpc' && r.rpc === 'record_job_boards_seen');
+    assert.strictEqual(boardRows.length, 1, 'exactly one board row is written');
+    const payload: any = (boardRows[0] as any).args?.p_boards;
+    assert.strictEqual(Array.isArray(payload) && payload.length, 1, 'the row count is one, not one per job');
+    assert.strictEqual(payload[0].job_count, 0, 'and it records zero jobs');
+    const stamps = client.recorded.filter(
+      (r: Recorded) => r.kind === 'update' && r.table === 'jobs' && r.payload && 'last_seen_at' in r.payload
+    );
+    assert.strictEqual(stamps.length, 0, 'no per-job stamp is sent');
   }
 
   // -----------------------------------------------------------------------------------------------------------------

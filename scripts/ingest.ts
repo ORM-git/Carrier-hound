@@ -1555,6 +1555,14 @@ export interface BoardSeenEntry {
   sourceName: string;
   /** The instant this run fetched the board. The board row's seen_at, and the guard on which rows may be expired. */
   fetchInstant: string;
+  /**
+   * 'expire' (default): judge the board and close the jobs it no longer lists, as an ATS board has always been.
+   * 'shield' (25 Dec 2026): write the board row and nothing else - no active-row read, no expiry, no per-job stamp.
+   * A feed board gets 'shield' and never 'expire': a shield row on a feed board is safe, because it only lasts while
+   * the board keeps being read successfully, while expiring a feed board's jobs is not. Those two decisions must
+   * never travel together.
+   */
+  mode?: 'expire' | 'shield';
 }
 
 /** What the board-seen pass did with a board. 'stamp' always means the jobs were stamped as the old path does. */
@@ -1619,6 +1627,83 @@ export async function expireJobIds(supabase: any, ids: string[]): Promise<{ expi
 }
 
 /**
+ * The one write the shield consists of: one row for this board, at this instant, with the jobs it returned.
+ *
+ * Extracted so the shield-only path and the expiring path cannot write a different shape, and so "one row per board"
+ * is a property of a single function rather than a claim about two call sites.
+ */
+async function writeBoardSeenRow(
+  supabase: any,
+  sourceId: string,
+  seenAt: string,
+  jobCount: number
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const boardWrite = await jobsWrite(
+    () => supabase.rpc('record_job_boards_seen', { p_boards: [{ source_id: sourceId, seen_at: seenAt, job_count: jobCount }] }),
+    { rows: 1 }
+  );
+  if (boardWrite.status === 'deferred') return { ok: false, reason: 'board row deferred by the write gate' };
+  const boardError = (boardWrite.value as { error?: { message?: string } | null } | undefined)?.error;
+  if (boardError) return { ok: false, reason: `board row failed (${boardError.message || 'unknown'})` };
+  return { ok: true };
+}
+
+/**
+ * Which listing verdicts count as "this board was seen" (25 Dec 2026).
+ *
+ * The shield row means one thing: the board was read, and nothing was hidden from us. So it is written only when the
+ * listing we judged is the board's whole listing - the fetch was not cut, not partial, not capped, and did not fail
+ * (`disappearanceSkipReason` returns null or 'empty' for exactly those cases). 'incomplete' is not evidence about
+ * the board's jobs, so it writes nothing.
+ *
+ * A complete listing that returned zero jobs counts: the shield says the board was SEEN, not that it had jobs. An
+ * empty board whose row is never written is a board whose stored jobs expire on the 7-day clock while the board is
+ * still live - which is the opposite of what this row exists for.
+ *
+ * What this deliberately does not require: a source-reported total. Most sources report none, so `total_unknown` is
+ * the default verdict in job_fetch_evidence, and requiring a total would leave exactly the boards this patch exists
+ * for unshielded. The bar here is the ingest's own listing verdict - read whole, not cut - which is the strongest
+ * signal this layer holds.
+ */
+export function boardSeenQualifies(skipReason: 'empty' | 'incomplete' | null): boolean {
+  return skipReason === null || skipReason === 'empty';
+}
+
+/**
+ * The board-seen entries the disappearance loop will never reach: every entry whose check is not in `checks`.
+ *
+ * This exists because of a real defect in the first cut of this patch (25 Dec 2026): the flush drains by check, and
+ * a feed board's check is deliberately NOT in `checks` - expiry stays ATS-only - so every feed entry was spliced off
+ * the queue and dropped, while the code read as though it had written them. The routing is a property worth testing
+ * on its own, so it lives here rather than inline.
+ */
+export function boardSeenEntriesOutsideChecks(entries: BoardSeenEntry[], checks: DisappearanceCheck[]): BoardSeenEntry[] {
+  const handled = new Set(checks);
+  return entries.filter((entry) => !handled.has(entry.check));
+}
+
+/**
+ * What applyBoardSeen should do with one board, decided without touching the database.
+ *
+ * Pure on purpose: the row count and the "no per-job write" rule are properties of this decision, so they can be
+ * tested without a fake Supabase. `write` is one board row per board per visit; `expire` is the ATS-only half.
+ */
+export function boardSeenPlanFor(entry: BoardSeenEntry): { write: boolean; expire: boolean; jobCount: number; reason: string } {
+  const check = entry.check;
+  const jobCount = check.returned?.size ?? 0;
+  if (!check.sourceId) return { write: false, expire: false, jobCount, reason: 'no canonical source id' };
+  if (!boardSeenQualifies(check.skipReason)) {
+    return { write: false, expire: false, jobCount, reason: `listing was ${check.skipReason}` };
+  }
+  const mode = entry.mode ?? 'expire';
+  if (mode === 'shield') return { write: true, expire: false, jobCount, reason: 'shield only' };
+  // A complete listing that returned nothing has nothing to expire, and reading the board's rows to prove that would
+  // be the per-job work this row exists to avoid.
+  if (check.skipReason === 'empty') return { write: true, expire: false, jobCount: 0, reason: 'complete and empty' };
+  return { write: true, expire: true, jobCount, reason: 'judged' };
+}
+
+/**
  * One board's board-seen decision, made once the whole board has been read (22 Dec 2026).
  *
  * The rule, in order, and every failure lands on the same safe side:
@@ -1638,6 +1723,7 @@ export async function expireJobIds(supabase: any, ids: string[]): Promise<{ expi
  */
 export async function applyBoardSeen(supabase: any, entry: BoardSeenEntry): Promise<BoardSeenOutcome> {
   const { check, ids, stats, sourceName, fetchInstant } = entry;
+  const plan = boardSeenPlanFor(entry);
 
   const stamp = async (reason: string): Promise<BoardSeenOutcome> => {
     if (ids.length > 0) {
@@ -1655,12 +1741,23 @@ export async function applyBoardSeen(supabase: any, entry: BoardSeenEntry): Prom
     return { mode: 'stamp', reason };
   };
 
-  if (!check.sourceId) return stamp('no canonical source id');
-  if (check.skipReason) return stamp(`listing was ${check.skipReason}`);
+  // Narrowed once, here, so the board-row write cannot be handed a null source id: the plan proves it non-null but
+  // that proof lives in another object, and the compiler cannot carry it across. This branch is also the residual
+  // case named in the patch body, made explicit.
+  const sourceId = check.sourceId;
+  if (!sourceId) return stamp('no canonical source id');
+  if (!plan.write) return stamp(plan.reason);
+
+  // The shield-only and complete-but-empty boards: one row, no active-row read, no expiry, no per-job write.
+  if (!plan.expire) {
+    const written = await writeBoardSeenRow(supabase, sourceId, fetchInstant, plan.jobCount);
+    if (!written.ok) return stamp(written.reason);
+    return { mode: 'board', expired: 0, boardRows: 1 };
+  }
 
   let active: Array<{ id: string; source_job_id: string | null; last_seen_at: string | null }>;
   try {
-    active = await readActiveBoardRows(supabase, check.sourceId);
+    active = await readActiveBoardRows(supabase, sourceId);
   } catch (err: any) {
     return stamp(`active rows unreadable (${err?.message || err})`);
   }
@@ -1680,16 +1777,8 @@ export async function applyBoardSeen(supabase: any, entry: BoardSeenEntry): Prom
   const expiry = await expireJobIds(supabase, gone);
   if (expiry.error) return stamp(`expiry failed (${expiry.error})`);
 
-  const boardWrite = await jobsWrite(
-    () =>
-      supabase.rpc('record_job_boards_seen', {
-        p_boards: [{ source_id: check.sourceId, seen_at: fetchInstant, job_count: check.returned.size }],
-      }),
-    { rows: 1 }
-  );
-  if (boardWrite.status === 'deferred') return stamp('board row deferred by the write gate');
-  const boardError = (boardWrite.value as { error?: { message?: string } | null } | undefined)?.error;
-  if (boardError) return stamp(`board row failed (${boardError.message || 'unknown'})`);
+  const boardWritten = await writeBoardSeenRow(supabase, sourceId, fetchInstant, check.returned.size);
+  if (!boardWritten.ok) return stamp(boardWritten.reason);
 
   // The collected ids this board row cannot speak for. Normally empty: they came from the board's own lookup.
   const activeIds = new Set(active.map((row) => row.id));
@@ -4580,6 +4669,18 @@ async function main() {
         legacyChecks.push(c);
       }
     }
+    // Board-seen entries the loop above cannot reach: every non-ATS board, whose check is deliberately not in
+    // `checks` because expiry stays ATS-only. Without this pass those entries are spliced off the queue and dropped,
+    // which is a shield row that is never written while the code reads as though it is.
+    for (const entry of boardSeenEntriesOutsideChecks(boardSeenEntries, checks)) {
+      try {
+        const outcome = await applyBoardSeen(supabase, entry);
+        if (outcome.mode === 'board') summary.cleanup.markedExpired += outcome.expired;
+      } catch (err: any) {
+        console.warn(`   \u26a0\ufe0f [Board Seen] ${entry.check.atsType}/${entry.check.target}: ${err?.message || err}; no shield row written.`);
+        recordDegradation('board seen', err);
+      }
+    }
     try {
       const expiry = hasSourceIdColumn
         ? await expireDisappeared(supabase, legacyChecks)
@@ -5260,6 +5361,38 @@ async function main() {
                 stats,
                 sourceName: source.name,
                 fetchInstant: sourceFetchedAt,
+              });
+            }
+          }
+
+          // Board-seen for every other board type (25 Dec 2026). Until now the whole block above sat inside `isAts`,
+          // so a feed or aggregator board could never write a shield row, and its jobs expired on the 7-day clock
+          // while the board was still being read successfully. The shield is 'shield' mode: one row, no expiry. The
+          // expiry decision stays inside `isAts` above, because expiring a feed board's jobs is not the same act as
+          // recording that it was read.
+          if (!isAts && supabase && !isDryRun && hasSourceIdColumn && hasBoardSeenTable && ingestFlagOn(process.env[INGEST_BOARD_SEEN_FLAG])) {
+            const feedSourceId = buildSourceId(source.type, source.target);
+            const feedSkip = disappearanceSkipReason(
+              validJobs.length,
+              listingCut || listingIsPartial(fetchCtx),
+              stats.failed
+            );
+            if (feedSourceId && boardSeenQualifies(feedSkip)) {
+              boardSeenQueue.push({
+                check: {
+                  sourceId: feedSourceId,
+                  atsType: source.type,
+                  target: source.target,
+                  companyName: stripBoardTypeSuffix(source.name),
+                  companyId,
+                  returned: new Set(validJobs.map((j) => j.source_job_id).filter(Boolean) as string[]),
+                  skipReason: feedSkip,
+                },
+                ids: [],
+                stats,
+                sourceName: source.name,
+                fetchInstant: sourceFetchedAt,
+                mode: 'shield',
               });
             }
           }
