@@ -26,6 +26,7 @@ import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edg
 import { eligibilityIndexedFilter } from "@/lib/jobs/eligibilityPredicate";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
@@ -113,6 +114,19 @@ async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | nu
 }
 
 import { parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
+
+/**
+ * How long this path will wait for the posting text, in milliseconds.
+ *
+ * Row 334 (25 Dec 2026): this answer used to build every card with `description: ""` even though it selected the
+ * column from the table and the text sits in `job_descriptions` for three rows in four. A reader served a fallback
+ * page therefore saw a page of cards with no text - the state the owner reported as the feed looking broken.
+ *
+ * Deliberately small, and raced rather than awaited: this path only runs because the ranked read already missed its
+ * deadline, so a missing description is the correct trade against a slower answer or a 503. A card with no text is
+ * recoverable by the reader; a page that times out is not.
+ */
+const DESCRIPTION_HYDRATE_MS = 400;
 
 export async function cheapDegradedResponse(
   req: Request,
@@ -618,6 +632,15 @@ export async function cheapDegradedResponse(
       return a.index - b.index;
     });
     const servedOrdered = windowScored.map((entry) => entry.row);
+    // The posting text, from the table this path already reads for the score and from `job_descriptions` when the
+    // column is empty - the same rule `resolveDescription` gives the ranked feed and search, so the three paths agree.
+    const descRead = servedOrdered.length > 0
+      ? await withinBudget(
+          loadJobDescriptionsMap(admin, servedOrdered.map((r: any) => String(r.id)).filter(Boolean)),
+          Math.min(DESCRIPTION_HYDRATE_MS, fallbackRoomMs())
+        )
+      : null;
+    const descMap = descRead ?? new Map<string, string>();
     const openRowSet = new Set(openRowIdsForPage(servedOrdered, { enabled: opensRows, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
     const jobs = servedOrdered.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
@@ -656,7 +679,7 @@ export async function cheapDegradedResponse(
       directSource: Boolean(row.verified ?? true),
       applyUrl: row.apply_url || "",
       applyDestination: classifyApplyDestination(row.apply_url || ""),
-      description: "",
+      description: resolveDescription(row.description, descMap.get(String(row.id))),
       skills: [],
       postedAt: row.posted_at || row.created_at,
       firstSeenAt: row.first_seen_at ?? null,
@@ -684,6 +707,12 @@ export async function cheapDegradedResponse(
       // reader can read a masked card's apply link out of.
       applyUrl: isOpen ? (row.apply_url || "") : "",
       applyDestination: classifyApplyDestination(isOpen ? (row.apply_url || "") : ""),
+      // Description is a PAID field, and this is the masked branch (25 Dec 2026, #3513 review): the first cut of row
+      // 334 resolved it here as well as in the pro shape above, which handed every guest and Free reader the full
+      // posting body on every fallback card. Description is withheld from a Free reader everywhere else - the
+      // recommended route's masked shape sets "" with that comment (route.ts:4259), the search route sets "" for a
+      // non-Pro reader - so this branch keeps the empty string it had before, and the pro shape above is the one that
+      // carries the text. `skills` is empty here for the same reason.
       description: "",
       skills: [],
       postedAt: row.posted_at || row.created_at,
