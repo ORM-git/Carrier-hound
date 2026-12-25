@@ -25,7 +25,7 @@ function main() {
   check('with no records the rotation decides', chooseCarriedShard({ runNumber: 371, shards: 12, records: [] }).shard === 11);
   check('and says so', /rotation/.test(chooseCarriedShard({ runNumber: 371, shards: 12, records: [] }).reason));
   check('malformed records fall back to the rotation',
-    chooseCarriedShard({ runNumber: 371, shards: 12, records: [{ shard: 'x' }, null as never] }).shard === 11);
+    chooseCarriedShard({ runNumber: 371, shards: 12, records: [{ shard: 'x', startedAt: 'not a date' } as never, null as never] }).shard === 11);
   check('the rotation itself is unchanged', shardForRun(371, 12) === 11 && shardForRun(0, 12) === 0);
 
   // ---- 2. Never-attempted shards come first ---------------------------------------------------
