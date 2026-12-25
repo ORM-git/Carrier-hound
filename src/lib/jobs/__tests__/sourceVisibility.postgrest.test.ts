@@ -128,6 +128,11 @@ const call = async (route: string, url: string, token?: string) => {
   // request sequence has no recorded-exchange coverage here; feedNoCount.test.ts covers its rows. Set on the same
   // module instance the route loads, because modules are reset after each test.
   (await import("@/lib/jobs/feedNoCount")).__setFeedNoCountForTests(false);
+  // The recorded pool reads were made before the no-resume pool cut (24 Dec), which asks for 150 rows instead of the whole
+  // pool. Pinning the cut off here keeps those recordings matched byte for byte; the cut itself is pinned in
+  // recommended/__tests__/route.test.ts. Same rule as the no-count pin above: the fixture is evidence of what the server
+  // was asked, so it is not edited to match a new read - the read is pinned until the fixture is re-recorded.
+  (await import("@/lib/jobs/noResumePoolCut")).__setNoResumePoolRowsForTests(100000);
   const { GET } = await import(route);
   const res: Response = await GET(new Request(`http://localhost${url}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }));
   return { status: res.status, body: await res.json() };
