@@ -2009,6 +2009,13 @@ async function getHandler(
     // instead of a share of the total. The clamp is for the test override, where TOTAL_QUERY_BUDGET_MS is deliberately
     // smaller than any real request; it is not a derivation from the total.
     const PROBE_BUDGET_MS = Math.min(1200, Math.max(600, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
+    // The cheap read's one retry after an ERROR (25 Dec 2026). It is not a second budget: the retry stops
+    // CHEAP_RETRY_SEND_RESERVE_MS short of the request ceiling, so it can never turn the answer into a deadline page,
+    // and it is skipped when less than CHEAP_RETRY_MIN_MS is left to ask in. 400 is the same floor the tier uses as its
+    // absolute minimum, and it is deliberately not the 1,500ms continuation floor - by the time this runs the request
+    // has already spent its budget, which is exactly why the larger floor would refuse it.
+    const CHEAP_RETRY_SEND_RESERVE_MS = 300;
+    const CHEAP_RETRY_MIN_MS = 400;
     // A ceiling only ever shortens a stage that still has room to run. When less than a stage's own floor is left,
     // the stage keeps its own budget: the wrapper's expiry path answers that request, and turning the wait into an
     // instant timeout would race it to a 503 instead of the page of real cards it serves.
@@ -2195,9 +2202,15 @@ async function getHandler(
         clearTimeout(handle);
       }
     };
-    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+    // The floor a read is refused under, per call site (25 Dec 2026). The default is the continuation floor, which is
+    // what every ordinary stage uses. A LAST-DITCH read is the exception: the cheap read's retry exists for the case
+    // where the cheap read itself ERRORED, and at that point the request has already spent its budget, so the room left
+    // is by definition under the 1,500ms continuation floor. Applying that floor there did not make the retry safe, it
+    // made it impossible: the guard returned timeout without issuing the query, so the retry could never run in the one
+    // case it was written for. A caller that has nowhere else to go passes its own smaller floor.
+    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal, floorMs = CONTINUATION_QUERY_FLOOR_MS): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
       const remaining = deadline - Date.now();
-      if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
+      if (remaining < floorMs) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
       const askedAt = Date.now();
       // Owner, 19 Dec 2026, on the feed that took 3.5-6.2s while the database answered in 130ms: a read the budget
@@ -2707,6 +2720,37 @@ async function getHandler(
         }
         if (cheap.length === 0) {
           cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true), undefined, cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS));
+          // An ERRORED read is not an empty one (25 Dec 2026, main). This read is the last thing between the reader and
+          // the 503 below, and it used to get exactly one attempt: a transport or PostgREST error came back as "no
+          // rows", the branch fell through to the 503, and the route had already given the expensive pool read a hedge
+          // AND a second attempt. The cheap read is the cheapest thing in the route, so it is the one that can afford a
+          // retry - and an error is the one failure a retry genuinely fixes, which a timeout is not (a timeout has no
+          // time left to spend, and the deadline below would refuse it anyway).
+          //
+          // Bounded by the request ceiling rather than by its own budget: a retry that runs past responseDeadline is the
+          // deadline page, so it stops CHEAP_RETRY_SEND_RESERVE_MS short of the ceiling and is skipped outright when
+          // there is not even CHEAP_RETRY_MIN_MS of room to ask in. The smaller floor is what lets it run at all here:
+          // see the note on withQueryBudget.
+          if (cheapOutcome.kind === "ok" && cheapOutcome.result?.error) {
+            const retryCeiling = responseDeadline - CHEAP_RETRY_SEND_RESERVE_MS;
+            const retryRoomMs = retryCeiling - Date.now();
+            if (retryRoomMs >= CHEAP_RETRY_MIN_MS) {
+              const cheapRetryStart = Date.now();
+              const retry = await withQueryBudget(
+                buildCheapRecentQuery(true),
+                undefined,
+                Math.min(Date.now() + CHEAP_FALLBACK_BUDGET_MS, retryCeiling),
+                undefined,
+                CHEAP_RETRY_MIN_MS,
+              );
+              serverTiming.push(`cheapretry;dur=${Date.now() - cheapRetryStart};desc="after-error"`);
+              if (retry.kind === "ok" && !retry.result?.error) cheapOutcome = retry;
+            } else {
+              // Named, not silent: "the retry was not tried" and "the retry was tried and failed" are different
+              // diagnoses and the reader's 503 is the same either way.
+              serverTiming.push(`cheapretry;dur=0;desc="skipped,${Math.max(0, Math.round(retryRoomMs))}ms-left"`);
+            }
+          }
           cheap = cheapOutcome.kind === "ok" && !cheapOutcome.result?.error && Array.isArray(cheapOutcome.result?.data)
             ? cheapOutcome.result.data
             : [];
@@ -4383,8 +4427,14 @@ async function getHandler(
       log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
       serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
       return respond(
-        { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty" },
-        { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
+        // `degraded` names the RULE (a degraded answer composed to zero rows), and that is what every consumer already
+        // keys on - the client's notice gate and the seven route assertions. `degradedReason` names the READ that
+        // actually gave way (pool-timeout, pool-timeout-fallback, continuation-timeout), which the constant above used
+        // to throw away: five different failures reached the reader and the logs as five identical payloads, and a
+        // diagnosis was made from that constant that the code did not support (25 Dec 2026). Added beside the rule
+        // name rather than replacing it, so nothing that reads `degraded` changes behaviour.
+        { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty", degradedReason },
+        { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "x-cm-degraded-reason": degradedReason, "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
       );
     }
     // A signed-in page whose rows all carry "not-computed" is a page with no numbers on it, and until now it left no

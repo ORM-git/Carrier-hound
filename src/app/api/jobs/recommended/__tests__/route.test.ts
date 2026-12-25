@@ -1675,6 +1675,68 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       return () => { delete (globalThis as any).__mockSupabaseClient; };
     };
 
+  // An ERRORED jobs read, as distinct from a hung one (25 Dec 2026). The cheap read is the last thing between the reader
+  // and the 503, and an error there used to be read as "no rows"; this makes exactly one jobs query answer a PostgREST
+  // error so the retry after it can be observed.
+  const hangThenErrorJobsQueries = async (hangCount: number, errorAt: number) => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    let jobsQueries = 0;
+    const hang = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") {
+            return (onF: any, onR: any) =>
+              new Promise((res2, rej2) =>
+                setTimeout(() => {
+                  try {
+                    Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                  } catch (e) {
+                    rej2(e);
+                  }
+                }, 60000)
+              );
+          }
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const r = v.apply(t, args);
+            return r && typeof r.then === "function" ? hang(r) : r;
+          };
+        },
+      });
+    const errored = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") {
+            return (onF: any) =>
+              Promise.resolve(onF({ data: null, error: { message: "simulated read error", code: "PGRST000" } }));
+          }
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const r = v.apply(t, args);
+            return r && typeof r.then === "function" ? errored(r) : r;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        const builder = db.from(table);
+        if (table === "jobs" || table === "jobs_public") {
+          jobsQueries += 1;
+          if (jobsQueries <= hangCount) return hang(builder);
+          if (jobsQueries === errorAt) return errored(builder);
+        }
+        return builder;
+      },
+    };
+    return () => {
+      delete (globalThis as any).__mockSupabaseClient;
+    };
+  };
+
     // The clamp (21 Dec) made the query budget expire 300ms BEFORE the request deadline, by construction, so a hanging
     // POOL can no longer reach the deadline answer - it answers pool-timeout first, which is the new behaviour and has
     // its own cell. A cell about the DEADLINE ANSWER has to stall a stage the query budget does not cover. There is
@@ -1980,6 +2042,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.jobs).toEqual([]);
         expect(body.degraded).toBe("pool-timeout-empty");
+        // 25 Dec 2026: `degraded` names the rule and must keep naming it; `degradedReason` names the read that gave
+        // way. The constant used to be the only thing on the wire, so five different failures read as one.
+        expect(body.degradedReason).toBe("pool-timeout-fallback");
+        expect(res.headers.get("x-cm-degraded-reason")).toBe("pool-timeout-fallback");
         // The read ran, and kept the category. Without this the cell passes whether or not the last resort was reached,
         // and a cell that passes either way is not evidence: the mark is the proof it ran, the empty page is the proof
         // it kept the heading rather than filling it from another category.
@@ -1987,6 +2053,28 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("an ERRORED cheap read gets one retry instead of being served as an empty page", async () => {
+      // 25 Dec 2026 (main, from the ladder analysis). The strict pool hangs and takes its whole cap; the plain pool and
+      // the window rungs are refused by the budget floor, so the cheap read is the next query issued and it ERRORS. An
+      // error is the one failure a retry fixes, and it is the cheapest read in the route, so it gets one attempt more.
+      // Before this the error was discarded as "no rows" and the reader got a 503 the retry would have answered.
+      // No budget override here on purpose: at the default 6,200 the strict cap is 4,134 and the retry still has room
+      // under the ceiling, which is the production arithmetic this cell is about.
+      // A reader with no saved answers has no eligibility predicate, so the indexed probe is skipped and the cheap read
+      // is the second jobs query issued: strict (hangs), cheap (errors), retry (answers).
+      const restore = await hangThenErrorJobsQueries(1, 4);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "the cheap read errored and the retry ran").toMatch(/cheapretry;dur=\d+;desc="after-error"/);
+        // The point of the retry: the answer is not the 503. It may be a page or the end of the list, but it is not
+        // "jobs are taking too long" for a read that failed for a different reason.
+        expect(res.status).not.toBe(503);
+      } finally {
+        restore();
       }
     }, 25000);
 
@@ -2003,6 +2091,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.jobs).toEqual([]);
         expect(body.error).toBeTruthy();
+        // The rule name stays; the reason travels beside it and matches the header exactly (25 Dec 2026).
+        expect(body.degraded).toBe("pool-timeout-empty");
+        expect(body.degradedReason).toBe("pool-timeout-fallback");
+        expect(res.headers.get("x-cm-degraded-reason")).toBe(body.degradedReason);
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
