@@ -765,9 +765,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(signedInAskingTiming, `a signed-in caller that asks must get the marks: ${signedInAskingTiming}`).toContain("rung");
 
       {
-        // The flag on and NO header is the case that makes the header a gate rather than decoration: without this,
-        // removing the header branch entirely leaves every assertion above still true, because the flag alone would
-        // produce the marks and the anonymous case would still see a bare total. This is the one that reddens.
+        // A confirmed reader and NO header is the case that makes the header a gate rather than decoration: without
+        // this, removing the header branch entirely leaves every assertion above still true, because a signed-in
+        // request would produce the marks anyway and the anonymous case would still see a bare total. This is the one
+        // that reddens.
         const flagOnNoHeader = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
         const flagOnNoHeaderTiming = flagOnNoHeader.headers.get("Server-Timing") || "";
         expect(flagOnNoHeaderTiming, `the flag alone must not switch the marks on: ${flagOnNoHeaderTiming}`).toMatch(/^total;dur=\d+$/);
