@@ -14,11 +14,12 @@
  */
 
 /** "strict_true": only the exact string "true" turns it on (as the call sites do). */
+/** "true_trimmed_ci": "true" after trim and lowercase (JOB_FUNCTION_TAXONOMY_STATIC). */
 /** "truthy_words": true, 1, yes or on, case-insensitive after trim (AI_GLOBAL_DISABLE). */
 /** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_RPC, CM_PREFERRED_SKILLS_RANKING). */
 /** "one_or_true": exactly "1" or "true" (the AI streaming flags). */
 /** "off_by_explicit_false": on unless the value is explicitly false-y. For behaviour that ships with the deploy. */
-export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true" | "off_by_explicit_false";
+export type FlagRule = "strict_true" | "true_trimmed_ci" | "truthy_words" | "strict_one" | "one_or_true" | "off_by_explicit_false";
 
 export interface FlagDefinition {
   envVar: string;
@@ -169,6 +170,26 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended: after 900ms of an unresolved strict pool on an uncached anonymous first page, start the same plain read the timeout fallback would run. Strict retains priority and the hedge is aborted if strict answers. OFF = try plain only after strict times out. Enable only after a load check." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
+  { envVar: "JOB_FUNCTION_PILL_FILTER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    // Surfaced by the constant resolution in this PR, like the two below it: read as
+    // `getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, env)` through a constant in jobFunctionFilterV3.ts, so nothing in
+    // the script could see it and it was never registered. Its reader is `value === "true"`, which is strict_true.
+    description: "/api/jobs/job-functions serves the pill level of the job-function taxonomy, and the feed applies it. OFF = the pill path is not served (404) and the pill filter is ignored." },
+  { envVar: "JOB_FUNCTION_TAXONOMY_STATIC", rule: "true_trimmed_ci", defaultEnabled: false, scope: "server",
+    // Found by the constant resolution below in this PR: the route reads it as
+    // `getRuntimeEnv(JOB_FUNCTION_TAXONOMY_STATIC, env)` through a local constant, so nothing in the script could see
+    // it and it was never registered. Its own reader trims and lowercases before comparing to "true", which is why it
+    // has a rule of its own rather than strict_true: "TRUE" turns this one on and would not turn strict_true on.
+    description: "/api/jobs/job-functions serves the static taxonomy instead of the database read. OFF = the database path." },
+  { envVar: "NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS", rule: "strict_true", defaultEnabled: false, scope: "public-build",
+    // Also surfaced by the constant resolution: read as `process.env[key]` with the name in a local constant.
+    description: "Owner gate: saved title/company/date constraints are applied to the personalised feed. Until it is on, the client sends none of them and they are stored and shown as not applied." },
+  { envVar: "CM_EXCLUDED_SKILLS_KEYS", rule: "strict_one", defaultEnabled: false, scope: "server",
+    // 25 Dec 2026: the search route filters the rows it already fetched and never calls the RPC, so gating its keys on
+    // CM_EXCLUDED_SKILLS_RPC made a shipped filter inert while protecting nothing. Its own variable, same rule. Read
+    // through the EXCLUDED_SKILLS_KEYS_FLAG constant in src/lib/preferences/advancedFilters.ts, which is why the
+    // registry script resolves constant-named reads (see scripts/test-flags-registry.ts).
+    description: "Search route: saved excluded skills are applied to the rows already fetched, in memory, with no RPC. OFF = the saved exclusion is silently ignored (no filter, no error card)." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
@@ -205,6 +226,7 @@ export function isFlagEnabled(
   // Unset: the registry default, unless this flag is named in SHIP_ON_FLAGS.
   if (typeof raw !== "string") return def.defaultEnabled || shipsOn(envVar);
   if (def.rule === "strict_true") return raw === "true";
+  if (def.rule === "true_trimmed_ci") return raw.trim().toLowerCase() === "true";
   if (def.rule === "strict_one") return raw === "1";
   if (def.rule === "off_by_explicit_false") return !["false", "0", "off", "no"].includes(raw.trim().toLowerCase());
   if (def.rule === "one_or_true") return raw === "1" || raw === "true";

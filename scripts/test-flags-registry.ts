@@ -33,10 +33,38 @@ const runtimeCompare = /(?:getRuntimeEnv\(\s*["']([A-Z0-9_]+)["'][^)]*\)|process
 const flagNamed = /(?:getRuntimeEnv\(\s*["']([A-Z0-9_]+_(?:ENABLED|DISABLE))["']|process\.env\.([A-Z0-9_]+_(?:ENABLED|DISABLE))\b)/g;
 const found = new Set<string>();
 const source = new Map<string, string>();
+
+// A flag is often read through a constant exported from another module - `getRuntimeEnv(EXCLUDED_SKILLS_KEYS_FLAG,
+// cfEnv)` in the route, the literal in src/lib/preferences/advancedFilters.ts - so no pattern that looks for the
+// literal at the call site can see the name. Resolve the constant instead, from a map built across the whole tree:
+// per-file resolution misses the import case, which is the common one.
+const constStrings = new Map<string, string>();
+const constDecl = /const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*["']([A-Z0-9_]+)["']/g;
+const indirect = /(?:getRuntimeEnv\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*[,)]|process\.env\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\])/g;
+// Env reads that go through a constant and are NOT feature flags. Listed rather than pattern-matched, so adding one
+// is a visible decision with a reason next to it. A real flag that lands here would be a registry that under-reports,
+// which is the failure this whole resolution exists to stop - so the list stays short.
+//   COMPANY_GROUP_ID_SECRET, FEED_SESSION_SECRET            - secrets, read as strings and never compared to a switch.
+//   RECOMMENDED_RESPONSE_DEADLINE_MS, JOBS_SEARCH_RESPONSE_DEADLINE_MS - millisecond budgets, read as numbers.
+const NOT_FLAGS = new Set([
+  "COMPANY_GROUP_ID_SECRET",
+  "FEED_SESSION_SECRET",
+  "RECOMMENDED_RESPONSE_DEADLINE_MS",
+  "JOBS_SEARCH_RESPONSE_DEADLINE_MS",
+]);
+let d: RegExpExecArray | null;
+
+// Pass 1: read every file, and collect `const NAME = "STRING_LITERAL"` declarations.
 for (const f of files) {
   if (f.endsWith(path.join("lib", "flags", "flags.ts"))) continue; // the registry itself
   const text = fs.readFileSync(f, "utf8");
   source.set(f, text);
+  constDecl.lastIndex = 0;
+  while ((d = constDecl.exec(text)) !== null) constStrings.set(d[1], d[2]);
+}
+
+// Pass 2: every way the code reads a flag name.
+for (const text of source.values()) {
   let m: RegExpExecArray | null;
   re.lastIndex = 0;
   while ((m = re.exec(text)) !== null) found.add(m[1]);
@@ -44,9 +72,19 @@ for (const f of files) {
   runtimeCompare.lastIndex = 0;
   while ((m = runtimeCompare.exec(text)) !== null) found.add(m[1] || m[2]);
   // Any runtime read of a name that looks like a switch, however it is compared later.
-  // shortcut: flags with other names (e.g. CM_*_RPC) read into a variable first are only caught when registered; extend the suffix list if one slips.
+  // Names that do not end in _ENABLED/_DISABLE (CM_*_RPC, CM_*_KEYS) are only caught when registered, or by the
+  // constant resolution below; extend the suffix list if one slips past both.
   flagNamed.lastIndex = 0;
   while ((m = flagNamed.exec(text)) !== null) found.add(m[1] || m[2]);
+  // The constant form: `getRuntimeEnv(NAME_FLAG, ...)` or `process.env[NAME]`, resolved to its literal. Without this
+  // the registry silently under-reports every flag written that way, and a registry that under-reports is worse than
+  // none: the next person trusts it.
+  indirect.lastIndex = 0;
+  let ind: RegExpExecArray | null;
+  while ((ind = indirect.exec(text)) !== null) {
+    const resolved = constStrings.get(ind[1] || ind[2]);
+    if (resolved && !NOT_FLAGS.has(resolved)) found.add(resolved);
+  }
 }
 
 const registered = new Set(FLAGS.map((f) => f.envVar));
@@ -98,6 +136,21 @@ check("one_or_true: exact 1 or true is on, nothing else",
   && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));
 check("CM_EXCLUDED_SKILLS_RPC rule matches excludedSkillsRpcReady",
   /return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
+check("JOB_FUNCTION_PILL_FILTER_ENABLED rule matches jobFunctionPillFilterEnabled",
+  getFlagDefinition("JOB_FUNCTION_PILL_FILTER_ENABLED")?.rule === "strict_true"
+  && /function jobFunctionPillFilterEnabled[\s\S]{0,200}?return value === "true";/
+    .test(fs.readFileSync(path.join(root, "src/lib/jobs/jobFunctionFilterV3.ts"), "utf8")));
+check("JOB_FUNCTION_TAXONOMY_STATIC rule matches the route's own taxonomyStaticEnabled",
+  getFlagDefinition("JOB_FUNCTION_TAXONOMY_STATIC")?.rule === "true_trimmed_ci"
+  && /const taxonomyStaticEnabled = \(value: string \| undefined\) => String\(value \?\? ""\)\.trim\(\)\.toLowerCase\(\) === "true";/
+    .test(fs.readFileSync(path.join(root, "src/app/api/jobs/job-functions/route.ts"), "utf8")));
+check("NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS rule matches savedFeedConstraintsEnforced",
+  getFlagDefinition("NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS")?.rule === "strict_true"
+  && /return env\.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS === "true";/
+    .test(fs.readFileSync(path.join(root, "src/lib/preferences/feedConstraints.ts"), "utf8")));
+check("CM_EXCLUDED_SKILLS_KEYS rule matches excludedSkillsKeysEnabled",
+  getFlagDefinition("CM_EXCLUDED_SKILLS_KEYS")?.rule === "strict_one"
+  && /function excludedSkillsKeysEnabled[\s\S]{0,200}?return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
 check("AI streaming rule matches the stream route's own check",
   /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
 check("off_by_explicit_false: unset, empty, unrecognised are on",
