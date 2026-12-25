@@ -16,7 +16,7 @@
  * answered. An unnamed failure keeps the generic copy: naming a cause we were not given is worse than saying
  * nothing specific.
  */
-export type FeedFailureReason = "company-preferences" | "experience-years" | "rate-limited";
+export type FeedFailureReason = "company-preferences" | "experience-years" | "rate-limited" | "job-function-filter";
 
 /**
  * The one degraded answer whose card cannot be honest with a Retry (17 Dec).
@@ -27,6 +27,10 @@ export type FeedFailureReason = "company-preferences" | "experience-years" | "ra
  * the same way. Measured live 17 Dec on build 0c0f80fb9524: /jobs?location=San Francisco&country=US with a saved
  * full-time preference answered 503 pool-timeout-empty, while the same filter with no job type answered 25 rows.
  */
+/** The pair refusal: the card keeps Retry and drops the country advice, because neither can fix a deterministic answer. */
+export const isJobFunctionFilterConflict = (reason: string | null | undefined): boolean =>
+  reason === "job-function-filter";
+
 export const isPoolTimeoutEmpty = (reason: string | null | undefined): boolean => reason === "pool-timeout-empty";
 
 /** What that card says instead: the truth about the wait, and the one control that can change the answer. */
@@ -54,6 +58,9 @@ export function feedFailureReasonFromServerError(error: unknown): FeedFailureRea
   const name = error.trim().toLowerCase();
   if (name === "company preferences unavailable") return "company-preferences";
   if (name === "experience-years preferences unavailable") return "experience-years";
+  // The pair refusal, both routes' string (25 Dec 2026). It is not a read that failed: it is an answer the route
+  // decided to give, which is why its sentence names the two filters and asks for one to be dropped.
+  if (name === "job function filter is unavailable") return "job-function-filter";
   return null;
 }
 
@@ -61,6 +68,7 @@ export function feedFailureReasonFromServerError(error: unknown): FeedFailureRea
 export function feedFailureReadLabel(reason: FeedFailureReason): string | null {
   if (reason === "company-preferences") return "your saved company filter";
   if (reason === "experience-years") return "your experience filter";
+  if (reason === "job-function-filter") return "your job function filter and your industry filter";
   return null;
 }
 
@@ -84,6 +92,15 @@ export function feedFailureSentence(
     return context === "continuation"
       ? `You've loaded a lot of pages in a short time, so the next page did not load. ${waitClause(options.retryInSeconds)}`
       : `You've loaded a lot of pages in a short time, so the feed is paused for a moment. ${waitClause(options.retryInSeconds)}`;
+  }
+  if (reason === "job-function-filter") {
+    // The one failure the reader can fix themselves, and only by undoing one of their own two picks. Measured live on
+    // build b9214b2b, 25 Dec, Pro session: the card said "a temporary issue querying the jobs directory" and advised
+    // changing the country filter, while the sidebar showed the industry and the pill that actually conflicted. So this
+    // sentence names both halves and says what to do; the generic advice line is suppressed for this reason in the page.
+    return context === "continuation"
+      ? "Your job function pick and your industry filter can't be used together yet, so the next page did not load. Drop one of them and try again."
+      : "Your job function pick and your industry filter can't be used together yet. Drop one of them to load the feed.";
   }
   const read = feedFailureReadLabel(reason);
   return context === "continuation"

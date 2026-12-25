@@ -122,3 +122,27 @@ export function jobFunctionFilterServable(input: {
   if (input.industryActive) return { servable: false, reason: "industry-conflict" };
   return { servable: true, reason: null };
 }
+
+/**
+ * Which half of the pair a refusal is about, in the shape a surface can say (25 Dec 2026).
+ *
+ * The refusal used to carry one sentence - "Job function filter is unavailable" - and no detail, so the page had
+ * nothing to name and fell back to "a temporary issue querying the jobs directory", which is wrong twice: the answer
+ * is deterministic, not temporary, and the only advice it offered was to change the country filter, which is not part
+ * of the conflict. Measured live on build b9214b2b, 25 Dec, on a Pro session: a pill plus a saved industry showed that
+ * card, with "Industry (saved) Cyber Security" and "Sales Manager" both visible in the sidebar beside it.
+ *
+ * The level matters because the levels do not behave alike: the relation function is what a PILL needs, so the pill is
+ * the pick that cannot compose with the industry RPC, while a section or category is a plain equality on a column and
+ * can. A surface that names the pair has to name the right half, so the detail comes from the args the route actually
+ * used, not from a guess about what the reader clicked.
+ */
+export type JobFunctionConflict = { jobFunction: "pill" | "section" | "category"; industry: true };
+
+export function jobFunctionConflictDetail(args: JobFunctionFilterArgs | null): JobFunctionConflict | null {
+  if (!args) return null;
+  if (args.p_pill?.length) return { jobFunction: "pill", industry: true };
+  if (args.p_section?.length) return { jobFunction: "section", industry: true };
+  if (args.p_category?.length) return { jobFunction: "category", industry: true };
+  return null;
+}

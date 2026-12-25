@@ -7713,6 +7713,10 @@ describe("a pill and an industry filter cannot both be served", () => {
     expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(503);
     expect(body.code).toBe("JOB_FUNCTION_FILTER_UNAVAILABLE");
     expect(body.jobs).toEqual([]);
+    // The refusal names the pair it refused (25 Dec 2026). Without this the card had nothing to say and called a
+    // deterministic answer "a temporary issue querying the jobs directory", then advised changing the country filter.
+    expect(body.error).toBe("Job function filter is unavailable");
+    expect(body.conflict).toEqual({ jobFunction: "pill", industry: true });
     // A refusal that queried first could still serve a page from the read it should not have made.
     expect(state.rpcCalls.map((c) => c.name)).not.toContain("jobs_matching_industry_filter");
   });

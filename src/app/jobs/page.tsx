@@ -109,6 +109,7 @@ import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 import {
   DEADLINE_EMPTY_SENTENCE,
   feedFailureSentence,
+  isJobFunctionFilterConflict,
   isDeadlineEmpty,
   isPoolTimeoutEmpty,
   POOL_TIMEOUT_EMPTY_SENTENCE,
@@ -5059,9 +5060,12 @@ function JobsPageInner() {
                           : feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
                             "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>
-                      {hasActiveFilters && (
+                      {hasActiveFilters && !isJobFunctionFilterConflict(feedFailureReason) && (
                         /* What the reader's own filters are, beside the failure: a degraded answer is not evidence that
-                           the city has no jobs, and the two must not read as one claim. */
+                           the city has no jobs, and the two must not read as one claim.
+                           Not for the pair refusal (25 Dec 2026): there the advice named the country filter, which is
+                           not part of the conflict, and sent the reader to change something that cannot help. The
+                           failure sentence itself names the two filters that do conflict. */
                         <p className="text-xs text-[#475569] max-w-sm mx-auto" data-testid="feed-degraded-advice">
                           {emptyStateAdviceText}
                         </p>

@@ -94,6 +94,7 @@ import {
   jobFunctionArgsForReader,
   jobFunctionFilterArgs,
   jobFunctionFilterServable,
+  jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
 } from "@/lib/jobs/jobFunctionFilterV3";
 import { cursorAdvances, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
@@ -1070,7 +1071,16 @@ async function getHandler(
     if (jobFunctionArgs && !jobFunctionServable.servable && jobFunctionServable.reason !== "no-filter") {
       // A filter the route cannot serve is not the unfiltered feed: saying so is the whole point of this change.
       return rateLimitedInstead(() => respond(
-        { error: "Job function filter is unavailable", code: "JOB_FUNCTION_FILTER_UNAVAILABLE", jobs: [], totalCount: null },
+        {
+          error: "Job function filter is unavailable",
+          code: "JOB_FUNCTION_FILTER_UNAVAILABLE",
+          // Which pair was refused, so the card can name both filters instead of calling this a temporary fault
+          // (25 Dec: the page said "a temporary issue querying the jobs directory" and advised changing the country
+          // filter, while the two filters that actually conflicted were never named).
+          conflict: jobFunctionConflictDetail(jobFunctionArgsForQuery),
+          jobs: [],
+          totalCount: null,
+        },
         { status: 503 },
       ));
     }

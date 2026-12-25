@@ -157,3 +157,43 @@ describe("a caller error still takes the card it always took", () => {
     expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
   }, 20000);
 });
+
+/**
+ * 25 Dec 2026, measured live on build b9214b2b, Pro session: a pill plus a saved industry answered 503
+ * JOB_FUNCTION_FILTER_UNAVAILABLE, and the card said "We encountered a temporary issue querying the jobs directory.
+ * Please try again." followed by "Try adjusting your country filter to view more opportunities." Both halves are wrong:
+ * the answer is deterministic, and the country filter is not part of the conflict - the sidebar beside it showed
+ * "Industry (saved) Cyber Security" and "Sales Manager", the two filters that actually conflicted.
+ *
+ * The control cell matters as much as the first: with the same active filter and a different reason the advice line is
+ * still there, so the first cell cannot pass by the advice simply never rendering.
+ */
+describe("the pair the feed cannot serve names both filters", () => {
+  it("names the job function and the industry, and drops the country advice", async () => {
+    window.history.replaceState(null, "", "/jobs?location=San%20Francisco");
+    h.transport = async () => failed("job-function-filter");
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    const copy = screen.getByTestId("feed-failure-copy").textContent || "";
+    expect(copy).toContain("job function");
+    expect(copy).toContain("industry filter");
+    expect(copy).toContain("Drop one");
+    expect(copy).not.toContain("jobs directory");
+    // The line that sent the reader to the country filter is gone for this reason.
+    expect(screen.queryByTestId("feed-degraded-advice")).toBeNull();
+    // Retry stays: it costs nothing and the pair may be edited in another tab.
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
+  }, 20000);
+
+  it("keeps the advice line for a failure that is not the pair", async () => {
+    window.history.replaceState(null, "", "/jobs?location=San%20Francisco");
+    h.transport = async () => failed("company-preferences");
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("feed-failure-copy")).toBeTruthy(), { timeout: 8000 });
+    expect(screen.queryByTestId("feed-degraded-advice")).not.toBeNull();
+  }, 20000);
+});

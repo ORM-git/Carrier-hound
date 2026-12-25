@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   feedFailureReasonFromServerError,
   feedFailureSentence,
+  isJobFunctionFilterConflict,
   isPoolTimeoutEmpty,
   POOL_TIMEOUT_EMPTY_SENTENCE,
 } from "@/lib/jobs/feedFailureReason";
@@ -20,6 +21,11 @@ describe("the route's own name for a failed read", () => {
     expect(feedFailureReasonFromServerError("Experience-years preferences unavailable")).toBe("experience-years");
   });
 
+  it("maps the pair refusal both routes now send", () => {
+    // 25 Dec 2026: the feed's string and the search route's string are the same sentence, so one mapping covers both.
+    expect(feedFailureReasonFromServerError("Job function filter is unavailable")).toBe("job-function-filter");
+  });
+
   it("leaves a name it does not know unnamed", () => {
     expect(feedFailureReasonFromServerError("Filters unavailable")).toBeNull();
     expect(feedFailureReasonFromServerError("Invalid industries")).toBeNull();
@@ -31,6 +37,21 @@ describe("the route's own name for a failed read", () => {
 });
 
 describe("the sentence a named failure says", () => {
+  it("names both filters for the pair refusal and says to drop one", () => {
+    const card = feedFailureSentence("job-function-filter", "card") || "";
+    expect(card).toContain("job function");
+    expect(card).toContain("industry filter");
+    expect(card).toContain("Drop one");
+    expect(card).not.toContain("jobs directory");
+    const tail = feedFailureSentence("job-function-filter", "continuation") || "";
+    expect(tail).toContain("Drop one");
+    expect(tail).toContain("next page did not load");
+    // The card's advice line is suppressed for this reason, and the predicate that does it must agree with the reason.
+    expect(isJobFunctionFilterConflict("job-function-filter")).toBe(true);
+    expect(isJobFunctionFilterConflict("company-preferences")).toBe(false);
+    expect(isJobFunctionFilterConflict(null)).toBe(false);
+  });
+
   it("names the read on the card and does not blame the jobs directory", () => {
     const sentence = feedFailureSentence("company-preferences", "card");
     expect(sentence).toContain("saved company filter");
