@@ -50,6 +50,14 @@ export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
     reason: "The feed must never end: it relaxes one filter at a time instead, in the ladder order, marking every widened row (owner, 13 Dec).",
   },
   {
+    envVar: "EXPERIENCE_BANDS_ENABLED",
+    // Owner, 25 Dec: the corrected years behaviour is the default because the read pair it depends on is being
+    // backfilled - 21 of the newest 25 rows stated no years, so a switch left off meant the Experience control
+    // rendered, the client sent yearsBands, and both routes ignored it. `0`/`false`/`off`/`no` is the kill switch and
+    // needs no deploy, which keeps it a flag rather than a constant.
+    reason: "The corrected years-band behaviour is the default because the pair it reads is being backfilled; an explicit false/0/off/no turns it off without a code change (owner, 25 Dec).",
+  },
+  {
     envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED",
     // Owner, 14 Dec: the demo goes live by deploying code, not by editing the Pages env map, because a PATCH there
     // round-trips sixteen secret_text entries that come back empty. Unset = on; "0" is the kill switch.
@@ -131,8 +139,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/search: every filtered request takes the PostgREST estimated count instead of an exact count. Below the PostgREST max-rows threshold the count stays exact; above it the total becomes the planner estimate. Page contents are unchanged. OFF = exact count for every filtered request, as before." },
   { envVar: "RECOMMENDED_FILTERED_DB_PAGING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended: with explicit filters the feed is filtered, ordered and paged in the database instead of the ranked pool; with no filters the feed continues past the ranked pool (~265) with DB-paged newest-first rows excluding shown ids. Bypasses guest/shared caches while on (watch DB load). Needs a live check past row 1000 before enabling. OFF = old pool behavior." },
-  { envVar: "EXPERIENCE_BANDS_ENABLED", rule: "off_by_explicit_false", defaultEnabled: true, scope: "server",
-    description: "/api/jobs/search and /api/jobs/recommended yearsBands param (0-1,1-3,3-5,5-8,8+, multi-select): the row must STATE years and its stated range must overlap a selected band - a job that states no years belongs to no band, which is what the client already does. Needs the service key and the experience columns. ON by default since 25 Dec 2026: the variable was set nowhere and the filter had never run for a reader. An explicit false/0/off/no turns it off and the param is ignored." },
+  { envVar: "EXPERIENCE_BANDS_ENABLED", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/search and /api/jobs/recommended yearsBands param (0-1,1-3,3-5,5-8,8+, multi-select): the row must STATE years and its stated range must overlap a selected band - a job that states no years belongs to no band, which is what the client already does. Needs the service key and the experience columns. Ships ON since 25 Dec 2026 through SHIP_ON_FLAGS, not through this field: the variable was set nowhere and the filter had never run for a reader. An explicit false/0/off/no turns it off and the param is ignored." },
   { envVar: "SALARY_MIN_NORMALIZED_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Min-salary filter in /api/jobs/search and /api/jobs/recommended compares USD-per-year against each row's own currency and period (static FX table). OFF = raw salary_min >= value, as before." },
   { envVar: "BOARD_SELF_HEAL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

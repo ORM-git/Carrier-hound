@@ -1,10 +1,11 @@
 /**
  * Experience band as a real predicate on the stated required years (jobs.min/max_experience_years), multi-select.
- * Flag EXPERIENCE_BANDS_ENABLED, default OFF. Param `yearsBands`: comma list of tokens "0-1", "1-3", "3-5", "5-8", "8+".
+ * Flag EXPERIENCE_BANDS_ENABLED, ships ON through SHIP_ON_FLAGS (25 Dec 2026). Param `yearsBands`: comma list of tokens "0-1", "1-3", "3-5", "5-8", "8+".
  * Overlap rule is the existing one (requiredYears.ts): inclusive overlap, a job that states no years is KEPT.
  * Needs the service key and the experience columns (same prerequisites as yearsMin/yearsMax).
  */
 import { buildRequiredYearsClause, type RequiredYearsRange } from "@/lib/jobs/requiredYears";
+import { isFlagEnabled } from "@/lib/flags/flags";
 
 export const EXPERIENCE_BANDS_FLAG = "EXPERIENCE_BANDS_ENABLED";
 
@@ -20,9 +21,11 @@ export const EXPERIENCE_BANDS_FLAG = "EXPERIENCE_BANDS_ENABLED";
  * look like if this ever needs one again. Only a named false value counts, so an unset variable and a typo in it both
  * leave the bands on rather than silently disabling a filter the reader can see.
  */
-const BANDS_OFF_VALUES = ["false", "0", "off", "no"];
 export const experienceBandsEnabled = (v: string | undefined | null): boolean =>
-  !(typeof v === "string" && BANDS_OFF_VALUES.includes(v.trim().toLowerCase()));
+  // One source of truth: the registry's `off_by_explicit_false` rule, plus SHIP_ON_FLAGS for the unset case. The
+  // earlier local list of false-y words was a second implementation of the same rule, and two implementations of one
+  // rule is how a flag ends up on in one place and off in another.
+  isFlagEnabled(EXPERIENCE_BANDS_FLAG, typeof v === "string" ? { [EXPERIENCE_BANDS_FLAG]: v } : {});
 export const YEARS_BANDS_PARAM = "yearsBands";
 
 export const YEARS_BANDS: Record<string, RequiredYearsRange> = {
