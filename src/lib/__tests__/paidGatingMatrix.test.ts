@@ -517,6 +517,10 @@ describe("S6 POST /api/jobs/top10", () => {
     const { sharedRawScore } = await import("@/lib/jobs/displayScore");
     const detailAnswers = await loadDisplayScoreAnswers((globalThis as any).__mockSupabaseClient, "pro-1", undefined, {
       row: { roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], min_salary: null, salary_currency: null },
+      // The profile passed IN, not read: a preloaded object without this key makes the loader read the profile itself,
+      // which the step-2 door gates, and the cell then measures the flag instead of the route. `displayScore.ts:52-55`
+      // takes the profile this way, and it is the same profile the reader has saved.
+      resumeProfile: { jobTitles: ["Backend Engineer"], skills: [S.skill, "Node.js"], preferredRoles: [], education: [], yearsOfExperience: 4, location: null },
     });
     const detailRow = seeded.get(rows[0].id);
     const detailRaw = sharedRawScore(detailRow as any, detailAnswers as any, true, Date.now());
