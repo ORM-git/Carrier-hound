@@ -4112,6 +4112,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
 
       expect(res.status, `status=${res.status}`).toBe(200);
       expect((body.jobs ?? []).length).toBeGreaterThan(0);
+      expect((body.jobs ?? []).some((j: any) => String(j.id).startsWith("old-")), "a row outside the band was served").toBe(false);
     } finally {
       state.throwWhen = null;
       delete process.env.CM_COUNTRY_EQUALITY_ONLY;
@@ -4469,6 +4470,56 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     state.tables.jobs_public = rows;
     state.tables.jobs_rpc_jobs_matching_job_function_filter = rows.filter((r) => r.job_function_category === "Product");
   };
+
+  it("answers a years-band request on page one without taking the deadline path", async () => {
+    // Regression guard (25 Dec 2026): every years-band request for a signed-in Pro reader answered 503
+    // pool-timeout-empty at 5.8-6.0s. #3591 fixed it and it is verified live, and this cell is what stops it coming back.
+    //
+    // What this proves is that the route does NOT take the deadline path for this request. It does not prove production
+    // is fast: the live number is measured on each deploy, and a fake-driven cell can only pin the route's own choice.
+    // It lives here because this fake evaluates the band clause (matchesPostgrestOr), unlike deadlineBoundsResponse.test.ts
+    // whose fake is built to hang - a `rows > 0` assertion there would assert the opposite of what that file does.
+    const prevFlag = process.env.EXPERIENCE_BANDS_ENABLED;
+    process.env.EXPERIENCE_BANDS_ENABLED = "true";
+    try {
+      const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+      const bandRows = Array.from({ length: 60 }, (_, i) => row(`band-${i}`, "Software Engineer", {
+        category: "software",
+        // Off the job-function pill table on purpose: on it, the pill read serves these rows whatever the band does,
+        // and the cell would pass with the band clause pointed at a column pair no row populates.
+        job_function_category: "Engineering",
+        // The pool read filters these two; a fixture without them is invisible to the route.
+        status: "active",
+        is_active: true,
+        posted_at: day(i),
+        experience_years_min: 8,
+        experience_years_max: null,
+        min_experience_years: null,
+        max_experience_years: null,
+      }));
+      // Rows that state years OUTSIDE the band. They are the check that the band is really applied: a cell that only
+      // asserts rows > 0 passes whether or not the clause does anything.
+      const outsideBand = Array.from({ length: 10 }, (_, i) => row(`old-${i}`, "Software Engineer", {
+        category: "software", job_function_category: "Engineering", status: "active", is_active: true,
+        posted_at: day(i), experience_years_min: 2, experience_years_max: 4,
+        min_experience_years: null, max_experience_years: null,
+      }));
+      useRows([...bandRows, ...outsideBand]);
+      const started = Date.now();
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=IN&yearsBands=8%2B", "tok-pro-with-answers")
+      );
+      const elapsed = Date.now() - started;
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect((body.jobs ?? []).length).toBeGreaterThan(0);
+      expect(elapsed).toBeLessThan(6500);
+      expect(res.headers.get("x-cm-degraded")).not.toBe("pool-timeout-empty");
+    } finally {
+      if (prevFlag === undefined) delete process.env.EXPERIENCE_BANDS_ENABLED;
+      else process.env.EXPERIENCE_BANDS_ENABLED = prevFlag;
+    }
+  });
 
   beforeEach(() => {
     process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
