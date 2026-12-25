@@ -1211,6 +1211,8 @@ async function getHandler(
     const cursorRungAnchor: RungAnchor | null = feedCursor?.rungAnchor ?? null;
     // Set when this batch walks a rung rather than the strict pool, and the rung it starts from (null = the first rung).
     let rungWalk = false;
+    // Whether this batch may fill a short page from more than one rung. Only an empty page one sets it (25 Dec 2026).
+    let shortPageFill = false;
     let rungWalkStart: Relaxation | null = null;
     // The rung the next request must walk, when this batch decided it (undefined = the page's own length decides).
     let rungWalkNext: Relaxation | null | undefined = undefined;
@@ -1996,6 +1998,13 @@ async function getHandler(
     // could not answer inside the tier deadline - so the 400ms floor fired, the page served nothing, and the reader got
     // "Couldn't load more jobs" 5,500 rows in. The floor scales with the request budget like every other stage's.
     const RUNG_READ_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4));
+    // How far a page may walk once a rung has already served something (25 Dec 2026). Two extra rungs, and a wall-clock
+    // gate well inside the response budget: the walk stops on whichever comes first. Worst case is two extra PostgREST
+    // round trips and at most this many milliseconds of extra wait, for the readers whose first serving rung returned
+    // fewer rows than a page - narrow roles plus a wide band is the case that found it. A page the strict read fills
+    // never enters the walk at all.
+    const SHORT_PAGE_EXTRA_RUNGS = 2;
+    const SHORT_PAGE_WALK_BUDGET_MS = 900;
     const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
     // The posting-body hydrate (row 334): a primary-key lookup per page, but supabase-js carries no timeout, so it is
     // bounded like the reads around it. The floor keeps a spent budget from skipping the read outright on a page that
@@ -3486,6 +3495,13 @@ async function getHandler(
       ) {
         rungWalk = true;
         rungWalkStart = null;
+        // Page one came up empty, so this walk may fill the page from more than one rung (25 Dec 2026). This is the ONLY
+        // way a batch may mix rungs: a batch that continues from a cursor keeps the settled 15 Dec rule - one rung per
+        // batch, the rung in the cursor - because that rule exists so a continuation page stays coherent and the client
+        // can tell which filter gave way. Page one has no cursor to carry a rung, and an empty page one that stops at
+        // the first rung to serve two rows reads as the end of the list. Do not widen this flag: four cells in
+        // tierContinuation.test.ts pin the one-rung rule for every other batch.
+        shortPageFill = true;
         log.warn("Page one served nothing; stepping the ladder in this answer", { rungs: declaredOrder, page, pageSize });
       }
       // The rung batch: ONE rung, read from the same keyset anchor, in ladder order, never skipping. A rung that is dry
@@ -3496,7 +3512,29 @@ async function getHandler(
         let served: any[] = [];
         let more = false;
         let servedRung: Relaxation | null = null;
-        while (idx >= 0 && idx < declaredOrder.length && served.length === 0) {
+        // A rung that served something does not end the walk on its own (25 Dec 2026). The stop condition used to be
+        // "the page is empty", so a rung that returned two rows ended the request with a two-card page - and a first
+        // load that paints two cards and stops reads as the end of the list, whatever the cursor says. The walk now
+        // steps while the page is SHORT, and it accumulates: the next rung's rows are added to the ones already on the
+        // page, never instead of them.
+        const servedIds = new Set<string>();
+        const servedRungs: Relaxation[] = [];
+        let extraRungs = 0;
+        // The walk's own budget is the smaller of a flat cap and what is left of the route's deadline (25 Dec 2026,
+        // main): a flat 900ms sitting on top of a 2.5s read is how a short-page fix becomes a pool-timeout on a slow
+        // afternoon. It never extends the deadline it is spending, and it is read before every extra rung.
+        const shortPageDeadline = Math.min(Date.now() + SHORT_PAGE_WALK_BUDGET_MS, tierDeadline);
+        while (idx >= 0 && idx < declaredOrder.length && (shortPageFill ? served.length < pageSize : served.length === 0)) {
+          if (served.length > 0) {
+            // Bounded on purpose: two extra rungs, and only while the response budget allows. A full page assembled
+            // from five reads at a second each is worse than a short page that arrives in 300ms.
+            // Bounded three ways: two extra rungs, the walk budget, and never starting a rung inside the read floor when
+            // the route's own deadline is that close. An exhausted budget is not an error: the walk breaks and the page
+            // answers 200 with the rows it has, which is the short page it was protecting, not a 503.
+            if (extraRungs >= SHORT_PAGE_EXTRA_RUNGS || Date.now() > shortPageDeadline
+              || tierDeadline - Date.now() < RUNG_READ_FLOOR_MS) break;
+            extraRungs += 1;
+          }
           const rung = declaredOrder[idx];
           const spec = relaxTier[rung]!;
           // Behind the same seam as every other read that decides whether the list goes on, so a test can make exactly
@@ -3553,10 +3591,31 @@ async function getHandler(
             // of the page like any other producer, and a rung whose capped set ends hands on to the next rung instead
             // of promising another page of the same rows.
             const cappedRung = capJobsPerCompanyPage(admittedRung, COMPANY_CAP_PER_PAGE, pageSize);
-            more = cappedRung.hasMore;
-            served = cappedRung.page;
+            // Only rows this page does not already carry: a rung's read can return a row an earlier rung served, and a
+            // page that repeats an id is worse than a short one.
+            const fresh = cappedRung.page.filter((row: any) => !servedIds.has(String(row.id)));
+            if (fresh.length === 0) {
+              idx += 1;
+              continue;
+            }
+            for (const row of fresh) {
+              servedIds.add(String(row.id));
+              rowsById.set(String(row.id), row);
+              // Each row names the rung that let it in, not the last rung the walk happened to try: a page built from
+              // two rungs carries two names, and the card can say which filter gave way for it.
+              if (!tierProvenance) tierProvenance = new Map();
+              tierProvenance.set(String(row.id), { tier: declaredOrder.indexOf(rung) + 1, relaxations: [rung] });
+            }
+            // `hasMore` is about the rung's OWN read (`survivors.length > pageSize`), not about this page: a rung whose
+            // read returns more rows than the page has room left for reports hasMore: false while the slice cuts some of
+            // its rows, and the cursor then advances past rows nobody ever saw (25 Dec 2026, reviewer). If this batch's
+            // rows did not all fit, the cursor has to stay on this rung.
+            const servedBefore = served.length;
+            served = [...served, ...fresh].slice(0, pageSize);
+            more = cappedRung.hasMore || servedBefore + fresh.length > pageSize;
             servedRung = rung;
-            for (const row of served) rowsById.set(String(row.id), row);
+            servedRungs.push(rung);
+            idx += 1;
           } else {
             // Dry below this anchor. Nothing was served, so stepping on does not mix two rungs on the page.
             idx += 1;
@@ -3567,12 +3626,9 @@ async function getHandler(
           // next one on with no anchor at all (it starts at its top), which is why this is null when `more` is false.
           const lastOfRung = served[served.length - 1];
           rungNextAnchor = more ? { at: (lastOfRung as any).posted_at ?? null, id: String(lastOfRung.id) } : null;
-          if (!tierProvenance) tierProvenance = new Map();
-          for (const row of served) {
-            // Every row on a rung page names the one rung that let it in. Nothing else is marked on the card (owner,
-            // 15 Dec): the provenance is data, and the chip keeps reading the reader's own category.
-            tierProvenance.set(String(row.id), { tier: (servedRung ? declaredOrder.indexOf(servedRung) : 0) + 1, relaxations: [servedRung] });
-          }
+          // Provenance was set per row as each rung's rows were added, so a page built from two rungs names both.
+          // Nothing else is marked on the card (owner, 15 Dec): the provenance is data, and the chip keeps reading the
+          // reader's own category.
           strictContinuationRows = served;
           cursorPageServed = true;
           const nextRung = more ? servedRung : (declaredOrder[declaredOrder.indexOf(servedRung) + 1] ?? null);

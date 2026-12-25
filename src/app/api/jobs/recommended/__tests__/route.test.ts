@@ -4142,7 +4142,6 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
 
       expect(res.status, `status=${res.status}`).toBe(200);
       expect((body.jobs ?? []).length).toBeGreaterThan(0);
-
     } finally {
       state.throwWhen = null;
       delete process.env.CM_COUNTRY_EQUALITY_ONLY;
@@ -4548,6 +4547,7 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     }
   });
 
+
   beforeEach(() => {
     process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
     // The ladder is on by default. This file turns it off, and with it off an ungated continuation read refills a
@@ -4659,6 +4659,66 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
   });
 
+
+
+  it("does not end the list when a rung's read is trimmed by the page", async () => {
+    const hprod = Array.from({ length: 10 }, (_, i) => row(`hprod-${i}`, "Product Manager", { category: "software" }));
+    const bother = Array.from({ length: 60 }, (_, i) => row(`bother-${i}`, "Registered Nurse", {
+      category: "software",
+      job_function_category: "Healthcare",
+      job_function_section: "Nursing",
+      location: "Bengaluru, Karnataka, India",
+      company: i < 12 ? "Bulk Employer" : `Employer bother-${i}`,
+      company_id: i < 12 ? "co_bulk" : `co_bother-${i}`,
+    }));
+    useRows([...hprod, ...bother]);
+    state.reads = [];
+    const { ids, body } = await ask("&jobFunctionCategory=Product&location=Bengaluru");
+    expect(ids.length).toBe(50);
+    expect(body.nextCursor ?? null, "the list must not end while a rung's read was trimmed").not.toBeNull();
+    expect(String(body.nextCursor)).toContain("job_function");
+  });
+
+  it("stops the short-page walk after two extra rungs when a further rung would serve", async () => {
+    // The walk's bound, made visible (25 Dec 2026): three planned rungs each serve one row, so the page is short and
+    // non-empty after every one of them, and a fourth rung is still planned. Without the bound the walk reads it.
+    // Each row is visible to exactly one rung's filter set, and all of them carry the pool's own filters.
+    const base = { category: "software", status: "active", is_active: true, job_function_category: "Product", country_code: "IN", posted_at: "2026-03-10T00:00:00Z" };
+    const jt = row("jt-0", "Software Engineer", { ...base, jobType: "contract", job_type: "contract", location: "Bengaluru, Karnataka, India" });
+    const pl = row("pl-0", "Software Engineer", { ...base, jobType: "full-time", job_type: "full-time", location: "Hyderabad, Telangana, India" });
+    const jf = row("jf-0", "Software Engineer", { ...base, jobType: "full-time", job_type: "full-time", location: "Bengaluru, Karnataka, India", job_function_category: "Healthcare" });
+    const oc = row("oc-0", "Software Engineer", { ...base, jobType: "full-time", job_type: "full-time", location: "Austin, TX, United States", country_code: "US", job_function_category: "Healthcare", remote: true, is_remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide" });
+    useRows([jt, pl, jf, oc]);
+    state.reads = [];
+    const { ids, body } = await ask("&jobFunctionCategory=Product&jobType=full-time&location=Bengaluru");
+    expect(ids, "three rungs served, one row each").toEqual(["jf-0", "jt-0", "pl-0"]);
+    expect(body.relaxed?.rungs ?? []).toEqual(["job_type", "place", "job_function"]);
+    // One serving rung plus two extra is the limit. A fourth page-serving read is what the bound prevents, and with the
+    // bound raised to 99 this read happens (measured: four).
+    const rungReads = state.reads.filter((r) => (r.calls || []).some((c: string) => /^range:0\.\.50$/.test(c)));
+    expect(rungReads.length, "the bound, not a dry ladder, is what ends this walk").toBeLessThanOrEqual(3);
+  });
+
+  it("stops after two extra rungs however many the reader's filters would plan", async () => {
+    // The other half of the change (25 Dec 2026): stepping while the page is short must not turn one request into a
+    // read per planned rung. This request plans five rungs (job type, place, category, job function, country) and the
+    // first one that serves is a one-row page, so an unbounded walk would read all five. The bound is two extra rungs,
+    // which is why the count here is four: the strict pool, the rung that served, and two more.
+    useRows([otherFunction]);
+    state.reads = [];
+    const { ids, body } = await ask("&jobFunctionCategory=Product&jobType=full-time&location=Hyderabad");
+    expect(ids).toEqual([otherFunction.id]);
+    expect((body.relaxed?.rungs ?? []).length, "one rung served the row, and it is the only one named").toBe(1);
+    // Counted by the read that serves a page (range 0..pageSize), not by the limit-1 probes that decide whether a rung
+    // can be promised: the bound is on page-serving reads. One rung served, two more may be tried, and the fourth is
+    // the one that would have to be read to prove the walk is bounded by the plan rather than by the budget.
+    const rungReads = state.reads.filter((r) => (r.calls || []).some((c: string) => /^range:0\.\.50$/.test(c)));
+    // Three page-serving rung reads at most (the one that served and two extra), plus the reserved-budget retry a rung
+    // read may take when it does not answer - never one per planned rung.
+    expect(rungReads.length, "never one page-serving read per planned rung").toBeLessThanOrEqual(4);
+    expect(rungReads.length).toBeGreaterThan(0);
+  });
+
   it("does not plan the legacy category rung for a job-function pick", async () => {
     // A pick from the sheet is not the legacy `?category=` filter. It steps the job_function rung, which drops the pick
     // and names itself on the row; the legacy category rung stays unplanned here, because the rung that gives way has
@@ -4670,8 +4730,12 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(body.relaxed?.rungs ?? []).toEqual(["job_function"]);
     expect(body.relaxed?.labels ?? []).toEqual(["Job function"]);
     const poolReads = state.reads.filter((r) => !isOpenRowRead(r));
-    // The strict pool, the job_function rung, and the other-countries rung: the two filters this request can give way on.
-    expect(poolReads.length).toBe(3);
+    // The strict pool, the job_function rung, and then the short-page walk's extra reads: since 25 Dec a rung that
+    // serves fewer rows than a page keeps the walk going, so a one-row page is not the end of the list. The count is
+    // four (strict + job_function + two more), and the point of this cell is unchanged: the legacy `category` rung is
+    // not among the rungs this request gives way on.
+    expect(poolReads.length).toBe(4);
+    expect(body.relaxed?.rungs ?? []).toEqual(["job_function"]);
   });
 });
 
