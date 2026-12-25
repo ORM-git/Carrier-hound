@@ -50,6 +50,15 @@ describe("experience fact (one derivation, both surfaces)", () => {
 });
 
 describe("the fact the surfaces print (owner, 13 Dec)", () => {
+  /* The pair the Free and Pro reads now carry (25 Dec 2026). The chip prints the row's own values, including a
+     one-sided range: a row that states 5 and no upper bound says "5+ yrs", never a fabricated upper bound. */
+  it("prints the populated pair, one-sided included", () => {
+    expect(experienceFact({ experience_years_min: 5, experience_years_max: null })).toBe("5+ yrs");
+    expect(experienceFact({ experience_years_min: null, experience_years_max: 3 })).toBe("up to 3 yrs");
+    expect(experienceFact({ experience_years_min: 5, experience_years_max: 8 })).toBe("5-8 yrs");
+    expect(experienceFact({ experience_years_min: 5, experience_years_max: 5 })).toBe("5 yrs");
+  });
+
   it("says 0+ years when the row states no requirement", () => {
     expect(jobFacts({ title: "Product Designer", description: "Design our mobile app." }).experience).toBe(UNKNOWN_EXPERIENCE);
     expect(jobFacts({ title: "Product Designer" }).experience).toBe("0+ years");

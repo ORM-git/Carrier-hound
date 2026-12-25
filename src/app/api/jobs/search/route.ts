@@ -456,8 +456,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const selectColumns = (isPro && hasServiceKey)
       ? proSelect()
       : hasServiceKey
-      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote, description"
-      : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote";
+      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote, description, experience_years_min, experience_years_max"
+      : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote, experience_years_min, experience_years_max";
 
     // preloaded: the row read above, so the builder issues no user_preferences read of its own. The builder's contract
     // says that row must carry the display columns plus preferred_skills; prefsSelect above is exactly that union, and
@@ -500,8 +500,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const singleColumns = (isPro && hasServiceKey)
         ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
         : hasServiceKey
-        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description, skills"
-        : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
+        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description, skills, experience_years_min, experience_years_max"
+        : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, experience_years_min, experience_years_max";
 
       const { data: rawRows, error: singleError } = await (supabaseAdmin
         .from(targetTable)

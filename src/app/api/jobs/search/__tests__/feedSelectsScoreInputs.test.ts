@@ -106,6 +106,20 @@ describe("the feed read asks for the inputs the displayed score reads", () => {
     expect(listSelects.some((s) => /(^|, )skills(,|$)/.test(s))).toBe(false);
   });
 
+  /* 25 Dec 2026: the view gained experience_years_min / experience_years_max and no Free-path statement asked for
+     them, so every Free card printed the fallback "0+ years" for a row that states 5. The card renderer already reads
+     this pair first (jobFacts.experienceFact); it was being handed rows that did not carry it. This pins the read, not
+     the render - cardExperienceFact pins what the renderer does with the values once it has them. */
+  it("asks for the populated years pair on the Free list select", async () => {
+    await search(feed());
+    const listSelects = state.selects.filter((s) => s.includes("id, title"));
+    expect(listSelects.length).toBeGreaterThan(0);
+    for (const s of listSelects) {
+      expect(s, s).toContain("experience_years_min");
+      expect(s, s).toContain("experience_years_max");
+    }
+  });
+
   // The score needs resume signals, not the existence of a resume row: sharedRawScore returns null for a profile with
   // no job titles, skills or preferred roles, so such a reader prints nothing and must not pay for the column either.
   // A resume file that uploaded but was never parsed into signals is exactly that reader.
