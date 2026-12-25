@@ -107,15 +107,15 @@ const mk = (id: string, o: Record<string, unknown>) => ({
   verified: true, posted_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
   apply_url: "", description: "", skills: [], top_keywords: [], company_id: "co_1", status: "active", is_active: true,
   salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null,
-  min_experience_years: null, max_experience_years: null,
+  experience_years_min: null, experience_years_max: null,
   companies: { name: "Acme", logo_url: null }, ...o,
 });
 
 // Three rows that state different amounts, and one that states nothing at all.
-const JUNIOR = mk("00000000-0000-4000-8000-000000000301", { min_experience_years: 0, max_experience_years: 1 });
-const SENIOR = mk("00000000-0000-4000-8000-000000000302", { min_experience_years: 8, max_experience_years: null });
-const MID = mk("00000000-0000-4000-8000-000000000303", { min_experience_years: 3, max_experience_years: 5 });
-const UNSTATED = mk("00000000-0000-4000-8000-000000000304", { min_experience_years: null, max_experience_years: null });
+const JUNIOR = mk("00000000-0000-4000-8000-000000000301", { experience_years_min: 0, experience_years_max: 1 });
+const SENIOR = mk("00000000-0000-4000-8000-000000000302", { experience_years_min: 8, experience_years_max: null });
+const MID = mk("00000000-0000-4000-8000-000000000303", { experience_years_min: 3, experience_years_max: 5 });
+const UNSTATED = mk("00000000-0000-4000-8000-000000000304", { experience_years_min: null, experience_years_max: null });
 
 let search: (r: Request) => Promise<Response>;
 const get = (qs: string) =>
