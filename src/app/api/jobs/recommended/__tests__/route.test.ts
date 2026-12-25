@@ -7,7 +7,7 @@ import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
-import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { readFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
@@ -2328,11 +2328,17 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
-    it("a verified cursor on the deadline answer is still handed straight back", async () => {
-      // The other side of the same rule, so the fix cannot be read as "this path never promises more".
-      // A filtered page 1 walks the ladder and hands back a TAIL cursor, which is the cursor this path can verify and
-      // echo. An unfiltered page 1 now mints a ranked cursor, and the deadline path verifies only tail cursors, so it
-      // would re-anchor instead of echoing - a different rule, proved by its own cell below.
+    it("a deadline answer advances a recency cursor to the last row it served, and still echoes a ranked one", async () => {
+      // Renamed 25 Dec 2026 with the change it now tests: this cell used to assert that a verified TAIL cursor came
+      // back unchanged, and a cell named for the old rule sitting on the change that reinterprets it is how the echo
+      // gets restored by whoever next reads the name. What it asserts now is the new pairing - the cursor follows the
+      // rows this page served, so the walk cannot re-serve them.
+      //
+      // The echo is NOT gone from this path. A verified RANKED cursor is still handed straight back, asserted by its own
+      // cell: a fallback page never walked the rank, so advancing a ranked cursor would move a reader past rows nobody
+      // served - the owner's 14 Dec rule, still the rule for that cursor. The recency case is the opposite: once the
+      // read honours the anchor, echoing a recency cursor serves the same rows again on the next request, a guaranteed
+      // loop.
       const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&category=engineering"));
       const firstBody = await first.json();
       expect(firstBody.nextCursor).toBeTruthy();
@@ -2344,8 +2350,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         );
         expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
         const body = await res.json();
-        expect(body.nextCursor).toBe(firstBody.nextCursor);
+        // Same rule, same proof as the cell above: the cursor follows the rows this page served, and it is no longer an
+        // echo of the one it was called with (25 Dec 2026).
+        expect(body.nextCursor).not.toBe(firstBody.nextCursor);
         expect(body.hasNextPage).toBe(true);
+        const nextAnchor = await readFeedTailCursor(body.nextCursor, process.env.SUPABASE_SERVICE_ROLE_KEY || null);
+        const lastServed = body.jobs[body.jobs.length - 1];
+        expect(String(nextAnchor?.id)).toBe(String(lastServed.id));
         // The answer says what it is doing and the cursor agrees with the claim (22 Dec): the deadline read serves the
         // cheap newest-first rows and continues with a tail cursor, so both the order it is in and the order it hands on
         // are recency. Asserted together because either one alone lets the body name one order and continue in another.
@@ -2898,10 +2909,18 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
-    it("a deadline answer keeps the cursor it was called with, so the walk is not moved past rows nobody served", async () => {
-      // Owner, 14 Dec: the deadline answer's rows were never part of the ranked walk, so anchoring the next request at
-      // their last row either re-served a band the walk had passed or skipped one. The answer now hands back the cursor
-      // it was called with, and says there is more, so the next request re-asks the same position.
+    it("a deadline answer moves a recency walk to the last row it served, and never past a row nobody saw", async () => {
+      // Renamed 25 Dec 2026. The owner's 14 Dec rule is unchanged and is what this cell still guards: "the walk is not
+      // moved past rows nobody served". What changed is how the rule is honoured. It was written when the cheap read
+      // ignored the anchor and served the newest rows from the top, so an echo was the only safe answer; the read now
+      // applies the tail keyset below the anchor, so every row served is strictly below the reader's position and
+      // advancing to the last of them moves past nothing. Echoing here would serve rows below the anchor and then send
+      // the reader back to the anchor, which serves them again.
+      //
+      // This cell proves the ADVANCE, not the keyset: mintFromServed anchors at the last served row whether or not the
+      // read honoured the incoming anchor, so it would pass with the keyset removed. The keyset itself is proved by the
+      // first cell of deadlineFallbackCursorAdvances.test.ts (page 2 is exactly job-029, job-030, disjoint from page 1).
+      // Two cells, two facts.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       // The cursor is signed now (owner, 15 Dec), so a hand-built one is not a cursor at all: it reads as "no cursor".
       // This mints a real one, then checks the two behaviours the rule needs - a signed cursor comes back unchanged, and
@@ -2918,8 +2937,19 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.status).toBe(200);
         const body = await res.json();
         expect(body.degraded).toBe("deadline-fallback");
-        expect(body.nextCursor).toBe(cursor);
+        // 25 Dec 2026: the answer no longer ECHOES the cursor it was called with. The rule this cell carries is the
+        // owner's 14 Dec one - "the walk is not moved past rows nobody served" - and it was written when the cheap read
+        // ignored the anchor and served the newest rows from the top, so an echo was the only way to honour it. The read
+        // now applies the tail keyset below the anchor, so every row it serves is strictly below the reader's position
+        // and advancing from the last row served moves past nothing. Echoing instead would serve rows below the anchor
+        // and then send the reader back to the anchor, which serves them again - the loop this change exists to fix.
+        // So the rule is proved directly here: the cursor follows the rows that were actually served.
         expect(body.hasNextPage).toBe(true);
+        expect(body.nextCursor).toBeTruthy();
+        expect(body.nextCursor).not.toBe(cursor);
+        const nextAnchor = await readFeedTailCursor(body.nextCursor, process.env.SUPABASE_SERVICE_ROLE_KEY || null);
+        const lastServed = body.jobs[body.jobs.length - 1];
+        expect(String(nextAnchor?.id)).toBe(String(lastServed.id));
 
         // An unsigned cursor is no cursor: the answer does not hand it back, because handing it back would tell the
         // caller it had been honoured when nothing was read from it.
