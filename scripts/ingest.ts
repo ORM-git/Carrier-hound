@@ -2076,6 +2076,10 @@ export function reportSourceRow(row: SourceStats) {
     // lives only in the job log is a number nobody reads. Same reason `error` and `write_error_sample` sit beside it.
     contended: row.contended || 0,
     still_contended: row.stillContended || 0,
+    // A deadlock is an ordering between two writers, not evidence about the source (25 Dec 2026): counted apart from
+    // `errors` and `contended` for the same reason a lock timeout is. Reported here so a statement Postgres aborted as
+    // the deadlock loser and the retry then wrote is visible in the artifact, not only in the run's log line.
+    deadlock_retried: row.deadlockRetried || 0,
     // A block is its own state: it is not an error and it is not silence, and a reader needs to tell the three apart.
     blocked: row.blocked || 0,
     block_kind: row.blockKind ?? null,
