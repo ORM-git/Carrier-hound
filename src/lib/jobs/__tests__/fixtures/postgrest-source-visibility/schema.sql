@@ -30,6 +30,12 @@ CREATE TABLE public.jobs (
   -- Names and types as production has them. The seed rows state no years, which is what most active
   -- production rows do; the columns exist so the request can be answered at all.
   experience_years_min int, experience_years_max int,
+  -- Added 26 Dec with the Level facet's column arm: the recommended pool select now carries
+  -- seniority_level, so a re-record without it answers 400 "column jobs.seniority_level does not
+  -- exist" and the recording would pin an error, not a read. Shape as production has it
+  -- (migration 20261226a): text, nullable, NO default, and the same allowed set - note that
+  -- 'unknown' is deliberately not in it.
+  seniority_level text,
   salary_text text, salary_min numeric, salary_max numeric, salary_period text, currency text DEFAULT 'USD',
   description text, skills text[], apply_url text, logo_url text,
   source text, source_type text, source_id text, source_job_id text, source_url text, source_priority smallint DEFAULT 2,
