@@ -60,6 +60,9 @@ interface FactSource {
    */
   requiredYearsMin?: unknown;
   min_experience_years?: unknown;
+  /** The pair ingest fills. Read before min/max_experience_years, which production has NULL on every row. */
+  experience_years_min?: unknown;
+  experience_years_max?: unknown;
   max_experience_years?: unknown;
 }
 
@@ -107,8 +110,15 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
     return `${Math.trunc(job.requiredYearsMin)}+ yrs`;
   }
 
-  const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
-  const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
+  // The populated pair first (measured on production, 25 Dec 2026: experience_years_min/max are stated on 22.61% of
+  // active rows, while min/max_experience_years are NULL on all 755,446 of them, which is why this chip was blank on
+  // every card). The older names stay as a fallback so a payload or fixture that carries them still answers.
+  const lo = typeof job.experience_years_min === "number"
+    ? job.experience_years_min
+    : (typeof job.min_experience_years === "number" ? job.min_experience_years : null);
+  const hi = typeof job.experience_years_max === "number"
+    ? job.experience_years_max
+    : (typeof job.max_experience_years === "number" ? job.max_experience_years : null);
   return shortYears(lo, hi) || null;
 }
 

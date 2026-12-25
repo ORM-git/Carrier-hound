@@ -4,7 +4,7 @@
  * Overlap rule is the existing one (requiredYears.ts): inclusive overlap, a job that states no years is KEPT.
  * Needs the service key and the experience columns (same prerequisites as yearsMin/yearsMax).
  */
-import { buildRequiredYearsClause, type RequiredYearsRange } from "@/lib/jobs/requiredYears";
+import { buildYearsClauseOn, YEARS_STATED_COLUMNS, type RequiredYearsRange } from "@/lib/jobs/requiredYears";
 import { isFlagEnabled } from "@/lib/flags/flags";
 
 export const EXPERIENCE_BANDS_FLAG = "EXPERIENCE_BANDS_ENABLED";
@@ -56,11 +56,28 @@ export function parseYearsBands(raw: string | null | undefined): string[] {
  * band: the server would keep a null-year row and the client would then drop it, so the same filter would behave
  * differently depending on which layer got there first.
  */
-const STATES_YEARS = "or(min_experience_years.not.is.null,max_experience_years.not.is.null)";
+// The stated-years test, over the populated pair. See buildYearsClauseOn for the measurement: the older
+// min/max_experience_years pair is NULL on every active row, so testing it here excluded the whole corpus.
+const STATES_YEARS = "or(experience_years_min.not.is.null,experience_years_max.not.is.null)";
+
+/**
+ * The rows that state no years at all: both populated bounds NULL.
+ *
+ * Why this exists (25 Dec 2026): 22.61% of the corpus states years and 11.2% of the newest 500 do, so a band that only
+ * asks for stated overlap answers a thin or empty page, and an empty page with no rung named is indistinguishable from
+ * "there are no such jobs". The band is a preference, so it gives way: stated matches first, the rows that state nothing
+ * BELOW them, carrying the rung that says so.
+ *
+ * Read this as ordering and one definition, NOT as a row-count fix: what excludes unstated rows today is STATES_YEARS,
+ * conjoined with the band. The clause below is the same fact stated once, for the rung that serves those rows on purpose.
+ */
+export const UNSTATED_YEARS_CLAUSE = "and(experience_years_min.is.null,experience_years_max.is.null)";
 
 /** One band as an overlap clause over a row that states years. Null when the band restricts nothing. */
 function bandClause(band: RequiredYearsRange): string | null {
-  const clause = buildRequiredYearsClause(band);
+  // Over the pair ingest FILLS. The old pair (min_experience_years / max_experience_years) is NULL on every one of the
+  // 755,446 active rows, so a band built on it matched nothing and the page came back empty with no rung to explain it.
+  const clause = buildYearsClauseOn(band, YEARS_STATED_COLUMNS);
   return clause ? clause : null;
 }
 
@@ -74,6 +91,17 @@ export function yearsBandsOrExpression(bands: string[]): string | null {
   const clauses = bands.map((b) => bandClause(YEARS_BANDS[b])).filter((c): c is string => Boolean(c));
   if (!clauses.length) return null;
   return `and(${STATES_YEARS},or(${clauses.join(",")}))`;
+}
+
+/**
+ * The expression for the rung that gives the band away: the stated matches AND the rows that state nothing, so a narrow
+ * band cannot answer an empty page while unstated rows sit in the table. Null when no band is selected, which keeps the
+ * rung from being planned for a request that never set one.
+ */
+export function yearsBandsWithUnstatedExpression(bands: string[]): string | null {
+  const stated = yearsBandsOrExpression(bands);
+  if (!stated) return null;
+  return `${stated},${UNSTATED_YEARS_CLAUSE}`;
 }
 
 /**

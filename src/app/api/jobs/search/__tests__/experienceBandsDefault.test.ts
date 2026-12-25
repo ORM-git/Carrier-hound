@@ -107,15 +107,15 @@ const mk = (id: string, o: Record<string, unknown>) => ({
   verified: true, posted_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
   apply_url: "", description: "", skills: [], top_keywords: [], company_id: "co_1", status: "active", is_active: true,
   salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null,
-  min_experience_years: null, max_experience_years: null,
+  experience_years_min: null, experience_years_max: null,
   companies: { name: "Acme", logo_url: null }, ...o,
 });
 
 // Three rows that state different amounts, and one that states nothing at all.
-const JUNIOR = mk("00000000-0000-4000-8000-000000000301", { min_experience_years: 0, max_experience_years: 1 });
-const SENIOR = mk("00000000-0000-4000-8000-000000000302", { min_experience_years: 8, max_experience_years: null });
-const MID = mk("00000000-0000-4000-8000-000000000303", { min_experience_years: 3, max_experience_years: 5 });
-const UNSTATED = mk("00000000-0000-4000-8000-000000000304", { min_experience_years: null, max_experience_years: null });
+const JUNIOR = mk("00000000-0000-4000-8000-000000000301", { experience_years_min: 0, experience_years_max: 1 });
+const SENIOR = mk("00000000-0000-4000-8000-000000000302", { experience_years_min: 8, experience_years_max: null });
+const MID = mk("00000000-0000-4000-8000-000000000303", { experience_years_min: 3, experience_years_max: 5 });
+const UNSTATED = mk("00000000-0000-4000-8000-000000000304", { experience_years_min: null, experience_years_max: null });
 
 let search: (r: Request) => Promise<Response>;
 const get = (qs: string) =>
@@ -162,9 +162,19 @@ describe("the bands are the default path, with no variable set", () => {
   it("keeps the row that states no years, below the rows that state a matching band", async () => {
     const body = await (await get("pageSize=25&page=1&search=nurse&yearsBands=8%2B")).json();
     const served = rows(body);
-    expect(served.map((r: any) => r.id)).toEqual([SENIOR.id, UNSTATED.id]);
+    // The head of the list, not the whole list (25 Dec 2026). The fixture states one 8+ row, so the strict pool is one
+    // row and the relaxation ladder fills the rest of the page by giving up the band - those rows come back carrying
+    // rungs and are not answers to the band. Pinning the tail would assert a page no reader receives, and pinning the
+    // ladder off would make this file pass by disabling the path production runs. What the cell exists for is the
+    // head: a match first, the unstated row directly below it, and nothing else claiming to be a match.
+    expect(served[0].id).toBe(SENIOR.id);
     expect(served[0].rungs).toEqual([]);
+    expect(served[1].id).toBe(UNSTATED.id);
     expect(served[1].rungs).toEqual(["experience"]);
+    // No false matches: the band's own answer is the only row that carries no rung, so a band that stops matching
+    // fails here, and a row that states a different band can never be served as a match.
+    expect(served.filter((r: any) => r.rungs.length === 0).map((r: any) => r.id)).toEqual([SENIOR.id]);
+    expect(served.slice(2).every((r: any) => r.rungs.length > 0), "rows past the head are widened rows, not matches").toBe(true);
   });
 
   it("a band returns only the rows whose stated range overlaps it, as matches", async () => {

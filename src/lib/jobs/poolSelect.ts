@@ -34,7 +34,10 @@ export type PoolSelectOptions = {
 
 const BASE_COLUMNS =
   "id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type, salary_text, " +
-  "salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code";
+  "salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code, " +
+  // The years pair ingest fills (25 Dec 2026). NOT min/max_experience_years: those are NULL on all 755,446 active rows, so
+  // selecting them costs transfer and answers nothing. The band filter and the card's years chip both read this pair.
+  "experience_years_min, experience_years_max";
 
 const PUBLIC_COLUMNS =
   "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, " +

@@ -24,6 +24,12 @@ CREATE TABLE public.jobs (
   -- represent the request it is supposed to pin. Names and types as production has them (job_function_section is the
   -- text column added in migration 20261220a; there is no job_function_pill column - the pill is a per-title table).
   job_function_category text, job_function_section text,
+  -- Added 25 Dec with the years repoint: the pool select now carries the pair ingest fills
+  -- (experience_years_min/max), so a re-record without these columns answers 400
+  -- "column jobs.experience_years_min does not exist" and the recording would pin an error, not a read.
+  -- Names and types as production has them. The seed rows state no years, which is what most active
+  -- production rows do; the columns exist so the request can be answered at all.
+  experience_years_min int, experience_years_max int,
   salary_text text, salary_min numeric, salary_max numeric, salary_period text, currency text DEFAULT 'USD',
   description text, skills text[], apply_url text, logo_url text,
   source text, source_type text, source_id text, source_job_id text, source_url text, source_priority smallint DEFAULT 2,

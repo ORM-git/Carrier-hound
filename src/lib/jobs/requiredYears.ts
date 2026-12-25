@@ -211,13 +211,35 @@ export function matchesRequiredYears(
  * Numbers are validated finite values formatted by this function, never raw input.
  */
 export function buildRequiredYearsClause(range: RequiredYearsRange | null | undefined): string | null {
+  return buildYearsClauseOn(range, YEARS_BOUND_COLUMNS);
+}
+
+/**
+ * The same predicate over a named pair of columns.
+ *
+ * Two pairs exist on `jobs` and only one of them is populated (measured on production, 25 Dec 2026): `experience_years_min`
+ * / `experience_years_max` are stated on 170,782 of 755,446 active rows, while `min_experience_years` /
+ * `max_experience_years` are NULL on every row. A caller that builds this clause over the empty pair filters nothing, and
+ * no amount of indexing changes that - so the columns are a parameter here rather than a constant, and a caller that
+ * wants the populated pair names it.
+ */
+export function buildYearsClauseOn(
+  range: RequiredYearsRange | null | undefined,
+  cols: { min: string; max: string },
+): string | null {
   if (!isRequiredYearsRangeActive(range)) return null;
   const sel = normalizeRequiredYearsRange(range);
   const parts: string[] = [];
-  if (sel.max !== null) parts.push(`or(min_experience_years.is.null,min_experience_years.lte.${sel.max})`);
-  if (sel.min !== null && sel.min > 0) parts.push(`or(max_experience_years.is.null,max_experience_years.gte.${sel.min})`);
+  if (sel.max !== null) parts.push(`or(${cols.min}.is.null,${cols.min}.lte.${sel.max})`);
+  if (sel.min !== null && sel.min > 0) parts.push(`or(${cols.max}.is.null,${cols.max}.gte.${sel.min})`);
   return parts.length ? `and(${parts.join(",")})` : null;
 }
+
+/** The pair the years drawer has always filtered on. EMPTY on production - see buildYearsClauseOn. */
+export const YEARS_BOUND_COLUMNS = { min: "min_experience_years", max: "max_experience_years" } as const;
+
+/** The pair ingest actually fills (numeric(4,1)), and the one every years predicate should read. */
+export const YEARS_STATED_COLUMNS = { min: "experience_years_min", max: "experience_years_max" } as const;
 
 // --- Transient (All Filters drawer) selection: three explicit modes ------------------------------------
 // inherit = no explicit choice, the saved range (if any) applies; any = explicit "Any", no years filter even if a
