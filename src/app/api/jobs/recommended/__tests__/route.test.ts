@@ -4529,6 +4529,58 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect((await ask("&jobFunctionCategory=all")).ids).toEqual(["survivor"]);
   });
 
+  // The Experience band (25 Dec 2026). These two cells exist because the rung could otherwise be PLANNED and never
+  // STEPPED: the patch would change nothing, look like a fix, and close the ticket. The fake evaluates `.or()` logic
+  // trees (matchesPostgrestOr) and slices `.range()`, so the pool window is real here - the band filters the newest 500
+  // rows, and a stated row older than that window is genuinely unreachable by the strict read.
+  // The reader in this describe has software roles on their profile, and the pool read narrows by them (title imatch,
+  // or category in software/devops/qa-testing/cyber-security). A row titled "Product Manager" with category "product"
+  // is invisible to the pool for a reason that has nothing to do with the band - that was the 0 ids.
+  const bandRow = (id: string, postedAt: string, years: { min: number | null; max: number | null }) =>
+    row(id, "Software Engineer", {
+      category: "software",
+      // The pool read filters these; a fixture without them is invisible to the route and the cell reads as "no rows".
+      status: "active",
+      is_active: true,
+      posted_at: postedAt,
+      experience_years_min: years.min,
+      experience_years_max: years.max,
+      // The older pair is NULL on every production row; carrying it as NULL here is what makes a band built on the
+      // wrong columns fail these cells instead of passing them.
+      min_experience_years: null,
+      max_experience_years: null,
+    });
+
+  it("steps the experience rung when the band matches nothing, and fills the page below from rows that state no years", async () => {
+    const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+    const unstated = Array.from({ length: 520 }, (_, i) => bandRow(`un-${i}`, day(i), { min: null, max: null }));
+    // Stated, and outside the band the reader asked for (2-4 years against an 8+ band). The band is a predicate in the
+    // pool read, so the strict read sees only rows that match it: a band that matches nothing is the live shape, and a
+    // fixture that leaves matching stated rows in the table can never empty the page, however old they are.
+    const stated = Array.from({ length: 3 }, (_, i) => bandRow(`stated-${i}`, day(i), { min: 2, max: 4 }));
+    useRows([...unstated, ...stated]);
+    state.reads = [];
+    const { ids, body } = await ask("&yearsBands=8%2B");
+    expect(ids.length, "the page fills from the unstated rows the rung serves").toBe(50);
+    expect(ids.some((id) => id.startsWith("stated-")), "a row that states years outside the band does not appear").toBe(false);
+    expect(body.relaxed?.rungs ?? [], "the rung that gave way names itself").toContain("experience");
+    // Stepped, not merely planned: the rung's own read carries the unstated clause.
+    const unstatedReads = state.reads.filter((r) => r.calls.some((c) => c.includes("experience_years_min.is.null")));
+    expect(unstatedReads.length, "one read serves the rows that state no years").toBeGreaterThan(0);
+  });
+
+  it("does not step the experience rung when the band's own read fills the page", async () => {
+    const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+    const stated = Array.from({ length: 60 }, (_, i) => bandRow(`stated-${i}`, day(i), { min: 8, max: null }));
+    const unstated = Array.from({ length: 500 }, (_, i) => bandRow(`un-${i}`, `2025-06-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`, { min: null, max: null }));
+    useRows([...stated, ...unstated]);
+    state.reads = [];
+    const { ids, body } = await ask("&yearsBands=8%2B");
+    expect(ids.length, "the stated matches fill the page").toBe(50);
+    expect(ids.every((id) => id.startsWith("stated-")), "no unstated row appears beside them").toBe(true);
+    expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
+  });
+
   it("does not plan the legacy category rung for a job-function pick", async () => {
     // A pick from the sheet is not the legacy `?category=` filter. It steps the job_function rung, which drops the pick
     // and names itself on the row; the legacy category rung stays unplanned here, because the rung that gives way has
