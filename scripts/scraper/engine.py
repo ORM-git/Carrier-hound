@@ -317,26 +317,33 @@ def values_equal(existing_value: Any, incoming_value: Any) -> bool:
 BODY_DERIVED_COLUMNS = ("description", "skills", "top_keywords")
 
 
-def should_drop_body_columns(incoming: Any, stored: Any) -> bool:
-    """True when this write must not name the body-derived columns at all.
+def should_replace_stored_body(stored: Any, incoming: Any) -> bool:
+    """True when this run's body should be written over the stored one.
 
-    Two cases, one rule, and the rule is that the stored body is the one we paid a fetch for:
+    Deliberately the mirror of `shouldReplaceStoredBody` in `src/lib/ingest/descriptionWrite.ts`: same argument order
+    (stored first) and same polarity (True means write). A swapped call in either language degrades to always-write,
+    which is the erasure bug this guard exists to stop, so the two lanes must not differ in either respect.
 
     * no incoming body - None, "", or whitespace. The run did not fetch one (24 Dec 2026, 19fc8275e): an adapter that
       could not read a posting body puts "" in the row, and sending that is a write that erases the stored text.
-    * an incoming body SHORTER than the stored one - a summary, a stub, or a listing-page teaser. A shorter body is
-      never a fuller body, and writing it loses text no later fetch can restore. The TS lane has refused this since
-      21 Dec (`scripts/ingest.ts`: "a shorter incoming body is not written at all"); this is the same rule one size
-      up from the empty case, and it is what stops a backfill from erasing long bodies with short ones.
-
-    Equal length is allowed through: two bodies of the same length can differ in content, and refusing them would
-    freeze a row on a body that is wrong rather than short.
+    * identical to the stored body: not a write. The ingest re-reads the stored body on every visit that touches a row,
+      and with INGEST_DIFF_WRITES off - its default - that identical body would be written on every one of those
+      visits. The TS lane measured 48 GB of WAL in thirteen days doing exactly that (pg_stat_statements, statement
+      4630209700373934866) for bytes already stored; this lane would pay the same bill.
+    * shorter than the stored body - a summary, a stub, or a listing-page teaser. A shorter body is never a fuller
+      body, and writing it loses text no later fetch can restore. The TS lane has refused this since 21 Dec
+      (`scripts/ingest.ts`: "a shorter incoming body is not written at all").
+    * otherwise a write, including equal length with different text - same length is not the same text, and refusing
+      it would freeze a row on a body that is wrong rather than short - and an empty store, where the first body given
+      is an improvement however short.
     """
-    new = str(incoming or "").strip()
-    if not new:
-        return True
-    old = str(stored or "").strip()
-    return bool(old) and len(new) < len(old)
+    next_body = str(incoming or "").strip()
+    if not next_body:
+        return False
+    current = str(stored or "").strip()
+    if next_body == current:
+        return False
+    return len(next_body) >= len(current)
 
 
 def changed_columns_only(payload: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
@@ -1214,7 +1221,9 @@ class SupabaseSetDiffWriter:
                 # A SHORTER body is the same loss one size up (24 Dec 2026): a 30-character teaser replaces a 5,000
                 # character body and no later fetch restores it. The stored row is read for exactly this comparison,
                 # and it is the same rule the TS lane already applies.
-                if should_drop_body_columns(clean_upd.get("description"), existing_by_id.get(str(ex_id), {}).get("description")):
+                if not should_replace_stored_body(
+                    existing_by_id.get(str(ex_id), {}).get("description"), clean_upd.get("description")
+                ):
                     for _body_column in BODY_DERIVED_COLUMNS:
                         clean_upd.pop(_body_column, None)
                 if diff_writes:
