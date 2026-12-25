@@ -69,6 +69,39 @@ class TestBuildEvidence:
         e = live.build_evidence_from_report(rep(source_type="ashby"), T0, T1)
         assert e["completeness"] == {"complete": True, "reason": "single_response_source"}
 
+    def test_rate_limited_board_names_its_cause(self):
+        # 25 Dec: 8 of 12 workday boards were refused with HTTP 429 and every row said page_error with
+        # httpStatus null. The fetcher measures the status; the row must carry it.
+        e = live.build_evidence_from_report(
+            rep(status="failed", completed=False, fetched=0,
+                measures={"trigger_status": 429, "error_class": "rate_limited_429"}), T0, T1)
+        assert e["pages"] == [{"index": 0, "status": "rate_limited", "httpStatus": 429, "jobsReturned": 0}]
+        assert e["completeness"] == {"complete": False, "reason": "page_rate_limited"}
+
+    def test_a_server_error_is_still_a_plain_page_error(self):
+        e = live.build_evidence_from_report(
+            rep(status="failed", completed=False, fetched=0, measures={"trigger_status": 503}), T0, T1)
+        assert e["pages"][0]["httpStatus"] == 503
+        assert e["pages"][0]["status"] == "error"
+        assert e["completeness"] == {"complete": False, "reason": "page_error"}
+
+    def test_no_measured_status_invents_no_cause(self):
+        e = live.build_evidence_from_report(
+            rep(status="failed", completed=False, fetched=0, measures={}), T0, T1)
+        assert e["pages"][0] == {"index": 0, "status": "error", "httpStatus": None, "jobsReturned": 0}
+        assert e["completeness"] == {"complete": False, "reason": "page_error"}
+
+    def test_a_completed_board_never_reports_a_failure_status(self):
+        # measures survive from the fetch even on a board that recovered; a completed read is ok.
+        e = live.build_evidence_from_report(
+            rep(source_type="ashby", measures={"trigger_status": 429}), T0, T1)
+        assert e["pages"][0] == {"index": 0, "status": "ok", "httpStatus": None, "jobsReturned": 5}
+        assert e["completeness"] == {"complete": True, "reason": "single_response_source"}
+
+    def test_the_row_and_the_expiry_verdict_agree(self):
+        r = rep(status="failed", completed=False, fetched=0, measures={"trigger_status": 429})
+        assert live.board_completeness(r) == live.build_evidence_from_report(r, T0, T1)["completeness"]
+
     def test_zero_job_full_board_is_not_complete(self):
         e = live.build_evidence_from_report(rep(source_type="lever", fetched=0), T0, T1)
         assert e["completeness"] == {"complete": False, "reason": "empty_without_reported_total"}

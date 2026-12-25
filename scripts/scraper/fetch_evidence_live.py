@@ -60,6 +60,36 @@ def _evaluate_board_completeness(pages: list[dict[str, Any]], reported_total: in
     return {"complete": True, "reason": "all_pages_ok_total_matches"}
 
 
+def page_from_report(rep: dict[str, Any]) -> dict[str, Any]:
+    """The one aggregate page this integration point can see, carrying whatever the fetcher measured.
+
+    The fetcher is still a black box for jobs and totals, but it is no longer blind on transport: a
+    workday board that was refused records `trigger_status` and `error_class` in `rep["measures"]`,
+    and those measures are attached by the time evidence is written (evidence follows persistence at
+    the end of the run, engine.record_fetch_evidence). Reporting a 429 as a plain `error` made every
+    rate-limited board indistinguishable from a broken page in the one artifact that outlives the run:
+    measured 25 Dec, 8 of 12 workday boards were refused with HTTP 429 and every evidence row said
+    `page_error` with `httpStatus` null, which took three lanes and a CI artifact to explain.
+
+    Only a measured 429 is called `rate_limited`. Anything else stays `error`, so this cannot invent a
+    cause the fetcher did not observe.
+    """
+    ok = bool(rep.get("completed")) and rep.get("status") == "ok"
+    fetched = int(rep.get("fetched") or 0)
+    measures = rep.get("measures") or {}
+    code = measures.get("trigger_status")
+    http_status = code if isinstance(code, int) and not isinstance(code, bool) else None
+    if ok:
+        # A board that recovered still carries the 429 it saw, and a reader of that row would read it as a
+        # failure. The status is only evidence of a failure when the read failed, so an ok page carries none.
+        return {"index": 0, "status": "ok", "httpStatus": None, "jobsReturned": fetched}
+    if http_status == 429:
+        status = "rate_limited"
+    else:
+        status = "error"
+    return {"index": 0, "status": status, "httpStatus": http_status, "jobsReturned": 0}
+
+
 def board_completeness(rep: dict[str, Any]) -> dict[str, Any]:
     """The completeness verdict for one board report, from exactly the inputs the evidence payload uses.
 
@@ -70,8 +100,7 @@ def board_completeness(rep: dict[str, Any]) -> dict[str, Any]:
     fetched = int(rep.get("fetched") or 0)
     # mapped = what the fetcher itself returned (ingest-level validation is not a fetch gap), same
     # convention as the TS wiring at scripts/ingest.ts recordSourceEvidence.
-    pages = [{"index": 0, "status": "ok" if ok else "error", "httpStatus": None,
-              "jobsReturned": fetched if ok else 0}]
+    pages = [page_from_report(rep)]
     # A partial-coverage source (jobspy, aggregators, workday measures) is capped by design: it must
     # never produce a complete verdict.
     capped = not bool(rep.get("is_full_coverage", True))
@@ -84,8 +113,7 @@ def build_evidence_from_report(rep: dict[str, Any], started_at: datetime, finish
     """One fetch-evidence-v1 payload (the exact camelCase RPC body) from a run_isolated_source report."""
     ok = bool(rep.get("completed")) and rep.get("status") == "ok"
     fetched = int(rep.get("fetched") or 0)
-    pages = [{"index": 0, "status": "ok" if ok else "error", "httpStatus": None,
-              "jobsReturned": fetched if ok else 0}]
+    pages = [page_from_report(rep)]
     return {
         "version": FETCH_EVIDENCE_VERSION,
         "source": rep.get("source_type") or "",
