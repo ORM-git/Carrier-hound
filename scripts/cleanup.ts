@@ -449,6 +449,99 @@ export function purgeCandidateQuery(
   return supabase.from('jobs').select(columns, options).or(PURGE_CANDIDATE_OR).lt('last_seen_at', deleteCutoff);
 }
 
+/**
+ * The two tables in which a reader holds a job: `saved_jobs` (their saved list) and `applications` (their tracker).
+ *
+ * Both point at `jobs(id)`, and the two foreign keys behave differently, which is why only one of them was noticed:
+ * `saved_jobs.job_id` is ON DELETE CASCADE, so a purge destroys the entry and the reader's list silently loses a job
+ * they chose; `applications.job_id` is ON DELETE SET NULL, so the application row survives but stops naming the job it
+ * was made against - the tracker keeps a row the reader can no longer open. Neither is acceptable for a row a person
+ * put there, so both are protected.
+ */
+const READER_HOLD_TABLES = ['saved_jobs', 'applications'] as const;
+
+/** Rows per page when reading a reader-hold table. Small enough that a page is cheap, and paged rather than capped. */
+const HOLD_PAGE_SIZE = 500;
+/** A lookup that runs past this many rows is treated as failed, not as a complete answer. */
+const HOLD_MAX_ROWS = 20_000;
+
+/**
+ * Whether a PostgREST row carries the string `id` the purge needs. The Supabase result type is a row-or-error union,
+ * and the purge must not read a row it cannot identify: a non-string id is a row that cannot be matched against the
+ * reader-hold tables, so the caller stops rather than guessing.
+ */
+function hasStringId(row: unknown): row is { id: string } {
+  return typeof row === "object" && row !== null && typeof (row as Record<string, unknown>).id === "string";
+}
+
+/**
+ * Purge candidates minus the ones a reader holds.
+ *
+ * This path DELETES the row (`supabase.from('jobs').delete()` in the purge stage); it does not archive. That matters
+ * here because the delete takes the cascade with it, so the guard has to be in what the run chooses to hand the
+ * delete, not in the database.
+ *
+ * The lookup is paged, and a page that fills is never read as the end of the answer: PostgREST caps a response at
+ * 1,000 rows, and a capped answer would read as "these rows are not held" for every row past the cap - the fail-open
+ * shape this guard exists to prevent. Running past HOLD_MAX_ROWS is treated as a failed lookup for the same reason.
+ *
+ * A failed lookup stops the purge rather than letting it through: "we could not tell which rows are held" is not a
+ * reason to delete the ones that are, and the cost of stopping is one run's purge, which the next run repeats.
+ */
+export async function excludeReaderHeldJobs(
+  supabase: SupabaseClient,
+  jobs: ReadonlyArray<{ id: string }>
+): Promise<{ kept: Array<{ id: string }>; skipped: number; saved: number; applied: number; error: any }> {
+  if (jobs.length === 0) return { kept: [], skipped: 0, saved: 0, applied: 0, error: null };
+  const saved = new Set<string>();
+  const applied = new Set<string>();
+  const ids = jobs.map((j) => String(j.id));
+  for (const table of READER_HOLD_TABLES) {
+    const into = table === 'saved_jobs' ? saved : applied;
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      for (let from = 0; ; from += HOLD_PAGE_SIZE) {
+        let data: unknown;
+        let error: any;
+        try {
+          ({ data, error } = await supabase
+            .from(table)
+            .select('job_id')
+            .in('job_id', chunk)
+            .is('deleted_at', null)
+            .order('job_id')
+            .range(from, from + HOLD_PAGE_SIZE - 1));
+        } catch (thrown: any) {
+          // A thrown read is the same fact as a returned error: we do not know which rows are held.
+          return { kept: [], skipped: 0, saved: 0, applied: 0, error: { message: thrown?.message || String(thrown) } };
+        }
+        if (error) return { kept: [], skipped: 0, saved: 0, applied: 0, error };
+        const page = (data || []) as Array<{ job_id?: string | null }>;
+        for (const row of page) if (row?.job_id) into.add(String(row.job_id));
+        if (page.length < HOLD_PAGE_SIZE) break;
+        if (from + HOLD_PAGE_SIZE >= HOLD_MAX_ROWS) {
+          return {
+            kept: [],
+            skipped: 0,
+            saved: 0,
+            applied: 0,
+            error: {
+              message: `${table} lookup ran past ${HOLD_MAX_ROWS.toLocaleString()} rows; a capped answer is not a complete one, so the purge stops`,
+            },
+          };
+        }
+      }
+    }
+  }
+  const held = (id: string) => saved.has(id) || applied.has(id);
+  const kept = jobs.filter((j) => !held(String(j.id)));
+  // Per-table hits, not a partition: a job can be both saved and applied, and it is counted in both. `skipped` is the
+  // number of rows actually kept back, which is the number the delete must match.
+  const savedHits = jobs.filter((j) => saved.has(String(j.id))).length;
+  const appliedHits = jobs.filter((j) => applied.has(String(j.id))).length;
+  return { kept, skipped: jobs.length - kept.length, saved: savedHits, applied: appliedHits, error: null };
+}
+
 /** The purge backlog as a number, from the same predicate the live purge reads with. */
 export async function countPurgeCandidates(
   supabase: SupabaseClient,
@@ -546,7 +639,7 @@ export interface CleanupConfig {
 
 /** A stage that did not do its job. Reported, not swallowed: a cleanup that half-ran used to exit 0. */
 export interface CleanupFailure {
-  stage: "select-expired" | "mark-inactive" | "select-purge" | "delete-purge" | "purge-proof" | "count-backlog" | "count-purge";
+  stage: "select-expired" | "mark-inactive" | "select-purge" | "delete-purge" | "purge-proof" | "purge-held" | "count-backlog" | "count-purge";
   message: string;
 }
 
@@ -556,6 +649,8 @@ export interface CleanupResult {
   preservedBoardJobs?: number;
   /** Rows past the purge cutoff that a complete read did not clear: held back, not deleted. */
   purgeRowsShielded?: number;
+  /** Rows past the purge cutoff that a reader holds in saved_jobs or applications: held back, not deleted. */
+  purgeSkippedReaderHeld?: number;
   /** Every stage that failed. Empty means the run did all of its work. */
   failures: CleanupFailure[];
   /** True when a LIVE read stopped at its per-run bound, so the set it covered is one run's worth, not the corpus. */
@@ -843,6 +938,8 @@ export async function runJobCleanup(
   let permanentlyDeleted = 0;
   /** Rows past the purge cutoff held back because their board's last read was not complete. */
   let purgeRowsShielded = 0;
+  /** Rows past the purge cutoff held back because a reader holds them in saved_jobs or applications. */
+  let purgeSkippedReaderHeld = 0;
 
   // Find active jobs that meet expiration criteria
   let expiredJobs: any[] | null = null;
@@ -1321,10 +1418,25 @@ export async function runJobCleanup(
         const purgeIndex = purgeProof === null ? undefined : buildReadAcceptance(purgeProof);
         const gated = purgeIdsToDelete(sampleRows, purgeIndex);
         purgeRowsShielded = gated.shielded;
+        // The same second guard the live path runs, on the sample, so the dry run's number is what a run would delete
+        // rather than what the read verdict alone allows.
+        let held = { kept: gated.ids.map((id) => ({ id })), skipped: 0, saved: 0, applied: 0, error: null as any };
+        if (gated.ids.length > 0) {
+          held = await excludeReaderHeldJobs(supabase, gated.ids.map((id) => ({ id })));
+          if (held.error) {
+            console.error(`❌ [Cleanup] DRY RUN: failed to check saved jobs and applications:`, held.error.message);
+            failures.push({ stage: "purge-held", message: `reader-hold check failed: ${held.error.message}` });
+          } else {
+            purgeSkippedReaderHeld = held.skipped;
+          }
+        }
+        const wouldPurge = held.error ? 0 : held.kept.length;
         console.log(
-          `   [DRY RUN] Of the first ${sampleRows.length} candidate(s) a live run reads, ${gated.ids.length} carry a proven read and would be purged; ` +
-            `${gated.shielded} are held back (${Object.entries(gated.verdicts).map(([v, n]) => `${v}: ${n}`).join(', ') || 'none'}).` +
-            (purgeProof === null ? ' The evidence read failed, so a live run would purge none of them.' : '')
+          `   [DRY RUN] Of the first ${sampleRows.length} candidate(s) a live run reads, ${wouldPurge} would be purged: ` +
+            `${gated.shielded} held back by the read verdict (${Object.entries(gated.verdicts).map(([v, n]) => `${v}: ${n}`).join(', ') || 'none'}), ` +
+            `${held.skipped} held back because a reader holds them (${held.saved} saved, ${held.applied} applied).` +
+            (purgeProof === null ? ' The evidence read failed, so a live run would purge none of them.' : '') +
+            (held.error ? ' The reader-hold check failed, so a live run would purge none of them.' : '')
         );
       }
     }
@@ -1345,12 +1457,32 @@ export async function runJobCleanup(
     } else {
       purgeIndex = buildReadAcceptance(purgeProof);
     }
-    const { ids: idsToPurge, shielded: purgeShielded, verdicts: purgeVerdicts } = purgeIdsToDelete(purgeJobs, purgeIndex);
+    const { ids: provenIds, shielded: purgeShielded, verdicts: purgeVerdicts } = purgeIdsToDelete(purgeJobs, purgeIndex);
     purgeRowsShielded = purgeShielded;
+    // Second guard, on the survivors of the first: a row a reader holds is not purged even when a complete read proves
+    // its board no longer lists it. The two guards answer different questions ("is it gone?" and "did a person keep
+    // it?") and both have to pass, so this runs on the proven ids rather than on the whole candidate page.
+    let idsToPurge: string[] = provenIds;
+    if (provenIds.length > 0) {
+      const held = await excludeReaderHeldJobs(supabase, provenIds.map((id) => ({ id })));
+      if (held.error) {
+        console.error(`❌ [Cleanup] Failed to check saved jobs and applications before purging:`, held.error.message);
+        failures.push({ stage: "purge-held", message: `reader-hold check failed: ${held.error.message}` });
+        idsToPurge = [];
+      } else {
+        idsToPurge = held.kept.map((j) => String(j.id));
+        purgeSkippedReaderHeld = held.skipped;
+        if (held.skipped > 0) {
+          console.log(
+            `   ↷ [Purge Skip] ${held.skipped} job(s) kept because a reader holds them (${held.saved} saved, ${held.applied} applied)`
+          );
+        }
+      }
+    }
     permanentlyDeleted = idsToPurge.length;
     console.log(
       `\n🗑️ [Cleanup] ${purgeJobs.length} inactive/expired job(s) past the ${permanentDeleteDays}-day purge cutoff; ` +
-        `${permanentlyDeleted} carry a proven read and will be deleted, ${purgeShielded} held back (${Object.entries(purgeVerdicts).map(([v, n]) => `${v}: ${n}`).join(', ')}).`
+        `${permanentlyDeleted} will be deleted, ${purgeShielded} held back by the read verdict (${Object.entries(purgeVerdicts).map(([v, n]) => `${v}: ${n}`).join(', ')})${purgeSkippedReaderHeld > 0 ? `, ${purgeSkippedReaderHeld} held back because a reader holds them` : ''}.`
     );
     const purgeById = new Map(purgeJobs.map((j) => [j.id, j]));
     for (const id of idsToPurge) {
@@ -1379,6 +1511,7 @@ export async function runJobCleanup(
     permanentlyDeleted,
     preservedBoardJobs: preservedBoardJobs.length,
     purgeRowsShielded,
+    ...(purgeSkippedReaderHeld > 0 ? { purgeSkippedReaderHeld } : {}),
     failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: readCeiling } : {}),
     ...(dryRun ? { backlogCandidates, purgeBacklogCandidates: purgeBacklog } : {}),
