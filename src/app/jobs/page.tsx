@@ -5454,10 +5454,15 @@ function JobsPageInner() {
                           )}
                         </div>
                       )}
-                      {/* Only claim the end when we know it: with an unknown count a short page is not proof of
-                          the end, and "You've reached the end of this list" over a truncated feed is a lie the
-                          reader cannot check. */}
-                      {activeTab === "recommended" && !belowFloorAvailable && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
+                      {/* Only claim the end when we know it: "You've reached the end of this list" over a truncated
+                          feed is a lie the reader cannot check. This used to be gated on `totalCount !== null` because a
+                          count was the only proof we had. Since 25 Dec the list read asks for no count and proves the end
+                          with a probe row instead, so `hasNextPage` false from a served page IS the proof, and gating on
+                          the count would have deleted this line for every reader - which is not what removing the count
+                          was for. `!isDegraded` moves out of the phone-only branch for the same reason: a degraded
+                          answer has no proven end, and the line must not appear over one - and neither does a widened
+                          set (`feedWiderSet`), which is a different list from the one the reader asked for. */}
+                      {activeTab === "recommended" && !belowFloorAvailable && !canLoadMore && !hasNextPage && !isDegraded && !feedWiderSet && displayedJobs.length > 0 && (isPhone ? !loadingJobs : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>

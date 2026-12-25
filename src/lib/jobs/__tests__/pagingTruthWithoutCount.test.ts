@@ -45,10 +45,18 @@ function fakeSupabase(data: Row[]) {
     ilike: () => builder,
     or: () => builder,
     order: () => builder,
-    range: () => builder,
+    range: (f: number, t: number) => {
+      // The read asks for one row past the page (25 Dec 2026): the fake has to honour that, or it cannot show whether
+      // the probe row exists - which is the whole point of these cells.
+      rangeArgs = [f, t];
+      return builder;
+    },
     limit: () => builder,
-    // No count comes back: this is the shape the pool read now has.
-    then: (resolve: any, reject: any) => Promise.resolve({ data, error: null, count: null }).then(resolve, reject),
+    // No count comes back: this is the shape the browse read has now.
+    then: (resolve: any, reject: any) => {
+      const [f, t] = rangeArgs ?? [0, data.length - 1];
+      return Promise.resolve({ data: data.slice(f, t + 1), error: null, count: null }).then(resolve, reject);
+    },
   };
   const client = {
     from: () => builder,
@@ -59,6 +67,7 @@ function fakeSupabase(data: Row[]) {
 
 let selects: any[][] = [];
 let pageRows: Row[] = [];
+let rangeArgs: [number, number] | null = null;
 
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => {
@@ -89,10 +98,20 @@ describe("a feed with no count tells the truth about whether it is finished", ()
     expect(res.hasNextPage).toBe(false);
   });
 
-  it("a full page with an unknown count reports more available", async () => {
-    const res = await run(25, 25);
+  it("a full page with one more row behind it reports more available", async () => {
+    const res = await run(26, 25);
     expect(res.totalCount).toBeNull();
     expect(res.hasNextPage).toBe(true);
+    // The probe row is asked for and never served: the page is the page.
+    expect(res.jobs.length).toBe(25);
+  });
+
+  it("a full page with nothing behind it is the end, not more", async () => {
+    // The rule before this was "a full page means more", which told a reader there was another page when there was not.
+    const res = await run(25, 25);
+    expect(res.totalCount).toBeNull();
+    expect(res.hasNextPage).toBe(false);
+    expect(res.jobs.length).toBe(25);
   });
 
   it("the pool read asks for no exact count", async () => {

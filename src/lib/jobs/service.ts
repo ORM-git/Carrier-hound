@@ -763,6 +763,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
+  // ONE PROBE ROW PAST THE PAGE (25 Dec 2026). This read no longer asks Postgres for an exact count: the count is a
+  // second, unfettered walk of the whole matching set beside a page that can stop at 50 rows, and it measured 25.7s
+  // on jobs against 19.7ms for the page itself (the pool read inside this same function has passed withCount=false
+  // for that reason since 10 Dec). With no count, `hasNextPage` cannot be "the page came back full" - that says more
+  // when the next page is empty - so every paged read here fetches one row beyond the page and answers from whether
+  // it exists. The extra row is never returned.
+  const probeTo = to + 1;
+  let probeSaysMore = false;
 
   const isMatchSort = sortBy === "match";
   const relevanceTerms = isMatchSort
@@ -1430,10 +1438,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     const jobTypeClause = jobTypeOrClause(browsing ? identity.jobTypes : jobType);
     const workModelClause = workModelOrClause(workModel);
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
-    // `withCount` is false only for the client pool read: the exact count is the half that measured 25.7s on
-    // jobs directly (a 594k-row index-only scan that goes to 30s while an autovacuum dirties the visibility
-    // map), and the pool draws cards from rows, never from a total. Every other caller keeps its count.
-    const buildBaseQuery = (withCount = true) => {
+    // `withCount` DEFAULTS TO FALSE (25 Dec 2026, owner via main): the exact count is a second walk of the whole
+    // matching set - the half that measured 25.7s on jobs directly (a 594k-row index-only scan that goes to 30s while
+    // an autovacuum dirties the visibility map) against 19.7ms for the page - and nothing on this path displays a
+    // total. Paging uses the probe row above, not a count. Pass true only if a caller genuinely needs a total, and
+    // expect to pay for it.
+    const buildBaseQuery = (withCount = false) => {
     let query = supabase
       .from("jobs_public")
       .select(PUBLIC_SELECT_COLUMNS, withCount ? { count: "exact" } : undefined).or(VISIBLE_SOURCE_FILTER)
@@ -1552,31 +1562,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
     return query;
     };
-    // The client pool is the one read that must not ask for an exact count: it draws cards from rows, and the
-    // count on this predicate is a 594k-row index-only scan that goes to 30s while an autovacuum dirties the
-    // visibility map. Every other path here still reports a total and keeps its count.
-    const poolOnlyPath = isMatchSort && (!candidate || relevanceTerms.length === 0) && hasOnboardingAnswers(preferences);
-    // Owner, 11 Dec: "hata do if count query kuch kaam nahi he." The page+count statement is the half that dies on
-    // a category browse - the exact count is a 594k-row index-only scan that goes to 30s while an autovacuum dirties
-    // the visibility map, and it takes the rows down with it. So a filtered browse stops asking for it. The plain
-    // newest-first feed and the guest path keep theirs: they are cheap, and their total is what the page prints.
-    const filteredBrowse = Boolean(
-      (category && category !== "all") ||
-      (search && search.trim()) ||
-      (location && location !== "all") ||
-      remoteOnly ||
-      jobType ||
-      workModel ||
-      level ||
-      datePosted ||
-      countryCode ||
-      salaryMin ||
-      (sourceType && sourceType !== "all") ||
-      (company && company.trim()) ||
-      experience
-    );
-    const readerWithProfile = Boolean(candidate || (preferences && hasOnboardingAnswers(preferences as any)));
-    const query = buildBaseQuery(!poolOnlyPath && !(filteredBrowse && readerWithProfile));
+    // NO PATH HERE ASKS FOR AN EXACT COUNT ANY MORE (25 Dec 2026). This used to be decided per path - the client pool
+    // never asked, a filtered browse stopped asking after 11 Dec, and the plain newest-first feed and the guest path
+    // kept theirs "because their total is what the page prints". Nothing prints it: `totalCount` reaches the reader
+    // only as the first-jobs welcome line, which already falls back when it is null, and paging uses hasNextPage. So
+    // every path passes false, and the two clauses that used to pick the answer (a filtered browse, a reader with a
+    // profile) are gone with it rather than left as dead conditions nobody can act on.
+    const query = buildBaseQuery(false);
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1686,12 +1678,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const fallbackRes = await query
           .order("posted_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
-          .range(from, to);
+          .range(from, probeTo);
         if (fallbackRes.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
         }
-        data = fallbackRes.data;
-        count = fallbackRes.count;
+        const fallbackRows: any[] = fallbackRes.data || [];
+        probeSaysMore = fallbackRows.length > pageSize;
+        data = fallbackRows.slice(0, pageSize);
+        count = null;
       } else {
         // Shared recommendation scorer (relevance gate, seniority/location/salary filters, score, order),
         // with the resume's titles, headline and skills added to the saved preferences.
@@ -1864,7 +1858,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         const ranked = rankJobsByRecommendation(poolRes.data || [], preferences, scoredAt);
         const capped = capJobsPerCompany(ranked, 3, 30);
-        data = capped.slice(from, to + 1);
+        // One row past the page is the probe, exactly as the SQL reads below do it.
+        const poolPage = capped.slice(from, probeTo + 1);
+        probeSaysMore = poolPage.length > pageSize;
+        data = poolPage.slice(0, pageSize);
         // The capped pool length is not a corpus total, and the read no longer asks for one: unknown, so the
         // page cannot print a total it did not measure and cannot read "no count" as "no more pages".
         count = null;
@@ -1874,24 +1871,28 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           .order("verified", { ascending: false })
           .order("posted_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
-          .range(from, to);
+          .range(from, probeTo);
         if (res.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
         }
-        data = capJobsPerCompany(res.data || [], 3, 30);
-        count = res.count;
+        const guestRows: any[] = res.data || [];
+        probeSaysMore = guestRows.length > pageSize;
+        data = capJobsPerCompany(guestRows.slice(0, pageSize), 3, 30);
+        count = null;
       }
     } else {
       // Default newest first
       const res = await query
         .order("posted_at", { ascending: false, nullsFirst: false })
         .order("id", { ascending: false })
-        .range(from, to);
+        .range(from, probeTo);
       if (res.error && !isLegacyBehavior) {
         return DEGRADED_JOBS_RESULT;
       }
-      data = res.data;
-      count = res.count;
+      const newestRows: any[] = res.data || [];
+      probeSaysMore = newestRows.length > pageSize;
+      data = newestRows.slice(0, pageSize);
+      count = null;
     }
 
     if (!data && !isLegacyBehavior) {
@@ -1986,7 +1987,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           : {}),
         // A feed that cannot prove it is finished must not say it is finished. With no count, a full page means
         // there is more to ask for and a short page means there is not.
-        hasNextPage: moreAfterMatches ?? (count === null ? filteredJobs.length >= pageSize : (page * pageSize) < count),
+        hasNextPage: moreAfterMatches ?? (count === null ? probeSaysMore : (page * pageSize) < count),
       };
     }
   } catch (err) {
