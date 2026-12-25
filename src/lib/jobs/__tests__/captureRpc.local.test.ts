@@ -19,13 +19,18 @@ const CATS = ["ai","engineering","devops","software","data","operations","legal"
   id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, title: TITLES[rnd(TITLES.length)], company: ["Acme","Globex","Initech"][rnd(3)],
   location: ["Remote","Hybrid - NYC","Berlin onsite","Austin, TX","Mumbai, India","Indiana, USA","New Mexico, USA",null][rnd(8)], remote: [true,false,null][rnd(3)], remote_scope: [null,"hybrid","onsite","worldwide","remote"][rnd(5)],
   category: CATS[rnd(CATS.length)], company_slug: null as any, country_code: [null,"IN","MX","US"][rnd(4)], source: [null,"greenhouse board","x"][rnd(3)], salary_min: rnd(3) ? null : 40000 + rnd(9) * 10000, description: ["Python data","React",null][rnd(3)], min_experience_years: rnd(2) ? null : rnd(8), max_experience_years: rnd(2) ? null : 3 + rnd(8),
+  // The populated pair, stated on every even row and NULL on every odd one (25 Dec 2026). The old pair below is still
+  // seeded because production still carries it - and it is NULL on every active row there, which is why a years clause
+  // built on it filters nothing. Deterministic, not rnd(): the years cell names rows by index, and a generator that
+  // moved them would make the cell assert whatever the seed happened to produce.
+  experience_years_min: i % 2 === 0 ? i % 10 : null, experience_years_max: i % 2 === 0 ? (i % 10) + 2 : null,
   job_type: [null,"full-time","internship","contract"][rnd(4)], verified: [true,false,null][rnd(3)], posted_at: rnd(6) ? new Date(Date.UTC(2026,10,1+rnd(25))).toISOString() : null,
   source_type: [null,"ats",HIDDEN_SOURCE_TYPE,"hidden","direct"][rnd(5)], is_active: rnd(10) > 0, status: rnd(10) ? "active" : "closed" }));
 const opened: PGlite[] = []; afterEach(async () => { while (opened.length) await opened.pop()!.close(); });
 async function setup(sqlOverride?: string) {
   const db = new PGlite(); opened.push(db); await db.exec("create role anon; create role authenticated; create role service_role;");
   await db.exec(`create table public.jobs(id uuid primary key,title text,company text,company_slug text,location text,category text,job_type text,remote bool,remote_scope text,country_code text,source text,source_type text,salary_min int,description text,min_experience_years int,max_experience_years int,experience_years_min int,experience_years_max int,posted_at timestamptz,is_active bool,status text,verified bool);`);
-  for (const r of rows) await db.query("insert into public.jobs(id,title,company,location,remote,remote_scope,job_type,verified,posted_at,source_type,is_active,status,category,country_code,source,salary_min,description,min_experience_years,max_experience_years) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)", [r.id,r.title,r.company,r.location,r.remote,r.remote_scope,r.job_type,r.verified,r.posted_at,r.source_type,r.is_active,r.status,r.category,r.country_code,r.source,r.salary_min,r.description,r.min_experience_years,r.max_experience_years]);
+  for (const r of rows) await db.query("insert into public.jobs(id,title,company,location,remote,remote_scope,job_type,verified,posted_at,source_type,is_active,status,category,country_code,source,salary_min,description,min_experience_years,max_experience_years,experience_years_min,experience_years_max) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)", [r.id,r.title,r.company,r.location,r.remote,r.remote_scope,r.job_type,r.verified,r.posted_at,r.source_type,r.is_active,r.status,r.category,r.country_code,r.source,r.salary_min,r.description,r.min_experience_years,r.max_experience_years,r.experience_years_min,r.experience_years_max]);
   await db.exec(`create or replace function public.jobs_without_excluded_skills(p_excluded text[]) returns setof public.jobs language sql as $$ select * from public.jobs where title <> all(p_excluded) $$;`);
   await db.exec(sqlOverride ?? fs.readFileSync(SQL_PATH, "utf8"));
   return db;
@@ -110,6 +115,26 @@ describe("capture covers the route's real filter block", () => {
     }
     console.log("branches", CASES.length, seen.join(" "));
   }, 120000);
+  it("the years cases read the populated pair, not the empty one", async () => {
+    // #3592 repointed the clause to experience_years_min/max and updated the table and the allow-list, but the INSERT
+    // still seeded only the old pair - which is NULL on every production row. With the populated pair also NULL here,
+    // the years cases passed on a null-tolerant clause that admits everything: a wrong mapping on the pair production
+    // actually states (170,846 rows, 22.58%) would have passed this file. This cell is the one that fails when the
+    // clause reads a column nothing states.
+    const db = await setup();
+    const { q, ast } = rec(); applySearchFilters(q, { ...base, requiredYears: { min: 2, max: 5 } });
+    const got = await capture(db, ast());
+    const visible = (r: any) => (r.source_type === null || r.source_type !== HIDDEN_SOURCE_TYPE) && r.is_active && r.status === "active";
+    const inside = rows.find((r, i) => i % 2 === 0 && i % 10 <= 5 && visible(r))!;
+    const outside = rows.find((r, i) => i % 2 === 0 && i % 10 >= 6 && visible(r))!;
+    expect(inside, "a visible row stating years inside the range").toBeTruthy();
+    expect(outside, "a visible row stating years above it").toBeTruthy();
+    expect(got, "a row whose stated range is inside 2-5 is served").toContain(inside.id);
+    expect(got, "a row stating 6-9 years is not served under a 2-5 filter").not.toContain(outside.id);
+    // And it filtered: the answer is a strict subset of the visible rows. Over a NULL populated pair the clause admits
+    // every row, so this is the assertion that a wrong mapping cannot survive.
+    expect(got.length).toBeLessThan(ordered(() => true).length);
+  }, 60000);
   it("fails closed: unsupported builder method / grammar / oversize AST / bad column", async () => {
     const { q } = recorder(); expect(() => q.textSearch("title", "x")).toThrow(/unsupported query method/);
     expect(() => parseOrClause("title.cs.{a}")).toThrow(/unsupported filter term/);
