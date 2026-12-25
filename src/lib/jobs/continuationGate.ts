@@ -20,6 +20,13 @@ const FILTER_PARAMS = [
   // so the recommended route paged and built continuation pools as if nothing had been asked for (owner report, 12 Dec).
   "industriesInclude", "industriesExclude", "roleTrack", "excludeStaffing", "excludeClearance", "excludeCitizenOnly",
   "yearsMin", "yearsMax", "excludedSkills",
+  // Explicit picks the client sends that this list missed (audit, 25 Dec). A request whose only filter was one of these
+  // counted as unfiltered, so the route ranked it like the plain feed: no continuation, no db paging, and a Product pick
+  // over 10,126 Product rows could end after one card. countryCode is left out on purpose: the client sends the SAVED
+  // country under that name, and a saved preference only ranks.
+  "jobFunctionCategory", "jobFunctionSection", "jobFunctionPill",
+  "q", "search", "yearsBands",
+  "companyTypesInclude", "companyTypesExclude", "excludeTitle", "includeCompany", "excludeCompany",
 ] as const;
 
 export function hasExplicitFilterParams(searchParams: URLSearchParams): boolean {

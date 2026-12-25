@@ -9,6 +9,16 @@ describe("continuation gate", () => {
     expect(hasExplicitFilterParams(q("page=1&pageSize=25&category=all&level="))).toBe(false);
     expect(hasExplicitFilterParams(q("experience=All Experience"))).toBe(false);
   });
+  it("counts a job-function pick, a keyword and the other explicit params as filters (audit, 25 Dec)", () => {
+    for (const k of ["jobFunctionCategory=Product", "jobFunctionSection=Product%20Management", "jobFunctionPill=Product%20Manager",
+      "q=java", "search=java", "yearsBands=0-2", "companyTypesInclude=%5B%22startup%22%5D", "excludeTitle=intern",
+      "includeCompany=Acme", "excludeCompany=Acme"]) {
+      expect(hasExplicitFilterParams(q(k)), k).toBe(true);
+    }
+    expect(hasExplicitFilterParams(q("jobFunctionCategory=all&q="))).toBe(false);
+    // The saved country travels as countryCode and only ranks, so it is not an explicit filter.
+    expect(hasExplicitFilterParams(q("countryCode=IN"))).toBe(false);
+  });
   const base = { flagOn: false, hasCachedIds: false, explicitFilters: true, matchedCount: 1, pageSize: 25 };
   it("builds the pool for an underfilled explicit-filter list without the flag", () => {
     expect(continuationPoolActive(base)).toBe(true);
