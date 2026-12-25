@@ -118,7 +118,8 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     expect(flat(search)).toContain("scoreRevision: (isPro || userId) && sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) !== null ? scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers) : null,");
     expect(flat(search)).toContain("scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
     expect(flat(search)).toContain("matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,");
-    expect(flat(pro)).toContain("scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    // Score issue, 25 Dec 2026: the detail scores the resolved body (`scoredRow`), as both list branches do.
+    expect(flat(pro)).toContain("scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(scoredRow, true, scoredAt, displayAnswers),");
     expect(flat(pro)).toContain("...scoreFields,");
     // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap. The
     // property this guards is unchanged - one number from the same inputs at one instant - so the assertion follows

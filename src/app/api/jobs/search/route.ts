@@ -11,7 +11,7 @@ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { hasResumeSignals } from "@/lib/jobs/recommendations";
 import { PRO_SELECT, PRO_SELECT_STAR, isUndefinedColumnError } from "@/lib/jobs/proSearchSelect";
-import { readStoredDescriptions, resolveDescriptionRead, storedReadFromText } from "@/lib/jobs/descriptionRead";
+import { readStoredDescriptions, storedReadFromText, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsKeysEnabled, EXCLUDED_SKILLS_KEYS_FLAG, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -530,9 +530,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       if (rowsRead.length > 0 && readsScoreInputs) {
         const descMap = await withDbTiming(readStoredDescriptions(supabaseAdmin, rowsRead.map((row) => row.id)));
         for (const row of rowsRead) {
-          const descriptionRead = resolveDescriptionRead(row.description, descMap.get(row.id));
-          row.description = descriptionRead.text;
-          row.descriptionState = descriptionRead.state;
+          hydrateScoreInputRow(row, descMap.get(row.id));
         }
       }
 
@@ -2825,16 +2823,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // and a null value under it is `none` rather than a failure. It resolves through the same function as the
         // separate read, so the search page and the pro page cannot state different things about one posting.
         for (const r of rows as any[]) {
-          const descriptionRead = resolveDescriptionRead(r.description, storedReadFromText(r.job_descriptions?.description_text));
-          r.description = descriptionRead.text;
-          r.descriptionState = descriptionRead.state;
+          hydrateScoreInputRow(r, storedReadFromText(r.job_descriptions?.description_text));
         }
       } else {
         const pageDescMap = await withDbTiming(readStoredDescriptions(supabaseAdmin, rows.map((r: any) => r.id)));
         for (const r of rows as any[]) {
-          const descriptionRead = resolveDescriptionRead(r.description, pageDescMap.get(r.id));
-          r.description = descriptionRead.text;
-          r.descriptionState = descriptionRead.state;
+          hydrateScoreInputRow(r, pageDescMap.get(r.id));
         }
       }
     }

@@ -205,3 +205,41 @@ describe("the same job scored through /jobs and through /api/jobs/pro", () => {
     expect(withBody).not.toBe(withoutBody);
   });
 });
+
+// Score issue, 25 Dec 2026 (owner: "card aur detail pe same number"). The detail opens through GET ?id=, and that branch
+// was left out of the 24 Dec fix: it resolved the body for the returned object and scored the raw row. The two branches
+// returned different numbers and different revisions for the same job, so the detail dropped the card's number and
+// reconcileFeedWithDetail then overwrote the card with the detail's.
+const proDetail = async () => {
+  vi.resetModules();
+  const proGet = (await import("@/app/api/jobs/pro/route")).GET;
+  const res = await proGet(
+    new Request(`https://careermonke.test/api/jobs/pro?id=${JOB_ID}`, { headers: { authorization: `Bearer ${TOKEN}` } }),
+  );
+  return (await res.json())?.job ?? null;
+};
+const proListRow = async () => {
+  vi.resetModules();
+  const proPost = (await import("@/app/api/jobs/pro/route")).POST;
+  const res = await proPost(
+    new Request("https://careermonke.test/api/jobs/pro", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ ids: [JOB_ID] }),
+    }),
+  );
+  return (await res.json())?.jobs?.[0] ?? null;
+};
+
+describe("the detail read (GET ?id=) scores the same body as the list", () => {
+  it("prints the list's number, under the list's revision, with the list's parts", { timeout: 30000 }, async () => {
+    const detail = await proDetail();
+    const listed = await proListRow();
+    expect(detail?.matchScore).not.toBeNull();
+    expect(detail.matchScore).toBe(listed.matchScore);
+    // The revision covers the body, so equal revisions are what lets the page keep the card's number on the detail.
+    expect(detail.scoreRevision).toBe(listed.scoreRevision);
+    expect(detail.matchBreakdown?.shares).toBeTruthy();
+  });
+});
+

@@ -25,7 +25,7 @@ import { evaluateCompanyProfileFreshness } from "@/lib/company-profile/enrichmen
 import { isEligibleCompanyJob, sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
-import { readStoredDescriptions, resolveDescriptionRead } from "@/lib/jobs/descriptionRead";
+import { readStoredDescriptions, resolveDescriptionRead, scoreInputRow } from "@/lib/jobs/descriptionRead";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/pro" } });
 
@@ -395,15 +395,19 @@ export async function GET(req: Request) {
     const isInactive = Boolean(row.is_active === false || row.status === "expired" || row.status === "closed");
     const singleDescriptionRead = resolveDescriptionRead(job.description, descMap.get(job.id));
     const resolvedSingleDesc = singleDescriptionRead.text;
-    const scoreFields = proScoreFields(row, displayAnswers, scoredAt);
+    // The detail read scores the body the reader sees, as both list branches do (score issue, 25 Dec 2026). The body
+    // resolver supplied the text for the returned object; the score, the revision and the breakdown were still made
+    // from the raw row, whose column is empty on most rows, so the detail printed a lower number than the card.
+    const scoredRow = scoreInputRow(row, descMap.get(job.id));
+    const scoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt);
     const formattedJob = {
       ...job,
       companyProfile: job.company_id ? profileMap.get(job.company_id) || null : null,
       description: resolvedSingleDesc,
       descriptionState: singleDescriptionRead.state,
-      scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
+      scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(scoredRow, true, scoredAt, displayAnswers),
       ...scoreFields,
-      matchBreakdown: scoreFields.matchScore === null ? null : sharedDisplayBreakdown(row, displayAnswers, true, scoredAt),
+      matchBreakdown: scoreFields.matchScore === null ? null : sharedDisplayBreakdown(scoredRow, displayAnswers, true, scoredAt),
       role_category: job.role_category || detectRoleCategory(job.title, job.category, job.skills),
       top_keywords: Array.isArray(job.top_keywords) && job.top_keywords.length > 0
         ? job.top_keywords.slice(0, 8)

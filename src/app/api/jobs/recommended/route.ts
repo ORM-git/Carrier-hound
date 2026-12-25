@@ -114,7 +114,7 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
-import { readStoredDescriptions, resolveDescriptionRead, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
+import { readStoredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -4079,9 +4079,7 @@ async function getHandler(
         serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length}"`);
       }
       for (const row of paginatedJobs as any[]) {
-        const descriptionRead = resolveDescriptionRead(row.description, descMap.get(String(row.id)));
-        row.description = descriptionRead.text;
-        row.descriptionState = descriptionRead.state;
+        hydrateScoreInputRow(row, descMap.get(String(row.id)));
       }
       serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},refill=${uncovered.length}"`);
     }

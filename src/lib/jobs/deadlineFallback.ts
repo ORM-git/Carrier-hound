@@ -26,7 +26,7 @@ import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edg
 import { eligibilityIndexedFilter } from "@/lib/jobs/eligibilityPredicate";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
-import { readStoredDescriptions, resolveDescriptionRead, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
+import { readStoredDescriptions, resolveDescriptionRead, scoreInputRow, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
@@ -653,9 +653,26 @@ export async function cheapDegradedResponse(
     // score the window once and order it by the number each card will print, recency breaking ties and the read order
     // breaking those. The cursor below still mints from `rows`, the read's last row, so the walk continues where the
     // read ended rather than where this page's order ended.
+    // The posting text, from the table this path already reads for the score and from `job_descriptions` when the
+    // column is empty - the same rule `resolveDescription` gives the ranked feed and search, so the three paths agree.
+    // Read BEFORE the window is scored (score issue, 25 Dec 2026): it used to be read after, so every number on a
+    // fallback page was the job scored on no text at all while the detail scored the body. Same rows, same read, moved.
+    const descIds = servedRows.map((r: any) => String(r.id)).filter(Boolean);
+    const descRead = servedRows.length > 0
+      ? await withinBudget(
+          readStoredDescriptions(admin, descIds),
+          Math.min(DESCRIPTION_HYDRATE_MS, fallbackRoomMs())
+        )
+      : null;
+    // A budget that ran out used to hand back an empty map, which this path then served as "no description" on every
+    // row. It is now `unavailable` per id, so the page can word the absence for what it is.
+    const descMap = descRead ?? unavailableStoredMap(descIds);
+    // Scored on the body the card is built from; the row itself is left as read, so the description state below
+    // still says where the text came from. The revision hashes the same scored row.
+    const scoredRowOf = (row: any): any => scoreInputRow(row, descMap.get(String(row.id)));
     const scoreByRow = new Map<any, number | null>();
     const scoreOf = (row: any): number | null => {
-      if (!scoreByRow.has(row)) scoreByRow.set(row, scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null);
+      if (!scoreByRow.has(row)) scoreByRow.set(row, scoreAnswers ? sharedDisplayScore(scoredRowOf(row), scoreAnswers, proShape, scoredAt) : null);
       return scoreByRow.get(row) ?? null;
     };
     const windowScored = servedRows.map((row: any, index: number) => ({ row, index, score: scoreOf(row) }));
@@ -667,18 +684,6 @@ export async function cheapDegradedResponse(
       return a.index - b.index;
     });
     const servedOrdered = windowScored.map((entry) => entry.row);
-    // The posting text, from the table this path already reads for the score and from `job_descriptions` when the
-    // column is empty - the same rule `resolveDescription` gives the ranked feed and search, so the three paths agree.
-    const descIds = servedOrdered.map((r: any) => String(r.id)).filter(Boolean);
-    const descRead = servedOrdered.length > 0
-      ? await withinBudget(
-          readStoredDescriptions(admin, descIds),
-          Math.min(DESCRIPTION_HYDRATE_MS, fallbackRoomMs())
-        )
-      : null;
-    // A budget that ran out used to hand back an empty map, which this path then served as "no description" on every
-    // row. It is now `unavailable` per id, so the page can word the absence for what it is.
-    const descMap = descRead ?? unavailableStoredMap(descIds);
     const openRowSet = new Set(openRowIdsForPage(servedOrdered, { enabled: opensRows, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
     const jobs = servedOrdered.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
@@ -694,7 +699,7 @@ export async function cheapDegradedResponse(
       const rowScore = scoreOf(row);
       const scoreFields = {
         matchScore: rowScore,
-        scoreRevision: rowScore === null ? null : scoreInputRevision(row, proShape, scoredAt, scoreAnswers),
+        scoreRevision: rowScore === null ? null : scoreInputRevision(scoredRowOf(row), proShape, scoredAt, scoreAnswers),
         scoreBasis: scoreBasisOf(rowScore),
       };
       const salaryText = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "";
