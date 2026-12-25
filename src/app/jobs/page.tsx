@@ -3166,6 +3166,40 @@ function JobsPageInner() {
   }, [activeTab, savedApps, appliedApps, liveJobs, resolvedJobsMap, isPro]);
 
 
+  /**
+   * Whether the reader has narrowed the list themselves - any filter, or the field they picked (25 Dec 2026).
+   *
+   * Declared above the feed memo because the memo runs before the filter badge's own count, which is computed further
+   * down the component.
+   *
+   * `selectedCategory` is deliberately NOT part of it. That field is one the page writes for itself: the demo's own
+   * category seed and the filter sync both set it (the pricing return writes the tour's category into it and rewrites
+   * the query string), so counting it would read the page's own write as the reader narrowing the feed and drop the
+   * tour's open row - the exact state `guestDemoFunnel`, `demoFunnelA11y` and `demoCategorySwitch` pin as one that must
+   * survive. The reader's own category pick does count, because since 24 Dec the bar writes it as the job-function
+   * pick below (and sets `category` alongside it, which is why the pick is the signal and the legacy field is not).
+   */
+  const readerNarrowedFeed = Boolean(
+    search.trim() ||
+      selectedJobFunction.category ||
+      selectedJobFunction.section ||
+      selectedJobFunction.pill ||
+      selectedCountryCode ||
+      selectedLocation ||
+      selectedLevel ||
+      selectedJobType ||
+      selectedWorkModel ||
+      remoteOnly ||
+      (selectedDatePosted && selectedDatePosted !== "all" && selectedDatePosted !== "Any time") ||
+      (selectedExperience && selectedExperience !== "all" && selectedExperience !== "All Experience") ||
+      selectedSalaryMin ||
+      selectedSourceType ||
+      selectedCompany ||
+      selectedExcludedTitles.length ||
+      selectedIncludedCompanies.length ||
+      selectedExcludedCompanies.length
+  );
+
   // Filtered Jobs based on activeTab, client-side secondary filters, and hidden ids
   const filteredJobs = useMemo(() => {
     // Demo (owner, 14 Dec): the rows the demo session minted are already scoped to the chosen category and already
@@ -3186,7 +3220,16 @@ function JobsPageInner() {
     // The post-onboarding demo: its own unmasked ten while the tour runs, and the masked feed again if the read
     // cannot answer (already demoed, flag off, expired token) - the reader is never left on an empty page.
     if (postDemo === "tour" && postDemoFeed.rows.length) return postDemoFeed.rows;
-    if (demo && demoPhase === "post_pricing" && demoFeed.topRow) {
+    // The tour's open row is a promotion, and it does not outrank the reader's own pick (25 Dec 2026). It was pinned
+    // to the top of EVERY category page: signed in as a Free reader on build 503651c1, the same semiconductor card -
+    // "Senior Serdes Characterization & Post-Silicon Validation Engineer", K2 Space - was the first card on both
+    // ?jobFunctionCategory=Product and ?jobFunctionCategory=Healthcare, while the route's own first row on each page
+    // was a Product job (Paytm, Product Manager) and a Healthcare job (CureBay, Pool Pharmacist) and that card was in
+    // NEITHER response. So the row is not mis-tagged and nothing was mis-classified: it is the demo's open card, and
+    // it simply does not belong in the list the reader asked for. Owner, 14 Dec: the category the reader picked
+    // decides what the list is. On the unfiltered feed the promotion stands - that is the state the funnel exists to
+    // end in - and a filtered page still carries the route's own open row, so nothing is lost by dropping it here.
+    if (demo && demoPhase === "post_pricing" && demoFeed.topRow && !readerNarrowedFeed) {
       const openJob = demoFeed.topRow;
       return [openJob, ...liveJobs.filter((job) => job.id !== openJob.id)];
     }
@@ -3339,6 +3382,7 @@ function JobsPageInner() {
     demoResolved,
     fallbackRows,
     selectedCategory,
+    readerNarrowedFeed,
   ]);
 
   const displayedJobs = filteredJobs;

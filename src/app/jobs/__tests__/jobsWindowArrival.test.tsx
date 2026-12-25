@@ -152,6 +152,35 @@ describe("a reader the gate served with a category already picked", () => {
     });
   });
 
+  it("the tour's open row does not sit above a category the reader picked", async () => {
+    // 25 Dec 2026, from the live Free session on build 503651c1: the first card on BOTH ?jobFunctionCategory=Product and
+    // ?jobFunctionCategory=Healthcare was the same semiconductor role (K2 Space, "Senior Serdes Characterization &
+    // Post-Silicon Validation Engineer"), and that row was in NEITHER feed response - the route's own first rows were a
+    // Product job and a Healthcare job. It is the tour's open card, prepended to every list whatever the reader picked.
+    // The row is not mis-tagged and nothing is mis-classified; the promotion simply outranked the pick.
+    localStorage.setItem("cm.demo.tourDone.v1", "1");
+    setCookie("cm_demo_window", "1");
+    setCookie("cm_demo_category", "engineering");
+    stubDemoRoutes();
+    h.transport = async () => ({
+      jobs: [{ ...fixtureJob(2), id: "live-1", title: "Live Product Manager" } as any],
+      totalCount: 1,
+      hasNextPage: false,
+      nextCursor: null,
+    });
+    window.history.replaceState(null, "", "/jobs?jobFunctionCategory=Product");
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.body.textContent).toContain("Live Product Manager"));
+    const text = document.body.textContent || "";
+    const live = text.indexOf("Live Product Manager");
+    const tour = text.indexOf("Demo Role d-1");
+    expect(live, "the reader's own list is on screen").toBeGreaterThanOrEqual(0);
+    // Either the tour's card is gone from a filtered list, or it is below the reader's own rows - never above them.
+    if (tour >= 0) expect(tour, "the tour's open card outranks the reader's pick").toBeGreaterThan(live);
+  });
+
   // The half that keeps the test above honest: without the gate's mark, a signed-in unpaid reader is exactly where they
   // were - the ordinary feed, no demo window, no demo reads.
   it("leaves a reader without the mark on the ordinary feed", async () => {
