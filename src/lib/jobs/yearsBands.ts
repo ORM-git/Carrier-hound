@@ -65,6 +65,21 @@ function bandClause(band: RequiredYearsRange): string | null {
 }
 
 /**
+ * The rows that state no years at all: both bounds NULL.
+ *
+ * Why this exists (25 Dec 2026): 21 of the newest 25 rows state no years, so a band that only asks for stated overlap
+ * answers an empty page over a corpus of hundreds of thousands, and an empty page with no rung named is indistinguishable
+ * from "there are no such jobs". The band is a preference, so it gives way: the stated matches come first, and the rows
+ * that state nothing are served BELOW them, carrying the rung that says so.
+ *
+ * Read this as ordering and one definition, NOT as a row-count fix. `buildRequiredYearsClause` already admits a row whose
+ * bounds are NULL - for "8+" it emits `or(max_experience_years.is.null,max_experience_years.gte.8)`. What excludes the
+ * unstated rows today is `STATES_YEARS`, which `yearsBandsOrExpression` conjoins with the band. The clause below is the
+ * same fact stated once, for the rung that serves those rows on purpose.
+ */
+export const UNSTATED_YEARS_CLAUSE = "and(min_experience_years.is.null,max_experience_years.is.null)";
+
+/**
  * `and(...)` expression: the row states years AND its stated range overlaps any selected band.
  *
  * Null when nothing is selected. Rows with no stated years do not match - see STATES_YEARS above, and the flag's
@@ -74,6 +89,17 @@ export function yearsBandsOrExpression(bands: string[]): string | null {
   const clauses = bands.map((b) => bandClause(YEARS_BANDS[b])).filter((c): c is string => Boolean(c));
   if (!clauses.length) return null;
   return `and(${STATES_YEARS},or(${clauses.join(",")}))`;
+}
+
+/**
+ * The expression for the rung that gives the band away: the stated matches AND the rows that state nothing, so a narrow
+ * band cannot answer an empty page while unstated rows sit in the table. Null when no band is selected, which keeps the
+ * rung from being planned for a request that never set one.
+ */
+export function yearsBandsWithUnstatedExpression(bands: string[]): string | null {
+  const stated = yearsBandsOrExpression(bands);
+  if (!stated) return null;
+  return `${stated},${UNSTATED_YEARS_CLAUSE}`;
 }
 
 /**

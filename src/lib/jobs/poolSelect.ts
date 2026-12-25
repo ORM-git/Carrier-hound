@@ -34,7 +34,11 @@ export type PoolSelectOptions = {
 
 const BASE_COLUMNS =
   "id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type, salary_text, " +
-  "salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code";
+  "salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code, " +
+  // The experience pair (25 Dec 2026). The band filter and the card's years chip both read it, and without it in the pool
+  // a band could only be applied in SQL: the pool is what the page is built from, so a column the page asks about has to
+  // be in the read that produces the page.
+  "min_experience_years, max_experience_years";
 
 const PUBLIC_COLUMNS =
   "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, " +
