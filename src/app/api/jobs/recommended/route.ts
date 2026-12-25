@@ -3368,11 +3368,11 @@ async function getHandler(
         // this rung has to drop that predicate and exclude it, or its query is the strict one again. Which of the two
         // the rung gives way on is decided by which one the reader set; a request that carries both keeps the legacy
         // behaviour, because that is the older, better-tested shape.
-        category: {
-          filters: { category: "" },
-          excludeStrict: explicitCategory ? "category" : "job_function",
-          dropJobFunction: !explicitCategory && Boolean(jobFunctionDirect) && jobFunctionPickResolves(jobFunctionDirect),
-        },
+        category: { filters: { category: "" }, excludeStrict: "category" },
+        // A pick from the sheet, in its own slot (25 Dec 2026, owner-facing rule: a resolved pick must not answer an
+        // empty page, and the rung that gives way must be the one the reader set). It drops the job-function predicate
+        // and excludes the strict rows, so what it can return is a row the pick did not serve.
+        job_function: { filters: {}, excludeStrict: "job_function", dropJobFunction: true },
         date: { filters: { date: "" }, excludeStrict: "date" },
         job_type: { filters: { jobType: "" }, excludeStrict: "job_type" },
         // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the
@@ -3395,7 +3395,9 @@ async function getHandler(
         // The category gives way second to last, after place and before country (settled 14 Dec). A pick made from the
         // job-function sheet is the reader's category too: `strictFilters.category` is only the legacy spelling of it,
         // and asking for the rung off that one left a sheet pick with no category rung at all (25 Dec 2026).
-        category: explicitCategory || (Boolean(jobFunctionDirect) && jobFunctionPickResolves(jobFunctionDirect)),
+        category: explicitCategory,
+        // A name the taxonomy does not know plans nothing: there is nothing to give up, because the pick means nothing.
+        job_function: Boolean(jobFunctionDirect) && jobFunctionPickResolves(jobFunctionDirect),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
         // The ladder owns the rung -> relaxation name mapping, so a rung can never be planned under one name and

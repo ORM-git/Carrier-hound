@@ -65,6 +65,12 @@ export const LADDER_RUNGS = [
   // for. No divider and no banner - the owner's standing no-label rule - the row's own pill says it.
   "work_model",
   "category",
+  // A pick made from the job-function sheet is the reader's own statement of what they want, the same claim `category`
+  // makes for the legacy `?category=` spelling - so it sits beside it, after every softer filter and just before the
+  // feed leaves the country (25 Dec 2026). It is a rung of its own rather than the category rung wearing the pick's
+  // value: the rung that gives way has to be the one the reader actually set, or the row's pill names a filter he never
+  // used. The two are never planned together - `category` only from `?category=`, this one only from a pick.
+  "job_function",
   "other_countries",
 ] as const;
 
@@ -79,6 +85,7 @@ export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
   // The rung and the contract now use the same word (owner, 16 Dec, via main): the data must say what was actually
   // loosened, because that is what makes a relaxed row reversible. Old cursors carry "role"; the route maps it on read.
   category: "category",
+  job_function: "job_function",
   other_countries: "other_countries",
 };
 
@@ -110,6 +117,7 @@ export const RUNG_LABEL: Record<LadderRung, string> & { date: string } = {
   place: "Location",
   work_model: "Work model",
   category: "Category",
+  job_function: "Job function",
   other_countries: "Country",
 };
 

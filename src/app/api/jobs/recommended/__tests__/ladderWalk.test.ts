@@ -243,7 +243,7 @@ describe("page one that serves nothing steps the ladder", () => {
 // The corpus below is that shape without the date filter: every Product row is outside the reader's country, and the
 // row one rung away is a Sales row inside it. Strict read: nothing. The category rung has to find that row, name
 // itself, and say on the row that it gave way.
-describe("a job-function pick has a category rung", () => {
+describe("a job-function pick has a rung of its own", () => {
   const PRODUCT_US = job(UID(11), {
     title: "Product Manager", location: "San Francisco, United States", country_code: "US", country: "US",
     job_function_category: "Product", job_function_section: "Product Management",
@@ -263,14 +263,18 @@ describe("a job-function pick has a category rung", () => {
   });
   afterEach(() => { delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED; });
 
-  it("steps the category rung instead of answering an empty page with nothing to say", async () => {
+  it("steps the job_function rung instead of answering an empty page with nothing to say", async () => {
+    // A resolved pick with no rows of its own is not a typo: the reader asked for something real and the corpus is
+    // thin, so the page widens one rung and says which one. It is the job_function rung, not the legacy category one -
+    // the rung that gives way has to be the filter the reader actually set, or the row's pill names a filter he never
+    // used, and `?category=` would lose its own path (25 Dec 2026, main: the two are separate rungs).
     const pages = await walk("&jobFunctionCategory=Product&countryCode=IN");
     expect(pages[0].ids.length, `page one served nothing: ${render(pages)}`).toBeGreaterThan(0);
     expect(pages[0].ids).toEqual([SALES_IN.id]);
     // The page says which filter gave way, and the row says the same thing.
-    expect(pages[0].rungs).toEqual(["category"]);
-    expect(pages[0].labels).toEqual(["Category"]);
-    expect(pages[0].rowRungs).toEqual([["category"]]);
+    expect(pages[0].rungs).toEqual(["job_function"]);
+    expect(pages[0].labels).toEqual(["Job function"]);
+    expect(pages[0].rowRungs).toEqual([["job_function"]]);
     expectHonestPages(pages);
   });
 

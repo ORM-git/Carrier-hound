@@ -4549,14 +4549,18 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
   });
 
   it("does not plan the legacy category rung for a job-function pick", async () => {
-    // The rung clears `category`. A job-function request has none, so the rung would re-read the pick it already served.
+    // A pick from the sheet is not the legacy `?category=` filter. It steps the job_function rung, which drops the pick
+    // and names itself on the row; the legacy category rung stays unplanned here, because the rung that gives way has
+    // to be the filter the reader actually set and `?category=` keeps that path to itself (25 Dec 2026, main).
     useRows([otherFunction]);
     state.reads = [];
-    const { ids } = await ask("&jobFunctionCategory=Product");
-    expect(ids).toEqual([]);
+    const { ids, body } = await ask("&jobFunctionCategory=Product");
+    expect(ids).toEqual([otherFunction.id]);
+    expect(body.relaxed?.rungs ?? []).toEqual(["job_function"]);
+    expect(body.relaxed?.labels ?? []).toEqual(["Job function"]);
     const poolReads = state.reads.filter((r) => !isOpenRowRead(r));
-    // The strict pool and the other-countries rung, which is the only filter here that can give way.
-    expect(poolReads.length).toBe(2);
+    // The strict pool, the job_function rung, and the other-countries rung: the two filters this request can give way on.
+    expect(poolReads.length).toBe(3);
   });
 });
 

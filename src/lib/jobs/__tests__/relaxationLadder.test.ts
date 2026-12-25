@@ -5,14 +5,19 @@ import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { workModelExclusionClause } from "@/lib/jobs/jobFilters";
 
 describe("rung order", () => {
-  it("is job type, level, location, work model, category, country - the category second to last", () => {
+  it("is job type, level, location, work model, category, the pick's own rung, country", () => {
     // 20 Dec: `date` left the ladder - the tail keeps the reader's date window instead of clearing it, so a 24h search
     // no longer serves a four-day-old row through a date rung.
     // 24 Dec: the WORK MODEL came back (owner, via Claude and main), after place and before category. It was taken off
     // on 13 Dec because a relaxed work model answered a "Remote" chip with on-site rows and nothing said why; it
     // returns with the rule that made it safe - a rung's rows are the ones the strict filter did not admit, so the
     // reader's own list never carries an on-site row, and the widened row carries its own pill.
-    expect([...LADDER_RUNGS]).toEqual(["job_type", "seniority", "place", "work_model", "category", "other_countries"]);
+    // 25 Dec 2026: `job_function` is a rung of its own, immediately after `category`. A pick from the sheet and the
+    // legacy `?category=` filter are the same claim - the reader saying what he wants - so they relax in the same place,
+    // after every softer filter and before the feed leaves the country. Only one of the two is ever planned: a pick
+    // never plans `category`, and `?category=` never plans this one, so the order between them is the contract's, not a
+    // behaviour a reader can reach with both set.
+    expect([...LADDER_RUNGS]).toEqual(["job_type", "seniority", "place", "work_model", "category", "job_function", "other_countries"]);
     // A date flag is no longer plannable at all: the cast is what lets the old key be named, and the empty result is
     // the point.
     expect(planRungs({ date: true } as never)).toEqual([]);
@@ -40,11 +45,14 @@ describe("rung order", () => {
     expect(planRungs({ place: true, work_model: true, category: true })).toEqual(["place", "work_model", "category"]);
   });
 
-  it("keeps country last, with the category immediately before it", () => {
-    // The owner treats country as the hard edge: the feed may leave the country only after the category the reader
-    // picked has already given way, and even then only to worldwide/open-remote rows.
+  it("keeps country last, with the reader's own statement immediately before it", () => {
+    // The owner treats country as the hard edge: the feed may leave the country only after the statement the reader
+    // made has already given way, and even then only to worldwide/open-remote rows.
+    // That statement has two spellings since 25 Dec 2026 - the legacy `?category=` filter and a pick from the
+    // job-function sheet - and they are separate rungs. Only one of the two is ever planned, so what has to hold is
+    // that the last rung before country is one of them, not that it is the legacy one by name.
     expect(LADDER_RUNGS[LADDER_RUNGS.length - 1]).toBe("other_countries");
-    expect(LADDER_RUNGS[LADDER_RUNGS.length - 2]).toBe("category");
+    expect(["category", "job_function"]).toContain(LADDER_RUNGS[LADDER_RUNGS.length - 2]);
   });
 
   it("plans only the filters this request actually set, in ladder order", () => {
