@@ -152,8 +152,13 @@ export const RELAXED_PILL = "Broader match";
  * Owner, 14 Dec: a degraded answer that carries rows used to render as if it were the normal list - the flag was only
  * set when the fallback came back empty, so the page could not tell. The decision is that the reader is never told the
  * word "degraded" and never shown a banner: the rows themselves say it, with the pill every other widened row already
- * carries. This is the relaxation name for that, and it is not a ladder rung - no filter gave way, the query itself was
- * cheaper than the one asked for.
+ * carries. This is the relaxation name for that, and it is not a ladder rung: it means the query was cheaper than the one
+ * asked for, NOT that a filter gave way.
+ *
+ * That distinction is load-bearing (25 Dec 2026). The fallback rebuilds its own query, so a filter it does not carry is
+ * silently gone - the years band was one, and a `0-1` request served `6+` rows marked only `slow_search`, which claims no
+ * filter gave way. So a filter this path cannot carry is named as the rung it is, and a filter it can carry is carried.
+ * This name is only honest about the read being cheaper.
  */
 export const DEGRADED_RELAXATION = "slow_search";
 

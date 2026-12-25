@@ -299,6 +299,43 @@ describe("a job-type filter survives the pool timing out", () => {
   });
 });
 
+describe("a years band survives the pool timing out", () => {
+  /* 25 Dec 2026, live on a Pro reader: yearsBands=0-1 at 25 rows answered 200 with degraded: pool-timeout-fallback and
+     served rows stating 6+ and 5+. That reason is set from the route's own cheap read (route.ts buildCheapRecentQuery),
+     not from cheapDegradedResponse - which only runs when the whole handler expires. The cheap read's plan carries
+     category, salary, job type and location, and the band was not in it, so the band was never asked for, and the row
+     said only `slow_search`, whose documented meaning is "no filter gave way". Same defect as the location, salary and
+     job-type cells above, same seam: the pool read is delayed past its budget, the cheap read answers, and the served
+     rows have to obey the band. The out-of-band rows are NEWEST, so an unbanded read is visibly wrong. */
+  it("serves only rows whose stated range overlaps the band", async () => {
+    const hour = 3600e3;
+    const mk = (id: string, lo: number | null, hi: number | null, ageHours: number) => job(id, {
+      title: `Frontend Developer ${id}`,
+      location: "Bengaluru, India", country_code: "IN", country: "IN",
+      experience_years_min: lo, experience_years_max: hi,
+      posted_at: new Date(base + ageHours * hour).toISOString(),
+    });
+    const senior = Array.from({ length: 40 }, (_, i) => mk(`sen-${i}`, 6, null, i + 1));   // newest, states 6+: outside 0-1
+    const junior = Array.from({ length: 40 }, (_, i) => mk(`jun-${i}`, 0, 1, i + 100));    // older, states 0-1
+    const rows = [...senior, ...junior];
+    state.tables = {
+      jobs: rows, jobs_public: rows, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
+    };
+    state.poolDelayMs = 4500;
+    try {
+      const { status, body } = await call("&yearsBands=0-1");
+      expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
+      expect(body.jobs.length).toBeGreaterThan(0);
+      // The assertion is on the rows' own stated range, not on a flag: a row that states 6+ was not asked for.
+      const served = body.jobs.map((j: any) => j.id);
+      expect(served.filter((id: string) => id.startsWith("sen-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  });
+});
+
 describe("a row with no computed score carries no revision", () => {
   /* 21 Dec 2026: the route stamped scoreInputRevision unconditionally while matchScore comes from
      sharedDisplayScore, which returns null for a reader with no parsed resume. A pool-timeout row shipped

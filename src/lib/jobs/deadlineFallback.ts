@@ -31,6 +31,7 @@ import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields 
 import { openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { getSupabaseAdminClient, getRuntimeEnv } from "@/lib/ai/serviceHandler";
+import { EXPERIENCE_BANDS_FLAG, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
 import { displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyReaderClauses, readerClausePlan, type Carry, type ReaderFilter } from "@/lib/jobs/readerClauses";
@@ -446,6 +447,19 @@ export async function cheapDegradedResponse(
     const remoteOnly = params.get("remoteOnly") === "true";
     const dateParam = (params.get("datePosted") || params.get("date") || "").trim();
     const salaryFloor = Number.parseInt((params.get("salaryMin") || params.get("salary_min") || "").trim(), 10);
+    // The years band is CARRIED here, not dropped (25 Dec 2026). This path rebuilds its own query from the params it
+    // understands, and the band was not one of them: a `0-1` request that fell through to it was answered with 6+ and 5+
+    // rows, marked only `slow_search`, whose meaning is "the query was cheaper", not "a filter gave way". So the reader
+    // was served rows their filter excluded and told nothing. The band is a clause this read can carry, so it carries it.
+    const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
+      ? yearsBandsOrExpression(parseYearsBands(params.get(YEARS_BANDS_PARAM)))
+      : null;
+    // jobs_public has neither experience column, so a band cannot be applied on it. That IS a filter giving way, and this
+    // path names what it gives up, so it goes into the header rather than disappearing.
+    // Both tables carry the pair since 25 Dec 2026: jobs_public gained experience_years_min/max at 16:15:45Z (verified
+    // through the view). Excluding it here would refuse a band this read can apply, on the exact path a Free reader
+    // reaches - and name `experience` as dropped when it was not.
+    const bandCarried = Boolean(yearsBandsExpr);
     const eligibilityCodes = normalizeEligibleCountries([countryCodeParam, countryParam].filter(Boolean)).codes;
     const eligibilityNames = countryParam ? [countryParam] : [];
     // What this read still cannot carry, named instead of hidden. The rung vocabulary is the ladder's own, so the page
@@ -479,6 +493,9 @@ export async function cheapDegradedResponse(
     for (const filter of readerClausePlan("deadline", {}, deadlinePlanOverrides).dropped) {
       if (readerSetFilters.includes(filter)) droppedFilters.push(filter as Relaxation);
     }
+    // No `experience` entry in droppedFilters: both tables carry the pair since 25 Dec 2026 (jobs_public gained
+    // experience_years_min/max at 16:15:45Z), so this read can always apply a band it parsed. Naming a drop here would
+    // be the same lie pointing the other way - telling the reader a filter gave way when it did not.
     // The country is NOT listed here, and this is the one thing on this path that is a report rather than a widening.
     // The reader's country still bounds this read - it goes into eligibilityIndexedFilter below, exactly as it does on
     // the pool - so a header saying "Country" gave way told the reader their country filter had been dropped when it had
@@ -549,6 +566,10 @@ export async function cheapDegradedResponse(
       for (const step of plan.steps) {
         if (step.filter === "job_type" || step.filter === "seniority") applied.push(step.filter as Relaxation);
       }
+      // The band rides this read, after every other clause is on it. Carrying it can make this path answer empty on a
+      // sparse band, and that is the correct outcome: an honest short page under a `0-1` filter beats a full page of
+      // `6+` under it. Filling a thin band deliberately is the ladder rung's job, and it says so on every row it serves.
+      if (bandCarried) withPlan = withPlan.or(yearsBandsExpr as string);
       const query = Promise.resolve(withPlan.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
