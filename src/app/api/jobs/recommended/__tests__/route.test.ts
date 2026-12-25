@@ -4657,6 +4657,25 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(ids.length, "the stated matches fill the page").toBe(50);
     expect(ids.every((id) => id.startsWith("stated-")), "no unstated row appears beside them").toBe(true);
     expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
+
+  it("stops after two extra rungs however many the reader's filters would plan", async () => {
+    // The other half of the change (25 Dec 2026): stepping while the page is short must not turn one request into a
+    // read per planned rung. This request plans five rungs (job type, place, category, job function, country) and the
+    // first one that serves is a one-row page, so an unbounded walk would read all five. The bound is two extra rungs,
+    // which is why the count here is four: the strict pool, the rung that served, and two more.
+    useRows([otherFunction]);
+    state.reads = [];
+    const { ids, body } = await ask("&jobFunctionCategory=Product&jobType=full-time&location=Hyderabad");
+    expect(ids).toEqual([otherFunction.id]);
+    expect((body.relaxed?.rungs ?? []).length, "one rung served the row, and it is the only one named").toBe(1);
+    // Counted by the read that serves a page (range 0..pageSize), not by the limit-1 probes that decide whether a rung
+    // can be promised: the bound is on page-serving reads. One rung served, two more may be tried, and the fourth is
+    // the one that would have to be read to prove the walk is bounded by the plan rather than by the budget.
+    const rungReads = state.reads.filter((r) => (r.calls || []).some((c: string) => /^range:0\.\.50$/.test(c)));
+    // Three page-serving rung reads at most (the one that served and two extra), plus the reserved-budget retry a rung
+    // read may take when it does not answer - never one per planned rung.
+    expect(rungReads.length, "never one page-serving read per planned rung").toBeLessThanOrEqual(4);
+    expect(rungReads.length).toBeGreaterThan(0);
   });
 
   it("does not plan the legacy category rung for a job-function pick", async () => {
@@ -4670,8 +4689,12 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(body.relaxed?.rungs ?? []).toEqual(["job_function"]);
     expect(body.relaxed?.labels ?? []).toEqual(["Job function"]);
     const poolReads = state.reads.filter((r) => !isOpenRowRead(r));
-    // The strict pool, the job_function rung, and the other-countries rung: the two filters this request can give way on.
-    expect(poolReads.length).toBe(3);
+    // The strict pool, the job_function rung, and then the short-page walk's extra reads: since 25 Dec a rung that
+    // serves fewer rows than a page keeps the walk going, so a one-row page is not the end of the list. The count is
+    // four (strict + job_function + two more), and the point of this cell is unchanged: the legacy `category` rung is
+    // not among the rungs this request gives way on.
+    expect(poolReads.length).toBe(4);
+    expect(body.relaxed?.rungs ?? []).toEqual(["job_function"]);
   });
 });
 
