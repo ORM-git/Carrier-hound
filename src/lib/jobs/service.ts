@@ -71,9 +71,10 @@ export interface LiveJob {
   location: string;
   date: string;
   salary: string;
-  /** Experience bounds (jobs.min/max_experience_years). Queryable, but nothing in this repo writes them; the card reads `experience` below instead. */
-  min_experience_years?: number | null;
-  max_experience_years?: number | null;
+  // No experience-bounds fields here (25 Dec 2026). The type used to offer min_experience_years / max_experience_years,
+  // which nothing in this repo writes and which are NULL on every active row; the card reads `experience` below, and
+  // jobFacts reads the populated pair (experience_years_min / experience_years_max) where it needs numbers. A field a
+  // type offers and nothing writes is how the next reader gets talked into using it.
   /**
    * The experience label both surfaces print, derived server-side from the job's full text (experienceFact) before a
    * lean row drops its description. Null when the server could not read the text; jobFacts then prints "0+ years".
