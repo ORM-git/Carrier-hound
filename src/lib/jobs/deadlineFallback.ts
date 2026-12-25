@@ -113,7 +113,7 @@ async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | nu
   }
 }
 
-import { parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
+import { jobFunctionFilterArgs } from "@/lib/jobs/jobFunctionFilterV3";
 
 /**
  * How long this path will wait for the posting text, in milliseconds.
@@ -308,6 +308,18 @@ export async function cheapDegradedResponse(
         503,
         LOCATION_VIEW_REFUSAL
       );
+    }
+    // The job function, resolved by the same function every other read uses (audit, 25 Dec): it resolves case, so
+    // "healthcare" and "Healthcare" are one pick here too, as they are on the pool since 96af40a1. A PILL needs the
+    // pill-map join, which this direct read cannot express, so a pick that carries a pill is refused here rather than
+    // answered with rows that ignore it: the unfiltered page under a filter's name is the one answer this path may not give.
+    const jobFunctionPick = jobFunctionFilterArgs({
+      category: params.get("jobFunctionCategory"),
+      section: params.get("jobFunctionSection"),
+      pill: params.get("jobFunctionPill"),
+    });
+    if (jobFunctionPick?.p_pill?.length) {
+      return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
     // Owner, 14 Dec: when this request already resolved the reader as Pro, this answer must not be the masked shape.
     // Measured live: a Pro reader whose request hit this deadline was served "Verified Employer" cards with no apply
@@ -522,7 +534,7 @@ export async function cheapDegradedResponse(
       // account: ?jobFunctionCategory=Healthcare returned 200, degraded "deadline-fallback", 25 rows, none of them
       // healthcare.
       //
-      // The value comes from the SAME parser the search route uses (parseJobFunctionNames -> p_category), not from the raw
+      // The value comes from the SAME parser the search route uses (jobFunctionFilterArgs: same parser, plus case resolution), not from the raw
       // param: that parser is a pass-through with normalisation (split on commas, collapse whitespace, drop "all"), so a
       // comma-separated pick is several values and a raw single-value .in() would match nothing. Reading it here keeps the
       // two paths resolving one vocabulary - if the taxonomy is ever renamed, this filter renames with it instead of
@@ -532,10 +544,8 @@ export async function cheapDegradedResponse(
       // alone leaves that reader completely unfiltered. A PILL-only pick is different: search resolves it through
       // jobs_matching_job_function_filter (search/route.ts:905 and :1085), a join on job_function_pill_map that this
       // direct PostgREST query cannot express, so a pill-only pick stays unfiltered in the fallback and only here.
-      const jobFunctionCategories = parseJobFunctionNames(params.get("jobFunctionCategory"));
-      const jobFunctionSections = parseJobFunctionNames(params.get("jobFunctionSection"));
-      if (jobFunctionCategories.length > 0) withPlan = withPlan.in("job_function_category", jobFunctionCategories);
-      if (jobFunctionSections.length > 0) withPlan = withPlan.in("job_function_section", jobFunctionSections);
+      if (jobFunctionPick?.p_category?.length) withPlan = withPlan.in("job_function_category", jobFunctionPick.p_category);
+      if (jobFunctionPick?.p_section?.length) withPlan = withPlan.in("job_function_section", jobFunctionPick.p_section);
       for (const step of plan.steps) {
         if (step.filter === "job_type" || step.filter === "seniority") applied.push(step.filter as Relaxation);
       }
