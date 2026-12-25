@@ -40,6 +40,36 @@ const ev = (source: string, board: string, reason: string, at: string) => ({
   source, board, completeness_reason: reason, created_at: at,
 });
 
+// A row whose reason is null is not a refusal. The set change makes the membership test type-clean;
+// this cell proves it did not also make a null count as a failure.
+const nullReason = findDeadEnabledTargets(
+  [
+    { source: "ashby", board: "fine", completeness_reason: null as unknown as string, created_at: "2026-12-10T23:00:00Z" },
+    { source: "ashby", board: "fine", completeness_reason: null as unknown as string, created_at: "2026-12-10T15:00:00Z" },
+  ],
+  targets
+);
+check("a null reason is not a failed read", nullReason.length === 0);
+
+// A refused board is a failing board. The Python lane records a measured 429 as page_rate_limited
+// with zero mapped jobs; before this guard imported the shared list it dropped those rows silently,
+// so a board refused on every fetch for a day looked alive. Two rows, no success, one dead target.
+const rateLimited = findDeadEnabledTargets(
+  [
+    ev("ashby", "fine", "page_rate_limited", "2026-12-10T23:00:00Z"),
+    ev("ashby", "fine", "page_rate_limited", "2026-12-10T15:00:00Z"),
+  ],
+  targets
+);
+check(
+  "a board refused on every fetch is a dead target",
+  rateLimited.length === 1 && rateLimited[0].id === "ashby-fine" && rateLimited[0].failures === 2
+);
+check(
+  "one refusal is not yet a dead target",
+  findDeadEnabledTargets([ev("ashby", "fine", "page_rate_limited", "2026-12-10T23:00:00Z")], targets).length === 0
+);
+
 // The three that were found by hand, failing on every fetch.
 const dead = findDeadEnabledTargets(
   [
