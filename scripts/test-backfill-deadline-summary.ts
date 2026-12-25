@@ -34,6 +34,11 @@ import { EXIT } from './backfill-source-descriptions';
 
 const SCRIPT = path.resolve(process.cwd(), 'scripts/backfill-source-descriptions.ts');
 const TSX_BIN = path.resolve(process.cwd(), 'node_modules', '.bin', 'tsx');
+/**
+ * Row 363: the preloaded fetch stub that decides what the workable widget endpoint answers, so the two branches below
+ * are driven on any runner instead of being chosen by whether CI happens to have network.
+ */
+const FETCH_STUB = path.resolve(process.cwd(), 'scripts', 'fixtures', 'backfill-workable-fetch.cjs');
 // Spawned directly, so it has to exist. `npm ci` provides it; without this check a missing binary would surface as
 // `code: null` from a failed spawn, which reads exactly like the bug this cell was written to catch.
 assert.ok(fs.existsSync(TSX_BIN), `expected the tsx binary at ${TSX_BIN} (run npm ci)`);
@@ -86,14 +91,28 @@ function startDb(mode: 'empty' | 'hang' | 'bodyless'): Promise<{ url: string; cl
   });
 }
 
-function run(args: string[], dbUrl: string, signalOnReady = false, graceMs = SIGNAL_GRACE_MS): Promise<Run> {
+function run(
+  args: string[],
+  dbUrl: string,
+  signalOnReady = false,
+  graceMs = SIGNAL_GRACE_MS,
+  fixture: 'postings' | 'empty' | null = null
+): Promise<Run> {
   return new Promise((resolve) => {
     // The child has to be the script's own process. `npx tsx` puts a wrapper in between: the wrapper dies from the
     // signal and reports `code: null, signal SIGTERM` while the script underneath exits 6, so the cell would be
     // asserting on the wrapper's death rather than the handler's exit. node_modules/.bin/tsx is exec'd by the kernel
     // with node, with no shell in the way. detached keeps the process-group kill working for anything it starts.
     const child = spawn(TSX_BIN, [SCRIPT, ...args], {
-      env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: dbUrl, SUPABASE_SERVICE_ROLE_KEY: 'test-key' },
+      env: {
+        ...process.env,
+        NEXT_PUBLIC_SUPABASE_URL: dbUrl,
+        SUPABASE_SERVICE_ROLE_KEY: 'test-key',
+        // Loaded with --require, so it replaces globalThis.fetch before the script captures its own realFetch.
+        ...(fixture
+          ? { BACKFILL_CELL_FIXTURE: fixture, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${FETCH_STUB}`.trim() }
+          : {}),
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     });
@@ -240,46 +259,57 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     // says so on stderr, because calling it a failure is how an alert becomes noise (breezy, 22 Dec: 1,129 rows
     // needed a body, 2,493 postings fetched, 0 had a body to write).
     //
-    // The failure exit it used to cover - bodies fetched and none written - is pinned in scripts/test-backfill-drain.ts
-    // against drainOutcome directly, which is where that decision lives now. This harness cannot reach it: the board
-    // is not served here, so fetched is always 0 and the run cannot land in the failed branch.
-    const bodyless = await startDb('bodyless');
-    let notOk: Run;
-    try {
-      // A target that is really in the scheduled config: an unknown one selects no board, and a run with no board
-      // is exit 0 - the cell would pass over nothing.
-      notOk = await run(['--source=workable', '--only=workable:aerones', '--budget-ms=1', '--minutes=105'], bodyless.url);
-    } finally {
-      bodyless.close();
+    // Cells 4 and 5 - the same run driven twice on one runner (row 363). This cell used to branch on the `fetched`
+    // count the run happened to report, so a networked CI runner only ever covered "postings came back" and an offline
+    // runner only "nothing was fetched": a regression in either branch survived everywhere else. The fetch stub answers
+    // the workable widget endpoint itself now (scripts/fixtures/backfill-workable-fetch.cjs), so both branches run
+    // here, in this shard, whatever the runner's network does.
+    //
+    // The failure exit this cell once covered - bodies fetched and none written - is pinned in
+    // scripts/test-backfill-drain.ts against drainOutcome directly, which is where that decision lives.
+    const branches: Array<{ fixture: 'postings' | 'empty'; label: string }> = [
+      { fixture: 'postings', label: 'row-363-postings' },
+      { fixture: 'empty', label: 'row-363-empty' },
+    ];
+    for (const branch of branches) {
+      const db = await startDb('bodyless');
+      let result: Run;
+      try {
+        // A target that is really in the scheduled config: an unknown one selects no board, and a run with no board
+        // is exit 0 - the cell would pass over nothing.
+        result = await run(
+          ['--source=workable', '--only=workable:aerones', '--budget-ms=1', '--minutes=105'],
+          db.url,
+          false,
+          SIGNAL_GRACE_MS,
+          branch.fixture
+        );
+      } finally {
+        db.close();
+      }
+      console.log(branch.label, 'cell: code', result.code, 'stdout:', JSON.stringify(result.stdout.slice(0, 400)), 'stderr:', JSON.stringify(result.stderr.slice(0, 300)));
+      const fetched = Number((/"fetched":(\d+)/.exec(result.stdout) || [])[1] ?? -1);
+      assert.ok(fetched >= 0, `${branch.label}: the summary line carries the fetched count (stdout: ${result.stdout.slice(0, 200)})`);
+      if (branch.fixture === 'postings') {
+        assert.ok(fetched > 0, `${branch.label}: the postings fixture has to reach the run, or this branch is not exercised (fetched ${fetched})`);
+        assert.ok(
+          result.code === EXIT.ok || result.code === EXIT.outOfTime,
+          `${branch.label}: postings came back, so finished (${EXIT.ok}) or stopped on its own terms (${EXIT.outOfTime}), never a failure (got ${result.code})`
+        );
+        assert.ok(!/NOT OK|BLOCKED on/.test(result.stderr), `${branch.label}: and nothing in the log calls it a failure`);
+      } else {
+        assert.strictEqual(fetched, 0, `${branch.label}: the empty fixture has to reach the run as zero postings`);
+        assert.ok(
+          result.code === EXIT.nothingReached || result.code === EXIT.blocked,
+          `${branch.label}: nothing was fetched, so coverage (${EXIT.nothingReached}) or a refused domain (${EXIT.blocked}), never a failure (got ${result.code})`
+        );
+        assert.ok(
+          (result.code === EXIT.blocked ? /BLOCKED on/ : /NOTHING REACHED/).test(result.stderr),
+          `${branch.label}: and says why in the words of exit ${result.code} (stderr: ${result.stderr.slice(0, 300)})`
+        );
+      }
+      assertSummaryIsTheLastLine(result, branch.label);
     }
-    console.log('not-ok cell: code', notOk.code, 'stdout:', JSON.stringify(notOk.stdout.slice(0, 400)), 'stderr:', JSON.stringify(notOk.stderr.slice(0, 300)));
-    // Which branch this lands in is not the cell's to choose, so the cell asserts the RULE for the state the run
-    // reports rather than pinning one environment's number. Two environments, two correct answers, and both were red:
-    //   * CI has network: it reads "143 fetched", so the fire is either finished (0) or stopped on its own terms on
-    //     the 1ms budget (6) - it answered 6 and this cell demanded 0.
-    //   * an offline runner reads "0 fetched", so the answer is coverage: nothing reached (5) or a refused domain (3)
-    //     - it answered 3 and this cell demanded 5.
-    // The codes are asserted by name from the script's own EXIT map, so a renumbering cannot silently pass, and the
-    // two real failures (fatal, write-failed) are refused in both branches.
-    const fetched = Number((/"fetched":(\d+)/.exec(notOk.stdout) || [])[1] ?? -1);
-    assert.ok(fetched >= 0, `the summary line carries the fetched count (stdout: ${notOk.stdout.slice(0, 200)})`);
-    if (fetched > 0) {
-      assert.ok(
-        notOk.code === EXIT.ok || notOk.code === EXIT.outOfTime,
-        `postings came back: finished (${EXIT.ok}) or stopped on its own terms (${EXIT.outOfTime}), never a failure (got ${notOk.code})`
-      );
-      assert.ok(!/NOT OK|BLOCKED on/.test(notOk.stderr), 'and nothing in the log calls it a failure');
-    } else {
-      assert.ok(
-        notOk.code === EXIT.nothingReached || notOk.code === EXIT.blocked,
-        `nothing was fetched: coverage (${EXIT.nothingReached}) or a refused domain (${EXIT.blocked}), never a failure (got ${notOk.code})`
-      );
-      assert.ok(
-        (notOk.code === EXIT.blocked ? /BLOCKED on/ : /NOTHING REACHED/).test(notOk.stderr),
-        `and says why in the words of exit ${notOk.code} (stderr: ${notOk.stderr.slice(0, 300)})`
-      );
-    }
-    assertSummaryIsTheLastLine(notOk, 'not-ok');
 
     // The workflow edit itself: a pipe under `set -euo pipefail` must not skip the summary copy. Read from source,
     // because that is the file that ships.
