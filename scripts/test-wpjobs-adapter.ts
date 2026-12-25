@@ -3,6 +3,8 @@
  */
 import assert from "assert";
 import { WpJobsAdapter } from "./adapters/wpjobs";
+import { setPoliteTiming } from "./utils/polite-fetch";
+import { recordSourceOutcome } from "./ingest";
 
 const past = "2020-01-01 00:00:00";
 const future = "2099-01-01 00:00:00";
@@ -31,9 +33,20 @@ const BASES: Record<string, { body: any; pages?: string }> = {
   "https://big.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: [post({})], pages: "2" },
   "https://broken.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: { code: "rest_no_route" } },
 };
+// Two hosts that refuse the agent, and one that is simply gone: a refusal must be named, and a 404 must not be.
+const BLOCKED_403 = "https://blocked403.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1";
+const BLOCKED_406 = "https://blocked406.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1";
+// A Cloudflare managed challenge: 403 plus the header that declares it. This is the case the classifier must keep
+// reading as a block - it is the one a from-scratch Error would silently downgrade to "failed".
+const CHALLENGED_403 = "https://challenged403.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1";
+const seen: string[] = [];
 globalThis.fetch = (async (input: any) => {
   const u = String(input);
   if (u.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /private/\n", { status: 200 });
+  seen.push(u);
+  if (u === BLOCKED_403) return new Response("forbidden", { status: 403 });
+  if (u === BLOCKED_406) return new Response("not acceptable", { status: 406 });
+  if (u === CHALLENGED_403) return new Response("challenge", { status: 403, headers: { "cf-mitigated": "challenge" } });
   const b = BASES[u];
   if (b) return new Response(JSON.stringify(b.body), { status: 200, headers: { "content-type": "application/json", "x-wp-totalpages": b.pages || "1" } });
   return new Response("not mocked", { status: 404 });
@@ -70,5 +83,71 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "wpjobs" a
   for (const bad of ["https://acme.example/awsm_job_openings", "acme.example/posts", "acme.example", "acme.example/job_listing?x=1", "acme.example:8080/job_listing"]) {
     await assert.rejects(() => new WpJobsAdapter().fetchJobs(src("B", bad)), /bad target/, `bad target ${bad}`);
   }
+  // ---- A refused board is named as a block, never read as an empty board -----------------------------
+  // politeFetch retries a 403 itself; the waits are zeroed so this runs in milliseconds instead of seconds.
+  setPoliteTiming({ challengeBackoffMs: 0, retryBackoffMs: 0, minDomainIntervalMs: 0, challengedHostIntervalMs: 0 });
+  {
+    let message = "";
+    try {
+      await new WpJobsAdapter().fetchJobs(src("Blocked", "blocked403.example/job-listings"));
+    } catch (e: any) {
+      message = String(e && e.message);
+    }
+    assert.strictEqual(/^wpjobs: refused the agent \(HTTP 403\)/.test(message), true, `a 403 is thrown as a named refusal, not parsed as an empty board (got: ${message})`);
+  }
+  {
+    let message = "";
+    try {
+      await new WpJobsAdapter().fetchJobs(src("Blocked", "blocked406.example/job-listings"));
+    } catch (e: any) {
+      message = String(e && e.message);
+    }
+    assert.strictEqual(/^wpjobs: refused the agent \(HTTP 406\)/.test(message), true, `a 406 is a refusal of the agent too (got: ${message})`);
+  }
+  {
+    // The naming must not swallow the ordinary failure path: a 404 is a gone board, not a block.
+    let message = "";
+    try {
+      await new WpJobsAdapter().fetchJobs(src("Gone", "gone.example/job-listings"));
+    } catch (e: any) {
+      message = String(e && e.message);
+    }
+    assert.strictEqual(/refused the agent/.test(message), false, `a 404 is not reported as a refusal of the agent (got: ${message})`);
+  }
+  // ---- The refusal keeps the classification politeFetch made, so the summary cannot disagree with the message ----
+  // A declared challenge is a BLOCK. This is the regression the split introduced: an Error built from scratch drops
+  // err.challenge, recordSourceOutcome reads it as a failure, and a working board starts counting toward the
+  // disable-after-three rule. Asserted on the decision, not on the message.
+  {
+    let caught: any = null;
+    try {
+      await new WpJobsAdapter().fetchJobs(src("Challenged", "challenged403.example/job-listings"));
+    } catch (e: any) {
+      caught = e;
+    }
+    assert.ok(caught, "a challenged board throws");
+    assert.strictEqual(caught.httpStatus, 403, "the status is carried on the thrown error");
+    assert.strictEqual(caught.challenge, true, "a cf-mitigated 403 is still marked as a challenge");
+    assert.strictEqual(caught.blockKind, "declared", "the block kind politeFetch recognised is carried through");
+    assert.strictEqual(recordSourceOutcome({} as any, caught), "blocked", "a challenged wpjobs board is counted as blocked, not failed");
+  }
+  // A plain 403 with no challenge header is a refusal we cannot classify: it stays a failure, as it is on main.
+  {
+    let caught: any = null;
+    try {
+      await new WpJobsAdapter().fetchJobs(src("Blocked", "blocked403.example/job-listings"));
+    } catch (e: any) {
+      caught = e;
+    }
+    assert.strictEqual(caught.challenge, undefined, "a plain 403 is not given a challenge flag it did not have");
+    assert.strictEqual(recordSourceOutcome({} as any, caught), "failed", "a plain 403 remains a failure, not a block");
+  }
+  {
+    const before = seen.filter((u) => u.includes("acme.example/wp-json")).length;
+    await new WpJobsAdapter().fetchJobs(src("Acme", "acme.example/awsm_job_openings"));
+    const after = seen.filter((u) => u.includes("acme.example/wp-json")).length;
+    assert.strictEqual(after - before, 1, "a board that answers first time is asked once: no retry was added");
+  }
+
   console.log("wpjobs adapter test: all passed");
 })().catch((e) => { console.error(e); process.exit(1); });
