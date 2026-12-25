@@ -1,0 +1,178 @@
+/**
+ * The reader with a resume and NO user_preferences row (owner's account, 26 Dec 2026).
+ *
+ * That reader reached the pool with no country bound, so the read was the newest RECOMMENDED_POOL_SIZE rows
+ * corpus-wide, scored against their resume: the rows that match them sit outside that window, and the page came
+ * back as three cards all printed at the floor. The fix derives the ONE bound the profile states (its location)
+ * and invents nothing else.
+ *
+ * Both cells must go red when the derivation is removed from route.ts.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+// Pro: skills are a paid scoring input, and the cell that matters is "a row carries a non-zero skill share".
+vi.mock("@/lib/billing/serverEntitlement", () => {
+  const pro = { isPro: true, status: "active", planName: "Pro", inGracePeriod: false };
+  return { getServerEntitlementOrNull: async () => pro, getServerEntitlement: async () => pro };
+});
+
+const PAGE_SIZE = 25;
+
+function jobRow(i: number, over: Record<string, unknown> = {}) {
+  return {
+    id: `job-${i}`, title: `Software Engineer ${i}`, company: `Company ${i}`, company_id: `co_${i}`,
+    category: "engineering", remote: false, remote_scope: "onsite", remote_eligibility: null,
+    job_type: "full-time", location: "Bengaluru, India", country_code: "IN", country: "India",
+    salary_min: 1200000, salary_max: 1800000, currency: "INR", salary_period: "year", salary_text: "12-18 LPA",
+    source_type: "direct", source: "direct", status: "active", is_active: true,
+    posted_at: new Date().toISOString(), created_at: new Date().toISOString(),
+    skills: ["react", "python"], description: "React and Python.", experience: "3-5 yrs", is_remote: false,
+    ...over,
+  };
+}
+
+function splitTop(clause: string): string[] {
+  const out: string[] = [];
+  let depth = 0, cur = "";
+  for (const ch of clause) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (ch === "," && depth === 0) { out.push(cur); cur = ""; } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
+function matchTerm(row: any, term: string): boolean {
+  const t = term.trim();
+  if (t.startsWith("and(")) return splitTop(t.slice(4, -1)).every((x) => matchTerm(row, x));
+  if (t.startsWith("or(")) return splitTop(t.slice(3, -1)).some((x) => matchTerm(row, x));
+  const [col, op, ...rest] = t.split(".");
+  const value = rest.join(".");
+  const cell = row[col];
+  if (op === "eq") return String(cell) === value;
+  if (op === "neq") return cell != null && String(cell) !== value;
+  if (op === "is") return value === "null" ? cell == null : String(cell) === value;
+  if (op === "ilike") return String(cell ?? "").toLowerCase().includes(value.replace(/^%|%$/g, "").toLowerCase());
+  if (op === "gte") return String(cell ?? "") >= value;
+  if (op === "lte") return String(cell ?? "") <= value;
+  if (op === "in") return value.replace(/^\(|\)$/g, "").split(",").some((v) => String(cell) === v);
+  return true;
+}
+
+function makeClient(tables: Record<string, any[]>) {
+  const builderFor = (table: string) => {
+    const preds: Array<(r: any) => boolean> = [];
+    let range: [number, number] | null = null;
+    let limit: number | null = null;
+    const rows = () => {
+      let data = [...(tables[table] ?? [])].filter((r) => preds.every((p) => p(r)));
+      const count = data.length;
+      if (range) data = data.slice(range[0], range[1] + 1);
+      else if (limit !== null) data = data.slice(0, limit);
+      return { data, count, error: null };
+    };
+    const methods: Record<string, (...args: any[]) => any> = {
+      eq: (c: string, v: unknown) => { preds.push((r) => r[c] === v); return b; },
+      neq: (c: string, v: unknown) => { preds.push((r) => r[c] !== v); return b; },
+      in: (c: string, vs: unknown[]) => { const set = new Set(vs); preds.push((r) => set.has(r[c])); return b; },
+      ilike: (c: string, pattern: string) => { const term = pattern.replace(/^%|%$/g, "").toLowerCase(); preds.push((r) => String(r[c] ?? "").toLowerCase().includes(term)); return b; },
+      gte: (c: string, v: any) => { preds.push((r) => String(r[c] ?? "") >= String(v)); return b; },
+      lte: (c: string, v: any) => { preds.push((r) => String(r[c] ?? "") <= String(v)); return b; },
+      or: (clause: string) => { const terms = splitTop(clause); preds.push((r) => terms.some((t) => matchTerm(r, t))); return b; },
+      range: (from: number, to: number) => { range = [from, to]; return b; },
+      limit: (n: number) => { limit = n; return b; },
+      maybeSingle: () => { const r = rows(); return Promise.resolve({ data: r.data.length ? r.data[0] : null, count: r.count, error: null }); },
+      single: () => { const r = rows(); return Promise.resolve({ data: r.data.length ? r.data[0] : null, count: r.count, error: null }); },
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop: string) {
+        if (prop === "then") return (ok: any, bad: any) => Promise.resolve(rows()).then(ok, bad);
+        if (methods[prop]) return methods[prop];
+        return () => b;
+      },
+    });
+    return b;
+  };
+  return {
+    from: (table: string) => builderFor(table),
+    rpc: () => builderFor("jobs"),
+    auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1", email: "reader@example.com" } }, error: null }) },
+  };
+}
+
+async function run(opts: { prefs: any[]; profile: any; jobs: any[] }) {
+  (globalThis as any).__mockSupabaseClient = makeClient({
+    jobs: opts.jobs,
+    user_preferences: opts.prefs,
+    candidate_profiles: [opts.profile],
+    onboarding_resume_profiles: [],
+    subscriptions: [],
+  });
+  const { GET } = await import("@/app/api/jobs/recommended/route");
+  const res = await GET(new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=${PAGE_SIZE}`, {
+    headers: { Authorization: "Bearer test-token" },
+  }));
+  const body = await res.json();
+  return { status: res.status, body, headers: res.headers };
+}
+
+const profile = (over: Record<string, unknown> = {}) => ({
+  user_id: "u-1",
+  skills: ["react", "python"],
+  headline: "Full Stack Developer",
+  location: "Bhubaneswar, Odisha",
+  experience_json: [{ title: "Full Stack Developer", company: "Acme", years: 3 }],
+  education_json: [],
+  confirmed_at: new Date().toISOString(),
+  ...over,
+});
+
+beforeEach(() => {
+  // strict_true: the resume only reaches the answers when this is exactly "true", and the reader this file is about
+  // has a resume and nothing else. Without it the route serves a page with no scores at all and the cells measure the
+  // flag, not the fallback.
+  process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
+  process.env.SUPABASE_URL = "https://test.supabase.co";
+});
+afterEach(() => {
+  delete (globalThis as any).__mockSupabaseClient;
+  delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  delete process.env.SUPABASE_URL;
+});
+
+describe("a reader with a resume and no preferences row", () => {
+  const indian = Array.from({ length: 12 }, (_, i) => jobRow(i + 1, { title: "Full Stack Developer " + (i + 1) }));
+  const american = Array.from({ length: 12 }, (_, i) => jobRow(100 + i, {
+    title: "Registered Nurse " + (i + 1), category: "healthcare",
+    location: "Austin, United States", country_code: "US", country: "United States", currency: "USD",
+    skills: ["patient care"],
+  }));
+
+  it("is bounded by the country its profile states, and scores at least one row on skills", { timeout: 20000 }, async () => {
+    const { status, body, headers } = await run({ prefs: [], profile: profile({ location: "India" }), jobs: [...indian, ...american] });
+
+    expect(status).toBe(200);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect((headers.get("server-timing") || "")).toContain('profilebound;desc="IN"');
+    expect(body.jobs.some((j: any) => j.country === "US")).toBe(false);
+    const shares = body.jobs.map((j: any) => (j.matchBreakdown?.shares?.skills ?? 0) as number);
+    expect(Math.max(...shares)).toBeGreaterThan(0);
+  });
+
+  it("still serves a page when the profile states nothing usable at all, rather than 503", { timeout: 20000 }, async () => {
+    const { status, body } = await run({
+      prefs: [],
+      profile: profile({ location: null, headline: null, experience_json: [] }),
+      jobs: [...indian, ...american],
+    });
+
+    expect(status).toBe(200);
+    expect(body.jobs.length).toBeGreaterThan(0);
+  });
+});
