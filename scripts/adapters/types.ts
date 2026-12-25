@@ -58,6 +58,13 @@ export interface FetchContext {
   timeoutMs?: number;
   /** Rows already stored for this source, keyed by source_job_id. Filled only for adapters that declare preloadsKnownJobs. */
   knownJobs?: Map<string, KnownJob>;
+  /**
+   * Rows of this source whose required-years bounds came from somewhere other than the job's own body, keyed by
+   * source_job_id, holding that provenance ("ats"). Read for every source rather than only the nine that preload
+   * details, because the write must not replace an ATS-supplied bound with a description-derived one (25 Dec 2026)
+   * and an adapter that does not preload would otherwise have no way to say so.
+   */
+  yearsSourceByJobId?: Map<string, string>;
   /** Injectable clock, so a deadline can be tested without waiting for it. */
   now?: () => number;
   /**

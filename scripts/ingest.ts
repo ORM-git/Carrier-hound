@@ -112,6 +112,7 @@ import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
 import { seniorityExperienceIngestColumns } from '../src/lib/jobs/seniorityExperience';
+import { requiredYearsIngestColumns } from '../src/lib/jobs/requiredYearsIngest';
 import { remoteTimezoneIngestColumns } from '../src/lib/jobs/remoteTimezoneConstraint';
 import { remoteEligibilityDecision } from '../src/lib/jobs/remoteEligibilityDecision';
 import { normalizeDateWithProvenance } from '../src/lib/jobs/dateProvenance';
@@ -949,6 +950,11 @@ let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), 
 let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
 let hasEmployerIdentityColumn = false; // 20261206f (checklist #34), NOT APPLIED until the owner applies it
 let hasSeniorityExperienceColumns = false; // 20261206g (checklist #16), NOT APPLIED until the owner applies it
+// The pair the FEED reads. 20261116b added both columns, so this is true in production; the probe stays so an
+// older database still writes everything else. Separate from hasSeniorityExperienceColumns on purpose: that one
+// asks about jobs.seniority_level, which no migration here creates, and it has been silently gating the whole
+// experience write (25 Dec 2026).
+let hasRequiredYearsColumns = false;
 let hasRemoteTimezoneColumn = false; // 20261206q (row 19 timezone), NOT APPLIED until the owner applies it; probed
 let hasJobLocationsTable = false; // 20261206k (row 20), applied in prod 6 Dec; probed so older DBs still write everything else
 let hasEligibleCountriesColumn = false; // 20261001 (checklist #19); probed so a DB without it still writes everything else
@@ -1059,6 +1065,8 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     hasEmployerIdentityColumn = !empIdErr;
     const { error: senExpErr } = await supabase.from('jobs').select('seniority_level').limit(1);
     hasSeniorityExperienceColumns = !senExpErr;
+    const { error: reqYearsErr } = await supabase.from('jobs').select('min_experience_years,max_experience_years').limit(1);
+    hasRequiredYearsColumns = !reqYearsErr;
     const { error: eligErr } = await supabase.from('jobs').select('eligible_countries').limit(1);
     const { error: rtzErr } = await supabase.from('jobs').select('remote_timezone_constraint').limit(1);
     hasRemoteTimezoneColumn = !rtzErr;
@@ -1123,7 +1131,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}, board_seen_table=${hasBoardSeenTable}, bulk_update_fn=${hasBulkUpdateFunction}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, required_years_cols=${hasRequiredYearsColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}, board_seen_table=${hasBoardSeenTable}, bulk_update_fn=${hasBulkUpdateFunction}`);
 }
 
 /**
@@ -2026,6 +2034,30 @@ export async function prepareFetchContext(
   };
   if (supabase && adapter.preloadsKnownJobs) {
     fetchCtx.knownJobs = await preloadKnownJobs(supabase, source, stats);
+  }
+  // The years provenance this write must not overwrite. Only rows that already carry a source OTHER than
+  // "description" are read, so this is empty on almost every source and never returns the rows the run is about to
+  // fill. A failure here is not fatal: it degrades to writing as before, which is the behaviour without the guard.
+  if (supabase && hasRequiredYearsColumns && hasSourceIdColumn) {
+    try {
+      const { data: yearsRows, error: yearsErr } = await supabase
+        .from('jobs')
+        .select('source_job_id, experience_years_source')
+        .eq('source_id', buildSourceId(source.type, source.target))
+        .not('experience_years_source', 'is', null)
+        .neq('experience_years_source', 'description')
+        .limit(5000);
+      if (!yearsErr && Array.isArray(yearsRows)) {
+        const protectedSources = new Map<string, string>();
+        for (const r of yearsRows as Array<{ source_job_id?: string | null; experience_years_source?: string | null }>) {
+          if (r?.source_job_id && r?.experience_years_source) protectedSources.set(r.source_job_id, r.experience_years_source);
+        }
+        if (protectedSources.size > 0) fetchCtx.yearsSourceByJobId = protectedSources;
+      }
+    } catch {
+      // Degrade to the unguarded write, and say nothing louder than the existing per-row counters: this read is an
+      // improvement to a write that already happens, not a prerequisite for it.
+    }
   }
   return fetchCtx;
 }
@@ -5023,6 +5055,17 @@ async function main() {
                   Object.assign(row, seniorityExperienceIngestColumns(j));
                 } catch (senErr) {
                   recordDegradation('seniority/experience', senErr);
+                }
+              }
+              if (hasRequiredYearsColumns) {
+                // The pair the feed's years-band filter reads. An empty result writes nothing at all, so a row whose
+                // body states no requirement keeps whatever an earlier write gave it, and a row whose bound an ATS
+                // supplied is left alone rather than replaced by a description-derived value.
+                try {
+                  const protectedYears = fetchCtx.yearsSourceByJobId?.get(String(j.source_job_id ?? '')) ?? null;
+                  Object.assign(row, requiredYearsIngestColumns(j, { existingSource: protectedYears }));
+                } catch (reqYearsErr) {
+                  recordDegradation('required years', reqYearsErr);
                 }
               }
               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
