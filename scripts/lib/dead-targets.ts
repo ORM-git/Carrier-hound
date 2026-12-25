@@ -11,10 +11,14 @@
  * a disabled entry in a list that is supposed to be enabled is a trap for the next person.
  *
  * The evidence is already collected: job_fetch_evidence records one row per board fetch with a
- * completeness_reason, and a failed fetch lands as "page_error" with zero mapped jobs. The HTTP
- * code is not stored, so this guard keys on the outcome, which is the thing that matters: an
- * enabled target that keeps failing.
+ * completeness_reason, and a failed fetch lands with zero mapped jobs. Which reasons count as a
+ * failed read is FAILED_READ_REASONS, imported rather than repeated: this was the third place the
+ * vocabulary lived, and a local "page_error" check here silently dropped every rate-limited board
+ * the moment the Python lane began recording a measured 429 as page_rate_limited. An enabled
+ * target that keeps being refused is exactly what this guard is for.
  */
+
+import { FAILED_READ_REASONS } from "../../src/lib/ingestion/fetchEvidence";
 
 export type FetchEvidenceRow = {
   source: string;
@@ -57,7 +61,7 @@ export function findDeadEnabledTargets(
 
   const seen = new Map<string, { failures: number; lastFailureAt: string }>();
   for (const row of evidence) {
-    if (row.completeness_reason !== "page_error") continue;
+    if (!FAILED_READ_REASONS.has(row.completeness_reason ?? "")) continue;
     const k = keyOf(row.source, row.board);
     const cur = seen.get(k);
     if (!cur) seen.set(k, { failures: 1, lastFailureAt: row.created_at });

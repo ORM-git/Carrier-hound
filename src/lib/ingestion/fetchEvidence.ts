@@ -13,6 +13,18 @@ export interface PageAttempt { index: number; status: PageStatus; httpStatus: nu
 export type IncompleteReason =
   | "no_pages" | "page_error" | "page_rate_limited" | "page_timeout" | "page_gap" | "capped"
   | "total_mismatch" | "total_unknown" | "empty_without_reported_total";
+/**
+ * Reasons that mean a board's read failed outright, as distinct from finished-but-unproven. The
+ * source-health gate counts these as failures and readAcceptance treats them as interrupted reads.
+ * One definition, in the module that owns the vocabulary, so the gate and the evaluator cannot drift:
+ * when the Python lane began recording a measured 429 as page_rate_limited, a gate that still asked
+ * only for page_error would have moved every rate-limited board to its liveness branch and gone quiet.
+ */
+export const FAILED_READ_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
+  "page_error",
+  "page_rate_limited",
+]);
+
 export type Completeness =
   | { complete: true; reason: "all_pages_ok_total_matches" | "single_response_source" }
   | { complete: false; reason: IncompleteReason };

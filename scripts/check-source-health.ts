@@ -21,6 +21,7 @@ import {
 import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
+import { FAILED_READ_REASONS } from "../src/lib/ingestion/fetchEvidence";
 import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
 import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
@@ -89,7 +90,11 @@ async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise
  * Issues-doc row 35: an enabled target whose fetches keep failing.
  *
  * Evidence is already collected: job_fetch_evidence records one row per board fetch, and a failed
- * fetch lands as completeness_reason = "page_error". A board that failed at least twice in the
+ * fetch lands as completeness_reason = "page_error" or "page_rate_limited" (the Python lane records a
+ * measured 429 under its own reason from 26 Dec). Both are a failed read and both count here: a board
+ * refused by the provider is not alive, and reading only "page_error" would have let every
+ * rate-limited board fall through to the liveness branch on the day the reason was introduced.
+ * A board that failed at least twice in the
  * window AND produced no successful fetch at all is a candidate. The second half matters: one bad
  * minute on a healthy board must not page anyone.
  *
@@ -133,8 +138,8 @@ async function readEvidenceWindow(
       .order("id", { ascending: true })
       .limit(EVIDENCE_PAGE_SIZE);
     query = kind === "failures"
-      ? query.eq("completeness_reason", "page_error")
-      : query.neq("completeness_reason", "page_error");
+      ? query.in("completeness_reason", [...FAILED_READ_REASONS])
+      : query.not("completeness_reason", "in", `(${[...FAILED_READ_REASONS].join(",")})`);
     if (boards && boards.length) query = query.in("board", boards);
     if (lastId) query = query.gt("id", lastId);
     const { data, error } = await query;

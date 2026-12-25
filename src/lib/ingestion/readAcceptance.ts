@@ -31,7 +31,7 @@ export const READ_ACCEPTANCE_VERSION = "read-acceptance-v1";
 export type ReadVerdict = "complete" | "interrupted" | "unproven" | "unread" | "unattributed";
 
 /** Reasons that mean the read did not finish: it errored, lost a page, was throttled, was capped, or never started. */
-const INTERRUPTED_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
+export const INTERRUPTED_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
   "no_pages",
   "page_error",
   "page_rate_limited",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decideExpiry } from "../../../../scripts/cleanup";
 import {
+  INTERRUPTED_REASONS,
   buildReadAcceptance,
   classifyRead,
   lastReadsByBoard,
@@ -9,6 +10,7 @@ import {
   verdictForRead,
   type BoardRead,
 } from "../readAcceptance";
+import { FAILED_READ_REASONS } from "../fetchEvidence";
 
 /**
  * The acceptance guard (21 Dec 2026, owner-approved precondition on the per-source time budget).
@@ -245,5 +247,18 @@ describe("loading the evidence is paged, because the table holds one row per fet
     const { client, calls } = fakeEvidence([]);
     expect(await loadBoardReads(client, [{ source_id: null }], "2026-12-14T08:00:00.000Z")).toEqual([]);
     expect(calls.length).toBe(0);
+  });
+});
+
+describe("reason vocabulary", () => {
+  it("every reason the source-health gate counts as a failure is an interrupted read", () => {
+    // The gate (scripts/check-source-health.ts) and the evaluator share one vocabulary but ask different
+    // questions: the gate asks "is this board failing", the evaluator asks "may this read justify an
+    // expiry". Every reason the gate treats as a failure must also stop the evaluator trusting the read,
+    // or a board can be failing for the gate while its rows expire unproven.
+    // Subset, not equality: `capped` and `page_timeout` interrupt a read without being a hard failure here.
+    for (const reason of FAILED_READ_REASONS) {
+      expect(INTERRUPTED_REASONS.has(reason)).toBe(true);
+    }
   });
 });

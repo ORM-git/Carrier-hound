@@ -113,9 +113,16 @@ beforeAll(async () => {
       // A fake that ignored the filter would make every failing board look alive, which is exactly the case the
       // dead-target tests below depend on not happening.
       const reason = url.searchParams.get("completeness_reason") ?? "";
-      const pageErrors = evidenceRows.filter((r) => r.completeness_reason === "page_error");
-      const alive = evidenceRows.filter((r) => r.completeness_reason !== "page_error");
-      const body = reason.startsWith("eq.page_error") ? pageErrors : reason.startsWith("neq.page_error") ? alive : evidenceRows;
+      // Both reasons are a failed read. The gate now asks for both in one query; the eq/neq branches are
+      // kept so a single-reason caller still gets the right side.
+      const failed = new Set(["page_error", "page_rate_limited"]);
+      const pageErrors = evidenceRows.filter((r) => failed.has(r.completeness_reason));
+      const alive = evidenceRows.filter((r) => !failed.has(r.completeness_reason));
+      // Parse by intent, not by serialisation: eq./in.( are the positive side, neq./not.in.( the negative.
+      // Matching the exact PostgREST string would break the moment supabase-js changes its encoding.
+      const asked = reason.includes("page_error") || reason.includes("page_rate_limited");
+      const negative = reason.startsWith("not.") || reason.startsWith("neq.");
+      const body = !asked ? evidenceRows : negative ? alive : pageErrors;
       res.end(JSON.stringify(body));
       return;
     }
