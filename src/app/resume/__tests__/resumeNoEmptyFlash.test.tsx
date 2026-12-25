@@ -7,7 +7,7 @@
 // empty state was on screen while the read was in flight. These cells hold the empty state out of that window.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
   profile: null as any,
@@ -61,34 +61,56 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-const confirmAndReread = async () => {
-  h.hold = true;
-  act(() => { window.dispatchEvent(new Event("careermonke_profile_updated")); });
-  // The re-read is now in flight, held open by the fixture.
-  await waitFor(() => expect(h.release).not.toBeNull());
-};
+/** Flush one macrotask so the page's own promises settle. A single deterministic flush, not a poll. */
+const settle = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
 
+/**
+ * The two orderings the state handoff has to get right, driven explicitly (25 Dec 2026).
+ *
+ * These cells used to poll with `waitFor` and they disagreed between machines: one box failed the in-flight cell,
+ * another failed the release cell, on the same commit. A poll cannot tell a state that is late from one that never
+ * arrives, so it cannot say which ordering broke. Each cell below flushes exactly once and asserts at that point.
+ *
+ * Ordering A - the profile-updated event arrives while the page is out of its skeleton: the handler sets the
+ * in-flight flag itself, so the empty state is gone before the auth lookup resolves, let alone the read. If the flag
+ * were set inside that lookup's continuation, the empty state would still be mounted at this assertion.
+ *
+ * Ordering B - the read is released with a confirmed profile: the card is on screen and the empty state is not.
+ */
 describe("a save that succeeded is never shown as a save that vanished", () => {
-  it("does not paint the empty state while a re-read after a profile update is in flight", async () => {
+  it("the event takes the page out of the empty state before the read has started (ordering A)", async () => {
     render(<ResumePage />);
+    await settle();
     // No resume yet: the empty state is the truth on the first paint.
-    await waitFor(() => expect(screen.getByTestId("resume-empty-state")).toBeTruthy());
+    expect(screen.getByTestId("resume-empty-state")).toBeTruthy();
 
-    await confirmAndReread();
+    h.hold = true;
+    act(() => { window.dispatchEvent(new Event("careermonke_profile_updated")); });
 
-    // While that read is in flight the page is in its skeleton, not in "Add your resume".
-    await waitFor(() => expect(screen.queryByTestId("resume-empty-state")).toBeNull());
+    // No flush between the dispatch and this assertion on purpose: the handler is what has to clear the empty state.
+    expect(screen.queryByTestId("resume-empty-state")).toBeNull();
+
+    await settle();
+    // The read is now in flight and still held: the page is in its skeleton, not back in "Add your resume".
+    expect(h.release, "the held read is what makes this the in-flight ordering").not.toBeNull();
+    expect(screen.queryByTestId("resume-empty-state")).toBeNull();
     act(() => { h.release?.(null); });
   });
 
-  it("shows the confirmed resume once the re-read lands", async () => {
+  it("the release paints the confirmed card and no empty state (ordering B)", async () => {
     render(<ResumePage />);
-    await waitFor(() => expect(screen.getByTestId("resume-empty-state")).toBeTruthy());
+    await settle();
+    expect(screen.getByTestId("resume-empty-state")).toBeTruthy();
 
-    await confirmAndReread();
+    h.hold = true;
+    act(() => { window.dispatchEvent(new Event("careermonke_profile_updated")); });
+    await settle();
+    expect(h.release).not.toBeNull();
 
     act(() => { h.release?.({ ...CONFIRMED }); });
-    await waitFor(() => expect(screen.queryByTestId("resume-empty-state")).toBeNull());
+    await settle();
+
+    expect(screen.queryByTestId("resume-empty-state")).toBeNull();
     expect(screen.getByTestId("resume-card")).toBeTruthy();
   });
 });

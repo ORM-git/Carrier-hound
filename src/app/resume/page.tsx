@@ -78,6 +78,8 @@ export default function ResumePage() {
   // answer as Free, so they get no plan at all until this is true.
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [loading, setLoading] = useState(true);
+  /** The user whose resume this page has already started loading, so a re-run of the mount effect cannot load twice. */
+  const loadedForUser = useRef<string | null>(null);
   // Whether the profile read actually answered. A failed read is not an empty resume: an empty state here invites
   // the user to upload over a profile that exists, so the empty state renders only after a read that succeeded.
   const [readFailed, setReadFailed] = useState(false);
@@ -179,22 +181,37 @@ export default function ResumePage() {
         router.replace("/login?returnTo=/resume");
         return;
       }
-      setUser(u);
+      // One load per user (25 Dec 2026). This effect also subscribes to the profile-updated event and has to stay
+      // mounted; if it re-runs it must not start a second read of the same resume, because two reads in flight race
+      // each other's `finally` and the loser paints the empty state while the winner is still reading - the same
+      // flash row 199 closed on the event path. The ref makes the load idempotent whatever the dependencies do.
+      if (loadedForUser.current === u.id) return;
+      loadedForUser.current = u.id;
+      setUser((prev: any) => (prev && prev.id === u.id ? prev : u));
       loadData(u.id);
     });
 
     const handleUpdate = () => {
-      getAuthUser().then((u) => {
-        if (u) {
+      // Row 199, 20 Dec 2026: this re-read ran with the page already out of its skeleton, so a reader who had just
+      // uploaded and confirmed saw "Add your resume" for as long as the read took - a save that succeeded reading as
+      // a save that vanished. The skeleton is the same state the first load shows; there is no empty state while a
+      // read is in flight.
+      //
+      // Set here, synchronously, and not inside the lookup's continuation (25 Dec 2026): the event can arrive when
+      // the page is already out of its skeleton, and a flag set one microtask later leaves a window in which the
+      // empty state is the truth on screen - the very flash this handler exists to prevent. The read itself is the
+      // only thing that clears it, in loadData's `finally`, so nothing else can end the skeleton early.
+      setLoading(true);
+      getAuthUser()
+        .then((u) => {
+          if (!u) {
+            setLoading(false);
+            return;
+          }
           setUser(u);
-          // Row 199, 20 Dec 2026: this re-read ran with the page already out of its skeleton, so a reader who had
-          // just uploaded and confirmed saw "Add your resume" for as long as the read took - a save that succeeded
-          // reading as a save that vanished. The skeleton is the same state the first load shows; there is no empty
-          // state while a read is in flight.
-          setLoading(true);
           void loadData(u.id);
-        }
-      });
+        })
+        .catch(() => setLoading(false));
     };
     window.addEventListener("careermonke_profile_updated", handleUpdate);
     return () => window.removeEventListener("careermonke_profile_updated", handleUpdate);
