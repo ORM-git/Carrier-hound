@@ -116,6 +116,19 @@ describe("excluded skills, with the filter's own variable", () => {
     }
   }, 30000);
 
+  it("keeps a row whose skills cannot be read, with the filter on - the fail-open wrapper's own cell", async () => {
+    // The cell that fails when the wrapper goes (reviewer, 25 Dec 2026): a getter that throws is the only shape that
+    // reaches the `catch`, because `jobHasAnySkill` returns false on a non-array before touching anything. Switch on,
+    // and the row still served with a 200 - 200 with the wrapper as shipped, 500 with it bypassed.
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
+    const poisoned = mk("00000000-0000-4000-8000-000000000907", {});
+    Object.defineProperty(poisoned, "skills", { get() { throw new Error("unreadable skills"); }, enumerable: true });
+    state.tables = { ...state.tables, jobs: [poisoned, JAVA], jobs_public: [poisoned, JAVA] };
+    const res = await get(`pageSize=10&excludedSkills=${EX}`);
+    expect(res.status).toBe(200);
+    expect(ids(await res.json())).toContain(poisoned.id);
+  }, 20000);
+
   it("keeps a row whose skills are not an array at all", async () => {
     process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     const weird = mk("00000000-0000-4000-8000-000000000906", { skills: "Java, Spring" });

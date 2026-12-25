@@ -185,7 +185,11 @@ describe("exclusions apply in memory with the RPC flag off", () => {
 
   it("a row whose skills cannot be read is kept, and the answer is still a 200", async () => {
     const previous = process.env.CM_EXCLUDED_SKILLS_KEYS;
-    delete process.env.CM_EXCLUDED_SKILLS_KEYS;
+    // The filter has to be ON for this to prove anything (25 Dec 2026, review): with the switch off `excludesSkill`
+    // returns before it reads `skills`, so the row was kept because nothing looked at it, not because the wrapper
+    // caught a throw. Bypassing the wrapper left this cell green. With the switch on, the getter throws inside the
+    // filter and only the fail-open wrapper keeps the row and the 200.
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     try {
       // The throw behind the 14 Dec revert was never reproduced. A filter must never turn a feed into an error card,
       // so the exclusion is wrapped: a row shape that throws keeps the row and the request still answers.
