@@ -43,7 +43,9 @@ export async function GET() {
   const caps = computeAdvancedCapabilities({
     enforced,
     hasServiceKey,
-    excludedSkillsRpcFlag: getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv),
+    // The search route applies excluded skills in memory, behind its own variable - so the drawer is told the truth
+    // about the filter it is offering, not about a database function that route never calls (25 Dec 2026).
+    excludedSkillsRpcFlag: getRuntimeEnv("CM_EXCLUDED_SKILLS_KEYS", cfEnv),
     preferredSkillsRankingFlag: getRuntimeEnv("CM_PREFERRED_SKILLS_RANKING", cfEnv),
     industryFilterRpcFlag: getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv),
     companyTypeFilterRpcFlag: getRuntimeEnv("CM_COMPANY_TYPE_FILTER_RPC", cfEnv),

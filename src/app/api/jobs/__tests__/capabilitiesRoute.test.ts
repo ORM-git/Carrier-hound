@@ -5,7 +5,7 @@ const probe = vi.hoisted(() => ({ ok: true, calls: 0 }));
 vi.mock("@/lib/jobs/yearsReadiness", () => ({ probeRequiredYearsColumns: async () => { probe.calls++; return probe.ok; }, probeWorkAuthRequirementsColumn: async () => { probe.calls++; return probe.ok; } }));
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: cf.env }) }));
 
-const KEYS = ["NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY", "CM_EXCLUDED_SKILLS_RPC", "CM_PREFERRED_SKILLS_RANKING", "CM_COUNTRY_EQUALITY_ONLY", "PREFERENCE_EXCLUSIONS_ENABLED", "CM_WORK_AUTH_EXCLUSIONS"];
+const KEYS = ["NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY", "CM_EXCLUDED_SKILLS_KEYS", "CM_PREFERRED_SKILLS_RANKING", "CM_COUNTRY_EQUALITY_ONLY", "PREFERENCE_EXCLUSIONS_ENABLED", "CM_WORK_AUTH_EXCLUSIONS"];
 afterEach(() => { probe.ok = true; probe.calls = 0; for (const k of KEYS) delete process.env[k]; cf.env = undefined; });
 
 describe("GET /api/jobs/capabilities", () => {
@@ -23,10 +23,10 @@ describe("GET /api/jobs/capabilities", () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = "x";
     r = await GET();
     expect((await r.json()).excludedSkillsFilter).toBe(false);
-    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";
     expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: true, preferredSkillsRanking: true, requiredYearsFilter: true, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: true, countryEqualityOnly: false });
-    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     expect((await (await GET()).json()).excludedSkillsFilter).toBe(false);
     // Company type: its own readiness flag plus the service key, the same gate as the others. The flag alone
     // must not publish it, or the saved company-type UI would unlock against a query that cannot apply it.
@@ -62,7 +62,7 @@ describe("GET /api/jobs/capabilities", () => {
 
   it("Cloudflare bindings alone drive the answer; a binding wins over process.env in both directions", async () => {
     const { GET } = await import("../capabilities/route");
-    cf.env = { NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS: "true", SUPABASE_SERVICE_ROLE_KEY: "x", CM_EXCLUDED_SKILLS_RPC: "1", CM_PREFERRED_SKILLS_RANKING: "1" };
+    cf.env = { NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS: "true", SUPABASE_SERVICE_ROLE_KEY: "x", CM_EXCLUDED_SKILLS_KEYS: "1", CM_PREFERRED_SKILLS_RANKING: "1" };
     expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: true, preferredSkillsRanking: true, requiredYearsFilter: true, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: true, countryEqualityOnly: false });
     // binding gate OFF, process gate ON: the binding wins, everything off
     cf.env = { ...cf.env, NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS: "false" };

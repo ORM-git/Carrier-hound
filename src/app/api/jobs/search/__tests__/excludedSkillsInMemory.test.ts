@@ -96,7 +96,7 @@ beforeAll(async () => {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
     SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
     COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789",
-    CM_EXCLUDED_SKILLS_RPC: "1",
+    CM_EXCLUDED_SKILLS_KEYS: "1",
     __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
   });
   search = (await import("@/app/api/jobs/search/route")).GET;
@@ -165,8 +165,8 @@ describe("/api/jobs/search with saved skill exclusions", () => {
 // them carrying Python.
 describe("exclusions apply in memory with the RPC flag off", () => {
   it("is inert while the gate is restored, and answers rather than 500", async () => {
-    const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
-    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    const previous = process.env.CM_EXCLUDED_SKILLS_KEYS;
+    delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     try {
       // 15 Dec, live on build a0b9b090e628: with the keys ungated, /api/jobs/search answers 500 for ANY
       // excludedSkills value - a nonsense skill as much as a real one - while the same request without the param
@@ -178,14 +178,14 @@ describe("exclusions apply in memory with the RPC flag off", () => {
       expect(excluded.jobs.map((j: any) => j.id)).toEqual(plain.jobs.map((j: any) => j.id));
       expect(state.rpcCalls).toEqual([]);
     } finally {
-      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
-      else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_KEYS;
+      else process.env.CM_EXCLUDED_SKILLS_KEYS = previous;
     }
   });
 
   it("a row whose skills cannot be read is kept, and the answer is still a 200", async () => {
-    const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
-    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    const previous = process.env.CM_EXCLUDED_SKILLS_KEYS;
+    delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     try {
       // The throw behind the 14 Dec revert was never reproduced. A filter must never turn a feed into an error card,
       // so the exclusion is wrapped: a row shape that throws keeps the row and the request still answers.
@@ -197,22 +197,22 @@ describe("exclusions apply in memory with the RPC flag off", () => {
       const payload = await res.json();
       expect(payload.jobs.map((j: any) => j.id)).toContain("poisoned-skills");
     } finally {
-      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
-      else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_KEYS;
+      else process.env.CM_EXCLUDED_SKILLS_KEYS = previous;
     }
   });
 
   it("returns ids identical to no exclusion when the skill matches nothing", async () => {
-    const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
-    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    const previous = process.env.CM_EXCLUDED_SKILLS_KEYS;
+    delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     try {
       const plain = await body(req(""));
       const excluded = await body(req(exclusion(["zzzznotaskill"])));
       expect(excluded.jobs.map((j: any) => j.id)).toEqual(plain.jobs.map((j: any) => j.id));
       expect(excluded.nextCursor).toBe(plain.nextCursor);
     } finally {
-      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
-      else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_KEYS;
+      else process.env.CM_EXCLUDED_SKILLS_KEYS = previous;
     }
   });
 });

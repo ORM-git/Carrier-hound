@@ -389,11 +389,11 @@ describe.each([
   const ex = (...v: string[]) => `excludedSkills=${encodeURIComponent(JSON.stringify(v))}`;
   beforeEach(() => {
     db.rpcCalls.length = 0;
-    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     const skills: Record<string, string[] | null> = { "Frontend Engineer": ["React", "CSS"], "Backend Engineer": [" react native "], "Data Engineer": ["SQL"], "Writer": [], "Editor": null };
     for (const r of rows as any[]) r.skills = skills[r.title] ?? ["Go"];
   });
-  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_RPC; });
+  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_KEYS; });
 
   it("hides exact matches only; React does not hide React Native; empty and unknown skills are kept; ANDs with other filters", async () => {
     const t = titles((await call(`pageSize=50&${ex("react")}`)).body);
@@ -423,7 +423,7 @@ describe.each([
       encodeURIComponent(JSON.stringify(["a".repeat(101)])), encodeURIComponent('"react"'), "",
     ];
     for (const flag of ["1", undefined]) {
-      if (flag) process.env.CM_EXCLUDED_SKILLS_RPC = flag; else delete process.env.CM_EXCLUDED_SKILLS_RPC;
+      if (flag) process.env.CM_EXCLUDED_SKILLS_KEYS = flag; else delete process.env.CM_EXCLUDED_SKILLS_KEYS;
       for (const b of bad) {
         const r = await call(`pageSize=50&excludedSkills=${b}`);
         expect([b, r.status]).toEqual([b, 400]);
@@ -444,7 +444,7 @@ describe.each([
     // applied to the rows the route had already fetched, gating them on the flag made the filter silently inert: a
     // reader who saved an exclusion got every row and no error, which is worse than the error it replaced. The flag
     // now decides only whether the RPC may run in front of the read.
-    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     const off = await call(`pageSize=50&${ex("react")}`);
     expect(off.status).toBe(200);
     // Search stays gated and inert, and it is not a rule about the flag: lifting the gate on 15 Dec made the live
