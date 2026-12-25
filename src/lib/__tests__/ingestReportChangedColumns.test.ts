@@ -155,6 +155,9 @@ describe("the ingest report artifact", () => {
       // total, the same rule as the fields above.
       pages: [],
       reportedTotal: null,
+      // A statement Postgres aborted as a deadlock loser and the retry then wrote (25 Dec): always present, 0 when no
+      // deadlock happened, so the artifact says the run saw none rather than leaving the reader to guess.
+      deadlock_retried: 0,
     });
   });
 });
