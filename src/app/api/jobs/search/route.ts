@@ -1065,6 +1065,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     let ftsDisabled = false;
     let relatedAppended = false;
+    /**
+     * Whether the read being built is the category rung giving away a job-function pick (25 Dec 2026).
+     *
+     * A pick from the sheet is not `filterBar.category`: it is a column predicate applied here on every read, so a
+     * rung that cleared only the legacy filter would build the strict query again. Set around the rung's own build and
+     * reset in a finally, because the predicates are applied while the builder is being constructed.
+     */
+    let rungDropsJobFunction = false;
     // Which of the four query shapes below actually ran. Only read by the ?diag=1 line further down, which exists so a
     // feed anomaly can be pinned from one load instead of from guesswork.
     let queryShape = "unset";
@@ -1111,7 +1119,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // The section and category predicates on the table itself, for the picks that do not need the title join. `.in()`
       // rather than an `or=` expression: it is the form the partial index can serve, and the key order of that index is the
       // order applied at the end of this builder, so the page is 26 rows read rather than the whole matching set carried.
-      if (jobFunctionDirect) {
+      if (jobFunctionDirect && !rungDropsJobFunction) {
         if (jobFunctionDirect.p_section?.length) query = query.in("job_function_section", jobFunctionDirect.p_section);
         if (jobFunctionDirect.p_category?.length) query = query.in("job_function_category", jobFunctionDirect.p_category);
       }
@@ -2253,7 +2261,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // recommended route and not by this one, which meant the one thing he asked for on this route - keep showing his
       // category until it is genuinely exhausted, then loosen the other filters one at a time - could not happen here
       // at all: a category search that ran out widened job type and country and never left the category.
-      category: Boolean(categoryResolution.kind === "resolved" || (category && category.trim().toLowerCase() !== "all")),
+      category: Boolean(categoryResolution.kind === "resolved" || (category && category.trim().toLowerCase() !== "all")) || Boolean(jobFunctionDirect),
       // The work model became a rung again on 24 Dec (owner, via Claude and main), after place and before the
       // category. `workModelActive` below asks the same question for the tail's own labelling.
       work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
@@ -2419,7 +2427,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             // out. Ask for more than the page needs when the predicate will run, so the page can still fill; the cap
             // keeps a rung from turning into a scan.
             const rungFetch = need + 1 + (isEligibilityFilterActive ? Math.min(need * 3, 75) : 0);
-            const rungQuery: any = buildSearchQuery(null, rungAnchor, rungFrom, rungFetch, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
+            // The category rung gives away the reader's own subject. When that subject is a pick from the sheet, the
+            // predicate to give away is the job-function one - clearing the legacy `category` filter alone built this
+            // rung's query identical to the strict one, which is not a rung (25 Dec 2026). No complement clause is
+            // needed here: this route's rungs read below an anchor and drop the ids already served.
+            let rungQuery: any;
+            rungDropsJobFunction = rung === "category" && Boolean(jobFunctionDirect) && !strictFilterBar.category;
+            try {
+              rungQuery = buildSearchQuery(null, rungAnchor, rungFrom, rungFetch, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
+            } finally {
+              rungDropsJobFunction = false;
+            }
             // The offset belongs to the first rung read: the rows it skips are the ones the pages before this one
             // served, and every rung after this one starts at its own top.
             rungFrom = 0;

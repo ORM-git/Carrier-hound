@@ -573,3 +573,30 @@ describe("the work-model rung widens, rather than repeating the strict query", (
     ).toContain("work_model");
   });
 });
+
+// A pick from the job-function sheet is the reader's own category, and this route planned its rungs from the legacy
+// parameter only (25 Dec 2026). Same hole the feed had: the pick is applied by the job-function predicate on every
+// read, so the category rung cleared a filter the reader had never set - and was not even planned.
+describe("a job-function pick has a category rung on this route too", () => {
+  const PRODUCT_US = mk("00000000-0000-4000-8000-000000000021", {
+    title: "Product Manager", country_code: "US", country: "US", location: "San Francisco, United States",
+    job_function_category: "Product", job_function_section: "Product Management",
+  });
+  const SALES_IN = mk("00000000-0000-4000-8000-000000000022", {
+    title: "Account Executive", job_function_category: "Sales", job_function_section: "Inside Sales",
+  });
+
+  beforeEach(() => {
+    process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
+    state.tables.jobs = [PRODUCT_US, SALES_IN];
+    state.tables.jobs_public = state.tables.jobs;
+  });
+  afterEach(() => { delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED; });
+
+  it("serves the category rung instead of an empty page", async () => {
+    const body = await (await get("jobFunctionCategory=Product&country_code=IN&page=1&pageSize=10&sortBy=newest&eligibility=off")).json();
+    expect(ids(body), `page served nothing: ${JSON.stringify(body.jobs)}`).toEqual([SALES_IN.id]);
+    expect(body.relaxed?.rungs ?? []).toEqual(["category"]);
+    expect((body.jobs[0].tierProvenance?.relaxations ?? [])).toEqual(["category"]);
+  });
+});
