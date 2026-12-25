@@ -25,6 +25,8 @@ export interface Env {
   DISPATCH_WEBHOOK_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  /** Off unless set to "true": the recovery fire is a second fire for a shard that did not finish its slice. */
+  RECOVERY_ENABLED?: string;
 }
 
 export type Workflow = "ingest.yml" | "python-ingest.yml" | "source-health-cron.yml";
@@ -87,6 +89,80 @@ export interface RunInfo {
 export type Decision =
   | { action: "dispatch"; reason: string; inputs: Record<string, string | boolean> }
   | { action: "skip"; reason: string };
+
+/** One `ingest_runs` row, as the recovery check reads it. Only the coverage block is used. */
+export interface RunRow {
+  started_at?: string;
+  per_source_counts?: {
+    coverage?: {
+      shard_id?: number;
+      shard_progress?: {
+        shard_id?: number;
+        slice_size?: number;
+        sources_left?: number;
+        stopped_by?: string | null;
+        complete?: boolean;
+      };
+    };
+  };
+}
+
+export type RecoveryDecision =
+  | { action: "dispatch"; shard: number; sourcesLeft: number; reason: string }
+  | { action: "skip"; reason: string };
+
+/**
+ * Whether an unfinished slice should get its own fire (25 Dec 2026).
+ *
+ * The gap this closes: a fire that runs out of time ends `stopped_by: 'deadline'` with `complete: false` and
+ * `sources_left > 0`, and it EXITS ZERO. So the step concludes success, the watchdog's attempt rule sees a
+ * successful attempt, and nothing dispatches a follow-up - the shard simply waits for the rotation to come round,
+ * about a cycle later. Measured on 25 Dec: every completed fire over the previous 26 ended between 101.5 and 104.9
+ * minutes, i.e. on the deadline, so this is the normal ending and not an error.
+ *
+ * The rule, and why it is not "always recover": because the deadline stop is the normal ending, an unconditional
+ * recovery would double the fire rate permanently. So a shard is recovered only when
+ *   - the newest run is a deadline stop with jobs left, and recent (maxAgeMinutes),
+ *   - the shard's previous deadline stop left MORE jobs behind than this one did - progress, or the same shard is
+ *     simply too big for one fire and a second fire would repeat it forever,
+ *   - and this is at most one recovery per tick, which is at most one per two hours.
+ * A shard making no progress is never recovered again: that is the bound that makes the rule terminate.
+ */
+export function recoveryDecision(rows: readonly RunRow[], nowMs: number, maxAgeMinutes = 180): RecoveryDecision {
+  const stops: Array<{ shard: number; at: number; sourcesLeft: number }> = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const at = Date.parse(String(row?.started_at ?? ""));
+    const cov = row?.per_source_counts?.coverage;
+    const sp = cov?.shard_progress;
+    const shard = Number(sp?.shard_id ?? cov?.shard_id);
+    const left = Number(sp?.sources_left);
+    if (!Number.isFinite(at) || !Number.isInteger(shard) || shard < 0) continue;
+    if (sp?.stopped_by !== "deadline" || !(left > 0)) continue;
+    stops.push({ shard, at, sourcesLeft: left });
+  }
+  if (stops.length === 0) return { action: "skip", reason: "no run stopped on the deadline with jobs left" };
+  stops.sort((a, b) => b.at - a.at);
+  const newest = stops[0];
+  const ageMinutes = (nowMs - newest.at) / 60_000;
+  if (!(ageMinutes <= maxAgeMinutes)) {
+    return { action: "skip", reason: `the newest unfinished slice is ${Math.round(ageMinutes)} min old, past the ${maxAgeMinutes}-minute window` };
+  }
+  const previous = stops.find((s) => s.shard === newest.shard && s.at < newest.at);
+  if (previous && previous.sourcesLeft <= newest.sourcesLeft) {
+    return {
+      action: "skip",
+      reason: `shard ${newest.shard} left ${newest.sourcesLeft} job(s) behind after leaving ${previous.sourcesLeft} last time: no progress, not recovering it again`,
+    };
+  }
+  return {
+    action: "dispatch",
+    shard: newest.shard,
+    sourcesLeft: newest.sourcesLeft,
+    reason:
+      `shard ${newest.shard} stopped on the deadline with ${newest.sourcesLeft} source(s) unvisited` +
+      (previous ? ` (down from ${previous.sourcesLeft} last time)` : " (no earlier attempt in the window)"),
+  };
+}
 
 /** The inputs a scheduled fire would have carried, so the dispatch is the same run, not a different one. */
 export function dispatchInputs(fire: DeclaredFire): Record<string, string | boolean> {
@@ -160,6 +236,7 @@ export function readConfig(env: Env) {
     webhook: env.DISPATCH_WEBHOOK_URL?.trim() || "",
     supabaseUrl: env.SUPABASE_URL?.trim() || "",
     supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "",
+    recoveryEnabled: (env.RECOVERY_ENABLED ?? "").trim().toLowerCase() === "true",
   };
 }
 
@@ -221,6 +298,49 @@ async function record(fetchFn: Fetch, cfg: ReturnType<typeof readConfig>, line: 
   }
 }
 
+/**
+ * The last few runs' own records, newest first. Empty when the database is not configured or cannot be read: the
+ * recovery check then does nothing, which is the safe direction - a fire is not added on a guess.
+ */
+async function recentRunRows(fetchFn: Fetch, cfg: ReturnType<typeof readConfig>): Promise<RunRow[]> {
+  if (!cfg.supabaseUrl || !cfg.supabaseKey) return [];
+  try {
+    const url = `${cfg.supabaseUrl}/rest/v1/ingest_runs?select=started_at,per_source_counts&order=started_at.desc&limit=12`;
+    const res = await fetchFn(url, {
+      headers: { apikey: cfg.supabaseKey, Authorization: `Bearer ${cfg.supabaseKey}`, "User-Agent": "carrier-hound-ingest-dispatcher" },
+    });
+    if (!res.ok) return [];
+    const body = await res.json();
+    return Array.isArray(body) ? (body as RunRow[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Dispatch a fire for a shard that did not finish its slice. Only on a declared fire tick, so at most one per two
+ * hours, and only when the decision says the shard is making progress. Disabled unless RECOVERY_ENABLED is "true".
+ */
+export async function recoverUnfinishedSlice(
+  fetchFn: Fetch,
+  cfg: ReturnType<typeof readConfig>,
+  fireTimeMs: number
+): Promise<RecoveryDecision> {
+  if (!cfg.recoveryEnabled) return { action: "skip", reason: "recovery disabled" };
+  const rows = await recentRunRows(fetchFn, cfg);
+  if (rows.length === 0) return { action: "skip", reason: "no run records readable" };
+  const decision = recoveryDecision(rows, fireTimeMs);
+  if (decision.action === "skip") return decision;
+  const fire: DeclaredFire = { workflow: "ingest.yml", cron: "17 0-23/2 * * *", minute: 17, hour: new Date(fireTimeMs).getUTCHours(), profile: "light" };
+  try {
+    await dispatch(fetchFn, cfg, fire, { fire: fire.cron, shard: String(decision.shard) });
+    await record(fetchFn, cfg, `recovery ${new Date(fireTimeMs).toISOString()} -> dispatched shard ${decision.shard}: ${decision.reason}`, false);
+  } catch (err) {
+    await record(fetchFn, cfg, `recovery ${new Date(fireTimeMs).toISOString()} -> DISPATCH FAILED: ${(err as Error).message}`, true);
+  }
+  return decision;
+}
+
 export async function runFire(fetchFn: Fetch, cfg: ReturnType<typeof readConfig>, fire: DeclaredFire, fireTimeMs: number): Promise<Decision> {
   let runs: RunInfo[] = [];
   try {
@@ -260,6 +380,10 @@ export default {
     if (due.length === 0) return;
     for (const fire of due) {
       await runFire(fetch, cfg, fire, fireTimeMs);
+    }
+    // After the declared fire, and only on a fire tick: one recovery at most every two hours.
+    if (due.some((f) => f.workflow === "ingest.yml")) {
+      await recoverUnfinishedSlice(fetch, cfg, fireTimeMs);
     }
   },
 
