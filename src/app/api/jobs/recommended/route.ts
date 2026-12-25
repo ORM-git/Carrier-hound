@@ -1614,6 +1614,9 @@ async function getHandler(
     const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
       ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
       : null;
+    // Applied on EVERY read this function builds, including each rung's - so a rung cannot add a clause alongside it and
+    // expect rows: band AND unstated asks for rows that state years and rows that state none at once, and reads nothing.
+    // The experience rung therefore SUBSTITUTES the unstated clause below rather than adding to the band (25 Dec 2026).
     if (yearsBandsExpr) {
       if (!hasServiceKey) {
         // jobs_public carries neither experience column, so the predicate cannot be applied on it. A filter that
