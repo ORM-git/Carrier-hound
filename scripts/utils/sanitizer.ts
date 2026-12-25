@@ -1616,11 +1616,30 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     /\b(sales|account executive|business development|marketing|recruit(?:er|ing|ment)|therapist|nurse|physician|accountant|bookkeep\w*|teacher|attorney|counsel)\b/i.test(
       titleOnly
     );
+  // 25 Dec 2026: the function word wins over the infrastructure or security word, on all three paths. Measured live:
+  // 22,637 active rows stored devops, and every one of the 20 sampled wrong rows put a business function beside an
+  // infrastructure or security word - "Senior Finance Manager, Cloud Infrastructure Operations", "General Counsel,
+  // Cyber Security", "Technical Recruiter, Security", "Marketing Manager, Cybersecurity", "Senior Analyst,
+  // Infrastructure Finance", "Site Reliability Operations Analyst - Legal". The guard above shut only the loose path,
+  // and its list had no finance or legal word, so the security and strong paths claimed these on the domain word.
+  // Precedence: a title that names a business function AND no technical role noun is that function. A technical role
+  // noun keeps the row in devops ("Security Engineer, Legal Tech", "DevOps Engineer - Finance Systems"): the noun says
+  // what the person does, the other word says whom they do it for. 'compliance' is not a function word here: a
+  // "Security Compliance Analyst" is GRC, which is the security discipline.
+  const namesBusinessFunction =
+    devopsOtherDiscipline ||
+    /\b(finance|financial|accounting|fp&a|controller|treasury|tax|legal|paralegal|lawyer|general counsel|talent acquisition|human resources|hr|people partner|communications|pr)\b/i.test(
+      titleOnly
+    );
+  const namesTechnicalRole =
+    /\b(engineer|engineering|developer|programmer|architect|administrator|sysadmin|sre|devops|devsecops)\b/i.test(titleOnly);
+  const functionWordWins = namesBusinessFunction && !namesTechnicalRole;
   if (
-    devopsStrongSignal ||
-    (devopsLooseWord && devopsLooseCorroborated && !devopsDeliveryTitle && !devopsOtherDiscipline) ||
-    // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
-    (devopsSecuritySignal && !devopsPhysicalSecurityTitle)
+    !functionWordWins &&
+    (devopsStrongSignal ||
+      (devopsLooseWord && devopsLooseCorroborated && !devopsDeliveryTitle && !devopsOtherDiscipline) ||
+      // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
+      (devopsSecuritySignal && !devopsPhysicalSecurityTitle))
   ) {
     return 'devops';
   }
