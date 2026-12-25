@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-12-27
--- Migrations Count: 160
+-- Freshness Header: Generated on 2026-12-25
+-- Migrations Count: 155
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -6274,14 +6274,8 @@ $$;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261106q_analyze_after_ingest.sql
--- STATUS: APPLIED (corrected 26 Dec 2026). This line said "NOT APPLIED - apply manually" while the function had been
--- running after every ingest for weeks: pg_stat_statements records 23 calls at a 6,003ms mean for
--- public.analyze_after_ingest() in the window since 24 Dec 00:40:38Z, and a function cannot be called before it
--- exists. scripts/ingest.ts skips it with a warning until it is applied, so a missing function would have produced no
--- calls at all rather than 23. The status line was paperwork, not the state of the database - which is the same class
--- of defect as a config value read by no code: it is a claim nobody re-checked.
---   Recorded with: node scripts/record-migration.cjs 20261106q_analyze_after_ingest
---   Evidence: pg_stat_statements, public.analyze_after_ingest(), 23 calls, 6,003ms mean, window from 24 Dec 00:40:38Z.
+-- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
+--   node scripts/record-migration.cjs 20261106q_analyze_after_ingest
 --
 -- Database row #73 (ANALYZE after bulk load).
 --
@@ -19436,22 +19430,18 @@ COMMIT;
 --
 -- The one number a PILL pick can honestly show (owner, 24 Dec 2026; the flyout's Confirm count).
 --
--- Why a second function instead of the general one. `jobs_matching_job_function_count` (20261224e) was superseded
--- because a CATEGORY count through it took 20,860ms: an aggregate body with SET search_path TO '' cannot be
+-- Why a second function instead of the one that was dropped. `jobs_matching_job_function_count` (20261224e) was
+-- dropped because a CATEGORY count through it took 20,860ms: an aggregate body with SET search_path TO '' cannot be
 -- inlined, so it was planned without the parameter values and scanned the same volume for every call. That is a
 -- property of the wide predicates - a category is 67,662 rows, Software 91,105.
---
--- That function then stayed in production, unused, until 20261227a_drop_orphan_job_function_count_rpc.sql dropped
--- it. It had no caller after 24 Dec and its 900ms clause never armed.
 --
 -- A PILL is a different size of question, and it is the only one left that a column predicate cannot answer: the pill
 -- lives in `job_function_pill_map` keyed by lower(btrim(title)), so the predicate is a join. Measured on production
 -- 24 Dec before the general function was dropped: Backend Engineer 2,385 rows in 0.37s, Clinical Research Associate
 -- 168 in 0.35s, the two-pill union 2,553 in 1.01s, "Machine Learning, Deep Learning" 378 in 0.59s.
 --
--- The 900ms statement timeout is kept as a backstop, but the bound that protects a reader is the route's own race:
--- a function-level SET cannot arm a timer for the statement it is running inside (measured on production 27 Dec: a
--- call declaring 900ms ran 11,218.8 ms with the caller's timeout at 0), and a count that cannot answer must answer
+-- The 900ms statement timeout is kept as a backstop, but the bound that protects a reader is the route's own race: a
+-- function-level SET cannot shorten a budget that has already been spent, and a count that cannot answer must answer
 -- nothing rather than something stale.
 --
 -- ROLLBACK (manual, in the SQL editor):
@@ -19785,553 +19775,79 @@ grant select on table public.job_pool_top_places to service_role;
 
 
 -- ------------------------------------------------------------------------------
--- Migration: 20261226a_job_function_filter_rpc_bounded.sql
+-- Migration: 20261225g_jobs_public_experience_columns.sql
 -- ------------------------------------------------------------------------------
--- 20261226a_job_function_filter_rpc_bounded.sql
---
--- The job-function relation carries its own ORDER BY and LIMIT (26 Dec 2026).
---
--- The defect: `jobs_matching_job_function_filter` returns `SETOF public.jobs` with `SELECT j.*`, no ORDER BY and no
--- LIMIT, and `SET search_path TO ''` keeps Postgres from inlining it - so the ORDER BY and LIMIT/RANGE the search
--- route applies to the RPC's result are evaluated on the function's WHOLE output. A pill-only pick materialised
--- every matching row, body included, sorted it, and returned 26. Measured live on build 9b4f5c9af45c:
---   jobFunctionPill=Backend Engineer   page 1  2.970s wall, db 2,540ms
---   jobFunctionPill=Backend Engineer   page 2  3.994s wall, db 3,651ms
---   jobFunctionSection=Backend Engineering      0.660s wall, db   304ms   (the direct-predicate path)
--- 8.4x for the same 26 rows, and the section pick is the same filter done the cheap way.
---
--- What this changes: the function takes the page it is asked for and the keyset anchor it is asked to continue from,
--- orders `posted_at DESC NULLS LAST, id DESC` (the feed's own order), and stops after the page. With that inside the
--- function the planner can walk jobs_active_posted_at_id_idx and stop once it has the page instead of materialising
--- and sorting the matching set.
---
--- The keyset predicate is the date-order branch of `keysetAfterFilter` (src/lib/pagination/cursor.ts:157-160), branch
--- for branch, and nothing else: a null anchor posted_at means only the null-posted_at rows after that id qualify, and a
--- non-null anchor admits nulls (they sort last), earlier timestamps, and the same timestamp with a smaller id. The
--- verified-first order is deliberately NOT here - its three-branch keyset stays in the route, which keeps the
--- unbounded call for that shape rather than growing a second implementation of the rule.
---
--- Deployment order: apply this migration BEFORE deploying the route change. The old three-argument call still
--- resolves against this signature (every new argument has a default), so an old deployment against a new database is
--- safe; a new deployment against an old database is not, and the route's existing missing-function branch would answer
--- the sheet with "not deployed".
---
--- ROLLBACK (manual, in the SQL editor):
---   DROP FUNCTION IF EXISTS public.jobs_matching_job_function_filter(text[], text[], text[], integer, integer, boolean, timestamptz, uuid);
---   and recreate the three-argument form from 20261220c_job_function_filter_rpc.sql.
+-- 20261225g_jobs_public_experience_columns.sql
+-- Adds experience_years_min and experience_years_max to public.jobs_public.
+-- Applied to production 2026-12-25T16:15:45Z with CREATE OR REPLACE VIEW; verified by catalog read.
+-- Generated from the live pg_get_viewdef at 16:12:46Z, with two columns appended before the FROM
+-- clause and nothing else changed. No CASE arm: years are not paywalled, the view's masked
+-- fields are location, salary_text, salary_min, salary_max, currency and salary_period only.
+-- Rollback: jobs_public_before_20261225.sql (the previous definition, verbatim).
 
-DROP FUNCTION IF EXISTS public.jobs_matching_job_function_filter(text[], text[], text[]);
-
-CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter(
-  p_category        text[]      DEFAULT NULL,
-  p_section         text[]      DEFAULT NULL,
-  p_pill            text[]      DEFAULT NULL,
-  p_limit           integer     DEFAULT NULL,
-  p_offset          integer     DEFAULT 0,
-  p_after_set       boolean     DEFAULT false,
-  p_after_posted_at timestamptz DEFAULT NULL,
-  p_after_id        uuid        DEFAULT NULL
-)
-RETURNS SETOF public.jobs
-LANGUAGE sql
-STABLE
-SET search_path TO ''
-AS $function$
-  SELECT j.*
-  FROM public.jobs j
-  WHERE j.is_active
-    -- `status = 'active'` is what makes the ORDER BY below affordable, and it is what every table read on this route
-    -- already applies. jobs_active_posted_at_id_idx is PARTIAL on (is_active AND status = 'active'), so without this
-    -- predicate the planner cannot use it and the ordered read falls back to walking the whole is_active set in date
-    -- order: measured in production 26 Dec, 2,530ms with the predicate absent against 181ms with it present, for the
-    -- same 26 rows. It changes no rows today (is_active 732,780 = status='active' 732,780).
-    AND j.status = 'active'
-    AND (p_category IS NULL OR j.job_function_category = ANY (p_category))
-    AND (p_section  IS NULL OR j.job_function_section  = ANY (p_section))
-    AND (
-      p_pill IS NULL
-      OR EXISTS (
-        SELECT 1
-        FROM public.job_function_pill_map p
-        WHERE p.title_key = lower(btrim(j.title))
-          AND p.pill = ANY (p_pill)
-          AND p.category = j.job_function_category
-      )
-    )
-    -- The date-order keyset, and nothing else (see the header): rows strictly after the anchor in
-    -- `posted_at DESC NULLS LAST, id DESC` order.
-    AND (
-      NOT p_after_set
-      OR (
+CREATE OR REPLACE VIEW public.jobs_public AS
+ SELECT jobs.id,
+    jobs.title,
         CASE
-          WHEN p_after_posted_at IS NULL
-            THEN j.posted_at IS NULL AND j.id < p_after_id
-          ELSE j.posted_at IS NULL
-            OR j.posted_at < p_after_posted_at
-            OR (j.posted_at = p_after_posted_at AND j.id < p_after_id)
-        END
-      )
-    )
-  ORDER BY j.posted_at DESC NULLS LAST, j.id DESC
-  LIMIT COALESCE(p_limit, 2147483647)
-  OFFSET GREATEST(COALESCE(p_offset, 0), 0);
-$function$;
-
-COMMENT ON FUNCTION public.jobs_matching_job_function_filter(text[], text[], text[], integer, integer, boolean, timestamptz, uuid) IS
-  'Feed relation for the job function filter, bounded. Pill matching joins job_function_pill_map on lower(btrim(title)) and disambiguates on the job''s own job_function_category. Ordered posted_at DESC NULLS LAST, id DESC and limited to the page, so the planner stops at the page instead of materialising the matching set (26 Dec 2026).';
-
-REVOKE ALL ON FUNCTION public.jobs_matching_job_function_filter(text[], text[], text[], integer, integer, boolean, timestamptz, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_filter(text[], text[], text[], integer, integer, boolean, timestamptz, uuid) TO service_role;
-
--- The exact total, read separately from the page (26 Dec 2026).
---
--- A bounded relation cannot answer a count: PostgREST counts the function's OUTPUT, which is now the page, so asking the
--- bounded call for a count would return 26. The count therefore has its own function, and it is cheap precisely because
--- it returns one number instead of 25,544 rows of width 2,533 bytes: measured in production 26 Dec, 22.8ms for this
--- predicate against 2,237ms counting over the row-returning function's output. The route keeps an exact total, which is
--- a reader-visible promise, and the page stops paying 2.5s for it.
-CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter_count(
-  p_category text[] DEFAULT NULL,
-  p_section  text[] DEFAULT NULL,
-  p_pill     text[] DEFAULT NULL
-)
-RETURNS bigint
-LANGUAGE sql
-STABLE
-SET search_path TO ''
-AS $function$
-  SELECT count(*)
-  FROM public.jobs j
-  WHERE j.is_active
-    AND j.status = 'active'
-    AND (p_category IS NULL OR j.job_function_category = ANY (p_category))
-    AND (p_section  IS NULL OR j.job_function_section  = ANY (p_section))
-    AND (
-      p_pill IS NULL
-      OR EXISTS (
-        SELECT 1
-        FROM public.job_function_pill_map p
-        WHERE p.title_key = lower(btrim(j.title))
-          AND p.pill = ANY (p_pill)
-          AND p.category = j.job_function_category
-      )
-    );
-$function$;
-
-COMMENT ON FUNCTION public.jobs_matching_job_function_filter_count(text[], text[], text[]) IS
-  'Exact total for the job function filter, as one number rather than a row set. Same predicate as jobs_matching_job_function_filter, including status = active, which is what lets both use jobs_active_posted_at_id_idx (26 Dec 2026).';
-
-REVOKE ALL ON FUNCTION public.jobs_matching_job_function_filter_count(text[], text[], text[]) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_filter_count(text[], text[], text[]) TO service_role;
-
-
--- ------------------------------------------------------------------------------
--- Migration: 20261226b_board_read_cursor.sql
--- ------------------------------------------------------------------------------
--- Resumable per-board cursor (26 Dec 2026). One mutable row per board: where the next visit starts, when the current
--- pass began, whether every resumed visit's boundary re-read matched, and the last page read so the next visit can
--- re-check the stitch. Kept out of job_fetch_evidence on purpose: that log is append-only and is the record of what
--- each visit read, not a place to keep moving state. Read and written by src/lib/ingestion/boardCursor.ts only when
--- INGEST_BOARD_CURSOR_PAGES is set; with the variable unset nothing reads or writes this table.
-SET lock_timeout = '5s';
-
-CREATE TABLE IF NOT EXISTS public.board_read_cursor (
-  source_type            text        NOT NULL CHECK (char_length(source_type) BETWEEN 1 AND 100),
-  board                  text        NOT NULL CHECK (char_length(board) BETWEEN 1 AND 500),
-  next_startrow          integer     NOT NULL DEFAULT 0 CHECK (next_startrow >= 0),
-  pass_started_at        timestamptz,
-  pass_visits            integer     NOT NULL DEFAULT 0 CHECK (pass_visits >= 0),
-  pass_boundaries_ok     boolean     NOT NULL DEFAULT true,
-  last_page_startrow     integer     CHECK (last_page_startrow IS NULL OR last_page_startrow >= 0),
-  last_page_ids          text[],
-  last_pass_verdict      text        CHECK (last_pass_verdict IS NULL OR char_length(last_pass_verdict) BETWEEN 1 AND 100),
-  last_pass_finished_at  timestamptz,
-  updated_at             timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (source_type, board)
-);
-
-COMMENT ON TABLE public.board_read_cursor IS
-  'Per-board read position for boards read in slices. A partial visit closes nothing; a stitched pass verdict is recorded here and is not used by the close path.';
-
-ALTER TABLE public.board_read_cursor ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.board_read_cursor FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.board_read_cursor TO service_role;
-
--- ============================================================================
--- ROLLBACK
--- Nothing else references this table; dropping it turns cursors off (loadBoardCursor reads a missing table as "read
--- the board whole"). Unset INGEST_BOARD_CURSOR_PAGES first so no run is mid-write.
--- DROP TABLE IF EXISTS public.board_read_cursor;
--- ============================================================================
-
-
--- ------------------------------------------------------------------------------
--- Migration: 20261226c_job_function_filter_count_branches.sql
--- ------------------------------------------------------------------------------
--- 20261226c_job_function_filter_count_branches.sql
---
--- Gives jobs_matching_job_function_filter_count one branch per filter shape, and counts from the pill map outward
--- instead of walking jobs (26 Dec 2026).
---
--- Why branches: the previous body was one query with `(p_category IS NULL OR ...)`, `(p_section IS NULL OR ...)` and
--- `(p_pill IS NULL OR EXISTS (...))`. A bound parameter inside `IS NULL OR` cannot be folded at plan time, so the
--- planner had to plan for the no-filter case on every call and never took the index a filtered call should take. One
--- CASE arm per shape gives each call a plan with a constant it can see. This is the same defect, and the same fix, as
--- jobs_matching_job_function_filter next door - and the same fence argument applies there: it is a fence, not a
--- rewrite. If you add a filter, add an arm.
---
--- Why the map: counting from `jobs` outward means the planner starts at the active set (732,885 rows on 26 Dec) and
--- tests the pill per row. `job_function_pill_map` is keyed by title_key and holds 1,623 rows for a pill like
--- `Backend Engineer`, so counting from the map outward and joining jobs by
--- `lower(btrim(j.title)) = t.title_key AND j.job_function_category = t.category` touches thousands instead of hundreds
--- of thousands. Measured 26 Dec on the live function, calls=1 each: no filter 1,092.59ms (n=732,885), pill 62.99ms
--- (n=2,284), section 2,513.19ms (n=25,551).
---
--- The no-filter arm still walks the active set - an exact count of active jobs has nothing smaller to count - and
--- 1,092.59ms is that floor, not a regression: it is a Parallel Index Only Scan on idx_jobs_active_created_at, 8x under
--- the 15s ceiling that was cancelling this call.
---
--- The body below is the live definition byte for byte. Same signature, same return type, same grants, same
--- `SET search_path TO ''`. Applied to production by CREATE OR REPLACE, no drop.
--- ============================================================================
--- ROLLBACK (run manually in the Supabase SQL editor if this must be undone). The function already exists in
--- production, so an undo restores the previous body; this file cannot restore it, and the previous body is the
--- one recorded in the PR that applied this change.
---   -- the previous definition of jobs_matching_job_function_filter_count (see pg_get_functiondef before this ran)
--- ============================================================================
-
-CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter_count(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[], p_pill text[] DEFAULT NULL::text[])
- RETURNS bigint
- LANGUAGE sql
- STABLE
- SET search_path TO ''
-AS $function$
- SELECT CASE
-   WHEN p_pill IS NOT NULL THEN
-     (SELECT count(DISTINCT j.id)
-      FROM public.job_function_pill_map t
-      JOIN public.jobs j
-        ON lower(btrim(j.title)) = t.title_key
-       AND j.job_function_category = t.category
-      WHERE j.is_active
-        AND j.status = 'active'
-        AND t.pill = ANY (p_pill)
-        AND (p_category IS NULL OR j.job_function_category = ANY (p_category))
-        AND (p_section  IS NULL OR j.job_function_section  = ANY (p_section)))
-   WHEN p_category IS NOT NULL AND p_section IS NOT NULL THEN
-     (SELECT count(*)
-      FROM public.jobs j
-      WHERE j.is_active
-        AND j.status = 'active'
-        AND j.job_function_category = ANY (p_category)
-        AND j.job_function_section  = ANY (p_section))
-   WHEN p_category IS NOT NULL THEN
-     (SELECT count(*)
-      FROM public.jobs j
-      WHERE j.is_active
-        AND j.status = 'active'
-        AND j.job_function_category = ANY (p_category))
-   WHEN p_section IS NOT NULL THEN
-     (SELECT count(*)
-      FROM public.jobs j
-      WHERE j.is_active
-        AND j.status = 'active'
-        AND j.job_function_section = ANY (p_section))
-   ELSE
-     (SELECT count(*)
-      FROM public.jobs j
-      WHERE j.is_active
-        AND j.status = 'active')
- END;
-$function$;
-
--- The grants the live function carries, so a rebuild from this repo does not hand out an execute grant production does
--- not have. A function created without a revoke keeps the default PUBLIC EXECUTE; production's acl is
--- `postgres=X/postgres service_role=X/postgres`. Owner, 26 Dec 2026.
-revoke all on function public.jobs_matching_job_function_filter_count(text[], text[], text[]) from public, anon, authenticated;
-grant execute on function public.jobs_matching_job_function_filter_count(text[], text[], text[]) to service_role;
-
-
--- ------------------------------------------------------------------------------
--- Migration: 20261226d_job_function_filter_limit_bound.sql
--- ------------------------------------------------------------------------------
--- 20261226d_job_function_filter_limit_bound.sql
---
--- Bounds the row count jobs_matching_job_function_filter can return when a caller omits p_limit, and gives the pill
--- filter its own plan (26 Dec 2026).
---
--- Two defects, one file, because they are the same read:
---
--- 1. No bound. The function declared `p_limit integer DEFAULT NULL` and its body ended `LIMIT COALESCE(p_limit,
---    2147483647)`, so a caller sending only the three filter names - what src/lib/jobs/jobFunctionFilterV3.ts builds -
---    got no limit at all and the read returned the whole active set in posted_at DESC order. That is the 503.
---    101, not 100: page one asks for scanSize + 1 and the extra row is the has-more probe. 10,000 is the ceiling.
---
--- 2. One plan for two shapes. `AND (p_pill IS NULL OR EXISTS (...))` cannot be folded at plan time, so the planner
---    planned for the no-filter case: drive from jobs in date order, test the pill per row. A pill matching 0.3% of the
---    corpus walked tens of thousands of wide rows; a pill with no matches walked the whole active set. `Registered
---    Nurse` returns 0ms as a literal query and cancelled at 15s through the single-arm body.
---
--- The body below is the live definition byte for byte. Signature, argument defaults, grants and `SET search_path TO ''`
---
--- It is a fence, not a rewrite: the same join written plainly is reordered back into the bad shape by the planner,
--- and MATERIALIZED is the one word that stops it because the outer limit stops being visible to the inner plan.
--- are unchanged; the route needs no change. It was applied to production by CREATE OR REPLACE, no drop.
--- ============================================================================
--- ROLLBACK (run manually in the Supabase SQL editor if this must be undone). The function already exists in
--- production, so an undo restores the previous body; this file cannot restore it, and the previous body is the
--- one recorded in the PR that applied this change.
---   -- the previous definition of jobs_matching_job_function_filter (see pg_get_functiondef before this ran)
--- ============================================================================
-
-CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[], p_pill text[] DEFAULT NULL::text[], p_limit integer DEFAULT NULL::integer, p_offset integer DEFAULT 0, p_after_set boolean DEFAULT false, p_after_posted_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_after_id uuid DEFAULT NULL::uuid)
- RETURNS SETOF jobs
- LANGUAGE sql
- STABLE
- SET search_path TO ''
-AS $function$
- -- TWO ARMS, ONE PER PILL SHAPE, AND THE PILL ARM IS A MATERIALIZED CTE. Read this before collapsing them back.
- --
- -- The previous body carried `AND (p_pill IS NULL OR EXISTS (...))`. A bound parameter inside `IS NULL OR` cannot be
- -- folded at plan time, so the planner had to plan for the case where there is no pill filter at all: it drove from
- -- jobs in `posted_at DESC` order and tested the pill once per row. A pill matching 0.3% of the corpus then walked tens
- -- of thousands of wide rows to fill a page, and a pill with no matches walked the whole active set. That is the 503
- -- this function was answering, and no LIMIT can fix it: `Registered Nurse` returns 0ms as a literal query and
- -- cancelled at 15s through the old body.
- --
- -- Two arms fix the guard, because each shape then gets a plan with a constant it can see. The pill arm also needs
- -- MATERIALIZED: written as a plain join, the planner still reorders it to drive from jobs and stop early, because the
- -- outer LIMIT makes the ordered walk look cheap (measured 26 Dec: same query, cost 409,047 for the reordered walk
- -- against the map-first plan once the CTE fences it). The CTE takes the LIMIT away from the inner plan, so the map
- -- drives, and the order and the limit sit outside where they belong.
- --
- -- If you add a third filter, give it its own arm and keep the guards mutually exclusive (`IS NULL` / `IS NOT NULL`).
- -- A parameterised `IS NULL OR` guard will silently take the index away again. Same defect, same fix, as
- -- jobs_matching_job_function_filter_count.
- (SELECT j.*
- FROM public.jobs j
- WHERE j.is_active
- -- \`status = 'active'\` is what makes the ORDER BY below affordable, and it is what every table read on this route
- -- already applies. jobs_active_posted_at_id_idx is PARTIAL on (is_active AND status = 'active'), so without this
- -- predicate the planner cannot use it and the ordered read falls back to walking the whole is_active set in date
- -- order: measured in production 26 Dec, 2,530ms with the predicate absent against 181ms with it present, for the
- -- same 26 rows. It changes no rows today (is_active 732,780 = status='active' 732,780).
- AND j.status = 'active'
- AND p_pill IS NULL
- AND (p_category IS NULL OR j.job_function_category = ANY (p_category))
- AND (p_section IS NULL OR j.job_function_section = ANY (p_section))
- -- The date-order keyset, and nothing else (see the header): rows strictly after the anchor in
- -- \`posted_at DESC NULLS LAST, id DESC\` order.
- AND (
- NOT p_after_set
- OR (
- CASE
- WHEN p_after_posted_at IS NULL
- THEN j.posted_at IS NULL AND j.id < p_after_id
- ELSE j.posted_at IS NULL
- OR j.posted_at < p_after_posted_at
- OR (j.posted_at = p_after_posted_at AND j.id < p_after_id)
- END
- )
- )
- ORDER BY j.posted_at DESC NULLS LAST, j.id DESC
- LIMIT LEAST(GREATEST(COALESCE(p_limit, 101), 0), 10000)
- OFFSET GREATEST(COALESCE(p_offset, 0), 0))
- UNION ALL
- (WITH matched AS MATERIALIZED (
- SELECT j.*
- FROM public.job_function_pill_map p
- JOIN public.jobs j
- ON lower(btrim(j.title)) = p.title_key
- AND j.job_function_category = p.category
- WHERE j.is_active
- AND j.status = 'active'
- AND p_pill IS NOT NULL
- AND p.pill = ANY (p_pill)
- AND (p_category IS NULL OR j.job_function_category = ANY (p_category))
- AND (p_section IS NULL OR j.job_function_section = ANY (p_section))
- AND (
- NOT p_after_set
- OR (
- CASE
- WHEN p_after_posted_at IS NULL
- THEN j.posted_at IS NULL AND j.id < p_after_id
- ELSE j.posted_at IS NULL
- OR j.posted_at < p_after_posted_at
- OR (j.posted_at = p_after_posted_at AND j.id < p_after_id)
- END
- )
- )
- )
- SELECT * FROM matched
- ORDER BY posted_at DESC NULLS LAST, id DESC
- LIMIT LEAST(GREATEST(COALESCE(p_limit, 101), 0), 10000)
- OFFSET GREATEST(COALESCE(p_offset, 0), 0));
-$function$;
-
-
--- ------------------------------------------------------------------------------
--- Migration: 20261227a_drop_orphan_job_function_count_rpc.sql
--- ------------------------------------------------------------------------------
--- 20261227a_drop_orphan_job_function_count_rpc.sql
---
--- Drops public.jobs_matching_job_function_count(text[], text[], text[]), created by 20261224e and superseded on
--- 24 Dec 2026 by the route-side count in src/app/api/jobs/job-functions/count/route.ts.
---
--- WHY IT GOES, measured on production 27 Dec 2026 (PostgreSQL 17.6):
---
---   1. It has no caller. In pg_stat_statements since its 2026-12-24T00:40:38.79969Z reset - 3.08 days - not one
---      PostgREST statement names this function. Every row that names it is an agent probe (the 32,127.2 ms
---      EXPLAIN ANALYZE entry included), so the 20-30 s maxima previously attributed to it are not user traffic.
---
---   2. Its declared ceiling does nothing. The function carries SET statement_timeout TO '900ms'. statement_timeout
---      is armed when a statement starts, and a function-level SET cannot bound the statement it is running inside:
---      a probe with the caller's statement_timeout at 0 ran 11,218.8 ms inside a function declaring the same clause
---      and completed. A declaration that reads like protection and enforces nothing is worse than no declaration,
---      because the next reader counts it as protection.
---
---   3. Two comments in this repo already said it was gone - the count route's docblock ("The function has been
---      dropped from the database") and 20261224h - while production still carried it. This migration makes the
---      database agree with the comments. The comments are corrected in the same change, because a comment that
---      contradicts the catalog gets read as fact.
---
--- NOT IDEMPOTENT ON PURPOSE. `DROP FUNCTION IF EXISTS` would succeed against a signature that does not exist,
--- prove nothing, and leave this file's claim true only in this file. The block below asserts the function is present
--- with this exact signature, so a mismatch fails loudly here instead of quietly doing nothing.
---
--- Not touched here: public.jobs_matching_job_function_filter_count (20261226a) is a different function, and
--- public.jobs_matching_job_function_pill_count (20261224h) is the pill count the route does call.
---
--- ROLLBACK: re-run 20261224e_job_function_count_rpc.sql. It is CREATE OR REPLACE plus COMMENT and the grants, so it
--- restores the function exactly as it was.
-
-DO $do$
-BEGIN
-  IF to_regprocedure('public.jobs_matching_job_function_count(text[], text[], text[])') IS NULL THEN
-    RAISE EXCEPTION 'jobs_matching_job_function_count(text[], text[], text[]) is not present with this signature, so this drop would be a no-op. Check the live signature in pg_proc before changing this migration.';
-  END IF;
-END
-$do$;
-
-DROP FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]);
-
-
--- ------------------------------------------------------------------------------
--- Migration: 20261227c_jobs_closed_at.sql
--- ------------------------------------------------------------------------------
--- ============================================================================
--- Migration: 20261227c_jobs_closed_at.sql
--- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261227c_jobs_closed_at
---
--- One column: when a job closed.
---
--- WHY. The corpus fell 15,082 active rows between 2026-12-26T23:38Z and 2026-12-27T02:10Z, ten times the
--- rate of the hours before it, and nothing in the schema could say when those rows closed or what closed
--- them. jobs has no updated_at; job_lifecycle_events holds six rows ever, all from 21 Dec; there is no
--- audit trigger; and stamp_job_last_seen_on_close() sets last_seen_at from job_board_seen.seen_at, which
--- is when the board last saw the job, not when we closed it. The transition itself was not stored.
---
--- WHAT THIS IS. closed_at, written by the trigger that already fires on the transition - no second
--- trigger, and nothing else in the close path changes. The trigger's WHEN clause widens from
--- "old true and new false" to "is distinct from", so the same trigger sees a reopen too and clears the
--- stamp: closed_at is not null means closed now, not closed once. A row that reopens and closes again
--- carries the later close, which is the fact a reader asking "what closed in this window" wants.
---
--- NO BACKFILL. Rows closed before this migration keep null, and that is the correct value: we do not know
--- when they closed, and a date derived from last_seen_at would be a plausible number that is not the
--- answer. null reads as "closed before we recorded closes", which is true.
---
--- NOT expired_at. jobs.expired_at (20261225c) is written by the expiry paths and answers a different
--- question: when did this row become ineligible. A board drop, a cleanup sweep and a 404 all close a row
--- without expiring it, and an expiry can be reversed by a re-fetch. This column answers "when did the row
--- stop being active", which is the question the 15,082 rows raised.
---
--- COST. One timestamptz per closed row, one assignment per close. No index: the query that matters is
--- "what closed in this window", which is a range scan a caller can add an index for when it exists.
---
--- PROVENANCE. Production's body was read back with pg_get_functiondef on 27 Dec 2026 and matches
--- docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql line for line - same declare
--- block, same null-source guard, same select keyed by source_id, same conditional update, same return
--- null; only whitespace and the $function$ quoting differ. So this migration carries production's body,
--- not a proposal's, and the two additions below are the only changes.
---
--- ACL. The body is replaced with create or replace, never dropped and recreated, so the function's ACL
--- survives untouched: production's proacl is postgres=X/postgres | service_role=X/postgres, and
--- has_function_privilege is false for anon and authenticated today. A drop-and-recreate would need the
--- revoke below to come back with it, or it would re-open a function that is currently not callable by
--- anon. The revoke is kept in this file anyway, and the service_role grant production already has is stated
--- explicitly, so the file is correct on a fresh database and a no-op in production.
---
--- return null, not return new, is deliberate and unchanged: this is an AFTER trigger, the return value
--- is ignored, and "fixing" it would make this migration look bigger than it is.
---
--- Rollback (manual):
---   drop trigger if exists jobs_stamp_last_seen_on_close on public.jobs;
---   then restore the previous function body from
---   docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql (the body production runs today);
---   alter table public.jobs drop column if exists closed_at;
--- ============================================================================
-
-alter table public.jobs add column if not exists closed_at timestamptz;
-
-comment on column public.jobs.closed_at is
-  'When this row went from active to inactive, stamped by jobs_stamp_last_seen_on_close. Null means the row '
-  'is active, or it closed before 27 Dec 2026 and the transition was not recorded.';
-
-create or replace function public.stamp_job_last_seen_on_close()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_seen timestamptz;
-begin
-  if new.source_id is null then
-    return null;
-  end if;
-
-  -- A reopen clears the stamp: closed_at is not null must mean closed now. Without this the column would
-  -- answer "closed once", and a reader filtering on it would count live rows as closed.
-  if new.is_active is true then
-    update public.jobs j
-       set closed_at = null
-     where j.id = new.id
-       and j.closed_at is not null;
-    return null;
-  end if;
-
-  select b.seen_at into v_seen
-    from public.job_board_seen b
-   where b.source_id = new.source_id;
-
-  if v_seen is not null and (new.last_seen_at is null or new.last_seen_at < v_seen) then
-    update public.jobs j
-       set last_seen_at = v_seen
-     where j.id = new.id
-       and (j.last_seen_at is null or j.last_seen_at < v_seen);
-  end if;
-
-  -- The transition this trigger exists for. Unconditional: the row closed, whatever the board's clock says.
-  update public.jobs j
-     set closed_at = now()
-   where j.id = new.id;
-
-  return null;
-end;
-$$;
-
-revoke all on function public.stamp_job_last_seen_on_close() from public, anon, authenticated;
--- Production's proacl is postgres=X/postgres | service_role=X/postgres, so service_role can execute it today. The
--- proposed file never granted that explicitly, which means it comes from somewhere this file cannot see; stating it
--- here makes the file correct on a database built from scratch as well as a no-op in production, where the ACL
--- already carries it and create-or-replace preserves it.
-grant execute on function public.stamp_job_last_seen_on_close() to service_role;
-
-create or replace trigger jobs_stamp_last_seen_on_close
-  after update of is_active on public.jobs
-  for each row
-  when (old.is_active is distinct from new.is_active)
-  execute function public.stamp_job_last_seen_on_close();
+            WHEN viewer.is_paid THEN jobs.location
+            ELSE ''::text
+        END AS location,
+    jobs.remote,
+    jobs.remote_scope,
+    jobs.remote_eligibility,
+    jobs.job_type,
+    jobs.category,
+    jobs.country,
+    jobs.country_code,
+    jobs.seniority,
+    jobs.verified,
+    jobs.source_type,
+    jobs.first_seen_at,
+    jobs.last_seen_at,
+    jobs.discovered_at,
+    jobs.posted_at,
+    jobs.created_at,
+    jobs.status,
+    jobs.is_active,
+    'Verified Employer'::text AS company,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_text
+            ELSE NULL::text
+        END AS salary_text,
+    NULL::text AS description,
+    NULL::text AS apply_url,
+    '{}'::text[] AS skills,
+    jobs.role_category,
+    COALESCE(jobs.top_keywords, '{}'::text[]) AS top_keywords,
+    COALESCE(jobs.is_remote, jobs.remote, false) AS is_remote,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_min
+            ELSE NULL::numeric
+        END AS salary_min,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_max
+            ELSE NULL::numeric
+        END AS salary_max,
+        CASE
+            WHEN viewer.is_paid THEN jobs.currency
+            ELSE NULL::text
+        END AS currency,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_period
+            ELSE NULL::text
+        END AS salary_period,
+    jobs.city,
+    jobs.city_source,
+    jobs.city_metro,
+    jobs.city_status,
+    jobs.experience_years_min,
+    jobs.experience_years_max
+   FROM jobs
+     CROSS JOIN LATERAL ( SELECT COALESCE(( SELECT auth.role() AS role), ''::text) = 'service_role'::text OR COALESCE(( SELECT s.status = 'in_grace_period'::text AND s.grace_period_end > now() OR (s.status = ANY (ARRAY['active'::text, 'trialing'::text])) AND (s.current_period_end IS NULL OR s.current_period_end > now())
+                   FROM subscriptions s
+                  WHERE s.user_id = (( SELECT auth.uid() AS uid))
+                  ORDER BY s.created_at DESC
+                 LIMIT 1), false) AS is_paid) viewer
+  WHERE jobs.is_active = true
+;
 
