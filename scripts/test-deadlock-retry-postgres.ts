@@ -132,15 +132,39 @@ try {
         return e;
       }
     };
-    let err = await send();
-    if (err && isDeadlockError(err)) {
+    // The wrapper's own statement has to be the one that loses, or there is nothing to retry: the first block proved
+    // the raw code, this proves the retry. Both sessions hold a row, our send reaches for the other's, the opponent
+    // reaches for ours 100ms later, and the session that has been waiting runs the detector when its
+    // deadlock_timeout fires. So our send waits first and loses. If the opponent loses instead the wrapper had
+    // nothing to retry, and the setup is repeated rather than the check being loosened.
+    let err: any = null;
+    let lost = false;
+    let attemptsAtWrapper = 0;
+    while (attemptsAtWrapper < 3 && !lost) {
+      attemptsAtWrapper += 1;
+      sends = 0;
+      retries = 0;
+      await one.query("begin");
+      await two.query("begin");
+      await one.query("update jobs set status = 'a' where id = 1");
+      await two.query("update jobs set status = 'b' where id = 2");
+      const pending = send();
+      await new Promise((r) => setTimeout(r, 100));
+      const opponent = two.query("update jobs set status = 'b' where id = 1").then(() => null, (e: any) => e);
+      err = await pending;
+      await opponent;
+      await one.query("rollback").catch(() => {});
+      await two.query("rollback").catch(() => {});
+      lost = Boolean(err && isDeadlockError(err));
+    }
+    if (lost) {
       retries += 1;
       await new Promise((r) => setTimeout(r, deadlockRetryDelayMs()));
       err = await send();
     }
     const row = await one.query("select status from jobs where id = 2");
-    checks.push(["the wrapper retried exactly once", retries === 1 && sends === 2, `sends ${sends}, retries ${retries}`]);
-    checks.push(["the row ends with the retry's value", row.rows[0]?.status === "retried", `status ${row.rows[0]?.status}`]);
+    checks.push(["the wrapper retried exactly once", lost && retries === 1 && sends === 2, `sends ${sends}, retries ${retries}, setups ${attemptsAtWrapper}`]);
+    checks.push(["the row ends with the retry's value", lost && row.rows[0]?.status === "retried", `status ${row.rows[0]?.status}`]);
 
     // Two in a row is structural: the wrapper must stop, not ladder.
     let attempts = 0;
