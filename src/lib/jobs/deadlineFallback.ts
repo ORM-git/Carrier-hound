@@ -456,7 +456,10 @@ export async function cheapDegradedResponse(
       : null;
     // jobs_public has neither experience column, so a band cannot be applied on it. That IS a filter giving way, and this
     // path names what it gives up, so it goes into the header rather than disappearing.
-    const bandCarried = Boolean(yearsBandsExpr) && targetTable === "jobs";
+    // Both tables carry the pair since 25 Dec 2026: jobs_public gained experience_years_min/max at 16:15:45Z (verified
+    // through the view). Excluding it here would refuse a band this read can apply, on the exact path a Free reader
+    // reaches - and name `experience` as dropped when it was not.
+    const bandCarried = Boolean(yearsBandsExpr);
     const eligibilityCodes = normalizeEligibleCountries([countryCodeParam, countryParam].filter(Boolean)).codes;
     const eligibilityNames = countryParam ? [countryParam] : [];
     // What this read still cannot carry, named instead of hidden. The rung vocabulary is the ladder's own, so the page
@@ -490,8 +493,9 @@ export async function cheapDegradedResponse(
     for (const filter of readerClausePlan("deadline", {}, deadlinePlanOverrides).dropped) {
       if (readerSetFilters.includes(filter)) droppedFilters.push(filter as Relaxation);
     }
-    // A band this read cannot carry is a filter that gave way, and it is named like any other.
-    if (yearsBandsExpr && !bandCarried) droppedFilters.push("experience" as Relaxation);
+    // No `experience` entry in droppedFilters: both tables carry the pair since 25 Dec 2026 (jobs_public gained
+    // experience_years_min/max at 16:15:45Z), so this read can always apply a band it parsed. Naming a drop here would
+    // be the same lie pointing the other way - telling the reader a filter gave way when it did not.
     // The country is NOT listed here, and this is the one thing on this path that is a report rather than a widening.
     // The reader's country still bounds this read - it goes into eligibilityIndexedFilter below, exactly as it does on
     // the pool - so a header saying "Country" gave way told the reader their country filter had been dropped when it had

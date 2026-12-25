@@ -2199,6 +2199,15 @@ async function getHandler(
       // 281,855 buffers, 15.3s, against an index scan at total cost 253.48 where the scan costs 312,849.05.
       if (hasServiceKey) query = query.eq("is_active", true);
       query = applyReaderClauses(query, cheapPlan);
+      // The years band is CARRIED here (25 Dec 2026). This read is the one the reader actually hits: a pool timeout sets
+      // degradedReason = "pool-timeout-fallback" from these rows, not from cheapDegradedResponse, which only runs when the
+      // whole handler expires. Its plan carries category, salary, job type and location, and the band was not in it - so a
+      // 0-1 request answered with 6+ and 5+ rows marked only `slow_search`, whose meaning is "no filter gave way". The
+      // band is a clause this read can carry, so it carries it, and the page names it if the rows come back short.
+      const cheapYearsBands = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
+        ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
+        : null;
+      if (cheapYearsBands) query = query.or(cheapYearsBands);
       // The reader's location, applied to the QUERY, exactly as the deadline fallback applies it to its own read
       // (deadlineFallback.ts:355). Without it this read returns the newest rows in the corpus, the JS location filter
       // then removes every one of them, and the "a degraded answer with no rows is a failure" check at the response
