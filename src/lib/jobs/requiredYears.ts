@@ -232,11 +232,13 @@ export function buildRequiredYearsClause(range: RequiredYearsRange | null | unde
 /**
  * The same predicate over a named pair of columns.
  *
- * Two pairs exist on `jobs` and only one of them is populated (measured on production, 25 Dec 2026): `experience_years_min`
- * / `experience_years_max` are stated on 170,782 of 755,446 active rows, while `min_experience_years` /
- * `max_experience_years` are NULL on every row. A caller that builds this clause over the empty pair filters nothing, and
- * no amount of indexing changes that - so the columns are a parameter here rather than a constant, and a caller that
- * wants the populated pair names it.
+ * Two pairs exist on `jobs` and only one of them is populated. Measured on production 25 Dec 2026 with the predicate
+ * `is_active and status='active'` (753,225 rows): 52,172 state both bounds of the populated pair and a further 120,384
+ * state a minimum with no maximum, while `min_experience_years` / `max_experience_years` are NULL on every row. The
+ * counts move with expiries and new rows - two figures written earlier today were stale by tonight - so the predicate
+ * and the date are the durable part of that sentence, not the numbers. A caller that builds this clause over the empty
+ * pair filters nothing, and no amount of indexing changes that - so the columns are a parameter here rather than a
+ * constant, and a caller that wants the populated pair names it.
  */
 export function buildYearsClauseOn(
   range: RequiredYearsRange | null | undefined,

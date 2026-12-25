@@ -63,10 +63,11 @@ const STATES_YEARS = "or(experience_years_min.not.is.null,experience_years_max.n
 /**
  * The rows that state no years at all: both populated bounds NULL.
  *
- * Why this exists (25 Dec 2026): 22.61% of the corpus states years and 11.2% of the newest 500 do, so a band that only
- * asks for stated overlap answers a thin or empty page, and an empty page with no rung named is indistinguishable from
- * "there are no such jobs". The band is a preference, so it gives way: stated matches first, the rows that state nothing
- * BELOW them, carrying the rung that says so.
+ * Why this exists (25 Dec 2026, predicate `is_active and status='active'`): most active rows state no years - roughly a
+ * quarter state either bound, and fewer of the newest 500 do - so a band that only asks for stated overlap answers a
+ * thin or empty page, and an empty page with no rung named is indistinguishable from "there are no such jobs". The band
+ * is a preference, so it gives way: stated matches first, the rows that state nothing BELOW them, carrying the rung that
+ * says so.
  *
  * Read this as ordering and one definition, NOT as a row-count fix: what excludes unstated rows today is STATES_YEARS,
  * conjoined with the band. The clause below is the same fact stated once, for the rung that serves those rows on purpose.
@@ -75,8 +76,8 @@ export const UNSTATED_YEARS_CLAUSE = "and(experience_years_min.is.null,experienc
 
 /** One band as an overlap clause over a row that states years. Null when the band restricts nothing. */
 function bandClause(band: RequiredYearsRange): string | null {
-  // Over the pair ingest FILLS. The old pair (min_experience_years / max_experience_years) is NULL on every one of the
-  // 755,446 active rows, so a band built on it matched nothing and the page came back empty with no rung to explain it.
+  // Over the pair ingest FILLS. The old pair (min_experience_years / max_experience_years) is NULL on every active row
+  // (checked 25 Dec 2026), so a band built on it matched nothing and the page came back empty with no rung to explain it.
   const clause = buildYearsClauseOn(band, YEARS_STATED_COLUMNS);
   return clause ? clause : null;
 }
