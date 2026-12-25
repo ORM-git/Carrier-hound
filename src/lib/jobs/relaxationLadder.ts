@@ -54,6 +54,12 @@ export const LADDER_RUNGS = [
   "job_type",
   "seniority",
   "place",
+  // The work model is a rung again (owner, 24 Dec, via Claude and main): it was taken off the ladder on 13 Dec because
+  // a relaxed work model answered a "Remote" chip with on-site rows and nothing said why. It returns after place and
+  // before category, and it carries the rule that made it safe the second time: the rung's rows are the ones the
+  // strict filter did NOT admit, so a reader who asked for remote never sees an on-site row inside the list they asked
+  // for. No divider and no banner - the owner's standing no-label rule - the row's own pill says it.
+  "work_model",
   "category",
   "other_countries",
 ] as const;
@@ -65,6 +71,7 @@ export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
   job_type: "job_type",
   seniority: "seniority",
   place: "place",
+  work_model: "work_model",
   // The rung and the contract now use the same word (owner, 16 Dec, via main): the data must say what was actually
   // loosened, because that is what makes a relaxed row reversible. Old cursors carry "role"; the route maps it on read.
   category: "category",
@@ -78,7 +85,8 @@ export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
  * a page cached before the change), and the card must still say what it means.
  */
 export const NON_RUNG_RELAXATION: Record<string, Relaxation> = {
-  work_model: "work_model",
+  // Empty since 24 Dec: the work model became a rung again (see LADDER_RUNGS). The map stays because a relaxation
+  // that is not a rung still needs a home the day one appears again.
 };
 
 /** What the reader is told gave way. Plain nouns, because they sit on a card next to the category pill. */
@@ -96,6 +104,7 @@ export const RUNG_LABEL: Record<LadderRung, string> & { date: string } = {
   job_type: "Job type",
   seniority: "Level",
   place: "Location",
+  work_model: "Work model",
   category: "Category",
   other_countries: "Country",
 };
