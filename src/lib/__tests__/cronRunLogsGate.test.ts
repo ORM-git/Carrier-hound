@@ -133,4 +133,57 @@ describe("cron run logs: the table nothing read", () => {
     expect(d.alert?.summary).toContain("ingest: 56 board(s) were turned away");
     expect(d.alert?.summary).toContain("cron: cron job(s) failed");
   });
+
+  // Cadence (23 Dec 2026): a row is judged against its own job's interval, not against the seven-day window. The
+  // dangerous direction is a success: inside the window a dead daily job reads `ok` for a week.
+  it("a weekly job's row six days old is inside its cadence and still current", () => {
+    const reading = evaluateCronRuns(
+      [row({ job_type: "retention_purge", status: "success", started_at: "2026-12-15T12:00:00.000Z" })],
+      { now: NOW, windowStart: WINDOW_START }
+    );
+    expect(reading.status).toBe("ok");
+    expect(reading.staleJobTypes).toEqual([]);
+  });
+
+  it("a daily job whose newest success is six days old is not ok", () => {
+    const reading = evaluateCronRuns(
+      [row({ job_type: "retention_purge", status: "success", started_at: "2026-12-15T12:00:00.000Z" })],
+      { now: NOW, windowStart: WINDOW_START, cadenceMinutes: { retention_purge: 24 * 60 } }
+    );
+    expect(reading.status).toBe("stale");
+    expect(reading.failures).toEqual([]);
+    expect(reading.staleJobTypes).toEqual([
+      { jobType: "retention_purge", newestAt: "2026-12-15T12:00:00.000Z", status: "success", cadenceMinutes: 24 * 60 },
+    ]);
+  });
+
+  it("a failure older than its own cadence is stale, not a standing failure", () => {
+    const reading = evaluateCronRuns(
+      [row({ job_type: "reindex_maintenance", status: "failed", started_at: "2026-12-15T12:00:00.000Z" })],
+      { now: NOW, windowStart: WINDOW_START, cadenceMinutes: { reindex_maintenance: 24 * 60 } }
+    );
+    expect(reading.status).toBe("stale");
+    expect(reading.failures).toEqual([]);
+    expect(reading.staleJobTypes[0].status).toBe("failed");
+  });
+
+  it("a job type with no cadence on record says so instead of inheriting the window", () => {
+    const reading = evaluateCronRuns(
+      [row({ job_type: "some_new_cron", status: "success", started_at: "2026-12-20T17:12:00.000Z" })],
+      { now: NOW, windowStart: WINDOW_START }
+    );
+    expect(reading.unknownCadenceJobTypes).toEqual(["some_new_cron"]);
+    expect(reading.staleJobTypes).toEqual([]);
+  });
+
+  it("a stale cron row is neither a pass nor a failure, and the gate says which job and when", () => {
+    const reading = evaluateCronRuns(
+      [row({ job_type: "retention_purge", status: "success", started_at: "2026-12-15T12:00:00.000Z" })],
+      { now: NOW, windowStart: WINDOW_START, cadenceMinutes: { retention_purge: 24 * 60 } }
+    );
+    const d = decideSourceHealthGate({ health: health(), freshness: freshness(), cronRuns: reading });
+    expect(d.exitCode).toBe(2);
+    expect(d.error).toContain("not run inside their cadence");
+    expect(d.error).toContain("retention_purge (newest 2026-12-15T12:00:00.000Z, success, expected every 24h)");
+  });
 });

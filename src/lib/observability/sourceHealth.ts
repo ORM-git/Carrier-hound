@@ -988,8 +988,25 @@ export interface CronRunRow {
   error_message?: string | null;
 }
 
+/**
+ * How often each cron job is expected to write a row, from the workflow that calls it (23 Dec). Only job types whose
+ * schedule is written down are listed; anything else is reported as cadence-unknown rather than inheriting a number,
+ * because a default is how the seven-day window became a hiding place.
+ *
+ * `.github/workflows/retention-cron.yml:5` - `- cron: '30 19 * * 0'` - weekly, and one fire writes all four rows below.
+ * `ingest-cleanup-cron.yml` writes no cron_run_logs row at all, so its daily cadence has nothing to judge here.
+ */
+export const CRON_JOB_CADENCE_MINUTES: Readonly<Record<string, number>> = {
+  retention_purge: 7 * 24 * 60,
+  job_archival: 7 * 24 * 60,
+  change_history_purge: 7 * 24 * 60,
+  reindex_maintenance: 7 * 24 * 60,
+};
+/** A row may be one fire late and still be current: 1.5 intervals, so a delayed or retried fire is not stale. */
+export const CRON_CADENCE_STALENESS_FACTOR = 1.5;
+
 export interface CronRunReading {
-  status: "failed" | "ok" | "unknown";
+  status: "failed" | "ok" | "stale" | "unknown";
   /** The newest row of a job type that is `failed`: the job's current state, not a stale row. */
   failures: { jobType: string; startedAt: string; error?: string }[];
   /** Failed rows a later run of the same job superseded. Reported, never degrading on their own. */
@@ -1002,6 +1019,14 @@ export interface CronRunReading {
    * success: it is a question the window cannot answer, and it says so instead of reading green.
    */
   missingJobTypes: { jobType: string; newestAt: string }[];
+  /**
+   * The newest row of a job type, of any status, older than that job's own cadence (23 Dec). A weekly job that last ran
+   * six days ago is current; a daily job that last ran six days ago has not run. Judged by cadence, never by the
+   * seven-day window: inside a seven-day window a dead daily job reads `ok` for a week, which is the silent direction.
+   */
+  staleJobTypes: { jobType: string; newestAt: string; status: string; cadenceMinutes: number }[];
+  /** Job types with no cadence on record: judged by the window, and named so nobody reads that as a cadence. */
+  unknownCadenceJobTypes: string[];
   reason?: string;
 }
 
@@ -1018,6 +1043,9 @@ export function evaluateCronRuns(
     newestAnywhere?: string | null;
     /** Job types seen anywhere, with the newest row of each: the set the window is expected to cover. */
     knownJobTypes?: readonly { jobType: string; newestAt: string }[];
+    /** Overrides for CRON_JOB_CADENCE_MINUTES. A caller that knows a job's real interval says so here rather than
+     *  editing the map for one call, and a test can judge a daily job without inventing a daily job type. */
+    cadenceMinutes?: Readonly<Record<string, number>>;
   }
 ): CronRunReading {
   const nowMs = Date.parse(opts.now);
@@ -1030,6 +1058,8 @@ export function evaluateCronRuns(
       jobTypesRead: 0,
       newestAt: opts.newestAnywhere ?? null,
       missingJobTypes: [],
+      staleJobTypes: [],
+      unknownCadenceJobTypes: [],
       reason: `cron_run_logs could not be read: ${opts.readError}`,
     };
   }
@@ -1046,6 +1076,8 @@ export function evaluateCronRuns(
       jobTypesRead: 0,
       newestAt: newest,
       missingJobTypes: [],
+      staleJobTypes: [],
+      unknownCadenceJobTypes: [],
       reason: newest
         ? `no cron_run_logs row started inside the window; the newest row anywhere started ${newest}`
         : "no cron_run_logs row in the window and none anywhere: nothing has recorded a cron run",
@@ -1063,9 +1095,28 @@ export function evaluateCronRuns(
   const stamp = (row: CronRunRow) => Date.parse(String(row?.started_at || ""));
   const failures: CronRunReading["failures"] = [];
   const olderFailures: CronRunReading["olderFailures"] = [];
+  const staleJobTypes: CronRunReading["staleJobTypes"] = [];
+  const unknownCadenceJobTypes: string[] = [];
+  const cadenceOf = (jobType: string): number | undefined =>
+    (opts.cadenceMinutes && opts.cadenceMinutes[jobType]) || CRON_JOB_CADENCE_MINUTES[jobType];
   for (const [jobType, list] of byJob) {
     const ordered = [...list].sort((a, b) => stamp(b) - stamp(a));
     const newest = ordered[0];
+    const cadence = cadenceOf(jobType);
+    if (!cadence) unknownCadenceJobTypes.push(jobType);
+    // Older than its own cadence, whatever the row says: not this job's current state, and not a pass either.
+    if (cadence && Number.isFinite(nowMs) && nowMs - stamp(newest) > cadence * CRON_CADENCE_STALENESS_FACTOR * 60_000) {
+      staleJobTypes.push({
+        jobType,
+        newestAt: new Date(stamp(newest)).toISOString(),
+        status: String(newest?.status ?? ""),
+        cadenceMinutes: cadence,
+      });
+      for (const row of ordered.slice(1)) {
+        if (String(row?.status ?? "") === "failed") olderFailures.push({ jobType, startedAt: new Date(stamp(row)).toISOString() });
+      }
+      continue;
+    }
     if (String(newest?.status ?? "") === "failed") {
       const error = typeof newest?.error_message === "string" && newest.error_message.trim() ? newest.error_message.trim().slice(0, 200) : undefined;
       failures.push({ jobType, startedAt: new Date(stamp(newest)).toISOString(), ...(error ? { error } : {}) });
@@ -1093,18 +1144,22 @@ export function evaluateCronRuns(
       jobTypesRead: byJob.size,
       newestAt: new Date(stamp(newestInWindow)).toISOString(),
       missingJobTypes,
+      staleJobTypes: staleJobTypes.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+      unknownCadenceJobTypes: unknownCadenceJobTypes.sort(),
       reason:
         `no row in the window for ${missingJobTypes.map((m) => `${m.jobType} (newest ${m.newestAt})`).join(", ")}` +
         `; ${byJob.size} job type(s) did run`,
     };
   }
   return {
-    status: sortedFailures.length > 0 ? "failed" : "ok",
+    status: sortedFailures.length > 0 ? "failed" : staleJobTypes.length > 0 ? "stale" : "ok",
     failures: sortedFailures,
     olderFailures: olderFailures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
     jobTypesRead: byJob.size,
     newestAt: new Date(stamp(newestInWindow)).toISOString(),
     missingJobTypes,
+    staleJobTypes: staleJobTypes.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+    unknownCadenceJobTypes: unknownCadenceJobTypes.sort(),
   };
 }
 
