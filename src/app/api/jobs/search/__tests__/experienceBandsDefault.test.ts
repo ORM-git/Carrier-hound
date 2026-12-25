@@ -1,14 +1,20 @@
-// The years bands are on unless the variable says otherwise (25 Dec 2026).
+// The years bands are on unless the variable says otherwise (25 Dec 2026), and an unstated row is kept below the matches.
 //
-// Measured live on careermonke.com, 25 Dec 2026, signed out: /api/jobs/search?jobFunctionCategory=Healthcare answered
-// 200 with 19,443 bytes of jobs, while the same request with `healthcare` or `HEALTHCARE` answered 200 with
-// {"jobs":[],"totalCount":null} and nothing on the page to say why. The filter columns hold the taxonomy's own
-// spelling and the comparison against them is exact, so the case of a URL parameter - typed by a person, or copied out
-// of a chat - decided whether a 64,301-row category rendered its empty card.
+// Two facts, both measured on production on 25 Dec 2026, are why this file exists. First, EXPERIENCE_BANDS_ENABLED was
+// read as `v === "true"` and the variable is set nowhere - not in a wrangler file, not in an env file, not in
+// SHIP_ON_FLAGS - so the Experience control rendered, the client sent `yearsBands`, and both routes ignored it: the
+// filter looked shipped and changed nothing for a reader. Second, 21 of the newest 25 rows state no years at all, so the
+// old predicate ("the row must state years before a band can match it") would have emptied a band pick even once the
+// flag was on.
 //
-// These cells are on the route, not on the parser, because the parser being right is not the property that matters: the
-// route has to send the definition's spelling to the column. A test of jobFunctionFilterArgs alone stays green if the
-// route stops reading its params through it, which is the wiring this pins.
+// So the cells below pin the pair: a band pick changes the set a plain search returns; a row whose stated years overlap
+// the band is served as a match; a row that states no years is KEPT and served BELOW those matches, carrying the
+// `experience` rung; a row that states a different band is never served as a match; and an explicit false keeps the old
+// path reachable, with the parameter ignored.
+//
+// These are route cells, not unit cells, because the flag being on is not the property that matters - the route has to
+// act on it. A test of `experienceBandsEnabled` alone stays green if the route stops calling it, which is the wiring
+// this pins.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
