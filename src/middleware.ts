@@ -3,6 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
+import { readSessionCookieFreshness } from "@/lib/auth/sessionCookieFreshness";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
@@ -537,6 +538,25 @@ async function verifyAuthenticatedRequest(
         }
       }
     } catch {}
+  }
+
+  // 2. A cookie whose own access token has expired is not a session to ask about (25 Dec 2026).
+  //
+  // Live, 05:42 IST: a returning reader carried sb-...-auth-token.0/.1 from an expired session and GET /login answered
+  // a redirect to /jobs - no form, no message - while the same jar on /settings rendered "Log in / Get started". The
+  // bounce came from the /login handler below, which asks this function: Supabase's getUser() tries a refresh on an
+  // expired access token, and whether it answers with a user depends on a refresh the reader cannot see or fix. The rule
+  // is stated here, once, rather than in that handler, so every entry point that asks this question inherits it: a stale
+  // cookie renders the page that can repair it instead of being asked about.
+  const sessionFreshness = readSessionCookieFreshness(request.cookies.getAll());
+  if (sessionFreshness.present && sessionFreshness.expired) {
+    return {
+      hasValidSession: false,
+      isAllowedEarlyAccess: false,
+      isVerifiedAdmin: false,
+      signedOutNonAllowedUser: false,
+      response,
+    };
   }
 
   // 3. Real Supabase session verification
