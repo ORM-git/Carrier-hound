@@ -301,7 +301,7 @@ async function probeChecks(): Promise<void> {
   check("one annotation per dead target", annotations.length === 2);
   check("a newly dead target is an error annotation", annotations[0].level === "error" && annotations[0].message.includes("greenhouse-newco"));
   check("a baseline entry that is still gone is a warning annotation", annotations[1].level === "warning" && annotations[1].message.includes("ashby-known"));
-  check("the annotation line carries the workflow command", annotationLine(annotations[0]).startsWith("::error::[DEAD-TARGET-ALERT] newly dead enabled target: greenhouse-newco"));
+  check("the annotation line carries the workflow command", annotationLine(annotations[0]).startsWith("::error::[DEAD-TARGET-ALERT] enabled target that failed on every attempt: greenhouse-newco"));
   check("a percent in a board id is escaped", annotationLine({ level: "warning", message: "100% gone" }) === "::warning::100%25 gone");
   check("a newline in a board id cannot end the annotation", annotationLine({ level: "error", message: "a\nb" }) === "::error::a%0Ab");
   check("nothing dead means no annotations", deadTargetAnnotations([], []).length === 0);

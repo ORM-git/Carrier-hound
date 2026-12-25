@@ -136,8 +136,10 @@ export function deadTargetAnnotations(dead: DeadTarget[], newDead: DeadTarget[])
     return {
       level: isNew ? ("error" as const) : ("warning" as const),
       message: `${
-        isNew ? "[DEAD-TARGET-ALERT] newly dead enabled target" : "[DEAD-TARGET-BASELINE] known dead, still enabled"
-      }: ${d.id} (${d.source}/${d.board}) - ${d.failures} failed fetches, last ${d.lastFailureAt}`,
+        isNew
+          ? "[DEAD-TARGET-ALERT] enabled target that failed on every attempt"
+          : "[DEAD-TARGET-BASELINE] enabled target that failed on every attempt, already in the baseline"
+      }: ${d.id} (${d.source}/${d.board}) - ${d.failures} failed attempts, last ${d.lastFailureAt}`,
     };
   });
 }

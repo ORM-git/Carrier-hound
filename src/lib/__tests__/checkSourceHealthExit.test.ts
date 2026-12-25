@@ -301,7 +301,9 @@ describe("scripts/check-source-health.ts exit codes", () => {
 
       rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
       radarDataAsOf = hoursAgo(1);
-      evidenceRows = [0, 1].map((i) => ({
+      // Three attempts, because the rule is a rate now: a board is attempted about once a day, so two
+      // rows in the window is a board that was tried twice, not a board that failed every time it was tried.
+      evidenceRows = [0, 1, 2].map((i) => ({
         source: target!.type,
         board: target!.target,
         completeness_reason: "page_error",
@@ -312,7 +314,7 @@ describe("scripts/check-source-health.ts exit codes", () => {
       expect(r.stderr).toContain(target!.id);
       // The name in the annotation list, not only in the log: that list is readable without log access.
       expect(r.stdout).toContain(
-        `::error::[DEAD-TARGET-ALERT] newly dead enabled target: ${target!.id} (greenhouse/${target!.target}) - 2 failed fetches`
+        `::error::[DEAD-TARGET-ALERT] enabled target that failed on every attempt: ${target!.id} (greenhouse/${target!.target}) - 3 failed attempts`
       );
       expect(r.code).toBe(1);
       // The probe really ran: the stub answered 404 for this board, so the gate judged a dead board, not an empty read.
@@ -337,7 +339,7 @@ describe("scripts/check-source-health.ts exit codes", () => {
 
     rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
     radarDataAsOf = hoursAgo(1);
-    evidenceRows = targets.flatMap((target) => [2, 3].map((h) => ({
+    evidenceRows = targets.flatMap((target) => [2, 3, 4].map((h) => ({
       source: target.type, board: target.target, completeness_reason: "page_error", created_at: hoursAgo(h),
     })));
     const r = await runCli(404);

@@ -434,7 +434,7 @@ async function main() {
       );
     }
     if (newDead.length) {
-      const list = newDead.map((d) => `${d.id} (${d.failures} failed fetches, last ${d.lastFailureAt})`).join("; ");
+      const list = newDead.map((d) => `${d.id} (${d.failures} failed attempts, last ${d.lastFailureAt})`).join("; ");
       console.error(`[DEAD-TARGET-ALERT] enabled targets that failed on every attempt: ${list}`);
       await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
       process.exit(1);
