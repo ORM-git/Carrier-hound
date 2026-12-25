@@ -228,6 +228,41 @@ export function mapPlanIdToCode(planId?: string | null): PlanCode {
 }
 
 /**
+ * Strict plan-id resolution: null when this build does not recognise the id.
+ *
+ * mapPlanIdToCode() above answers "monthly" for anything it does not know. That is right where the id is a
+ * known legacy alias (domestic_monthly_199, intl_monthly_9), but it also means a blank, misspelled or retired
+ * id silently buys a monthly allowance - 60 resume and cover-letter generations - for a reader who paid for
+ * weekly (15). A quota is a number a reader spends, so the unknown case fails closed here instead.
+ *
+ * Every plan_id that exists in production today is listed explicitly, so the fail-closed default can only
+ * ever fire for an id nobody has seen:
+ *   weekly, monthly, quarterly          - catalog codes (`public.plans`, 20261103_plans_addons_usage.sql:14-16)
+ *   domestic_monthly_199                - data-only id carried by the domestic comp rows; monthly
+ *   intl_monthly_9                      - data-only id from the international monthly pricing; monthly
+ *   pro_comp                            - comp grants; monthly (owner decision, 23 Dec 2026)
+ * A value that exists in the data and not in this build is the build's fault, not the data's, so add it
+ * here rather than letting the default swallow it.
+ */
+export function resolveRecognisedPlanCode(planId?: string | null): PlanCode | null {
+  if (!planId || typeof planId !== "string") return null;
+  const normalized = planId.toLowerCase().trim();
+  if (!normalized) return null;
+  if (normalized === "pro_comp") return "monthly";
+  if (normalized === "weekly" || normalized.includes("week")) return "weekly";
+  if (normalized === "quarterly" || normalized.includes("quarter")) return "quarterly";
+  if (
+    normalized === "monthly" ||
+    normalized.includes("month") ||
+    normalized === "domestic_monthly_199" ||
+    normalized === "intl_monthly_9"
+  ) {
+    return "monthly";
+  }
+  return null;
+}
+
+/**
  * Computes the active quota period bounds by stepping in quota_period_days increments
  * from the subscription start date until reaching the current time window.
  */
@@ -341,9 +376,23 @@ export async function getPlanQuota(
       return FREE_QUOTA_DEFAULT;
     }
 
-    // 3. Resolve plan code and definition
-    const planCode = mapPlanIdToCode(sub.plan_id);
-    let plan = PLAN_DEFINITIONS[planCode] || PLAN_DEFINITIONS.monthly;
+    // 3. Resolve plan code and definition.
+    // An id this build does not recognise falls back to the SMALLEST PAID allowance, weekly (15), and says so.
+    // The previous `|| PLAN_DEFINITIONS.monthly` handed a monthly allowance - 60 generations - to any
+    // unrecognised id, which is the hole: it over-granted. Zero would be the wrong direction the other way,
+    // because the common cause of an unrecognised id is a plan we have added and not yet mapped, and that
+    // reader has paid. Weekly never zeroes a payer and never grants more than the cheapest paid tier.
+    // Every plan id that exists in production is named explicitly in resolveRecognisedPlanCode, so this
+    // fallback can only fire for an id nobody has seen; the error names the id so it can be added there.
+    // Addon credits are unaffected either way: consume.ts reads them through consume_addon_set.
+    const recognisedPlanCode = resolveRecognisedPlanCode(sub.plan_id);
+    if (!recognisedPlanCode) {
+      log.error("[getPlanQuota] Unrecognised plan_id; failing closed to the smallest paid allowance (weekly)", {
+        planId: sub.plan_id ?? null,
+      });
+    }
+    const planCode: PlanCode = recognisedPlanCode ?? "weekly";
+    let plan = PLAN_DEFINITIONS[planCode];
 
     // Optional dynamic override from plans table if present
     try {

@@ -92,7 +92,12 @@ function createMockSupabase(db: MockDbState, validTokens: Record<string, any>) {
           }
           return { data: null, error: null };
         },
-        insert: async (row: any) => {
+        insert: (row: any, options?: { ignoreDuplicates?: boolean }) => {
+          // The webhook route claims an event with `insert(..., { ignoreDuplicates: true }).select("event_id")`.
+          // A plain promise has no .select, so the route would answer 500 before it read anything: this has to be
+          // a thenable carrying select(). One row back = the claim was taken; [] = webhook_events already held the
+          // id, which is the duplicate the claim exists to detect.
+          const run = (): any => {
           if (table === "payment_orders") {
             db.orders.set(row.provider_order_id, {
               ...row,
@@ -103,6 +108,7 @@ function createMockSupabase(db: MockDbState, validTokens: Record<string, any>) {
           }
           if (table === "webhook_events") {
             if (db.webhookEvents.has(row.event_id)) {
+              if (options?.ignoreDuplicates) return { data: [], error: null };
               return {
                 error: {
                   code: "23505",
@@ -111,10 +117,27 @@ function createMockSupabase(db: MockDbState, validTokens: Record<string, any>) {
               };
             }
             db.webhookEvents.add(row.event_id);
-            return { error: null };
+            return { data: [{ event_id: row.event_id }], error: null };
           }
           return { error: null };
+          };
+          const result = run();
+          const inserted: any = {
+            select: () => inserted,
+            single: async () => ({ data: result?.data ?? null, error: result?.error ?? null }),
+            maybeSingle: async () => ({ data: result?.data ?? null, error: result?.error ?? null }),
+            then: (resolve: any, reject: any) => Promise.resolve(result).then(resolve, reject),
+          };
+          return inserted;
         },
+        // The claim is released with delete().eq() when a delivery fails. Without it the release throws, the claim
+        // stays, and the provider's retry is answered as a duplicate of a delivery that failed.
+        delete: () => ({
+          eq: async (col: string, val: any) => {
+            if (table === "webhook_events" && col === "event_id") db.webhookEvents.delete(val);
+            return { data: null, error: null };
+          },
+        }),
         upsert: async (row: any) => {
           if (table === "webhook_events") {
             db.webhookEvents.add(row.event_id);
@@ -810,11 +833,13 @@ async function runSuite() {
     assert.strictEqual(mockDb.rpcFulfilCalls.length, 1, "Must execute fulfillment RPC on retry");
     assert.strictEqual(mockDb.rpcFulfilCalls[0].orderId, retryOrderId);
 
-    // Dedupe row must NOW be saved in webhook_events
+    // The event id must be held in webhook_events once the retry succeeds. Since #1863 the row is the atomic
+    // CLAIM, taken before fulfilment and released when a delivery fails, so this asserts the end state rather
+    // than the moment of writing: released on the failed attempt, held by the one that succeeded.
     assert.strictEqual(
       mockDb.webhookEvents.has(retryEventId),
       true,
-      "Dedupe row must be inserted into webhook_events after fulfillment succeeds"
+      "The claim for this event id must be held after the successful retry (it is released when a delivery fails)"
     );
 
     console.log(

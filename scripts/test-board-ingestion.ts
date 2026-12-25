@@ -84,6 +84,7 @@ export function createMockSupabase(
       let filterEq: { field: string; value: any } | null = null;
       let filterOr: string | null = null;
       let filterLt: { field: string; value: any } | null = null;
+      let filterIs: { field: string; value: any } | null = null;
       let pendingUpdatePayload: any = null;
       let isDelete = false;
 
@@ -106,6 +107,9 @@ export function createMockSupabase(
         }
         if (filterLt) {
           res = res.filter((j) => j[filterLt!.field] && j[filterLt!.field] < filterLt!.value);
+        }
+        if (filterIs) {
+          res = res.filter((j) => (j[filterIs!.field] ?? null) === filterIs!.value);
         }
         return res;
       }
@@ -143,6 +147,12 @@ export function createMockSupabase(
         // Both cleanup reads page now, and each page names its order first. The mock carries the order step and
         // serves .range from the same filter logic as .limit, so the chain under test is the production chain
         // rather than the shorter one it used to be.
+        // `is('deleted_at', null)` is how the reader-hold guard reads (23 Dec). Without it the guard's read threw, the
+        // purge was stopped - which is the correct fail-closed behaviour - and this suite saw a purge that never ran.
+        is: (field: string, value: any) => {
+          filterIs = { field, value };
+          return queryBuilder;
+        },
         order: () => queryBuilder,
         range: (from: number, to: number) => Promise.resolve({ data: applyJobFilters().slice(from, to + 1), error: null }),
         limit: (n: number) => Promise.resolve({ data: applyJobFilters().slice(0, n), error: null }),

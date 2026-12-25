@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { recordFailedEvent } from "@/lib/events/failedEvents";
+import { recordWebhookRejection } from "@/lib/billing/webhookRejection";
 import { recordProviderPayment } from "@/lib/billing/paymentOrderPaymentId";
 import { reopenExpiredOrderForCapture } from "@/lib/billing/expiredOrderRecovery";
 import { retireUnentitledMandate } from "@/lib/billing/retireMandate";
@@ -101,7 +102,84 @@ async function readBoundedRawBody(
   return { rawBytes: result, oversize: false };
 }
 
+type WebhookClaim = {
+  eventId: string | null;
+  supabaseAdmin: any;
+  log: any;
+};
+
+/**
+ * Claims an event id for this delivery.
+ *
+ * `insert ... on conflict (event_id) do nothing returning event_id` is a single statement, so of two
+ * deliveries of the same event exactly one comes back with a row and the other comes back empty. The
+ * old shape selected first, processed, and wrote the receipt at the end: two concurrent deliveries
+ * both read "no receipt" and both ran their side effects, and only the final upsert collapsed.
+ *
+ * The claimed row is the receipt (processed_at is when the claim was taken), so a delivery that ends
+ * in an error releases it again and the provider's retry processes the event.
+ */
+async function claimWebhookEvent(
+  supabaseAdmin: any,
+  eventId: string,
+  eventType: string
+): Promise<{ state: "claimed" | "duplicate" | "error"; error?: string }> {
+  const { data, error } = await supabaseAdmin
+    .from("webhook_events")
+    .insert(
+      { event_id: eventId, provider: "razorpay", event_type: eventType },
+      { ignoreDuplicates: true }
+    )
+    .select("event_id");
+
+  if (error) return { state: "error", error: error.message };
+  if (!Array.isArray(data)) return { state: "error", error: "webhook_events claim returned no row set" };
+  return { state: data.length > 0 ? "claimed" : "duplicate" };
+}
+
+async function releaseWebhookEventClaim(supabaseAdmin: any, eventId: string, log: any): Promise<void> {
+  const report = async (message: string) => {
+    // A claim that is never released is a webhook that is never retried: the provider's next delivery of this
+    // event is answered as a duplicate of a delivery that FAILED, so the grant is lost silently. Logging alone
+    // leaves that only in a log line, so it is also recorded where the incident sweeps read failed work.
+    log?.error?.(
+      "[Razorpay Webhook] Failed to release webhook_events claim; the provider retry will be acknowledged as processed",
+      { error: message, eventId }
+    );
+    try {
+      await recordFailedEvent({
+        source: "razorpay_webhook_release_failed",
+        eventId,
+        payload: { eventId },
+        error: new Error(`claim release failed: ${message}`),
+        supabaseClient: supabaseAdmin,
+      });
+    } catch (_) {
+      // The delivery's own answer is already decided; a recorder that fails must not change it.
+    }
+  };
+  try {
+    const { error } = await supabaseAdmin.from("webhook_events").delete().eq("event_id", eventId);
+    if (error) await report(error.message || String(error));
+  } catch (err: any) {
+    await report(err?.message || String(err));
+  }
+}
+
 export async function POST(req: Request) {
+  const claim: WebhookClaim = { eventId: null, supabaseAdmin: null, log: null };
+  const res = await handleWebhookRequest(req, claim);
+
+  // A non-2xx answer means this delivery's effects did not land. Release the claim so the provider's
+  // retry processes the event instead of being acknowledged as a duplicate of a failed delivery.
+  if (claim.eventId && res.status >= 400) {
+    await releaseWebhookEventClaim(claim.supabaseAdmin, claim.eventId, claim.log);
+  }
+
+  return res;
+}
+
+async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<NextResponse> {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   const deps = (req as any).__testDeps || {};
   const cfEnv = await getCloudflareEnv(deps);
@@ -159,6 +237,8 @@ export async function POST(req: Request) {
       req.headers.get("X-Razorpay-Signature");
 
     if (!signature) {
+      log.warn("[Razorpay Webhook] Delivery refused: missing signature header");
+      await recordWebhookRejection("MISSING_SIGNATURE", req.headers, 0, { supabaseClient: supabaseAdmin, cfEnv });
       return NextResponse.json(
         { error: "Missing signature header", code: "MISSING_SIGNATURE" },
         { status: 400 }
@@ -169,6 +249,7 @@ export async function POST(req: Request) {
     const { rawBytes, oversize } = await readBoundedRawBody(req, MAX_BODY_BYTES);
     if (oversize) {
       log.warn("[Razorpay Webhook] Payload exceeded size limit", { maxBytes: MAX_BODY_BYTES });
+      await recordWebhookRejection("PAYLOAD_TOO_LARGE", req.headers, MAX_BODY_BYTES, { supabaseClient: supabaseAdmin, cfEnv });
       return NextResponse.json(
         { error: "Payload too large", code: "PAYLOAD_TOO_LARGE" },
         { status: 413 }
@@ -183,6 +264,9 @@ export async function POST(req: Request) {
     );
 
     if (!isValidSignature) {
+      // The one that matters: a rotated secret lands here on every delivery, and before this line it landed nowhere.
+      log.error("[Razorpay Webhook] Delivery refused: signature does not match RAZORPAY_WEBHOOK_SECRET");
+      await recordWebhookRejection("INVALID_SIGNATURE", req.headers, rawBytes.byteLength, { supabaseClient: supabaseAdmin, cfEnv });
       return NextResponse.json(
         { error: "Invalid webhook signature", code: "INVALID_SIGNATURE" },
         { status: 400 }
@@ -313,6 +397,83 @@ export async function POST(req: Request) {
         { error: "Supabase service configuration missing" },
         { status: 500 }
       );
+    }
+
+    // -------------------------------------------------------------------------
+    // Atomic idempotency claim: one statement, one winner.
+    // -------------------------------------------------------------------------
+    const claimResult = await claimWebhookEvent(supabaseAdmin, eventId, eventType);
+
+    if (claimResult.state === "error") {
+      log.error("[Razorpay Webhook] DB error claiming webhook event", {
+        error: claimResult.error,
+        eventId,
+      });
+      return NextResponse.json(
+        { error: "Database error claiming webhook event", code: "DATABASE_ERROR" },
+        { status: 500 }
+      );
+    }
+
+    if (claimResult.state === "claimed") {
+      claim.eventId = eventId;
+      claim.supabaseAdmin = supabaseAdmin;
+      claim.log = log;
+    }
+
+    if (claimResult.state === "duplicate") {
+      // Order fulfillment keeps the recovery it already had: a claim whose order is still unpaid
+      // belongs to a delivery that died before the grant landed, so this delivery finishes it. The
+      // money path is the source of truth here, and fulfil_payment_order returns already_paid when
+      // the grant did land, so this cannot grant twice.
+      if (!isOrderFulfillmentEvent) {
+        return NextResponse.json(
+          {
+            received: true,
+            alreadyProcessed: true,
+            eventId,
+            event: eventType,
+          },
+          { status: 200 }
+        );
+      }
+
+      const { data: claimedOrder, error: claimedOrderErr } = await supabaseAdmin
+        .from("payment_orders")
+        .select("status, plan_code")
+        .eq("provider_order_id", orderId)
+        .maybeSingle();
+
+      if (claimedOrderErr) {
+        log.error("[Razorpay Webhook] DB error reading the order behind a duplicate claim", {
+          error: claimedOrderErr.message,
+          orderId,
+          eventId,
+        });
+        return NextResponse.json(
+          { error: "Database error querying order", code: "DATABASE_ERROR" },
+          { status: 500 }
+        );
+      }
+
+      if (claimedOrder?.status === "paid") {
+        return NextResponse.json(
+          {
+            received: true,
+            alreadyProcessed: true,
+            eventId,
+            testMode: serverMode === "test",
+            isPro: serverMode === "live" && Boolean(claimedOrder.plan_code),
+          },
+          { status: 200 }
+        );
+      }
+
+      log.warn("[Razorpay Webhook] Duplicate claim on an unpaid order; finishing the fulfillment", {
+        eventId,
+        orderId,
+        status: claimedOrder?.status || "missing",
+      });
     }
 
     // -------------------------------------------------------------------------
@@ -676,29 +837,6 @@ export async function POST(req: Request) {
         if (grantedSub?.user_id) void invalidateFeedPrepool(grantedSub.user_id).catch(() => false);
       }
 
-      // Record receipt in webhook_events
-      const { error: dedupeWriteErr } = await supabaseAdmin
-        .from("webhook_events")
-        .upsert(
-          {
-            event_id: eventId,
-            provider: "razorpay",
-            event_type: eventType,
-          },
-          { onConflict: "event_id" }
-        );
-
-      if (dedupeWriteErr) {
-        log.error("[Razorpay Webhook] Failed to record dedupe on renewal", {
-          error: dedupeWriteErr.message,
-          eventId,
-        });
-        return NextResponse.json(
-          { error: "Failed to record webhook event receipt", code: "RECEIPT_WRITE_FAILED" },
-          { status: 500 }
-        );
-      }
-
       // Billing fact, server-side: a subscription cycle the provider has charged. already_processed means this
       // exact payment was granted before (provider retry), so it must not be counted twice.
       if (!(renewalRes as any).already_processed) {
@@ -771,36 +909,6 @@ export async function POST(req: Request) {
         );
       }
       const cleanSubId = subId.trim();
-
-      // Deduplication check on webhook_events.event_id
-      const { data: existingDedupe, error: dedupeLookupErr } = await supabaseAdmin
-        .from("webhook_events")
-        .select("event_id")
-        .eq("event_id", eventId)
-        .maybeSingle();
-
-      if (dedupeLookupErr) {
-        log.error("[Razorpay Webhook] DB error querying webhook_events dedupe", {
-          error: dedupeLookupErr.message,
-          eventId,
-        });
-        return NextResponse.json(
-          { error: "Database error checking webhook idempotency", code: "DATABASE_ERROR" },
-          { status: 500 }
-        );
-      }
-
-      if (existingDedupe) {
-        return NextResponse.json(
-          {
-            received: true,
-            alreadyProcessed: true,
-            eventId,
-            event: eventType,
-          },
-          { status: 200 }
-        );
-      }
 
       // Extract durable event timestamp (created_at on top-level payload only, NOT subscription.created_at)
       const eventTimestamp =
@@ -888,29 +996,6 @@ export async function POST(req: Request) {
           .eq("subscription_id", cleanSubId)
           .maybeSingle();
         if (grantedSub?.user_id) void invalidateFeedPrepool(grantedSub.user_id).catch(() => false);
-      }
-
-      // Record receipt in webhook_events
-      const { error: dedupeWriteErr } = await supabaseAdmin
-        .from("webhook_events")
-        .upsert(
-          {
-            event_id: eventId,
-            provider: "razorpay",
-            event_type: eventType,
-          },
-          { onConflict: "event_id" }
-        );
-
-      if (dedupeWriteErr) {
-        log.error("[Razorpay Webhook] Failed to record dedupe on subscription event", {
-          error: dedupeWriteErr.message,
-          eventId,
-        });
-        return NextResponse.json(
-          { error: "Failed to record webhook event receipt", code: "RECEIPT_WRITE_FAILED" },
-          { status: 500 }
-        );
       }
 
       return NextResponse.json(
@@ -1032,44 +1117,6 @@ export async function POST(req: Request) {
         );
       }
 
-      // Check deduplication in webhook_events
-      const { data: existingDedupe, error: dedupeLookupErr } = await supabaseAdmin
-        .from("webhook_events")
-        .select("event_id")
-        .eq("event_id", eventId)
-        .maybeSingle();
-
-      if (dedupeLookupErr) {
-        log.error("[Razorpay Webhook] DB error querying webhook_events dedupe", {
-          error: dedupeLookupErr.message,
-          eventId,
-        });
-        return NextResponse.json(
-          { error: "Database error checking webhook idempotency", code: "DATABASE_ERROR" },
-          { status: 500 }
-        );
-      }
-
-      if (existingDedupe) {
-        if (dbOrder.status !== "paid") {
-          log.warn("[Razorpay Webhook] Dedupe hit but order is still unpaid. Retrying fulfillment.", {
-            eventId,
-            orderId,
-          });
-        } else {
-          return NextResponse.json(
-            {
-              received: true,
-              alreadyProcessed: true,
-              eventId,
-              testMode: serverMode === "test",
-              isPro: serverMode === "live" && Boolean(dbOrder.plan_code),
-            },
-            { status: 200 }
-          );
-        }
-      }
-
       // A capture on an order the abandoned-order sweep retired must still grant: the reader paid, and
       // fulfil_payment_order refuses anything outside ('created','paid'). The capture is proven by the event itself
       // (order.paid / payment.captured) plus the payment entity's amount and currency matching the row.
@@ -1174,27 +1221,6 @@ export async function POST(req: Request) {
           (fulfilRes?.code === "ORDER_INVALID_STATE" && dbOrder.status === "paid");
 
         if (isGenuinelyPaid) {
-          const { error: dedupeWriteErr } = await supabaseAdmin
-            .from("webhook_events")
-            .upsert(
-              {
-                event_id: eventId,
-                provider: "razorpay",
-                event_type: eventType,
-              },
-              { onConflict: "event_id" }
-            );
-
-          if (dedupeWriteErr) {
-            log.error("[Razorpay Webhook] Failed to record dedupe for already-paid order", {
-              error: dedupeWriteErr.message,
-            });
-            return NextResponse.json(
-              { error: "Failed to record webhook event receipt", code: "RECEIPT_WRITE_FAILED" },
-              { status: 500 }
-            );
-          }
-
           return NextResponse.json(
             {
               received: true,
@@ -1234,28 +1260,6 @@ export async function POST(req: Request) {
             code: fulfilRes?.code || "FULFILLMENT_FAILED",
           },
           { status: statusCode }
-        );
-      }
-
-      // Fulfillment succeeded -> Record receipt in webhook_events
-      const { error: dedupeWriteErr } = await supabaseAdmin
-        .from("webhook_events")
-        .upsert(
-          {
-            event_id: eventId,
-            provider: "razorpay",
-            event_type: eventType,
-          },
-          { onConflict: "event_id" }
-        );
-
-      if (dedupeWriteErr) {
-        log.error("[Razorpay Webhook] Failed to record dedupe on successful fulfillment", {
-          error: dedupeWriteErr.message,
-        });
-        return NextResponse.json(
-          { error: "Failed to record webhook event receipt", code: "RECEIPT_WRITE_FAILED" },
-          { status: 500 }
         );
       }
 
@@ -1338,15 +1342,8 @@ export async function POST(req: Request) {
           }
         }
 
-        const { data: seen, error: seenErr } = await supabaseAdmin
-          .from("webhook_events")
-          .select("event_id")
-          .eq("event_id", eventId)
-          .maybeSingle();
-        if (seenErr) return fail(500, "INCIDENT_DEDUPE_FAILED", "Payment incident could not be recorded");
-        if (seen) {
-          return NextResponse.json({ received: true, alreadyProcessed: true, eventId }, { status: 200 });
-        }
+        // No separate dedupe read here: the atomic claim at the top of the handler is the idempotency
+        // record for every event, and a duplicate delivery of this one was answered there.
 
         const incident = { ...summary, mode: serverMode, payment_order_id: paymentOrderId };
         const recorded = await recordFailedEvent({
@@ -1378,14 +1375,6 @@ export async function POST(req: Request) {
           });
         }
 
-        const { error: receiptErr } = await supabaseAdmin
-          .from("webhook_events")
-          .upsert(
-            { event_id: eventId, provider: "razorpay", event_type: eventType },
-            { onConflict: "event_id" }
-          );
-        if (receiptErr) return fail(500, "INCIDENT_RECEIPT_FAILED", "Payment incident dedupe receipt failed");
-
         log.info(`[Razorpay Webhook] Recorded payment incident ${eventType}`, { eventType, eventId });
         return NextResponse.json(
           { received: true, recorded: true, recordOnly: true, event: eventType, eventId },
@@ -1400,26 +1389,7 @@ export async function POST(req: Request) {
     // -------------------------------------------------------------------------
     // Other non-fulfillment events: acknowledged and ignored.
     // -------------------------------------------------------------------------
-    const { error: nonFulfilDedupeErr } = await supabaseAdmin
-      .from("webhook_events")
-      .upsert(
-        {
-          event_id: eventId,
-          provider: "razorpay",
-          event_type: eventType,
-        },
-        { onConflict: "event_id" }
-      );
-
-    if (nonFulfilDedupeErr) {
-      log.error("[Razorpay Webhook] Failed to record dedupe for non-fulfillment event", {
-        error: nonFulfilDedupeErr.message,
-      });
-      return NextResponse.json(
-        { error: "Failed to record webhook event receipt", code: "RECEIPT_WRITE_FAILED" },
-        { status: 500 }
-      );
-    }
+    // The claim taken at the top of this handler is the receipt for an event it does not act on.
 
     log.info(`[Razorpay Webhook] Recorded and ignored event type ${eventType}`, { eventType, eventId });
     return NextResponse.json(

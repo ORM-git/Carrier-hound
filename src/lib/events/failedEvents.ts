@@ -34,7 +34,16 @@ export type FailedEventStatus = "pending" | "replayed" | "dead";
  * razorpay_verify: verify-side fulfilment failures (#874). razorpay_payment_incident: provider refund/dispute/
  * payment.failed webhook flags.
  */
-export const RECORD_ONLY_SOURCES: readonly string[] = ["razorpay_verify", "razorpay_payment_incident"];
+export const RECORD_ONLY_SOURCES: readonly string[] = [
+  "razorpay_verify",
+  "razorpay_payment_incident",
+  // A delivery the webhook refused before reading it (#3307). It is evidence, not work to replay: the provider
+  // resends on its own schedule, so broad replay must not spend slots on it or dead-letter a refusal.
+  "razorpay_webhook_rejected",
+  // A claim that could not be released after a failed delivery (#1863). Record-only for the same reason: the
+  // provider resends, and the row is the only trace that a retry will be answered as a duplicate.
+  "razorpay_webhook_release_failed",
+];
 
 export interface FailedEventRecord {
   id?: string;

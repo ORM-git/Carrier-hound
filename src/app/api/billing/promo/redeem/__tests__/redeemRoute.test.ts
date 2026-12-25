@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   rpcResult: null as any,
   rpcError: null as any,
   counts: null as any,
+  settled: null as any,
   logs: [] as any[],
 }));
 
@@ -61,11 +62,14 @@ function makeAdmin() {
         updates.push({ table, patch });
         return chain;
       },
-      select: () => ({
-        eq: () => ({
+      select: () => {
+        const chain: any = {
+          eq: () => chain,
           in: async () => ({ count: state.counts, error: null }),
-        }),
-      }),
+          maybeSingle: async () => state.settled,
+        };
+        return chain;
+      },
     }),
     rpc: async (name: string, args: any) => {
       rpcCalls.push({ name, args });
@@ -89,6 +93,7 @@ beforeEach(() => {
   state.rpcResult = { success: true };
   state.rpcError = null;
   state.counts = 1;
+  state.settled = { data: { status: "failed" }, error: null };
 });
 
 describe("promo redeem route", () => {
@@ -184,6 +189,32 @@ describe("promo redeem route", () => {
     expect(logged.meta.dbCode).toBe("23514");
     expect(String(logged.meta.dbMessage)).toContain("subscriptions_provider_check");
     expect(logged.meta.code).toBe("unknown"); // no function-level code: the database itself refused
+  });
+
+  it("answers granted when the grant committed but its reply was lost", async () => {
+    state.rpcResult = null;
+    state.rpcError = { code: "", message: "TypeError: fetch failed" };
+    state.settled = { data: { status: "paid" }, error: null };
+    const res = await call({ code: "BANANA100", planCode: "monthly" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ granted: true, plan: "monthly", percent: 100 });
+  });
+
+  it("still answers 502 when the reply was lost and the order cannot be read back as paid", async () => {
+    state.rpcResult = null;
+    state.rpcError = { code: "", message: "TypeError: fetch failed" };
+    for (const settled of [{ data: { status: "failed" }, error: null }, { data: null, error: { code: "", message: "fetch failed" } }]) {
+      state.settled = settled;
+      const res = await call({ code: "BANANA100", planCode: "monthly" });
+      expect(res.status).toBe(502);
+      expect((await res.json()).code).toBe("GRANT_FAILED");
+    }
+  });
+
+  it("takes the function's own refusal as final, whatever the order row says", async () => {
+    state.rpcResult = { success: false, code: "MODE_MISMATCH" };
+    state.settled = { data: { status: "paid" }, error: null };
+    expect((await call({ code: "BANANA100", planCode: "monthly" })).status).toBe(502);
   });
 
   it("logs the function's own refusal code, and never the database details", async () => {

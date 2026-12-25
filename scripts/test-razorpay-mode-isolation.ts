@@ -108,7 +108,12 @@ function createMockSupabase(db: MockDbState, validUsers: Record<string, any>) {
           }
           return { data: null, error: null };
         },
-        insert: async (row: any) => {
+        insert: (row: any, options?: { ignoreDuplicates?: boolean }) => {
+          // The webhook route claims an event with `insert(..., { ignoreDuplicates: true }).select("event_id")`,
+          // so this double has to be a thenable that carries select(): a plain promise has no .select and the
+          // route answers 500. One row back means the claim was taken; [] means webhook_events already held the
+          // id, which is the duplicate the claim exists to detect.
+          const run = (): any => {
           if (table === "payment_orders") {
             const id = row.id || `po_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             const saved = { ...row, id, created_at: new Date().toISOString() };
@@ -117,6 +122,7 @@ function createMockSupabase(db: MockDbState, validUsers: Record<string, any>) {
           }
           if (table === "webhook_events") {
             if (db.webhookEvents.has(row.event_id)) {
+              if (options?.ignoreDuplicates) return { data: [], error: null };
               return {
                 error: {
                   code: "23505",
@@ -125,7 +131,7 @@ function createMockSupabase(db: MockDbState, validUsers: Record<string, any>) {
               };
             }
             db.webhookEvents.add(row.event_id);
-            return { error: null };
+            return { data: [{ event_id: row.event_id }], error: null };
           }
           if (table === "user_addon_credits") {
             const creditId = `cred_${Date.now()}`;
@@ -138,7 +144,24 @@ function createMockSupabase(db: MockDbState, validUsers: Record<string, any>) {
             };
           }
           return { error: null };
+          };
+          const result = run();
+          const inserted: any = {
+            select: () => inserted,
+            single: async () => ({ data: result?.data ?? null, error: result?.error ?? null }),
+            maybeSingle: async () => ({ data: result?.data ?? null, error: result?.error ?? null }),
+            then: (resolve: any, reject: any) => Promise.resolve(result).then(resolve, reject),
+          };
+          return inserted;
         },
+        // The claim is released with delete().eq() when a delivery fails. Without it the release throws, the claim
+        // stays, and the provider's retry is answered as a duplicate of a delivery that failed.
+        delete: () => ({
+          eq: async (col: string, val: any) => {
+            if (table === "webhook_events" && col === "event_id") db.webhookEvents.delete(val);
+            return { data: null, error: null };
+          },
+        }),
         upsert: async (row: any) => {
           if (table === "webhook_events") {
             db.webhookEvents.add(row.event_id);
