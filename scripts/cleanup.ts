@@ -260,6 +260,106 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
   };
 }
 
+export interface RotationGateParams {
+  isScheduled: boolean;
+  isSeed: boolean;
+  sourceFilter: string | null;
+  capArgPresent: boolean;
+  capValue: number;
+  expectedShards: number;
+  runs: readonly any[];
+}
+
+export interface RotationGateResult {
+  allowed: boolean;
+  reason: string;
+}
+
+/**
+ * Determines whether unseen expiration may run, for a corpus that is swept one shard per fire.
+ *
+ * A complete pass is twelve fires, each its own cycle, one shard each, covering shards 0 through expectedShards - 1,
+ * with no source filter and no low cap. Runs arrive newest-first, so the newest fire for a shard is the one judged:
+ * an old success does not cover a fresh failure. The verdict names the fires it counted, because a verdict someone
+ * can check is worth more than one they have to trust.
+ *
+ * This exists because the cycle reading above cannot pass on this schedule. The workflow stamps
+ * `--cycle-id <run_id>-<run_attempt>` (ingest.yml:328), so one fire is one cycle holding one shard, and
+ * "every expected shard reported in one cycle" is unreachable: the rule was off while the log said it was checking
+ * (#1830). Coverage here is per shard instead: the newest fire that covered each shard.
+ *
+ * A 'warning' fire counts as covering its shard. Warning is this repo's status for "ingested, but a source failed
+ * inside the run", and every fire currently finishes that way, so requiring 'success' would keep the gate shut
+ * forever - the same never-passing check one layer down. The verdict still names the fires that warned.
+ */
+export function shouldPerformUnseenCleanupForRotation(params: RotationGateParams): RotationGateResult {
+  if (params.isSeed) {
+    return { allowed: false, reason: "Partial manual run: mode is 'seed' (not scheduled)." };
+  }
+  if (!params.isScheduled) {
+    return { allowed: false, reason: 'Partial manual run: mode is not scheduled.' };
+  }
+  if (params.sourceFilter) {
+    return { allowed: false, reason: `Partial manual run: source filter active ('${params.sourceFilter}').` };
+  }
+  if (params.capArgPresent && params.capValue < 50000) {
+    return { allowed: false, reason: `Partial manual run: low job cap active (${params.capValue} < 50000).` };
+  }
+
+  const expected = params.expectedShards > 0 ? params.expectedShards : 12;
+  const newestByShard = new Map<number, any>();
+  for (const run of params.runs ?? []) {
+    const coverage = extractRunCoverage(run);
+    if (!coverage) continue;
+    const shardId = typeof coverage.shard_id === 'number' ? coverage.shard_id : 0;
+    if (shardId < 0 || shardId >= expected) continue;
+    if (!newestByShard.has(shardId)) newestByShard.set(shardId, run);
+  }
+
+  const missingShards: number[] = [];
+  const failingFires: string[] = [];
+  const warnedFires: string[] = [];
+  for (let shard = 0; shard < expected; shard++) {
+    const run = newestByShard.get(shard);
+    if (!run) {
+      missingShards.push(shard);
+      continue;
+    }
+    if (run.status === 'warning') {
+      warnedFires.push(`${fireLabel(run)} (shard ${shard})`);
+    } else if (run.status !== 'success') {
+      failingFires.push(`${fireLabel(run)} (shard ${shard}, ${run.status})`);
+    }
+  }
+  if (missingShards.length > 0) {
+    return {
+      allowed: false,
+      reason: `Incomplete rotation: ${expected - missingShards.length} of ${expected} shards covered, missing shard(s): ${missingShards.join(', ')}.`,
+    };
+  }
+  if (failingFires.length > 0) {
+    return { allowed: false, reason: `Incomplete rotation: failing fire(s): ${failingFires.join(', ')}.` };
+  }
+
+  const fires = Array.from({ length: expected }, (_, shard) => fireLabel(newestByShard.get(shard)));
+  // A couple of warnings is weather; every fire warning is climate. Say which one this is, so a systemic source
+  // problem is not left for the reader to spot in a list of twelve names.
+  const warningNote =
+    warnedFires.length === 0
+      ? ''
+      : warnedFires.length === expected
+        ? ` Complete, but all ${expected} fires warned - this is systemic, not incidental: ${warnedFires.join(', ')}.`
+        : ` ${warnedFires.length} of them ingested with warnings: ${warnedFires.join(', ')}.`;
+  return {
+    allowed: true,
+    reason: `Complete rotation: ${expected} fires (${fires.join(', ')}) covering shards 0-${expected - 1}, all ingested.${warningNote}`,
+  };
+}
+
+function fireLabel(run: any): string {
+  return String(run?.id ?? run?.external_id ?? 'unknown-fire');
+}
+
 /** Where the expiry read stopped: the (last_seen_at, id) of the last row it examined. */
 export interface ExpiryCursor {
   lastSeenAt: string | null;

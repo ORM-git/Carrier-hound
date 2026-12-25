@@ -78,7 +78,7 @@ import {
   describeAiEnrichment,
   type AiEnrichmentRunner,
 } from '../src/lib/ingest/aiEnrichment';
-import { cleanupExitCode, runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
+import { cleanupExitCode, runJobCleanup, shouldPerformUnseenCleanupForRotation } from './cleanup';
 import {
   IngestionRunSummary,
   NormalizedJob,
@@ -4252,8 +4252,8 @@ async function main() {
     if (supabase) {
       try {
         const columns = hasCoverageColumn
-          ? 'started_at,finished_at,status,per_source_counts,coverage'
-          : 'started_at,finished_at,status,per_source_counts';
+          ? 'id,started_at,finished_at,status,per_source_counts,coverage'
+          : 'id,started_at,finished_at,status,per_source_counts';
         const { data, error } = await supabase
           .from('ingest_runs')
           .select(columns)
@@ -4266,18 +4266,18 @@ async function main() {
       }
     }
 
-    const safetyCheck = shouldPerformUnseenCleanup({
+    // A complete corpus pass is a rotation, not a single cycle: one wave per fire means a cycle holds one shard, so
+    // coverage is the newest fire for each of shards 0-11, all ingested. The gate used to demand twelve shards in
+    // one cycle, which this schedule can never produce (#1830), so the unseen rule was permanently off while the log
+    // looked like it was checking.
+    const safetyCheck = shouldPerformUnseenCleanupForRotation({
       isScheduled: isScheduledRun,
       isSeed: isSeedRun,
       sourceFilter,
       capArgPresent: capArgIdx !== -1,
       capValue: MAX_RUN_JOBS,
-      expectedShards: TOTAL_SHARDS ?? (isScheduledRun ? 12 : 6),
+      expectedShards: TOTAL_SHARDS ?? 12,
       runs: recentRuns,
-      // The caller's own cycle id counts only when it names a COMPLETE cycle (an ingest run judging the rotation it
-      // just closed). A cleanup-only run passes its own synthetic id, which no ingest run can carry - that filter
-      // found nothing on every run and the check reported "received 0 shards" whatever ingest did (23 Dec 2026).
-      cycleId: CYCLE_ID,
     });
 
     const skipUnseen = !safetyCheck.allowed;
