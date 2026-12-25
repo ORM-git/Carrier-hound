@@ -81,7 +81,11 @@ describe("a fallback card carries the posting text", () => {
     const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
       headers: { Authorization: "Bearer test-token" },
     });
-    const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, { isPro: opts.isPro, userId: "u-1", answers: ANSWERS }, { server: [], stage: [], on: false }, Date.now() + 3000);
+    // A minute, not a few seconds: the read deadline is a wall clock and every cell in this file turns on whether the
+    // read came back in time. On a cold tree a three-second budget expires, the row drops to `unavailable`, and the
+    // cell answers a different branch than the one it names - the intermittent failure this file had. Widened rather
+    // than faked: the budget is compared against real time, so a frozen Date would hide the miss, not prevent it.
+    const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, { isPro: opts.isPro, userId: "u-1", answers: ANSWERS }, { server: [], stage: [], on: false }, Date.now() + 60_000);
     const body = await res.json();
     // The response says which row shape it built: `isPro: true` only when this path resolved the reader as Pro AND had
     // the service key to build the paid shape. Every cell asserts it, so a cell that meant to test the pro shape can
@@ -155,7 +159,12 @@ describe("a fallback card's number is made from the posting text", () => {
         resumeProfile: { ...EMPTY_RESUME_PROFILE, skills: ["Kubernetes", "Terraform", "Go", "PostgreSQL", "gRPC"], jobTitles: ["Platform Engineer"] },
       };
       const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer test-token" } });
-      const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, { isPro: true, userId: "u-1", answers }, { server: [], stage: [], on: false }, Date.now() + 3000);
+      // The read's deadline is a wall clock, and this cell's whole subject is which branch the read came back on: a
+      // budget that expires on a slow box drops the row to `unavailable`, the number falls back to the no-text score,
+      // and the cell reds for a reason that has nothing to do with the fix. A minute rather than a few seconds, so the
+      // only way this read can miss is a genuine bug. Widened rather than faking the clock: the budget is compared
+      // against real time, so a frozen Date would not stop the miss - it would only hide it.
+      const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, { isPro: true, userId: "u-1", answers }, { server: [], stage: [], on: false }, Date.now() + 60_000);
       const body = await res.json();
       return (body.jobs || []).find((j: any) => j.id === "job-1")?.matchScore ?? null;
     } finally {
