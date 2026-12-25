@@ -72,4 +72,24 @@ describe("the required-years clause and predicate read the populated pair", () =
   it("an older payload that still carries the empty pair answers through the fallback", () => {
     expect(matchesRequiredYears({ min_experience_years: 5, max_experience_years: 8 }, { min: 3, max: null })).toBe(true);
   });
+
+  it("when a row carries BOTH pairs with different values, the populated pair wins", () => {
+    // The reviewer flipped jobInterval to prefer the old pair and all 67 cells stayed green, because every fixture
+    // carries only one pair. This cell pins the precedence: a row whose populated pair says 5-8 and whose old pair says
+    // 1-2 passes a 3+ filter, and the mirror image fails it. Swap the preference and one of the two flips.
+    const populatedSaysFiveToEight = {
+      experience_years_min: 5,
+      experience_years_max: 8,
+      min_experience_years: 1,
+      max_experience_years: 2,
+    };
+    const populatedSaysOneToTwo = {
+      experience_years_min: 1,
+      experience_years_max: 2,
+      min_experience_years: 5,
+      max_experience_years: 8,
+    };
+    expect(matchesRequiredYears(populatedSaysFiveToEight, { min: 3, max: null })).toBe(true);
+    expect(matchesRequiredYears(populatedSaysOneToTwo, { min: 3, max: null })).toBe(false);
+  });
 });
