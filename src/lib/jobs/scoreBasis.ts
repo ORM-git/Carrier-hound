@@ -13,7 +13,7 @@
  * never rated it" can never collapse into the same rendering again. If most of a page's zeros are "not-computed", the
  * bug is upstream in the answers read and the card is only where it surfaced.
  */
-export type ScoreBasis = "computed" | "computed-zero" | "not-computed";
+export type ScoreBasis = "computed" | "computed-zero" | "not-computed" | "text-missing";
 
 export function scoreBasisOf(score: number | null | undefined): ScoreBasis {
   if (typeof score !== "number" || Number.isNaN(score)) return "not-computed";
@@ -30,5 +30,28 @@ export function scoreBasisOf(score: number | null | undefined): ScoreBasis {
  */
 export function scoreIsComputed(score: number | null | undefined, basis: ScoreBasis | null | undefined): score is number {
   if (typeof score !== "number" || Number.isNaN(score)) return false;
-  return (basis ?? "computed") !== "not-computed";
+  // An allowlist, not "anything but not-computed": a new basis value must decide for itself whether it prints a number,
+  // and the safe default for one that has not is "no".
+  return (basis ?? "computed") === "computed" || basis === "computed-zero";
+}
+
+/**
+ * The basis for a row that has just been scored, which is the score's own word unless the posting's text was missing.
+ *
+ * `text-missing` means exactly one thing (Main, 24 Dec): we could not read the posting's text - whether the read failed
+ * or the stored text does not exist. It is not "we never rated this row" (that is `not-computed`) and it is not "the
+ * reader has no resume" (that is the resume prompt). One cause per value, or the label starts lying in a new way.
+ *
+ * The score is still computed and still ranks the row; it is only not printed. A blind row measures HIGHER than the
+ * same row with its text - measured 77 against 89 - because the part it cannot evaluate is dropped and the rest
+ * re-weights upward, so printing it promises a match the site withdraws on open.
+ */
+export function scoreBasisFor(
+  score: number | null | undefined,
+  row: { description?: unknown } | null | undefined
+): ScoreBasis {
+  const basis = scoreBasisOf(score);
+  if (basis === "not-computed") return basis;
+  const text = typeof row?.description === "string" ? row.description.trim() : "";
+  return text.length === 0 ? "text-missing" : basis;
 }
