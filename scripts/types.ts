@@ -137,6 +137,17 @@ export interface SourceStats {
   /** Update writes the guard skipped because another run had already refreshed the row after this one fetched it. */
   raceSkipped?: number;
   /**
+   * The adapter's own page log for this board, as it reported it (main, 25 Dec 2026).
+   *
+   * `index`, `status`, `httpStatus` and `jobsReturned` per page. It already reached `fetch_evidence`, but never
+   * `ingest-report.json`, so a board that came back much smaller could not be read afterwards: nothing recorded
+   * whether the last page returned zero rows with HTTP 200, which is the truncation shape every paginated adapter
+   * produces. This is serialisation, not a decision.
+   */
+  pages?: Array<{ index: number; status: string; httpStatus: number | null; jobsReturned: number }>;
+  /** The total the adapter says the board holds, when it reports one. Null for most adapters - see `pages`. */
+  reportedTotal?: number | null;
+  /**
    * Stored details deliberately withheld from reuse on this run, so the adapter fetches them again (about 10% per
    * visit, chosen by hash(job_id, visit)). They are the price of the reuse window: without a refresh the window serves
    * the first body we ever stored, and an edited posting is never re-read.

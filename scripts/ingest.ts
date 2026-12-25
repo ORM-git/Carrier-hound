@@ -2081,6 +2081,11 @@ export function reportSourceRow(row: SourceStats) {
     error: row.error ?? null,
     // A source that failed to write says so with its own reason, next to (not instead of) the source-level verdict.
     write_error_sample: row.writeErrorSample ?? null,
+    // The page log and the reported total, per board (main, 25 Dec 2026). Without these a board that came back much
+    // smaller is undiagnosable after the fact: the report shows a fetched/written/unchanged sum that adds up, and says
+    // nothing about whether page 69 came back empty with HTTP 200.
+    pages: row.pages ?? [],
+    reportedTotal: row.reportedTotal ?? null,
     ...changedColumnReport(row.changedColumns),
   };
 }
@@ -4848,6 +4853,11 @@ async function main() {
           capped: Boolean(MAX_PER_SOURCE),
         });
       }
+      // Carried onto the source row so the JSON report has it too (main, 25 Dec 2026): the adapter's page log and its
+      // reported total reached fetch_evidence and stopped there, which left the report unable to say why a board
+      // shrank.
+      stats.pages = fetchCtx?.report?.pages ?? [];
+      stats.reportedTotal = fetchCtx?.report?.reportedTotal ?? null;
 
       if (validJobs.length > 0) {
         if (isDryRun || !supabase) {

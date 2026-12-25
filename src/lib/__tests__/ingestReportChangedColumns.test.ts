@@ -150,6 +150,11 @@ describe("the ingest report artifact", () => {
       // warning and not a failure, so it sits beside `errors` rather than inside it.
       contended: 0,
       still_contended: 0,
+      // The adapter's page log and the total the board reported (25 Dec), so a truncation is readable rather than
+      // inferred. Both are always present: a source that reports no pages says so with an empty list and a null
+      // total, the same rule as the fields above.
+      pages: [],
+      reportedTotal: null,
     });
   });
 });
