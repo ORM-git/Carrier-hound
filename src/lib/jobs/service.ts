@@ -827,6 +827,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     (location && location !== "all") ||
     remoteOnly ||
     (category && category !== "all") ||
+    // A job-function pick is a server filter: the browser pool reads jobs_public, which has no job_function columns,
+    // so without this a pick alone could be answered by the unfiltered pool.
+    Boolean(jobFunctionCategory || jobFunctionSection || jobFunctionPill) ||
     effectiveDatePosted ||
     isRequiredYearsRangeActive(requiredYears)
   );
@@ -1210,6 +1213,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
       if (sourceType && sourceType !== "all") params.set("sourceType", sourceType);
       if (company && company !== "all") params.set("company", company);
+      // The job function travels on Most recent too. The sort reorders the same question; it must not ask a smaller one.
+      // This builder never set these three, so a Product pick on Most recent asked /api/jobs/search for every function.
+      if (jobFunctionCategory) params.set("jobFunctionCategory", jobFunctionCategory);
+      if (jobFunctionSection) params.set("jobFunctionSection", jobFunctionSection);
+      if (jobFunctionPill) params.set("jobFunctionPill", jobFunctionPill);
       if (cursor) params.set("cursor", cursor);
       if (sortBy) params.set("sortBy", sortBy);
       if (options.eligibility) params.set("eligibility", options.eligibility);
