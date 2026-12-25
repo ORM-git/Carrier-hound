@@ -22,6 +22,11 @@ const DESCRIPTIONS: Record<string, string> = {
   "job-1": "Stored in job_descriptions, not in the column.",
 };
 
+// One fixed instant, a minute apart per row. The rows used to stamp `new Date()` each, so whether two rows tied, and
+// which of them came first, depended on whether a millisecond boundary fell between building them; a Free run and a
+// Pro run built separately could then order the page differently, and the cell comparing their first rows failed on
+// a loaded machine and passed alone.
+const POSTED_BASE = Date.UTC(2026, 11, 24, 12, 0, 0);
 function jobRows(columnText: string | null) {
   return Array.from({ length: 3 }, (_, i) => ({
     id: `job-${i + 1}`,
@@ -35,8 +40,8 @@ function jobRows(columnText: string | null) {
     country: "IN",
     status: "active",
     is_active: true,
-    posted_at: new Date().toISOString(),
-    created_at: new Date().toISOString(),
+    posted_at: new Date(POSTED_BASE - i * 60_000).toISOString(),
+    created_at: new Date(POSTED_BASE - i * 60_000).toISOString(),
     skills: [],
     description: columnText,
   }));
