@@ -11,6 +11,37 @@ Re-record after changing any filter the test drives:
 3. `POSTGREST_URL=http://127.0.0.1:54330 RECORD=1 npx vitest run src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts`
 4. Run it again without `RECORD` (live) and without `POSTGREST_URL` (replay): both must pass.
 
+## Provenance of the current recording (the Free reads ask for the years pair, 25 Dec)
+
+Re-recorded because #3607 adds `experience_years_min`/`experience_years_max` to the selects a Free reader's rows come
+from: `PUBLIC_SELECT_COLUMNS` in `src/lib/jobs/service.ts` and the four non-Pro selects in
+`src/app/api/jobs/search/route.ts`. Four recorded exchanges carry those selects, so all four became stale at once and
+the harness failed on its four route cells plus its own "no stale evidence" check. That is the harness working: a
+changed select must not pass on the old evidence.
+
+- Recorded by `.github/workflows/postgrest-fixture-record.yml` (workflow_dispatch, ref `fix/free-years-chip`), which
+  supplies the local stack the manual steps above describe: Postgres 17 as a service container, the pinned PostgREST
+  16.6 static binary (sha256 verified), this directory's `schema.sql`. Production was not contacted.
+  Run: https://github.com/ORM-git/Carrier-hound/actions/runs/51819722533
+- Sequence, all three green in that run: RECORD=1, then a LIVE run (requests go to the local PostgREST and are
+  compared), then a REPLAY run (exactly what CI does).
+- What changed in `recorded.json`: **four exchanges, each because its select now asks for the pair**, and nothing else.
+  The other twelve are identical in status and body.
+  - `GET /jobs` service_role, `category=in.(data…)` + `location=remote`, `limit=101`, `prefer=count=estimated` - the
+    "search service (jobs) + category=data + location=remote" cell. Select gains the pair.
+  - `GET /jobs` service_role, `workModel=remote,hybrid`, `limit=51` - the "search service + workModel=remote,hybrid"
+    cell. Select gains the pair.
+  - `GET /jobs_public` anon, `category=in.(ai…)`, `limit=51`, `prefer=count=exact` - the "search anon (jobs_public) +
+    category=ai" cell. Select gains the pair.
+  - `GET /jobs_public` anon, `remote=eq.true`, `limit=51` - the "search anon + remoteOnly=true" cell. Select gains the
+    pair.
+- Every filter, limit, ordering, role and header in those four requests is unchanged, and the four answers are the same
+  rows as before: the new columns come back `null` on every row, because the seed rows state no years - which is what
+  most active production rows do.
+- Fixture change that went with it: `schema.sql`'s `jobs_public` view now carries the pair, as production's view has
+  since 2026-12-25T16:15:45Z. Without them the re-record answered 400
+  "column jobs_public.experience_years_min does not exist" and would have pinned a 503 as if the route were broken.
+
 ## Provenance of the current recording (the ranked pool reads 500 rows, 20 Dec)
 
 Re-recorded because the ranked pool changed from 1,000 rows to 500 (`RECOMMENDED_POOL_SIZE` in
