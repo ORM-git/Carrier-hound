@@ -192,6 +192,18 @@ describe("the bands are the default path, with no variable set", () => {
     expect(unstated!.rungs).toEqual(["experience"]);
   });
 
+  it("a drawer years range changes the set a plain search returns, not just the row count", async () => {
+    const plain = await (await get("pageSize=25&page=1&search=nurse")).json();
+    const ranged = await (await get("pageSize=25&page=1&search=nurse&yearsMin=8")).json();
+    expect(strictIds(plain)).toEqual([JUNIOR.id, SENIOR.id, MID.id, UNSTATED.id].sort());
+    // The row that states no years is KEPT here by design - a NULL bound is "unknown", not a requirement the reader
+    // failed - so the assertion is that the SET changes, not that the list gets shorter. An always-true clause (the
+    // null arm over a column that is NULL on every row, which is what the drawer's range did before the repoint)
+    // returns the same set and fails here; a "fewer rows" assertion would pass it.
+    expect(strictIds(ranged)).toEqual([SENIOR.id, UNSTATED.id].sort());
+    expect(strictIds(ranged)).not.toEqual(strictIds(plain));
+  });
+
   it("an explicit false keeps the old path reachable, and the param is ignored", async () => {
     process.env.EXPERIENCE_BANDS_ENABLED = "false";
     const banded = await (await get("pageSize=25&page=1&yearsBands=8%2B")).json();
