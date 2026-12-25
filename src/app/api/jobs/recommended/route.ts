@@ -3597,8 +3597,13 @@ async function getHandler(
               if (!tierProvenance) tierProvenance = new Map();
               tierProvenance.set(String(row.id), { tier: declaredOrder.indexOf(rung) + 1, relaxations: [rung] });
             }
+            // `hasMore` is about the rung's OWN read (`survivors.length > pageSize`), not about this page: a rung whose
+            // read returns more rows than the page has room left for reports hasMore: false while the slice cuts some of
+            // its rows, and the cursor then advances past rows nobody ever saw (25 Dec 2026, reviewer). If this batch's
+            // rows did not all fit, the cursor has to stay on this rung.
+            const servedBefore = served.length;
             served = [...served, ...fresh].slice(0, pageSize);
-            more = cappedRung.hasMore;
+            more = cappedRung.hasMore || servedBefore + fresh.length > pageSize;
             servedRung = rung;
             servedRungs.push(rung);
             idx += 1;

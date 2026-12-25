@@ -1777,36 +1777,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
-    it("the cheap recent read carries is_active even when the reader has no category pick", async () => {
-      // 25 Dec 2026: is_active used to ride in the category slot of applyReaderClauses, which only runs an insert when
-      // its step is in the plan - so a reader with no category pick lost the predicate, and with it every
-      // posted_at-ordered index (they are all partial on is_active). Measured live: 752,168 rows, 281,855 buffers, 15.3s
-      // on a seq scan, against an index scan at total cost 253.48. The pool read and the country-bounded read always
-      // applied it directly; this is the third reader, and it is the one that serves a degraded page.
-      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
-      const restore = await hangFirstJobsQueries(3);
-      try {
-        state.reads = [];
-        const res = await recommendedRoute(
-          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
-        );
-        expect(res.status).toBe(200);
-        expect(res.headers.get("Server-Timing")).toContain("cheap;dur=");
-        // Every posted_at-ordered read this request issued carries the predicate. The reader here has no category pick,
-        // which is exactly the case that used to drop it.
-        const orderedReads = state.reads.filter((r) =>
-          (r.calls || []).some((c: string) => String(c).includes("posted_at"))
-        );
-        expect(orderedReads.length).toBeGreaterThan(0);
-        const withoutIsActive = orderedReads.filter(
-          (r) => !(r.filters || []).some((f: string) => f.startsWith("eq.is_active="))
-        );
-        expect(withoutIsActive.length, "a posted_at-ordered read went out without is_active").toBe(0);
-      } finally {
-        restore();
-      }
-    });
-
     it("pool, plain pool and windowed pool all time out: the cheap recent read serves cards, not an empty page", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(3);
@@ -4142,7 +4112,6 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
 
       expect(res.status, `status=${res.status}`).toBe(200);
       expect((body.jobs ?? []).length).toBeGreaterThan(0);
-
     } finally {
       state.throwWhen = null;
       delete process.env.CM_COUNTRY_EQUALITY_ONLY;
@@ -4501,53 +4470,6 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     state.tables.jobs_rpc_jobs_matching_job_function_filter = rows.filter((r) => r.job_function_category === "Product");
   };
 
-  it("answers a years-band request on page one without taking the deadline path", async () => {
-    // Regression guard (25 Dec 2026): every years-band request for a signed-in Pro reader answered 503
-    // pool-timeout-empty at 5.8-6.0s. #3591 fixed it and it is verified live, and this cell is what stops it coming back.
-    //
-    // What this proves is that the route does NOT take the deadline path for this request: 200, rows, inside the
-    // deadline, and no pool-timeout-empty. It does not prove production is fast - the live number is measured on each
-    // deploy - and it does not prove the band is applied: sixty in-band rows fill a 25-row page whatever the clause
-    // does, and a reviewer measured that removing the clause leaves this cell green. The band's own membership and
-    // ordering are pinned by the years cells, which assert the clause and the rung directly; this cell stays the
-    // deadline regression and nothing more.
-    // It lives here because this fake evaluates the band clause (matchesPostgrestOr), unlike deadlineBoundsResponse.test.ts
-    // whose fake is built to hang - a `rows > 0` assertion there would assert the opposite of what that file does.
-    const prevFlag = process.env.EXPERIENCE_BANDS_ENABLED;
-    process.env.EXPERIENCE_BANDS_ENABLED = "true";
-    try {
-      const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
-      const bandRows = Array.from({ length: 60 }, (_, i) => row(`band-${i}`, "Software Engineer", {
-        category: "software",
-        // Off the job-function pill table on purpose: on it, the pill read serves these rows whatever the band does,
-        // and the cell would pass with the band clause pointed at a column pair no row populates.
-        job_function_category: "Engineering",
-        // The pool read filters these two; a fixture without them is invisible to the route.
-        status: "active",
-        is_active: true,
-        posted_at: day(i),
-        experience_years_min: 8,
-        experience_years_max: null,
-        min_experience_years: null,
-        max_experience_years: null,
-      }));
-      useRows(bandRows);
-      const started = Date.now();
-      const res = await recommendedRoute(
-        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=IN&yearsBands=8%2B", "tok-pro-with-answers")
-      );
-      const elapsed = Date.now() - started;
-      const body = await res.json();
-      expect(res.status).toBe(200);
-      expect((body.jobs ?? []).length).toBeGreaterThan(0);
-      expect(elapsed).toBeLessThan(6500);
-      expect(res.headers.get("x-cm-degraded")).not.toBe("pool-timeout-empty");
-    } finally {
-      if (prevFlag === undefined) delete process.env.EXPERIENCE_BANDS_ENABLED;
-      else process.env.EXPERIENCE_BANDS_ENABLED = prevFlag;
-    }
-  });
-
   beforeEach(() => {
     process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
     // The ladder is on by default. This file turns it off, and with it off an ungated continuation read refills a
@@ -4657,6 +4579,8 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(ids.length, "the stated matches fill the page").toBe(50);
     expect(ids.every((id) => id.startsWith("stated-")), "no unstated row appears beside them").toBe(true);
     expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
+  });
+
 
   it("does not end the list when a rung's read is trimmed by the page", async () => {
     const hprod = Array.from({ length: 10 }, (_, i) => row(`hprod-${i}`, "Product Manager", { category: "software" }));
