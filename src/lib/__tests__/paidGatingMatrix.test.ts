@@ -479,8 +479,16 @@ describe("S6 POST /api/jobs/top10", () => {
       expect(row.job.scoreRevision, `and no revision for a number that does not exist on ${row.job.id}`).toBeNull();
       const fixtureRow = seeded.get(row.job.id);
       expect(sharedDisplayScore(fixtureRow as any, answers as any), "the card answers null for this reader").toBeNull();
-      expect(sharedDisplayBreakdown(fixtureRow as any, answers as any, true, Date.now()), "and so does the detail").toBeNull();
+      expect(sharedDisplayBreakdown(fixtureRow as any, answers as any, true, Date.now()), "and so does the detail's own arithmetic").toBeNull();
     }
+
+    // And the detail DRIVEN, not only its arithmetic: the same reader, the same row, the same null from the surface a
+    // reader actually opens. Three surfaces, one answer - which is the property this whole branch is about.
+    const { GET: getDetail } = await import("@/app/api/jobs/pro/route");
+    const detailRes = await getDetail(req(`/api/jobs/pro?id=${body.jobs[0].job.id}`, TOKENS.pro));
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    expect(detail.job.matchScore, "the detail answers the same null for the same row").toBeNull();
   });
 
   // The candidate SOURCE, pinned (26 Dec 2026). The owner's call, via main: top10 scores the reader's SAVED profile,
