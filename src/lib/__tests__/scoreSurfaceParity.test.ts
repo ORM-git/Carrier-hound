@@ -164,7 +164,6 @@ describe("dashboard Top Ten shows the same number as feed and detail", () => {
   });
 
   it("top10 keeps the raw <= 0 gate", () => {
-    const src = readFileSync(join(process.cwd(), "src/app/api/jobs/top10/route.ts"), "utf8");
     // This used to be two assertions, the second of which read the route's source for the exact expression
     // `withSharedScore(computeFitDiagnostics(candidate, standardizedJob), displaySumScore(shared.score))`. The route
     // contained that text and still served ten rows on the floor at 35, because the number and the parts came from
