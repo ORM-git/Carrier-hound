@@ -19,7 +19,10 @@
     "src/app/api/jobs/search/route.ts",
     "src/lib/jobs/proSearchSelect.ts",
     "src/app/api/jobs/search/__tests__/proSelectCoversPayload.test.ts",
-    "src/app/api/jobs/search/__tests__/listSelectCompaniesJoin.test.ts"
+    "src/app/api/jobs/search/__tests__/listSelectCompaniesJoin.test.ts",
+    "src/lib/jobs/deadlineFallback.ts",
+    "src/lib/jobs/searchTermClause.ts",
+    "src/lib/jobs/readerClauses.ts"
   ],
   "exclude": ["node_modules", ".next"]
 }
