@@ -128,6 +128,19 @@ import { parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
  */
 const DESCRIPTION_HYDRATE_MS = 400;
 
+/**
+ * Everything strictly older than the anchor row, in the tail's own order (posted_at desc, nulls last, id desc).
+ *
+ * The same predicate getLiveJobs applies (service.ts, applyFeedTailKeyset). It lives here as well rather than being
+ * imported from the service module because that module is the browser's path and importing it into this one would pull
+ * the whole client surface into the route; the two are pinned to one behaviour by the cells that read both.
+ */
+function applyTailKeyset<T>(query: T, anchor: { at: string | null; id: string }): T {
+  const q = query as any;
+  if (!anchor.at) return q.is("posted_at", null).lt("id", anchor.id);
+  return q.or(`posted_at.lt.${anchor.at},and(posted_at.eq.${anchor.at},id.lt.${anchor.id}),posted_at.is.null`);
+}
+
 export async function cheapDegradedResponse(
   req: Request,
   timing: ReturnType<typeof recommendationTiming>,
@@ -469,6 +482,16 @@ export async function cheapDegradedResponse(
     // 22 Dec 503 needed: a reader's location filter is what emptied the rows this read did return, and there was no
     // second attempt without it. Passed as an argument rather than read from a mutable flag so a call site states what
     // it is doing, and so the `relaxed` report below can name what actually gave way.
+    // The reader's place in a recency walk (25 Dec 2026). This read always started from the top of the corpus and the
+    // answer below echoed the cursor it was handed, so a second request served the same 25 rows and handed the same
+    // cursor back: measured live on build a5b7a85bdb27, Software/Internet/AI page 2's cursor was byte-identical to page
+    // 1's, and its rows were page 1's rows. The keyset is the tail's own (posted_at desc, nulls last, id desc), the same
+    // one getLiveJobs applies (service.ts applyFeedTailKeyset), so a recency walk advances. A RANKED cursor is still
+    // echoed untouched: a fallback page never walked the rank, and re-anchoring a reader who is mid-rank would move them
+    // to a place they never asked for - that rule (22 Dec) is unchanged.
+    const incomingCursor = params.get("cursor");
+    const cursorSecret = feedCursorSecret(cfEnv);
+    const incomingTailAnchor = incomingCursor ? await readFeedTailCursor(incomingCursor, cursorSecret) : null;
     const read = async (withCategory: boolean, withTypedFilters = true, withLocation = true) => {
       // What this read actually attached, so the answer can name the difference between two reads instead of a list
       // written by hand. The bug this path is fixing was a header claiming a filter gave way that was never dropped.
@@ -491,6 +514,8 @@ export async function cheapDegradedResponse(
         salary: Number.isFinite(salaryFloor) && salaryFloor > 0 ? (x: any) => x.gte("salary_min", salaryFloor) : undefined,
       });
       let withPlan = applyReaderClauses(q, plan);
+      // Below the rows this path already served, when the reader is walking recency (see incomingTailAnchor above).
+      if (incomingTailAnchor) withPlan = applyTailKeyset(withPlan, incomingTailAnchor);
       // The taxonomy filter, which this path never learned. Six of the reader's seven filters were wired here; the job
       // function was added to the feed afterwards and only ever reached the pool query, so a fallback page served
       // "newest jobs from anywhere" under a banner that said only the ORDER had changed. Measured live 24 Dec on the Pro
@@ -730,10 +755,7 @@ export async function cheapDegradedResponse(
     // Owner, 14 Dec: these rows were never part of the ranked walk, so they must not decide where the walk resumes.
     // Anchoring at the cheap read's last row resumed after rows the walk had not reached, or past a band it had, which
     // is how a reload lost cards. The answer hands back the cursor it was called with and says there is more.
-    const incomingCursor = params.get("cursor");
-    // This answer mints a cursor too, so it signs with the same secret the rest of the route uses. A cursor this path
-    // handed back unsigned would read as "no cursor" on the next request and restart the feed at page one.
-    const cursorSecret = feedCursorSecret(cfEnv);
+    // `incomingCursor` and `cursorSecret` are read above, before the cheap read, because the read needs the anchor.
     const lastServed = jobs.length ? rows[Math.min(rows.length, jobs.length) - 1] : null;
     // An unverifiable cursor is treated as no cursor everywhere else in the route, so it is treated as no cursor here
     // too - including for the promise of another page. Echoing a cursor we cannot verify, or promising more because
@@ -746,11 +768,16 @@ export async function cheapDegradedResponse(
     const incomingCursorVerified = incomingCursor
       ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) || Boolean(await readRankedFeedCursor(incomingCursor, cursorSecret))
       : false;
+    // A verified RANKED cursor is echoed; anything else (a recency cursor, or one we cannot verify) advances from the
+    // rows just served. Echoing a recency cursor is what made page 2 of a degraded category a copy of page 1.
+    const incomingRankedVerified = incomingCursor
+      ? Boolean(await readRankedFeedCursor(incomingCursor, cursorSecret))
+      : false;
     const mintFromServed: { nextCursor?: string } = lastServed
       ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
       : {};
     const anchor: { nextCursor?: string } = incomingCursor
-      ? incomingCursorVerified
+      ? incomingRankedVerified
         ? { nextCursor: incomingCursor }
         // An incoming cursor we cannot verify is not a cursor, and it is not evidence that nothing follows either: the
         // rows this page served are. Minting from the last row served is what a page-1 request does on this path, and it
