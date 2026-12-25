@@ -31,3 +31,7 @@ The years filter reads `jobs.experience_years_min` / `experience_years_max`, not
 - a **client mirror** that reads the old names, so the two layers disagree about which rows state years.
 
 So after a repoint, grep the old names across `src/`, `scripts/` and any capture SQL, and treat every hit as either a fix or a line recording why it stays. A fixture that still describes the old columns keeps passing, which is why none of these announce themselves.
+
+## After applying a patch from another lane (25 Dec 2026)
+
+`git am` succeeding proves the patch applied; it does not prove the file matches the patch. Extract the patch's own `+` lines and diff them against the committed file, and do it before pushing. Three times in one evening a patch applied cleanly, carried the right patch-id and the right `From` line, and left one line in the file at its older version - a null guard, a fixture field, a select entry. The push reported success every time, and the branch was one line short of what was reviewed.
