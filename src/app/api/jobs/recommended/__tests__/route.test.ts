@@ -4726,8 +4726,10 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     // anyway. This one can fail: a control row makes the page non-empty, so nothing steps in, and the assertion is that
     // the remote row is served WHILE the onsite row is not. Flip the arm and both halves go the wrong way.
     const base = { category: "software", status: "active", is_active: true, title: "Software Engineer" };
-    const remoteRow = row("wm-remote", "Software Engineer", { ...base, remote: true, is_remote: true, remote_scope: "remote", remote_eligibility: "worldwide", posted_at: "2026-03-10T00:00:00Z" });
-    const onsiteRow = row("wm-onsite", "Software Engineer", { ...base, remote: false, is_remote: false, remote_scope: "onsite", posted_at: "2026-03-09T00:00:00Z" });
+    // No hardcoded dates: `row()` already defaults `posted_at` to now, and a literal here would age into a different
+    // failure the first time a recency window reaches this path.
+    const remoteRow = row("wm-remote", "Software Engineer", { ...base, remote: true, is_remote: true, remote_scope: "remote", remote_eligibility: "worldwide" });
+    const onsiteRow = row("wm-onsite", "Software Engineer", { ...base, remote: false, is_remote: false, remote_scope: "onsite" });
     useRows([remoteRow, onsiteRow]);
     state.reads = [];
     const { ids } = await ask("&workModel=remote");
