@@ -4,7 +4,6 @@
  * a page could print a lower number above a higher one. These cells drive GET /api/jobs/recommended and require the
  * page to come out in the order of the numbers it prints, without crossing a tier.
  */
-import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
