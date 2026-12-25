@@ -6,7 +6,8 @@
  * (same substrings and priority as `inferJobLevel` in src/lib/jobs/jobLevel.ts and the old server branches) plus
  * the existing `job_type = internship` field for "intern". No new title keywords are introduced.
  *
- * Priority (first match wins): intern (job_type) > director > lead > senior > entry > mid (none of the above).
+ * Priority (first match wins): intern (job_type = internship, or an intern/internship word in the title below every other
+ * keyword) > director > lead > senior > entry > mid (none of the above).
  * Director / Executive is a whole-word title match on director, vp, vice president, head of, chief.
  * The server clauses encode the same priority, so a job is returned by the server exactly when the
  * client predicate accepts it. Clauses are built only from the constants below, never from input.
@@ -45,6 +46,27 @@ const WORD_CHARS = "a-z0-9_";
 const DIRECTOR_RE = new RegExp(`(?<![${WORD_CHARS}])(?:${DIRECTOR_PHRASES.join("|")})(?![${WORD_CHARS}])`, "i");
 /** Postgres/PostgREST (imatch, POSIX ARE) pattern equal to DIRECTOR_RE for one phrase. */
 export const directorPgPattern = (phrase: string) => `(^|[^${WORD_CHARS}])${phrase}([^${WORD_CHARS}]|$)`;
+
+/**
+ * The intern TITLE arm (owner-approved, 25 Dec 2026).
+ *
+ * `job_type = internship` is the only thing that made a posting an intern before this, and 53% of the corpus stores
+ * the literal `job` for "no type stated", so a posting titled "Marketing Intern" and stored `job` never appeared
+ * under the Intern facet at all - it fell through to mid like any unlabelled title. Live proof on careermonke.com:
+ * "[SO] Internship Translation Requirement Management Support (Japanese + English required)" carries job_type
+ * `full-time` and was invisible to the Intern filter.
+ *
+ * Whole-word only: "Internal Audit", "International Sales" and "Internet Services" all begin with the letters and are
+ * not internships. `internship` is tried before `intern` so the longer word is not cut short by the boundary test.
+ */
+const INTERN_TITLE_RE = new RegExp(`(?<![${WORD_CHARS}])(?:internship|intern)s?(?![${WORD_CHARS}])`, "i");
+/** Postgres/PostgREST (imatch, POSIX ARE) pattern equal to INTERN_TITLE_RE. */
+export const internTitlePgPattern = `(^|[^${WORD_CHARS}])(internship|intern)s?([^${WORD_CHARS}]|$)`;
+
+/** True for a title that names an internship by its own words (whole word: "Internal" is not one). */
+export function isInternTitle(title?: string | null): boolean {
+  return INTERN_TITLE_RE.test(title || "");
+}
 
 // URL/query tokens accepted for each level (ids, UI labels and legacy single-level values).
 const LEVEL_ALIASES: Record<string, CanonicalExperienceLevel> = {
@@ -147,6 +169,10 @@ export function classifyJobExperienceLevel(title?: string | null, jobType?: stri
   if (hasAny(t, LEAD_KEYWORDS)) return "lead";
   if (hasAny(t, SENIOR_KEYWORDS)) return "senior";
   if (hasAny(t, ENTRY_KEYWORDS)) return "entry";
+  // The intern title arm sits BELOW every existing keyword on purpose: it may only move a title that would otherwise
+  // fall to mid, so no title changes tier for the better. "Director of Internship Programs" stays a director and
+  // "Senior Intern" stays senior, exactly as they classified before this arm existed.
+  if (isInternTitle(title)) return "intern";
   return "mid";
 }
 
@@ -163,8 +189,10 @@ export function matchesExperienceLevelFilter(
   // and sr., so the client mirror has to accept a senior title under "mid" too - otherwise the two disagree and
   // the corpus stops partitioning the way the facet says it does.
   // ...but only the ones the server clause keeps: a senior title that also carries an entry word ("Senior
-  // Associate") is still excluded, because associate/junior/entry stay in the mid exclusion list.
-  return tier === "senior" && selected.includes("mid") && !hasAny((job.title || "").toLowerCase(), ENTRY_KEYWORDS);
+  // Associate") is still excluded, because associate/junior/entry stay in the mid exclusion list. An intern title
+  // is excluded too (25 Dec 2026): the server's mid clause drops it for the intern title arm, and "Senior Intern"
+  // must not be served under mid by one side and withheld by the other.
+  return tier === "senior" && selected.includes("mid") && !hasAny((job.title || "").toLowerCase(), ENTRY_KEYWORDS) && !isInternTitle(job.title);
 }
 
 // --- Server clauses (PostgREST logic-tree syntax), built only from the constants above ---------
@@ -178,8 +206,15 @@ const directorConds = DIRECTOR_PHRASES.map((w) => `title.imatch."${directorPgPat
 const anyDirector = `or(${directorConds.join(",")})`;
 const noDirector = DIRECTOR_PHRASES.map((w) => `title.not.imatch."${directorPgPattern(w)}"`).join(",");
 
+// Positive whole-word intern title, for the arm below.
+const anyInternTitle = `title.imatch."${internTitlePgPattern}"`;
+const noInternTitle = `title.not.imatch."${internTitlePgPattern}"`;
+
 const LEVEL_CLAUSES: Record<CanonicalExperienceLevel, string> = {
-  intern: `job_type.eq.${INTERN_JOB_TYPE}`,
+  // The intern facet is the stored type OR a title that names an internship, with the same priority the client
+  // predicate applies: a title that also carries a director, lead, senior or entry word belongs to that level, not
+  // here ("Director of Internship Programs", "Senior Intern"). Without that guard the two sides disagree.
+  intern: `or(job_type.eq.${INTERN_JOB_TYPE},and(${anyInternTitle},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(SENIOR_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)}))`,
   director: `and(${NOT_INTERN},${anyDirector})`,
   lead: `and(${NOT_INTERN},${noDirector},${anyTitle(LEAD_KEYWORDS)})`,
   senior: `and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${anyTitle(SENIOR_KEYWORDS)})`,
@@ -188,7 +223,10 @@ const LEVEL_CLAUSES: Record<CanonicalExperienceLevel, string> = {
   // rest stay, so a mid reader still does not get director, VP, head of, chief, staff, principal, lead, junior,
   // entry or associate titles. This also resolves the contradiction where a saved title like "Senior Software
   // Engineer" was a job the page asked for and then removed.
-  mid: `and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)})`,
+  // The intern title arm also takes those rows out of mid, which is where they used to land: one job, one tier, so
+  // the server returns exactly what the client predicate accepts. No other clause needs the exclusion - a title that
+  // carries a higher keyword is already that higher level on both sides.
+  mid: `and(${NOT_INTERN},${noInternTitle},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)})`,
 };
 
 /** The single PostgREST `or` expression for a selection, or null when the facet does not filter. */
