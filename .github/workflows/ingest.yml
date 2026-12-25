@@ -95,6 +95,44 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v7
 
+      - name: Shard carry (which shard this fire covers)
+        id: carry
+        env:
+          SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SHARDS: '12'
+        run: |
+          set -uo pipefail
+          # The rotation cannot see a fire that never ran. A skipped fire (the guard, the DB pre-flight) or a replaced
+          # one still consumes a run number, so that shard's turn passes without a visit and nothing records it - and
+          # every fire that does run ends on the deadline, so "finished" is the rare case. This reads the last 40
+          # fires' own rows and picks the shard that has waited longest since it was ATTEMPTED. A skipped fire writes
+          # no row, so a missing row is exactly "not attempted"; per_source_counts.coverage.shard_progress.complete
+          # is whether the fire finished, used only as the tie-break.
+          #
+          # Fail open: no secrets, no table or a bad response leaves this empty and the fire uses the rotation, which
+          # is today's behaviour. A first fire after deploy therefore behaves exactly as it does now.
+          RECORDS='[]'
+          if [ -n "${SB_URL:-}" ] && [ -n "${SB_KEY:-}" ]; then
+            RESP=$(curl -sS --max-time 15 \
+              "${SB_URL}/rest/v1/ingest_runs?select=started_at,per_source_counts&order=started_at.desc&limit=40" \
+              -H "apikey: ${SB_KEY}" -H "Authorization: Bearer ${SB_KEY}" || true)
+            if echo "${RESP:-}" | jq -e 'type == "array"' >/dev/null 2>&1; then
+              RECORDS=$(echo "${RESP}" | jq -c '[.[] | {shard: (.per_source_counts.coverage.shard_id // empty), startedAt: .started_at, complete: ((.per_source_counts.coverage.shard_progress.complete // false) == true)}]')
+            else
+              echo "::notice::ingest_runs unreadable for shard carry: this fire uses the rotation."
+            fi
+          fi
+          CARRIED=$(node scripts/ingest-shard-carry.mjs "${RUN_NUMBER}" "${SHARDS}" "${RECORDS}")
+          if [ -z "${CARRIED:-}" ]; then
+            echo "::notice::shard carry produced no shard: this fire uses the rotation."
+            echo "carried_shard=" >> "$GITHUB_OUTPUT"
+          else
+            echo "carried_shard=${CARRIED}" >> "$GITHUB_OUTPUT"
+            echo "Shard carry: ${CARRIED} of ${SHARDS} from $(echo "${RECORDS}" | jq 'length') recorded fire(s)"
+          fi
+
       - name: Pick run profile (one shard per fire)
         id: profile
         env:
@@ -102,22 +140,27 @@ jobs:
           # recency window. The Cloudflare dispatcher sends it because GitHub drops most of its own fires.
           EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
           CRON: ${{ github.event.inputs.fire || github.event.schedule }}
-          # Empty on every scheduled fire and on every dispatch that does not ask: the rotation is used unchanged.
+          # Empty on every scheduled fire and on every dispatch that does not ask: shard carry decides.
           # Passed through the environment rather than into the script text, so a value can never become code.
           REQUESTED_SHARD: ${{ github.event.inputs.shard }}
+          # The shard carry chose from what actually ran. Empty when it could not read the run records, and then the
+          # run-number rotation decides, exactly as before.
+          CARRIED_SHARD: ${{ steps.carry.outputs.carried_shard }}
         run: |
           set -euo pipefail
           # Every fire is one wave, scheduled or dispatched: a fire that runs all twelve shards is fourteen
           # hours of work and cannot finish, so there is no "full" profile left to choose.
           PROFILE=light
-          # One shard per fire, rotating through all twelve. The index comes from the run number, which counts
-          # fires; deriving it from the hour steps by two on an even-hour cadence and would visit only the even
-          # shards, leaving the odd ones unfetched for as long as nobody looked.
-          A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12 "${REQUESTED_SHARD:-}")
+          # One shard per fire. A dispatch that names one gets it; otherwise shard carry decides, and only when it
+          # could not read the run records does the run-number rotation decide - the old behaviour, kept as the
+          # fallback so a database that cannot be read cannot stop the crawl.
+          A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12 "${REQUESTED_SHARD:-${CARRIED_SHARD:-}}")
           if [ -n "${REQUESTED_SHARD:-}" ]; then
             echo "Shard: ${A} of 12, requested by the dispatch input"
+          elif [ -n "${CARRIED_SHARD:-}" ]; then
+            echo "Shard: ${A} of 12, carried from what actually ran"
           else
-            echo "Shard: ${A} of 12, from the run-number rotation"
+            echo "Shard: ${A} of 12, from the run-number rotation (carry had no records)"
           fi
           LIGHT=",${A},"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
