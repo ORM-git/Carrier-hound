@@ -114,7 +114,14 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_API_URL: ${{ github.api_url }}
           TARGET_COHORT: ${{ inputs.cohort }}
-          CADENCE_MINUTES: "240"
+          # 360 + 45 = 405 minutes (25 Dec 2026). The threshold has to be tuned to the real cadence plus the grace, and
+          # the cadence is six-hourly, not four: 240 was left over from a cron nobody has any more. At 285 every normal
+          # fire is admitted, which looks harmless until a late fire compresses the gap - GitHub's 00:20Z fire landed at
+          # 01:38Z on 25 Dec, and the next dispatcher fire at 06:20Z is 282 minutes later, inside 285, so the gate would
+          # skip the whole 06:20Z run as a redundant catch-up. A late fire silently eating the next one is the same class
+          # of defect as the hour read: a decision that was correct for a schedule that no longer exists. A skipped run is
+          # worse than a redundant one, so if the gate is ever in doubt it should admit.
+          CADENCE_MINUTES: "360"
           OVERDUE_GRACE_MINUTES: "45"
           ATTEMPT_COOLDOWN_MINUTES: "45"
         run: python -m scripts.scraper.watchdog_gate
