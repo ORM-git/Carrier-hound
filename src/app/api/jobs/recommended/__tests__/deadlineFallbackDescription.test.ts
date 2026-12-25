@@ -22,11 +22,17 @@ const DESCRIPTIONS: Record<string, string> = {
   "job-1": "Stored in job_descriptions, not in the column.",
 };
 
-// One fixed instant, a minute apart per row. The rows used to stamp `new Date()` each, so whether two rows tied, and
+// One instant per RUN, a minute apart per row. The rows used to stamp `new Date()` each, so whether two rows tied, and
 // which of them came first, depended on whether a millisecond boundary fell between building them; a Free run and a
 // Pro run built separately could then order the page differently, and the cell comparing their first rows failed on
 // a loaded machine and passed alone.
-const POSTED_BASE = Date.UTC(2026, 11, 24, 12, 0, 0);
+//
+// Captured once at module level rather than pinned to a calendar date: a fixed instant ages. This fixture drives a
+// route that imports `datePostedCutoff`, so a pinned date would eventually fall outside a recency window and the rows
+// would drop out of the page - the cell would then assert over a shorter list instead of failing loudly, which is a
+// slower flake replacing a faster one. One constant read by both runs removes the boundary; Date.now() keeps the rows
+// recent and recency live. The only thing given up is cross-run byte reproducibility, which this fixture never had.
+const POSTED_BASE = Date.now();
 function jobRows(columnText: string | null) {
   return Array.from({ length: 3 }, (_, i) => ({
     id: `job-${i + 1}`,
