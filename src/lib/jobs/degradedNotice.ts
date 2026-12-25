@@ -35,3 +35,15 @@ export function degradedNoticeSentence(reason: string | null | undefined): strin
       return null;
   }
 }
+
+/**
+ * The line at the load-more control when a continuation ran out of time but still returned rows (25 Dec 2026).
+ *
+ * Not the notice above the list: that is a page-level statement about the list itself, and `service.ts` excludes
+ * `continuation-timeout` from it for exactly that reason. Not the pool sentence either - the reader's list is not
+ * showing recent jobs, it is showing their own list minus the next page. The control stays on screen because the route
+ * answers `hasNextPage: true` on this path, so the reader can tap again; this line is what tells them why they had to.
+ */
+export function continuationTimeoutSentence(): string {
+  return "We could not load more just now - the search ran out of time. Try again.";
+}

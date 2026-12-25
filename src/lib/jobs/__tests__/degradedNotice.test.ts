@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { degradedNoticeSentence } from "@/lib/jobs/degradedNotice";
+import { continuationTimeoutSentence, degradedNoticeSentence } from "@/lib/jobs/degradedNotice";
 
 // 25 Dec 2026. `pool-timeout-fallback` was in the notice's allow-list (`service.ts` NOTICE_DEGRADED_REASONS, alongside
 // deadline-fallback and pool-timeout) and had no branch in `FeedDegradedNotice.tsx`, so it fell to the catch-all and told
@@ -28,5 +28,17 @@ describe("the degraded notice's sentences (25 Dec 2026)", () => {
     // The two reasons that already have their own branches in the component keep them.
     expect(degradedNoticeSentence("deadline-fallback")).toBeNull();
     expect(degradedNoticeSentence("pool-timeout")).toBeNull();
+  });
+});
+
+describe("the continuation-timeout line at the load-more control (25 Dec 2026)", () => {
+  it("says the search ran out of time, and does not claim the list is recent jobs or wider than the filters", () => {
+    const sentence = continuationTimeoutSentence();
+    expect(sentence).toBe("We could not load more just now - the search ran out of time. Try again.");
+    // The reader's own list is on screen, minus the next page - so neither the pool sentence nor the catch-all applies.
+    expect(sentence).not.toMatch(/recent jobs/i);
+    expect(sentence).not.toMatch(/wider than your filters/i);
+    // And it is a different sentence from the pool-timeout-fallback one, because it is a different fact.
+    expect(sentence).not.toBe(degradedNoticeSentence("pool-timeout-fallback"));
   });
 });

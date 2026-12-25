@@ -93,6 +93,7 @@ import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { passesFilter } from "@/lib/jobs/relaxedRow";
+import { continuationTimeoutSentence } from "@/lib/jobs/degradedNotice";
 import { locationAdmitsRow } from "@/lib/jobs/locationFilter";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
 const PAGE_GESTURE_CEILING = 6;
@@ -2001,6 +2002,12 @@ function JobsPageInner() {
   }, [user?.id]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
+  /**
+   * A continuation that ran out of time but still returned rows (25 Dec 2026). The list is the reader's own, minus the
+   * next page, so neither the wider-set notice nor the pool sentence applies - the line lives at the load-more control,
+   * and the control stays because the route answers hasNextPage: true on this path.
+   */
+  const [loadMoreTimedOut, setLoadMoreTimedOut] = useState(false);
   // The salary floor is the one filter the feed never loosens by itself (owner, 13 Dec). The reader lifts it, here, and
   // only this control ever sends belowFloor=1.
   const [belowFloor, setBelowFloor] = useState(false);
@@ -2730,6 +2737,9 @@ function JobsPageInner() {
           if (!res.error && res.isDegraded && res.jobs.length === 0) {
             setFeedDegradedReason(res.degradedReason ?? "pool-timeout");
           }
+          // A partial continuation: rows arrived, the read ran out of time. Said at the control, cleared by the next
+          // continuation that comes back whole.
+          if (!res.error && res.jobs.length > 0) setLoadMoreTimedOut(res.degradedReason === "continuation-timeout");
           // A continuation can be the page that hits the timeout and comes back windowed. The head of the list is then
           // narrower than the list above it, so the line has to say so - but a later healthy page must not erase a
           // window an earlier page was served under, which is why this only ever sets.
@@ -5439,6 +5449,11 @@ function JobsPageInner() {
                           {loadMoreError && (
                             <p className="text-xs text-[#B91C1C] pb-2" role="alert">
                               {feedFailureSentence(loadMoreFailureReason, "continuation") ?? "Couldn't load more jobs."}
+                            </p>
+                          )}
+                          {!loadMoreError && loadMoreTimedOut && (
+                            <p className="text-xs text-[#475569] pb-2" role="status" data-testid="load-more-timed-out">
+                              {continuationTimeoutSentence()}
                             </p>
                           )}
                           {loadingMore && <p className="text-xs text-[#475569] py-3" role="status">Loading Positions...</p>}
