@@ -14,10 +14,10 @@
  *   top_keywords, remote, is_remote, remote_scope, remote_eligibility, country, country_code, job_type, verified,
  *   posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, apply_url,
  *   logo_url, canonical_domain, description, skills, applicant_count, work_authorization_requirements);
- * - `leanProListFields` (title, description, skills, category) and the facts it derives (min/max_experience_years);
+ * - `leanProListFields` (title, description, skills, category) and the facts it derives (experience_years_min/max);
  * - the score and its breakdown (`scoreJobRecommendation`, `resumeSkillsPart`, `resumeSeniorityPart`,
  *   `resumeIndustryPart`): title, category, skills, salary_min, salary_max, salary_text, salary_period, currency,
- *   country_code, location, job_type, min/max_experience_years;
+ *   country_code, location, job_type, experience_years_min/max;
  * - `detectCompanyCategory` (company, canonical_domain, country_code) and the companies join
  *   (name, logo_url, category, industry, canonical_domain, domain). The mapper also reads `company_slug`, which is not a
  *   column of public.jobs (information_schema count 0, 17 Dec) - the read yields undefined and the detector falls back,
@@ -64,8 +64,8 @@ export const PRO_JOB_COLUMNS = [
   "canonical_domain",
   "description",
   "skills",
-  "min_experience_years",
-  "max_experience_years",
+  "experience_years_min",
+  "experience_years_max",
   "applicant_count",
   "work_authorization_requirements",
 ] as const;

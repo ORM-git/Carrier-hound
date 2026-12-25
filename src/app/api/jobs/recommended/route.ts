@@ -1246,7 +1246,7 @@ async function getHandler(
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return rateLimitedInstead(() => respond({ error: "Company preferences unavailable", jobs: [], totalCount: null }, { status: 503 }));
     }
-    // Required years: needs the jobs min/max_experience_years columns (not on jobs_public): fail rather than broaden.
+    // Required years: needs the jobs experience_years_min/max columns (not on jobs_public): fail rather than broaden.
     const requiredYears = requiredYearsFromParams(searchParams);
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
       return rateLimitedInstead(() => respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: null }, { status: 503 }));

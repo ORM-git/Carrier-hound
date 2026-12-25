@@ -60,7 +60,7 @@ describe("experience chip never reads the employer's age as a requirement", () =
   });
 
   it("falls back to the stored bounds when the posting states nothing", () => {
-    expect(experienceFact({ description: ANOVIA, min_experience_years: 3, max_experience_years: null })).toBe("3+ yrs");
+    expect(experienceFact({ description: ANOVIA, experience_years_min: 3, experience_years_max: null })).toBe("3+ yrs");
   });
 
   it("leaves the stand-in to jobFacts when nothing states years", () => {

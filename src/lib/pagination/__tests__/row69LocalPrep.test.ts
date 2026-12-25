@@ -34,8 +34,8 @@ const ROWS = Array.from({ length: 300 }, (_, i) => ({
   company: ["Acme", "Globex", null][rnd(3)], location: ["Remote", "Austin, TX", "Hybrid - NYC", null][rnd(4)], category: ["engineering", "data", null, "design"][rnd(4)],
   remote: [true, false, null][rnd(3)], remote_scope: [null, "hybrid", "remote"][rnd(3)], job_type: [null, "internship", "full-time"][rnd(3)],
   country_code: [null, "IN", "US"][rnd(3)], source_type: [null, "ats", "direct"][rnd(3)], source: [null, "greenhouse board"][rnd(2)],
-  salary_min: rnd(2) ? null : 40000 + rnd(5) * 10000, description: ["data pipelines", null][rnd(2)], min_experience_years: rnd(2) ? null : rnd(6),
-  max_experience_years: rnd(2) ? null : 3 + rnd(6), posted_at: new Date(Date.UTC(2026, 10, 1 + rnd(25))).toISOString(), is_active: rnd(8) > 0, status: "active", company_slug: null,
+  salary_min: rnd(2) ? null : 40000 + rnd(5) * 10000, description: ["data pipelines", null][rnd(2)], experience_years_min: rnd(2) ? null : rnd(6),
+  experience_years_max: rnd(2) ? null : 3 + rnd(6), posted_at: new Date(Date.UTC(2026, 10, 1 + rnd(25))).toISOString(), is_active: rnd(8) > 0, status: "active", company_slug: null,
 }));
 // SQL three-valued AST oracle; imatch (regex) is evaluated only by SQL in the capture test.
 const like = (pat: string) => new RegExp("^" + pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*") + "$", "is");

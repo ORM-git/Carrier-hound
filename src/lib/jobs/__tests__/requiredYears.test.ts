@@ -10,12 +10,14 @@ describe("extractor matches the shared fixture (the Python normalizer reads the 
   for (const c of CASES) {
     it(JSON.stringify(c.text).slice(0, 60), () => {
       const b = parseYearsOfExperience(c.text);
-      expect([b?.min_experience_years ?? null, b?.max_experience_years ?? null]).toEqual([c.min_experience_years, c.max_experience_years]);
+      // The fixture's own field names are shared with the Python normalizer and stay as they are; the extractor now
+      // answers with the pair the filter reads (25 Dec 2026).
+      expect([b?.experience_years_min ?? null, b?.experience_years_max ?? null]).toEqual([c.min_experience_years, c.max_experience_years]);
     });
   }
 });
 
-const J = (min: number | null, max: number | null) => ({ min_experience_years: min, max_experience_years: max });
+const J = (min: number | null, max: number | null) => ({ experience_years_min: min, experience_years_max: max });
 describe("range selection", () => {
   const sel = { min: 0, max: 2 };
   it("inclusive overlap, unknown kept", () => {

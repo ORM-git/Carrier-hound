@@ -2,7 +2,7 @@
  * Required experience years: what a job POSTING asks of the candidate (not the candidate's CV years).
  *
  * Pure extractor, ported from the reviewed #787 years lane (src/lib/jobs/seniorityMap.ts) with the
- * canonical column names min_experience_years / max_experience_years. The seniority mapping from #787
+ * canonical column names experience_years_min / experience_years_max. The seniority mapping from #787
  * is intentionally not included. The Python ingestion normalizer (scripts/scraper/required_years.py)
  * must return the same bounds for every case in __tests__/fixtures/required-years-cases.json; both
  * suites read that one file, so there is one behavior and two implementations.
@@ -65,8 +65,8 @@ export interface YearsEvidence {
   match: string;
   status: YearsEvidenceStatus;
 }
-/** min_experience_years null with max_experience_years set = an inclusive upper bound only ("up to 3 years"). */
-export type YearsBounds = { min_experience_years: number | null; max_experience_years: number | null };
+/** experience_years_min null with experience_years_max set = an inclusive upper bound only ("up to 3 years"). */
+export type YearsBounds = { experience_years_min: number | null; experience_years_max: number | null };
 
 /**
  * Every years mention with why it was or was not used. Bounds only when there is at least one scoped,
@@ -97,7 +97,7 @@ export function extractYearsEvidence(text?: string | null): { bounds: YearsBound
     const record = (m: RegExpMatchArray, lo: number | null, hi: number | null, forced?: Forced) => {
       const status = classify(m, lo, hi, forced);
       evidence.push({ text: clause, match: m[0].trim(), status });
-      if (status === "requirement") accepted.set(`${lo ?? ""}-${hi ?? ""}`, { min_experience_years: lo, max_experience_years: hi });
+      if (status === "requirement") accepted.set(`${lo ?? ""}-${hi ?? ""}`, { experience_years_min: lo, experience_years_max: hi });
     };
     // Each pass blanks what it matched, so later passes cannot re-read it ("3-5+ years" is not also "5+ years").
     let rest = clause;
@@ -179,9 +179,9 @@ export function isRequiredYearsRangeActive(range: RequiredYearsRange | null | un
 }
 
 /** A job's stated range as [lo, hi] (hi = Infinity for "N+"), or null when it states nothing. */
-function jobInterval(job: { min_experience_years?: number | null; max_experience_years?: number | null }): [number, number] | null {
-  const lo = job.min_experience_years ?? null;
-  const hi = job.max_experience_years ?? null;
+function jobInterval(job: { experience_years_min?: number | null; experience_years_max?: number | null }): [number, number] | null {
+  const lo = job.experience_years_min ?? null;
+  const hi = job.experience_years_max ?? null;
   if (!finite(lo) && !finite(hi)) return null;
   return [finite(lo) ? lo : 0, finite(hi) ? hi : Infinity];
 }
@@ -192,7 +192,7 @@ function jobInterval(job: { min_experience_years?: number | null; max_experience
  * "3+ years" does not, "up to 1 year" passes.
  */
 export function matchesRequiredYears(
-  job: { min_experience_years?: number | null; max_experience_years?: number | null },
+  job: { experience_years_min?: number | null; experience_years_max?: number | null },
   range: RequiredYearsRange | null | undefined
 ): boolean {
   if (!isRequiredYearsRangeActive(range)) return true;
@@ -205,7 +205,7 @@ export function matchesRequiredYears(
 }
 
 /**
- * PostgREST filters for the same predicate on jobs.min_experience_years / max_experience_years. Returns
+ * PostgREST filters for the same predicate on jobs.experience_years_min / experience_years_max. Returns
  * one `and(...)` expression for `.or()` (a single-branch or), or null when the range does not restrict.
  * NULL columns mean "unknown": a job with both NULL passes; a NULL min is 0 and a NULL max is unbounded.
  * Numbers are validated finite values formatted by this function, never raw input.
@@ -214,8 +214,8 @@ export function buildRequiredYearsClause(range: RequiredYearsRange | null | unde
   if (!isRequiredYearsRangeActive(range)) return null;
   const sel = normalizeRequiredYearsRange(range);
   const parts: string[] = [];
-  if (sel.max !== null) parts.push(`or(min_experience_years.is.null,min_experience_years.lte.${sel.max})`);
-  if (sel.min !== null && sel.min > 0) parts.push(`or(max_experience_years.is.null,max_experience_years.gte.${sel.min})`);
+  if (sel.max !== null) parts.push(`or(experience_years_min.is.null,experience_years_min.lte.${sel.max})`);
+  if (sel.min !== null && sel.min > 0) parts.push(`or(experience_years_max.is.null,experience_years_max.gte.${sel.min})`);
   return parts.length ? `and(${parts.join(",")})` : null;
 }
 

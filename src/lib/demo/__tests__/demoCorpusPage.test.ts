@@ -37,8 +37,8 @@ const row = {
   is_remote: true,
   remote_scope: "canada",
   remote_eligibility: "canada",
-  min_experience_years: 5,
-  max_experience_years: 8,
+  experience_years_min: 5,
+  experience_years_max: 8,
   description: "You will build things. 5+ years of experience required.",
   apply_url: "https://boards.example.com/jobs/1",
   logo_url: "https://cdn.example.com/logo.png",
@@ -55,9 +55,11 @@ describe("the masked corpus card", () => {
     expect(card.category).toBe("engineering");
     expect(card.remote).toBe(true);
     expect(card.remoteScope).toBe("canada");
-    // Read from the description server-side ("5+ years" in the text beats the 5-8 bounds), then the text is dropped:
-    // the label is what the reader sees, the ad's prose is not.
-    expect(card.experience).toBe("5+ yrs");
+    // Read server-side from the stated pair, which is the field the years filter reads, then the prose is dropped:
+    // the label is what the reader sees, the ad's text is not. The pair wins over the description since 25 Dec 2026 -
+    // the chip and the filter have to answer the same question about the same row - so this row reads 5-8, not the
+    // "5+ years" its body happens to say.
+    expect(card.experience).toBe("5-8 yrs");
     expect(card.score).toBe(86);
     // Masked at the same boundary every other surface uses.
     expect(card.comp_masked).toBe(true);
@@ -102,7 +104,7 @@ describe("the masked corpus card", () => {
   });
 
   it("keeps the work model and the experience label on a row that states no years", () => {
-    const card = toMaskedCorpusCard({ ...row, min_experience_years: null, max_experience_years: null, description: null }, { id: "demo-x", score: 28 });
+    const card = toMaskedCorpusCard({ ...row, experience_years_min: null, experience_years_max: null, description: null }, { id: "demo-x", score: 28 });
     expect(card.experience).toBeNull();
     expect(card.remote).toBe(true);
     const office = toMaskedCorpusCard({ ...row, remote: false, is_remote: false }, { id: "demo-y", score: 28 });

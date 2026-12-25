@@ -35,14 +35,17 @@ describe("requiredYearsMin reaches the experience fact", () => {
     expect(experienceFact({ experience: "3 years exp", requiredYearsMin: 8 })).toBe("3 years exp");
   });
 
-  it("outranks the older structured bounds, which are populated on no rows", () => {
-    expect(experienceFact({ min_experience_years: 5, max_experience_years: 8, requiredYearsMin: 6 })).toBe("6+ yrs");
+  it("is outranked by the stated pair, which is the field the years filter reads", () => {
+    // 25 Dec 2026: the stored pair holds 170,846 rows and the filter reads it, so the chip answers from it first.
+    // `requiredYearsMin` is the ingest's own single figure and stays as the last fallback, for a row the pair misses.
+    expect(experienceFact({ experience_years_min: 5, experience_years_max: 8, requiredYearsMin: 6 })).toBe("5-8 yrs");
+    expect(experienceFact({ requiredYearsMin: 6 })).toBe("6+ yrs");
   });
 
   it("changes nothing for a row that does not carry the field", () => {
     expect(experienceFact({})).toBeNull();
     expect(statedMinExperienceYears({})).toBeNull();
-    expect(experienceFact({ min_experience_years: 5, max_experience_years: 8 })).toBe("5-8 yrs");
+    expect(experienceFact({ experience_years_min: 5, experience_years_max: 8 })).toBe("5-8 yrs");
   });
 
   it("reads the years off a row built the way the lean pool builds one", () => {

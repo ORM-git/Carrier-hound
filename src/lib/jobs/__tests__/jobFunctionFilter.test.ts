@@ -153,7 +153,7 @@ describe("experience bands", () => {
     // one `and(...)` with the states-years guard, because a job that states no years has not been shown to ask for
     // anything - which is what the client already does (`leanList.ts`, statedYearsRange).
     expect(yearsBandsOrExpression(["1-3", "8+"])).toBe(
-      "and(or(min_experience_years.not.is.null,max_experience_years.not.is.null),or(and(or(min_experience_years.is.null,min_experience_years.lte.3),or(max_experience_years.is.null,max_experience_years.gte.1)),and(or(max_experience_years.is.null,max_experience_years.gte.8))))"
+      "and(or(experience_years_min.not.is.null,experience_years_max.not.is.null),or(and(or(experience_years_min.is.null,experience_years_min.lte.3),or(experience_years_max.is.null,experience_years_max.gte.1)),and(or(experience_years_max.is.null,experience_years_max.gte.8))))"
     );
     expect(yearsBandsOrExpression([])).toBeNull();
   });

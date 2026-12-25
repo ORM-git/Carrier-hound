@@ -59,8 +59,8 @@ interface FactSource {
    * same field since 16 Dec (src/lib/matcher/scoring.ts).
    */
   requiredYearsMin?: unknown;
-  min_experience_years?: unknown;
-  max_experience_years?: unknown;
+  experience_years_min?: unknown;
+  experience_years_max?: unknown;
 }
 
 /**
@@ -96,20 +96,23 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
   const direct = typeof job.experience === "string" ? job.experience.trim() : "";
   if (direct) return direct;
 
+  // The pair the years filter reads, first (25 Dec 2026): the chip and the filter have to answer the same question
+  // about the same row, and they disagreed while the filter read a pair populated on no rows and the chip parsed the
+  // body instead. Tested with typeof, not truthiness: a stored 0 is a statement ("up to N years"), not a missing value.
+  const lo = typeof job.experience_years_min === "number" ? job.experience_years_min : null;
+  const hi = typeof job.experience_years_max === "number" ? job.experience_years_max : null;
+  const stored = shortYears(lo, hi);
+  if (stored) return stored;
+
+  // The body, parsed with the same extractor the ingest used to fill that pair: the fallback for the 77.42% of rows
+  // the pair does not cover.
   const fromText = typeof job.description === "string" ? statedYearsFromText(job) : "";
   if (fromText) return fromText;
 
-  // The stored figure, for a row whose body is not on it. Placed after the row's own text and before the older
-  // structured bounds: a row that carries its body is still parsed from it, a row that does not answers from what the
-  // ingest derived out of that same body with the same extractor, and the bounds are the field populated on no rows.
-  // Tested with typeof, not truthiness: a stored 0 is a statement ("up to N years"), not a missing value.
   if (typeof job.requiredYearsMin === "number" && Number.isFinite(job.requiredYearsMin) && job.requiredYearsMin >= 0) {
     return `${Math.trunc(job.requiredYearsMin)}+ yrs`;
   }
-
-  const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
-  const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
-  return shortYears(lo, hi) || null;
+  return null;
 }
 
 /**

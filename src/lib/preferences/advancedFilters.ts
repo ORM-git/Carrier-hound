@@ -35,7 +35,7 @@ interface OrQuery<Q> {
   or(expr: string): Q;
 }
 
-/** Applies the range to a jobs query. Needs jobs.min_experience_years / max_experience_years. */
+/** Applies the range to a jobs query. Needs jobs.experience_years_min / experience_years_max. */
 export function applyRequiredYears<Q extends OrQuery<Q>>(query: Q, range: RequiredYearsRange | null | undefined): Q {
   const clause = buildRequiredYearsClause(range);
   return clause ? query.or(`${clause}`) : query;
@@ -115,7 +115,7 @@ export interface AdvancedCapabilities {
   preferredSkillsRanking: boolean;
   /**
    * Transient required-years range from the All Filters drawer: owner gate + service key + a live read-only probe that
-   * jobs.min/max_experience_years are queryable (yearsReadiness.ts). Technical readiness only; jobs that state no years
+   * jobs.experience_years_min/max are queryable (yearsReadiness.ts). Technical readiness only; jobs that state no years
    * are kept, so data coverage is not promised. Recommended feed tab only.
    */
   requiredYearsFilter: boolean;

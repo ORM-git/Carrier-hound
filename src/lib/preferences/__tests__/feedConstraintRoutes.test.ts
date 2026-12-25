@@ -353,8 +353,8 @@ describe.each([
   beforeEach(() => {
     for (const r of rows as any[]) {
       const y = years[r.title];
-      r.min_experience_years = y ? y[0] : null;
-      r.max_experience_years = y ? y[1] : null;
+      r.experience_years_min = y ? y[0] : null;
+      r.experience_years_max = y ? y[1] : null;
     }
   });
   const UNKNOWN = ["C++ Developer", "CX Developer", "Sales Engineer", "Software Intern", "Unknown Date Engineer", "Writer"];

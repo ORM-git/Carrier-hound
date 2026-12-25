@@ -44,13 +44,13 @@ export function statedYearsRange(job: {
   description?: string | null;
   type?: string | null;
   job_type?: string | null;
-  min_experience_years?: unknown;
-  max_experience_years?: unknown;
+  experience_years_min?: unknown;
+  experience_years_max?: unknown;
   requiredYearsMin?: unknown;
 }): { min: number | null; max: number | null } | null {
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
-  const lo = num(job.min_experience_years);
-  const hi = num(job.max_experience_years);
+  const lo = num(job.experience_years_min);
+  const hi = num(job.experience_years_max);
   if (lo !== null || hi !== null) return { min: lo, max: hi };
   const required = num(job.requiredYearsMin);
   if (required !== null) return { min: required, max: null };
@@ -103,8 +103,8 @@ export function experienceBucketsFor(job: {
   skills?: string[] | null;
   type?: string | null;
   job_type?: string | null;
-  min_experience_years?: unknown;
-  max_experience_years?: unknown;
+  experience_years_min?: unknown;
+  experience_years_max?: unknown;
   requiredYearsMin?: unknown;
 }): ExperienceBucket[] {
   // Years, not keywords (24 Dec): a row that states no years belongs to no band. It still appears in the feed - this
@@ -124,8 +124,8 @@ export function jobMatchesExperience(
     experienceBuckets?: string[];
     type?: string | null;
     job_type?: string | null;
-    min_experience_years?: unknown;
-    max_experience_years?: unknown;
+    experience_years_min?: unknown;
+    experience_years_max?: unknown;
     requiredYearsMin?: unknown;
   },
   bucket: string,

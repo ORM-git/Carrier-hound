@@ -13,14 +13,14 @@ import { leanProListFields } from "@/lib/jobs/leanList";
  */
 describe("experience fact (one derivation, both surfaces)", () => {
   it("renders nothing when the job does not say", () => {
-    expect(experienceFact({ min_experience_years: null, max_experience_years: null })).toBeNull();
+    expect(experienceFact({ experience_years_min: null, experience_years_max: null })).toBeNull();
     expect(experienceFact({})).toBeNull();
     expect(experienceFact(null)).toBeNull();
     expect(experienceFact(undefined)).toBeNull();
   });
 
   it("never falls back to a zero", () => {
-    for (const job of [{}, { min_experience_years: null }, { max_experience_years: null }]) {
+    for (const job of [{}, { experience_years_min: null }, { experience_years_max: null }]) {
       const fact = experienceFact(job);
       expect(fact).not.toBe("0+ years exp");
       expect(fact ?? "").not.toContain("0+");
@@ -38,14 +38,14 @@ describe("experience fact (one derivation, both surfaces)", () => {
   });
 
   it("still reads real bounds when nothing else says", () => {
-    expect(experienceFact({ min_experience_years: 5, max_experience_years: 8 })).toBe("5-8 yrs");
-    expect(experienceFact({ min_experience_years: 5, max_experience_years: 5 })).toBe("5 yrs");
-    expect(experienceFact({ min_experience_years: 5 })).toBe("5+ yrs");
-    expect(experienceFact({ max_experience_years: 3 })).toBe("up to 3 yrs");
+    expect(experienceFact({ experience_years_min: 5, experience_years_max: 8 })).toBe("5-8 yrs");
+    expect(experienceFact({ experience_years_min: 5, experience_years_max: 5 })).toBe("5 yrs");
+    expect(experienceFact({ experience_years_min: 5 })).toBe("5+ yrs");
+    expect(experienceFact({ experience_years_max: 3 })).toBe("up to 3 yrs");
   });
 
   it("ignores non-numeric bounds instead of coercing them", () => {
-    expect(experienceFact({ min_experience_years: "5", max_experience_years: "8" })).toBeNull();
+    expect(experienceFact({ experience_years_min: "5", experience_years_max: "8" })).toBeNull();
   });
 });
 
