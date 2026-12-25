@@ -121,6 +121,13 @@ describe("the ingest report artifact", () => {
     expect(report.totals.written).toBe(10);
   });
 
+  it("reports the deadlock retry count it was given, not a constant", () => {
+    // A cell that only asserted the key at 0 would pass on a hard-coded zero (reviewer, 25 Dec 2026). This one hands
+    // the writer a count and reads it back, so the value is pinned and not just the shape.
+    const report = writeAndRead(summaryWith([sourceRow({ deadlockRetried: 2 })]));
+    expect(report.sources[0].deadlock_retried).toBe(2);
+  });
+
   it("gives a source with nothing to report the block fields, empty rather than absent", () => {
     const report = writeAndRead(summaryWith([sourceRow()]));
 
