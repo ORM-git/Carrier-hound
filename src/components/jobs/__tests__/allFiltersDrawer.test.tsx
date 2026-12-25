@@ -106,6 +106,26 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(applied(onApply).hidden).toBe(true);
   });
 
+  it("offers no company-type section at all, and keeps the company name search", () => {
+    // Owner, 25 Dec 2026: the company-type section comes out of the drawer on phone and PC. It was a second axis over
+    // the same company data the Company Insights search already reaches, and a reader who used it could not tell what
+    // it had done to the list. The company NAME search stays, because that one is a different question.
+    // The saved buckets are carried in, so the drawer has everything it would need to draw the section: if it were
+    // still there, it would render, and the cell would fail.
+    const prefs = { roles: [], preferredIndustries: [], excludedIndustries: [], preferredCompanyTypes: ["MNC_BIGTECH"], excludedCompanyTypes: [], preferredSkills: [], excludedSkills: [], preferenceExclusions: {} } as any;
+    open({}, vi.fn(), vi.fn(), {
+      preferences: prefs,
+      onSavePreferences: vi.fn(async (_next: any) => {}),
+      accountPlan: "pro",
+      capabilities: { industryFilter: true, companyTypeFilter: true, titleExclusions: true, preferredSkillsRanking: true, excludedSkillsFilter: true },
+    });
+    expect(screen.queryByTestId("company-type-filter")).toBeNull();
+    expect(screen.queryByText(/Company type/i)).toBeNull();
+    expect(screen.queryByLabelText(/company type/i)).toBeNull();
+    // The name search is still there, and still a real field.
+    expect(screen.getByLabelText("Company")).toBeTruthy();
+  });
+
   it("Areas of Interests and Company Insights are real controls, saved to the profile on Confirm", async () => {
     const prefs = { roles: [], preferredIndustries: [], excludedIndustries: [], preferredCompanyTypes: [], excludedCompanyTypes: [], preferredSkills: [], excludedSkills: [], preferenceExclusions: {} } as any;
     const onSavePreferences = vi.fn(async (_next: any) => {});
@@ -116,17 +136,20 @@ describe("All Filters drawer (desktop, four sections)", () => {
       capabilities: { industryFilter: true, companyTypeFilter: true, titleExclusions: true, preferredSkillsRanking: true, excludedSkillsFilter: false },
     });
     // Industry include/exclude and the role rule are the same saved preferences the Preferences sheet writes.
-    fireEvent.click(screen.getByLabelText("Include company type MNC / Big Tech"));
-    fireEvent.click(screen.getByLabelText("Exclude company type Startups"));
+    // The company-type section is gone (25 Dec 2026, owner): the drawer no longer offers that axis at all, so the
+    // cells below assert its absence rather than clicking it.
+    expect(screen.queryByTestId("company-type-filter")).toBeNull();
+    expect(screen.queryByLabelText(/company type/i)).toBeNull();
     fireEvent.click(screen.getByLabelText("Individual contributor"));
     fireEvent.click(screen.getByLabelText("Exclude staffing agencies"));
     fireEvent.click(screen.getByText("Confirm"));
     await screen.findByRole("dialog");
     expect(onSavePreferences).toHaveBeenCalledTimes(1);
     const saved = onSavePreferences.mock.calls[0][0] as any;
-    // The four buckets are saved on the company TYPE axis, never on the industry axis.
-    expect(saved.preferredCompanyTypes).toEqual(["MNC_BIGTECH"]);
-    expect(saved.excludedCompanyTypes).toEqual(["OTHER_STARTUPS"]);
+    // Nothing on the company-type axis is touched by a Confirm from this drawer any more: the saved buckets are
+    // carried through unchanged (empty here), so removing the section never wipes a value a reader already had.
+    expect(saved.preferredCompanyTypes).toEqual([]);
+    expect(saved.excludedCompanyTypes).toEqual([]);
     expect(saved.preferredIndustries).toEqual([]);
     expect(saved.preferenceExclusions.roleTrack).toBe("ic");
     expect(saved.preferenceExclusions.excludeStaffingAgencies).toBe(true);
@@ -163,7 +186,7 @@ describe("All Filters drawer (desktop, four sections)", () => {
       accountPlan: "pro",
       capabilities: { industryFilter: true, companyTypeFilter: true, titleExclusions: true, preferredSkillsRanking: true, excludedSkillsFilter: false },
     });
-    fireEvent.click(screen.getByLabelText("Include company type MNC / Big Tech"));
+    fireEvent.click(screen.getByLabelText("Individual contributor"));
     fireEvent.click(screen.getByText("Confirm"));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(onApply).not.toHaveBeenCalled();
