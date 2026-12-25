@@ -2337,7 +2337,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
           // The work model clears both clauses the strict filter applies, and the rung excludes the strict rows.
-          work_model: { workModel: "" },
+          // Both, not just `workModel`: with Remote ticked the strict query carries remote.eq.true as its own clause,
+          // so clearing only the work-model or-list left the rung's query identical to the strict one and the rung did
+          // nothing on this path (reviewer, 25 Dec, 19bf4e2b). /api/jobs/recommended already clears both; this is that
+          // pattern, not a second one.
+          work_model: { workModel: "", remoteOnly: false },
           category: { category: "" },
           other_countries: { countryCode: "", location: "" },
         };

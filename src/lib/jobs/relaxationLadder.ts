@@ -12,11 +12,15 @@
  * rung list from `planRungs` today; /api/jobs/search is the next change and will import the same function, so the two
  * routes cannot drift once both are wired:
  *
- *   date posted, job type, level, location, category, country
+ *   date posted, job type, level, location, work model, category, country
  *
- * The WORK MODEL stays off the ladder (owner, 13 Dec, second report on the same screenshot): a relaxed work model
- * answers a "Remote" chip with on-site rows, which is answering a question the reader did not ask. Only the terminal
- * tail clears it, and the tail names it.
+ * The WORK MODEL is ON the ladder (owner, 24 Dec, via Claude and main). It was taken off on 13 Dec for a reason that
+ * still governs its shape: a relaxed work model answers a "Remote" chip with on-site rows, which is answering a
+ * question the reader did not ask. So the rung is not "drop the work-model filter" - it admits only the rows the strict
+ * filter refused, which is why a reader who asked for remote never meets an on-site row inside the list they asked for,
+ * and the row's own pill says what it is rather than a divider or a banner (the owner's no-label rule). Read this
+ * paragraph and LADDER_RUNGS together: a rung whose query comes out identical to the strict one is not a rung, and that
+ * is exactly what happened on /api/jobs/search while it cleared only half the clauses the strict filter applies.
  *
  * The CATEGORY is the second-to-last rung, not the first (owner, 13 Dec: it may be loosened as the last rung; settled
  * 14 Dec). A Design search answered with engineering rows from row seven, with nothing saying why, is what the 11 Dec

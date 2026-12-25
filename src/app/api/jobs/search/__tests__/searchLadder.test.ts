@@ -541,3 +541,35 @@ describe("a page-number walk is positioned, and its cursor describes its own bod
     expect(ids(body)).toEqual([all[2], all[3]]);
   });
 });
+
+// Reviewer, 25 Dec, on 19bf4e2b: the work-model rung cleared `workModel` and not `remoteOnly`, so for a reader with the
+// Remote chip ticked the rung's query came out identical to the strict one and the rung did nothing at all on this path.
+// /api/jobs/recommended clears both, which is why no cell there could see it. These two cells are the difference between
+// "the rung is planned" and "the rung admits a row": the second is the one that was missing, and it fails on the bug.
+describe("the work-model rung widens, rather than repeating the strict query", () => {
+  const REMOTE_ROW = mk("00000000-0000-4000-8000-0000000000b1", {
+    title: "Backend Engineer, Remote", location: "Remote", remote: true, remote_scope: "remote", remote_eligibility: "worldwide",
+  });
+  const ONSITE_ROW = mk("00000000-0000-4000-8000-0000000000b2", {
+    title: "Backend Engineer, On-site", location: "Bengaluru, India", remote: false, remote_scope: "onsite",
+  });
+
+  it("a reader with Remote ticked and a work model set gets the row the strict query refused", async () => {
+    state.tables.jobs = [REMOTE_ROW, ONSITE_ROW];
+    state.tables.jobs_public = [REMOTE_ROW, ONSITE_ROW];
+
+    const res = await get("remoteOnly=true&workModel=remote&pageSize=25");
+    const body: any = await res.json();
+
+    // The strict query applies remote.eq.true and the work-model or-list as two separate clauses, so it admits the
+    // remote row and refuses the on-site one. A rung that clears only the or-list leaves remote.eq.true in place and
+    // finds nothing new; one that clears both admits the on-site row and says so.
+    expect(ids(body)).toContain(REMOTE_ROW.id);
+    expect(ids(body)).toContain(ONSITE_ROW.id);
+    expect(res.headers.get("x-cm-relaxed")).toContain("work_model");
+    expect(
+      body.jobs.find((j: any) => j.id === ONSITE_ROW.id)?.tierProvenance?.relaxations ?? [],
+      "the widened row says which filter gave way, on the row itself",
+    ).toContain("work_model");
+  });
+});
