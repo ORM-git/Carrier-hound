@@ -2881,7 +2881,7 @@ async function getHandler(
     const applyLocationRows = (rows: any[] | null | undefined, placeAlreadyRelaxed = false): any[] =>
       placeAlreadyRelaxed || !(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all")
         ? (rows || [])
-        : filterRowsByLocation(rows || [], locationParam);
+        : filterRowsByLocation(rows || [], locationParam, countryCodeParam || dbAnswers?.countryCode || "");
     // Belt and braces on the pool: the query narrowed to eligible rows, and this is the authority that decides. A
     // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL
     // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.

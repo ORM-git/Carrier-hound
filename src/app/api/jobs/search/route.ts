@@ -1823,7 +1823,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           }
           // The pool clause is a substring prefilter, so it also returns rows from other places whose text contains
           // the pattern. Counted as filtered, so the scan keeps reading rather than answering a short page.
-          if (locationFilterActive() && !locationAdmitsRow(item, filterBar.location)) {
+          if (locationFilterActive() && !locationAdmitsRow(item, filterBar.location, countryCodeParam)) {
             batchFiltered++;
             continue;
           }
@@ -2226,7 +2226,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // addition after the page, and a rung that gives way on place is a decision the ladder made - re-deciding place
     // after it would drop the rows it just widened to. A page the ladder fills is left to the ladder.
     if (locationFilterActive()) {
-      rows = filterRowsByLocation(rows, filterBar.location);
+      rows = filterRowsByLocation(rows, filterBar.location, countryCodeParam);
       // The count came from the clause, not the predicate, so it includes the rows this just dropped. Claiming it as
       // the matched total would put "2 jobs" over a page of one; the country filter gets the same treatment.
       totalCountScope = "unfiltered_estimate";

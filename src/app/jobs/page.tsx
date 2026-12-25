@@ -3279,7 +3279,7 @@ function JobsPageInner() {
       // pool clause's bug: "mansfield, ma".includes("sf") is true, so a reader filtering SF kept the Mansfield row the
       // server should never have sent. One function, so the two sides cannot disagree about what "matches" means.
       result = result.filter((job) =>
-        passesFilter(job, "place", (j) => locationAdmitsRow(j, selectedLocation))
+        passesFilter(job, "place", (j) => locationAdmitsRow(j, selectedLocation, selectedCountryCode))
       );
     }
 

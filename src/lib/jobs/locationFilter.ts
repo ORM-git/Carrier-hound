@@ -181,14 +181,15 @@ export function locationMatchesPatterns(locationText: string | null | undefined,
  * which is a decision the ladder made and not a substring accident. The client's own filter carries the same escape
  * (`passesFilter(job, "place", ...)`), and the two have to agree or the relaxation disappears between them.
  */
-export function filterRowsByLocation<T extends { location?: string | null; remote?: boolean | null; tierProvenance?: { relaxations?: readonly string[] | null } | null }>(
+export function filterRowsByLocation<T extends { location?: string | null; remote?: boolean | null; country_code?: string | null; tierProvenance?: { relaxations?: readonly string[] | null } | null }>(
   rows: readonly T[] | null | undefined,
-  input: string | null | undefined
+  input: string | null | undefined,
+  countryCode?: string | null
 ): T[] {
   const all = rows ?? [];
   const normalised = normaliseLocationInput(input);
   if (!normalised || normalised === "all") return [...all];
-  return all.filter((row) => locationAdmitsRow(row, input));
+  return all.filter((row) => locationAdmitsRow(row, input, countryCode));
 }
 
 /**
@@ -201,8 +202,9 @@ export function filterRowsByLocation<T extends { location?: string | null; remot
  * remote data role whose location reads "Berlin, Germany", remote true), which is a row a "remote" filter must keep.
  */
 export function locationAdmitsRow(
-  row: { location?: string | null; remote?: boolean | null; comp_masked?: boolean | null; tierProvenance?: { relaxations?: readonly string[] | null } | null } | null | undefined,
-  input: string | null | undefined
+  row: { location?: string | null; remote?: boolean | null; country_code?: string | null; comp_masked?: boolean | null; tierProvenance?: { relaxations?: readonly string[] | null } | null } | null | undefined,
+  input: string | null | undefined,
+  countryCode?: string | null
 ): boolean {
   const normalised = normaliseLocationInput(input);
   if (!normalised || normalised === "all") return true;
@@ -217,7 +219,33 @@ export function locationAdmitsRow(
   const relaxed = row?.tierProvenance?.relaxations;
   if (relaxed && relaxed.includes("place")) return true;
   if (REMOTE.test(normalised) && row?.remote === true) return true;
-  return locationMatchesFilter(row?.location, input ?? "");
+  if (!locationMatchesFilter(row?.location, input ?? "")) return false;
+  return placeIsInRequestedCountry(row, countryCode);
+}
+
+/**
+ * A place match is a place IN a country (25 Dec 2026).
+ *
+ * "Kota" is a city in Rajasthan and also the Indonesian word for city, so `location.ilike.%kota%` returns "KOTA
+ * BANDUNG, Jawa Barat, id" and "Kota Jakarta Selatan, Indonesia" beside "Kota, Rajasthan, IN" - reproduced live on the
+ * public search route, 25 Dec, with the answer presented as a strict match. The substring prefilter is right to return
+ * them (it cannot know), and this is the authority that decides.
+ *
+ * The rule, when the request names a country: a row that STATES a different country is not a match for this place,
+ * however its location text reads. A row that states no country is left to the text decision, because a job with no
+ * country is a remote job with no country and a country filter serves those for every country - an unknown country is
+ * not a mismatch. Nothing here changes what a request without a country does; that case needs its own decision about
+ * how an ambiguous city is labelled, and it is not taken here.
+ */
+function placeIsInRequestedCountry(
+  row: { country_code?: string | null } | null | undefined,
+  countryCode?: string | null
+): boolean {
+  const wanted = String(countryCode ?? "").trim().toUpperCase();
+  if (!wanted || wanted === "ALL") return true;
+  const stated = String(row?.country_code ?? "").trim().toUpperCase();
+  if (!stated) return true;
+  return stated === wanted;
 }
 
 /** The row predicate for a location filter value: the resolver's patterns, matched at token boundaries. */

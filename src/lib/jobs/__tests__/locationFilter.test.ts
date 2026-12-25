@@ -241,3 +241,42 @@ describe("locationAdmitsRow: a masked row is taken on the server's word, and onl
     expect(locationAdmitsRow({ location: "Pune", comp_masked: false }, "")).toBe(true);
   });
 });
+
+/**
+ * A place match is a place in a country (25 Dec 2026).
+ *
+ * "Kota" is a city in Rajasthan and also the Indonesian word for city, so `location.ilike.%kota%` answered with "KOTA
+ * BANDUNG, Jawa Barat, id" and "Kota Jakarta Selatan, Indonesia" beside "Kota, Rajasthan, IN" - reproduced live on the
+ * public search route on 25 Dec, presented as a strict match. The substring prefilter cannot know; the row predicate
+ * can, because the row states its own country.
+ */
+describe("a city filter does not cross the country the request names", () => {
+  const rows = [
+    { location: "Kota, Rajasthan, IN", country_code: "IN" },
+    { location: "KOTA BANDUNG, Jawa Barat, id", country_code: "ID" },
+    { location: "Kota Jakarta Selatan, Indonesia", country_code: "ID" },
+    { location: "Kota Kinabalu, Sabah, Malaysia", country_code: "MY" },
+  ];
+
+  it("Kota with country IN keeps the Indian row and drops every other country's", () => {
+    const got = rows.filter((r) => locationAdmitsRow(r, "Kota", "IN")).map((r) => r.location);
+    expect(got).toEqual(["Kota, Rajasthan, IN"]);
+  });
+
+  it("a city that exists in two countries never returns the other one when a country is set", () => {
+    const twoCountries = [
+      { location: "Kota, Rajasthan, IN", country_code: "IN" },
+      { location: "Kota Kinabalu, Sabah, Malaysia", country_code: "MY" },
+    ];
+    expect(twoCountries.filter((r) => locationAdmitsRow(r, "Kota", "MY")).map((r) => r.country_code)).toEqual(["MY"]);
+    expect(twoCountries.filter((r) => locationAdmitsRow(r, "Kota", "IN")).map((r) => r.country_code)).toEqual(["IN"]);
+  });
+
+  it("a row that states no country is left to the text decision, so a remote row is not lost", () => {
+    expect(locationAdmitsRow({ location: "Kota, Rajasthan", country_code: null }, "Kota", "IN")).toBe(true);
+  });
+
+  it("without a country in the request the answer is unchanged - that case needs its own decision", () => {
+    expect(rows.filter((r) => locationAdmitsRow(r, "Kota")).map((r) => r.country_code)).toEqual(["IN", "ID", "ID", "MY"]);
+  });
+});

@@ -1951,7 +1951,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       };
       // The pool read's clause is a substring prefilter, so it also returns rows from other places whose text contains
       // the pattern. The same authority the routes use decides what this path serves, before anything is ranked.
-      const admittedPoolRows = filterRowsByLocation(data || [], location);
+      const admittedPoolRows = filterRowsByLocation(data || [], location, countryCode);
       const mappedJobs: LiveJob[] = admittedPoolRows.map((row: any) =>
         poolRowToLiveJob(row, { isPro, scoredAt, freeCardScore })
       );
