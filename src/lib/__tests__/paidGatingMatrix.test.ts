@@ -154,7 +154,17 @@ const sub = (user_id: string) => ({
   grace_period_end: null, created_at: iso(24),
 });
 
+// Two positional parameters, and the second is the one most callers want: `seed({}, { scoredPro: true })`. Four cells
+// were written `seed({ scoredPro: true })` (26 Dec), which passed the object as the paid row overrides and left `opts`
+// empty - so `scoredPro` was never true, no resume was ever seeded, and those four cells were quietly measuring the
+// unscored shape while their comments described a scored reader. The parity cell in S6 is the one that finally failed
+// on it. If this signature ever grows a third parameter, make it an object before adding a fourth.
 function seed(paid: Partial<Record<string, unknown>> = {}, opts: { scoredPro?: boolean } = {}) {
+  // A scored Pro reader needs the Step 2 door open, or the route never reads the resume and the fixture measures the
+  // unscored shape while its caller describes a scored reader (26 Dec 2026). Set here, at the fixture that claims it,
+  // rather than in each cell: three cells assert a number and all three failed on the head that removed the body
+  // fallback, because none of them had opened the door. `afterEach` deletes it.
+  if (opts.scoredPro) process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
   // Two roles and one duplicate of the first (main, 19 Dec). Both rows used to share one title and one company_id,
   // which is one role: under the distinct-role rule that page correctly carries ONE open card, so the old pin of two
   // no longer described the rule. Two roles keep min(5, roles) meaningful, and the duplicate keeps the fold pinned.
@@ -277,6 +287,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete (globalThis as any).__mockSupabaseClient;
+  delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -439,6 +450,217 @@ describe("S6 POST /api/jobs/top10", () => {
     expect(res.status).toBe(200);
     expectProUnlocked("S6 pro", await res.json());
   });
+
+  // A preferences row is not a profile (26 Dec 2026), and the reader it leaves unscored gets no number anywhere.
+  //
+  // The saved-profile change first gated on "the load returned something", which is every signed-in reader with a
+  // preferences row - so a reader who had not uploaded a resume had every row scored at zero and dropped by the
+  // `shared.score <= 0` gate, and the route answered 200 with no jobs at all. The owner's rule is that the feed still
+  // shows matches, never an empty list. The first fix kept the page by scoring the REQUEST BODY, which was worse than
+  // the empty page: a row printed 36 with a breakdown on a job the card and the Pro detail showed no number for at
+  // all, because `sharedDisplayScore` and `sharedDisplayBreakdown` both answer null without a resume. Option (a), the
+  // owner's call via main: no resume, no number - and the rows are still served.
+  it("Pro with preferences and no resume: the rows are served with no number, not a body number", async () => {
+    seed(); // no resume profile for anyone
+    db.tables.user_preferences = [
+      ...(db.tables.user_preferences || []),
+      { user_id: "pro-1", roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], onboarding_completed: true },
+    ];
+    const { POST } = await import("@/app/api/jobs/top10/route");
+    const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length, "a reader with preferences and no resume still gets a page").toBeGreaterThan(0);
+    expect(body.totalScored, "and nothing on that page claims to be scored").toBe(0);
+
+    // The card's and the detail's own arithmetic for this reader, which is the answer top10 now has to match.
+    const { loadDisplayScoreAnswers, sharedDisplayScore, sharedDisplayBreakdown } = await import("@/lib/jobs/displayScore");
+    const answers = await loadDisplayScoreAnswers((globalThis as any).__mockSupabaseClient, "pro-1");
+    expect(answers, "the reader's preferences still load").not.toBeNull();
+    const seeded = new Map(db.tables.jobs.map((r: any) => [r.id, r]));
+    for (const row of body.jobs) {
+      expect(row.job.matchScore, `no number on ${row.job.id}, the same as the card and the detail`).toBeNull();
+      expect(row.job.matchBreakdown, `and no parts on ${row.job.id}`).toBeNull();
+      expect(row.job.scoreRevision, `and no revision for a number that does not exist on ${row.job.id}`).toBeNull();
+      const fixtureRow = seeded.get(row.job.id);
+      expect(sharedDisplayScore(fixtureRow as any, answers as any), "the card answers null for this reader").toBeNull();
+      expect(sharedDisplayBreakdown(fixtureRow as any, answers as any, true, Date.now()), "and so does the detail's own arithmetic").toBeNull();
+    }
+
+    // And the detail DRIVEN, not only its arithmetic: the same reader, the same row, the same null from the surface a
+    // reader actually opens. Three surfaces, one answer - which is the property this whole branch is about.
+    const { GET: getDetail } = await import("@/app/api/jobs/pro/route");
+    const detailRes = await getDetail(req(`/api/jobs/pro?id=${body.jobs[0].job.id}`, TOKENS.pro));
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    expect(detail.job.matchScore, "the detail answers the same null for the same row").toBeNull();
+  });
+
+  // The candidate SOURCE, pinned (26 Dec 2026). The owner's call, via main: top10 scores the reader's SAVED profile,
+  // the same answers the card and the Pro detail score - so one job cannot answer two numbers on two surfaces. The
+  // body's candidate stays required and stays the relevance prefilter, and never scores a row: a reader who has saved
+  // nothing gets no number at all (option (a) below), the same null the card and the detail answer.
+  //
+  // The fixture is built so the two answer sets MUST disagree, and the disagreement is asserted rather than assumed:
+  // the saved profile matches the corpus rows' sentinel skill, the body candidate does not. Without that precondition
+  // this cell would be green on either source whenever the two happened to score the same.
+  it("Pro: the number is computed from the reader's saved profile, not the request body", async () => {
+    // The saved resume is only read when the step-2 door is open (displayScore.ts:68, isOnboardingStep2EnabledServer).
+    // Without this the fixture's profile is invisible to the loader, the route correctly falls back to the body, and
+    // this cell would be asserting against an answer set the route never used.
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    seed({}, { scoredPro: true });
+    db.tables.user_preferences = [
+      ...(db.tables.user_preferences || []),
+      { user_id: "pro-1", roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], onboarding_completed: true },
+    ];
+    db.tables.onboarding_resume_profiles = [{
+      user_id: "pro-1", parse_status: "parsed", source_storage_path: "resumes/pro-1.pdf",
+      // Two skills, matching both of the corpus rows' two: the body candidate matches one of them, so the two answer
+      // sets MUST score differently. One skill each was the first attempt, and both sets matched exactly one, so the
+      // precondition below failed at `expected 0 to be greater than 0`.
+      profile: { jobTitles: ["Backend Engineer"], skills: [S.skill, "Node.js"], preferredRoles: [], education: [], yearsOfExperience: 4, location: null },
+    }];
+    const { loadDisplayScoreAnswers } = await import("@/lib/jobs/displayScore");
+    const { answersFromCandidate, scoreJobRecommendation } = await import("@/lib/jobs/recommendations");
+    const { displaySumScore } = await import("@/lib/matcher/scoring");
+    const stored = await loadDisplayScoreAnswers((globalThis as any).__mockSupabaseClient, "pro-1");
+    expect(stored, "the fixture seeds a saved profile for the reader").not.toBeNull();
+    const fromBody = answersFromCandidate(candidate as any, null);
+
+    const { POST } = await import("@/app/api/jobs/top10/route");
+    const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
+    expect(res.status).toBe(200);
+    const rows = (await res.json()).jobs.map((r: any) => r.job);
+    expect(rows.length).toBeGreaterThan(0);
+    const seeded = new Map(db.tables.jobs.map((r: any) => [r.id, r]));
+    let disagreed = 0;
+    for (const job of rows) {
+      const row = seeded.get(job.id);
+      expect(row, `the served row is one this fixture seeded: ${job.id}`).toBeTruthy();
+      const storedScore = displaySumScore(scoreJobRecommendation(row as any, stored as any, Date.now()).score);
+      const bodyScore = displaySumScore(scoreJobRecommendation(row as any, fromBody as any, Date.now()).score);
+      // Exact, not within one (26 Dec). The one-point slack was there because this comparison was measuring two readers:
+      // the fixture's resume never reached the table, so `stored` carried no resume signals and this side scored a
+      // different answer set than the route did. With a real resume seeded, both sides are the same answers and the
+      // same scorer, and the only thing left between them is the clock - which this decays by the day, not the
+      // millisecond.
+      expect(job.matchScore, `the number is the saved profile's on ${job.id}`).toBe(storedScore);
+      if (storedScore !== bodyScore) disagreed += 1;
+    }
+    expect(disagreed, "the fixture must score at least one row differently for the two sources").toBeGreaterThan(0);
+
+    // The detail's own arithmetic - sharedRawScore then displaySumScore, which is exactly proScoreFields
+    // (pro/route.ts:247) - applied to the SAME answers the route used. One input, one question: does top10 print the
+    // number the detail prints for this job? The earlier version of this block loaded a SECOND answer set, with a
+    // resume the route's own load did not have, and the 21-point gap it reported was two readers' numbers, not a
+    // defect. That was the fifth distinct cause of a failure in this cell tonight, and every one was a real difference
+    // between what the route computes and what the test computed.
+    // The row the ROUTE scored, not the fixture row: the route hydrates the description out of job_descriptions
+    // before scoring, and real corpus rows keep their text there with an empty description column.
+    const { hydrateScoreInputRow, readStoredDescriptions, sharedRawScore } = await import("@/lib/jobs/descriptionRead").then(async (m) => ({
+      ...m,
+      ...(await import("@/lib/jobs/displayScore")),
+    }));
+    const storedById = await readStoredDescriptions((globalThis as any).__mockSupabaseClient, [rows[0].id]);
+    const detailRow = { ...(seeded.get(rows[0].id) as any) };
+    hydrateScoreInputRow(detailRow, storedById.get(String(detailRow.id)));
+    const detailRaw = sharedRawScore(detailRow as any, stored as any, true, Date.now());
+    expect(detailRaw, "the detail's arithmetic produces a number for this reader").not.toBeNull();
+    expect(
+      rows[0].matchScore,
+      "top10 prints the detail's number for the same job and the same answers"
+    ).toBe(displaySumScore(detailRaw as number));
+  });
+
+  // The sort key, pinned with a newer row that scores lower (26 Dec 2026). Until this fix every row floored to the same
+  // value, so the list was ordered by its tie-break alone - recency - and a list called "Top 10 matches" was a recency
+  // list. This seeds the older row with the stronger fit and the newer row weaker, and asserts the older one comes
+  // first. HONESTLY: it cannot red on the pre-fix route - those two rows printed 36 and 35 before the fix too, and the
+  // sort already used that value. It is a forward pin on the sort key, not a guard on the bug that shipped: that bug
+  // needed ten rows whose raws all sat between 1 and 35, which no synthetic corpus here reproduces.
+  it("Pro: the list is ordered by the number it prints, not by recency", async () => {
+    seed({}, { scoredPro: true });
+    // Each row needs its own employer: the route folds exact title|company|location and then title|company before it
+    // sorts, so two variants of one employer collapse to one row and the cell would assert nothing.
+    const employer = (name: string, id: string) => ({
+      company: name, company_id: id, company_slug: id,
+      companies: { name, logo_url: null, domain: null, canonical_domain: null, category: null },
+    });
+    const olderStronger = fullRow(ID, 72, employer("Higher Fit Co", "co-higher"));
+    const newerWeaker = fullRow(ID2, 1, { ...employer("Lower Fit Co", "co-lower"), skills: [S.skill] });
+    db.tables.jobs = [olderStronger, newerWeaker];
+    db.tables.jobs_public = [olderStronger, newerWeaker].map(viewRow);
+
+    const { POST } = await import("@/app/api/jobs/top10/route");
+    const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
+    expect(res.status).toBe(200);
+    const rows = (await res.json()).jobs.map((r: any) => r.job);
+    const ids = rows.map((r: any) => r.id);
+    expect(ids, "both rows survive the route's dedupe").toEqual(expect.arrayContaining([ID, ID2]));
+    const older = rows.find((r: any) => r.id === ID).matchScore;
+    const newer = rows.find((r: any) => r.id === ID2).matchScore;
+    expect(older, "the older row carries the stronger fit").toBeGreaterThan(newer);
+    expect(ids.indexOf(ID), "the higher-scoring older row comes first").toBeLessThan(ids.indexOf(ID2));
+  });
+
+  // The cell a grep could not be (26 Dec 2026). Until today the only guard on this route's number was a source check
+  // that its text contained `withSharedScore(computeFitDiagnostics(...), displaySumScore(shared.score))` - which it
+  // did, while serving ten rows on the floor at 35 next to breakdowns from a different scorer that could not
+  // reconstruct the number (measured live on 3cb1d2abab1b: ten rows at 35, breakdowns spanning -15.83 to +24.67).
+  // This drives the route and asks the served row the question the warden asked by hand: one number, its own parts,
+  // and the provenance of both.
+  it("Pro: one number, its own parts, and a revision on every row", async () => {
+    seed({}, { scoredPro: true });
+    const { POST } = await import("@/app/api/jobs/top10/route");
+    const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const row of body.jobs) {
+      const job = row.job;
+      // One number: the row and its diagnostics cannot disagree, because they are the same value.
+      // The other half of the invariant (26 Dec 2026): a reader WITH a resume gets a number on every row. Its pair is
+      // the no-resume cell below, which asserts null on every row - so a regression in either direction reds one of
+      // the two, and neither can pass by the other's absence.
+      expect(typeof job.matchScore, `matchScore on ${job.id}`).toBe("number");
+      expect(row.diagnostics.score, `diagnostics.score is the same number on ${job.id}`).toBe(job.matchScore);
+      // The parts come from the same call as the number, so they add up to it - or the number is the stated floor and
+      // the parts carry the smaller measurement, which is what floorApplied says.
+      expect(job.matchBreakdown, `matchBreakdown on ${job.id}`).not.toBeNull();
+      const shares = job.matchBreakdown.shares;
+      expect(shares, `shares on ${job.id}`).toBeTruthy();
+      const sum = shares.skills + shares.experience + shares.seniority + shares.industry;
+      // The floor rule, both ways round. displaySumScore prints ZERO_MATCH_DISPLAY (35) for a raw score below it - the
+      // owner's own 14 Dec instruction - and the surface that prints it MUST mark it as a minimum, so nobody reads 35
+      // as though the parts had added up to it. So: a number above its own parts is marked; a number equal to its
+      // parts is not. Asserted as an equivalence rather than as "this fixture is floored", so it holds whichever rows
+      // the corpus produces and cannot go stale when the fixture's scores move.
+      if (job.matchScore > sum) {
+        expect(job.matchBreakdown.floorApplied, `a floored number is marked as a minimum on ${job.id}`).toBe(true);
+      } else {
+        expect(job.matchBreakdown.floorApplied, `an unfloored number carries no floor mark on ${job.id}`).toBeFalsy();
+        expect(sum, `the shares add up to the headline on ${job.id}`).toBe(job.matchScore);
+      }
+      // The second set of parts is gone. Two breakdowns on one row is how the number stopped being checkable.
+      expect("breakdown" in row.diagnostics, `no second breakdown on ${job.id}`).toBe(false);
+      // Provenance travels with the number, so a reader (or a cache) can tell what it was computed from.
+      expect(typeof job.scoreRevision, `scoreRevision on ${job.id}`).toBe("string");
+      expect(job.scoreRevision.length, `scoreRevision is not empty on ${job.id}`).toBeGreaterThan(0);
+      // Always on the wire, even when nothing was read: a key that vanishes is indistinguishable from a field that was
+      // never meant to exist, which is how a night went into asking whether the route carried it at all.
+      expect("descriptionState" in job, `descriptionState is present on ${job.id}`).toBe(true);
+    }
+    // The order is by the number the row prints (26 Dec 2026). Until this fix every row floored to the same value, so
+    // the sort key was a constant and a list called "Top 10 matches" was ordered by its tie-break alone - recency.
+    // This asserts the key, not a particular order: the served numbers are non-increasing down the list. Ties still
+    // fall back to recency on purpose (equal fit, newer posting first); the defect was that ties were the ONLY thing
+    // deciding, and that is what this pins shut.
+    const served = body.jobs.map((r: any) => r.job.matchScore);
+    for (let i = 1; i < served.length; i++) {
+      expect(served[i - 1], `the list is ordered by the number it prints at ${i}`).toBeGreaterThanOrEqual(served[i]);
+    }
+  });
 });
 
 describe("S7 GET /api/jobs/suggest", () => {
@@ -505,6 +727,43 @@ describe("S10 netlify jobs-top10", () => {
     const res = await handler(netlifyEvent(TOKENS[tier], {}, "POST", { candidate, limit: 10 }));
     expect(res.statusCode).toBe(status);
     expectNoLeak(`S10 ${tier}`, JSON.parse(res.body));
+  });
+
+  // The twin is the deployment that was actually serving two numbers, and until this cell nothing drove its Pro path:
+  // every field this change adds there was unpinned, so reverting its `displaySumScore(shared.score)` to the raw
+  // `shared.score` would have left every check in the repo green - the script that compares scoring functions never
+  // compares the two handlers' served rows. Same assertions as S6's Pro cell, made against the handler's own body.
+  it("Pro: the twin serves one number, its own parts and a revision on every row", async () => {
+    seed({}, { scoredPro: true });
+    const { handler } = await import("../../../netlify/functions/jobs-top10");
+    const res = await handler(netlifyEvent(TOKENS.pro, {}, "POST", { candidate, limit: 10 }));
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const row of body.jobs) {
+      const job = row.job;
+      // The other half of the invariant (26 Dec 2026): a reader WITH a resume gets a number on every row. Its pair is
+      // the no-resume cell below, which asserts null on every row - so a regression in either direction reds one of
+      // the two, and neither can pass by the other's absence.
+      expect(typeof job.matchScore, `matchScore on ${job.id}`).toBe("number");
+      expect(row.diagnostics.score, `diagnostics.score is the same number on ${job.id}`).toBe(job.matchScore);
+      expect("breakdown" in row.diagnostics, `no second breakdown on ${job.id}`).toBe(false);
+      expect(job.matchBreakdown, `matchBreakdown on ${job.id}`).not.toBeNull();
+      const shares = job.matchBreakdown.shares;
+      expect(shares, `shares on ${job.id}`).toBeTruthy();
+      const sum = shares.skills + shares.experience + shares.seniority + shares.industry;
+      if (job.matchScore > sum) {
+        expect(job.matchBreakdown.floorApplied, `a floored number is marked on ${job.id}`).toBe(true);
+      } else {
+        expect(job.matchBreakdown.floorApplied, `an unfloored number carries no floor mark on ${job.id}`).toBeFalsy();
+        expect(sum, `the shares add up to the headline on ${job.id}`).toBe(job.matchScore);
+      }
+      expect(typeof job.scoreRevision, `scoreRevision on ${job.id}`).toBe("string");
+      expect(job.scoreRevision.length, `scoreRevision is not empty on ${job.id}`).toBeGreaterThan(0);
+      expect("descriptionState" in job, `descriptionState is present on ${job.id}`).toBe(true);
+    }
+    const served = body.jobs.map((r: any) => r.job.matchScore);
+    for (let i = 1; i < served.length; i++) expect(served[i - 1], `ordered by the number it prints at ${i}`).toBeGreaterThanOrEqual(served[i]);
   });
 });
 
