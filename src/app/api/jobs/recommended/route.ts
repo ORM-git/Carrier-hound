@@ -898,15 +898,6 @@ async function getHandler(
           // and nothing the reader never expressed is invented. A reader WITH preferences is untouched: this branch
           // cannot run for them.
           if (!prefs) {
-            // A reader with a resume and NO user_preferences row (owner's account, 26 Dec 2026) reached the pool with no
-            // country bound at all, so the read was the newest RECOMMENDED_POOL_SIZE rows corpus-wide and almost none
-            // of the rows that match them could be inside that window: three cards, every one floored at 35.
-            //
-            // The profile's own location is a bound the reader DID state, so derive it - and derive ONLY that. Country
-            // name or code is the honest limit of this: normalizeUserCountries answers "India" and "IN" and returns
-            // nothing for a city or a state ("Bhubaneswar, Odisha"), and inventing a country from one would be a wrong
-            // bound, which is worse than a wide one. Roles and categories stay unconstrained when the profile gives
-            // nothing usable. A reader WITH preferences cannot enter this branch at all.
             const profileLocation = (resumeProfile as any)?.location;
             if (typeof profileLocation === "string" && profileLocation.trim()) {
               const derived = normalizeUserCountries([profileLocation]);
