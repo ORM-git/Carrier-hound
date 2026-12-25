@@ -19515,7 +19515,7 @@ alter table public.jobs add column if not exists expiry_reason text;
 comment on column public.jobs.expired_at is
   'When the cleanup expired this row. NULL for rows expired before 2026-12-25 and for rows that were never expired.';
 comment on column public.jobs.expiry_reason is
-  'Which rule expired the row: unseen | max-age | expires_at. Set by scripts/cleanup.ts in the same update that sets status = expired. This column was found live on 2026-12-25 with no migration behind it; nothing wrote to it before the cleanup stamp, so every value in it is NULL until then.';
+  'Which rule expired the row: unseen | max-age | expires_at. Set by scripts/cleanup.ts in the same update that sets status = expired. This column was found live on 2026-12-25 with no migration behind it, and nothing wrote to it before the cleanup stamp, so every value in it is NULL until then.';
 
 -- The 29/30 Dec split reads by this column over a corpus in the hundreds of thousands. Concurrently, so the index does
 -- not block the ingest run that is filling the table right now.
