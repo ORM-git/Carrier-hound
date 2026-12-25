@@ -4485,7 +4485,10 @@ async function getHandler(
         applyUrl: "",
         applyDestination: classifyApplyDestination(""),
         description: "",
-        descriptionState: row.descriptionState ?? null,
+        // The state survives the mask: the text is emptied here, but whether a body exists is not paid data, and a
+        // card that cannot tell "no body" from "never read" is the defect this whole change is about. The mask
+        // receives the row this page already built, so the state comes from it rather than from a scope it left.
+        descriptionState: job.descriptionState ?? null,
         skills: [],
         logoUrl: null,
         logo_url: null,

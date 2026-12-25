@@ -256,14 +256,16 @@ export async function POST(req: Request) {
     // was scored on no text at all. One rule, the same one the feed and both details use, and the state travels with
     // the row so a card can say what the read came to.
     if (jobsToScore.length > 0) {
-      const storedById = await readStoredDescriptions(supabaseAdmin, jobsToScore.map((r) => String(r.id)));
+      const storedById = await readStoredDescriptions(supabaseAdmin, jobsToScore.map((r: any) => String(r.id)));
       for (const row of jobsToScore as any[]) hydrateScoreInputRow(row, storedById.get(String(row.id)));
     }
 
     // 5. Score with the shared recommendation scorer (relevance gate included); computeFitDiagnostics only
     // explains the match (matched/missing skills) and carries the shared score.
     const sharedAnswers = answersFromCandidate(candidate, null);
-    const scoredJobs = jobsToScore.flatMap((row) => {
+    // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
+    // which the hydrate above writes onto the row.
+    const scoredJobs = jobsToScore.flatMap((row: any) => {
       const shared = scoreJobRecommendation(row, sharedAnswers);
       if (shared.score <= 0) return [];
       const originalSalary =
