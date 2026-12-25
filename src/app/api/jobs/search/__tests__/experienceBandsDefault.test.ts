@@ -120,7 +120,6 @@ const UNSTATED = mk("00000000-0000-4000-8000-000000000304", { min_experience_yea
 let search: (r: Request) => Promise<Response>;
 const get = (qs: string) =>
   search(new Request(`http://localhost/api/jobs/search?${qs}&eligibility=off`, { headers: { Authorization: "Bearer tok-in" } }));
-const ids = (body: any) => (body.jobs || []).map((j: any) => String(j.id)).sort();
 
 beforeAll(async () => {
   Object.assign(process.env, {
