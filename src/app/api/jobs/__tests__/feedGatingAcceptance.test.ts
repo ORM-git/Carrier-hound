@@ -277,7 +277,12 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     // public field, is asserted below and above unchanged.
     // scoreBasis (13 Dec) is the same score's own provenance - it says whether the number was computed, absent or a
     // zero - so it belongs in the allowance by the rule above, not as a new exemption.
-    const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown", "scoreBasis"];
+    // descriptionState joins the allowance (25 Dec 2026): it is the provenance of the score's own input - what the body
+    // read came to - and it is only answered where that read ran. A guest's rows are not scored and are not hydrated
+    // (search/route.ts gates the read on the entitlement), so their state is null while a signed-in reader's says what
+    // was read; that difference is the score pipeline's, not a public field going missing. Everything else is still
+    // compared field for field below, which is what this cell is for.
+    const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown", "scoreBasis", "descriptionState"];
     // Owner, 16 Dec: on the recommended feed the Free reader's one open card carries identity a guest's row cannot,
     // so those keys are dropped for that row only - and the row is pinned to be exactly one and to be the open one.
     // Any Free body may carry identity on its open rows and nowhere else (owner, 19 Dec: five open per page one is the

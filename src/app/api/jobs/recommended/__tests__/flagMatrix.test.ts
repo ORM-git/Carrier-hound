@@ -140,7 +140,12 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(MATRIX_NOW);
   state.tables = { jobs: MATRIX_JOBS, jobs_public: MATRIX_JOBS, subscriptions: [], user_preferences: MATRIX_PREFS };
-  // These baselines are the all-off bodies compared byte for byte against pre-wiring main, so FEED_NO_COUNT (on by
+  // Re-baselined for the served description state (score issue, 25 Dec 2026): every row of this golden gained ONE key,
+// `descriptionState`, "empty" throughout - this fixture's rows carry no description and no stored body, so that is what
+// the resolver answers. It is the field the card reads to say whether a posting has no text or the text was never read,
+// and cell 4 of cardDetailOneNumber asserts a served row carries it, so a byte-identical all-off body and a wire-visible
+// state cannot both be true. Nothing else moved: same cases, same rows, same keys, same order.
+// These baselines are the all-off bodies compared byte for byte against pre-wiring main, so FEED_NO_COUNT (on by
   // default since #1627) is pinned off here. Its default behaviour is pinned by feedNoCountParity.test.ts.
   __setFeedNoCountForTests(false);
   GET = (await import("@/app/api/jobs/recommended/route")).GET;
