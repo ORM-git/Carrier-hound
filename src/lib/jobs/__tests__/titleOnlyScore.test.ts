@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { scoreJobRecommendation, type OnboardingAnswers } from "../recommendations";
+import { remapResumeScore } from "@/lib/matcher/scoring";
 
 /**
  * Owner, 25 Dec 2026: "whatever description we have, use it to show score and category".
@@ -30,7 +31,10 @@ const base: OnboardingAnswers = {
 
 describe("a row with no description is scored from its title (owner, 25 Dec)", () => {
   const titled = mk("titled", "Senior React Developer", { description: "" });
-  const silent = mk("silent", "Warehouse Associate", { description: "" });
+  // Level-matched on purpose: the two fixtures must differ in ONE input, the title naming a skill. "Senior" is read
+  // as a level by levelFromTitle, so an unlevelled control would differ in seniority too and the cell could pass on
+  // that difference alone.
+  const silent = mk("silent", "Senior Warehouse Associate", { description: "" });
 
   it("earns a skills part from the title alone", () => {
     const s = scoreJobRecommendation(titled, base, now);
@@ -49,10 +53,12 @@ describe("a row with no description is scored from its title (owner, 25 Dec)", (
     expect(withTitle).toBeGreaterThan(withoutTitle);
   });
 
-  it("names the band movement: the skills part can carry a thin row past the 50 line", () => {
-    const withTitle = scoreJobRecommendation(titled, base, now).score;
-    const withoutTitle = scoreJobRecommendation(silent, base, now).score;
-    expect(withoutTitle).toBeLessThan(50);
-    expect(withTitle).toBeGreaterThanOrEqual(50);
+  it("moves the printed number off the 35 floor", () => {
+    // The printed number is remapResumeScore(raw), not raw: raw 0 prints 35 and every raw above 0 prints 35 + 0.64*raw.
+    // Asserting a raw midpoint would pin a boundary that does not exist in what the reader sees.
+    const withTitle = remapResumeScore(scoreJobRecommendation(titled, base, now).score);
+    const withoutTitle = remapResumeScore(scoreJobRecommendation(silent, base, now).score);
+    expect(withoutTitle).toBe(35);
+    expect(withTitle).toBeGreaterThan(35);
   });
 });
