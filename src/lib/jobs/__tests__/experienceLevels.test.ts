@@ -195,9 +195,10 @@ describe("the seniority_level column arm (26 Dec 2026)", () => {
     // The column states nothing usable: the title decides, exactly as before.
     { title: "Senior Backend Engineer", job_type: "full-time", seniority_level: "unknown" },
     { title: "Analyst", job_type: "full-time", seniority_level: null },
-    // `mid` is the one level where the two sides are NOT structurally symmetric: the client's column arm answers true
-    // for it (canonicalLevelOfColumn returns "mid"), while the server's mid clause has no column arm by design. The
-    // corpus has to contain the level where agreement is not structural, or the identity cell skips it.
+    // `mid` is the one level where the two sides are NOT structurally symmetric, and the corpus has to contain it or
+    // the identity cell skips the only place agreement can break. The server's mid clause decides by TITLE exclusions
+    // and carries no column arm; the client therefore refuses to answer `mid` from the column and falls through to the
+    // same title rule (canonicalLevelOfColumn returns null for it).
     { title: "Data Analyst", job_type: "full-time", seniority_level: "mid" },
     { title: "Software Engineer", job_type: "full-time" },
   ];
@@ -219,8 +220,7 @@ describe("the seniority_level column arm (26 Dec 2026)", () => {
     expect(byTitle("mid")).toContain("Analyst|-");
   });
 
-  it("for all 31 selections over a corpus that states the column, the server clause returns exactly what the client accepts", () => {
-    for (const subset of ALL_SUBSETS) {
+  it("for all 31 selections over a corpus that states the column, the server clause returns exactly what the client accepts", () => {    for (const subset of ALL_SUBSETS) {
       const level = subset.join(",");
       const server = serverSelects(COLUMN_CORPUS, level).map((r) => `${r.title}|${r.seniority_level ?? "-"}`);
       const client = COLUMN_CORPUS.filter((r) =>
@@ -228,6 +228,27 @@ describe("the seniority_level column arm (26 Dec 2026)", () => {
       ).map((r) => `${r.title}|${r.seniority_level ?? "-"}`);
       expect(server, level).toEqual(client);
     }
+  });
+
+  it("refuses a mid column value when the title is a higher level: the one level where the two sides could disagree", () => {
+    // The asymmetric row. The server's mid clause decides by TITLE exclusions - not internship, no intern, director,
+    // lead or entry title - and carries no column arm; the other five levels carry one. So a row whose column says
+    // "mid" while its title names a director must be dropped by BOTH: by the server's title rule, and by the client
+    // refusing to answer `mid` from the column (canonicalLevelOfColumn returns null for it).
+    const row = { title: "Director of Sales", job_type: "full-time", seniority_level: "mid" };
+    expect(serverSelects([row], "mid").length, "the server clause served a director title under mid").toBe(0);
+    expect(matchesExperienceLevelFilter(row, "mid"), "the client accepted a row the server drops").toBe(false);
+    // And the column still decides where the server's clause does carry an arm - director.
+    expect(serverSelects([row], "director").length).toBe(1);
+    expect(matchesExperienceLevelFilter(row, "director")).toBe(true);
+  });
+
+  it("still lands a plain title with a mid column in mid on both sides, by the title rule", () => {
+    // The half the fix must not break: refusing `mid` from the column has to leave a row whose title is mid-only in
+    // mid, through the title classification the server uses. If this fails, the fix went too far.
+    const row = { title: "Software Engineer", job_type: "full-time", seniority_level: "mid" };
+    expect(serverSelects([row], "mid").map((r) => r.title)).toEqual(["Software Engineer"]);
+    expect(matchesExperienceLevelFilter(row, "mid"), "the client lost a row the server serves").toBe(true);
   });
 });
 

@@ -193,7 +193,8 @@ export function matchesExperienceLevelFilter(
   const selected = parseExperienceLevels(rawLevel);
   // The column arm, mirroring `levelColumnArm` in the server clauses (26 Dec 2026): the same OR, applied to the same
   // five levels, so a row the column puts in a level is served by the drawer for that level exactly when the server
-  // clause serves it.
+  // clause serves it. `mid` never answers from the column - see canonicalLevelOfColumn - because the server's mid
+  // clause decides by title exclusions.
   const columnLevel = canonicalLevelOfColumn(job.seniority_level ?? job.seniorityLevel);
   if (columnLevel && selected.includes(columnLevel)) return true;
   const tier = classifyJobExperienceLevel(job.title, job.job_type ?? job.type);
@@ -257,6 +258,12 @@ const LEVEL_CLAUSES: Record<CanonicalExperienceLevel, string> = {
 export function canonicalLevelOfColumn(raw?: string | null): CanonicalExperienceLevel | null {
   const v = (raw || "").trim().toLowerCase();
   if (!v || v === "unknown") return null;
+  // `mid` is the one level the column must not decide (26 Dec 2026). The server's mid clause is a set of title
+  // EXCLUSIONS - not internship, no intern/director/lead/entry title - so it decides by title, and it carries no column
+  // arm. Answering "mid" here would make the client accept a row the server drops: title "Director of Sales" with
+  // seniority_level "mid" passes a column-first client and is excluded by the server. Returning null falls through to
+  // the title classification, which is what the server does. The other five levels carry the arm on both sides.
+  if (v === "mid") return null;
   return (CANONICAL_EXPERIENCE_LEVELS as readonly string[]).includes(v) ? (v as CanonicalExperienceLevel) : null;
 }
 
