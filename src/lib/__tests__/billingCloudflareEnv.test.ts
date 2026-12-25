@@ -43,7 +43,19 @@ const mockCreateClient = vi.fn((_url: string, _key: string, _opts?: any) => ({
         : null,
       error: null,
     }),
-    insert: vi.fn().mockResolvedValue({ data: null, error: null }),
+    // The webhook claim reads the row set the insert returns (insert ... select), so insert has to answer with a
+    // row for a first delivery and be awaitable without select() for the plain writes.
+    insert: vi.fn((row: any) => {
+      const claimResult = { data: [{ event_id: row?.event_id ?? "evt_test_cf_123" }], error: null };
+      const selected: any = Promise.resolve(claimResult);
+      selected.single = vi.fn().mockResolvedValue({ data: { id: "po_cf_test_1" }, error: null });
+      return { select: vi.fn(() => selected), then: (r: any) => r(claimResult) };
+    }),
+    delete: vi.fn(() => {
+      const del: any = { eq: vi.fn(() => del), then: (r: any) => r({ data: null, error: null }) };
+      return del;
+    }),
+    is: vi.fn().mockReturnThis(),
   })),
   rpc: vi.fn().mockResolvedValue({ data: { success: true }, error: null }),
 }));

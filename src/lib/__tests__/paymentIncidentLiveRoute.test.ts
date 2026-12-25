@@ -50,9 +50,29 @@ function fakeAdmin(order: any = null) {
         ops.push({ table, op: "upsert", row });
         return { error: null };
       },
-      insert: async (row: any) => {
+      // The route claims the event id with `insert ... on conflict (event_id) do nothing returning event_id`, so
+      // insert answers with the row set: one row for the first delivery, none for a replay.
+      insert: (row: any) => {
         ops.push({ table, op: "insert", row });
-        return { error: null };
+        const duplicate = table === "webhook_events" && webhookEvents.has(row?.event_id);
+        if (table === "webhook_events" && !duplicate) webhookEvents.set(row.event_id, row);
+        const result = duplicate ? { data: [], error: null } : { data: [{ event_id: row?.event_id ?? "evt" }], error: null };
+        const pending: any = Promise.resolve(result);
+        pending.select = () => pending;
+        return { select: () => pending, then: (r: any) => r(result) };
+      },
+      // A delivery that fails releases its claim again, so the provider's retry is processed rather than
+      // acknowledged as a duplicate of a delivery that never completed.
+      delete: () => {
+        ops.push({ table, op: "delete" });
+        const del: any = {
+          eq: (col: string, val: any) => {
+            if (table === "webhook_events" && col === "event_id") webhookEvents.delete(val);
+            return del;
+          },
+          then: (r: any) => r({ data: null, error: null }),
+        };
+        return del;
       },
       update: (row: any) => (ops.push({ table, op: "update", row }), chain),
     };
@@ -125,8 +145,10 @@ describe("live webhook route: record-only provider incidents", () => {
     expect(db.rpc).not.toHaveBeenCalled();
     expect(db.ops.filter((o) => !["webhook_events", "payment_orders"].includes(o.table))).toEqual([]);
     expect(db.ops.filter((o) => o.op !== "select")).toEqual([
-      { table: "webhook_events", op: "upsert", row: { event_id: "evt_live_fail_1", provider: "razorpay", event_type: "payment.failed" } },
+      { table: "webhook_events", op: "insert", row: { event_id: "evt_live_fail_1", provider: "razorpay", event_type: "payment.failed" } },
     ]);
+    // The claim row is the receipt: it is taken before the incident is recorded and is not released on success.
+    expect(db.webhookEvents.size).toBe(1);
     // The incident itself is keyed by the payment, so a second delivery of the same payment refreshes one row.
     expect(h.recordFailedEvent).toHaveBeenCalledTimes(1);
     expect(h.recordFailedEvent.mock.calls[0][0]).toMatchObject({
@@ -162,11 +184,11 @@ describe("live webhook route: record-only provider incidents", () => {
       source: "razorpay_payment_incident",
       eventId: "payment.failed:pay_LIVE1",
     });
-    // The receipt is NOT written, and that is a gap rather than the property this test is about: the capture sits
-    // before the receipt upsert, so a throw skips it and Razorpay's retry re-runs the incident path. The row is keyed
-    // by the payment, so the retry refreshes one row rather than creating a second - the record survives, the dedupe
-    // does not. Pinned as it is so the day it changes is a decision rather than a surprise.
-    expect(db.ops.filter((o) => o.op !== "select" && o.table === "webhook_events")).toEqual([]);
+    // The claim is taken before the capture, so a throw leaves it behind - and the delivery answers 500, which
+    // releases it again. What must not survive is the claim: a retry has to re-run the incident path rather than be
+    // acknowledged as a duplicate of a delivery that never completed.
+    expect(db.ops.filter((o) => o.op !== "select" && o.table === "webhook_events").map((o) => o.op)).toEqual(["insert", "delete"]);
+    expect(db.webhookEvents.size).toBe(0);
   });
 
   it("a replay of the same event id returns alreadyProcessed and records the incident once", async () => {
@@ -180,13 +202,16 @@ describe("live webhook route: record-only provider incidents", () => {
     expect(db.rpc).not.toHaveBeenCalled();
   });
 
-  it("a payment.failed with no payment entity is rejected before any DB access", async () => {
+  it("a payment.failed with no payment entity is rejected and its claim does not survive", async () => {
     const db = fakeAdmin(matchedOrder);
     const res = await callLive(db, { id: "evt_empty", event: "payment.failed", payload: {} });
 
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ code: "MALFORMED_PAYLOAD" });
-    expect(db.ops).toEqual([]);
+    // The id is claimed before the payload is read, so the rejection releases it: the provider's retry must be
+    // processed, not answered as a duplicate of a malformed delivery.
+    expect(db.ops.filter((o) => o.table === "webhook_events").map((o) => o.op)).toEqual(["insert", "delete"]);
+    expect(db.webhookEvents.size).toBe(0);
     expect(h.recordFailedEvent).not.toHaveBeenCalled();
   });
 
@@ -213,6 +238,7 @@ describe("live webhook route: record-only provider incidents", () => {
     expect(res.status).toBe(500);
     expect(res.body).toMatchObject({ code: "INCIDENT_RECORD_FAILED" });
     expect(db.ops.filter((o) => o.table === "webhook_events" && o.op === "upsert")).toEqual([]);
+    expect(db.webhookEvents.size).toBe(0);
   });
 
   it("an event with no handler rule is still acknowledged and ignored", async () => {
@@ -222,7 +248,8 @@ describe("live webhook route: record-only provider incidents", () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ received: true, ignored: true, event: "payment.authorized" });
     expect(h.recordFailedEvent).not.toHaveBeenCalled();
-    expect(db.ops.filter((o) => o.op === "upsert")).toHaveLength(1);
+    expect(db.ops.filter((o) => o.table === "webhook_events" && o.op === "insert")).toHaveLength(1);
+    expect(db.webhookEvents.size).toBe(1);
   });
 
 });
