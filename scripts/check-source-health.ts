@@ -23,7 +23,7 @@ import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
 import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
-import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
+import { aggregateRunsByFamily, familyOfKey } from "../src/lib/observability/sourceFamilyAggregation";
 import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
 import { decideSourceHealthGate, annotationError } from "../src/lib/observability/sourceHealthGate";
@@ -36,7 +36,11 @@ const EXPECTED_SOURCES = (process.env.SOURCE_HEALTH_EXPECTED_SOURCES || "")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
-const SOURCE_STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_SOURCE_STALE_HOURS) || 24;
+// 48h, set 16 Dec and KEPT as a stated decision on 24 Dec 2026 against a week of rows: 28 of 58 families are sparse
+// (median gap 12.43h to 40.77h), so a 24h threshold calls about ten of them stale most of the time, while at 48h no
+// family's median breaks it and only the 18 tail outliers alarm. The per-family answer is ~3x each family's own median
+// gap, and it needs per-family status written at ingest first - see the workflow comment.
+const SOURCE_STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_SOURCE_STALE_HOURS) || 48;
 // Row 46 / 12 Dec: the stale-success rule above answers "how old is the newest success right now", and this gate runs
 // once a day, so it can only sample a gap rather than see it - a 23h outage that opens at 05:00 and closes at 04:00
 // reads healthy at 04:30. The largest completed-cycle gap in the window is the same single query and catches exactly
@@ -339,6 +343,28 @@ async function main() {
     },
     nowIso
   );
+  // Legibility (24 Dec 2026): a family that reads stale is usually a shard that ran out of time, not a source that
+  // stopped. For each stale family, find the newest run that visited it and say what that visit left behind, so the red
+  // line carries its own diagnosis. Read from ingest_runs.per_source_counts.coverage.shard_progress, which the
+  // TypeScript fire already writes for its own resume cursor - no new write, no new column.
+  const staleFamilyShard: Record<string, { left: number; size: number }> = {};
+  if (freshness.status === "degraded") {
+    const rows = [...(data ?? [])].sort((a, b) => String(b?.finished_at ?? "").localeCompare(String(a?.finished_at ?? "")));
+    for (const stale of freshness.staleSources) {
+      for (const row of rows) {
+        const counts = (row as any)?.per_source_counts ?? {};
+        const visited = Object.keys(counts).some((key) => familyOfKey(key, EXPECTED_SOURCES) === stale.source);
+        if (!visited) continue;
+        const progress = counts?.coverage?.shard_progress;
+        const left = Number(progress?.sources_left);
+        const size = Number(progress?.slice_size);
+        if (Number.isFinite(left) && Number.isFinite(size) && size > 0) {
+          staleFamilyShard[stale.source] = { left, size };
+        }
+        break;  // the newest visit is the one that explains the gap
+      }
+    }
+  }
   const successGaps = evaluateSuccessGaps(data ?? [], { maxGapHours: MAX_SUCCESS_GAP_HOURS }, nowIso);
   // The radar is a separate failure: ingest can be perfectly healthy while the globe serves an old number.
   const newestCompleted = (data ?? [])
@@ -378,6 +404,7 @@ async function main() {
     radarFreshness,
     blockedBoards,
     cronRuns,
+    staleFamilyShard,
   });
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.

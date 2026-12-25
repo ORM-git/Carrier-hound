@@ -43,6 +43,13 @@ export interface SourceHealthGateInput {
    * has not been taught to read it cannot change the gate by omission.
    */
   cronRuns?: CronRunReading;
+  /**
+   * For each stale family, what the visit that last saw it left behind: how many of its shard's sources the deadline
+   * cut. A stale family is usually a shard that ran out of time, not a source that stopped, and without this the red
+   * line reads as "the source is dead" - which is the wrong conclusion and the one a reader reaches by default.
+   * Absent keeps the previous message exactly.
+   */
+  staleFamilyShard?: Record<string, { left: number; size: number }>;
 }
 
 export interface SourceHealthGateDecision {
@@ -67,10 +74,20 @@ function fallbackNote(b: BlockedBoardsReading): string {
   );
 }
 
-function freshnessParts(freshness: SourceFreshnessResult): string {
+function freshnessParts(
+  freshness: SourceFreshnessResult,
+  staleFamilyShard?: Record<string, { left: number; size: number }>
+): string {
+  const cut = (family: string): string => {
+    const shard = staleFamilyShard?.[family];
+    if (!shard || !Number.isFinite(shard.left) || !Number.isFinite(shard.size) || shard.size <= 0) return "";
+    return shard.left > 0
+      ? `, that visit left ${shard.left} of ${shard.size} sources unvisited at the deadline`
+      : `, that visit completed all ${shard.size} of its sources`;
+  };
   return [
     freshness.staleSources.length
-      ? `not visited inside the window: ${freshness.staleSources.map((s) => `${s.source} (last visited ${s.lastSuccessAt})`).join(", ")}`
+      ? `not visited inside the window: ${freshness.staleSources.map((s) => `${s.source} (last visited ${s.lastSuccessAt}${cut(s.source)})`).join(", ")}`
       : "",
     freshness.neverSeenSources.length ? `never visited: ${freshness.neverSeenSources.join(", ")}` : "",
   ]
@@ -176,7 +193,7 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
   }
 
   if (freshness.status === "degraded") {
-    const summary = `per-source freshness degraded - ${freshnessParts(freshness)}`;
+    const summary = `per-source freshness degraded - ${freshnessParts(freshness, input.staleFamilyShard)}`;
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
   }
 

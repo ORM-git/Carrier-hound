@@ -35,7 +35,7 @@
     ".github/workflows/postgrest-fixture-record.yml": "a32acd3efbc01bb019aa25543cbd63cc5269278de110b0fb71c3b46544ad89fc",
     ".github/workflows/python-ingest.yml": "1ec0bafcd4a10cb8fbe4c797a9a4a42bba4e968994f3715762364cb0a8b19249",
     ".github/workflows/radar-refresh-cron.yml": "dbb9a7f6933299348f0e63b49d882039e10eb8ac32e9b744af9e40b4f26fcd0c",
-    ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
+    ".github/workflows/source-health-cron.yml": "15c06c87ae322a07ca1b52a3c3743a0e1b8c7b95faebf3ee8de8a4c3292565f5",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
     ".github/workflows/workflow-failure-alert.yml": "54b52d8b42d67c4c56eef3575a2201fcde5d7a96be0d2a08f7cd6c308e2d7f7c",
     ".github/workflows/dead-link-dry-run.yml": "1c8e146e29006dc8a81e53e2b6c60c29338f8a1fadc4a696c855bdd636b4b9b8",
