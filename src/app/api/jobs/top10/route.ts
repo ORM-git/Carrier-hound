@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
-import { answersFromCandidate, hasResumeSignals, scoreJobRecommendation } from "@/lib/jobs/recommendations";
+import { hasResumeSignals, scoreJobRecommendation } from "@/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
@@ -195,14 +195,17 @@ export async function POST(req: Request) {
     // The reader's OWN saved profile, which is what the number is computed from (26 Dec 2026, the owner's call via
     // main: "top10 scores the saved profile"). It is the same answers the card and the Pro detail score, so the same
     // job can no longer answer two numbers on two surfaces. The request body's candidate stays REQUIRED and stays the
-    // relevance prefilter below - it decides which rows are candidates - and is used as the scoring fallback only when
-    // the reader has no saved answers at all, which is stated in the response's own revision rather than left to guess.
+    // relevance prefilter below - it decides which rows are candidates - and never scores a row: a reader with no
+    // resume gets no number at all (option (a), 26 Dec 2026), the same null the card and the detail answer.
     const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
     // Whether the saved profile is what scores this request. A preferences row is not enough: the number is the
-    // resume against the job, so a reader with preferences and no readable resume has nothing to score, every row
-    // comes out at zero, and the `shared.score <= 0` gate drops the whole page - a 200 with no jobs for every signed-in
-    // reader who has not uploaded a resume yet. The owner's rule is that with nothing selected the feed still shows
-    // top-scored matches, never an empty list, so the body's candidate scores in that case.
+    // resume against the job, so a reader with preferences and no readable resume has nothing to score.
+    //
+    // 26 Dec 2026, the owner's call via main - option (a): that reader gets NO number here, not a number computed from
+    // the request body. The card and the Pro detail both answer null for them (`sharedDisplayScore` and
+    // `sharedDisplayBreakdown` return null without a resume signals), so scoring the body here printed 36 with a
+    // breakdown on a job that showed no number at all on the other two surfaces. One job, one answer. The rows are
+    // still served - the owner's rule that the feed is never an empty list stands - they simply carry no number.
     const usingStored = Boolean(storedAnswers && hasResumeSignals(storedAnswers.resumeProfile));
     // The WHOLE answers object, not a hand-picked subset: the scorer reads roles, experience level, work model,
     // locations, employment types, categories, minimum salary, currency, the resume and the preferred skills
@@ -294,9 +297,10 @@ export async function POST(req: Request) {
     // actually for - matched and missing skills, inferred signals, why-you-fit, gaps - and no longer carries a second
     // score or a second set of parts.
     const scoredAt = Date.now();
-    // The saved profile when there is one; the body's candidate only as the fallback for a reader who has saved
-    // nothing, so the route still answers instead of refusing.
-    const sharedAnswers = usingStored ? storedAnswers! : answersFromCandidate(candidate, null);
+    // The saved profile when there is one. There is no fallback to the body: without a resume there is no number to
+    // compute, which is the whole of option (a). `explainCandidate` below still uses the body's candidate to build the
+    // fit explanation - what matched and what is missing is a reading of the posting against the request, not a score.
+    const sharedAnswers = storedAnswers!;
     // computeFitDiagnostics takes a CandidateProfile, so the saved answers are expressed as one - the resume's skills,
     // titles and headline - rather than the body's candidate. When the reader has saved nothing this is the body's
     // candidate, which is then also what scored the row.
@@ -319,8 +323,10 @@ export async function POST(req: Request) {
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {
-      const shared = scoreJobRecommendation(row, sharedAnswers, scoredAt);
-      if (shared.score <= 0) return [];
+      // Only a scored row can be dropped for scoring zero. An unscored row is not a zero-match row - it is a row with
+      // no number at all, and the card and the detail both serve it.
+      const shared = usingStored ? scoreJobRecommendation(row, sharedAnswers, scoredAt) : null;
+      if (shared && shared.score <= 0) return [];
       const originalSalary =
         formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
         row.salary_text || null;
@@ -342,13 +348,20 @@ export async function POST(req: Request) {
       };
 
       // The one number, from the same call the card and the detail use, so the row's parts sum to it.
-      const displayScore = displaySumScore(shared.score);
+      const displayScore = shared ? displaySumScore(shared.score) : null;
       // The explainer reads the SAME answers the number does (26 Dec 2026). It used to read the request body's
       // candidate while the number, the parts and the revision came from the saved profile, so a row explained a
       // saved-profile number with the body's matched and missing skills - and the two surfaces then agreed on the
       // number and disagreed on the skills. The Pro detail answers both from displayAnswers (pro/route.ts:408-410);
       // this is the same rule with the same inputs.
-      const fit = withSharedScore(computeFitDiagnostics(explainCandidate, standardizedJob), displayScore);
+      const fit = withSharedScore(computeFitDiagnostics(explainCandidate, standardizedJob), displayScore ?? 0);
+      // `withSharedScore` needs a number and there is none here. A diagnostics block carrying a score the row does not
+      // have would be the second number again, so the unscored row states null in both fields. The cast is deliberate:
+      // the type says number because every other caller of this block has one.
+      if (displayScore === null) {
+        (fit as any).score = null;
+        (fit as any).scoreGrade = null;
+      }
       // `score` and `scoreGrade` stay for a caller that already reads them - they are the same number as the row's
       // matchScore now, not a second one. `breakdown` goes: it was the second set of parts, computed by a different
       // scorer, and it is what made a row print a number its own parts could not reconstruct. The parts a caller should
@@ -384,8 +397,8 @@ export async function POST(req: Request) {
         // The number, its parts and its provenance, all from the one call above. A row served without a revision is a
         // number nobody can check against the inputs it was computed from.
         matchScore: displayScore,
-        matchBreakdown: sharedDisplayBreakdown(row, sharedAnswers, true, scoredAt),
-        scoreRevision: scoreInputRevision(row, true, scoredAt, sharedAnswers),
+        matchBreakdown: shared ? sharedDisplayBreakdown(row, sharedAnswers, true, scoredAt) : null,
+        scoreRevision: shared ? scoreInputRevision(row, true, scoredAt, sharedAnswers) : null,
         skills: Array.isArray(row.skills) ? row.skills : [],
         postedAt: row.posted_at || row.first_seen_at,
       };
@@ -394,9 +407,12 @@ export async function POST(req: Request) {
     });
 
     // 6. Sort by Match Score descending, then Recency descending
+    // Null scores sort last rather than as zero: nothing is known about them, and recency is the only thing left.
     scoredJobs.sort((a, b) => {
-      if (b.diagnostics.score !== a.diagnostics.score) {
-        return b.diagnostics.score - a.diagnostics.score;
+      const sa = a.diagnostics.score ?? -1;
+      const sb = b.diagnostics.score ?? -1;
+      if (sb !== sa) {
+        return sb - sa;
       }
       const timeA = new Date(a.job.postedAt || 0).getTime();
       const timeB = new Date(b.job.postedAt || 0).getTime();
@@ -445,7 +461,7 @@ export async function POST(req: Request) {
 
     const responsePayload = {
       jobs: topRanked,
-      totalScored: dedupedScoredJobs.length,
+      totalScored: usingStored ? dedupedScoredJobs.length : 0,
       totalCorpus,
       isPro: true,
     };

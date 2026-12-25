@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
 import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
-import { answersFromCandidate, hasResumeSignals, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
+import { hasResumeSignals, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "../../src/lib/jobs/service";
 import { CandidateProfile } from "../../src/lib/resume/types";
@@ -230,8 +230,10 @@ export async function handler(event: any) {
     // saved nothing.
     const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
     // A preferences row is not enough to score with: the number is the resume against the job, so a reader with
-    // preferences and no readable resume has nothing to score and the raw-zero gate would drop the whole page. The
-    // body's candidate scores in that case, which is the owner's rule that the feed still shows matches.
+    // preferences and no readable resume has nothing to score. They get NO number rather than one computed from the
+    // request body (26 Dec 2026, the owner's call via main, option (a)): the card and the Pro detail both answer null
+    // for that reader, and a number here printed 36 on a job the other two surfaces showed no number for. The rows are
+    // still served - never an empty list - they simply carry no number.
     const usingStored = Boolean(storedAnswers && hasResumeSignals(storedAnswers.resumeProfile));
     // The WHOLE answers object: the scorer reads eleven fields, so a hand-picked subset is how this rots.
     const answersFingerprint = usingStored ? JSON.stringify(storedAnswers) : "none";
@@ -320,7 +322,9 @@ export async function handler(event: any) {
     // displaySumScore(ranking), so the two deployments could answer two different numbers for the same row; and both
     // served computeFitDiagnostics' own breakdown as the parts, which cannot reconstruct either number.
     const scoredAt = Date.now();
-    const sharedAnswers = usingStored ? storedAnswers! : answersFromCandidate(candidate, null);
+    // No fallback to the body: without a resume there is no number to compute. `explainCandidate` still reads the
+    // body's candidate to explain the posting against the request, which is not a score.
+    const sharedAnswers = storedAnswers!;
     // The explainer reads the same answers the number does, expressed as the CandidateProfile it takes.
     const explainCandidate: CandidateProfile = usingStored
       ? ({
@@ -333,8 +337,9 @@ export async function handler(event: any) {
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {
-      const shared = scoreJobRecommendation(row, sharedAnswers, scoredAt);
-      if (shared.score <= 0) return [];
+      // Only a scored row can be dropped for scoring zero; an unscored row has no number, it is not a zero-match row.
+      const shared = usingStored ? scoreJobRecommendation(row, sharedAnswers, scoredAt) : null;
+      if (shared && shared.score <= 0) return [];
       const originalSalary =
         formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
         row.salary_text || null;
@@ -355,8 +360,14 @@ export async function handler(event: any) {
         salary_text: displaySalary || originalSalary || "",
       };
 
-      const displayScore = displaySumScore(shared.score);
-      const fit = withSharedScore(computeFitDiagnostics(explainCandidate, standardizedJob), displayScore);
+      const displayScore = shared ? displaySumScore(shared.score) : null;
+      const fit = withSharedScore(computeFitDiagnostics(explainCandidate, standardizedJob), displayScore ?? 0);
+      // No number on this row means no number in its diagnostics either: a block carrying a score the row does not have
+      // is the second number again. The cast is deliberate - the type says number because every scored row has one.
+      if (displayScore === null) {
+        (fit as any).score = null;
+        (fit as any).scoreGrade = null;
+      }
       // `score`/`scoreGrade` stay and are the row's matchScore, not a second number; `breakdown` goes - it was the
       // second set of parts, from a different scorer. The parts to read are the row's `matchBreakdown`.
       const { breakdown: _secondSetOfParts, ...diagnostics } = fit;
@@ -386,8 +397,8 @@ export async function handler(event: any) {
         experience: experienceFact(row),
         // The number, its parts and its provenance from the one call above.
         matchScore: displayScore,
-        matchBreakdown: sharedDisplayBreakdown(row, sharedAnswers, true, scoredAt),
-        scoreRevision: scoreInputRevision(row, true, scoredAt, sharedAnswers),
+        matchBreakdown: shared ? sharedDisplayBreakdown(row, sharedAnswers, true, scoredAt) : null,
+        scoreRevision: shared ? scoreInputRevision(row, true, scoredAt, sharedAnswers) : null,
         skills: Array.isArray(row.skills) ? row.skills : [],
         postedAt: row.posted_at || row.first_seen_at,
       };
@@ -395,10 +406,13 @@ export async function handler(event: any) {
       return [{ job: liveJob, diagnostics }];
     });
 
-    // 6. Sort by Match Score descending, then Recency descending
+    // 6. Sort by Match Score descending, then Recency descending. An unscored row sorts last rather than as zero:
+    // nothing is known about it, and recency is the only thing left.
     scoredJobs.sort((a, b) => {
-      if (b.diagnostics.score !== a.diagnostics.score) {
-        return b.diagnostics.score - a.diagnostics.score;
+      const sa = a.diagnostics.score ?? -1;
+      const sb = b.diagnostics.score ?? -1;
+      if (sb !== sa) {
+        return sb - sa;
       }
       const timeA = new Date(a.job.postedAt || 0).getTime();
       const timeB = new Date(b.job.postedAt || 0).getTime();
@@ -448,7 +462,7 @@ export async function handler(event: any) {
 
     const responsePayload = {
       jobs: topRanked,
-      totalScored: dedupedScoredJobs.length,
+      totalScored: usingStored ? dedupedScoredJobs.length : 0,
       totalCorpus,
       isPro: true,
     };

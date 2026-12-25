@@ -446,11 +446,16 @@ describe("S6 POST /api/jobs/top10", () => {
     expectProUnlocked("S6 pro", await res.json());
   });
 
-  // A preferences row is not a profile (26 Dec 2026). The saved-profile change first gated on "the load returned
-  // something", which is every signed-in reader with a preferences row - so a reader who had not uploaded a resume had
-  // every row scored at zero and dropped by the `shared.score <= 0` gate, and the route answered 200 with no jobs at
-  // all. The owner's rule is that the feed still shows top-scored matches, never an empty list.
-  it("Pro with preferences and no resume: the page still carries rows", async () => {
+  // A preferences row is not a profile (26 Dec 2026), and the reader it leaves unscored gets no number anywhere.
+  //
+  // The saved-profile change first gated on "the load returned something", which is every signed-in reader with a
+  // preferences row - so a reader who had not uploaded a resume had every row scored at zero and dropped by the
+  // `shared.score <= 0` gate, and the route answered 200 with no jobs at all. The owner's rule is that the feed still
+  // shows matches, never an empty list. The first fix kept the page by scoring the REQUEST BODY, which was worse than
+  // the empty page: a row printed 36 with a breakdown on a job the card and the Pro detail showed no number for at
+  // all, because `sharedDisplayScore` and `sharedDisplayBreakdown` both answer null without a resume. Option (a), the
+  // owner's call via main: no resume, no number - and the rows are still served.
+  it("Pro with preferences and no resume: the rows are served with no number, not a body number", async () => {
     seed(); // no resume profile for anyone
     db.tables.user_preferences = [
       ...(db.tables.user_preferences || []),
@@ -461,13 +466,27 @@ describe("S6 POST /api/jobs/top10", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.jobs.length, "a reader with preferences and no resume still gets a page").toBeGreaterThan(0);
-    expect(body.totalScored, "and the rows are scored, not dropped").toBeGreaterThan(0);
+    expect(body.totalScored, "and nothing on that page claims to be scored").toBe(0);
+
+    // The card's and the detail's own arithmetic for this reader, which is the answer top10 now has to match.
+    const { loadDisplayScoreAnswers, sharedDisplayScore, sharedDisplayBreakdown } = await import("@/lib/jobs/displayScore");
+    const answers = await loadDisplayScoreAnswers((globalThis as any).__mockSupabaseClient, "pro-1");
+    expect(answers, "the reader's preferences still load").not.toBeNull();
+    const seeded = new Map(db.tables.jobs.map((r: any) => [r.id, r]));
+    for (const row of body.jobs) {
+      expect(row.job.matchScore, `no number on ${row.job.id}, the same as the card and the detail`).toBeNull();
+      expect(row.job.matchBreakdown, `and no parts on ${row.job.id}`).toBeNull();
+      expect(row.job.scoreRevision, `and no revision for a number that does not exist on ${row.job.id}`).toBeNull();
+      const fixtureRow = seeded.get(row.job.id);
+      expect(sharedDisplayScore(fixtureRow as any, answers as any), "the card answers null for this reader").toBeNull();
+      expect(sharedDisplayBreakdown(fixtureRow as any, answers as any, true, Date.now()), "and so does the detail").toBeNull();
+    }
   });
 
   // The candidate SOURCE, pinned (26 Dec 2026). The owner's call, via main: top10 scores the reader's SAVED profile,
   // the same answers the card and the Pro detail score - so one job cannot answer two numbers on two surfaces. The
-  // body's candidate stays required and stays the relevance prefilter, and is the scoring fallback only for a reader
-  // who has saved nothing.
+  // body's candidate stays required and stays the relevance prefilter, and never scores a row: a reader who has saved
+  // nothing gets no number at all (option (a) below), the same null the card and the detail answer.
   //
   // The fixture is built so the two answer sets MUST disagree, and the disagreement is asserted rather than assumed:
   // the saved profile matches the corpus rows' sentinel skill, the body candidate does not. Without that precondition
