@@ -3502,12 +3502,19 @@ async function getHandler(
         const servedIds = new Set<string>();
         const servedRungs: Relaxation[] = [];
         let extraRungs = 0;
-        const shortPageDeadline = Date.now() + SHORT_PAGE_WALK_BUDGET_MS;
+        // The walk's own budget is the smaller of a flat cap and what is left of the route's deadline (25 Dec 2026,
+        // main): a flat 900ms sitting on top of a 2.5s read is how a short-page fix becomes a pool-timeout on a slow
+        // afternoon. It never extends the deadline it is spending, and it is read before every extra rung.
+        const shortPageDeadline = Math.min(Date.now() + SHORT_PAGE_WALK_BUDGET_MS, tierDeadline);
         while (idx >= 0 && idx < declaredOrder.length && served.length < pageSize) {
           if (served.length > 0) {
             // Bounded on purpose: two extra rungs, and only while the response budget allows. A full page assembled
             // from five reads at a second each is worse than a short page that arrives in 300ms.
-            if (extraRungs >= SHORT_PAGE_EXTRA_RUNGS || Date.now() > shortPageDeadline) break;
+            // Bounded three ways: two extra rungs, the walk budget, and never starting a rung inside the read floor when
+            // the route's own deadline is that close. An exhausted budget is not an error: the walk breaks and the page
+            // answers 200 with the rows it has, which is the short page it was protecting, not a 503.
+            if (extraRungs >= SHORT_PAGE_EXTRA_RUNGS || Date.now() > shortPageDeadline
+              || tierDeadline - Date.now() < RUNG_READ_FLOOR_MS) break;
             extraRungs += 1;
           }
           const rung = declaredOrder[idx];
