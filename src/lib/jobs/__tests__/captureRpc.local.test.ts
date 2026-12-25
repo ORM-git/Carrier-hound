@@ -29,7 +29,13 @@ const CATS = ["ai","engineering","devops","software","data","operations","legal"
 const opened: PGlite[] = []; afterEach(async () => { while (opened.length) await opened.pop()!.close(); });
 async function setup(sqlOverride?: string) {
   const db = new PGlite(); opened.push(db); await db.exec("create role anon; create role authenticated; create role service_role;");
-  await db.exec(`create table public.jobs(id uuid primary key,title text,company text,company_slug text,location text,category text,job_type text,remote bool,remote_scope text,country_code text,source text,source_type text,salary_min int,description text,min_experience_years int,max_experience_years int,experience_years_min int,experience_years_max int,posted_at timestamptz,is_active bool,status text,verified bool);`);
+  // seniority_level is here because the level clauses emit a column arm (26 Dec 2026, `levelColumnArm` in
+  // src/lib/jobs/experienceLevels.ts): every level clause is now `or(<title/job_type arms>,seniority_level.eq.<level>)`.
+  // Without the column the capture function answered `filter_column` and two cells in this file failed on the branch that
+  // added it - the fixture was behind a real production column, which is the fixture catching up, not evidence moving.
+  // Every seeded row leaves it NULL, so the arm matches nothing and the RPC and the JS mirror (which reads
+  // `seniority_level ?? seniorityLevel` and is handed no column here) agree for the reason they always did.
+  await db.exec(`create table public.jobs(id uuid primary key,title text,company text,company_slug text,location text,category text,job_type text,remote bool,remote_scope text,country_code text,source text,source_type text,salary_min int,description text,min_experience_years int,max_experience_years int,experience_years_min int,experience_years_max int,posted_at timestamptz,is_active bool,status text,verified bool,seniority_level text);`);
   for (const r of rows) await db.query("insert into public.jobs(id,title,company,location,remote,remote_scope,job_type,verified,posted_at,source_type,is_active,status,category,country_code,source,salary_min,description,min_experience_years,max_experience_years,experience_years_min,experience_years_max) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)", [r.id,r.title,r.company,r.location,r.remote,r.remote_scope,r.job_type,r.verified,r.posted_at,r.source_type,r.is_active,r.status,r.category,r.country_code,r.source,r.salary_min,r.description,r.min_experience_years,r.max_experience_years,r.experience_years_min,r.experience_years_max]);
   await db.exec(`create or replace function public.jobs_without_excluded_skills(p_excluded text[]) returns setof public.jobs language sql as $$ select * from public.jobs where title <> all(p_excluded) $$;`);
   await db.exec(sqlOverride ?? fs.readFileSync(SQL_PATH, "utf8"));

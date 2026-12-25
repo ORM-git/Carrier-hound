@@ -21,7 +21,12 @@ set search_path = pg_catalog, public, pg_temp as $f$
 -- experience_years_min / experience_years_max added 25 Dec 2026: the search route's years clause now filters on the
 -- populated pair, so without them here any years filter on this path raises filter_column (caught by
 -- captureRpc.local.test.ts).
-declare cols text[] := array['title','company','company_slug','location','category','job_type','remote','remote_scope','country_code','source','source_type','salary_min','description','min_experience_years','max_experience_years','experience_years_min','experience_years_max','posted_at','is_active','status','id'];
+-- seniority_level added 26 Dec 2026 for the same reason: every level clause now carries a column arm
+-- (`or(<title/job_type arms>,seniority_level.eq.<level>)`, levelColumnArm in src/lib/jobs/experienceLevels.ts), so a
+-- level filter on this path raised filter_column and two cells in captureRpc.local.test.ts failed on the branch that
+-- added the arm. The column is real in production (migration 20261226a_jobs_seniority_level.sql) and the fixture was
+-- simply behind it.
+declare cols text[] := array['title','company','company_slug','location','category','job_type','remote','remote_scope','country_code','source','source_type','salary_min','description','min_experience_years','max_experience_years','experience_years_min','experience_years_max','seniority_level','posted_at','is_active','status','id'];
  parts text[]; el jsonb; col text; op text; v jsonb; s text;
 begin
  if depth > 8 then raise exception 'filter_too_deep' using errcode='22023'; end if;

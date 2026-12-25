@@ -13,6 +13,15 @@
 // Nothing else moved: the same five cases, the same rows, every other key byte-identical. Dropping the field on the
 // flag-off path to keep this file green was the alternative, and it would have made the flag-off shape differ from the
 // flag-on shape in the one field the fix is about.
+// Re-baselined for the level column on the wire (26 Dec 2026, #3624): every served row gained ONE key,
+// `seniorityLevel` - 16 additions across the five cases, 0 removals, 0 changed values, which is the whole byte diff.
+// The server's level clauses now OR `seniority_level.eq.<level>` into five arms (`levelColumnArm` in
+// src/lib/jobs/experienceLevels.ts) and the client mirror reads `job.seniority_level ?? job.seniorityLevel`, so without
+// the field on the wire the client would drop rows the server had just served - the two-source disagreement this
+// feature exists to close. The fixture rows carry no stored `seniority_level`, so this golden pins the SHAPE and not
+// the value; a production row carries the column's value where it is set. Dropping the key on the flag-off path to keep
+// this file green was the alternative, and it would have made the flag-off shape differ from the flag-on shape in the
+// one field the fix is about.
 // Re-baselined for the resume-driven score (MATCH_SCORE_VERSION 7, owner 14 Dec): its fixture readers have saved
 // preferences and no parsed resume, so their matchScore is null and scoreBasis/scoreRevision follow. Nothing the cache
 // itself stores or returns changed - the cache is keyed on the score revision, which is why the bump shows up here.
