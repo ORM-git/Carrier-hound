@@ -79,12 +79,9 @@ jobs:
   guard:
     name: Skip if a recent run exists
     runs-on: ubuntu-latest
-    # 140, not 5: this job also runs the ingestion, and five minutes was killing every fire at about 5m12s before it
-    # could finish. The ingest's own in-code deadline stops work at 110 minutes and its watchdog adds a 10-minute
-    # grace, so 140 keeps this job clear of the moment the watchdog acts rather than sitting exactly on it - a job
-    # killed at its timeout writes no row at all, and a guard killed at that boundary is the same loss with more
-    # steps. Measured on 14 Dec: no ingest completed between 07:58Z and 17:00Z, and every one of those runs was
-    # cancelled at the five-minute timeout rather than failing on its own terms.
+    # 140, not 120: the guard sits in the same fire as the ingest job, so it must not be killed at the moment the
+    # watchdog would act. The in-code deadline is 110 minutes and the watchdog adds a 10-minute grace - 120 exactly -
+    # and a job killed at its timeout leaves nothing behind. 140 clears that boundary instead of sitting on it.
     timeout-minutes: 140
     permissions:
       actions: read
