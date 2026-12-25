@@ -606,7 +606,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
       const formatted = {
         id: jobRow.id,
-        title: jobRow.title || "Untitled Position",
+        // The same cleaner the list rows use (2795/2848): this is the read the page swaps the tapped feed card with
+        // (service.ts:2713 -> page.tsx:3892-3901), so without it the title visibly changed from clean to raw as the
+        // detail loaded. Measured 25 Dec 2026 from the owner's screenshot of "Head of Global Marketing_MPIN".
+        title: jobRow.title ? cleanJobTitle(jobRow.title) : "Untitled Position",
         company: isPro && !isInactive ? (jobRow.company || "") : "Verified Employer",
         ...(isPro
           ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
