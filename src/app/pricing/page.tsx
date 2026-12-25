@@ -867,7 +867,16 @@ export default function PricingPage() {
                     {discounted && (
                       <p className="mt-1 text-sm leading-[normal] text-[#64748B] dark:text-slate-400">
                         <span className="text-[#2563EB] font-semibold">{offer.offer}% off applied</span>
-                        {` \u00B7 then ${formatPriceINR(plan.price)}${MOBILE_PLAN_DISPLAY[plan.id].renew}`}
+                        {/* Owner, 25 Dec 2026, via main: nothing on this page may describe a charge the product does
+                            not make today. Auto-renew is built but its flag is off and Razorpay Subscriptions is not
+                            unlocked, so nothing renews - yet this line promised a second period at the full price on
+                            every plan, next to a FAQ that says the opposite. The recurring half now follows the same
+                            flag the desktop card and the FAQ already read, so the day it is switched on the card
+                            starts saying it again in the deploy that makes it true. The discount and the one-time
+                            price are untouched. */}
+                        {isAutoRenewEnabled
+                          ? ` \u00B7 then ${formatPriceINR(plan.price)}${MOBILE_PLAN_DISPLAY[plan.id].renew}`
+                          : ""}
                       </p>
                     )}
                   </div>
