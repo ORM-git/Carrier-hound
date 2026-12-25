@@ -64,6 +64,7 @@ import {
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, NO_MATCH_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
@@ -214,7 +215,7 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "", fl
           <dt className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</dt>
         </div>
       </dl>
-      <dl className="grid grid-cols-4 gap-1.5 sm:gap-2">
+      <dl className={`grid ${parts.length === 5 ? "grid-cols-5" : "grid-cols-4"} gap-1.5 sm:gap-2`}>
         {parts.map(({ label, value, unknownLabel, valueText, note }: { label: string; value: number | null; unknownLabel?: string; valueText?: string; note?: string }) => (
           <div
             key={label}
@@ -564,6 +565,12 @@ export default function JobDetailView({
   // Free alike: the zeros are the same measurement whoever is reading. The total keeps its 9 Dec floor, and the masked
   // tile row is untouched, because its values are null rather than zero and Free is meant to see the placeholders.
   const prefPartsHaveEvidence = prefParts ? barsHaveEvidence(prefParts.map((p) => p.value)) : true;
+  // Owner, 25 Dec 2026 ("floor as a part, decided"): on a floored row the points the display floor added are a part of
+  // their own, after the four, so the visible parts add up to the printed number exactly. Display only: nothing is
+  // rescored. No part when the floor added nothing. Evidence above is judged on the four measured parts alone, so the
+  // floor cannot turn a row with nothing measured into one that draws bars.
+  const floorPart = prefParts ? floorPartValue(matchScore, job.matchBreakdown) : null;
+  if (prefParts && floorPart !== null) prefParts.push({ label: FLOOR_PART_LABEL, value: floorPart, unknownLabel: "—", note: "", credited: false });
   const showResumeNudge = scoreState === "ready" && !resumeFeedsScore;
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
