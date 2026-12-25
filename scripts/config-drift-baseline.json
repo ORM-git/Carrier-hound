@@ -11,7 +11,7 @@
     ".github/workflows/ci.yml": "584daac9eb893c6a6074178c30a5ff4e85407f2a7bad2b69a8b2c37b939b6abb",
     ".github/workflows/daily-digest-cron.yml": "3bc0da18fe530e53d51cc05923a126307e94fd1387fb40a4a5148f34ddfd1cb4",
     ".github/workflows/demo-warmup.yml": "e599bcf67b907314bf28fc4452eb15d407007dd7e85664332766fd6fe941d17b",
-    ".github/workflows/ingest.yml": "a0894857689710d81b3a058c452bdd709a05da98cdfa131d7a27014e702592fe",
+    ".github/workflows/ingest.yml": "470790b353ac83d5a5dd1851ca4552fe94f0a5bd86e43b770f6871091bb4632c",
     ".github/workflows/ingest-cleanup-cron.yml": "796400841ea843b92eafa50c32ac2b691a359a737cf7cfa51740cee6aac1e7bc",
     ".github/workflows/plan-regression.yml": "60e1cde0e388fc46a871fca81138d5c963a730f3fa9e8f08c8e08718ea2b7b69",
     ".github/workflows/quality-advisory.yml": "52d876e98f668e2110e56876ae77e17be4ee3f526ffd5a2ad6ef2900cc71e7ab",
