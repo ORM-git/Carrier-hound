@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { degradedNoticeSentence } from "@/lib/jobs/degradedNotice";
 
 /**
  * The one line above a degraded list, and what it is allowed to claim.
@@ -144,6 +145,29 @@ export default function FeedDegradedNotice({
         <span data-testid="feed-degraded-preview">
           This list could not be loaded from your search, so it shows recent jobs instead.
         </span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="feed-degraded-retry"
+            className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
+  const fallbackSentence = degradedNoticeSentence(reason);
+  if (fallbackSentence !== null) {
+    // `pool-timeout-fallback` (25 Dec 2026): the pool budget expired and the route served the cheap RECENT read, so the
+    // list is the newest rows, not the reader's filters widened. It used to fall through to the catch-all and claim the
+    // list was "wider than your filters", which is false here and is the sentence a reader meets during a slow window.
+    // Its own testid so a monitor can tell this page from the other fallbacks.
+    return (
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-pool-fallback">{fallbackSentence}</span>
+        {windowSpan}
         {onRetry && (
           <button
             type="button"
