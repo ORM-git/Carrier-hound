@@ -6,6 +6,13 @@
 // page 1 moves in every flag state including all-OFF and the flag-off path cannot equal main by construction. The
 // regenerated golden opens every row it serves (its pages are three and five rows, both inside the five) and the sixth
 // row of a longer page is still masked, which the acceptance suite pins rather than this fixture.
+// Re-baselined for the served description state (score issue, 25 Dec 2026): the Free card payload gained ONE key,
+// `descriptionState`, on every row - "empty" in this fixture, whose rows have no stored body. It is the same field the
+// card needs to say whether a posting has no text or the text was never read, and cell 4 of cardDetailOneNumber asserts
+// the row a surface serves carries it, so a byte-identical flag-off shape and a wire-visible state cannot both be true.
+// Nothing else moved: the same five cases, the same rows, every other key byte-identical. Dropping the field on the
+// flag-off path to keep this file green was the alternative, and it would have made the flag-off shape differ from the
+// flag-on shape in the one field the fix is about.
 // Re-baselined for the resume-driven score (MATCH_SCORE_VERSION 7, owner 14 Dec): its fixture readers have saved
 // preferences and no parsed resume, so their matchScore is null and scoreBasis/scoreRevision follow. Nothing the cache
 // itself stores or returns changed - the cache is keyed on the score revision, which is why the bump shows up here.
