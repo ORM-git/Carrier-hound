@@ -23,7 +23,7 @@ const maskedRowWithUrl = { ...base, comp_masked: true, applyUrl: 'https://employ
 
 afterEach(cleanup);
 
-function card(job: LiveJob, onLocked = vi.fn()) {
+function card(job: LiveJob, onLocked = vi.fn(), signedIn = true) {
   render(
     <JobCardContent
       job={job}
@@ -41,6 +41,7 @@ function card(job: LiveJob, onLocked = vi.fn()) {
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}
       handleLockedAction={onLocked}
+      signedIn={signedIn}
     />
   );
   return onLocked;
@@ -48,23 +49,39 @@ function card(job: LiveJob, onLocked = vi.fn()) {
 
 // Live, 21 Dec 2026: the deadline answer carries apply_url on the five rows it opens (#3076), but the card answered
 // every non-Pro Apply with the paywall - so an open card offered to apply and then asked for money, and the reader's
-// only way on was the detail page they cannot open.
-it('a non-Pro card whose row carries its own destination applies from the card', () => {
-  const onLocked = card(openRow);
-  const links = screen.getAllByTestId('card-open-apply');
-  expect(links.length).toBeGreaterThan(0);
-  for (const link of links) {
-    expect(link.getAttribute('href')).toBe('https://employer.test/jobs/1');
-    expect(link.getAttribute('target')).toBe('_blank');
-    expect(link.getAttribute('rel') || '').toContain('noopener');
-  }
-  fireEvent.click(links[0]);
-  expect(onLocked).not.toHaveBeenCalled();
+// only way on was the detail page they cannot open. That is why an open row got its own apply branch.
+//
+// Owner, 25 Dec 2026, on the launch-path walk: the branch then gave the apply away. On a signed-in Free session all
+// five open cards' Apply was a plain link to the employer's own ATS (medhavi.keka.com, comeet, lever, greenhouse),
+// while the card body correctly opened /pricing?next=/jobs?id=... So the open row's apply now goes where the card body
+// goes: /pricing?next=/jobs?id=<id> for a reader with a session, /signup carrying the same target for a guest. The row
+// stays open - the reader still reads the job - and Pro keeps the employer link, because the paywall is not its
+// question. A guest is not exempt: logging out would take the same five cards, so an employer link there is still the
+// job without an account (owner, 25 Dec, via main: "band kardo").
+it('a signed-in Free reader applies through the payment screen, not the employer site', () => {
+  const onLocked = card(openRow, vi.fn(), true);
+  expect(screen.queryAllByTestId('card-open-apply').length).toBe(0);
+  const paywall = screen.getAllByTestId('card-open-apply-paywall');
+  expect(paywall.length).toBeGreaterThan(0);
+  fireEvent.click(paywall[0]);
+  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1');
+});
+
+it('a guest takes the same path, and the employer destination is gone', () => {
+  // The guest is not a customer, but the link was still the job without an account: logging out took the same five
+  // open cards. handleLockedAction sends a guest to /signup with the job as the return target.
+  const onLocked = card(openRow, vi.fn(), false);
+  expect(screen.queryAllByTestId('card-open-apply').length).toBe(0);
+  const paywall = screen.getAllByTestId('card-open-apply-paywall');
+  expect(paywall.length).toBeGreaterThan(0);
+  fireEvent.click(paywall[0]);
+  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1');
 });
 
 it('a masked card carrying a destination still renders no link and keeps the locked action', () => {
   const onLocked = card(maskedRowWithUrl);
   expect(screen.queryAllByTestId('card-open-apply').length).toBe(0);
+  expect(screen.queryAllByTestId('card-open-apply-paywall').length).toBe(0);
   fireEvent.click(screen.getAllByText('Apply')[0]);
   expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1');
 });
