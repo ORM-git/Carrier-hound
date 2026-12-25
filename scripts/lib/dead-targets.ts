@@ -42,8 +42,20 @@ export type DeadTarget = {
   lastFailureAt: string;
 };
 
-/** One failure can be a blip; two in the window is a target that is not working. */
-export const DEAD_TARGET_MIN_FAILURES = 2;
+/**
+ * Attempts a target needs before its record means anything.
+ *
+ * 26 Dec: this was a failure COUNT (two failures in 24 h), which could not fire on the boards that
+ * matter. Measured over seven days, `recruitee:ace` failed 6 of 6 attempts, `lever:jobgether` 7 of 7
+ * and `ashby:lendable` 6 of 6 - and because a board is attempted roughly once a day, each showed one
+ * failure inside a 24-hour window and never reached two. A 100%-failing board was invisible to a rule
+ * that counted failures inside a window shorter than its attempt interval.
+ *
+ * The rule is now a rate over the window: at least this many attempts, and every one of them failed.
+ * The label a human reads says "failed on every attempt", never "dead", because it is not the same
+ * thing: `lever:jobgether` fails every attempt while returning HTTP 200 with 30 MB of postings.
+ */
+export const DEAD_TARGET_MIN_ATTEMPTS = 3;
 
 const keyOf = (source: string, board: string) => `${String(source).trim()}:${String(board).trim()}`.toLowerCase();
 
@@ -54,26 +66,28 @@ const keyOf = (source: string, board: string) => `${String(source).trim()}:${Str
 export function findDeadEnabledTargets(
   evidence: FetchEvidenceRow[],
   targets: ScheduledTarget[],
-  minFailures: number = DEAD_TARGET_MIN_FAILURES
+  minAttempts: number = DEAD_TARGET_MIN_ATTEMPTS
 ): DeadTarget[] {
   const byKey = new Map<string, ScheduledTarget>();
   for (const t of targets) byKey.set(keyOf(t.type, t.target), t);
 
-  const seen = new Map<string, { failures: number; lastFailureAt: string }>();
+  // Attempts, not just failures: the rule is a rate, so every row for the board counts.
+  const seen = new Map<string, { attempts: number; failures: number; lastFailureAt: string }>();
   for (const row of evidence) {
-    if (!FAILED_READ_REASONS.has(row.completeness_reason ?? "")) continue;
     const k = keyOf(row.source, row.board);
-    const cur = seen.get(k);
-    if (!cur) seen.set(k, { failures: 1, lastFailureAt: row.created_at });
-    else {
+    const cur = seen.get(k) ?? { attempts: 0, failures: 0, lastFailureAt: "" };
+    cur.attempts += 1;
+    if (FAILED_READ_REASONS.has(row.completeness_reason ?? "")) {
       cur.failures += 1;
       if (row.created_at > cur.lastFailureAt) cur.lastFailureAt = row.created_at;
     }
+    seen.set(k, cur);
   }
 
   const dead: DeadTarget[] = [];
   for (const [k, s] of seen) {
-    if (s.failures < minFailures) continue;
+    if (s.attempts < minAttempts) continue;
+    if (s.failures !== s.attempts) continue; // one success means the target works
     const t = byKey.get(k);
     if (!t || t.enabled === false) continue;
     dead.push({ id: t.id, source: t.type, board: t.target, failures: s.failures, lastFailureAt: s.lastFailureAt });
@@ -122,8 +136,10 @@ export function deadTargetAnnotations(dead: DeadTarget[], newDead: DeadTarget[])
     return {
       level: isNew ? ("error" as const) : ("warning" as const),
       message: `${
-        isNew ? "[DEAD-TARGET-ALERT] newly dead enabled target" : "[DEAD-TARGET-BASELINE] known dead, still enabled"
-      }: ${d.id} (${d.source}/${d.board}) - ${d.failures} failed fetches, last ${d.lastFailureAt}`,
+        isNew
+          ? "[DEAD-TARGET-ALERT] enabled target that failed on every attempt"
+          : "[DEAD-TARGET-BASELINE] enabled target that failed on every attempt, already in the baseline"
+      }: ${d.id} (${d.source}/${d.board}) - ${d.failures} failed attempts, last ${d.lastFailureAt}`,
     };
   });
 }

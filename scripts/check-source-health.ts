@@ -103,7 +103,9 @@ async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise
  * while their APIs answered 200. So each candidate is probed once against the provider's own list
  * endpoint, and only a 404 or 410 fails the gate.
  */
-const DEAD_TARGET_WINDOW_HOURS = 24;
+// 7 days, not 24 hours: a board is attempted about once a day, so a 24-hour window can never see two
+// attempts, let alone a 100%-failing record. See DEAD_TARGET_MIN_ATTEMPTS.
+const DEAD_TARGET_WINDOW_HOURS = 7 * 24;
 const EVIDENCE_PAGE_SIZE = 1000;
 const EVIDENCE_MAX_ROWS = 200_000;
 
@@ -432,9 +434,9 @@ async function main() {
       );
     }
     if (newDead.length) {
-      const list = newDead.map((d) => `${d.id} (${d.failures} failed fetches, last ${d.lastFailureAt})`).join("; ");
-      console.error(`[DEAD-TARGET-ALERT] newly dead enabled targets: ${list}`);
-      await emailAlert("degraded", `newly dead targets still enabled: ${newDead.map((d) => d.id).join(", ")}`);
+      const list = newDead.map((d) => `${d.id} (${d.failures} failed attempts, last ${d.lastFailureAt})`).join("; ");
+      console.error(`[DEAD-TARGET-ALERT] enabled targets that failed on every attempt: ${list}`);
+      await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
       process.exit(1);
     }
   }
