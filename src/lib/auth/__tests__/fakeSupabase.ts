@@ -181,5 +181,8 @@ export function seedCompletedAccount(db: ReturnType<typeof createFakeSupabase>, 
     target_roles: ["Engineer"],
   });
   db.insert("candidate_profiles", { user_id: userId, confirmed_at: "2026-11-01T00:00:00.000Z", skills: ["ts"], deleted_at: null });
-  db.insert("user_preferences", { user_id: userId, onboarding_completed: true, deleted_at: null });
+  // roles are part of what "completed" means since 26 Dec 2026: the feed is built from them, and a preferences row
+  // without any is the marker-only shape a broken save leaves behind (see
+  // __tests__/onboardingPreferencesPrecondition.test.ts). A finished account in production always has at least one.
+  db.insert("user_preferences", { user_id: userId, onboarding_completed: true, roles: ["Engineer"], deleted_at: null });
 }

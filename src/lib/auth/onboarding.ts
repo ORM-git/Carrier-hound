@@ -35,6 +35,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createLogger } from "@/lib/observability/logger";
 import { getValidReturnUrl } from "./returnTo";
 import { presenceFromRows } from "@/lib/resume/presenceRules";
+import { onboardingStateFromSignals, type AccountOnboardingState } from "./onboardingSignals";
 
 const log = createLogger({ context: { module: "auth/onboarding" } });
 
@@ -86,7 +87,7 @@ async function selectLiveRow(supabase: any, table: string, columns: string, user
  * partially deleted account never count. public.profiles has no deleted_at column (migration 20261114b);
  * the deletion handler removes the profiles row before any soft delete, so a stale marker cannot survive.
  */
-export type AccountOnboardingState = "completed" | "incomplete" | "unknown";
+export type { AccountOnboardingState };
 
 /**
  * The one evaluator, with the certainty of its answer kept.
@@ -140,7 +141,52 @@ export async function evaluateAccountOnboarding(
     }
   }
 
+  // 0. public.user_preferences (live rows only). Read FIRST, because it decides what the rest is worth.
+  //
+  // Measured 16-25 Dec 2026: 12 of 17 accounts created after the payment-first funnel shipped had a resume and no
+  // preferences row, and every one of them was served the real feed. The feed is built from this row - roles are its
+  // relevance predicate, country/country_code are its bound - so with no row it fell through to the newest 500 jobs
+  // corpus-wide, scored against a resume, every card on the 35 display floor. A resume, a legacy name or a stored
+  // parse is onboarding WORK; it is not the preferences the feed needs. So this row is a precondition for every leg
+  // below, not one more signal beside them.
+  let preferencesRow: any = null;
+  let preferencesReadFailed = false;
+  try {
+    const { data, error } = await supabase
+      .from("user_preferences")
+      .select("user_id, onboarding_completed, roles, deleted_at")
+      .eq("user_id", userId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (error && isMissingDeletedAtColumn(error)) {
+      const legacy = await supabase
+        .from("user_preferences")
+        .select("user_id, onboarding_completed, roles")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (legacy.error) preferencesReadFailed = true;
+      else preferencesRow = legacy.data && !legacy.data.deleted_at ? legacy.data : null;
+    } else if (error) {
+      preferencesReadFailed = true;
+    } else {
+      preferencesRow = data && !data.deleted_at ? data : null;
+    }
+  } catch (err) {
+    log.warn("Error querying user_preferences for onboarding check", { error: err });
+    preferencesReadFailed = true;
+  }
+  if (preferencesReadFailed) uncertain = true;
+
+  // A row is not enough on its own: the completion marker writes one carrying user_id, onboarding_completed and
+  // updated_at and nothing else (markAccountOnboardingCompleted), and an account holding only that has no roles for
+  // the feed to rank with - the same broken feed by another route.
+  const hasFeedPreferences = Boolean(
+    preferencesRow && Array.isArray(preferencesRow.roles) && preferencesRow.roles.length > 0
+  );
+  const preferencesCompleted = preferencesRow?.onboarding_completed === true;
+
   // 1. public.profiles (no deleted_at column)
+  let profileCompleted = false;
   try {
     const { data: profile, error } = await supabase
       .from("profiles")
@@ -152,16 +198,11 @@ export async function evaluateAccountOnboarding(
       log.warn("Error querying profiles for onboarding check", { code: error.code });
       uncertain = true;
     } else if (profile) {
-      if (profile.onboarding_completed_at) {
-        return "completed";
-      }
       const hasSubstantiveProfile = Boolean(
         (profile.full_name && String(profile.full_name).trim().length > 0) ||
           (Array.isArray(profile.target_roles) && profile.target_roles.length > 0)
       );
-      if (hasSubstantiveProfile) {
-        return "completed";
-      }
+      profileCompleted = Boolean(profile.onboarding_completed_at) || hasSubstantiveProfile;
     }
   } catch (err) {
     log.warn("Error querying profiles for onboarding check", { error: err });
@@ -169,6 +210,7 @@ export async function evaluateAccountOnboarding(
   }
 
   // 2. public.candidate_profiles (live rows only)
+  let candidateCompleted = false;
   try {
     const candidate = await selectLiveRow(
       supabase,
@@ -177,34 +219,20 @@ export async function evaluateAccountOnboarding(
       userId
     );
     if (candidate) {
-      const hasSubstantiveCandidate = Boolean(
+      candidateCompleted = Boolean(
         candidate.confirmed_at ||
           (Array.isArray(candidate.skills) && candidate.skills.length > 0) ||
           (candidate.raw_resume_text && String(candidate.raw_resume_text).trim().length > 0) ||
           (Array.isArray(candidate.experience_json) && candidate.experience_json.length > 0)
       );
-      if (hasSubstantiveCandidate) {
-        return "completed";
-      }
     }
   } catch (err) {
     log.warn("Error querying candidate_profiles for onboarding check", { error: err });
     uncertain = true;
   }
 
-  // 3. public.user_preferences (live rows only). STRICT: onboarding_completed === true; partial answers do not count.
-  try {
-    const prefs = await selectLiveRow(supabase, "user_preferences", "user_id, onboarding_completed", userId);
-    if (prefs && prefs.onboarding_completed === true) {
-      return "completed";
-    }
-  } catch (err) {
-    log.warn("Error querying user_preferences for onboarding check", { error: err });
-    uncertain = true;
-  }
-
-  // 4. Onboarding Step 2 resume (upload pointer or parsed profile). Read last, so it only decides the case
-  // where nothing above answered: a resume uploaded at Step 2 counts as onboarding work on its own.
+  // 3. Onboarding Step 2 resume (upload pointer or parsed profile). The last kind of onboarding WORK.
+  let resumeCompleted = false;
   try {
     const [uploadRes, profileRes] = await Promise.all([
       supabase.from("onboarding_resume_uploads").select("storage_path").eq("user_id", userId).maybeSingle(),
@@ -224,14 +252,21 @@ export async function evaluateAccountOnboarding(
     // cannot score them. `usable` is the flag the type already draws this line with - parsed, and belonging to the
     // file that is currently on record - so a failed parse keeps hasUpload (the review screen still names the file)
     // and stops counting as work done here.
-    if (presence.usable) return "completed";
+    resumeCompleted = presence.usable;
   } catch (err) {
     log.warn("Error querying the onboarding resume for onboarding check", { error: err });
   }
 
-  
-
-  return uncertain ? "unknown" : "incomplete";
+  // The decision lives in onboardingSignals.ts so it can be tested without a database. Same fail-open rule as
+  // before: a read that failed answers "unknown", and every gate treats "unknown" as "do not block".
+  return onboardingStateFromSignals({
+    hasFeedPreferences,
+    preferencesCompleted,
+    profileCompleted,
+    candidateCompleted,
+    resumeCompleted,
+    readFailed: uncertain,
+  });
 }
 
 /**

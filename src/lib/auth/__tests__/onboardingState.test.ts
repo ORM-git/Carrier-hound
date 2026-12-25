@@ -32,6 +32,9 @@ describe("evaluateAccountOnboarding", () => {
   it("a failed profile read still completes when another source shows a finished account", async () => {
     const db = createFakeSupabase({ failTables: { profiles: { message: "connection reset" } } });
     db.insert("candidate_profiles", { user_id: "u-resume", skills: ["typescript"], deleted_at: null });
+    // Since 26 Dec 2026 a finished account also holds the preferences its feed is built from; without that row this
+    // fixture would be the resume-only account the 16 Dec regression produced.
+    db.insert("user_preferences", { user_id: "u-resume", onboarding_completed: true, roles: ["Engineer"], deleted_at: null });
     expect(await evaluateAccountOnboarding(db.client, "u-resume")).toBe("completed");
   });
 

@@ -35,6 +35,11 @@ function chainFor(table: string) {
     // A finished account holds a readable resume too (22 Dec: the feed gate now asks). Without these two rows the
     // fixture would be an account that completed onboarding with nothing to score, which the gate sends back to the
     // resume step - and this cell would then be measuring the resume gate instead of the paid one.
+    // ...and the preferences the feed is built from. A finished account in production always has roles here; without
+    // this row the fixture is a resume-only account, which since 26 Dec 2026 is not a finished account at all.
+    if (db.mode === "completed" && table === "user_preferences") {
+      return { data: { user_id: READER.id, onboarding_completed: true, roles: ["Engineer"], deleted_at: null }, error: null };
+    }
     if (db.mode === "completed" && table === "onboarding_resume_uploads") {
       return { data: { storage_path: POINTER }, error: null };
     }
