@@ -35,16 +35,36 @@ const SECRET = "whsec_payment_analytics_test";
 
 function mockDb(order: any, rpcResult: any) {
   const rpc = vi.fn(async () => ({ data: rpcResult, error: null }));
+  const seen = new Set<string>();
   const from = (table: string) => {
     const chain: any = {
       select: () => chain,
+      is: () => chain,
+      delete: () => {
+        const del: any = {
+          eq: (_k: string, v: any) => {
+            seen.delete(v);
+            return del;
+          },
+          then: (resolve: any) => resolve({ data: null, error: null }),
+        };
+        return del;
+      },
       eq: () => chain,
       order: () => chain,
       limit: () => chain,
       maybeSingle: async () => ({ data: table === "payment_orders" ? order : null, error: null }),
       update: () => chain,
       upsert: async () => ({ error: null }),
-      insert: async () => ({ error: null }),
+      insert: (row: any) => {
+        const claimedId = row?.event_id ?? "evt_claim";
+        const duplicate = seen.has(claimedId);
+        seen.add(claimedId);
+        const claimResult = duplicate ? { data: [], error: null } : { data: [{ event_id: claimedId }], error: null };
+        const pending: any = Promise.resolve(claimResult);
+        pending.select = () => Promise.resolve(claimResult);
+        return pending;
+      },
       then: (resolve: any) => resolve({ data: null, error: null }),
     };
     return chain;
@@ -273,6 +293,17 @@ describe("Netlify webhook: payment_completed is a server-side billing fact", () 
     const from = (table: string) => {
       const chain: any = {
         select: () => chain,
+        is: () => chain,
+        delete: () => {
+          const del: any = {
+            eq: (_k: string, v: any) => {
+              delivered.delete(v);
+              return del;
+            },
+            then: (resolve: any) => resolve({ data: null, error: null }),
+          };
+          return del;
+        },
         eq: () => chain,
         order: () => chain,
         limit: () => chain,
@@ -290,9 +321,14 @@ describe("Netlify webhook: payment_completed is a server-side billing fact", () 
           if (table === "webhook_events") delivered.add(row?.event_id ?? "evt_dup_1");
           return { error: null };
         },
-        insert: async (row: any) => {
-          if (table === "webhook_events") delivered.add(row?.event_id ?? "evt_dup_1");
-          return { error: null };
+        insert: (row: any) => {
+          const claimedId = row?.event_id ?? "evt_dup_1";
+          const duplicate = table === "webhook_events" && delivered.has(claimedId);
+          if (table === "webhook_events") delivered.add(claimedId);
+          const claimResult = duplicate ? { data: [], error: null } : { data: [{ event_id: claimedId }], error: null };
+          const pending: any = Promise.resolve(claimResult);
+          pending.select = () => Promise.resolve(claimResult);
+          return pending;
         },
         then: (resolve: any) => resolve({ data: null, error: null }),
       };
@@ -359,6 +395,8 @@ describe("Netlify webhook: payment_completed is a server-side billing fact", () 
     const from = (table: string) => {
       const chain: any = {
         select: () => chain,
+        is: () => chain,
+        delete: () => chain,
         eq: () => chain,
         order: () => chain,
         limit: () => chain,
@@ -368,7 +406,12 @@ describe("Netlify webhook: payment_completed is a server-side billing fact", () 
             : { data: null, error: null },
         update: () => chain,
         upsert: async () => ({ error: null }),
-        insert: async () => ({ error: null }),
+        insert: (row: any) => {
+          const claimResult = { data: [{ event_id: row?.event_id ?? "evt_claim" }], error: null };
+          const pending: any = Promise.resolve(claimResult);
+          pending.select = () => Promise.resolve(claimResult);
+          return pending;
+        },
         then: (resolve: any) => resolve({ data: null, error: null }),
       };
       return chain;
