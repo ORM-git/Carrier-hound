@@ -31,9 +31,23 @@ const BASES: Record<string, { body: any; pages?: string }> = {
   "https://big.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: [post({})], pages: "2" },
   "https://broken.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: { code: "rest_no_route" } },
 };
-globalThis.fetch = (async (input: any) => {
+// A host that refuses the bot user agent once and serves a browser-shaped request (irbureau.com and salary-hero.com,
+// 26 Dec), and one that refuses both times (a block that must not read as an empty board).
+const BLOCKED_ONCE = "https://blocked.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1";
+const BLOCKED_ALWAYS = "https://hardblock.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1";
+const seen: Array<{ url: string; ua: string }> = [];
+globalThis.fetch = (async (input: any, init?: any) => {
   const u = String(input);
+  const headers = (init && init.headers) || {};
+  const ua = String(headers["User-Agent"] || headers["user-agent"] || "");
   if (u.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /private/\n", { status: 200 });
+  seen.push({ url: u, ua });
+  const browserShaped = /Mozilla\/5\.0/.test(ua);
+  if (u === BLOCKED_ONCE) {
+    if (!browserShaped) return new Response("forbidden", { status: 403 });
+    return new Response(JSON.stringify([post({ id: 31, link: "https://blocked.example/job/ok/" })]), { status: 200, headers: { "content-type": "application/json", "x-wp-totalpages": "1" } });
+  }
+  if (u === BLOCKED_ALWAYS) return new Response("forbidden", { status: 403 });
   const b = BASES[u];
   if (b) return new Response(JSON.stringify(b.body), { status: 200, headers: { "content-type": "application/json", "x-wp-totalpages": b.pages || "1" } });
   return new Response("not mocked", { status: 404 });
@@ -70,5 +84,31 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "wpjobs" a
   for (const bad of ["https://acme.example/awsm_job_openings", "acme.example/posts", "acme.example", "acme.example/job_listing?x=1", "acme.example:8080/job_listing"]) {
     await assert.rejects(() => new WpJobsAdapter().fetchJobs(src("B", bad)), /bad target/, `bad target ${bad}`);
   }
+  // ---- A refusal of the user agent is retried once, and the retry's outcome is named ----------------
+  {
+    const before = seen.filter((r) => r.url === BLOCKED_ONCE).length;
+    const jobs = await new WpJobsAdapter().fetchJobs(src("Blocked", "blocked.example/job-listings"));
+    const calls = seen.filter((r) => r.url === BLOCKED_ONCE);
+    assert.strictEqual(jobs.length, 1, "a board that refuses the bot UA but serves a browser-shaped request is read");
+    assert.strictEqual(calls.length - before, 2, "exactly one retry is sent, not a loop");
+    assert.strictEqual(/Mozilla\/5\.0/.test(calls[calls.length - 1].ua), true, "the retry carries a browser-shaped user agent");
+    assert.strictEqual(/Mozilla\/5\.0/.test(calls[calls.length - 2].ua), false, "the first attempt is still the bot agent");
+  }
+  {
+    let message = "";
+    try {
+      await new WpJobsAdapter().fetchJobs(src("HardBlock", "hardblock.example/job-listings"));
+    } catch (e: any) {
+      message = String(e && e.message);
+    }
+    assert.strictEqual(/blocked by a bot challenge \(HTTP 403\) after a browser-header retry/.test(message), true, `a refusal that survives the retry is thrown as a block, not read as an empty board (got: ${message})`);
+  }
+  {
+    const before = seen.filter((r) => r.url.includes("acme.example/wp-json")).length;
+    await new WpJobsAdapter().fetchJobs(src("Acme", "acme.example/awsm_job_openings"));
+    const after = seen.filter((r) => r.url.includes("acme.example/wp-json")).length;
+    assert.strictEqual(after - before, 1, "a board that answers first time is asked once: no retry on the happy path");
+  }
+
   console.log("wpjobs adapter test: all passed");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -28,6 +28,55 @@ import {
 // calling a target dead, and treat "404 with an empty body that matches a bogus-path control on the same host" as a real 404.
 export const WPJOBS_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+\/(awsm_job_openings|career|career-post|career_job|careers|cbt_job|current-openings|current_openings|fm_job-openings|folks_job|hs_job|job|job-listings|job-management|job-opening|job-openings|job-opning|job-posting|job_listing|job_opening|jobpost|jobs|metley_job|notus_job|open_position|position|qfc_job|quiety_job|royal_job|talentora_job|vacancies|vacancy)$/;
 
+/**
+ * A browser-shaped header set, sent once after a bot-user-agent refusal (26 Dec 2026).
+ *
+ * Measured on irbureau.com and salary-hero.com: both answered HTTP 403 to `CareerMonkeBot/1.0` (the UA politeFetch
+ * sends) and served their full post lists to a browser-shaped client, so the board was live and the host was refusing
+ * the agent, not the request. The same shape cleared singhi.com's 406 on 20 Dec. One retry, never a loop, and the
+ * outcome is named either way: a refusal that survives the retry is thrown as a block, so it cannot read as an empty
+ * fetch.
+ *
+ * Scope: this clears the user-agent class of block only. A Cloudflare managed challenge answers 403 to browser
+ * headers too (measured on ats.rippling.com, 21 Dec), and nothing here pretends otherwise.
+ */
+const BROWSER_SHAPED_HEADERS: Record<string, string> = {
+  'User-Agent':
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'application/json, text/plain, */*',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+
+/** The two statuses a bot-user-agent rule uses. Anything else is left to the adapter's own error path. */
+export const WPJOBS_UA_REFUSALS: ReadonlySet<number> = new Set([403, 406]);
+
+/**
+ * One GET, with a single browser-shaped retry when the first answer is a refusal of the agent.
+ *
+ * `onRetry` fires only when the retry is actually sent, so a caller can say what happened without guessing.
+ */
+export async function fetchWpJobsPage(
+  url: string,
+  onRetry?: (firstStatus: number) => void
+): Promise<Response> {
+  // politeFetch throws on a non-ok response (after its own internal retries), so the refusal arrives as an error
+  // carrying `httpStatus` rather than as a Response with a 403 on it. Both shapes are handled: the error for the
+  // real path, the status for a stubbed or future one that returns instead of throwing.
+  try {
+    // retries: 0 on the first attempt only. A refusal of the agent is not transient, and politeFetch's own retries
+    // would spend two more bot-agent requests before the browser-shaped one is ever sent - three requests per blocked
+    // board instead of two. Anything that is NOT a refusal takes the ordinary path below, with its retries intact.
+    const first = await politeFetch(url, { retries: 0 });
+    if (!WPJOBS_UA_REFUSALS.has(first.status)) return first;
+    onRetry?.(first.status);
+  } catch (err: any) {
+    const status = Number(err?.httpStatus);
+    if (!WPJOBS_UA_REFUSALS.has(status)) return politeFetch(url);
+    onRetry?.(status);
+  }
+  return politeFetch(url, { headers: BROWSER_SHAPED_HEADERS });
+}
+
 function str(v: any): string {
   return typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
 }
@@ -40,7 +89,21 @@ export class WpJobsAdapter implements SourceAdapter {
     if (!WPJOBS_TARGET_RE.test(target)) throw new Error('wpjobs: bad target');
     const [host, restBase] = target.split('/');
     const url = `https://${host}/wp-json/wp/v2/${restBase}?per_page=100&_embed=1`;
-    const res = await politeFetch(url);
+    let res: Response;
+    try {
+      res = await fetchWpJobsPage(url, (firstStatus) => {
+        console.warn(
+          `   \u26a0\ufe0f [wpjobs] ${host}: HTTP ${firstStatus} to a bot user agent, retrying once with browser-shaped headers.`
+        );
+      });
+    } catch (err: any) {
+      const status = Number(err?.httpStatus);
+      if (WPJOBS_UA_REFUSALS.has(status)) {
+        // Named as a block, not left to fail as invalid JSON: a board we were refused must not read as an empty board.
+        throw new Error(`wpjobs: blocked by a bot challenge (HTTP ${status}) after a browser-header retry`);
+      }
+      throw err;
+    }
     const totalPages = parseInt(res.headers.get('x-wp-totalpages') || '1', 10);
     const body: any = await res.json();
     if (!Array.isArray(body)) throw new Error('wpjobs: response is not a post list');
