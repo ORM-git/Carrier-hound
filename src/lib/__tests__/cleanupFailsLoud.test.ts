@@ -16,13 +16,27 @@ function fakeClient(opts: { expiryError?: Failure; purgeError?: Failure; deleteE
     { id: "job-1", title: "Role 1", company: "Acme", source: "greenhouse", source_type: "ats", last_seen_at: daysAgo(90), posted_at: daysAgo(90), expires_at: null },
   ];
   const purged = [
-    { id: "job-9", title: "Old role", company: "Acme", source: "greenhouse", last_seen_at: daysAgo(60), status: "expired" },
+    // source_id + a complete evidence row below, because the purge now has two guards in front of the delete and this
+    // file is about what happens AFTER them: a row with no proven read, or a row a reader holds, never reaches the
+    // delete, so a fake without those two facts would test the guards instead of the failure it names.
+    { id: "job-9", title: "Old role", company: "Acme", source: "greenhouse", source_id: "greenhouse:acme", last_seen_at: daysAgo(60), status: "expired" },
   ];
+  const evidence = { source: "greenhouse", board: "acme", complete: true, completeness_reason: "complete", finished_at: daysAgo(1) };
   let expiryServed = false;
   let purgeServed = false;
 
   const supabase: any = {
-    from: () => ({
+    from: (table?: string) => {
+      if (table === "job_fetch_evidence") {
+        const chain: any = { select: () => chain, gte: () => chain, in: () => chain, order: () => chain, range: async () => ({ data: [evidence], error: null }) };
+        return chain;
+      }
+      if (table === "saved_jobs" || table === "applications") {
+        // Nobody holds these rows: the guard passes them through, so the cells below are about the purge itself.
+        const chain: any = { select: () => chain, in: () => chain, is: () => chain, order: () => chain, range: async () => ({ data: [], error: null }) };
+        return chain;
+      }
+      return ({
       select: () => {
         const chain: any = {
           eq: () => chain,
@@ -55,7 +69,8 @@ function fakeClient(opts: { expiryError?: Failure; purgeError?: Failure; deleteE
       },
       update: () => ({ in: async () => ({ error: null }) }),
       delete: () => ({ in: async () => ({ error: opts.deleteError ?? null }) }),
-    }),
+      });
+    },
   };
   return supabase;
 }
