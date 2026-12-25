@@ -1261,6 +1261,58 @@ async function runTests() {
   // 12. Negative Control Subprocess Verification
   // ---------------------------------------------------------------------------
   console.log('\n12. Running negative control subprocess to verify non-zero exit on assertion failures...');
+  // ---------------------------------------------------------------------------
+  // Ashby: what the response LISTED vs what the adapter returned (23 Dec). Ingest used to pass the same number in both
+  // slots, so "every job mapped" was true by construction and a listed posting dropped for a missing title or link still
+  // recorded a complete read.
+  // ---------------------------------------------------------------------------
+  console.log('\nAshby: the fetched count is what the response listed, not what the adapter returned...');
+  const { buildSourceRunEvidence } = await import('../src/lib/ingestion/sourceRunEvidence');
+  const prevFetchAshby = globalThis.fetch;
+  let ashbyBody: any = { jobs: [] };
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+    if (u.startsWith('https://api.ashbyhq.com/posting-api/job-board/')) {
+      return new Response(JSON.stringify(ashbyBody), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const { AshbyAdapter } = await import('./adapters/ashby');
+    const listed = (id: string, over: any = {}) => ({ id, title: 'Engineer ' + id, jobUrl: 'https://jobs.ashbyhq.com/acme/' + id, isListed: true, ...over });
+    const run = async (jobs: any[]) => {
+      ashbyBody = { jobs };
+      const report: any = { pages: [], reportedTotal: null };
+      const rows = await new AshbyAdapter().fetchJobs({ id: 'acme', name: 'Acme (Ashby)', type: 'ashby' as any, target: 'acme', enabled: false }, { report } as any);
+      const fetched = report.pages.length ? report.pages.reduce((n: number, p: any) => n + (p.jobsReturned || 0), 0) : rows.length;
+      const evidence = buildSourceRunEvidence({
+        source: 'ashby', board: 'acme', startedAt: '2026-12-23T00:00:00.000Z', finishedAt: '2026-12-23T00:00:10.000Z',
+        outcome: { ok: true, fetched, mapped: rows.length }, report: report as any,
+      } as any);
+      return { rows, report, evidence, fetched };
+    };
+
+    // A clean board: everything listed is returned.
+    const clean = await run([listed('a'), listed('b'), listed('c')]);
+    assert(clean.rows.length === 3 && clean.fetched === 3, 'ashby: a clean board lists and returns the same three', [clean.rows.length, clean.fetched]);
+    assert(clean.evidence.completeness.complete === true, 'ashby: a clean board is a complete read', clean.evidence.completeness);
+
+    // One listed posting with no title or link: dropped by the adapter, and the read must not call itself complete.
+    const dropped = await run([listed('a'), listed('b'), { id: 'c', title: '', isListed: true }, listed('d')]);
+    assert(dropped.rows.length === 3 && dropped.fetched === 4, 'ashby: a dropped listed posting is still counted as fetched', [dropped.rows.length, dropped.fetched]);
+    assert(dropped.evidence.completeness.complete === false, 'ashby: dropping a listed posting is not a complete read', dropped.evidence.completeness);
+    assert(dropped.evidence.mappedJobs === 3 && dropped.evidence.completeness.reason === 'total_mismatch', 'ashby: the evidence says which numbers disagreed', [dropped.evidence.mappedJobs, dropped.evidence.completeness]);
+
+    // An unlisted posting is not a gap: the board does not list it, so it is not part of what was fetched.
+    const unlisted = await run([listed('a'), listed('b'), listed('c'), { id: 'u', title: 'Hidden', jobUrl: 'https://jobs.ashbyhq.com/acme/u', isListed: false }]);
+    assert(unlisted.rows.length === 3 && unlisted.fetched === 3, 'ashby: an unlisted posting is not counted as fetched', [unlisted.rows.length, unlisted.fetched]);
+    assert(unlisted.report.unlistedRows === 1, 'ashby: the unlisted count is reported, not silently dropped', unlisted.report.unlistedRows);
+    assert(unlisted.evidence.completeness.complete === true, 'ashby: an unlisted posting does not make the read incomplete', unlisted.evidence.completeness);
+  } finally {
+    globalThis.fetch = prevFetchAshby;
+  }
+
   const negResult = spawnSync('npx', ['tsx', 'scripts/test-ats-adapters.ts', '--negative-control'], {
     encoding: 'utf-8',
     shell: true,
