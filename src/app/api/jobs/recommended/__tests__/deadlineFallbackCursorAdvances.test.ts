@@ -24,7 +24,10 @@ const NOW = Date.UTC(2026, 11, 25, 2, 0, 0);
 /** Newest first, distinct posted_at per row so the keyset can separate them. */
 function jobRows(n = TOTAL_ROWS) {
   return Array.from({ length: n }, (_, i) => ({
-    id: `job-${String(i + 1).padStart(3, "0")}`,
+    // A ROW id, not a label: parseFeedTailCursor rejects anything that is not a UUID (feedTailCursor.ts:72,
+    // FEED_TAIL_ID), so a cursor minted over "job-025" reads back as no cursor - the keyset is never applied and the
+    // page repeats. That is what the first red head of this file was, and it was the fixture, not the arm.
+    id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
     title: `Engineer ${i + 1}`,
     company: `Company ${i + 1}`,
     company_id: `co_${i + 1}`,
@@ -131,7 +134,14 @@ describe("a degraded page still advances (25 Dec 2026)", () => {
     // The rows page 1 served must not come back: the keyset starts below the last row page 1 served.
     expect(pageTwo.filter((id: string) => pageOne.includes(id))).toEqual([]);
     // The remaining five rows are the ones below the anchor.
-    expect(pageTwo).toEqual(["job-029", "job-030"]);
+    // 30 rows, page 1 serves 25, so the five below the anchor are 026-030 - the whole remainder, in order.
+    expect(pageTwo).toEqual([
+      "00000000-0000-4000-8000-000000000026",
+      "00000000-0000-4000-8000-000000000027",
+      "00000000-0000-4000-8000-000000000028",
+      "00000000-0000-4000-8000-000000000029",
+      "00000000-0000-4000-8000-000000000030",
+    ]);
     // And the cursor moves, so a third request cannot land back on page two.
     expect(second.body.nextCursor).not.toBe(first.body.nextCursor);
   });
