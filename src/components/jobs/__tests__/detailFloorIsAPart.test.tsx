@@ -11,7 +11,9 @@ import type { LiveJob } from "@/lib/jobs/service";
 import type { CandidateProfile } from "@/lib/resume/types";
 import { floorPartValue } from "@/lib/jobs/floorPart";
 
-vi.mock("next/link", () => ({ default: ({ href, children, ...p }: any) => <a href={typeof href === "string" ? href : "#"} {...p}>{children}</a> }));
+// A real path as the fallback, not "#": jsx-a11y/anchor-is-valid rejects a bare fragment, and a fixture that can be
+// valid should be. The mock only needs to render an anchor with the label the cell reads.
+vi.mock("next/link", () => ({ default: ({ href, children, ...p }: any) => <a href={typeof href === "string" ? href : "/jobs"} {...p}>{children}</a> }));
 vi.mock("@/components/CookieNotice", () => ({ useCookieNoticeHeight: () => 0 }));
 vi.mock("@/components/CompanyLogo", () => ({ default: () => <div aria-hidden="true" /> }));
 
