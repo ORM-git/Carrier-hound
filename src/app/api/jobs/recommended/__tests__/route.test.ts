@@ -4719,6 +4719,48 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(rungReads.length).toBeGreaterThan(0);
   });
 
+  it("reaches a job by its work model without ever reading job_locations", async () => {
+    // Property pin (26 Dec 2026). Production has 50,481 active jobs with no `job_locations` row, and the worry was
+    // that the work-model filter joins through that table and silently drops one job in fifteen. It does not: the
+    // filter reads `jobs.remote_scope` on the row itself. This cell holds both halves - the row is served, and no read
+    // in the request touches `job_locations`, so a future join that would drop those rows goes red here.
+    const remoteRow = row("wm-remote", "Software Engineer", {
+      category: "software", status: "active", is_active: true, remote: true, is_remote: true,
+      remote_scope: "remote", remote_eligibility: "worldwide",
+    });
+    useRows([remoteRow]);
+    state.reads = [];
+    const { ids } = await ask("&workModel=remote");
+    expect(ids).toContain("wm-remote");
+    expect(
+      state.reads.some((r) => String(r.table).includes("job_locations")),
+      "the work-model filter started reading job_locations; a job with no row there would be dropped"
+    ).toBe(false);
+  });
+
+  it("treats job_type 'job' as a full-time row and not as its own bucket", async () => {
+    // Pin (26 Dec 2026), not a fix. `UNSTATED_JOB_TYPE = "job"` (src/lib/jobs/jobFilters.ts:60) is admitted by the
+    // Full-time selection only, with the trade written down at :54-60: a posting that states nothing is far more often
+    // full-time than part-time, and a genuine part-time role stored as `job` is unreachable under Part-time.
+    //
+    // The upstream problem is the data, not the filter: 53.2% of rows carry the literal `job`, so Part-time filters a
+    // 2.4% bucket. That is an extraction defect being measured separately, and this cell exists so nobody "fixes" the
+    // filter to compensate for it - the moment `job` starts matching Part-time, this goes red and the change has to be
+    // deliberate.
+    const unstated = row("jt-job", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "job" });
+    const partTime = row("jt-part", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "part-time" });
+    // A row that genuinely says full-time, so the Full-time page is not empty: an empty page steps the ladder, the
+    // job_type rung drops the filter, and then this cell would pass whatever the constant said.
+    const fullTimeRow = row("jt-full", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "full-time" });
+    useRows([unstated, partTime, fullTimeRow]);
+    const fullTime = await ask("&jobType=full-time");
+    expect(fullTime.ids).toContain("jt-full");
+    expect(fullTime.ids).toContain("jt-job");
+    const part = await ask("&jobType=part-time");
+    expect(part.ids).toContain("jt-part");
+    expect(part.ids, "a row that states no type must not answer a Part-time filter").not.toContain("jt-job");
+  });
+
   it("does not plan the legacy category rung for a job-function pick", async () => {
     // A pick from the sheet is not the legacy `?category=` filter. It steps the job_function rung, which drops the pick
     // and names itself on the row; the legacy category rung stays unplanned here, because the rung that gives way has
