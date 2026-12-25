@@ -58,6 +58,12 @@ import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec } fro
 
 export interface LiveJob {
   id: string;
+  /**
+   * Row 334: what the server's own read of the posting body came to. `empty` means the read succeeded and nothing is
+   * stored; `unavailable` means the read itself failed, and the page must not describe that as a posting without text.
+   * Absent on payloads built before the state existed, which keep the older sentence rather than guess.
+   */
+  descriptionState?: "complete" | "snippet" | "empty" | "unavailable";
   isExpired?: boolean;
   status?: string;
   title: string;

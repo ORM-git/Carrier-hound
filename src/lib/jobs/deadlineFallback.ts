@@ -26,7 +26,7 @@ import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edg
 import { eligibilityIndexedFilter } from "@/lib/jobs/eligibilityPredicate";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
-import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
+import { readStoredDescriptions, resolveDescriptionRead, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
@@ -669,13 +669,16 @@ export async function cheapDegradedResponse(
     const servedOrdered = windowScored.map((entry) => entry.row);
     // The posting text, from the table this path already reads for the score and from `job_descriptions` when the
     // column is empty - the same rule `resolveDescription` gives the ranked feed and search, so the three paths agree.
+    const descIds = servedOrdered.map((r: any) => String(r.id)).filter(Boolean);
     const descRead = servedOrdered.length > 0
       ? await withinBudget(
-          loadJobDescriptionsMap(admin, servedOrdered.map((r: any) => String(r.id)).filter(Boolean)),
+          readStoredDescriptions(admin, descIds),
           Math.min(DESCRIPTION_HYDRATE_MS, fallbackRoomMs())
         )
       : null;
-    const descMap = descRead ?? new Map<string, string>();
+    // A budget that ran out used to hand back an empty map, which this path then served as "no description" on every
+    // row. It is now `unavailable` per id, so the page can word the absence for what it is.
+    const descMap = descRead ?? unavailableStoredMap(descIds);
     const openRowSet = new Set(openRowIdsForPage(servedOrdered, { enabled: opensRows, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
     const jobs = servedOrdered.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
@@ -695,6 +698,7 @@ export async function cheapDegradedResponse(
         scoreBasis: scoreBasisOf(rowScore),
       };
       const salaryText = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "";
+      const descriptionRead = resolveDescriptionRead(row.description, descMap.get(String(row.id)));
       return withLockedFields(proShape ? {
       id: row.id,
       title: row.title || "Untitled Position",
@@ -714,7 +718,8 @@ export async function cheapDegradedResponse(
       directSource: Boolean(row.verified ?? true),
       applyUrl: row.apply_url || "",
       applyDestination: classifyApplyDestination(row.apply_url || ""),
-      description: resolveDescription(row.description, descMap.get(String(row.id))),
+      description: descriptionRead.text,
+      descriptionState: descriptionRead.state,
       skills: [],
       postedAt: row.posted_at || row.created_at,
       firstSeenAt: row.first_seen_at ?? null,

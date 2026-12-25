@@ -25,7 +25,7 @@ import { evaluateCompanyProfileFreshness } from "@/lib/company-profile/enrichmen
 import { isEligibleCompanyJob, sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
-import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
+import { readStoredDescriptions, resolveDescriptionRead } from "@/lib/jobs/descriptionRead";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/pro" } });
 
@@ -317,7 +317,7 @@ export async function GET(req: Request) {
         const displayAnswers = resolved.answers;
         const preferredCurrency = resolved.currency;
         const [descMap, profileMap] = await Promise.all([
-          loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id)),
+          readStoredDescriptions(supabaseAdmin, rawJobs.map((j: any) => j.id)),
           loadCompanyProfiles(supabaseAdmin, rawJobs),
         ]);
 
@@ -326,7 +326,8 @@ export async function GET(req: Request) {
           const displaySalary = preferredCurrency
             ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
             : originalSalary;
-          const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
+          const descriptionRead = resolveDescriptionRead(j.description, descMap.get(j.id));
+          const resolvedDesc = descriptionRead.text;
           // The scorer reads the same body the reader does (24 Dec). jobs.description is empty on almost every row -
           // 40,504 active rows against 766,418 in job_descriptions - so scoring the raw row scored a job on no text
           // at all and printed a different number here than /api/jobs/search printed for the same job. The map was
@@ -338,6 +339,7 @@ export async function GET(req: Request) {
             applyDestination: classifyApplyDestination(j.apply_url),
             companyProfile: j.company_id ? profileMap.get(j.company_id) || null : null,
             description: resolvedDesc,
+            descriptionState: descriptionRead.state,
             // 21 Dec 2026 (#3068): the third call site. A Pro row served without a computed score carries no revision -
             // the same rule as the search list, the search detail and the recommended route. This path stamped
             // unconditionally, so an unscored unlock row advertised a revision for a score that did not exist.
@@ -381,7 +383,7 @@ export async function GET(req: Request) {
     const displayAnswers = resolved.answers;
     const preferredCurrency = resolved.currency;
     const [descMap, profileMap] = await Promise.all([
-      loadJobDescriptionsMap(supabaseAdmin, [job.id]),
+      readStoredDescriptions(supabaseAdmin, [job.id]),
       loadCompanyProfiles(supabaseAdmin, [job], job.id),
     ]);
 
@@ -391,12 +393,14 @@ export async function GET(req: Request) {
       ? (formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
       : originalSalary;
     const isInactive = Boolean(row.is_active === false || row.status === "expired" || row.status === "closed");
-    const resolvedSingleDesc = resolveDescription(job.description, descMap.get(job.id));
+    const singleDescriptionRead = resolveDescriptionRead(job.description, descMap.get(job.id));
+    const resolvedSingleDesc = singleDescriptionRead.text;
     const scoreFields = proScoreFields(row, displayAnswers, scoredAt);
     const formattedJob = {
       ...job,
       companyProfile: job.company_id ? profileMap.get(job.company_id) || null : null,
       description: resolvedSingleDesc,
+      descriptionState: singleDescriptionRead.state,
       scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
       ...scoreFields,
       matchBreakdown: scoreFields.matchScore === null ? null : sharedDisplayBreakdown(row, displayAnswers, true, scoredAt),
@@ -501,7 +505,7 @@ export async function POST(req: Request) {
     }
 
     const rawJobs = jobs || [];
-    const descMap = await loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id));
+    const descMap = await readStoredDescriptions(supabaseAdmin, rawJobs.map((j: any) => j.id));
     // A lean batch is a list response, and no list card reads companyProfile: the detail view fetches the company
     // block for the job it opens. Four company_profile reads per list request were fetched, joined and shipped for
     // nothing. The full record (a detail unlock) still carries them.
@@ -514,7 +518,8 @@ export async function POST(req: Request) {
       const displaySalary = preferredCurrency
         ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
         : originalSalary;
-      const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
+      const descriptionRead = resolveDescriptionRead(j.description, descMap.get(j.id));
+      const resolvedDesc = descriptionRead.text;
       // Same rule on the list branch: the number is computed from the body the card shows, not from the column.
       const scoredRow = resolvedDesc === j.description ? j : { ...j, description: resolvedDesc };
       const listScoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt);
@@ -524,7 +529,7 @@ export async function POST(req: Request) {
       companyProfile: j.company_id ? profileMap.get(j.company_id) || null : null,
         ...(leanBatch
           ? leanProListFields({ title: j.title, description: resolvedDesc, skills: j.skills, category: j.category })
-          : { description: resolvedDesc }),
+          : { description: resolvedDesc, descriptionState: descriptionRead.state }),
         scoreRevision: listScoreFields.matchScore === null ? null : scoreInputRevision(scoredRow, true, scoredAt, displayAnswers),
         ...listScoreFields,
         role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),

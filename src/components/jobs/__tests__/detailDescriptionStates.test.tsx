@@ -51,6 +51,22 @@ describe("Job description block states", () => {
     expect(document.body.textContent).not.toMatch(OLD_POINTER);
   });
 
+  // Row 334: the server now says what its own read came to, and the two absences are not the same fact.
+  it("a row whose read failed says the read failed, not that the posting has no description", () => {
+    show({ isPro: true, job: { ...base, descriptionState: "unavailable" } });
+    const block = screen.getByTestId("detail-description-unavailable");
+    expect(block.textContent).toContain("We couldn't load this posting's description just now.");
+    expect(block.textContent).not.toContain("This posting didn't include a description.");
+    expect(screen.getByRole("link", { name: "the linked posting" })).toBeTruthy();
+  });
+
+  it("a row the server read and found empty says nothing is stored, and claims nothing about the source", () => {
+    show({ isPro: true, job: { ...base, descriptionState: "empty" } });
+    const block = screen.getByTestId("detail-description-absent");
+    expect(block.textContent).toContain("No description is stored for this posting.");
+    expect(block.textContent).not.toContain("This posting didn't include a description.");
+  });
+
   it("a Pro row with no body and no outbound URL still states the fact and draws no link", () => {
     show({ isPro: true, job: { ...base, applyUrl: "" } });
     expect(screen.getByTestId("detail-description-absent").textContent).toContain(

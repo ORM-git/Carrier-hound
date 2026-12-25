@@ -56,14 +56,17 @@ vi.mock("@/lib/jobs/displayScore", async (importOriginal) => {
 
 // The posting text lives in job_descriptions. Counting the reads is the point: the payload masks the description for a
 // non-Pro reader, so the only observable difference is whether the route asked for the text at all.
-vi.mock("@/lib/jobs/jobDescriptions", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/jobs/jobDescriptions")>();
+vi.mock("@/lib/jobs/descriptionRead", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/jobs/descriptionRead")>();
   return {
     ...actual,
-    loadJobDescriptionsMap: async (_db: unknown, ids: string[]) => {
+    // Row 334 moved the reader here and changed what it answers: a record per id, not a bare string. The fake keeps
+    // counting the reads, which is the only observable difference for a masked payload, and states the read as
+    // `stored` so the route resolves the same text it always did.
+    readStoredDescriptions: async (_db: unknown, ids: string[]) => {
       state.descReads += 1;
-      const map = new Map<string, string>();
-      ids.forEach((id) => map.set(id, `posting text for ${id}`));
+      const map = new Map<string, { state: "stored"; text: string }>();
+      ids.forEach((id) => map.set(id, { state: "stored" as const, text: `posting text for ${id}` }));
       return map;
     },
   };

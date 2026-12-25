@@ -1,0 +1,163 @@
+/**
+ * The posting body, read once, with the failure visible. Row 334.
+ *
+ * The body lives in two places: `jobs.description` (empty on almost every row - measured 14 Dec on the 600 newest
+ * active rows, 60 of 60 sampled had nothing there) and `job_descriptions.description_text` (where the real text is).
+ * Every reader of a posting had its own copy of "read the second one, prefer the first", and every copy answered an
+ * empty map when the read failed. A failed read and a posting that genuinely has no text came back identical, and the
+ * job page printed the stronger of the two claims - that the posting came with no description - on evidence that was
+ * only ever about us.
+ *
+ * This module keeps the precedence that was already in place (`resolveDescription` in ./jobDescriptions, moved here)
+ * and adds the part that was missing: the state of the read.
+ *
+ * The four states, and nothing else:
+ *   complete    - stored text found, at or above the floor
+ *   snippet     - stored text found, under the floor
+ *   empty       - the read succeeded and both places are empty
+ *   unavailable - the read itself failed: a query error, or the time budget ran out
+ *
+ * `empty` says nothing about the source. It means "nothing in what we store", never "the posting has none": the
+ * stronger sentence needs a stored per-row fetch result, which the schema does not have yet (row 335 and after).
+ */
+
+/**
+ * WHAT THIS READS, AND WHAT IT ASSUMES
+ *
+ * Two columns on `job_descriptions`: `job_id`, which the read filters on, and `description_text`, which is the only
+ * text column it selects. `jobs.description` is not read here - callers hand it in as the row's own column - and it
+ * keeps the precedence it had before: the row's column first, then the stored text.
+ *
+ * The shape assumptions, written down because the table in production is not the table the migrations describe:
+ *
+ *   1. One row per job, keyed by job_id. Two rows for one job would silently keep the last one. The migration makes
+ *      job_id the primary key, which is why this has never had to be handled.
+ *   2. One text field holds the body. If the body ever lives in `sections` (jsonb) rather than in a text column, this
+ *      reader sees nothing and answers `empty` for every row - a truthful-looking answer to the wrong question.
+ *      Preferring `sections` when present is real work with its own testing, and it belongs with row 335 (the stored
+ *      per-row fetch state), not here.
+ *
+ * That the divergence exists is already known in this repo: `scripts/ingest.ts` probes `job_descriptions.sections` at
+ * runtime and keeps a capability flag for it, noted as owner SQL (20261206d) with no migration creating it, and the
+ * 23 Dec lock-down migration records a production table (`job_descriptions_free_text_backup_20261223`) that has no
+ * migration at all. A reader that assumes the migrations are the schema would be wrong twice over.
+ */
+
+export type DescriptionReadState = "complete" | "snippet" | "empty" | "unavailable";
+
+/** Where the text came from: the row's own column, or `job_descriptions`. */
+export type DescriptionReadSource = "column" | "stored" | null;
+
+export interface DescriptionRead {
+  state: DescriptionReadState;
+  text: string;
+  source: DescriptionReadSource;
+}
+
+/** The state of the stored-text read alone, before the row's own column is considered. */
+export type StoredDescriptionState = "stored" | "none" | "unavailable";
+
+export interface StoredDescriptionRead {
+  state: StoredDescriptionState;
+  text: string;
+}
+
+/**
+ * Under this, stored text is a snippet rather than a body. One number, stated once. It matches the fetch-side floor
+ * (`DESCRIPTION_STUB_FLOOR` in scripts/adapters/descriptionFetch.ts): above every list snippet measured and below the
+ * shortest genuine posting. Length decides a label here; it never decides whether a row has a description at all.
+ */
+export const DESCRIPTION_SNIPPET_FLOOR = 400;
+
+export function unavailableStoredRead(): StoredDescriptionRead {
+  return { state: "unavailable", text: "" };
+}
+
+export function noneStoredRead(): StoredDescriptionRead {
+  return { state: "none", text: "" };
+}
+
+/** The default a budgeted read falls back to: every id it asked for, marked unavailable rather than silently empty. */
+export function unavailableStoredMap(ids: string[]): Map<string, StoredDescriptionRead> {
+  const map = new Map<string, StoredDescriptionRead>();
+  for (const id of Array.from(new Set(ids.filter(Boolean)))) map.set(id, unavailableStoredRead());
+  return map;
+}
+
+/**
+ * One read of `job_descriptions` for the ids in hand. Every id asked for comes back with an entry: a query error marks
+ * all of them unavailable, and an id with no row is `none`, which is a fact about the read rather than a failure.
+ */
+export async function readStoredDescriptions(
+  supabaseAdmin: any,
+  ids: string[]
+): Promise<Map<string, StoredDescriptionRead>> {
+  const map = new Map<string, StoredDescriptionRead>();
+  const validIds = Array.from(new Set(ids.filter(Boolean)));
+  if (validIds.length === 0) return map;
+
+  for (const id of validIds) map.set(id, noneStoredRead());
+
+  try {
+    const { data, error } = await (supabaseAdmin as any)
+      .from("job_descriptions")
+      .select("job_id, description_text")
+      .in("job_id", validIds);
+
+    // The error was dropped here before: `const { data } = await ...` inside an empty catch meant a failing query
+    // answered with an empty map, which every caller read as "no description".
+    if (error) return unavailableStoredMap(validIds);
+
+    if (Array.isArray(data)) {
+      for (const row of data) {
+        if (row?.job_id && typeof row.description_text === "string") {
+          map.set(String(row.job_id), { state: "stored", text: row.description_text });
+        }
+      }
+    }
+    return map;
+  } catch {
+    return unavailableStoredMap(validIds);
+  }
+}
+
+/** The stored-text read as a caller already holding the text (an embedded join) can state it. */
+export function storedReadFromText(text: unknown): StoredDescriptionRead {
+  return typeof text === "string" && text.length > 0 ? { state: "stored", text } : noneStoredRead();
+}
+
+/**
+ * The posting body, with the precedence that was already in place: the row's own column first, then the stored text.
+ * `stored` is undefined when the id was never asked for, which is a bug at the call site rather than a state - it is
+ * treated as unavailable so a missed id cannot masquerade as an empty posting.
+ */
+export function resolveDescriptionRead(
+  jobDescription: unknown,
+  stored: StoredDescriptionRead | undefined,
+  floor: number = DESCRIPTION_SNIPPET_FLOOR
+): DescriptionRead {
+  const column = typeof jobDescription === "string" ? jobDescription.trim() : "";
+  if (column.length > 0) {
+    return { state: column.length < floor ? "snippet" : "complete", text: jobDescription as string, source: "column" };
+  }
+
+  if (!stored) return { state: "unavailable", text: "", source: null };
+  if (stored.state === "unavailable") return { state: "unavailable", text: "", source: null };
+  if (stored.state === "none" || stored.text.trim().length === 0) return { state: "empty", text: "", source: null };
+
+  const text = stored.text;
+  return { state: text.trim().length < floor ? "snippet" : "complete", text, source: "stored" };
+}
+
+/** The body as a string, for callers that only need the text. */
+export function textOf(read: DescriptionRead | undefined): string {
+  return read?.text ?? "";
+}
+
+/** The state as it travels on a row, for the page that has to word the absence. */
+export function descriptionStateOf(row: unknown): DescriptionReadState | undefined {
+  const state = (row as { descriptionState?: unknown } | null | undefined)?.descriptionState;
+  return state === "complete" || state === "snippet" || state === "empty" || state === "unavailable"
+    ? state
+    : undefined;
+}
