@@ -145,6 +145,14 @@ beforeAll(async () => {
 // the resolver answers. It is the field the card reads to say whether a posting has no text or the text was never read,
 // and cell 4 of cardDetailOneNumber asserts a served row carries it, so a byte-identical all-off body and a wire-visible
 // state cannot both be true. Nothing else moved: same cases, same rows, same keys, same order.
+  // Re-baselined for the level column on the wire (26 Dec 2026, #3624): every row of this golden gained ONE key,
+// `seniorityLevel` - 29 additions across the cases, 0 removals, 0 changed values. It is not behind a flag and cannot be:
+// the server's level clauses OR `seniority_level.eq.<level>` in unconditionally (`applyExperienceLevelQuery` is called
+// with no flag at search/route.ts:1240, searchFilters.ts:102 and service.ts:1521 and :1662), and the client mirror
+// `matchesExperienceLevelFilter` reads `job.seniority_level ?? job.seniorityLevel` on every served page. A payload
+// without the field would make the client drop rows the server had just admitted by column, in every flag state - which
+// is why the field is in the all-off body too. The fixture rows carry no stored seniority_level, so this golden pins the
+// shape, not the value.
 // These baselines are the all-off bodies compared byte for byte against pre-wiring main, so FEED_NO_COUNT (on by
   // default since #1627) is pinned off here. Its default behaviour is pinned by feedNoCountParity.test.ts.
   __setFeedNoCountForTests(false);
