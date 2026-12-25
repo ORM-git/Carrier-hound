@@ -1135,7 +1135,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // BELOW the stated matches instead of being hidden. A row that states a different band is not served here: the
       // reader asked a question about years and "states something else" is a different answer from "states nothing".
       if (yearsBandsExpr && rungDropsYearsBands) {
-        query = query.or("and(min_experience_years.is.null,max_experience_years.is.null)");
+        query = query.or("and(experience_years_min.is.null,experience_years_max.is.null)");
       }
 
       // The section and category predicates on the table itself, for the picks that do not need the title join. `.in()`

@@ -119,8 +119,8 @@ const DEMO_COLUMNS = [
   // these three reaches the payload (toDemoCard picks its own fields).
   "skills",
   "description",
-  "min_experience_years",
-  "max_experience_years",
+  "experience_years_min",
+  "experience_years_max",
   "apply_url",
   "logo_url",
   // The hosted company mark, which is where nearly every real logo actually lives. Selected here so a card can draw
