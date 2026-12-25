@@ -643,6 +643,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         salary_display: withholdPay ? null : displaySalary,
         salary_original: withholdPay ? null : originalSalary,
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
+        // The state the body read came to (25 Dec 2026). This route hydrated the row and then built the payload
+        // field by field, so the state never left it: a card could not tell a posting with no body from a body
+        // that was never read. Cell 4 of cardDetailOneNumber asserts this field.
+        descriptionState: jobRow.descriptionState ?? null,
         // The card's experience chip: one derivation, from the full text the server just read.
         experience: experienceFact(jobRow),
         sponsorLikely: jobRow.work_authorization_requirements?.sponsorship?.status === "stated_yes",
@@ -2902,6 +2906,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           applyUrl: row.apply_url || "",
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Lean list row: description stays server-side; the single-job branch above stays complete.
+          descriptionState: row.descriptionState ?? null,
           ...leanProListFields(row),
           scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
           // A widened row prints its number too. Owner, 13 Dec, in his own words: "har time har job ke liye dikhna
@@ -2953,6 +2958,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         applyUrl: "",
         applyDestination: classifyApplyDestination(""),
         description: "",
+        descriptionState: row.descriptionState ?? null,
         // The same experience derivation the Pro branch and the detail use, from the full text this query read
         // server-side. The card renders it; the description itself still never leaves the server.
         experience: experienceFact(row),

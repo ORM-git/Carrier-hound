@@ -4352,6 +4352,11 @@ async function getHandler(
             ? row.top_keywords.slice(0, 8)
             : extractTopKeywords(row.title || "Untitled Position", row.description, row.skills, 8),
           // Lean list row: the description and raw skills stay server-side (scoring above already read them); detail is fetched on open.
+          // The state the body read came to, carried on the row the reader gets (25 Dec 2026). Both routes hydrated the
+          // row and then built the payload field by field, so the state was written and dropped on the way out: a card
+          // could not say whether a posting has no body or the body was never read. Cell 4 of cardDetailOneNumber
+          // asserts this field, which is why it caught it.
+          descriptionState: row.descriptionState ?? null,
           ...leanProListFields(row),
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
@@ -4405,6 +4410,11 @@ async function getHandler(
         applyUrl: "",
         applyDestination: classifyApplyDestination(""),
         description: "",
+        // The state the body read came to, carried on the row the reader gets (25 Dec 2026). Both routes hydrated the
+        // row and then built the payload field by field, so the state was written and dropped on the way out: a card
+        // could not say whether a posting has no body or the body was never read. Cell 4 of cardDetailOneNumber asserts
+        // this field, which is why it caught it.
+        descriptionState: row.descriptionState ?? null,
         skills: [],
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
@@ -4475,6 +4485,7 @@ async function getHandler(
         applyUrl: "",
         applyDestination: classifyApplyDestination(""),
         description: "",
+        descriptionState: row.descriptionState ?? null,
         skills: [],
         logoUrl: null,
         logo_url: null,

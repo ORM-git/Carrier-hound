@@ -10,6 +10,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { isJobEligible } from "@/lib/jobs/eligibility";
+import { hydrateScoreInputRow, readStoredDescriptions } from "@/lib/jobs/descriptionRead";
 
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 
@@ -249,6 +250,16 @@ export async function POST(req: Request) {
       }
     }
 
+    // The posting body before the score, and before the card (score issue, 25 Dec 2026). This route selected
+    // `description` and scored it as read: `jobs.description` is empty on most rows and the body lives in
+    // `job_descriptions`, and on the Free path `jobs_public` hard-codes `NULL::text AS description`, so every row here
+    // was scored on no text at all. One rule, the same one the feed and both details use, and the state travels with
+    // the row so a card can say what the read came to.
+    if (jobsToScore.length > 0) {
+      const storedById = await readStoredDescriptions(supabaseAdmin, jobsToScore.map((r) => String(r.id)));
+      for (const row of jobsToScore as any[]) hydrateScoreInputRow(row, storedById.get(String(row.id)));
+    }
+
     // 5. Score with the shared recommendation scorer (relevance gate included); computeFitDiagnostics only
     // explains the match (matched/missing skills) and carries the shared score.
     const sharedAnswers = answersFromCandidate(candidate, null);
@@ -296,6 +307,7 @@ export async function POST(req: Request) {
         applyUrl: row.apply_url || "",
         applyDestination: classifyApplyDestination(row.apply_url || ""),
         description: row.description || "",
+        descriptionState: row.descriptionState,
         skills: Array.isArray(row.skills) ? row.skills : [],
         postedAt: row.posted_at || row.first_seen_at,
       };
