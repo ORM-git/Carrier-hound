@@ -56,6 +56,11 @@ import type { Relaxation } from "@/lib/checklist/tierContinuation";
 /** Softest first, the reader's own category second to last, country last. */
 export const LADDER_RUNGS = [
   "job_type",
+  // The Experience band, added 25 Dec 2026. It is a preference the reader ticked, like the job type, so it opens early -
+  // but only for an EMPTY page: a band the corpus can answer must never be given away on a page that has rows, or the
+  // filter would look like it did nothing. Most rows state no years at all (21 of the newest 25 measured live), so
+  // without this rung a narrow band answers an empty page over a corpus of hundreds of thousands.
+  "experience",
   "seniority",
   "place",
   // The work model is a rung again (owner, 24 Dec, via Claude and main): it was taken off the ladder on 13 Dec because
@@ -73,6 +78,7 @@ export type LadderRung = (typeof LADDER_RUNGS)[number];
 /** The rung's key in the tier-continuation contract, for the rungs that still exist. */
 export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
   job_type: "job_type",
+  experience: "experience",
   seniority: "seniority",
   place: "place",
   work_model: "work_model",
@@ -106,6 +112,7 @@ export const NON_RUNG_RELAXATION: Record<string, Relaxation> = {
 export const RUNG_LABEL: Record<LadderRung, string> & { date: string } = {
   date: "Date posted",
   job_type: "Job type",
+  experience: "Experience",
   seniority: "Level",
   place: "Location",
   work_model: "Work model",

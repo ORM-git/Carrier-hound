@@ -141,34 +141,46 @@ beforeEach(() => {
 
 afterAll(() => { delete process.env.EXPERIENCE_BANDS_ENABLED; });
 
+const rows = (body: any) => (body.jobs || []).map((j: any) => ({ id: String(j.id), rungs: j.tierProvenance?.relaxations ?? [] }));
+const strictIds = (body: any) => rows(body).filter((r: any) => r.rungs.length === 0).map((r: any) => r.id).sort();
+
 describe("the bands are the default path, with no variable set", () => {
   it("a band pick changes the set a plain search returns", async () => {
-    const plain = await get("pageSize=25&page=1&search=nurse");
-    const banded = await get("pageSize=25&page=1&search=nurse&yearsBands=8%2B");
-    const plainIds = ids(await plain.json());
-    const bandedIds = ids(await banded.json());
-    expect(plainIds).toContain(SENIOR.id);
-    expect(plainIds).toContain(JUNIOR.id);
-    expect(bandedIds).toEqual([SENIOR.id]);
-    expect(bandedIds).not.toEqual(plainIds);
+    const plain = await (await get("pageSize=25&page=1&search=nurse")).json();
+    const banded = await (await get("pageSize=25&page=1&search=nurse&yearsBands=8%2B")).json();
+    expect(strictIds(plain)).toEqual([JUNIOR.id, SENIOR.id, MID.id, UNSTATED.id].sort());
+    // The band's own answer is the senior nurse; the row that states no years is kept but is NOT a match for the band.
+    expect(strictIds(banded)).toEqual([SENIOR.id]);
+    expect(strictIds(banded)).not.toEqual(strictIds(plain));
   });
 
-  it("a band returns only the rows whose stated range overlaps it", async () => {
-    const mid = ids(await (await get("pageSize=25&page=1&yearsBands=3-5")).json());
-    expect(mid).toEqual([MID.id]);
-    const junior = ids(await (await get("pageSize=25&page=1&yearsBands=0-1")).json());
-    expect(junior).toEqual([JUNIOR.id]);
+  it("keeps the row that states no years, below the rows that state a matching band", async () => {
+    const body = await (await get("pageSize=25&page=1&search=nurse&yearsBands=8%2B")).json();
+    const served = rows(body);
+    expect(served.map((r: any) => r.id)).toEqual([SENIOR.id, UNSTATED.id]);
+    expect(served[0].rungs).toEqual([]);
+    expect(served[1].rungs).toEqual(["experience"]);
   });
 
-  it("a row that states no years belongs to no band", async () => {
-    const all = ids(await (await get("pageSize=25&page=1&yearsBands=0-1,1-3,3-5,5-8,8%2B")).json());
-    expect(all).toEqual([JUNIOR.id, SENIOR.id, MID.id].sort());
-    expect(all).not.toContain(UNSTATED.id);
+  it("a band returns only the rows whose stated range overlaps it, as matches", async () => {
+    const mid = await (await get("pageSize=25&page=1&yearsBands=3-5")).json();
+    expect(strictIds(mid)).toEqual([MID.id]);
+    const junior = await (await get("pageSize=25&page=1&yearsBands=0-1")).json();
+    expect(strictIds(junior)).toEqual([JUNIOR.id]);
+  });
+
+  it("a row that states no years is never served as a match for a band", async () => {
+    const body = await (await get("pageSize=25&page=1&yearsBands=0-1,1-3,3-5,5-8,8%2B")).json();
+    expect(strictIds(body)).toEqual([JUNIOR.id, SENIOR.id, MID.id].sort());
+    const unstated = rows(body).find((r: any) => r.id === UNSTATED.id);
+    expect(unstated, "the unstated row is kept, not hidden").toBeTruthy();
+    expect(unstated!.rungs).toEqual(["experience"]);
   });
 
   it("an explicit false keeps the old path reachable, and the param is ignored", async () => {
     process.env.EXPERIENCE_BANDS_ENABLED = "false";
-    const banded = ids(await (await get("pageSize=25&page=1&yearsBands=8%2B")).json());
-    expect(banded).toEqual([JUNIOR.id, SENIOR.id, MID.id, UNSTATED.id].sort());
+    const banded = await (await get("pageSize=25&page=1&yearsBands=8%2B")).json();
+    expect(rows(banded).map((r: any) => r.id).sort()).toEqual([JUNIOR.id, SENIOR.id, MID.id, UNSTATED.id].sort());
+    expect(rows(banded).every((r: any) => r.rungs.length === 0)).toBe(true);
   });
 });
