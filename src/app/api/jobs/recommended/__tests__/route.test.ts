@@ -4719,6 +4719,65 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(rungReads.length).toBeGreaterThan(0);
   });
 
+  it("serves the remote row and not the onsite one, from jobs.remote_scope alone", async () => {
+    // Property pin with teeth (26 Dec 2026). The first version of this cell asserted "no read touches job_locations",
+    // which the harness cannot observe - it records tables starting with `jobs` only - and "the row is served", which
+    // passed even with the remote arm pointed at onsite, because an empty page steps the ladder and serves something
+    // anyway. This one can fail: a control row makes the page non-empty, so nothing steps in, and the assertion is that
+    // the remote row is served WHILE the onsite row is not. Flip the arm and both halves go the wrong way.
+    const base = { category: "software", status: "active", is_active: true, title: "Software Engineer" };
+    // No hardcoded dates: `row()` already defaults `posted_at` to now, and a literal here would age into a different
+    // failure the first time a recency window reaches this path.
+    const remoteRow = row("wm-remote", "Software Engineer", { ...base, remote: true, is_remote: true, remote_scope: "remote", remote_eligibility: "worldwide" });
+    const onsiteRow = row("wm-onsite", "Software Engineer", { ...base, remote: false, is_remote: false, remote_scope: "onsite" });
+    useRows([remoteRow, onsiteRow]);
+    state.reads = [];
+    const { ids } = await ask("&workModel=remote");
+    expect(ids).toContain("wm-remote");
+    expect(ids, "an onsite row answered a Remote filter").not.toContain("wm-onsite");
+    // And the query the route built is the row's own column: the work-model clauses name remote_scope, and nothing in
+    // the read mentions job_locations - the table a fifteenth of the corpus has no row in.
+    const poolRead = state.reads.find((r) => (r.calls || []).some((c: string) => String(c).includes("posted_at")));
+    const built = JSON.stringify(poolRead ?? {});
+    expect(built).toContain("remote_scope");
+    expect(built, "the work-model read started naming job_locations").not.toContain("job_locations");
+  });
+  it("treats job_type 'job' as a full-time row and not as its own bucket", async () => {
+    // Pin (26 Dec 2026), not a fix. `UNSTATED_JOB_TYPE = "job"` (src/lib/jobs/jobFilters.ts:60) is admitted by the
+    // Full-time selection only, with the trade written down at :54-60: a posting that states nothing is far more often
+    // full-time than part-time, and a genuine part-time role stored as `job` is unreachable under Part-time.
+    //
+    // The upstream problem is the data, and it is now measured: of the 380,933 rows that carry the literal `job`,
+    // ~26,600 are reclassifiable by title keyword and ~86,500 more are projected from the description (a 12.77% page
+    // sample, not a count), leaving **~268,000 with nothing at all** - boards that return no employment-type field. So
+    // the filter treats `job` as full-time because the alternative today is dropping 380,933 rows, and the honest fix
+    // is upstream: a `job` value that means "unknown", which is the owner's call, not ours.
+    //
+    // This cell exists so nobody "fixes" the filter to compensate: the moment `job` starts matching Part-time, it goes
+    // red and the change has to be deliberate.
+    //
+    // DELETE THIS PIN when either becomes true: `job` starts meaning "unknown" (the upstream fix, and the owner's call),
+    // or that ~268,000 moves materially. A pin with no removal condition is how a measured compromise becomes permanent
+    // by default.
+    //
+    // And the guess stays in the filter: the card does NOT print a type for these rows. `formatJobType`
+    // (src/lib/jobs/formatJobType.ts) returns null for "job", "unknown", "other" and the rest of the placeholder set -
+    // "specifically: never inventing Full-time" - and every route's wire mapping goes through it. So admitting `job`
+    // under Full-time decides what the filter SHOWS; it never tells a reader the posting is full-time.
+    const unstated = row("jt-job", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "job" });
+    const partTime = row("jt-part", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "part-time" });
+    // A row that genuinely says full-time, so the Full-time page is not empty: an empty page steps the ladder, the
+    // job_type rung drops the filter, and then this cell would pass whatever the constant said.
+    const fullTimeRow = row("jt-full", "Software Engineer", { category: "software", status: "active", is_active: true, job_type: "full-time" });
+    useRows([unstated, partTime, fullTimeRow]);
+    const fullTime = await ask("&jobType=full-time");
+    expect(fullTime.ids).toContain("jt-full");
+    expect(fullTime.ids).toContain("jt-job");
+    const part = await ask("&jobType=part-time");
+    expect(part.ids).toContain("jt-part");
+    expect(part.ids, "a row that states no type must not answer a Part-time filter").not.toContain("jt-job");
+  });
+
   it("does not plan the legacy category rung for a job-function pick", async () => {
     // A pick from the sheet is not the legacy `?category=` filter. It steps the job_function rung, which drops the pick
     // and names itself on the row; the legacy category rung stays unplanned here, because the rung that gives way has
