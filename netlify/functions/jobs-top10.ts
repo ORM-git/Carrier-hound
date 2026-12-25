@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
 import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
-import { answersFromCandidate, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
+import { answersFromCandidate, hasResumeSignals, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "../../src/lib/jobs/service";
 import { CandidateProfile } from "../../src/lib/resume/types";
@@ -229,8 +229,12 @@ export async function handler(event: any) {
     // candidate stays required and stays the relevance prefilter; it is the scoring fallback only when the reader has
     // saved nothing.
     const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
+    // A preferences row is not enough to score with: the number is the resume against the job, so a reader with
+    // preferences and no readable resume has nothing to score and the raw-zero gate would drop the whole page. The
+    // body's candidate scores in that case, which is the owner's rule that the feed still shows matches.
+    const usingStored = Boolean(storedAnswers && hasResumeSignals(storedAnswers.resumeProfile));
     // The WHOLE answers object: the scorer reads eleven fields, so a hand-picked subset is how this rots.
-    const answersFingerprint = storedAnswers ? JSON.stringify(storedAnswers) : "none";
+    const answersFingerprint = usingStored ? JSON.stringify(storedAnswers) : "none";
     const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
     const cached = top10Cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < TOP10_CACHE_TTL_MS) {
@@ -316,13 +320,13 @@ export async function handler(event: any) {
     // displaySumScore(ranking), so the two deployments could answer two different numbers for the same row; and both
     // served computeFitDiagnostics' own breakdown as the parts, which cannot reconstruct either number.
     const scoredAt = Date.now();
-    const sharedAnswers = storedAnswers ?? answersFromCandidate(candidate, null);
+    const sharedAnswers = usingStored ? storedAnswers! : answersFromCandidate(candidate, null);
     // The explainer reads the same answers the number does, expressed as the CandidateProfile it takes.
-    const explainCandidate: CandidateProfile = storedAnswers
+    const explainCandidate: CandidateProfile = usingStored
       ? ({
           name: "", email: "", phone: "", location: "",
-          headline: (storedAnswers.resumeProfile?.jobTitles || [])[0] || "",
-          summary: "", skills: [...(storedAnswers.resumeProfile?.skills || [])],
+          headline: (storedAnswers!.resumeProfile?.jobTitles || [])[0] || "",
+          summary: "", skills: [...(storedAnswers!.resumeProfile?.skills || [])],
           experience: [], education: [], certifications: [], confirmedAt: "", updatedAt: "",
         } as unknown as CandidateProfile)
       : candidate;

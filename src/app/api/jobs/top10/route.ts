@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
-import { answersFromCandidate, scoreJobRecommendation } from "@/lib/jobs/recommendations";
+import { answersFromCandidate, hasResumeSignals, scoreJobRecommendation } from "@/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
@@ -198,11 +198,17 @@ export async function POST(req: Request) {
     // relevance prefilter below - it decides which rows are candidates - and is used as the scoring fallback only when
     // the reader has no saved answers at all, which is stated in the response's own revision rather than left to guess.
     const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
+    // Whether the saved profile is what scores this request. A preferences row is not enough: the number is the
+    // resume against the job, so a reader with preferences and no readable resume has nothing to score, every row
+    // comes out at zero, and the `shared.score <= 0` gate drops the whole page - a 200 with no jobs for every signed-in
+    // reader who has not uploaded a resume yet. The owner's rule is that with nothing selected the feed still shows
+    // top-scored matches, never an empty list, so the body's candidate scores in that case.
+    const usingStored = Boolean(storedAnswers && hasResumeSignals(storedAnswers.resumeProfile));
     // The WHOLE answers object, not a hand-picked subset: the scorer reads roles, experience level, work model,
     // locations, employment types, categories, minimum salary, currency, the resume and the preferred skills
     // (displayScore.ts:68, and the gates at recommendations.ts:1148-1153, :1278-1284). A subset is how this rots the
     // next time the scorer reads one more field and the key does not move.
-    const answersFingerprint = storedAnswers ? JSON.stringify(storedAnswers) : "none";
+    const answersFingerprint = usingStored ? JSON.stringify(storedAnswers) : "none";
 
     // Check In-Memory Cache (brings latency down from ~6s to <10ms for returning dashboard loads)
     const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
@@ -290,19 +296,19 @@ export async function POST(req: Request) {
     const scoredAt = Date.now();
     // The saved profile when there is one; the body's candidate only as the fallback for a reader who has saved
     // nothing, so the route still answers instead of refusing.
-    const sharedAnswers = storedAnswers ?? answersFromCandidate(candidate, null);
+    const sharedAnswers = usingStored ? storedAnswers! : answersFromCandidate(candidate, null);
     // computeFitDiagnostics takes a CandidateProfile, so the saved answers are expressed as one - the resume's skills,
     // titles and headline - rather than the body's candidate. When the reader has saved nothing this is the body's
     // candidate, which is then also what scored the row.
-    const explainCandidate: CandidateProfile = storedAnswers
+    const explainCandidate: CandidateProfile = usingStored
       ? ({
           name: "",
           email: "",
           phone: "",
           location: "",
-          headline: (storedAnswers.resumeProfile?.jobTitles || [])[0] || "",
+          headline: (storedAnswers!.resumeProfile?.jobTitles || [])[0] || "",
           summary: "",
-          skills: [...(storedAnswers.resumeProfile?.skills || [])],
+          skills: [...(storedAnswers!.resumeProfile?.skills || [])],
           experience: [],
           education: [],
           certifications: [],

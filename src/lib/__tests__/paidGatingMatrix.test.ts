@@ -277,6 +277,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete (globalThis as any).__mockSupabaseClient;
+  delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -440,6 +441,24 @@ describe("S6 POST /api/jobs/top10", () => {
     expectProUnlocked("S6 pro", await res.json());
   });
 
+  // A preferences row is not a profile (26 Dec 2026). The saved-profile change first gated on "the load returned
+  // something", which is every signed-in reader with a preferences row - so a reader who had not uploaded a resume had
+  // every row scored at zero and dropped by the `shared.score <= 0` gate, and the route answered 200 with no jobs at
+  // all. The owner's rule is that the feed still shows top-scored matches, never an empty list.
+  it("Pro with preferences and no resume: the page still carries rows", async () => {
+    seed(); // no resume profile for anyone
+    db.tables.user_preferences = [
+      ...(db.tables.user_preferences || []),
+      { user_id: "pro-1", roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], onboarding_completed: true },
+    ];
+    const { POST } = await import("@/app/api/jobs/top10/route");
+    const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length, "a reader with preferences and no resume still gets a page").toBeGreaterThan(0);
+    expect(body.totalScored, "and the rows are scored, not dropped").toBeGreaterThan(0);
+  });
+
   // The candidate SOURCE, pinned (26 Dec 2026). The owner's call, via main: top10 scores the reader's SAVED profile,
   // the same answers the card and the Pro detail score - so one job cannot answer two numbers on two surfaces. The
   // body's candidate stays required and stays the relevance prefilter, and is the scoring fallback only for a reader
@@ -449,6 +468,10 @@ describe("S6 POST /api/jobs/top10", () => {
   // the saved profile matches the corpus rows' sentinel skill, the body candidate does not. Without that precondition
   // this cell would be green on either source whenever the two happened to score the same.
   it("Pro: the number is computed from the reader's saved profile, not the request body", async () => {
+    // The saved resume is only read when the step-2 door is open (displayScore.ts:68, isOnboardingStep2EnabledServer).
+    // Without this the fixture's profile is invisible to the loader, the route correctly falls back to the body, and
+    // this cell would be asserting against an answer set the route never used.
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
     seed({ scoredPro: true });
     db.tables.user_preferences = [
       ...(db.tables.user_preferences || []),
