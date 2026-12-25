@@ -869,7 +869,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       args: jobFunctionArgsForQuery,
       industryActive,
     });
-    if (jobFunctionFlagOn && jobFunctionArgs && jobFunctionFilter.reason === "industry-conflict") {
+    // The relation function and the industry RPC cannot both occupy the query source, and only a PILL needs the
+    // relation: a category or a section pick is a plain equality on a column, so it composes with the industry RPC and
+    // must not be refused with it. Measured live on build 4e00aae8, 25 Dec, signed in: industriesInclude=["ai-ml"] with
+    // jobFunctionCategory answered 503 {degraded:true, jobs:[]}, and the same for jobFunctionSection, while the industry
+    // alone and the category alone each answered 200 with 25 rows. A reader can click both, so the pairing has to answer.
+    const jobFunctionPillOnly = Boolean(jobFunctionArgsForQuery?.p_pill?.length);
+    if (jobFunctionFlagOn && jobFunctionArgs && jobFunctionPillOnly && jobFunctionFilter.reason === "industry-conflict") {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
         { status: 503 }
@@ -885,9 +891,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // evaluated on the function's whole result. Measured live 23 Dec: jobFunctionSection=Clinical & Regulatory answered 503
     // at 3.81s (63,443 matching rows materialized and sorted to return 25), Backend Engineering 3.52s, Human Resource
     // 3.51s - while a name that matches nothing answered 200 in 1.26s. The index was never the problem; carrying the rows was.
-    const jobFunctionPillOnly = Boolean(jobFunctionArgsForQuery?.p_pill?.length);
+    // Direct predicates are allowed whenever the flag, the key and the args are there - the industry conflict is a
+    // statement about the RELATION, not about these, so it no longer removes a category or section pick from the query.
     const jobFunctionDirect =
-      jobFunctionFilter.servable && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+      jobFunctionFlagOn && hasServiceKey && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
     const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
 
     const hasActiveFilter = Boolean(
