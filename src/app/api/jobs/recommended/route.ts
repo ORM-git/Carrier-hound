@@ -10,7 +10,7 @@ import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
-import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { EXPERIENCE_BANDS_FLAG, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
@@ -2881,7 +2881,7 @@ async function getHandler(
     const applyLocationRows = (rows: any[] | null | undefined, placeAlreadyRelaxed = false): any[] =>
       placeAlreadyRelaxed || !(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all")
         ? (rows || [])
-        : filterRowsByLocation(rows || [], locationParam);
+        : filterRowsByLocation(rows || [], locationParam, resolvePlaceCountryCode(countryCodeParam || dbAnswers?.countryCode || ""));
     // Belt and braces on the pool: the query narrowed to eligible rows, and this is the authority that decides. A
     // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL
     // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.

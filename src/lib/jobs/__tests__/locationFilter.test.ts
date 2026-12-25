@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LOCATION_OPTIONS } from "@/data/onboardingCategories";
-import { applyLocationPoolFilter, locationAdmitsRow, locationOrClause, normaliseLocationInput, resolveLocationFilter } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, locationAdmitsRow, locationOrClause, normaliseLocationInput, resolveLocationFilter, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilters";
 
 /**
@@ -239,5 +239,74 @@ describe("locationAdmitsRow: a masked row is taken on the server's word, and onl
 
   it("no place selected means nothing is filtered", () => {
     expect(locationAdmitsRow({ location: "Pune", comp_masked: false }, "")).toBe(true);
+  });
+});
+
+/**
+ * A place match is a place in a country (25 Dec 2026).
+ *
+ * "Kota" is a city in Rajasthan and also the Indonesian word for city, so `location.ilike.%kota%` answered with "KOTA
+ * BANDUNG, Jawa Barat, id" and "Kota Jakarta Selatan, Indonesia" beside "Kota, Rajasthan, IN" - reproduced live on the
+ * public search route on 25 Dec, presented as a strict match. The substring prefilter cannot know; the row predicate
+ * can, because the row states its own country.
+ */
+describe("a city filter does not cross the country the request names", () => {
+  const rows = [
+    { location: "Kota, Rajasthan, IN", country_code: "IN" },
+    { location: "KOTA BANDUNG, Jawa Barat, id", country_code: "ID" },
+    { location: "Kota Jakarta Selatan, Indonesia", country_code: "ID" },
+    { location: "Kota Kinabalu, Sabah, Malaysia", country_code: "MY" },
+  ];
+
+  it("Kota with country IN keeps the Indian row and drops every other country's", () => {
+    const got = rows.filter((r) => locationAdmitsRow(r, "Kota", "IN")).map((r) => r.location);
+    expect(got).toEqual(["Kota, Rajasthan, IN"]);
+  });
+
+  it("a city that exists in two countries never returns the other one when a country is set", () => {
+    const twoCountries = [
+      { location: "Kota, Rajasthan, IN", country_code: "IN" },
+      { location: "Kota Kinabalu, Sabah, Malaysia", country_code: "MY" },
+    ];
+    expect(twoCountries.filter((r) => locationAdmitsRow(r, "Kota", "MY")).map((r) => r.country_code)).toEqual(["MY"]);
+    expect(twoCountries.filter((r) => locationAdmitsRow(r, "Kota", "IN")).map((r) => r.country_code)).toEqual(["IN"]);
+  });
+
+  it("a row that states no country is left to the text decision, so a remote row is not lost", () => {
+    expect(locationAdmitsRow({ location: "Kota, Rajasthan", country_code: null }, "Kota", "IN")).toBe(true);
+  });
+
+  it("without a country in the request the answer is unchanged - that case needs its own decision", () => {
+    expect(rows.filter((r) => locationAdmitsRow(r, "Kota")).map((r) => r.country_code)).toEqual(["IN", "ID", "ID", "MY"]);
+  });
+});
+
+/**
+ * The country reaching the place rule is the code the country clause used (25 Dec 2026).
+ *
+ * The clause accepts names and codes alike and normalises them; a predicate handed the raw string compared "India" to
+ * a stored "IN" and dropped every row the clause had just admitted - the empty page the clause's own comment records
+ * from 19 Dec. The bar's own clears ("all", and "any" through isExplicitClear) must scope nothing at all.
+ */
+describe("the place rule is handed a resolved country code", () => {
+  it("a country NAME resolves to its code, so country=India does not empty the page", () => {
+    expect(resolvePlaceCountryCode("India")).toBe("IN");
+    expect(
+      locationAdmitsRow({ location: "Kota, Rajasthan, IN", country_code: "IN" }, "Kota", resolvePlaceCountryCode("India"))
+    ).toBe(true);
+  });
+
+  it("a code passes through, in either case", () => {
+    expect(resolvePlaceCountryCode("IN")).toBe("IN");
+    expect(resolvePlaceCountryCode("in")).toBe("IN");
+  });
+
+  it("the bar's clears scope nothing", () => {
+    for (const clear of ["any", "ALL", "all", "", null, undefined]) {
+      expect(resolvePlaceCountryCode(clear as string | null | undefined), String(clear)).toBe("");
+    }
+    expect(
+      locationAdmitsRow({ location: "KOTA BANDUNG, Jawa Barat, id", country_code: "ID" }, "Kota", resolvePlaceCountryCode("any"))
+    ).toBe(true);
   });
 });

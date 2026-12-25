@@ -13,7 +13,7 @@ import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { parseExcludedSkillParams } from "@/lib/preferences/advancedFilters";
-import { applyLocationPoolFilter, locationAdmitsRow } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 import { jobTypeOrClause } from "@/lib/jobs/jobFilters";
 import { buildExperienceLevelOrClause } from "@/lib/jobs/experienceLevels";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
@@ -576,7 +576,7 @@ export async function cheapDegradedResponse(
     // looking for. Every other path keeps the shared decision.
     const rowsFor = (f: any[], withLocation = true): any[] => (excludedSkillKeys.length > 0
       ? f.filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
-      : f).filter((row: any) => !withLocation || locationAdmitsRow(row, locationParam));
+      : f).filter((row: any) => !withLocation || locationAdmitsRow(row, locationParam, resolvePlaceCountryCode(countryCodeParam)));
     // One read, category applied when there is one: another category's rows under this heading would be a silent lie
     // about what the user picked.
     // Apply the reader's job type and level; if what comes back SERVES NOTHING, one re-read without them (21 Dec 2026).
