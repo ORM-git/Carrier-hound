@@ -956,6 +956,17 @@ function JobsPageInner() {
   }, [demoPathname]);
 
   const [demoPhase, setDemoPhase] = useState<DemoPhase | null>(null);
+  /**
+   * True when this arrival was moved to the one-open state by the "demo already taken" marker rather than by the
+   * reader finishing the tour now (25 Dec 2026).
+   *
+   * The one-open state pins the demo's card above the feed, and it is the state the funnel ends in - on the visit that
+   * ran the tour. On a LATER visit the marker puts a returning reader straight into that state, so the same card was
+   * pinned above the feed again, on every visit, from a session minted fresh for a tour that was already over. This
+   * flag is what tells the two apart, and only the pinned card reads it: the state itself, its masking and its sign-in
+   * line are unchanged.
+   */
+  const [demoReturnVisit, setDemoReturnVisit] = useState(false);
   const [demoCategory, setDemoCategory] = useState("");
   const [demoResolved, setDemoResolved] = useState(false);
   const [demoNotice, setDemoNotice] = useState("");
@@ -1020,6 +1031,7 @@ function JobsPageInner() {
       return;
     }
     setDemoPhase("post_pricing");
+    setDemoReturnVisit(true);
   }, [demo, demoPhase, user]);
 
   /**
@@ -1046,6 +1058,7 @@ function JobsPageInner() {
         return;
       }
       if (done !== "1") return;
+      setDemoReturnVisit(true);
       setDemoPhase((current) => (current === "tour" ? "post_pricing" : current));
     };
     window.addEventListener("pageshow", recheck);
@@ -3229,7 +3242,7 @@ function JobsPageInner() {
     // it simply does not belong in the list the reader asked for. Owner, 14 Dec: the category the reader picked
     // decides what the list is. On the unfiltered feed the promotion stands - that is the state the funnel exists to
     // end in - and a filtered page still carries the route's own open row, so nothing is lost by dropping it here.
-    if (demo && demoPhase === "post_pricing" && demoFeed.topRow && !readerNarrowedFeed) {
+    if (demo && demoPhase === "post_pricing" && demoFeed.topRow && !readerNarrowedFeed && !demoReturnVisit) {
       const openJob = demoFeed.topRow;
       return [openJob, ...liveJobs.filter((job) => job.id !== openJob.id)];
     }
@@ -3383,6 +3396,7 @@ function JobsPageInner() {
     fallbackRows,
     selectedCategory,
     readerNarrowedFeed,
+    demoReturnVisit,
   ]);
 
   const displayedJobs = filteredJobs;
