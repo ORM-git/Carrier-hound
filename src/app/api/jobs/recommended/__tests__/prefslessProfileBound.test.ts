@@ -7,6 +7,11 @@
  * and invents nothing else.
  *
  * Both cells must go red when the derivation is removed from route.ts.
+ *
+ * And one more, added the same night: the derivation must not fire when the preferences read did not answer. The claim
+ * "a reader with preferences cannot enter this branch" was true of the code and false of the clock - the read is
+ * budgeted, and a missed budget answers the same null a reader with no row does. That cell goes red when the guard is
+ * removed, which is the property it exists for.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,7 +66,8 @@ function matchTerm(row: any, term: string): boolean {
   return true;
 }
 
-function makeClient(tables: Record<string, any[]>) {
+function makeClient(tables: Record<string, any[]>, hang: string[] = []) {
+  const hangs = new Set(hang);
   const builderFor = (table: string) => {
     const preds: Array<(r: any) => boolean> = [];
     let range: [number, number] | null = null;
@@ -83,7 +89,12 @@ function makeClient(tables: Record<string, any[]>) {
       or: (clause: string) => { const terms = splitTop(clause); preds.push((r) => terms.some((t) => matchTerm(r, t))); return b; },
       range: (from: number, to: number) => { range = [from, to]; return b; },
       limit: (n: number) => { limit = n; return b; },
-      maybeSingle: () => { const r = rows(); return Promise.resolve({ data: r.data.length ? r.data[0] : null, count: r.count, error: null }); },
+      // A read that never answers, which is what a missed budget looks like from inside the route: `settleWithin`
+      // hands back its fallback and the promise below stays pending for the rest of the request.
+      maybeSingle: () => {
+        if (hangs.has(table)) return new Promise(() => {});
+        const r = rows(); return Promise.resolve({ data: r.data.length ? r.data[0] : null, count: r.count, error: null });
+      },
       single: () => { const r = rows(); return Promise.resolve({ data: r.data.length ? r.data[0] : null, count: r.count, error: null }); },
     };
     const b: any = new Proxy({}, {
@@ -102,14 +113,14 @@ function makeClient(tables: Record<string, any[]>) {
   };
 }
 
-async function run(opts: { prefs: any[]; profile: any; jobs: any[] }) {
+async function run(opts: { prefs: any[]; profile: any; jobs: any[]; hang?: string[] }) {
   (globalThis as any).__mockSupabaseClient = makeClient({
     jobs: opts.jobs,
     user_preferences: opts.prefs,
     candidate_profiles: [opts.profile],
     onboarding_resume_profiles: [],
     subscriptions: [],
-  });
+  }, opts.hang);
   const { GET } = await import("@/app/api/jobs/recommended/route");
   const res = await GET(new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=${PAGE_SIZE}`, {
     headers: { Authorization: "Bearer test-token" },
@@ -144,6 +155,8 @@ afterEach(() => {
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   delete process.env.NEXT_PUBLIC_SUPABASE_URL;
   delete process.env.SUPABASE_URL;
+  delete process.env.RECOMMENDED_PREPOOL_BUDGET_MS;
+  delete process.env.RECOMMENDED_RETRY_BUDGET_MS;
 });
 
 describe("a reader with a resume and no preferences row", () => {
@@ -185,6 +198,35 @@ describe("a reader with a resume and no preferences row", () => {
     expect(ids(withUs), "the profile's country cannot move a reader who has preferences").toEqual(ids(withIndia));
   });
 
+  // The guard, pinned (26 Dec 2026). The safety of the derivation rests on "a reader WITH preferences cannot enter the
+  // branch", and that was true of the code and false of the clock: the preferences read is budgeted, and a read that
+  // missed its budget answers the same null a reader with no row does. So a reader with a row could reach the branch on
+  // a slow load and have the country their own row stated overwritten by one derived from their resume. The derivation
+  // now waits for a settled answer; this cell drives the read that never answers and asserts the profile's country
+  // still changes nothing. It goes red when the guard is removed - the branch then fires on the missed budget, stamps
+  // `profilebound`, and the two runs below serve different pages.
+  it("derives nothing when the preferences read never answers", { timeout: 20000 }, async () => {
+    // The floors, not a shortcut: 200ms and 150ms are the smallest budgets these two readers allow, and the cell needs
+    // the read to MISS them. Two runs, so keep each wait to a few hundred milliseconds.
+    process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
+    process.env.RECOMMENDED_RETRY_BUDGET_MS = "150";
+    const prefs = [{
+      user_id: "u-1", roles: ["Full Stack Developer"], experience_level: "mid", remote_preference: "any",
+      locations: ["India"], employment_types: [], categories: ["engineering"], min_salary: null,
+      salary_currency: null, onboarding_completed: true,
+    }];
+    const withUs = await run({ prefs, profile: profile({ location: "United States" }), jobs: [...indian, ...american], hang: ["user_preferences"] });
+    const withIndia = await run({ prefs, profile: profile({ location: "India" }), jobs: [...indian, ...american], hang: ["user_preferences"] });
+
+    expect(withUs.status).toBe(200);
+    expect(withUs.headers.get("server-timing") || "", "a read that never answered is unknown, not absent").not.toContain("profilebound");
+    const ids = (r: any) => r.body.jobs.map((j: any) => j.id);
+    expect(ids(withUs), "the profile's country cannot move a reader whose preferences we never heard back about").toEqual(ids(withIndia));
+  });
+
+  // Not a guard on the branch: this reader states nothing, so the derivation has nothing to derive and this cell is
+  // green either way. It pins the other half of the shape - a reader with no usable location still gets a page, not a
+  // 503 - and it is described here as that and nothing more.
   it("still serves a page when the profile states nothing usable at all, rather than 503", { timeout: 20000 }, async () => {
     const { status, body } = await run({
       prefs: [],
