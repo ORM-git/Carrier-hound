@@ -120,6 +120,15 @@ describe("the feed read asks for the inputs the displayed score reads", () => {
     }
   });
 
+  /* The constant itself, not only the statement a cell happens to capture: the client service issues this list from
+     three places (the feed, the by-id read and the category read), and a cell that only watched the route's select
+     would let a sixth reader slip past. */
+  it("the shared Free list constant carries the pair", async () => {
+    const { PUBLIC_SELECT_COLUMNS } = await import("@/lib/jobs/service");
+    expect(PUBLIC_SELECT_COLUMNS).toContain("experience_years_min");
+    expect(PUBLIC_SELECT_COLUMNS).toContain("experience_years_max");
+  });
+
   // The score needs resume signals, not the existence of a resume row: sharedRawScore returns null for a profile with
   // no job titles, skills or preferred roles, so such a reader prints nothing and must not pay for the column either.
   // A resume file that uploaded but was never parsed into signals is exactly that reader.
