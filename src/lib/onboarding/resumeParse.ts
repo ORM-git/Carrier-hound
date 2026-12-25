@@ -338,8 +338,8 @@ async function loadCandidateProfileForRanking(
  * through the Resume page paid two sequential round trips for this read - the onboarding pair, then the candidate
  * row - and it was the slowest read in the feed's pre-pool group every time (81-135ms against 41-66ms for the
  * entitlement read on the same samples). Read together, the read costs a maximum instead of a sum. The answer is
- * identical by construction: `??` picks the onboarding profile whenever there is one, so which query resolves first
- * cannot change the result, and the cost is one primary-key lookup that the minority of readers with an onboarding
+ * identical whichever read resolves first: the precedence comparison runs after both resolve, so resolution order is
+ * not an input to it, and the cost is one primary-key lookup that the minority of readers with an onboarding
  * profile no longer needed to wait for.
  */
 export async function loadResumeProfileForRanking(
