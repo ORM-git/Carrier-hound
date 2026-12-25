@@ -47,10 +47,15 @@ try {
 }
 
 const freePort = (): number => {
-  const s = net.createServer();
-  s.listen(0, "127.0.0.1");
-  const port = (s.address() as net.AddressInfo).port;
-  s.close();
+  // net's listen() is asynchronous and address() returns null until the socket is listening, so reading the port
+  // straight after listen() threw "Cannot read properties of null" in CI. A busy wait here would spin the event loop
+  // that delivers the listening event, so a short-lived child asks the OS for the port and exits.
+  const probe = spawnSync(process.execPath, [
+    "-e",
+    'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{process.stdout.write(String(s.address().port));s.close()})',
+  ], { encoding: "utf8" });
+  const port = Number((probe.stdout || "").trim());
+  if (!Number.isInteger(port) || port <= 0) refuse("could not obtain a free TCP port for the disposable cluster");
   return port;
 };
 

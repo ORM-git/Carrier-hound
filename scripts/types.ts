@@ -183,6 +183,13 @@ export interface SourceStats {
    */
   contendedRows?: Array<{ id: string; item: any; original: any }>;
   /**
+   * Insert batches this source lost to a deadlock (40P01) and retried once. Counted apart from `failed` and
+   * `contended` for the same reason: a deadlock is an ordering between two writers, not evidence about the source,
+   * and the retry is only allowed because the upsert is keyed on (source, source_job_id). A second 40P01 is not
+   * retried again and lands in `failed` (25 Dec 2026).
+   */
+  deadlockRetried?: number;
+  /**
    * Of `failed`, the rows that failed their heartbeat and are therefore already inside `unchanged`. Counted once:
    * adding them again would grow the budget by exactly the failure volume, and a source whose every heartbeat
    * failed would then sit exactly at its own budget instead of over it.
