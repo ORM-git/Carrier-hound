@@ -45,6 +45,8 @@ export async function GET() {
     hasServiceKey,
     // The search route applies excluded skills in memory, behind its own variable - so the drawer is told the truth
     // about the filter it is offering, not about a database function that route never calls (25 Dec 2026).
+    // The field name is a leftover: the value is CM_EXCLUDED_SKILLS_KEYS, not the RPC's readiness flag. A grep for
+    // the variable name will not find this call, which is why the comment is here (25 Dec 2026).
     excludedSkillsRpcFlag: getRuntimeEnv("CM_EXCLUDED_SKILLS_KEYS", cfEnv),
     preferredSkillsRankingFlag: getRuntimeEnv("CM_PREFERRED_SKILLS_RANKING", cfEnv),
     industryFilterRpcFlag: getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv),
