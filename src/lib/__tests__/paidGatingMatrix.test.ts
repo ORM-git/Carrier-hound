@@ -440,6 +440,50 @@ describe("S6 POST /api/jobs/top10", () => {
     expectProUnlocked("S6 pro", await res.json());
   });
 
+  // The candidate SOURCE, pinned (26 Dec 2026). The owner's call, via main: top10 scores the reader's SAVED profile,
+  // the same answers the card and the Pro detail score - so one job cannot answer two numbers on two surfaces. The
+  // body's candidate stays required and stays the relevance prefilter, and is the scoring fallback only for a reader
+  // who has saved nothing.
+  //
+  // The fixture is built so the two answer sets MUST disagree, and the disagreement is asserted rather than assumed:
+  // the saved profile matches the corpus rows' sentinel skill, the body candidate does not. Without that precondition
+  // this cell would be green on either source whenever the two happened to score the same.
+  it("Pro: the number is computed from the reader's saved profile, not the request body", async () => {
+    seed({ scoredPro: true });
+    db.tables.user_preferences = [
+      ...(db.tables.user_preferences || []),
+      { user_id: "pro-1", roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], onboarding_completed: true },
+    ];
+    db.tables.onboarding_resume_profiles = [{
+      user_id: "pro-1", parse_status: "parsed", source_storage_path: "resumes/pro-1.pdf",
+      profile: { jobTitles: ["Backend Engineer"], skills: [S.skill], preferredRoles: [], education: [], yearsOfExperience: 4, location: null },
+    }];
+    const { loadDisplayScoreAnswers } = await import("@/lib/jobs/displayScore");
+    const { answersFromCandidate, scoreJobRecommendation } = await import("@/lib/jobs/recommendations");
+    const { displaySumScore } = await import("@/lib/matcher/scoring");
+    const stored = await loadDisplayScoreAnswers((globalThis as any).__mockSupabaseClient, "pro-1");
+    expect(stored, "the fixture seeds a saved profile for the reader").not.toBeNull();
+    const fromBody = answersFromCandidate(candidate as any, null);
+
+    const { POST } = await import("@/app/api/jobs/top10/route");
+    const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
+    expect(res.status).toBe(200);
+    const rows = (await res.json()).jobs.map((r: any) => r.job);
+    expect(rows.length).toBeGreaterThan(0);
+    const seeded = new Map(db.tables.jobs.map((r: any) => [r.id, r]));
+    let disagreed = 0;
+    for (const job of rows) {
+      const row = seeded.get(job.id);
+      expect(row, `the served row is one this fixture seeded: ${job.id}`).toBeTruthy();
+      const storedScore = displaySumScore(scoreJobRecommendation(row as any, stored as any, Date.now()).score);
+      const bodyScore = displaySumScore(scoreJobRecommendation(row as any, fromBody as any, Date.now()).score);
+      // One point of slack absorbs the millisecond between the route's clock and this one, which the recency decay reads.
+      expect(Math.abs(job.matchScore - storedScore), `the number is the saved profile's on ${job.id}`).toBeLessThanOrEqual(1);
+      if (storedScore !== bodyScore) disagreed += 1;
+    }
+    expect(disagreed, "the fixture must score at least one row differently for the two sources").toBeGreaterThan(0);
+  });
+
   // The sort key, pinned with a newer row that scores lower (26 Dec 2026). Until this fix every row floored to the same
   // value, so the list was ordered by its tie-break alone - recency - and a list called "Top 10 matches" was a recency
   // list. This seeds the older row with the stronger fit and the newer row weaker, and asserts the older one comes

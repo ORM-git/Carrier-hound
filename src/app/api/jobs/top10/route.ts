@@ -11,7 +11,7 @@ import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { isJobEligible } from "@/lib/jobs/eligibility";
 import { hydrateScoreInputRow, readStoredDescriptions } from "@/lib/jobs/descriptionRead";
-import { sharedDisplayBreakdown } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayBreakdown } from "@/lib/jobs/displayScore";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 
 import { checkRequiredEnv } from "@/lib/api/envCheck";
@@ -70,13 +70,17 @@ function getTop10CacheKey(
   candidate: CandidateProfile,
   limit: number,
   currency?: string,
-  eligibility?: boolean
+  eligibility?: boolean,
+  /** What the reader's own saved profile says, which is what the number is computed from (26 Dec 2026). Without it a
+   * reader who saved a resume or changed their roles kept the old number for the cache's whole life, because the key
+   * was built from the request body alone. */
+  answersFingerprint = "none"
 ): string {
   const headline = (candidate.headline || "").trim().toLowerCase();
   const skills = (candidate.skills || []).map((s) => s.trim().toLowerCase()).sort().join(",");
   const loc = (candidate.location || "").trim().toLowerCase();
   const expCount = (candidate.experience || []).length;
-  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}`;
+  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}:${answersFingerprint}`;
 }
 
 /**
@@ -188,8 +192,23 @@ export async function POST(req: Request) {
 
     const preferredCurrency = searchParams.get("currency") || body.currency || userSalaryCurrency || undefined;
 
+    // The reader's OWN saved profile, which is what the number is computed from (26 Dec 2026, the owner's call via
+    // main: "top10 scores the saved profile"). It is the same answers the card and the Pro detail score, so the same
+    // job can no longer answer two numbers on two surfaces. The request body's candidate stays REQUIRED and stays the
+    // relevance prefilter below - it decides which rows are candidates - and is used as the scoring fallback only when
+    // the reader has no saved answers at all, which is stated in the response's own revision rather than left to guess.
+    const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
+    const answersFingerprint = storedAnswers
+      ? JSON.stringify([
+          storedAnswers.roles ?? [],
+          storedAnswers.resumeProfile?.skills ?? [],
+          storedAnswers.resumeProfile?.jobTitles ?? [],
+          storedAnswers.resumeProfile?.yearsOfExperience ?? null,
+        ])
+      : "none";
+
     // Check In-Memory Cache (brings latency down from ~6s to <10ms for returning dashboard loads)
-    const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive);
+    const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
     const cached = top10Cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < TOP10_CACHE_TTL_MS) {
       return NextResponse.json(cached.data);
@@ -272,7 +291,9 @@ export async function POST(req: Request) {
     // actually for - matched and missing skills, inferred signals, why-you-fit, gaps - and no longer carries a second
     // score or a second set of parts.
     const scoredAt = Date.now();
-    const sharedAnswers = answersFromCandidate(candidate, null);
+    // The saved profile when there is one; the body's candidate only as the fallback for a reader who has saved
+    // nothing, so the route still answers instead of refusing.
+    const sharedAnswers = storedAnswers ?? answersFromCandidate(candidate, null);
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {

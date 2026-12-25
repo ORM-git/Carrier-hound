@@ -10,7 +10,7 @@ import { isJobEligible } from "../../src/lib/jobs/eligibility";
 import { safeLog } from "./_logger";
 import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 import { hydrateScoreInputRow, readStoredDescriptions } from "../../src/lib/jobs/descriptionRead";
-import { sharedDisplayBreakdown } from "../../src/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayBreakdown } from "../../src/lib/jobs/displayScore";
 import { experienceFact } from "../../src/lib/jobs/jobFacts";
 
 function getSupabaseAdmin() {
@@ -74,13 +74,16 @@ function getTop10CacheKey(
   candidate: CandidateProfile,
   limit: number,
   currency?: string,
-  eligibility?: boolean
+  eligibility?: boolean,
+  /** The reader's own saved profile, which is what the number is computed from (26 Dec 2026). Without it a reader who
+   * saved a resume or changed their roles kept the old number for the cache's whole life. */
+  answersFingerprint = "none"
 ): string {
   const headline = (candidate.headline || "").trim().toLowerCase();
   const skills = (candidate.skills || []).map((s) => s.trim().toLowerCase()).sort().join(",");
   const loc = (candidate.location || "").trim().toLowerCase();
   const expCount = (candidate.experience || []).length;
-  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}`;
+  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}:${answersFingerprint}`;
 }
 
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
@@ -222,7 +225,19 @@ export async function handler(event: any) {
     const preferredCurrency = event.queryStringParameters?.currency || body.currency || userSalaryCurrency || undefined;
 
     // Check In-Memory Cache (reduces repeat latency from ~6s to <10ms)
-    const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive);
+    // The reader's OWN saved profile, the same answers the card and the Pro detail score (26 Dec 2026). The body's
+    // candidate stays required and stays the relevance prefilter; it is the scoring fallback only when the reader has
+    // saved nothing.
+    const storedAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id);
+    const answersFingerprint = storedAnswers
+      ? JSON.stringify([
+          storedAnswers.roles ?? [],
+          storedAnswers.resumeProfile?.skills ?? [],
+          storedAnswers.resumeProfile?.jobTitles ?? [],
+          storedAnswers.resumeProfile?.yearsOfExperience ?? null,
+        ])
+      : "none";
+    const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
     const cached = top10Cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < TOP10_CACHE_TTL_MS) {
       return {
@@ -307,7 +322,7 @@ export async function handler(event: any) {
     // displaySumScore(ranking), so the two deployments could answer two different numbers for the same row; and both
     // served computeFitDiagnostics' own breakdown as the parts, which cannot reconstruct either number.
     const scoredAt = Date.now();
-    const sharedAnswers = answersFromCandidate(candidate, null);
+    const sharedAnswers = storedAnswers ?? answersFromCandidate(candidate, null);
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {
