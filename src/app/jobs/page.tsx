@@ -5198,9 +5198,20 @@ function JobsPageInner() {
                            industry plus a job-function pill answered 503; now the industry's rows are served and this
                            line names the role filter that could not come with it). */
                         <p role="status" data-testid="feed-dropped-filters" className="text-xs text-[#64748B]">
-                          {feedDroppedFilters.some((d) => d.filter === "job_function_pill" && d.reason === "industry")
-                            ? "Your role filter could not be applied together with an industry filter, so this list shows the industry's jobs."
-                            : "One of your filters could not be applied to this list."}
+                          {(() => {
+                            // The reason says which arm tripped: the sector axis or the company-type axis. A sentence that
+                            // names the industry for a company-type filter is the same class of near-miss as the catch-all
+                            // this line was added to replace.
+                            const pill = feedDroppedFilters.find((d) => d.filter === "job_function_pill");
+                            if (!pill) return "One of your filters could not be applied to this list.";
+                            if (pill.reason === "industry") {
+                              return "Your role filter could not be applied together with an industry filter, so this list shows the industry's jobs.";
+                            }
+                            if (pill.reason === "company_type") {
+                              return "Your role filter could not be applied together with a company-type filter, so this list shows the jobs those companies' types allow.";
+                            }
+                            return "Your role filter could not be applied together with another filter, so this list leaves it out.";
+                          })()}
                         </p>
                       )}
                       {activeTab === "recommended" && (noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
