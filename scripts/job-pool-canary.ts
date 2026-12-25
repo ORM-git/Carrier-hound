@@ -35,9 +35,15 @@ async function main() {
 
   const missingView = [totals, topPlaces].find((r) => r.error);
   if (missingView?.error) {
-    console.error(`Canary views are not readable: ${missingView.error.message}`);
-    console.error("Apply 20261225f_jobs_pool_canary_view.sql first.");
-    process.exit(2);
+    // Inert, not failed (25 Dec 2026). This runs from a scheduled workflow, and the pool migrations are not applied
+    // in production yet, so exiting non-zero would red a scheduled run every fire for a canary that has nothing to
+    // check. A canary that says it did not run is worth having; one that reports failure because it has not run
+    // teaches everyone to ignore the workflow. Drift itself still exits 1 below.
+    console.log(
+      `job_pool canary did not run: the pool views are not readable yet (${missingView.error.message}). ` +
+        "Apply 20261225d/e/f, then this step checks drift.",
+    );
+    process.exit(0);
   }
 
   const t = (totals.data || {}) as Record<string, number | null>;
