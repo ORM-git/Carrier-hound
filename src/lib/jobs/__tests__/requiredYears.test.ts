@@ -15,7 +15,9 @@ describe("extractor matches the shared fixture (the Python normalizer reads the 
   }
 });
 
-const J = (min: number | null, max: number | null) => ({ min_experience_years: min, max_experience_years: max });
+// The row shape production actually carries (25 Dec 2026): the populated pair. min/max_experience_years are NULL on
+// every active row, so a fixture built on them proved the clause and the predicate agreed about columns nothing fills.
+const J = (min: number | null, max: number | null) => ({ experience_years_min: min, experience_years_max: max });
 describe("range selection", () => {
   const sel = { min: 0, max: 2 };
   it("inclusive overlap, unknown kept", () => {
@@ -43,5 +45,31 @@ describe("range selection", () => {
       const clause = buildRequiredYearsClause(s)!;
       for (const j of jobs) expect(matchesPostgrestOr(clause, j), JSON.stringify([s, j])).toBe(matchesRequiredYears(j, s));
     }
+  });
+});
+
+/**
+ * The years filter reads the pair that carries data (25 Dec 2026).
+ *
+ * Over the empty pair the clause was `or(col.is.null,col.lte.N)` on a column that is NULL on every row, which admits
+ * everything: the drawer's required-years filter was inert while looking like it worked. These cells pin the column
+ * names the clause emits and the fallback that keeps an older payload answering.
+ */
+describe("the required-years clause and predicate read the populated pair", () => {
+  it("the clause names experience_years_min / experience_years_max, never the empty pair", () => {
+    const clause = buildRequiredYearsClause({ min: 3, max: null })!;
+    expect(clause).toContain("experience_years_max.gte.3");
+    expect(clause).not.toContain("min_experience_years");
+    expect(clause).not.toContain("max_experience_years.");
+  });
+
+  it("a row that states only the populated pair answers, and one that states nothing is kept", () => {
+    expect(matchesRequiredYears({ experience_years_min: 5, experience_years_max: 8 }, { min: 3, max: null })).toBe(true);
+    expect(matchesRequiredYears({ experience_years_min: 1, experience_years_max: 2 }, { min: 5, max: null })).toBe(false);
+    expect(matchesRequiredYears({}, { min: 5, max: null })).toBe(true);
+  });
+
+  it("an older payload that still carries the empty pair answers through the fallback", () => {
+    expect(matchesRequiredYears({ min_experience_years: 5, max_experience_years: 8 }, { min: 3, max: null })).toBe(true);
   });
 });
