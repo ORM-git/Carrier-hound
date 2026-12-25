@@ -966,8 +966,21 @@ function JobsPageInner() {
     setDemoCategory(category);
     // Owner, 19 Dec: the reader's own category wins. A reader who asks for sales must not be shown engineering because
     // a cookie from an earlier visit names it - the cookie is the fallback for an arrival that names nothing.
-    const urlCategory = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("category") || "";
-    if (category && !urlCategory) setSelectedCategory(category);
+    //
+    // A pick from the job-function sheet is the reader naming a category just as plainly (25 Dec 2026), and this guard
+    // asked only the legacy parameter. So a shared link like ?jobFunctionCategory=Healthcare had the demo's default
+    // category (demoCategoryCookie.ts: DEMO_DEFAULT_CATEGORY = "engineering") written in beside it as a HARD filter,
+    // and the reader got Healthcare AND Engineering: measured on careermonke.com 25 Dec 2026, that link served 12 rows
+    // including a semiconductor role, with "Engineering & Software" sitting in the bar as a chip nobody set. The pick
+    // could not exclude what the default added.
+    //
+    // The default itself does not change - it is the owner's 19 Dec call for a reader who has named nothing, and the
+    // demo window below still opens on it. What changes is only that it may not override a pick the reader made.
+    const urlParams = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+    const urlCategory = urlParams.get("category") || "";
+    const urlFieldPick =
+      urlParams.get("jobFunctionCategory") || urlParams.get("jobFunctionSection") || urlParams.get("jobFunctionPill") || "";
+    if (category && !urlCategory && !urlFieldPick) setSelectedCategory(category);
     // Owner, 15 Dec: "wo ek hi baar hoga". A guest has no account to record it against, so the marker is this
     // browser's own: once the tour has been taken, a return to /demo opens the one-open state instead of touring
     // again. An explicit phase in the URL still wins, because that is the pricing return and it must not be
