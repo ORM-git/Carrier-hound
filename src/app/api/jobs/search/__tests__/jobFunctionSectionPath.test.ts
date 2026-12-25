@@ -128,6 +128,17 @@ const get = (qs: string) =>
   search(new Request(`http://localhost/api/jobs/search?${qs}&eligibility=off`, { headers: { Authorization: "Bearer tok-in" } }));
 const ids = (body: any) => (body.jobs || []).map((j: any) => String(j.id)).sort();
 
+// The job_function rung is on now, so a pick that comes up short loosens and keeps showing jobs: the two matching rows
+// first, then a row that does not match the pick, identified in the data rather than on the card.
+const expectWidenedJobFunction = (body: any) => {
+  const served = (body.jobs || []).map((j: any) => String(j.id));
+  expect(served.slice(0, 2).sort(), "the matching rows are served first").toEqual([NURSE.id, NURSE2.id].sort());
+  expect(served, "and the widened row is served rather than the page ending").toContain(SALES.id);
+  const widened = (body.jobs || []).find((j: any) => String(j.id) === SALES.id);
+  expect(widened.tierProvenance?.relaxations, "the widened row says which rung it came from").toContain("job_function");
+  expect(Object.keys(widened).filter((k) => /label/i.test(k)), "the marker is data, not a card label").toEqual([]);
+};
+
 beforeAll(async () => {
   Object.assign(process.env, {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
@@ -165,7 +176,7 @@ describe("a section pick is served by the table, not by the relation function", 
     const res = await get("pageSize=25&page=1&jobFunctionSection=Clinical%20%26%20Regulatory");
     const body: any = await res.json();
     expect(res.status).toBe(200);
-    expect(ids(body)).toEqual([NURSE.id, NURSE2.id].sort());
+    expectWidenedJobFunction(body);
     expect(state.rpcCalls, "the section pick must not call the relation").toEqual([]);
   });
 
@@ -188,7 +199,10 @@ describe("a section pick is served by the table, not by the relation function", 
       .filter((j: any) => j.job_function_section === "Clinical & Regulatory")
       .map((j: any) => String(j.id))
       .sort();
-    expect(direct).toEqual(expected);
+    // The rung adds one row that the predicate does not select. Parity is over the rows the pick actually matched: take
+    // the widened row out and the answer is exactly the function's own selection.
+    expect(direct.filter((id: string) => id !== SALES.id)).toEqual(expected);
+    expect(direct).toContain(SALES.id);
   });
 
   it("does the same for a category pick", async () => {
@@ -196,7 +210,7 @@ describe("a section pick is served by the table, not by the relation function", 
     const res = await get("pageSize=25&page=1&jobFunctionCategory=Healthcare");
     const body: any = await res.json();
     expect(res.status).toBe(200);
-    expect(ids(body)).toEqual([NURSE.id, NURSE2.id].sort());
+    expectWidenedJobFunction(body);
     expect(state.rpcCalls).toEqual([]);
     const read = state.reads.find((r) => r.table === "jobs" && r.ins.some((i) => i.col === "job_function_category"));
     expect(read!.ins.find((i) => i.col === "job_function_category")!.values).toEqual(["Healthcare"]);

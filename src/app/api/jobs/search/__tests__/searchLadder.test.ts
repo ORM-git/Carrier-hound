@@ -573,3 +573,37 @@ describe("the work-model rung widens, rather than repeating the strict query", (
     ).toContain("work_model");
   });
 });
+
+describe("a job-function pick gets a rung of its own", () => {
+  // 25 Dec 2026. The pick is a column predicate, so before this the ladder could not give it away: planRungs was called
+  // without a job_function key, the strict query was the only query, and a pick with nothing behind it answered an
+  // empty page. The feed has done this since #3557; this route now follows the same shape - the rung is planned on the
+  // pick RESOLVING, and the rung's own read drops the predicate rather than folding the pick into the category rung.
+  beforeEach(() => { process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true"; });
+  afterEach(() => { delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED; });
+
+  const sales = mk("00000000-0000-4000-8000-000000000501", {
+    title: "Account Executive", job_function_category: "Sales", job_function_section: "Inside Sales",
+  });
+  const nursing = mk("00000000-0000-4000-8000-000000000502", {
+    title: "Registered Nurse", job_function_category: "Healthcare", job_function_section: "Nursing",
+  });
+
+  it("plans job_function and gives the pick away instead of answering an empty page", async () => {
+    state.tables = { ...state.tables, jobs: [sales, nursing], jobs_public: [sales, nursing] };
+    const body: any = await (await get("jobFunctionCategory=Product&pageSize=10&sortBy=newest&eligibility=off")).json();
+    expect(ids(body).sort()).toEqual([sales.id, nursing.id].sort());
+    expect(body.relaxed?.rungs ?? []).toEqual(["job_function"]);
+    expect(body.relaxed?.labels ?? []).toEqual(["Job function"]);
+    for (const job of body.jobs) {
+      expect(job.tierProvenance?.relaxations ?? []).toEqual(["job_function"]);
+    }
+  }, 20000);
+
+  it("plans nothing for a name the taxonomy does not know", async () => {
+    state.tables = { ...state.tables, jobs: [sales, nursing], jobs_public: [sales, nursing] };
+    const body: any = await (await get("jobFunctionCategory=Astrology&pageSize=10&sortBy=newest&eligibility=off")).json();
+    expect(ids(body)).toEqual([]);
+    expect(body.relaxed?.rungs ?? []).toEqual([]);
+  }, 20000);
+});
