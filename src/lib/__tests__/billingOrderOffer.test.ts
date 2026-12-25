@@ -369,12 +369,13 @@ describe("Netlify order mirror", () => {
     expect(src).toContain("offer_id: appliedOffer.offerId");
     expect(src).toContain('"23505"');
   });
-  it("Netlify and Next verify both gate offer orders on checkOfferOrderStillPayable before the provider fetch", async () => {
+  it("Netlify and Next verify no longer gate offer orders on the offer's age (25 Dec 2026)", async () => {
+    // The gate refused a captured payment once the offer had lapsed: money taken, order rejected. Deletion only -
+    // the captured-amount check against the order's own amount is what verifies an offer order now.
     const fs = await import("node:fs");
     for (const f of ["netlify/functions/billing-razorpay-verify.ts", "src/app/api/billing/razorpay/verify/route.ts"]) {
       const src = fs.readFileSync(f, "utf8");
-      expect(src).toContain("checkOfferOrderStillPayable(supabaseAdmin, user.id,");
-      expect(src.indexOf("checkOfferOrderStillPayable(supabaseAdmin")).toBeLessThan(src.indexOf("api.razorpay.com/v1/payments"));
+      expect(src, f).not.toContain("checkOfferOrderStillPayable");
     }
   });
 });

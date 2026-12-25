@@ -163,6 +163,11 @@ export default function PricingPage() {
   // the payment server re-validates the offerId and computes the charge.
   type ClaimedOffer = { offer: number; firstMonth: number; regular: number; offerId: string | null };
   const [offer, setOffer] = useState<ClaimedOffer | null>(null);
+  /**
+   * A discount the page had to drop before checkout (25 Dec 2026): a guest's local 40% that the signed-in account
+   * could not be given. The reader is told in words rather than charged a price they were never shown.
+   */
+  const [offerNotice, setOfferNotice] = useState("");
   // Where a confirmed payment sends the reader (owner, 14 Dec: applying to a job leads here with
   // ?next=<job path>). Read from the query string once on mount and only ever a same-site path.
   const [returnTo, setReturnTo] = useState<string | null>(null);
@@ -386,6 +391,27 @@ export default function PricingPage() {
     }});
   }, [pendingKey, user?.id]);
 
+  /**
+   * After a failed or expired verification the Buy buttons stayed locked and the only exits were another read of the
+   * same payment or the history page (25 Dec 2026). The lock must not lift by itself - the reader may already have
+   * been charged - so it lifts only when the reader says the money did not leave their account. Every press is
+   * recorded with the order id, because the reader who was in fact debited and presses it can pay twice and that has
+   * to be findable afterwards.
+   */
+  const restartAfterUnconfirmedPayment = () => {
+    phCapture("payment_restart_pressed", {
+      order_id: pendingPayment?.orderId ?? null,
+      payment_id: pendingPayment?.paymentId ?? null,
+      stage: "confirmation",
+      source: "pricing",
+    });
+    if (pendingKey) try { sessionStorage.removeItem(pendingKey); } catch {}
+    setPendingPayment(null);
+    checkoutLockRef.current = false;
+    setLoadingCheckout(null);
+    if (typeof document !== "undefined") document.dispatchEvent(new CustomEvent("cm:checkout-closed"));
+  };
+
   // Every failed checkout leaves one stable code behind (payment_failed.code), so a Buy that never reaches
   // the payment sheet is visible in analytics instead of silently missing from the funnel.
   const reportCheckoutFailure = (code: string, plan?: string, mode?: string) => {
@@ -397,6 +423,48 @@ export default function PricingPage() {
       source: "pricing",
     });
   };
+
+  /**
+   * The offer on screen, made real against the signed-in account before any money moves (25 Dec 2026).
+   *
+   * The page can be showing a guest's local 40% while the account is signed in - the reader spun signed out and
+   * signed in from another tab - and a guest's offer has no server id, so /api/billing/razorpay/order priced the
+   * request at the regular amount while the page showed the discounted one (Rs 479 on screen, Rs 799 on Razorpay).
+   * An offer without a server id is replaced here by the account's own offer, which the issue route returns
+   * idempotently. When there is none to be had the discount is cleared and the page says so; it never silently
+   * charges the higher number.
+   */
+  async function resolveOfferForSignedInSession(): Promise<{ ok: true; offerId?: string } | { ok: false }> {
+    let token: string | null = null;
+    try {
+      const { data: { session } } = await createClient().auth.getSession();
+      token = session?.access_token ?? null;
+    } catch {}
+    // Signed out: this click becomes a sign-in and nothing is charged, so there is no price to reconcile.
+    if (!token) return { ok: true };
+    try {
+      const res = await fetch("/api/billing/offer", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = await res.json().catch(() => ({}));
+      const issued = body?.offer;
+      if (res.ok && issued && issued.status === "active") {
+        setOffer({
+          offer: issued.percent,
+          firstMonth: issued.discountedPaise / 100,
+          regular: issued.regularPaise / 100,
+          offerId: issued.id,
+        });
+        setOfferNotice("");
+        return { ok: true, offerId: issued.id };
+      }
+    } catch {}
+    setOffer(null);
+    setPromoCode(null);
+    setOfferNotice("This discount is not available on your account. The regular price is shown now.");
+    return { ok: false };
+  }
 
   const handleBuyPlan = async (planCode: string) => {
     phCapture("upgrade_clicked", { plan: planCode });
@@ -524,6 +592,17 @@ export default function PricingPage() {
       return;
     }
 
+    // Never open a checkout for a discount the account cannot be charged at (see resolveOfferForSignedInSession).
+    let checkoutOfferId = offer && !promoCode ? offer.offerId || undefined : undefined;
+    if (isBillingEnabled && offer && !promoCode && !checkoutOfferId) {
+      const resolved = await resolveOfferForSignedInSession();
+      if (!resolved.ok) {
+        resetLock();
+        return;
+      }
+      checkoutOfferId = resolved.offerId;
+    }
+
     const checkoutUserId = currentUser.id;
     const checkoutGeneration = ownerGenerationRef.current;
     try {
@@ -535,7 +614,7 @@ export default function PricingPage() {
         onSheetVisible: () => phCapture("payment_sheet_visible", { plan: planCode, mode: "one_time" }),
         onSheetNotVisible: (waitedMs: number) =>
           phCapture("payment_sheet_not_visible", { plan: planCode, mode: "one_time", waited_ms: waitedMs }),
-        offerId: offer && !promoCode ? offer.offerId || undefined : undefined,
+        offerId: checkoutOfferId,
         promoCode: promoCode || undefined,
         onOfferRejected: (code) => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
@@ -693,13 +772,20 @@ export default function PricingPage() {
         </p>
       )}
 
-      {pendingPayment && <PaymentProcessingNotice payment={pendingPayment} />}
+      {pendingPayment && (
+        <PaymentProcessingNotice payment={pendingPayment} onRestart={restartAfterUnconfirmedPayment} />
+      )}
 
       {/* Row 9: an unconfirmed order belongs to the account, not to this tab's sessionStorage. Above the plans,
           so a reader does not scroll past it and pay twice; the same-session notice above already covers the one
           this browser just started. */}
       {!pendingPayment && user?.id && <UnconfirmedOrdersNotice userId={user.id} />}
 
+      {isBillingEnabled && offerNotice && (
+        <p role="status" data-testid="pricing-offer-notice" className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
+          {offerNotice}
+        </p>
+      )}
       {isBillingEnabled && promoCode && (
         <p className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
           Code {promoCode} applied.{" "}

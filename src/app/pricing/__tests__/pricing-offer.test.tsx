@@ -1313,3 +1313,157 @@ describe("the drawer stays shut for a reader who already holds a plan", () => {
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
   });
 });
+
+/* 25 Dec 2026, money path. The page can show a guest's local 40% while the account is signed in - the reader spun
+   signed out and signed in from another tab - and that offer has no server row, so the order route charged the
+   regular price under a discounted number (page showed Rs 479, Razorpay asked Rs 799). These cells pin the page's
+   side of the fix: the discount is made real against the account before checkout, and when it cannot be, no
+   checkout opens and the reader is told. The last cell covers the confirmation panel that used to lock Buy for good. */
+describe("the page never charges a price it is not showing", () => {
+  let root: Root | null = null;
+  let container: HTMLElement;
+  const env = { ...process.env };
+  const mockFetch = vi.fn();
+  const ACTIVE = {
+    offer: {
+      id: "off_1",
+      status: "active",
+      percent: 40,
+      plan: "monthly",
+      issuedAt: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      serverNow: new Date(Date.now()).toISOString(),
+      regularPaise: 79900,
+      discountedPaise: 47900,
+    },
+  };
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
+    mockAuth.session = { user: { id: "fixture-user" }, access_token: "tok-1" };
+    localStorage.clear();
+    sessionStorage.clear();
+    mockFetch.mockReset();
+    mockHandleProCheckout.mockReset();
+    mockCapture.mockReset();
+    mockFrom.mockReset();
+    mockFrom.mockImplementation(() => {
+      const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: null, error: null }), order: () => q, limit: async () => ({ data: [], error: null }) };
+      return q;
+    });
+    vi.stubGlobal("fetch", mockFetch);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
+    window.matchMedia = vi.fn().mockImplementation(() => reducedMotion) as any;
+    (Element.prototype as any).scrollIntoView = vi.fn();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    root = null;
+    container.remove();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    process.env = { ...env };
+  });
+
+  const mount = async () => {
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      vi.advanceTimersByTime(1500);
+    });
+  };
+
+  const showLocalOnlyOffer = async () => {
+    // The shape a guest's spin leaves behind: 40% on screen with no server row behind it (offerId null).
+    await act(async () => {
+      document.dispatchEvent(
+        new CustomEvent("cm:offer-claimed", {
+          detail: { offer: 40, firstMonth: 479, regular: 799, offerId: null },
+        })
+      );
+    });
+  };
+
+  it("re-issues the offer for the account and sends its id with the order", async () => {
+    mockFetch.mockImplementation(async (url: string, init?: any) => {
+      if (url === "/api/billing/plan-eligibility") return { ok: true, json: async () => ({ currentPlan: null }) } as any;
+      if (url !== "/api/billing/offer") throw new Error(`unexpected ${url}`);
+      if (init?.method === "POST") return { ok: true, json: async () => ACTIVE } as any;
+      return { ok: true, json: async () => ({ offer: null }) } as any;
+    });
+    await mount();
+    await showLocalOnlyOffer();
+    const buy = container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!;
+    expect(buy.textContent).toBe("Buy Monthly · ₹479");
+    await act(async () => {
+      buy.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(200);
+    });
+    const posts = mockFetch.mock.calls.filter((c) => (c[1] as any)?.method === "POST" && c[0] === "/api/billing/offer");
+    expect(posts).toHaveLength(1);
+    expect(mockHandleProCheckout).toHaveBeenCalledTimes(1);
+    expect(mockHandleProCheckout.mock.calls[0][0]).toMatchObject({ offerId: "off_1", planCode: "monthly" });
+  });
+
+  it("when the account cannot be given it: no checkout, and the page says the regular price is shown", async () => {
+    mockFetch.mockImplementation(async (url: string, init?: any) => {
+      if (url === "/api/billing/plan-eligibility") return { ok: true, json: async () => ({ currentPlan: null }) } as any;
+      if (url !== "/api/billing/offer") throw new Error(`unexpected ${url}`);
+      if (init?.method === "POST") return { ok: false, status: 409, json: async () => ({ code: "OFFER_USED" }) } as any;
+      return { ok: true, json: async () => ({ offer: null }) } as any;
+    });
+    await mount();
+    await showLocalOnlyOffer();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(200);
+    });
+    expect(mockHandleProCheckout).not.toHaveBeenCalled();
+    const notice = container.querySelector('[data-testid="pricing-offer-notice"]')!;
+    expect(notice.textContent).toBe("This discount is not available on your account. The regular price is shown now.");
+    // ...and the discounted number is off the screen, so the reader is not shown one price and charged another.
+    expect(container.querySelector('[data-plan-code="monthly"]')!.textContent).toBe("Buy Monthly");
+  });
+
+  it("the confirmation panel never unlocks by itself, and the reader's press is logged with the order id", async () => {
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url === "/api/billing/plan-eligibility") return { ok: true, json: async () => ({ currentPlan: null }) } as any;
+      return { ok: true, json: async () => ({ offer: null }) } as any;
+    });
+    sessionStorage.setItem("cm_pending_payment:fixture-user", JSON.stringify({ orderId: "order_pending", paymentId: "pay_pending" }));
+    await mount();
+    expect(container.textContent).toContain("Payment confirmation pending");
+    // The lock holds: a reader who may already have been charged is not handed a second Buy.
+    expect(container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!.disabled).toBe(true);
+
+    const restart = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "I was not debited, start again"
+    ) as HTMLButtonElement;
+    expect(restart).toBeTruthy();
+    expect(container.textContent).toContain("Check your bank or UPI app first");
+    await act(async () => {
+      restart.click();
+      await Promise.resolve();
+    });
+    expect(mockCapture).toHaveBeenCalledWith(
+      "payment_restart_pressed",
+      expect.objectContaining({ order_id: "order_pending", payment_id: "pay_pending" })
+    );
+    expect(container.textContent).not.toContain("Payment confirmation pending");
+    expect(container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!.disabled).toBe(false);
+  });
+});

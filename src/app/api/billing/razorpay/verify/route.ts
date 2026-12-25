@@ -4,7 +4,6 @@ import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { recordFailedEvent } from "@/lib/events/failedEvents";
 import { rpcWithRetry } from "@/lib/db/rpcRetry";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
-import { checkOfferOrderStillPayable } from "@/lib/billing/offers";
 import { reopenExpiredOrderForCapture } from "@/lib/billing/expiredOrderRecovery";
 import { capturePaymentEvent, paymentPersonProperties } from "@/lib/analytics/posthogServer";
 
@@ -285,30 +284,10 @@ export async function POST(req: Request) {
       });
     }
 
-    // Offer orders: refuse once the offer expired beyond the grace window. The offer_id link is read separately so a
-    // database without the column (migration 20261204c not applied) cannot have offer orders and verify is unchanged.
-    {
-      let linkedOfferId: string | null = null;
-      try {
-        const { data: offerLink, error: offerLinkErr } = await supabaseAdmin
-          .from("payment_orders")
-          .select("offer_id")
-          .eq("id", orderRow.id)
-          .maybeSingle();
-        linkedOfferId = !offerLinkErr && typeof offerLink?.offer_id === "string" ? offerLink.offer_id : null;
-      } catch {
-        linkedOfferId = null;
-      }
-      if (linkedOfferId) {
-        const payable = await checkOfferOrderStillPayable(supabaseAdmin, user.id, linkedOfferId);
-        if (!payable.ok) {
-          return NextResponse.json(
-            { error: "This offer order can no longer be completed", code: payable.code },
-            { status: payable.status }
-          );
-        }
-      }
-    }
+    // Offer orders are NOT refused here for age (25 Dec 2026). A reader who left checkout open past the offer's
+    // expiry had the money taken and the order rejected. What verifies a payment is the provider's captured amount
+    // against the amount this order was created at, checked below - the price the reader was shown. A new order on
+    // an expired offer is still refused at creation (validateOfferForOrder).
 
     // Authoritative Server-Side Razorpay Verification (Launch Scope Requirement 4)
     // Fetch payment from Razorpay and require captured status with matching amount and currency

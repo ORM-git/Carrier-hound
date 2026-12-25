@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { checkOfferOrderStillPayable, findOpenOfferOrder, reusableOfferOrder, OFFER_VERIFY_GRACE_MINUTES } from "@/lib/billing/offers";
+import { findOpenOfferOrder, reusableOfferOrder, validateOfferForOrder } from "@/lib/billing/offers";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const mk = (nowIso: string, expIso = "2026-12-04T00:10:00Z", err: any = null, id = ID) => ({
@@ -9,19 +9,33 @@ const mk = (nowIso: string, expIso = "2026-12-04T00:10:00Z", err: any = null, id
   }),
 });
 
-describe("checkOfferOrderStillPayable", () => {
-  it("grace is 15 minutes", () => expect(OFFER_VERIFY_GRACE_MINUTES).toBe(15));
-  it("before expiry and inside the grace: payable", async () => {
-    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:09:59Z"), "u1", ID)).toEqual({ ok: true });
-    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:00Z"), "u1", ID)).toEqual({ ok: true });
+/**
+ * 25 Dec 2026: the verify-side expiry gate is gone. A reader who left checkout open past the offer's expiry had the
+ * money taken and the order refused (verify answered 409 OFFER_EXPIRED after Razorpay had captured the payment).
+ * Verify now trusts the captured amount against the amount the order was created at, and only a NEW order on an
+ * expired offer is refused. These cells pin both halves at the level that can be pinned without the provider.
+ */
+describe("verify no longer refuses an offer order for age (25 Dec 2026)", () => {
+  it("neither verify path gates on the offer any more", async () => {
+    const fs = await import("node:fs");
+    for (const f of ["netlify/functions/billing-razorpay-verify.ts", "src/app/api/billing/razorpay/verify/route.ts"]) {
+      const src = fs.readFileSync(f, "utf8");
+      expect(src, f).not.toContain("checkOfferOrderStillPayable");
+      expect(src, f).not.toContain("OFFER_EXPIRED");
+    }
   });
-  it("past expiry + grace: OFFER_EXPIRED 409", async () => {
-    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:01Z"), "u1", ID)).toEqual({ ok: false, code: "OFFER_EXPIRED", status: 409 });
-  });
-  it("lookup error, different offer, bad dates: fail closed 503", async () => {
-    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", undefined, { message: "x" }), "u1", ID)).toMatchObject({ ok: false, status: 503 });
-    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", undefined, null, "22222222-2222-4222-8222-222222222222"), "u1", ID)).toMatchObject({ ok: false, status: 503 });
-    expect(await checkOfferOrderStillPayable(mk("garbage"), "u1", ID)).toMatchObject({ ok: false, status: 503 });
+
+  it("a NEW order on an expired offer is still refused", async () => {
+    // The other half of the same decision: the reader who is still at checkout keeps the price they were shown, and
+    // nobody can start a fresh order on a lapsed offer.
+    const db = {
+      rpc: async () => ({
+        data: [{ id: ID, plan_code: "monthly", percent: 40, issued_at: "2026-12-04T00:00:00Z", expires_at: "2026-12-04T00:10:00Z", server_now: "2026-12-04T09:00:00Z", expired: true, consumed: false }],
+        error: null,
+      }),
+    };
+    expect(await validateOfferForOrder(db, "u1", ID, { type: "plan", code: "monthly", amount_paise: 79900 }))
+      .toEqual({ ok: false, code: "OFFER_EXPIRED", status: 409 });
   });
 });
 
