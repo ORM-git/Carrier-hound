@@ -4407,10 +4407,10 @@ async function getHandler(
           remote: Boolean(row.remote),
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
-        // The Level facet's column (26 Dec 2026). The pool select carries it, but the payload is built field by field,
-        // so without this line the client mirror would fall back to the title and the facet would do nothing on the
-        // page while every server-side cell stayed green.
-        seniorityLevel: row.seniority_level ?? null,
+          // The Level facet's column (26 Dec 2026). The pool select carries it, but the payload is built field by field,
+          // so without this line the client mirror would fall back to the title and the facet would do nothing on the
+          // page while every server-side cell stayed green.
+          seniorityLevel: row.seniority_level ?? null,
           country: displayCountry(row.country_code, row.country),
           type: wireJobType(row.job_type),
           directSource: Boolean(row.verified ?? true),
@@ -4474,6 +4474,10 @@ async function getHandler(
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
+        // The same field on the Free builder (26 Dec 2026): the drawer's level predicate runs on every served row for
+        // every tier, so a Free row without it is served by the column clause and then dropped by the mirror, which
+        // falls back to the title - the two sides disagreeing on exactly the rows the column arm exists to recover.
+        seniorityLevel: row.seniority_level ?? null,
         country: displayCountry(row.country_code, row.country),
         type: wireJobType(row.job_type),
         directSource: Boolean(row.verified ?? true),

@@ -4799,6 +4799,24 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(servedRow?.seniorityLevel, "the row the client gets no longer carries the column").toBe("senior");
   });
 
+  it("carries the level column on a Free row, where the drawer filter also runs", async () => {
+    // The Free/guest payload is built by its own builder (26 Dec 2026). The drawer's level predicate runs on every
+    // served row for every tier, so a Free row that carries the column on the server but not on the wire is served by
+    // the column clause and then dropped by the mirror - which falls back to the title. The Pro cell stays green
+    // straight through that, which is why this one drives the Free tier.
+    const freeRow = row("free-col", "Software Engineer", {
+      category: "software", status: "active", is_active: true, seniority_level: "senior",
+    });
+    useRows([freeRow]);
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&level=senior", "tok-free-with-answers")
+    );
+    const body = await res.json();
+    const served = (body.jobs ?? []).find((j: any) => String(j.id) === "free-col");
+    expect(served, "the Free page did not serve the row at all").toBeTruthy();
+    expect(served?.seniorityLevel, "a Free row reached the client without the level column").toBe("senior");
+  });
+
   it("does not plan the legacy category rung for a job-function pick", async () => {
     // A pick from the sheet is not the legacy `?category=` filter. It steps the job_function rung, which drops the pick
     // and names itself on the row; the legacy category rung stays unplanned here, because the rung that gives way has

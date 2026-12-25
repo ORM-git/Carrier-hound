@@ -195,6 +195,10 @@ describe("the seniority_level column arm (26 Dec 2026)", () => {
     // The column states nothing usable: the title decides, exactly as before.
     { title: "Senior Backend Engineer", job_type: "full-time", seniority_level: "unknown" },
     { title: "Analyst", job_type: "full-time", seniority_level: null },
+    // `mid` is the one level where the two sides are NOT structurally symmetric: the client's column arm answers true
+    // for it (canonicalLevelOfColumn returns "mid"), while the server's mid clause has no column arm by design. The
+    // corpus has to contain the level where agreement is not structural, or the identity cell skips it.
+    { title: "Data Analyst", job_type: "full-time", seniority_level: "mid" },
     { title: "Software Engineer", job_type: "full-time" },
   ];
   const byTitle = (level: string) => serverSelects(COLUMN_CORPUS, level).map((r) => `${r.title}|${r.seniority_level ?? "-"}`);
