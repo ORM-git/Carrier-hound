@@ -37,6 +37,11 @@ export const READER_FILTERS = [
   "date",
   "salary",
   "eligibility",
+  // The word the reader typed (25 Dec 2026). It was missing from this list, and a filter that is not in the list is a
+  // filter no read has to answer for: the pool carried it and the cheap, country-bounded and deadline reads dropped it
+  // without saying so, so a degraded search served the newest rows in the corpus under the reader's query. Adding it
+  // here is what makes every read decide, at compile time, from now on.
+  "search",
 ] as const;
 
 export type ReaderFilter = (typeof READER_FILTERS)[number];
@@ -65,6 +70,8 @@ export const READER_DECISIONS: Record<ReaderRead, Record<ReaderFilter, Carry>> =
     date: "query",
     salary: "query",
     eligibility: "js",
+    // Carried by step 13 of the pool query, outside this plan, and by nothing else before 25 Dec.
+    search: "query",
   },
   cheap: {
     category: "query",
@@ -75,6 +82,7 @@ export const READER_DECISIONS: Record<ReaderRead, Record<ReaderFilter, Carry>> =
     date: "dropped",
     salary: "query",
     eligibility: "query",
+    search: "query",
   },
   deadline: {
     category: "query",
@@ -85,6 +93,7 @@ export const READER_DECISIONS: Record<ReaderRead, Record<ReaderFilter, Carry>> =
     date: "dropped",
     salary: "query",
     eligibility: "query",
+    search: "query",
   },
 };
 
@@ -96,11 +105,15 @@ export const READER_DECISIONS: Record<ReaderRead, Record<ReaderFilter, Carry>> =
 export const READER_ORDER: Record<ReaderRead, ReaderFilter[]> = {
   // Pool: category, eligibility prefilter, saved countries, location, job type, level/experience, work model, date,
   // salary - the order route.ts has built this query in since the filters were added.
-  pool: ["category", "eligibility", "location", "job_type", "seniority", "work_model", "date", "salary"],
-  // Cheap recent read: eligibility, category, salary, job type, location.
-  cheap: ["eligibility", "category", "salary", "job_type", "location"],
-  // Deadline fallback: category, location, job type, seniority, eligibility, salary.
-  deadline: ["category", "location", "job_type", "seniority", "eligibility", "salary"],
+  // The term sits where step 13 applies it: after the date filter and before the salary floor.
+  pool: ["category", "eligibility", "location", "job_type", "seniority", "work_model", "date", "search", "salary"],
+  // Cheap recent read: eligibility, category, salary, job type, location, search. The term is LAST on purpose: every
+  // clause before it keeps the position it had, so the query this read has always sent is unchanged for a reader who
+  // typed nothing, and the plan's own order note stays true.
+  cheap: ["eligibility", "category", "salary", "job_type", "location", "search"],
+  // Deadline fallback: category, location, job type, seniority, eligibility, salary, search. Appended for the same
+  // reason - the assembled query is byte-identical for a reader with no term.
+  deadline: ["category", "location", "job_type", "seniority", "eligibility", "salary", "search"],
 };
 
 /** What a caller can supply: one applier per filter it is able to carry on this request. */

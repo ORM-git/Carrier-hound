@@ -34,6 +34,7 @@ import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { omitsEligibilityPrefilter } from "@/lib/jobs/poolEligibilityOmission";
 import { eligibilityIndexedFilter, eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
 import { applyReaderClauses, readerClausePlan } from "@/lib/jobs/readerClauses";
+import { applySearchTermClause, searchTermOf } from "@/lib/jobs/searchTermClause";
 import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput, type RankedRowProvenance,
@@ -1093,6 +1094,11 @@ async function getHandler(
      * scope both of those read from - inside the pool closure it was undefined where the ranker needed it (24 Dec).
      */
     const hasSearchTerm = Boolean(searchParam && searchParam.trim());
+    /**
+     * The term as every read uses it (25 Dec 2026). Step 13 and the three degraded reads take it from here, so the pool
+     * and the fallbacks cannot disagree about what the reader typed - and a degraded read cannot silently carry none.
+     */
+    const searchTermClean = searchTermOf(searchParam);
 
     // Candidate columns: only what ranking, capping and the Free card read. status/is_active/last_seen_at are
     // filtered in SQL, never read here. Pro-only payload columns are hydrated for the returned page only.
@@ -1628,25 +1634,14 @@ async function getHandler(
     }
 
     // 13. Search query hard filter
-    if (searchParam && searchParam.trim()) {
-      const cleanSearch = sanitizeSearchQuery(searchParam).trim();
-      if (cleanSearch) {
-        if (hasServiceKey) {
-          // Owner, 6 Dec: company matching in free-text search is paid-only (it unmasks a
-          // locked employer). QA, 6 Dec: description is also masked for non-Pro, so matching
-          // on it is the same oracle class (privacyIdentityMatrix F2) - non-Pro matches title
-          // only, consistent with /api/jobs/search.
-          // Pro: title + company first (fast). Description is a bounded second query (withDescription) that only
-          // runs when the first one cannot fill a page: an unindexed description ilike timed out on rare terms.
-          query = query.or(isPro
-            ? (withDescription
-              ? `title.ilike.%${cleanSearch}%,company.ilike.%${cleanSearch}%,description.ilike.%${cleanSearch}%`
-              : `title.ilike.%${cleanSearch}%,company.ilike.%${cleanSearch}%`)
-            : `title.ilike.%${cleanSearch}%`);
-        } else {
-          query = query.ilike("title", `%${cleanSearch}%`);
-        }
-      }
+    // Owner, 6 Dec: company matching in free-text search is paid-only (it unmasks a locked employer). QA, 6 Dec:
+    // description is also masked for non-Pro, so matching on it is the same oracle class (privacyIdentityMatrix F2) -
+    // non-Pro matches title only, consistent with /api/jobs/search. Pro: title + company first (fast), and description
+    // only in the bounded second query (withDescription) that runs when the first one cannot fill a page.
+    // The shapes now live in lib/jobs/searchTermClause.ts (25 Dec 2026) so the pool and the three degraded reads cannot
+    // emit different predicates for the same word - the degraded reads used to emit none at all.
+    if (searchTermClean) {
+      query = applySearchTermClause(query, searchTermClean, { hasServiceKey, isPro, withDescription });
     }
 
     // 13b. Last-resort posted_at floor. Only the windowed fallback below sets it: it narrows the range so the plan
@@ -2134,6 +2129,11 @@ async function getHandler(
           : undefined,
         job_type: jobTypeOrClause(strictFilters.jobType) ? (q: any) => q.or(jobTypeOrClause(strictFilters.jobType) as string) : undefined,
         location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
+        // The word the reader typed (25 Dec 2026). This read carried source, status, country and category and dropped
+        // the term, so a search that outran its budget was answered with the newest rows in the corpus: the page said
+        // the corpus has no nurses and handed the reader a warehouse job. Last in the plan's order, so every clause
+        // above keeps the position it has always had.
+        search: searchTermClean ? (q: any) => applySearchTermClause(q, searchTermClean, { hasServiceKey, isPro }) : undefined,
       });
       let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       query = applyJobFunctionDirect(query);
@@ -2179,6 +2179,9 @@ async function getHandler(
       // lie as US rows for an India reader, and worse, because the category is a heading the page asserts (main,
       // 21 Dec, on cell 2). Everything else the reader set gives way; the country and the category do not.
       if (cheapCategoryValues.length > 0) q = q.in("category", cheapCategoryValues);
+      // The word the reader typed, by the same definition the pool uses (25 Dec 2026). The category and the country stay
+      // because a heading or a country the reader picked is not negotiable; the term is the same kind of statement.
+      q = applySearchTermClause(q, searchTermClean, { hasServiceKey, isPro });
       return withQueryBudget(
         q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(0, pageSize),
         LAST_RESORT_BUDGET_MS,

@@ -34,6 +34,7 @@ import { getSupabaseAdminClient, getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyReaderClauses, readerClausePlan, type Carry, type ReaderFilter } from "@/lib/jobs/readerClauses";
+import { applySearchTermClause, searchTermOf } from "@/lib/jobs/searchTermClause";
 import { type Relaxation } from "@/lib/checklist/tierContinuation";
 import { rungLabels } from "@/lib/jobs/relaxationLadder";
 import { signFeedTailCursor, readFeedTailCursor, readRankedFeedCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
@@ -276,6 +277,10 @@ export async function cheapDegradedResponse(
   }
   try {
     const params = new URL(req.url).searchParams;
+    // The word the reader typed (25 Dec 2026). This read answered a search with the newest rows in the corpus, under
+    // the reader's own query - the same defect the cheap recent read had. Carried through the plan below, last in its
+    // order, so the query this path assembles is unchanged for a reader who typed nothing.
+    const searchTerm = searchTermOf(params.get("q") || params.get("search"));
     const rawPageSize = Number(params.get("pageSize"));
     const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
     const admin = getSupabaseAdminClient(cfEnv, true);
@@ -489,6 +494,7 @@ export async function cheapDegradedResponse(
         seniority: withTypedFilters && deadlineLevelClause ? (x: any) => x.or(deadlineLevelClause) : undefined,
         eligibility: eligibilityCodes.length > 0 || eligibilityNames.length > 0 ? (x: any) => x.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)) : undefined,
         salary: Number.isFinite(salaryFloor) && salaryFloor > 0 ? (x: any) => x.gte("salary_min", salaryFloor) : undefined,
+        search: searchTerm ? (x: any) => applySearchTermClause(x, searchTerm, { hasServiceKey, isPro: deadlineIsPro === true }) : undefined,
       });
       let withPlan = applyReaderClauses(q, plan);
       // The taxonomy filter, which this path never learned. Six of the reader's seven filters were wired here; the job
