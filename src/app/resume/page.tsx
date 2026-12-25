@@ -80,6 +80,13 @@ export default function ResumePage() {
   const [loading, setLoading] = useState(true);
   /** The user whose resume this page has already started loading, so a re-run of the mount effect cannot load twice. */
   const loadedForUser = useRef<string | null>(null);
+  /**
+   * Which read is the newest (25 Dec 2026). `loading` is the skeleton, and the skeleton belongs to the newest read: an
+   * older read finishing must not end it while a newer one is still running. Two reads overlap in practice - one confirm
+   * saves locally and then saves again inside `saveConfirmedCandidateProfile`, so the profile-updated event arrives
+   * twice - and without this the first read's `finally` painted the empty state over the second read's work.
+   */
+  const loadSeq = useRef(0);
   // Whether the profile read actually answered. A failed read is not an empty resume: an empty state here invites
   // the user to upload over a profile that exists, so the empty state renders only after a read that succeeded.
   const [readFailed, setReadFailed] = useState(false);
@@ -122,6 +129,7 @@ export default function ResumePage() {
   }, [isMenuOpen]);
 
   const loadData = useCallback(async (userId?: string) => {
+    const seq = ++loadSeq.current;
     setReadFailed(false);
     // The plan never gates the resume. A billing read that fails or stalls used to hold this page in its
     // skeleton for ever, because the whole load waited on it. It arrives on its own; the resume draws now.
@@ -171,7 +179,9 @@ export default function ResumePage() {
       setCandidate(null);
       setReadFailed(true);
     } finally {
-      setLoading(false);
+      // Only the newest read owns the skeleton (25 Dec 2026). A read that has been superseded still records what it
+      // found, but it must not decide that the page is done: a newer read is the one the reader is waiting for.
+      if (loadSeq.current === seq) setLoading(false);
     }
   }, []);
 
@@ -187,8 +197,13 @@ export default function ResumePage() {
       // flash row 199 closed on the event path. The ref makes the load idempotent whatever the dependencies do.
       if (loadedForUser.current === u.id) return;
       loadedForUser.current = u.id;
-      setUser((prev: any) => (prev && prev.id === u.id ? prev : u));
+      // The ref above already returns for the same user, so this is reached only with a new one: a plain set.
+      setUser(u);
       loadData(u.id);
+    }).catch(() => {
+      // A lookup that rejects starts no read, so nothing else can clear the flag: without this the page stays in its
+      // skeleton for ever (25 Dec 2026). Same reason the update handler below catches.
+      setLoading(false);
     });
 
     const handleUpdate = () => {
