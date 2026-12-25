@@ -16,8 +16,21 @@
  * Run: npx tsx scripts/test-backfill-drain.ts
  */
 
+import { readFileSync } from 'fs';
+import * as path from 'path';
 import { backfillFromJobDescriptionsTable, STUB_DESCRIPTION_FILTER } from './backfill-job-descriptions';
-import { writeDescriptions, hasNoBodyAtAll, drainOutcome, drainExitCode, blockAfterBoard, EXIT, descriptionUpdatesFor } from './backfill-source-descriptions';
+import {
+  writeDescriptions,
+  hasNoBodyAtAll,
+  drainOutcome,
+  drainExitCode,
+  blockAfterBoard,
+  EXIT,
+  descriptionUpdatesFor,
+  adapterReportForFetch,
+  unfetchedFromReport,
+  emptyAtSourceResidual,
+} from './backfill-source-descriptions';
 
 const BATCH_SIZE = 100;
 const TOTAL = 250;
@@ -575,6 +588,57 @@ async function run() {
     check(
       store.log.scoringFor.join(',') === 'job-no-value',
       `exactly one scoring write, on the row that had none (actual: ${store.log.scoringFor.join(',') || 'none'})`
+    );
+  }
+
+  // --- the counter that tells "we stopped" apart from "the source was silent" --------------------------------
+  //
+  // The defect: a per-board detail cap skipped postings with a bare continue. Nothing counted them, so the drain's
+  // "came back with no body at the source" carried our cap as if it were the source's silence. These cells pin the
+  // arithmetic and the wiring that make that impossible to regress quietly.
+
+  {
+    // 500 bodyless postings of which 400 were never consulted: 100 are the source being silent.
+    check(emptyAtSourceResidual(500, 400) === 100, `the residual is bodyless minus skipped (actual: ${emptyAtSourceResidual(500, 400)})`);
+    check(emptyAtSourceResidual(500, 0) === 500, `nothing skipped leaves the count untouched (actual: ${emptyAtSourceResidual(500, 0)})`);
+    // Over-subtraction is the same error in the other direction, so it clamps rather than going negative.
+    check(emptyAtSourceResidual(50, 400) === 0, `a skip count larger than the bodyless count clamps at zero (actual: ${emptyAtSourceResidual(50, 400)})`);
+    check(emptyAtSourceResidual(0, 0) === 0, 'no postings and no skips is zero');
+  }
+
+  {
+    // The drain hands every adapter a report object and reads back what the adapter says it did not consult.
+    const report = adapterReportForFetch();
+    check(Array.isArray(report.pages) && report.reportedTotal === null, 'the drain passes a report object with the contract shape');
+    check(unfetchedFromReport(report).count === 0, 'a report with no unfetched field reads as zero, not as unknown');
+    check(adapterReportForFetch() !== report, 'a fresh object per board, so one board cannot leak into the next');
+
+    // An adapter doing exactly what smartrecruiters now does: count the cap skips and report them.
+    report.unfetched = { count: 412, reason: 'cap' };
+    const read = unfetchedFromReport(report);
+    check(read.count === 412, `the count the adapter reported is the count the drain reads (actual: ${read.count})`);
+    check(read.reason === 'cap', `and the reason travels with it (actual: ${read.reason})`);
+
+    // Rubbish in the field must not become a number in the summary.
+    report.unfetched = { count: Number.NaN, reason: 'budget' };
+    check(unfetchedFromReport(report).count === 0, 'a NaN count reads as zero rather than poisoning the total');
+  }
+
+  {
+    // The wiring itself: the fetch call must carry the report, and the summary must print the split. A source-level
+    // assertion because the fetch loop lives inside main(), and the failure mode is a silently missing argument.
+    const source = readFileSync(path.resolve(process.cwd(), 'scripts/backfill-source-descriptions.ts'), 'utf8');
+    check(
+      /fetchJobs\(source, \{[^}]*\breport\b/.test(source),
+      'the drain passes a report into adapter.fetchJobs'
+    );
+    check(
+      source.includes('not fetched by us'),
+      'the summary line prints the postings we skipped'
+    );
+    check(
+      source.includes('emptyAtSourceResidual(bodylessThisBoard, skipped.count)'),
+      'the summary subtracts the skips from the bodyless count through the tested helper'
     );
   }
 
