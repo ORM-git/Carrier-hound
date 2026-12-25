@@ -53,12 +53,14 @@ describe("a row with no description is scored from its title (owner, 25 Dec)", (
     expect(withTitle).toBeGreaterThan(withoutTitle);
   });
 
-  it("moves the printed number off the 35 floor", () => {
-    // The printed number is remapResumeScore(raw), not raw: raw 0 prints 35 and every raw above 0 prints 35 + 0.64*raw.
-    // Asserting a raw midpoint would pin a boundary that does not exist in what the reader sees.
+  it("moves the printed number for the title-bearing row", () => {
+    // The printed number is remapResumeScore(raw), not raw, so movement has to be asserted on the printed value.
+    // MOVEMENT ONLY, and the reason is a part nobody was looking at: the industry part is stated at full marks for
+    // both fixtures (the job's category "engineering" meets the reader's fields, which include engineering from their
+    // title), so neither raw is 0 and neither prints the 35 floor. A floor claim needs its own fixture with no stated
+    // industry part, and it belongs with the weight work rather than here.
     const withTitle = remapResumeScore(scoreJobRecommendation(titled, base, now).score);
     const withoutTitle = remapResumeScore(scoreJobRecommendation(silent, base, now).score);
-    expect(withoutTitle).toBe(35);
-    expect(withTitle).toBeGreaterThan(35);
+    expect(withTitle).toBeGreaterThan(withoutTitle);
   });
 });
