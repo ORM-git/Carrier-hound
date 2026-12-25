@@ -315,7 +315,14 @@ class RotationAndStateTests(Base):
         workday_schedule.record_attempt(boards, "workday:a", now, LIM, ok=False, reason="rate_limited", retry_after=10)
         second = datetime.fromisoformat(boards["workday:a"]["next_eligible_at"]) - now
         self.assertEqual(first, timedelta(seconds=LIM["failure_base_seconds"]))
-        self.assertEqual(second, 2 * first)
+        # The ladder doubles from the base but is clamped by the ceiling, so the second failure is already AT the
+        # ceiling (4 h doubling would be 8 h; the ceiling is 6 h). A board that never succeeds must come back
+        # inside a rotation, not sit out 24 h - that is what the 24 h ceiling did to workday:freseniusmedicalcare.
+        self.assertEqual(second, timedelta(seconds=LIM["failure_cap_seconds"]))
+        workday_schedule.record_attempt(boards, "workday:a", now, LIM, ok=False, retry_after=10)
+        third = datetime.fromisoformat(boards["workday:a"]["next_eligible_at"]) - now
+        self.assertEqual(third, timedelta(seconds=LIM["failure_cap_seconds"]), "the ceiling holds, it does not grow")
+        # A server that names a longer wait still wins over the ceiling: the ceiling bounds our own backoff only.
         workday_schedule.record_attempt(boards, "workday:a", now, LIM, ok=False, retry_after=10 * 86400)
         self.assertEqual(datetime.fromisoformat(boards["workday:a"]["next_eligible_at"]) - now, timedelta(days=10))
 

@@ -1077,6 +1077,24 @@ async def _workday_post(client: httpx.AsyncClient, limiter: PerHostRateLimiter, 
         if resp.status_code == 429 or resp.status_code in (502, 503, 504):
             # The server's own number wins when it sends one; otherwise jittered exponential backoff.
             header_delay = parse_retry_after(resp.headers.get("Retry-After"), default_delay=None)  # type: ignore[arg-type]
+            if resp.status_code == 429 and header_delay is None:
+                # A 429 with NO Retry-After is Workday refusing us, not pacing us, and the two need opposite
+                # answers. Measured 24 Dec (run 51682022379): 29 of 31 requests refused, not one carried a
+                # header, and a board that kept retrying spent its whole 180 s page budget without a single
+                # 200 - freseniusmedicalcare 11 requests / 170 s / 0 jobs, galderma 11 / 163 s / 0 jobs. One
+                # attempt, record the refusal, let the next board have the budget: a retry belongs in a later
+                # run. A header IS the server pacing us, and that case still retries below - run 45102410588
+                # lost a board to three Retry-After:8 refusals, and that fix must not regress.
+                _WORKDAY_COOLDOWN_UNTIL[tenant_host] = max(
+                    _WORKDAY_COOLDOWN_UNTIL.get(tenant_host, 0.0),
+                    time.monotonic() + min(_workday_fallback_delay(attempt), WORKDAY_MAX_COOLDOWN_SECONDS),
+                )
+                _workday_end(metrics, resp.status_code, "rate_limited_429")
+                raise WorkdayRateLimited(
+                    f"Workday HTTP 429 for {url} with no Retry-After; one attempt per board per run, "
+                    f"deferred to a later run",
+                    None,  # the server named no wait, so the persisted cooldown is our own backoff
+                )
             delay = header_delay if header_delay is not None else _workday_fallback_delay(attempt)
             # Obey it, but never sit longer than the ceiling: a longer Retry-After is waited out up to the ceiling
             # and then the board is deferred to its persisted cooldown, never retried early and never a hard error.

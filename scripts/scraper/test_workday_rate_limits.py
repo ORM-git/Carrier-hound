@@ -52,14 +52,35 @@ class RetryAfterTests(Base):
             self.assertGreaterEqual(datetime.fromisoformat(entry["next_eligible_at"]), before + timedelta(seconds=200))
             self.assertEqual(entry["last_reason"], "rate_limited")
 
-    def test_no_retry_after_gets_paced_retries_instead_of_five_shots(self):
+    def test_no_retry_after_gets_exactly_one_attempt(self):
+        # Replaced "paced retries instead of five shots". Measured 24 Dec: a headerless 429 is a refusal, and
+        # retrying it spent the whole page budget without a single 200. One request, then the next board.
         self.seed_state_all_ok()
         with patch.object(fetchers, "_workday_fallback_delay", lambda _attempt: 0.001):
             report, _writer = self.ingest({"a": retry_after("", status=429), "b": ok_page, "c": ok_page})
-        self.assertEqual(self.requests.count("a"), fetchers.WORKDAY_MAX_RETRIES + 1,
-                         "the attempt ceiling, not the old five requests, is what ends the page")
+        self.assertEqual(self.requests.count("a"), 1, "one attempt per board per run")
         self.assertEqual([f["source"] for f in report["rate_limited_sources"]], ["workday:a"])
         self.assertEqual(report["failed_sources"], [])
+
+    def test_a_header_still_buys_a_retry_and_the_two_cases_cannot_collapse(self):
+        """The incident fix (run 45102410588) and the spreading rule must stay different code paths.
+
+        A board the server paces with Retry-After must still be retried; a board it refuses without one must not.
+        If a future change makes both cases take the same path, the counts below become equal and this fails.
+        """
+        self.seed_state_all_ok()
+        with patch.object(fetchers, "_workday_fallback_delay", lambda _attempt: 0.001):
+            paced, _ = self.ingest({"a": retry_after("8"), "b": ok_page, "c": ok_page})
+        paced_requests = self.requests.count("a")
+        self.assertGreater(paced_requests, 1, "a Retry-After must still be honoured with a retry")
+        self.seed_state_all_ok()
+        self.requests.clear()
+        with patch.object(fetchers, "_workday_fallback_delay", lambda _attempt: 0.001):
+            refused, _ = self.ingest({"a": retry_after("", status=429), "b": ok_page, "c": ok_page})
+        refused_requests = self.requests.count("a")
+        self.assertEqual(refused_requests, 1, "a headerless refusal gets exactly one attempt")
+        self.assertNotEqual(paced_requests, refused_requests,
+                            "the two cases collapsed into one path: the incident fix or the spreading rule is gone")
 
 
 class BackoffTests(unittest.TestCase):
@@ -77,27 +98,39 @@ class CohortResultTests(Base):
         report, writer = self.ingest({"a": ok_page, "b": retry_after("200"), "c": ok_page})
         self.assertEqual(report["failed_sources"], [])
         self.assertEqual([f["source"] for f in report["rate_limited_sources"]], ["workday:b"])
-        # A refusal now ends the cohort for the run, so c is not spent on a request that would also be refused.
-        self.assertEqual(report["workday"]["completed"], 1)
-        self.assertEqual(report["workday"]["stopped_on_rate_limit"], {"after": "workday:b", "deferred": 1})
+        # A single refusal no longer ends the cohort: refusal is per-tenant (measured 24 Dec, the first board was
+        # refused 11 of 11 and the second was served), so the next board still gets its turn and completes.
+        self.assertEqual(report["workday"]["completed"], 2)
+        self.assertIsNone(report["workday"]["stopped_on_rate_limit"])
         self.assertIn("rate-limited board(s) deferred", report["guard_block_reason"])
-        self.assertIn("stopped for this run after the first refusal", report["guard_block_reason"])
+        self.assertNotIn("stopped for this run", report["guard_block_reason"])
         self.assertEqual(run_ingestion.exit_code_for(report), 0)
         sent = writer.sync_jobs_set_diff.await_args.args[1]
-        self.assertEqual(sorted({j["source_id"] for j in sent}), ["workday:ta:Ext"])
+        self.assertEqual(sorted({j["source_id"] for j in sent}), ["workday:ta:Ext", "workday:tc:Ext"],
+                         "both served boards are written; the refused one writes nothing")
         self.assertEqual(self.saved()["workday:b"]["last_reason"], "rate_limited")
 
-    def test_a_refusal_after_a_completed_board_stops_the_cohort(self):
+    def test_a_refusal_after_a_completed_board_does_not_stop_the_cohort(self):
+        # Replaced "stops the cohort". The positional-ceiling theory (boards 1-2 complete, the 3rd refused) is what
+        # run 51682022379 disproved: the first board was refused 11 of 11 and the second was served. One refusal
+        # after a completion says nothing about the next board, so the cohort keeps going and c is attempted.
         self.seed_state_all_ok()
         report, _writer = self.ingest({"a": ok_page, "b": retry_after("200"), "c": ok_page})
-        # a completed, b was refused: the ceiling is the run's, so c is not spent on a request that would be refused
-        # too. This is the pattern the live fires show - boards 1-2 complete, the 3rd is refused.
-        self.assertEqual(report["workday"]["attempted"], 2)
-        self.assertEqual(report["workday"]["completed"], 1)
-        self.assertEqual(report["workday"]["stopped_on_rate_limit"], {"after": "workday:b", "deferred": 1})
+        self.assertEqual(report["workday"]["attempted"], 3)
+        self.assertEqual(report["workday"]["completed"], 2)
+        self.assertIsNone(report["workday"]["stopped_on_rate_limit"])
         left = [d for d in report["deferred_sources"] if d.get("deferred_reason") == "rate-limited stop"]
-        self.assertEqual([d["source"] for d in left], ["workday:c"])
-        self.assertFalse([u for u in self.requests if "workday:tc" in u], self.requests)
+        self.assertEqual(left, [])
+        self.assertIn("c", self.requests, "the third board must get its turn")
+
+    def test_the_cohort_still_stops_when_every_tenant_is_refused(self):
+        # The safety the old rule protected - not hammering an IP that is being refused - is kept, but keyed on a
+        # run of consecutive refusals across different tenants, which is what a shut-out looks like.
+        self.seed_state_all_ok()
+        report, _writer = self.ingest({s: retry_after("200") for s in BOARDS})
+        self.assertEqual(report["workday"]["completed"], 0)
+        self.assertEqual(len(self.requests), len(BOARDS) * 2,
+                         "a single refusal costs one attempt, not a ladder")
 
     def test_a_refusal_in_the_first_slot_does_not_stop_a_healthy_third(self):
         self.seed_state_all_ok()

@@ -65,6 +65,11 @@ from .persistence import prevalidate_jobs, sanitize_salaries
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 
 PARTIAL_COVERAGE_SOURCES: frozenset[str] = frozenset({"workday", "amazon", "microsoft", "arbeitnow", "smartrecruiters", "jobspy"})
+#: How many boards in a row may be refused before the Workday cohort stops for this run. Refusal is per-tenant
+#: (measured 24 Dec: the first board refused 11 of 11, the second served), so a single refusal must not end the
+#: run. A run of them across different tenants is what a shut-out looks like. At a 12-board cap this can cost at
+#: most a few requests before the cohort gives up.
+WORKDAY_STOP_AFTER_CONSECUTIVE_REFUSALS = 8
 
 
 def evaluate_count_drop_guard(
@@ -477,6 +482,7 @@ async def run_master_ingestion(
         async def run_workday_boards() -> list[dict[str, Any]]:
             nonlocal wd_stopped
             completed_in_run = 0
+            consecutive_refusals = 0
             reports: list[dict[str, Any]] = []
             started = time.monotonic()
             per_board_worst = fetchers_mod.get_workday_tenant_spacing_seconds() + fetchers_mod.WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS
@@ -538,16 +544,20 @@ async def run_master_ingestion(
                 reports.append(rep)
                 if rep["completed"]:
                     completed_in_run += 1
-                # Stop only when a board has already completed in THIS run and a later one is refused: that is the
-                # positional ceiling the evidence shows (boards 1-2 complete, the 3rd is refused in two of three fires).
-                # A refusal in the first slot with nothing completed points at that tenant instead, so the cohort keeps
-                # going - the isolation rule the tenant-cooldown cells state, which this must not overturn.
-                if "retry_after" in seen and completed_in_run > 0:
-                    # The refusal is the run's ceiling, not this tenant's (23 Dec): after about two boards the run
-                    # starts being refused and the third slot failed in two of three fires. Continuing spends the rest
-                    # of the cap on boards that will also be refused, and each attempt costs that tenant a cooldown.
-                    # So the cohort stops here for this run. The rest are deferred, not failed, and their own tenants
-                    # keep the cooldown they already had - the refused board's cooldown was recorded just above.
+                consecutive_refusals = 0 if rep["completed"] else consecutive_refusals + 1
+                # Stop the cohort only when the refusals stop looking per-tenant and start looking like the run
+                # itself being shut out. The old rule stopped after ANY refusal that followed a completion, on the
+                # theory of a positional ceiling ("boards 1-2 complete, the 3rd is refused in two of three fires",
+                # 23 Dec). Measured 24 Dec (run 51682022379) contradicts that: freseniusmedicalcare was refused 11
+                # of 11 requests as the FIRST board, ensemblehp was served 200s as the SECOND, galderma was refused
+                # 11 of 11 as the THIRD. Refusal is per-tenant, not positional, so one refusal says nothing about
+                # the next board. Keeping the old rule with a 12-board cap would end the run at two boards and the
+                # spreading this exists for would never happen.
+                #
+                # The safety it was protecting - not hammering an IP that is being refused - is kept, but only
+                # where the evidence would support it: a run of consecutive refusals across different tenants,
+                # which is what a shut-out looks like. At 12 boards this can cost at most a handful of requests.
+                if not rep["completed"] and consecutive_refusals >= WORKDAY_STOP_AFTER_CONSECUTIVE_REFUSALS:
                     wd_stopped = {"after": sid, "deferred": len(wd_chosen) - i - 1}
                     wd_deferred.extend(workday_schedule.rate_limited_stop(wd_chosen[i + 1:]))
                     break
