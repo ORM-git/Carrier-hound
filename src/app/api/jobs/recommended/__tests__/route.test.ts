@@ -1777,6 +1777,36 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("the cheap recent read carries is_active even when the reader has no category pick", async () => {
+      // 25 Dec 2026: is_active used to ride in the category slot of applyReaderClauses, which only runs an insert when
+      // its step is in the plan - so a reader with no category pick lost the predicate, and with it every
+      // posted_at-ordered index (they are all partial on is_active). Measured live: 752,168 rows, 281,855 buffers, 15.3s
+      // on a seq scan, against an index scan at total cost 253.48. The pool read and the country-bounded read always
+      // applied it directly; this is the third reader, and it is the one that serves a degraded page.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        state.reads = [];
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("Server-Timing")).toContain("cheap;dur=");
+        // Every posted_at-ordered read this request issued carries the predicate. The reader here has no category pick,
+        // which is exactly the case that used to drop it.
+        const orderedReads = state.reads.filter((r) =>
+          (r.calls || []).some((c: string) => String(c).includes("posted_at"))
+        );
+        expect(orderedReads.length).toBeGreaterThan(0);
+        const withoutIsActive = orderedReads.filter(
+          (r) => !(r.filters || []).some((f: string) => f.startsWith("eq.is_active="))
+        );
+        expect(withoutIsActive.length, "a posted_at-ordered read went out without is_active").toBe(0);
+      } finally {
+        restore();
+      }
+    });
+
     it("pool, plain pool and windowed pool all time out: the cheap recent read serves cards, not an empty page", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(3);
@@ -4527,6 +4557,58 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
   it("still applies the profile gate when nothing is picked", async () => {
     expect((await ask("")).ids).toEqual(["survivor"]);
     expect((await ask("&jobFunctionCategory=all")).ids).toEqual(["survivor"]);
+  });
+
+  // The Experience band (25 Dec 2026). These two cells exist because the rung could otherwise be PLANNED and never
+  // STEPPED: the patch would change nothing, look like a fix, and close the ticket. The fake evaluates `.or()` logic
+  // trees (matchesPostgrestOr) and slices `.range()`, so the pool window is real here - the band filters the newest 500
+  // rows, and a stated row older than that window is genuinely unreachable by the strict read.
+  // The reader in this describe has software roles on their profile, and the pool read narrows by them (title imatch,
+  // or category in software/devops/qa-testing/cyber-security). A row titled "Product Manager" with category "product"
+  // is invisible to the pool for a reason that has nothing to do with the band - that was the 0 ids.
+  const bandRow = (id: string, postedAt: string, years: { min: number | null; max: number | null }) =>
+    row(id, "Software Engineer", {
+      category: "software",
+      // The pool read filters these; a fixture without them is invisible to the route and the cell reads as "no rows".
+      status: "active",
+      is_active: true,
+      posted_at: postedAt,
+      experience_years_min: years.min,
+      experience_years_max: years.max,
+      // The older pair is NULL on every production row; carrying it as NULL here is what makes a band built on the
+      // wrong columns fail these cells instead of passing them.
+      min_experience_years: null,
+      max_experience_years: null,
+    });
+
+  it("steps the experience rung when the band matches nothing, and fills the page below from rows that state no years", async () => {
+    const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+    const unstated = Array.from({ length: 520 }, (_, i) => bandRow(`un-${i}`, day(i), { min: null, max: null }));
+    // Stated, and outside the band the reader asked for (2-4 years against an 8+ band). The band is a predicate in the
+    // pool read, so the strict read sees only rows that match it: a band that matches nothing is the live shape, and a
+    // fixture that leaves matching stated rows in the table can never empty the page, however old they are.
+    const stated = Array.from({ length: 3 }, (_, i) => bandRow(`stated-${i}`, day(i), { min: 2, max: 4 }));
+    useRows([...unstated, ...stated]);
+    state.reads = [];
+    const { ids, body } = await ask("&yearsBands=8%2B");
+    expect(ids.length, "the page fills from the unstated rows the rung serves").toBe(50);
+    expect(ids.some((id) => id.startsWith("stated-")), "a row that states years outside the band does not appear").toBe(false);
+    expect(body.relaxed?.rungs ?? [], "the rung that gave way names itself").toContain("experience");
+    // Stepped, not merely planned: the rung's own read carries the unstated clause.
+    const unstatedReads = state.reads.filter((r) => r.calls.some((c) => c.includes("experience_years_min.is.null")));
+    expect(unstatedReads.length, "one read serves the rows that state no years").toBeGreaterThan(0);
+  });
+
+  it("does not step the experience rung when the band's own read fills the page", async () => {
+    const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+    const stated = Array.from({ length: 60 }, (_, i) => bandRow(`stated-${i}`, day(i), { min: 8, max: null }));
+    const unstated = Array.from({ length: 500 }, (_, i) => bandRow(`un-${i}`, `2025-06-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`, { min: null, max: null }));
+    useRows([...stated, ...unstated]);
+    state.reads = [];
+    const { ids, body } = await ask("&yearsBands=8%2B");
+    expect(ids.length, "the stated matches fill the page").toBe(50);
+    expect(ids.every((id) => id.startsWith("stated-")), "no unstated row appears beside them").toBe(true);
+    expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
   });
 
   it("does not plan the legacy category rung for a job-function pick", async () => {

@@ -13,7 +13,7 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
-import { EXPERIENCE_BANDS_FLAG, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
+import { EXPERIENCE_BANDS_FLAG, UNSTATED_YEARS_CLAUSE, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { createScoreShadow, logScoreShadow } from "@/lib/jobs/recommendations";
@@ -1426,7 +1426,7 @@ async function getHandler(
       return query.or(negated);
     };
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
@@ -1614,6 +1614,9 @@ async function getHandler(
     const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
       ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
       : null;
+    // Applied on EVERY read this function builds, including each rung's - so a rung cannot add a clause alongside it and
+    // expect rows: band AND unstated asks for rows that state years and rows that state none at once, and reads nothing.
+    // The experience rung therefore SUBSTITUTES the unstated clause below rather than adding to the band (25 Dec 2026).
     if (yearsBandsExpr) {
       if (!hasServiceKey) {
         // jobs_public carries neither experience column, so the predicate cannot be applied on it. A filter that
@@ -1623,7 +1626,10 @@ async function getHandler(
           { status: 503 },
         );
       }
-      query = query.or(yearsBandsExpr);
+      // The experience rung's read is the one that serves the rows the band cannot see: the rows that state no years at
+      // all (25 Dec 2026). The band is applied here on every read, so it has to give way on this one - applying both
+      // would ask for rows that state years and rows that state none at the same time, and read nothing.
+      query = query.or(rung?.dropYearsBands ? UNSTATED_YEARS_CLAUSE : yearsBandsExpr);
     }
 
     // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO
@@ -2186,9 +2192,13 @@ async function getHandler(
       });
       let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       query = applyJobFunctionDirect(query);
-      // is_active is not a reader filter; it sits between eligibility and category in the query this read has always
-      // built, so it is inserted there rather than moved to one end.
-      query = applyReaderClauses(query, cheapPlan, { category: hasServiceKey ? (q: any) => q.eq("is_active", true) : undefined });
+      // is_active is not a reader filter, and it must NOT ride in a reader clause slot (25 Dec 2026): it used to be
+      // inserted before the category step, and `applyReaderClauses` only runs an insert when its step is in the plan - so
+      // a reader with no category pick silently lost the predicate. Without it, every posted_at-ordered index is
+      // unusable (they are all partial on is_active) and this read becomes a seq scan: measured live, 752,168 rows,
+      // 281,855 buffers, 15.3s, against an index scan at total cost 253.48 where the scan costs 312,849.05.
+      if (hasServiceKey) query = query.eq("is_active", true);
+      query = applyReaderClauses(query, cheapPlan);
       // The reader's location, applied to the QUERY, exactly as the deadline fallback applies it to its own read
       // (deadlineFallback.ts:355). Without it this read returns the newest rows in the corpus, the JS location filter
       // then removes every one of them, and the "a degraded answer with no rows is a failure" check at the response
@@ -3350,7 +3360,7 @@ async function getHandler(
       // does not need the reader's cursor as its anchor. A rung with no `excludeStrict` (place, see StrictDimension) keeps
       // reading from the reader's own anchor - the behaviour it has today, written down as a limitation rather than
       // guessed at with a negation that cannot be expressed.
-      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean; excludeStrict?: StrictDimension; dropJobFunction?: boolean }>> = {
+      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean; excludeStrict?: StrictDimension; dropJobFunction?: boolean; dropYearsBands?: boolean }>> = {
         // Level + Experience together are one seniority filter. This tier drops the level on purpose, and the
         // saved-role exceptions are still built from the STRICT level: that is deliberate and harmless, because a
         // tier that ignores the level has nothing for an exception to override. It would matter only if the tier
@@ -3373,6 +3383,10 @@ async function getHandler(
         // empty page, and the rung that gives way must be the one the reader set). It drops the job-function predicate
         // and excludes the strict rows, so what it can return is a row the pick did not serve.
         job_function: { filters: {}, excludeStrict: "job_function", dropJobFunction: true },
+        // No filters to clear: the band is not a FilterBar field, and the rung's read adds the unstated clause instead
+        // (see buildPoolQuery's dropYearsBands). The rows it returns are the ones the band could not see, which is why
+        // this rung is safe on a page that has rows - it is planned only for an empty one.
+        experience: { filters: {}, dropYearsBands: true },
         date: { filters: { date: "" }, excludeStrict: "date" },
         job_type: { filters: { jobType: "" }, excludeStrict: "job_type" },
         // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the
@@ -3398,6 +3412,11 @@ async function getHandler(
         category: explicitCategory,
         // A name the taxonomy does not know plans nothing: there is nothing to give up, because the pick means nothing.
         job_function: Boolean(jobFunctionDirect) && jobFunctionPickResolves(jobFunctionDirect),
+        // The Experience band (25 Dec 2026): a preference the reader ticked, so it gives way - but only on an EMPTY page,
+        // and what it gives way to is the rows that state no years, below the stated matches. Measured: an 8+ band has
+        // 9-10 rows in the newest 500, so without this rung a narrow band is a thin page over a corpus of 26,332.
+        experience: Boolean(experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
+          && parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)).length > 0),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
         // The ladder owns the rung -> relaxation name mapping, so a rung can never be planned under one name and
@@ -3488,7 +3507,10 @@ async function getHandler(
             buildPoolQuery(tierAnswersFor(rung), false, false,
               rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize, keyset: true } : undefined,
               { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly), undefined, undefined, undefined, false,
-              { excludeStrict: spec.excludeStrict, limit: pageSize + 1, dropJobFunction: spec.dropJobFunction }),
+              // `dropYearsBands` has to travel with the rung: it is what turns this read into the one that serves the
+              // rows the band cannot see (25 Dec 2026). Without it the experience rung is planned, walked, and reads
+              // exactly what the strict read already read - an empty page over an empty page.
+              { excludeStrict: spec.excludeStrict, limit: pageSize + 1, dropJobFunction: spec.dropJobFunction, dropYearsBands: spec.dropYearsBands }),
             budgetMs,
           ));
           let rungOutcome = await readRung(Math.max(RUNG_READ_FLOOR_MS, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())));
