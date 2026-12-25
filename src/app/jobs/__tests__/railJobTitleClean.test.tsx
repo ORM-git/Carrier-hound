@@ -56,10 +56,14 @@ describe("a rail card prints the title a reader should see (row 254)", () => {
 
   it("a title with no reference code is left exactly as stored", async () => {
     // The strip is at the ends only and conservative: a real role name must survive the same render path untouched.
+    // Three rows, like the cell above: a two-row pool did not put this card in the rail, and the rail is what this cell
+    // is about - the failure was the setup, not the cleaner. Proved separately by running cleanJobTitle on this exact
+    // string, which returns it unchanged (no underscore, no requisition token, no camel run to split).
     h.transport = async () => page([
       fixtureJob(1),
       fixtureJob(2, { title: "Senior Frontend Engineer (React)", category: "engineering" }),
-    ], false, 2);
+      fixtureJob(3, { category: "engineering" }),
+    ], false, 3);
     render(<JobsPage />);
     await flush();
     await openFirstCard();
