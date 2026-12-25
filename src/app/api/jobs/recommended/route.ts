@@ -4374,7 +4374,12 @@ async function getHandler(
     // (The description map now runs above, alongside hydration: see the `descMapPromise` block. The serial version
     // that read the page's ids here, after hydration had finished, was the 901ms second half of a 1.7s wait.)
 
-    const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
+    // The page is served in the order of the number the card prints (26 Dec 2026, owner via main), through the same
+    // helper the db-paging branch already uses. The order arrives from the pool read, which happens BEFORE the body read,
+    // while the printed number is computed from the body - so the two are taken at different moments and a row whose
+    // number moves when its body lands can sit below a row it now outranks. This is the last step before the page is
+    // sent, so nothing downstream can un-order it.
+    const formattedJobs = orderByPrintedScore(enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
@@ -4570,7 +4575,7 @@ async function getHandler(
         companyLogoUrl: null,
         comp_masked: true,
       }),
-    });
+    }), (job: any) => (typeof job?.matchScore === "number" && Number.isFinite(job.matchScore) ? job.matchScore : null));
 
     // Owner, 13 Dec: a widened row is never silent. The rungs that actually put rows on THIS page are named in the
     // body (`relaxed.rungs`, `relaxed.labels`) and in the x-cm-relaxed header, and every row still carries its own
