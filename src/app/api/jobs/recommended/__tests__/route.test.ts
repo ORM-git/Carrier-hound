@@ -4719,28 +4719,27 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(rungReads.length).toBeGreaterThan(0);
   });
 
-  it("reaches a job by its work model without ever reading job_locations", async () => {
-    // Property pin (26 Dec 2026). Production has 50,571 active jobs with no `job_locations` row, and the worry was
-    // that the work-model filter joins through that table and silently drops them. It does not: the filter reads
-    // `jobs.remote_scope` on the row itself. This cell holds both halves - the row is served, and no read in the
-    // request touches `job_locations`, so a future join that would drop those rows goes red here.
-    //
-    // The gap is a backfill, not an inherent limit: every one of those 50,571 rows has `jobs.location` non-empty and
-    // `remote_scope` set, so nothing is lost by reading the row.
-    const remoteRow = row("wm-remote", "Software Engineer", {
-      category: "software", status: "active", is_active: true, remote: true, is_remote: true,
-      remote_scope: "remote", remote_eligibility: "worldwide",
-    });
-    useRows([remoteRow]);
+  it("serves the remote row and not the onsite one, from jobs.remote_scope alone", async () => {
+    // Property pin with teeth (26 Dec 2026). The first version of this cell asserted "no read touches job_locations",
+    // which the harness cannot observe - it records tables starting with `jobs` only - and "the row is served", which
+    // passed even with the remote arm pointed at onsite, because an empty page steps the ladder and serves something
+    // anyway. This one can fail: a control row makes the page non-empty, so nothing steps in, and the assertion is that
+    // the remote row is served WHILE the onsite row is not. Flip the arm and both halves go the wrong way.
+    const base = { category: "software", status: "active", is_active: true, title: "Software Engineer" };
+    const remoteRow = row("wm-remote", "Software Engineer", { ...base, remote: true, is_remote: true, remote_scope: "remote", remote_eligibility: "worldwide", posted_at: "2026-03-10T00:00:00Z" });
+    const onsiteRow = row("wm-onsite", "Software Engineer", { ...base, remote: false, is_remote: false, remote_scope: "onsite", posted_at: "2026-03-09T00:00:00Z" });
+    useRows([remoteRow, onsiteRow]);
     state.reads = [];
     const { ids } = await ask("&workModel=remote");
     expect(ids).toContain("wm-remote");
-    expect(
-      state.reads.some((r) => String(r.table).includes("job_locations")),
-      "the work-model filter started reading job_locations; a job with no row there would be dropped"
-    ).toBe(false);
+    expect(ids, "an onsite row answered a Remote filter").not.toContain("wm-onsite");
+    // And the query the route built is the row's own column: the work-model clauses name remote_scope, and nothing in
+    // the read mentions job_locations - the table a fifteenth of the corpus has no row in.
+    const poolRead = state.reads.find((r) => (r.calls || []).some((c: string) => String(c).includes("posted_at")));
+    const built = JSON.stringify(poolRead ?? {});
+    expect(built).toContain("remote_scope");
+    expect(built, "the work-model read started naming job_locations").not.toContain("job_locations");
   });
-
   it("treats job_type 'job' as a full-time row and not as its own bucket", async () => {
     // Pin (26 Dec 2026), not a fix. `UNSTATED_JOB_TYPE = "job"` (src/lib/jobs/jobFilters.ts:60) is admitted by the
     // Full-time selection only, with the trade written down at :54-60: a posting that states nothing is far more often
