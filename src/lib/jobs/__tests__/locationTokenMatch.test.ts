@@ -98,7 +98,7 @@ describe("one decider: the server helper and the client composition admit the sa
   });
 
   it("the client's own composition (passesFilter around the same predicate) agrees row for row", () => {
-    // page.tsx: passesFilter(job, "place", (j) => locationMatchesFilter(j.location, selectedLocation)). If the two
+    // page.tsx: passesFilter(job, "place", (j) => locationAdmitsRow(j, selectedLocation, resolvePlaceCountryCode(...))). If the two
     // sides ever drift, this is the test that says so.
     const clientAdmitted = rows
       .filter((row) => passesFilter(row as any, "place", (j: any) => locationAdmitsRow(j, "sf")))
@@ -120,7 +120,7 @@ describe("every path that serves a row for a location filter calls the one decid
 
   it("the browser pool decides place with the shared predicate, not a bare substring", () => {
     const page = source("src/app/jobs/page.tsx");
-    expect(page).toContain('passesFilter(job, "place", (j) => locationAdmitsRow(j, selectedLocation))');
+    expect(page).toContain('passesFilter(job, "place", (j) => locationAdmitsRow(j, selectedLocation, resolvePlaceCountryCode(selectedCountryCode)))');
   });
 
   it("the recommended route runs the pool, the continuation reads and the tail through it", () => {
@@ -140,12 +140,12 @@ describe("every path that serves a row for a location filter calls the one decid
 
   it("the search route decides the scan and the page with it", () => {
     const route = source("src/app/api/jobs/search/route.ts");
-    expect(route).toContain("locationAdmitsRow(item, filterBar.location)");
-    expect(route).toContain("filterRowsByLocation(rows, filterBar.location)");
+    expect(route).toContain("locationAdmitsRow(item, filterBar.location, resolvePlaceCountryCode(countryCodeParam))");
+    expect(route).toContain("filterRowsByLocation(rows, filterBar.location, resolvePlaceCountryCode(countryCodeParam))");
   });
 
   it("the service path decides its pool rows with it", () => {
     const service = source("src/lib/jobs/service.ts");
-    expect(service).toContain("filterRowsByLocation(data || [], location)");
+    expect(service).toContain("filterRowsByLocation(data || [], location, resolvePlaceCountryCode(countryCode))");
   });
 });
