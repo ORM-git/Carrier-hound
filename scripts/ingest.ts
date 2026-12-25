@@ -1757,7 +1757,7 @@ export async function applyBoardSeen(supabase: any, entry: BoardSeenEntry): Prom
 
   let active: Array<{ id: string; source_job_id: string | null; last_seen_at: string | null }>;
   try {
-    active = await readActiveBoardRows(supabase, check.sourceId);
+    active = await readActiveBoardRows(supabase, sourceId);
   } catch (err: any) {
     return stamp(`active rows unreadable (${err?.message || err})`);
   }
