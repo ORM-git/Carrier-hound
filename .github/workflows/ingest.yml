@@ -127,7 +127,7 @@ jobs:
               # was taken three times. This is the same rule `isSameCycleScheme` in src/lib/observability/sourceHealth.ts
               # already applies to the predecessor read; the carry was the one reader of this table that did not
               # apply it.
-              RECORDS=$(echo "${RESP}" | jq -c '[.[] | select(((((.per_source_counts.coverage.cycle_id // "") | tostring) | test("-python$")) | not)) | {shard: (.per_source_counts.coverage.shard_id // empty), startedAt: .started_at, complete: ((.per_source_counts.coverage.shard_progress.complete // false) == true)}]')
+              RECORDS=$(echo "${RESP}" | jq -c '[.[] | select(((((.per_source_counts.coverage.cycle_id // "") | tostring) | test("-python$"; "i")) | not)) | {shard: (.per_source_counts.coverage.shard_id // empty), startedAt: .started_at, complete: ((.per_source_counts.coverage.shard_progress.complete // false) == true)}]')
               EXCLUDED=$(( $(echo "${RESP}" | jq 'length') - $(echo "${RECORDS}" | jq 'length') ))
               if [ "${EXCLUDED}" -gt 0 ]; then
                 echo "Shard carry: ${EXCLUDED} of $(echo "${RESP}" | jq 'length') row(s) excluded - another lane's cycle scheme."

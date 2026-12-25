@@ -708,7 +708,12 @@ const TOTAL_SHARDS = shardsArgIdx !== -1 && args[shardsArgIdx + 1] ? parseInt(ar
 const shardSourceArgIdx = args.findIndex((a) => a === '--shard-source');
 const SHARD_SOURCE: ShardSource | null = (() => {
   const raw = shardSourceArgIdx !== -1 ? args[shardSourceArgIdx + 1] : null;
-  return raw === 'carry' || raw === 'dispatch' || raw === 'rotation-fallback' ? raw : null;
+  if (raw === null || raw === undefined) return null;
+  if (raw === 'carry' || raw === 'dispatch' || raw === 'rotation-fallback') return raw;
+  // Dropping a typo silently made the row indistinguishable from one written before the field existed, so the
+  // difference between "no source recorded" and "a source was recorded and lost" disappeared. Say it out loud.
+  console.warn(`::warning::ingest: unrecognised --shard-source ${JSON.stringify(raw)}; recording no shard_source (expected carry, dispatch or rotation-fallback).`);
+  return null;
 })();
 
 // The shards this run was asked to cover. A light run covers a rotating pair of the full set, so it

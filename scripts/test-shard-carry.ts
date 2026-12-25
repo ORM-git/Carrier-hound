@@ -7,6 +7,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { execFileSync } from 'child_process';
 import { chooseCarriedShard, shardForRun } from './ingest-shard-carry.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -130,13 +131,49 @@ function main() {
   // ---- 8. The workflow filters the other lane, and records why it picked what it picked --------
   {
     const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ingest.yml'), 'utf8');
-    check('the carry excludes the Python lane from its records', /test\("-python\$"\)/.test(wf));
+    check('the carry excludes the Python lane from its records', /test\("-python\$"; "i"\)/.test(wf));
     check('it counts what it excluded instead of dropping it silently', /EXCLUDED=/.test(wf));
     check('the profile step records which path chose the shard', /shard_source=\$\{SHARD_SOURCE\}/.test(wf));
     check('the guard job exposes shard_source to the ingest job',
       /shard_source: \$\{\{ steps\.profile\.outputs\.shard_source \}\}/.test(wf));
     check('and the ingest job passes it to the script', /--shard-source \$SHARD_SOURCE/.test(wf));
     check('all three sources are named', /'dispatch'/.test(wf) && /'carry'/.test(wf) && /'rotation-fallback'/.test(wf));
+  }
+
+  // ---- 9. The filter itself, run rather than grepped (26 Dec) ---------------------------------
+  {
+    // A cell that only asserts the substring `test("-python$")` passes for a broken jq that happens to contain
+    // it. This runs the expression the workflow runs, on a fixture with both lanes' rows, and checks what comes
+    // out - so the repo's test and the repo's workflow cannot drift apart silently.
+    const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ingest.yml'), 'utf8');
+    const line = wf.split('\n').find((l) => l.includes('RECORDS=$(echo'));
+    check('the carry expression is present in the workflow', Boolean(line), line?.slice(0, 80));
+    if (line) {
+      const expr = line.slice(line.indexOf("jq -c '") + 7, line.lastIndexOf("'"));
+      const fixture = JSON.stringify([
+        { started_at: at(1), per_source_counts: { coverage: { cycle_id: '400', shard_id: 1, shard_progress: { complete: false } } } },
+        { started_at: at(2), per_source_counts: { coverage: { cycle_id: '400-python', shard_id: 1, shard_progress: { complete: false } } } },
+        { started_at: at(3), per_source_counts: { coverage: { cycle_id: '399-PYTHON', shard_id: 0, shard_progress: { complete: true } } } },
+        { started_at: at(4), per_source_counts: { coverage: { cycle_id: '398', shard_id: 5, shard_progress: { complete: false } } } },
+      ]);
+      let out = '';
+      let ok = true;
+      try {
+        out = execFileSync('jq', ['-c', expr], { input: fixture, encoding: 'utf8' }).trim();
+      } catch (err) {
+        ok = false;
+        out = String((err as Error).message).slice(0, 200);
+      }
+      check('the carry expression runs', ok, out);
+      if (ok) {
+        const rows = JSON.parse(out) as Array<{ shard: number; startedAt: string; complete: boolean }>;
+        check('the Python lane rows are gone, both spellings', rows.length === 2, rows);
+        check('the TypeScript rows survive with their fields intact',
+          rows.some((r) => r.shard === 1 && r.startedAt === at(1) && r.complete === false) &&
+          rows.some((r) => r.shard === 5 && r.startedAt === at(4) && r.complete === false), rows);
+        check('and no excluded row leaks through by case', rows.every((r) => r.shard !== 0), rows);
+      }
+    }
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
