@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { scoreJobRecommendation, type OnboardingAnswers } from "../recommendations";
+
+/**
+ * Owner, 25 Dec 2026: "whatever description we have, use it to show score and category".
+ *
+ * A row with no description used to return no skills evidence at all - `evidencedSkillSet` bailed out on an empty
+ * description - so the skills part of the score was decided by the posting's silence rather than by what the title
+ * said. These cells red if that early return comes back: the first asserts the title-only row earns a skills part,
+ * the second that the part is credited rather than reported as unstated, and the third pins the band movement the
+ * reviewer asked to have named.
+ */
+const now = Date.parse("2026-12-25T00:00:00Z");
+const mk = (id: string, title: string, extra: Record<string, unknown> = {}) =>
+  ({
+    id, title, company: "Acme", location: "Remote", remote: true, remote_scope: "worldwide", job_type: "full-time",
+    category: "engineering", country_code: "US", skills: undefined, posted_at: "2026-12-24T00:00:00Z", ...extra,
+  }) as any;
+
+const resume = {
+  jobTitles: ["Frontend Engineer"],
+  preferredRoles: ["Frontend Engineer"],
+  skills: ["React", "TypeScript", "JavaScript"],
+  yearsOfExperience: 4,
+};
+const base: OnboardingAnswers = {
+  roles: ["Frontend Engineer"], experienceLevel: "mid", remotePreference: "remote",
+  categories: ["engineering"], resumeProfile: resume,
+};
+
+describe("a row with no description is scored from its title (owner, 25 Dec)", () => {
+  const titled = mk("titled", "Senior React Developer", { description: "" });
+  const silent = mk("silent", "Warehouse Associate", { description: "" });
+
+  it("earns a skills part from the title alone", () => {
+    const s = scoreJobRecommendation(titled, base, now);
+    expect(s.breakdown.skillsScore).toBeGreaterThan(0);
+  });
+
+  it("credits the skills part instead of reporting it unstated", () => {
+    const s = scoreJobRecommendation(titled, base, now);
+    expect(s.breakdown.stated.skills).toBe(true);
+  });
+
+  it("scores a title-bearing row above a row whose title names nothing", () => {
+    const withTitle = scoreJobRecommendation(titled, base, now).score;
+    const withoutTitle = scoreJobRecommendation(silent, base, now).score;
+    // Reds on the old code, where both rows lost the skills part and the two numbers matched.
+    expect(withTitle).toBeGreaterThan(withoutTitle);
+  });
+
+  it("names the band movement: the skills part can carry a thin row past the 50 line", () => {
+    const withTitle = scoreJobRecommendation(titled, base, now).score;
+    const withoutTitle = scoreJobRecommendation(silent, base, now).score;
+    expect(withoutTitle).toBeLessThan(50);
+    expect(withTitle).toBeGreaterThanOrEqual(50);
+  });
+});
