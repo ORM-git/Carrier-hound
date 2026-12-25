@@ -452,6 +452,10 @@ function JobsPageInner() {
   // Saved-preference values the user has cleared or replaced on the controls this visit.
   const [dismissedSaved, setDismissedSaved] = useState<SavedControlKey[]>([]);
   const [sessionFiltersReset, setSessionFiltersReset] = useState(false);
+  // Set when the reader clears or replaces the category on the bar this visit. The category the demo's step recorded
+  // (:1310) is a state-only default, dismissed the same way a saved country is (dismissedSaved): a reload brings it
+  // back, exactly as it brings a dismissed saved country back.
+  const categoryClearedRef = useRef(false);
   // A saved value the reader removed has to reach the query as an explicit clear. With the parameter absent
   // the route and the pool fall back to the saved row, so the chip came back on the next request: a dismiss
   // control with extra steps. "all" is the value both already read as "no constraint" (savedValueOverride).
@@ -1308,6 +1312,19 @@ function JobsPageInner() {
     if (qYears.mode !== "inherit") setSelectedYears(qYears);
     if (qSearch) setSearch(qSearch);
     if (qCategory) setSelectedCategory(qCategory);
+    // Owner, 19 Dec 2026: the category a reader picks in the demo's category step is their answer, and the feed they
+    // land on has to open on it. The pick lives in `cm_demo_category` (demoCategoryCookie.ts - the cookie the
+    // middleware gate already reads), and this page read it back only on a demo arrival (:965, inside the `demo`
+    // effect), so a reader who picked Engineering & Software and then reached the real feed had no category at all:
+    // the demo served engineering rows, /api/jobs/recommended went out with no category parameter, and the feed
+    // answered General Manager, Airline Account Manager and HR titles under a Category control that read "All" while
+    // the badge said 1. A URL category is an explicit pick and wins (above). A taxonomy pick is the other vocabulary
+    // and is never combined with this one - the bar treats them as alternatives (JobFilterBar.tsx:588) - so nothing is
+    // seeded when one is set. A reader who cleared the category on the bar keeps it cleared for this visit.
+    else if (!qJobFunctionCategory && !qJobFunctionSection && !qJobFunctionPill && !categoryClearedRef.current) {
+      const pickedCategory = readCookieValue(typeof document !== "undefined" ? document.cookie : "", DEMO_CATEGORY_COOKIE).trim();
+      if (pickedCategory) setSelectedCategory(pickedCategory);
+    }
     // A shared link's job-function pick is a filter, not decoration: it goes back into state here so the request
     // carries it and the sync effect keeps it in the address bar.
     if (qJobFunctionCategory || qJobFunctionSection || qJobFunctionPill) {
@@ -3512,6 +3529,7 @@ function JobsPageInner() {
   // the dismissal is state only - a reload brought the saved values straight back.
   const resetSessionFilters = () => {
     setDismissedSaved([]);
+    categoryClearedRef.current = false;
     setSessionFiltersReset(true);
     setSearch("");
     setSelectedCategory("");
@@ -4384,6 +4402,7 @@ function JobsPageInner() {
     if (patch.category !== undefined) {
       setSelectedCategory(patch.category);
       if (patch.category) setRejectedCategory("");
+      categoryClearedRef.current = true;
     }
     if (patch.level !== undefined) setSelectedLevel(patch.level);
     if (patch.jobType !== undefined) setSelectedJobType(patch.jobType);
@@ -4455,6 +4474,7 @@ function JobsPageInner() {
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
+    categoryClearedRef.current = true;
     setSelectedLevel(updated.level);
     setSelectedJobType(updated.jobType);
     setSelectedWorkModel(updated.workModel);
