@@ -19810,49 +19810,87 @@ grant select on table public.job_pool_top_places to service_role;
 --
 --            WHY THE CONSTRAINT IS GUARDED (26 Dec 2026, review): the first version did
 --            `DROP CONSTRAINT IF EXISTS` then `ADD CONSTRAINT`. On production that is a no-op with a cost -
---            ADD CONSTRAINT validates every existing row, and it takes ACCESS EXCLUSIVE on public.jobs for the
---            length of the scan, which blocks the feed's reads. On seven lakh rows that is the site down for the
---            duration of a full table scan, to install a constraint that is already there and identical. So the
---            constraint is now added only when pg_constraint does not already carry it: on production the correct
---            action is nothing at all, and this block does nothing. `ADD COLUMN IF NOT EXISTS` is metadata-only
---            and takes no scan either way.
+--            ADD CONSTRAINT validates every existing row under ACCESS EXCLUSIVE on public.jobs for the length of the
+--            scan, which blocks the feed's reads. On seven lakh rows that is the site down for the duration of a full
+--            table scan, to install a constraint that is already there. So: the constraint is added only when
+--            pg_constraint does not already carry it, it is added NOT VALID and then VALIDATE-d (a weaker lock for the
+--            validation pass), and `SET LOCAL lock_timeout = '3s'` makes a lock it cannot take fail fast instead of
+--            holding the table. On production the whole block is a read and does nothing.
 --
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261226a_jobs_seniority_level
+--            WHY IT COMPARES THE VALUE SET, NOT THE TEXT (26 Dec 2026, review): a text comparison against a hand-typed
+--            `pg_get_constraintdef` string fails on a parenthesis or a cast placement, and a raise here means the
+--            migration never runs in the environment that needed it. So the check parses the allowed values out of the
+--            existing definition and compares the SET plus the presence of the NULL branch. A cosmetic difference
+--            passes; a different value set raises with the definition printed. The exact production text was not read
+--            by the lane that wrote this (no database access); the value set and the NULL branch are what the catalog
+--            read recorded, and they are what this block checks.
+--
+-- WHO RUNS IT, AND WHEN: the owner, in the Supabase SQL editor, then
+--            `node scripts/record-migration.cjs 20261226a_jobs_seniority_level`.
+--            It is a no-op on production today - the column and the identical validated constraint are already
+--            there - and it does work only on a database built from this repo. Nothing applies it automatically, and
+--            it must not be run against production "to be safe": there is nothing there for it to do.
+--
 -- Rollback:  alter table public.jobs drop constraint if exists jobs_seniority_level_allowed;
 --            alter table public.jobs drop column if exists seniority_level;
 -- ============================================================================
 
-ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS seniority_level TEXT;
+BEGIN;
+
+-- A validation scan on a seven-lakh-row table must not sit on ACCESS EXCLUSIVE waiting for a lock it will not get.
+SET LOCAL lock_timeout = '3s';
 
 DO $$
+DECLARE
+  -- The value set the column is allowed to carry, and the NULL branch that makes "unstated" legal. Compared as a SET
+  -- so a different cast placement or parenthesis in production's definition cannot fail the check.
+  want_values text[] := ARRAY['director', 'entry', 'intern', 'lead', 'mid', 'senior'];
+  have_def text;
+  have_values text[];
+  have_null_branch boolean;
+  valid boolean;
 BEGIN
-  -- Production already carries this constraint (read from pg_constraint when this file was written). If it is
-  -- there, there is nothing to do: adding it again would scan the whole table under ACCESS EXCLUSIVE to arrive
-  -- at the same definition.
-  IF EXISTS (
-    SELECT 1
-      FROM pg_constraint c
-      JOIN pg_class t ON t.oid = c.conrelid
-      JOIN pg_namespace n ON n.oid = t.relnamespace
-     WHERE n.nspname = 'public'
-       AND t.relname = 'jobs'
-       AND c.conname = 'jobs_seniority_level_allowed'
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'seniority_level'
   ) THEN
-    RAISE NOTICE 'public.jobs already carries jobs_seniority_level_allowed: nothing to do';
-    RETURN;
+    ALTER TABLE public.jobs ADD COLUMN seniority_level text;
   END IF;
 
-  ALTER TABLE public.jobs ADD CONSTRAINT jobs_seniority_level_allowed
-    CHECK (
-      (seniority_level IS NULL)
-      OR (seniority_level = ANY (ARRAY['intern', 'entry', 'mid', 'senior', 'lead', 'director']))
-    );
+  SELECT regexp_replace(pg_get_constraintdef(c.oid), ' NOT VALID$', ''),
+         c.convalidated,
+         (SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
+            FROM regexp_matches(pg_get_constraintdef(c.oid), '''([a-z]+)''', 'g') AS m),
+         (pg_get_constraintdef(c.oid) ~* 'IS NULL')
+    INTO have_def, valid, have_values, have_null_branch
+    FROM pg_constraint c
+   WHERE c.conrelid = 'public.jobs'::regclass
+     AND c.conname = 'jobs_seniority_level_allowed'
+     AND c.contype = 'c';
+
+  IF have_def IS NULL THEN
+    -- A database built from this repo: install it without a validating scan, then validate separately.
+    ALTER TABLE public.jobs ADD CONSTRAINT jobs_seniority_level_allowed
+      CHECK ((seniority_level IS NULL) OR (seniority_level = ANY (ARRAY['intern','entry','mid','senior','lead','director']))) NOT VALID;
+    ALTER TABLE public.jobs VALIDATE CONSTRAINT jobs_seniority_level_allowed;
+    RAISE NOTICE 'public.jobs: added and validated jobs_seniority_level_allowed';
+  ELSIF have_values IS DISTINCT FROM want_values OR NOT have_null_branch THEN
+    RAISE EXCEPTION 'jobs_seniority_level_allowed exists with a different definition (values %, null branch %): %',
+      have_values, have_null_branch, have_def;
+  ELSIF NOT valid THEN
+    ALTER TABLE public.jobs VALIDATE CONSTRAINT jobs_seniority_level_allowed;
+    RAISE NOTICE 'public.jobs: jobs_seniority_level_allowed already present, validated it';
+  ELSE
+    -- Production: the column and the identical validated constraint are already here. Nothing to do, nothing locked.
+    RAISE NOTICE 'public.jobs already carries a validated jobs_seniority_level_allowed: nothing to do';
+  END IF;
 END
 $$;
 
 COMMENT ON COLUMN public.jobs.seniority_level IS
   'Seniority as the extraction states it: intern|entry|mid|senior|lead|director, NULL when unstated. Read by the Level facet beside the title keywords. Found live on 2026-12-26 with no migration behind it; filled outside this repo.';
+
+COMMIT;
 
 
 -- ------------------------------------------------------------------------------
@@ -19862,32 +19900,129 @@ COMMENT ON COLUMN public.jobs.seniority_level IS
 -- Purpose:   Add public.jobs.seniority_level to the no-service-key view, so a level read that goes through
 --            jobs_public stops answering 42703.
 --
+--            APPLY ORDER: run 20261226a_jobs_seniority_level.sql FIRST. This file appends `jobs.seniority_level` to the
+--            view, and that column is what 20261226a creates. On a fresh database this file run first fails with
+--            "column jobs.seniority_level does not exist"; on production it would append a column that is already there.
+--
 --            WHY: the Level facet now OR-s `seniority_level.eq.<level>` beside the title keywords, and the pool selects
 --            that column (src/lib/jobs/poolSelect.ts, BASE_COLUMNS and PUBLIC_COLUMNS). A deployment with no service key
 --            reads public.jobs_public instead of public.jobs (`targetTable = hasServiceKey ? "jobs" : "jobs_public"`),
---            and the view does not carry the column. Production always has the key, which is exactly why this would
---            hide until an environment without one - a preview, a local, a fixture replay - took a level read.
+--            and the view does not carry the column. Production always has the key, which is exactly why this would hide
+--            until an environment without one - a preview, a local, a fixture replay - took a level read.
 --
---            The body below is the definition captured from production in 20261216c_jobs_public_capture_live.sql,
---            unchanged except for the appended column. `CREATE OR REPLACE VIEW` can only add columns at the end, which
---            is where this one goes, so every existing consumer keeps its column order. The drifts that file documents -
---            the `is_active = true` predicate, the subscriptions paywall over six columns, the four city columns - are
---            left exactly as captured: this file adds a column, it does not tidy anything.
+--            GUARDED, because this lane cannot read production (26 Dec 2026, review): the body below is the definition
+--            captured on 2026-12-16 in 20261216c_jobs_public_capture_live.sql, and it is the only version of that view
+--            anyone in this lane has. `CREATE OR REPLACE VIEW` does not warn when the live object has moved on - it
+--            replaces it with whatever it is given. So before replacing anything, the block below reads the live
+--            definition, normalises whitespace, removes the column this file appends (so a second run is a no-op) and
+--            compares it with the captured text. Equal: proceed. Different: RAISE, with both definitions printed, and
+--            nothing replaced. A drift becomes a person reading two texts, never a quiet overwrite.
 --
---            NOT IN THIS FILE, and worth naming: public.jobs_public still lacks experience_years_min /
---            experience_years_max, which the same pool select reads. That gap predates this change (the years pair is
---            created by no migration in this repo, as 20261226a notes) and is a separate drift.
+--            The drifts the captured file documents - the `is_active = true` predicate, the subscriptions paywall over
+--            six columns, the four city columns - are reproduced exactly as captured. This file adds a column; it does
+--            not tidy anything.
 --
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261226b_jobs_public_seniority_level
+--            NOT IN THIS FILE: public.jobs_public still lacks experience_years_min / experience_years_max, which the same
+--            pool select reads. That gap predates this change (the years pair is created by no migration in this repo,
+--            as 20261226a notes) and is a separate drift.
+--
+-- WHO RUNS IT, AND WHEN: the owner, in the Supabase SQL editor, after 20261226a, then
+--            `node scripts/record-migration.cjs 20261226b_jobs_public_seniority_level`.
 -- Rollback:  re-apply the view body from 20261216c_jobs_public_capture_live.sql (the appended column is the only
 --            difference).
 -- ============================================================================
 
 BEGIN;
 
+SET LOCAL lock_timeout = '3s';
+
+DO $guard$
+DECLARE
+  captured text := $viewdef$SELECT jobs.id,
+    jobs.title,
+        CASE
+            WHEN viewer.is_paid THEN jobs.location
+            ELSE ''::text
+        END AS location,
+    jobs.remote,
+    jobs.remote_scope,
+    jobs.remote_eligibility,
+    jobs.job_type,
+    jobs.category,
+    jobs.country,
+    jobs.country_code,
+    jobs.seniority,
+    jobs.verified,
+    jobs.source_type,
+    jobs.first_seen_at,
+    jobs.last_seen_at,
+    jobs.discovered_at,
+    jobs.posted_at,
+    jobs.created_at,
+    jobs.status,
+    jobs.is_active,
+    'Verified Employer'::text AS company,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_text
+            ELSE NULL::text
+        END AS salary_text,
+    NULL::text AS description,
+    NULL::text AS apply_url,
+    '{}'::text[] AS skills,
+    jobs.role_category,
+    COALESCE(jobs.top_keywords, '{}'::text[]) AS top_keywords,
+    COALESCE(jobs.is_remote, jobs.remote, false) AS is_remote,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_min
+            ELSE NULL::numeric
+        END AS salary_min,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_max
+            ELSE NULL::numeric
+        END AS salary_max,
+        CASE
+            WHEN viewer.is_paid THEN jobs.currency
+            ELSE NULL::text
+        END AS currency,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_period
+            ELSE NULL::text
+        END AS salary_period,
+    jobs.city,
+    jobs.city_source,
+    jobs.city_metro,
+    jobs.city_status
+   FROM jobs
+     CROSS JOIN LATERAL ( SELECT COALESCE(( SELECT auth.role() AS role), ''::text) = 'service_role'::text OR COALESCE(( SELECT s.status = 'in_grace_period'::text AND s.grace_period_end > now() OR (s.status = ANY (ARRAY['active'::text, 'trialing'::text])) AND (s.current_period_end IS NULL OR s.current_period_end > now())
+                   FROM subscriptions s
+                  WHERE s.user_id = (( SELECT auth.uid() AS uid))
+                  ORDER BY s.created_at DESC
+                 LIMIT 1), false) AS is_paid) viewer
+  WHERE jobs.is_active = true$viewdef$;
+  live text;
+  live_body text;
+BEGIN
+  IF to_regclass('public.jobs_public') IS NULL THEN
+    RAISE NOTICE 'public.jobs_public does not exist in this database: creating it from the captured definition';
+    RETURN;
+  END IF;
+  live := pg_get_viewdef('public.jobs_public'::regclass, true);
+  -- A re-run: this file's own column is in the live definition and is not in the captured text.
+  live_body := regexp_replace(live, '\s*,\s*jobs\.seniority_level', '', 'g');
+  -- Whitespace removed entirely, not collapsed: the captured text was written into a migration file and reindented,
+  -- so indentation is noise. What must match is the token stream - every column, every expression, the predicate.
+  -- Whitespace AND the trailing semicolon removed: pg_get_viewdef returns the body without one and the file carries
+  -- none, but a re-created object can differ by exactly that character. Verified against a re-created view: the token
+  -- streams are identical apart from it.
+  IF regexp_replace(live_body, '[\s;]+', '', 'g') <> regexp_replace(captured, '[\s;]+', '', 'g') THEN
+    RAISE EXCEPTION E'public.jobs_public has drifted from the definition captured on 2026-12-16; refusing to replace it.\nLIVE:\n%\nCAPTURED:\n%', live, captured;
+  END IF;
+  RAISE NOTICE 'public.jobs_public matches the captured definition: appending jobs.seniority_level';
+END
+$guard$;
+
 CREATE OR REPLACE VIEW public.jobs_public AS
- SELECT jobs.id,
+SELECT jobs.id,
     jobs.title,
         CASE
             WHEN viewer.is_paid THEN jobs.location
