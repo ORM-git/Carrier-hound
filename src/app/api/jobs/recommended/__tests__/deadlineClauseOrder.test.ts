@@ -175,5 +175,24 @@ describe("the deadline read carries the reader's job function", () => {
     expect(recorded).toContain("job_function_section");
     expect(recorded).toContain("Backend Engineering");
   });
+
+  // Audit, 25 Dec: this read parsed the names without the case resolution the pool got in 96af40a1, so a lowercase pick
+  // matched nothing here and only here.
+  it("a pick in another case is resolved to the definition's spelling", async () => {
+    const { calls } = await run("?jobFunctionCategory=healthcare&pageSize=25");
+    const recorded = JSON.stringify(calls);
+    expect(recorded).toContain("job_function_category");
+    expect(recorded).toContain("Healthcare");
+    expect(recorded).not.toContain('["healthcare"]');
+  });
+
+  // A pill needs the pill-map join, which this read cannot express. It used to fall through unfiltered.
+  it("a pick that carries a pill is refused, never answered with rows that ignore it", async () => {
+    const { calls, res, body } = await run("?jobFunctionPill=Clinical%20Research%20Associate&pageSize=25");
+    expect(res.status).toBe(503);
+    expect(body.jobs).toEqual([]);
+    // The cheap read never ran: no recency order was ever asked for.
+    expect(JSON.stringify(calls)).not.toContain("order(posted_at");
+  });
 });
 
