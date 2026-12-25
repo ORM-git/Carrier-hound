@@ -4,13 +4,15 @@ import { wireJobType } from "@/lib/jobs/formatJobType";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
-import { computeFitDiagnostics, displaySumScore, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
+import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
 import { answersFromCandidate, scoreJobRecommendation } from "@/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { isJobEligible } from "@/lib/jobs/eligibility";
 import { hydrateScoreInputRow, readStoredDescriptions } from "@/lib/jobs/descriptionRead";
+import { sharedDisplayBreakdown } from "@/lib/jobs/displayScore";
+import { experienceFact } from "@/lib/jobs/jobFacts";
 
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 
@@ -200,7 +202,7 @@ export async function POST(req: Request) {
     let query = supabaseAdmin
       .from("jobs")
       .select(
-        "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
+        "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, experience_years_min, experience_years_max"
       ).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
@@ -233,7 +235,7 @@ export async function POST(req: Request) {
       const { data: fallbackPool } = await supabaseAdmin
         .from("jobs")
         .select(
-          "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
+          "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, experience_years_min, experience_years_max"
         ).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active")
@@ -260,13 +262,21 @@ export async function POST(req: Request) {
       for (const row of jobsToScore as any[]) hydrateScoreInputRow(row, storedById.get(String(row.id)));
     }
 
-    // 5. Score with the shared recommendation scorer (relevance gate included); computeFitDiagnostics only
-    // explains the match (matched/missing skills) and carries the shared score.
+    // 5. ONE computation for the number and its parts (26 Dec 2026). This route used to serve two: the number was
+    // `displaySumScore(shared.score)` - the ranking score pushed through the display scale - while the parts were
+    // `computeFitDiagnostics`' own breakdown, and `withSharedScore` overwrote the fit score with the ranking one. With
+    // ZERO_MATCH_DISPLAY = 35, every row whose raw ranking score landed between 1 and 35 printed exactly 35 next to
+    // parts that could not reconstruct it: ten rows at 35, breakdowns spanning -15.83 to +24.67, measured live on
+    // 3cb1d2abab1b. The card and both details already answer from one call (`sharedDisplayScore` +
+    // `sharedDisplayBreakdown`), and this route now answers from the same one. `computeFitDiagnostics` keeps what it is
+    // actually for - matched and missing skills, inferred signals, why-you-fit, gaps - and no longer carries a second
+    // score or a second set of parts.
+    const scoredAt = Date.now();
     const sharedAnswers = answersFromCandidate(candidate, null);
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {
-      const shared = scoreJobRecommendation(row, sharedAnswers);
+      const shared = scoreJobRecommendation(row, sharedAnswers, scoredAt);
       if (shared.score <= 0) return [];
       const originalSalary =
         formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
@@ -288,7 +298,14 @@ export async function POST(req: Request) {
         salary_text: displaySalary || originalSalary || "",
       };
 
-      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), displaySumScore(shared.score)); // raw gate above; the shown score is the sum of the parts the card draws
+      // The one number, from the same call the card and the detail use, so the row's parts sum to it.
+      const displayScore = displaySumScore(shared.score);
+      const fit = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), displayScore);
+      // `score` and `scoreGrade` stay for a caller that already reads them - they are the same number as the row's
+      // matchScore now, not a second one. `breakdown` goes: it was the second set of parts, computed by a different
+      // scorer, and it is what made a row print a number its own parts could not reconstruct. The parts a caller should
+      // read are the row's `matchBreakdown`, from the same call as the number.
+      const { breakdown: _secondSetOfParts, ...diagnostics } = fit;
 
       const liveJob: LiveJob = {
         id: row.id,
@@ -309,7 +326,18 @@ export async function POST(req: Request) {
         applyUrl: row.apply_url || "",
         applyDestination: classifyApplyDestination(row.apply_url || ""),
         description: row.description || "",
-        descriptionState: row.descriptionState,
+        // `?? null`, not the bare field: without it the key disappeared from the JSON exactly when the row was not
+        // hydrated, which is indistinguishable from a field that was never meant to exist - and that is how a whole
+        // night went into asking whether the route carried it at all.
+        descriptionState: row.descriptionState ?? null,
+        // The card's years chip, from the row's own text and the pair the select now carries (26 Dec 2026). This route
+        // never selected experience_years_min / experience_years_max, so a top10 row could not draw a chip at all.
+        experience: experienceFact(row),
+        // The number, its parts and its provenance, all from the one call above. A row served without a revision is a
+        // number nobody can check against the inputs it was computed from.
+        matchScore: displayScore,
+        matchBreakdown: sharedDisplayBreakdown(row, sharedAnswers, true, scoredAt),
+        scoreRevision: scoreInputRevision(row, true, scoredAt, sharedAnswers),
         skills: Array.isArray(row.skills) ? row.skills : [],
         postedAt: row.posted_at || row.first_seen_at,
       };

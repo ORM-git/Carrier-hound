@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
-import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
+import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
 import { answersFromCandidate, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "../../src/lib/jobs/service";
@@ -10,6 +10,8 @@ import { isJobEligible } from "../../src/lib/jobs/eligibility";
 import { safeLog } from "./_logger";
 import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 import { hydrateScoreInputRow, readStoredDescriptions } from "../../src/lib/jobs/descriptionRead";
+import { sharedDisplayBreakdown } from "../../src/lib/jobs/displayScore";
+import { experienceFact } from "../../src/lib/jobs/jobFacts";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -236,7 +238,7 @@ export async function handler(event: any) {
     let query = supabaseAdmin
       .from("jobs")
       .select(
-        "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
+        "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, experience_years_min, experience_years_max"
       ).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
@@ -273,7 +275,7 @@ export async function handler(event: any) {
       const { data: fallbackPool } = await supabaseAdmin
         .from("jobs")
         .select(
-          "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
+          "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, experience_years_min, experience_years_max"
         ).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active")
@@ -300,13 +302,16 @@ export async function handler(event: any) {
       for (const row of jobsToScore as any[]) hydrateScoreInputRow(row, storedById.get(String(row.id)));
     }
 
-    // 5. Score with the shared recommendation scorer (relevance gate included); computeFitDiagnostics only
-    // explains the match (matched/missing skills) and carries the shared score.
+    // 5. ONE computation for the number and its parts, the same one the app route and the card use (26 Dec 2026).
+    // This twin passed the RAW ranking score into withSharedScore while the app route passed
+    // displaySumScore(ranking), so the two deployments could answer two different numbers for the same row; and both
+    // served computeFitDiagnostics' own breakdown as the parts, which cannot reconstruct either number.
+    const scoredAt = Date.now();
     const sharedAnswers = answersFromCandidate(candidate, null);
     // `row: any`: jobsToScore's element type comes from the query builder and does not carry descriptionState,
     // which the hydrate above writes onto the row.
     const scoredJobs = jobsToScore.flatMap((row: any) => {
-      const shared = scoreJobRecommendation(row, sharedAnswers);
+      const shared = scoreJobRecommendation(row, sharedAnswers, scoredAt);
       if (shared.score <= 0) return [];
       const originalSalary =
         formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
@@ -328,7 +333,11 @@ export async function handler(event: any) {
         salary_text: displaySalary || originalSalary || "",
       };
 
-      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), shared.score);
+      const displayScore = displaySumScore(shared.score);
+      const fit = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), displayScore);
+      // `score`/`scoreGrade` stay and are the row's matchScore, not a second number; `breakdown` goes - it was the
+      // second set of parts, from a different scorer. The parts to read are the row's `matchBreakdown`.
+      const { breakdown: _secondSetOfParts, ...diagnostics } = fit;
 
       const liveJob: LiveJob = {
         id: row.id,
@@ -348,7 +357,15 @@ export async function handler(event: any) {
         directSource: Boolean(row.apply_url),
         applyUrl: row.apply_url || "",
         description: row.description || "",
-        descriptionState: row.descriptionState,
+        // `?? null`: without it the key vanished from the JSON whenever the row was not hydrated, which reads as a
+        // field that was never meant to exist.
+        descriptionState: row.descriptionState ?? null,
+        // The years chip, from the pair the select now carries (26 Dec 2026). This twin's select never asked for it.
+        experience: experienceFact(row),
+        // The number, its parts and its provenance from the one call above.
+        matchScore: displayScore,
+        matchBreakdown: sharedDisplayBreakdown(row, sharedAnswers, true, scoredAt),
+        scoreRevision: scoreInputRevision(row, true, scoredAt, sharedAnswers),
         skills: Array.isArray(row.skills) ? row.skills : [],
         postedAt: row.posted_at || row.first_seen_at,
       };

@@ -439,6 +439,44 @@ describe("S6 POST /api/jobs/top10", () => {
     expect(res.status).toBe(200);
     expectProUnlocked("S6 pro", await res.json());
   });
+
+  // The cell a grep could not be (26 Dec 2026). Until today the only guard on this route's number was a source check
+  // that its text contained `withSharedScore(computeFitDiagnostics(...), displaySumScore(shared.score))` - which it
+  // did, while serving ten rows on the floor at 35 next to breakdowns from a different scorer that could not
+  // reconstruct the number (measured live on 3cb1d2abab1b: ten rows at 35, breakdowns spanning -15.83 to +24.67).
+  // This drives the route and asks the served row the question the warden asked by hand: one number, its own parts,
+  // and the provenance of both.
+  it("Pro: one number, its own parts, and a revision on every row", async () => {
+    seed({ scoredPro: true });
+    const { POST } = await import("@/app/api/jobs/top10/route");
+    const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const row of body.jobs) {
+      const job = row.job;
+      // One number: the row and its diagnostics cannot disagree, because they are the same value.
+      expect(typeof job.matchScore, `matchScore on ${job.id}`).toBe("number");
+      expect(row.diagnostics.score, `diagnostics.score is the same number on ${job.id}`).toBe(job.matchScore);
+      // The parts come from the same call as the number, so they add up to it - or the number is the stated floor and
+      // the parts carry the smaller measurement, which is what floorApplied says.
+      expect(job.matchBreakdown, `matchBreakdown on ${job.id}`).not.toBeNull();
+      const shares = job.matchBreakdown.shares;
+      expect(shares, `shares on ${job.id}`).toBeTruthy();
+      if (!job.matchBreakdown.floorApplied) {
+        const sum = shares.skills + shares.experience + shares.seniority + shares.industry;
+        expect(sum, `the shares add up to the headline on ${job.id}`).toBe(job.matchScore);
+      }
+      // The second set of parts is gone. Two breakdowns on one row is how the number stopped being checkable.
+      expect("breakdown" in row.diagnostics, `no second breakdown on ${job.id}`).toBe(false);
+      // Provenance travels with the number, so a reader (or a cache) can tell what it was computed from.
+      expect(typeof job.scoreRevision, `scoreRevision on ${job.id}`).toBe("string");
+      expect(job.scoreRevision.length, `scoreRevision is not empty on ${job.id}`).toBeGreaterThan(0);
+      // Always on the wire, even when nothing was read: a key that vanishes is indistinguishable from a field that was
+      // never meant to exist, which is how a night went into asking whether the route carried it at all.
+      expect("descriptionState" in job, `descriptionState is present on ${job.id}`).toBe(true);
+    }
+  });
 });
 
 describe("S7 GET /api/jobs/suggest", () => {

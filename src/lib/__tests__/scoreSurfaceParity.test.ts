@@ -142,11 +142,15 @@ describe("dashboard Top Ten shows the same number as feed and detail", () => {
       expect(diag.score).toBe(clampMatchScore(sharedDisplayScore(row, answers, true, now)!));
     }
   });
-  it("top10 route prints the feed's number for the same row, and keeps the raw <= 0 gate", () => {
+  it("top10 keeps the raw <= 0 gate", () => {
     const src = readFileSync(join(process.cwd(), "src/app/api/jobs/top10/route.ts"), "utf8");
-    // The claim is parity with the feed, so it checks that top10 uses the same display transform the feed uses. Naming
-    // the transform is the point: if top10 grew its own arithmetic the two surfaces would print different numbers.
-    expect(src).toMatch(/withSharedScore\(computeFitDiagnostics\(candidate, standardizedJob\), displaySumScore\(shared\.score\)\)/);
+    // This used to be two assertions, the second of which read the route's source for the exact expression
+    // `withSharedScore(computeFitDiagnostics(candidate, standardizedJob), displaySumScore(shared.score))`. The route
+    // contained that text and still served ten rows on the floor at 35, because the number and the parts came from
+    // two different scorers - a source grep cannot see that, which is what both reviewers said it could not.
+    // The number and its parts are now pinned by a cell that drives the route and reads the row
+    // (paidGatingMatrix, S6 "one number, its own parts, and a revision on every row"). Only the gate stays here,
+    // because a gate is a statement about which rows are dropped, and that is a thing a source line can state.
     expect(src).toContain("if (shared.score <= 0) return [];");
   });
 });
