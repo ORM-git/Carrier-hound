@@ -328,7 +328,6 @@ export default function PricingOffer({
   const [offerUnavailable, setOfferUnavailable] = useState(false);
   const offerUnavailableRef = useRef(false);
   const lockedRef = useRef(false);
-  const startFired = useRef(false);
   // Read by the imperative flow, which is created once and must see the latest answer.
   const ownsPlanRef = useRef(ownsPlan);
   ownsPlanRef.current = ownsPlan;
@@ -781,7 +780,7 @@ export default function PricingOffer({
      * so in one line and drops any displayed discount: showing 40% off that the charge will not honour is worse
      * than showing no offer, because the customer only finds out on the Razorpay sheet.
      */
-    function showOfferState(kind: "expired" | "used" | "unavailable") {
+    function showOfferState(kind: "expired" | "used" | "unavailable" | "revoked") {
       lockedRef.current = true;
       setOfferLocked(true);
       if (kind === "unavailable") {
@@ -802,6 +801,10 @@ export default function PricingOffer({
       barNote.textContent =
         kind === "expired" ? "Your 40% offer has expired. Regular prices apply."
         : kind === "used" ? "Your 40% offer has already been used. Regular prices apply."
+        // A guest's offer that this account cannot be given: the page showed a discount the order route would not
+        // price. Say it in the reader's words and let the prices fall back to the regular ones - never charge a
+        // number they were not shown (owner, 25 Dec 2026).
+        : kind === "revoked" ? "This discount is not available on your account. The regular price is shown now."
         : "We could not load your discount just now. Regular prices apply.";
       bar.classList.remove("expired", "urgent");
       bar.classList.add("show", "note");
@@ -874,7 +877,17 @@ export default function PricingOffer({
       }
       // Signed-out visitors can spin locally but must sign in before the claim is honored.
       if (!isAuthed) {
-        location.href = `/login?returnTo=${encodeURIComponent("/pricing")}`;
+        // Owner report, 25 Dec 2026: a guest spun, was shown 40%, clicked this and landed on
+        // /login?returnTo=%2Fpricing with nothing about the offer in hand. The spin is this browser's own
+        // (CONFIG.storageKey) and the row the order prices against is server-side and cannot exist before there is a
+        // user id, so the claim rides in the returnTo and the first signed-in load finishes it instead of asking for
+        // a second spin.
+        //
+        // Cross-device, deliberately not solved: a reader who spins on a phone and signs up on a laptop gets the
+        // standard first-order offer through the ordinary signed-in path (one row per user with no paid order).
+        // Nothing here carries a browser's offer between devices, and nothing may - matching a spin to a person
+        // who has no account yet would need fingerprinting (owner's call, 25 Dec 2026).
+        location.href = `/login?returnTo=${encodeURIComponent("/pricing?claim=1")}`;
         return;
       }
       closeResult();
@@ -1103,6 +1116,48 @@ export default function PricingOffer({
     };
     document.addEventListener("cm:offer-suppress", onSuppress);
 
+    /** The claim marker the guest's claim click puts in the returnTo, and the sweep that removes it once read. */
+    const claimInUrl = () =>
+      typeof window !== "undefined" && new URLSearchParams(window.location.search).get("claim") === "1";
+    const clearClaimParam = () => {
+      try {
+        const u = new URL(window.location.href);
+        if (!u.searchParams.has("claim")) return;
+        u.searchParams.delete("claim");
+        window.history.replaceState({}, "", u.pathname + u.search + u.hash);
+      } catch {}
+    };
+
+    /**
+     * Issue the caller's one offer (the same idempotent POST the spin makes) and show it as the claimed offer.
+     * True once it is on screen. The wheel never appears for this path: a reader who already spun once is not asked
+     * to gamble a second time for a promise already made (owner, 25 Dec 2026).
+     */
+    async function issueForClaim(): Promise<boolean> {
+      try {
+        const res = await fetch("/api/billing/offer", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) return false;
+        const body = await res.json().catch(() => ({}));
+        const o = body?.offer;
+        if (!o || o.status !== "active") return false;
+        current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
+        applyValues(current);
+        spun = true;
+        spinLabel().textContent = "Claim my discount";
+        announceEligible(false);
+        claimedRestoreTimer = setTimeout(() => {
+          announce();
+          startTimer(serverDeadline(o));
+        }, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     /* Start: signed-in users get the server's one offer; guests get the local flow. */
     const localStart = () => {
       // A signed-out reader can always spin: the offer is local until the claim sends them to login.
@@ -1118,7 +1173,7 @@ export default function PricingOffer({
       }
       autoOpenTimer = setTimeout(autoOpenChoice, CONFIG.autoOpenDelayMs);
     };
-    startImpl.current = (token: string | null) => {
+    startImpl.current = (token: string | null, opts?: { reconcile?: boolean }) => {
       if (!token) {
         localStart();
         return;
@@ -1126,19 +1181,25 @@ export default function PricingOffer({
       (async () => {
         isAuthed = true;
         accessToken = token;
+        // A page that started as a guest and is signed in now (the reader signed in from another tab). The offer on
+        // screen is this browser's local one, and the order route prices what the request names - so a click there
+        // was charged the regular price under a discounted number. The account's own offer replaces it below, or the
+        // discount is cleared and said out loud.
+        const hadGuestOffer = opts?.reconcile === true && Boolean(store.get());
+        if (opts?.reconcile) store.clear();
         let res: Response;
         try {
           res = await fetch("/api/billing/offer", {
             headers: { Authorization: `Bearer ${accessToken}` },
           });
         } catch {
-          showOfferState("unavailable");
+          showOfferState(hadGuestOffer ? "revoked" : "unavailable");
           return;
         }
         if (!res.ok) {
           // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE. A signed-in page never falls back to the local
           // guest offer: that displayed 40% off while the order, fail-closed, charged the list price.
-          showOfferState("unavailable");
+          showOfferState(hadGuestOffer ? "revoked" : "unavailable");
           return;
         }
         const body = await res.json().catch(() => ({}));
@@ -1169,6 +1230,17 @@ export default function PricingOffer({
           // separate change and is not in this one.
           showOfferState(o.status); // one offer per user, and this one is spent: say it, do not invite a spin
           return;
+        }
+        // The guest's spin does not cross the auth boundary on its own: the claim link carries ?claim=1 through
+        // /login, and a signed-in session that appears while a guest offer is on screen is the same case. Either way
+        // the account's own offer is issued now, and the wheel stays out of it.
+        if ((!opts?.reconcile && claimInUrl()) || hadGuestOffer) {
+          clearClaimParam();
+          if (!o || o.status === "expired") {
+            if (await issueForClaim()) return;
+            showOfferState("revoked");
+            return;
+          }
         }
         if (o && o.status === "expired") {
           // Lapsed without a payment, which means no paid order: offerStatus reports "used" whenever the reader has
@@ -1241,23 +1313,31 @@ export default function PricingOffer({
     };
   }, []);
 
-  // Start once the page's auth state is known (guest vs signed-in decides the flow).
+  // Start once the page's auth state is known (guest vs signed-in decides the flow), and start again when the
+  // account changes under a page that already started as a guest: the reader can sign in from another tab, and the
+  // offer on screen was a guest's local one (25 Dec 2026).
+  const startedForToken = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (!authReady) return;
     if (ownsPlan) {
       // Whether this is the first render or an answer that arrived late, the outcome is the same: nothing to sell.
       document.dispatchEvent(new CustomEvent("cm:offer-suppress"));
     }
-    if (startFired.current) return;
-    startFired.current = true;
+    const token = tokenRef.current;
+    const previousToken = startedForToken.current;
+    if (previousToken === token) return;
+    startedForToken.current = token;
+    // Only the guest -> signed-in transition is a reconciliation. A rotated token on a page that was already signed
+    // in is the same reader with the same offer, and re-running the start would reopen the drawer over their visit.
+    const reconcile = previousToken === null && token !== null;
     if (ownsPlan) {
       // Nothing to sell them: no bar, no clock, no entry, no sheet. The page's own "Try your luck" entry renders from
       // the eligibility announcement, so it is told there is nothing to offer.
       document.dispatchEvent(new CustomEvent("cm:offer-eligible", { detail: { eligible: false } }));
       return;
     }
-    startImpl.current(tokenRef.current);
-  }, [authReady, ownsPlan]);
+    startImpl.current(token, { reconcile });
+  }, [authReady, ownsPlan, accessToken]);
 
   return (
     <div id="cm-offer" data-cm-offer-locked={offerLocked ? "true" : undefined}>

@@ -169,8 +169,11 @@ export async function validateOfferForOrder(
   return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise };
 }
 
-/** An offer order may still be paid and verified this long after the offer expired (checkout is already open). */
-export const OFFER_VERIFY_GRACE_MINUTES = 15;
+// The verify-side expiry gate that lived here (checkOfferOrderStillPayable, 15-minute grace) was deleted on
+// 25 Dec 2026: a reader who left checkout open past the offer's expiry had the money taken and the order refused.
+// Verify now confirms the provider's captured amount against the amount the order was created at - the price the
+// reader was shown - and grants it. A NEW order on an expired offer is still refused by validateOfferForOrder below,
+// so the offer cannot be re-used; only a checkout that was already open is honoured.
 
 export interface OpenOfferOrderRow {
   provider_order_id: string | null;
@@ -219,17 +222,3 @@ export function reusableOfferOrder(order: OpenOfferOrderRow | null, amountPaise:
   return order;
 }
 
-export type OfferVerifyCheck = { ok: true } | { ok: false; code: "OFFER_EXPIRED" | "OFFER_UNAVAILABLE"; status: number };
-
-/** Verify gate for an order that carries an offer: refuse once server time is past expires_at plus the grace. */
-export async function checkOfferOrderStillPayable(supabaseAdmin: any, userId: string, offerId: string): Promise<OfferVerifyCheck> {
-  const lookup = await getOffer(supabaseAdmin, userId);
-  if (!lookup.ok || !lookup.row || lookup.row.id.toLowerCase() !== offerId.toLowerCase()) {
-    return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
-  }
-  const exp = Date.parse(lookup.row.expires_at);
-  const now = Date.parse(lookup.row.server_now);
-  if (!Number.isFinite(exp) || !Number.isFinite(now)) return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
-  if (now > exp + OFFER_VERIFY_GRACE_MINUTES * 60_000) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
-  return { ok: true };
-}

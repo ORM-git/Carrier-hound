@@ -1,7 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
-import { checkOfferOrderStillPayable } from "../../src/lib/billing/offers";
 import { capturePaymentEvent, paymentPersonProperties } from "../../src/lib/analytics/posthogServer";
 import { recordFailedEvent } from "../../src/lib/events/failedEvents";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
@@ -326,18 +325,10 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
         };
       }
 
-      // Offer orders: refuse once the offer expired beyond the grace window (orderRow is select("*"), offer_id is
-      // present only when migration 20261204c is applied).
-      if (typeof orderRow.offer_id === "string" && orderRow.offer_id) {
-        const payable = await checkOfferOrderStillPayable(supabaseAdmin, user.id, orderRow.offer_id);
-        if (!payable.ok) {
-          return {
-            statusCode: payable.status,
-            headers,
-            body: JSON.stringify({ error: "This offer order can no longer be completed", code: payable.code }),
-          };
-        }
-      }
+      // Offer orders are NOT refused here for age (25 Dec 2026): a reader who left checkout open past the offer's
+      // expiry had the money taken and the order rejected. The captured amount is checked against the amount this
+      // order was created at, which is the price the reader was shown. A new order on an expired offer is still
+      // refused at creation (validateOfferForOrder).
 
       // Authoritative Server-Side Razorpay Verification (Launch Scope Requirement 4)
       // Fetch payment from Razorpay and require captured status with matching amount and currency
