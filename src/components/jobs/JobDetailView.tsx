@@ -18,6 +18,7 @@ import Link from "next/link";
 import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
 import { inferJobLevel } from "@/lib/jobs/jobLevel";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
 import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { CandidateProfile } from "@/lib/resume/types";
@@ -1598,7 +1599,7 @@ export default function JobDetailView({
               {/* Same walk, and the sharper case: on Pro the same employer's section renders five real jobs, so
                   "unavailable for this employer" was false about someone else's data - not merely vague. The plan is
                   the reason the section is empty here, and the sentence says so. */}
-              {planLocked ? <p role="status" className="text-xs text-[#64748B]">Other open jobs at this company are part of Pro.</p> : companyProfileLoading && !companyProfileSettled ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfileLoading ? <p role="status" data-testid="company-jobs-unavailable" className="text-xs text-[#64748B]">Company jobs are unavailable right now.</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
+              {planLocked ? <p role="status" className="text-xs text-[#64748B]">Other open jobs at this company are part of Pro.</p> : companyProfileLoading && !companyProfileSettled ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfileLoading ? <p role="status" data-testid="company-jobs-unavailable" className="text-xs text-[#64748B]">Company jobs are unavailable right now.</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{cleanJobTitle(companyJob.title)}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
             </div>
 
             {/* Secondary report issue link */}
@@ -1646,7 +1647,7 @@ export default function JobDetailView({
                     />
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-bold text-[#0F172A] group-hover:text-[#1D4ED8] truncate">
-                        {simJob.title}
+                        {cleanJobTitle(simJob.title)}
                       </div>
                       <div className="text-[11px] text-[#475569] truncate">
                         {displayCompany(isUnlocked, simJob.company)}
@@ -1737,7 +1738,7 @@ export default function JobDetailView({
                     className="w-10 h-10 rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[14px] font-semibold leading-snug text-[#0F172A] group-hover:text-[#1D4ED8] line-clamp-2">{simJob.title}</div>
+                    <div className="text-[14px] font-semibold leading-snug text-[#0F172A] group-hover:text-[#1D4ED8] line-clamp-2">{cleanJobTitle(simJob.title)}</div>
                     <div className="mt-0.5 text-[12px] leading-tight text-[#64748B] truncate">{displayCompany(isUnlocked, simJob.company)}</div>
                   </div>
                   <ChevronRight aria-hidden="true" className="w-4 h-4 shrink-0 text-[#2563EB]" />
