@@ -36,6 +36,9 @@ CREATE TABLE public.jobs (
   -- (migration 20261226a): text, nullable, NO default, and the same allowed set - note that
   -- 'unknown' is deliberately not in it.
   seniority_level text,
+  -- The constraint, exactly as production has it (20261226a): a fixture that accepts a value production
+  -- rejects proves less than it claims - an 'unknown' row would replay green here and fail live.
+  CONSTRAINT jobs_seniority_level_allowed CHECK ((seniority_level IS NULL) OR (seniority_level = ANY (ARRAY['intern','entry','mid','senior','lead','director']::text[]))),
   salary_text text, salary_min numeric, salary_max numeric, salary_period text, currency text DEFAULT 'USD',
   description text, skills text[], apply_url text, logo_url text,
   source text, source_type text, source_id text, source_job_id text, source_url text, source_priority smallint DEFAULT 2,
