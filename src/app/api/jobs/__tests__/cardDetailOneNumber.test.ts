@@ -10,6 +10,7 @@
  *
  * Cell 2 only counts once cell 1 holds: a detail whose parts sum to its number on the wrong inputs is what was live.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
@@ -225,8 +226,9 @@ describe("cell 2: on that same job, the detail's parts add up to the detail's nu
 });
 
 describe("one input rule: every surface that prints a number scores the row through descriptionRead", () => {
-  const fs = require("node:fs") as typeof import("node:fs");
-  const read = (p: string) => fs.readFileSync(`${process.cwd()}/${p}`, "utf8");
+  // A top-level import, not a require: the lint gate counts a new `require` as a new warning, and the baseline is
+  // not the place to record a file that was added today.
+  const read = (p: string) => readFileSync(`${process.cwd()}/${p}`, "utf8");
   it.each([
     ["src/app/api/jobs/recommended/route.ts", "hydrateScoreInputRow("],
     ["src/app/api/jobs/search/route.ts", "hydrateScoreInputRow("],
