@@ -11,7 +11,7 @@ import {
   selfHealEnabled,
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
-import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
+import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage, type ShardSource } from '../src/lib/observability/sourceHealth';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
 import { detailReuseWindowMs } from './utils/ingestWindows';
@@ -702,6 +702,19 @@ const SHARD_INDEX = shardArgIdx !== -1 && args[shardArgIdx + 1] ? parseInt(args[
 
 const shardsArgIdx = args.findIndex((a) => a === '--shards' || a === '--total-shards');
 const TOTAL_SHARDS = shardsArgIdx !== -1 && args[shardsArgIdx + 1] ? parseInt(args[shardsArgIdx + 1], 10) : null;
+
+// Which path chose this fire's shard: the carry, a dispatch input, or the run-number rotation fallback. An
+// unrecognised value is dropped rather than written, so a typo cannot become a fourth source in the record.
+const shardSourceArgIdx = args.findIndex((a) => a === '--shard-source');
+const SHARD_SOURCE: ShardSource | null = (() => {
+  const raw = shardSourceArgIdx !== -1 ? args[shardSourceArgIdx + 1] : null;
+  if (raw === null || raw === undefined) return null;
+  if (raw === 'carry' || raw === 'dispatch' || raw === 'rotation-fallback') return raw;
+  // Dropping a typo silently made the row indistinguishable from one written before the field existed, so the
+  // difference between "no source recorded" and "a source was recorded and lost" disappeared. Say it out loud.
+  console.warn(`::warning::ingest: unrecognised --shard-source ${JSON.stringify(raw)}; recording no shard_source (expected carry, dispatch or rotation-fallback).`);
+  return null;
+})();
 
 // The shards this run was asked to cover. A light run covers a rotating pair of the full set, so it
 // records a two-shard cycle instead of claiming all twelve and looking permanently incomplete.
@@ -3626,6 +3639,7 @@ export async function insertRunStart(
       ...buildRunCoverage({
         cycleId: effectiveCycleId,
         shardId: SHARD_INDEX,
+        shardSource: SHARD_SOURCE,
         totalShards: TOTAL_SHARDS,
         isScheduledRun: opts.isScheduledRun,
         coveredShards: COVERED_SHARDS,
@@ -4011,6 +4025,7 @@ export async function recordIngestRun(
     const coverageData = buildRunCoverage({
       cycleId: effectiveCycleId,
       shardId: SHARD_INDEX,
+      shardSource: SHARD_SOURCE,
       totalShards: TOTAL_SHARDS,
       isScheduledRun: opts.isScheduledRun,
       coveredShards: COVERED_SHARDS,

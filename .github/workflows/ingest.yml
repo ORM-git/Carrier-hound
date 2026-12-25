@@ -91,6 +91,7 @@ jobs:
       profile: ${{ steps.profile.outputs.profile }}
       light_shards: ${{ steps.profile.outputs.light_shards }}
       shard: ${{ steps.profile.outputs.shard }}
+      shard_source: ${{ steps.profile.outputs.shard_source }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -119,7 +120,18 @@ jobs:
               "${SB_URL}/rest/v1/ingest_runs?select=started_at,per_source_counts&order=started_at.desc&limit=40" \
               -H "apikey: ${SB_KEY}" -H "Authorization: Bearer ${SB_KEY}" || true)
             if echo "${RESP:-}" | jq -e 'type == "array"' >/dev/null 2>&1; then
-              RECORDS=$(echo "${RESP}" | jq -c '[.[] | {shard: (.per_source_counts.coverage.shard_id // empty), startedAt: .started_at, complete: ((.per_source_counts.coverage.shard_progress.complete // false) == true)}]')
+              # One lane, one set of records. The Python pipeline writes its own cycle scheme (`<run_id>-python`,
+              # two cohorts) into the same table, and its shard 0/1 rows are not this lane's attempts. Counting
+              # them made shard 1 look freshly attempted every six hours, so the carry never chose it: on 25 Dec
+              # there were 20 TypeScript fires over 38.85 h with zero TypeScript attempts at shard 1, while shard 5
+              # was taken three times. This is the same rule `isSameCycleScheme` in src/lib/observability/sourceHealth.ts
+              # already applies to the predecessor read; the carry was the one reader of this table that did not
+              # apply it.
+              RECORDS=$(echo "${RESP}" | jq -c '[.[] | select(((((.per_source_counts.coverage.cycle_id // "") | tostring) | test("-python$"; "i")) | not)) | {shard: (.per_source_counts.coverage.shard_id // empty), startedAt: .started_at, complete: ((.per_source_counts.coverage.shard_progress.complete // false) == true)}]')
+              EXCLUDED=$(( $(echo "${RESP}" | jq 'length') - $(echo "${RECORDS}" | jq 'length') ))
+              if [ "${EXCLUDED}" -gt 0 ]; then
+                echo "Shard carry: ${EXCLUDED} of $(echo "${RESP}" | jq 'length') row(s) excluded - another lane's cycle scheme."
+              fi
             else
               echo "::notice::ingest_runs unreadable for shard carry: this fire uses the rotation."
             fi
@@ -155,13 +167,22 @@ jobs:
           # could not read the run records does the run-number rotation decide - the old behaviour, kept as the
           # fallback so a database that cannot be read cannot stop the crawl.
           A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12 "${REQUESTED_SHARD:-${CARRIED_SHARD:-}}")
+          # Why this fire covers the shard it does. Recorded on the ingest_runs row, because on 25 Dec two fires
+          # took shards the carry rule cannot explain - 05:22Z took shard 5 while shard 6 was 36 hours older and
+          # inside the window, and 03:40Z took 0 - and nothing in the row said whether a dispatch named it or the
+          # carry failed and the rotation decided. A pick that cannot be explained afterwards is the same defect
+          # as a rate with no window.
           if [ -n "${REQUESTED_SHARD:-}" ]; then
             echo "Shard: ${A} of 12, requested by the dispatch input"
+            SHARD_SOURCE='dispatch'
           elif [ -n "${CARRIED_SHARD:-}" ]; then
             echo "Shard: ${A} of 12, carried from what actually ran"
+            SHARD_SOURCE='carry'
           else
             echo "Shard: ${A} of 12, from the run-number rotation (carry had no records)"
+            SHARD_SOURCE='rotation-fallback'
           fi
+          echo "shard_source=${SHARD_SOURCE}" >> "$GITHUB_OUTPUT"
           LIGHT=",${A},"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
@@ -387,6 +408,11 @@ jobs:
           if [ -n "$COVERED" ]; then
             COVERED=$(echo "$COVERED" | tr -d ' ' | sed 's/^,//; s/,$//')
             ARGS="$ARGS --covered-shards $COVERED"
+          fi
+          # Why this fire has the shard it has: carry, a dispatch input, or the rotation fallback. Goes on the row.
+          SHARD_SOURCE="${{ needs.guard.outputs.shard_source }}"
+          if [ -n "$SHARD_SOURCE" ]; then
+            ARGS="$ARGS --shard-source $SHARD_SOURCE"
           fi
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
             ARGS="$ARGS --scheduled --shard ${{ needs.guard.outputs.shard }} --total-shards 12"
