@@ -19,6 +19,7 @@ export type RelaxationKey =
   | "work_model"
   | "date"
   | "job_type"
+  | "experience"
   | "other_countries";
 
 export interface RelaxationCarrier {
