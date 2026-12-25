@@ -1326,21 +1326,37 @@ export async function runJobCleanup(
       markedExpired = jobsToExpire.length;
 
       if (!dryRun) {
-        const idsToExpire = jobsToExpire.map((j) => j.id);
+        // The stamp rides in the SAME update that expires the row (owner, 25 Dec 2026). `expired_at` and
+        // `expiry_reason` are the only record of why a row went, and 520,854 rows reach their expiry date on 29 Dec:
+        // after that, an expired row with no reason cannot be told apart from one that was lost. No second write and
+        // no backfill - a row already gone has no reason to record.
+        //
+        // The column holds the BUCKET the reason falls into (expiryReasonBucket: unseen | max-age | expires_at), not
+        // the full sentence: the sentence carries the row's own dates and read verdict, so keying writes by it would
+        // make every row its own update. The sentence stays in the log, where it already is.
         const chunkSize = 200;
-        for (let i = 0; i < idsToExpire.length; i += chunkSize) {
-          const chunk = idsToExpire.slice(i, i + chunkSize);
-          const updatePayload: Record<string, any> = { status: 'expired' };
-          if (!res.error) updatePayload.is_active = false;
+        const idsByReason = new Map<string, string[]>();
+        for (const j of jobsToExpire) {
+          const reason = expiryReasonBucket(String(j.expiration_reason ?? ''));
+          const bucket = idsByReason.get(reason);
+          if (bucket) bucket.push(String(j.id));
+          else idsByReason.set(reason, [String(j.id)]);
+        }
+        for (const [reason, ids] of idsByReason) {
+          for (let i = 0; i < ids.length; i += chunkSize) {
+            const chunk = ids.slice(i, i + chunkSize);
+            const updatePayload: Record<string, any> = { status: 'expired', expired_at: nowIso, expiry_reason: reason };
+            if (!res.error) updatePayload.is_active = false;
 
-          const { error: updateError } = await supabase
-            .from('jobs')
-            .update(updatePayload)
-            .in('id', chunk);
+            const { error: updateError } = await supabase
+              .from('jobs')
+              .update(updatePayload)
+              .in('id', chunk);
 
-          if (updateError) {
-            console.error(`❌ [Cleanup] Failed marking batch inactive:`, updateError.message);
-            failures.push({ stage: "mark-inactive", message: updateError.message });
+            if (updateError) {
+              console.error(`❌ [Cleanup] Failed marking batch inactive:`, updateError.message);
+              failures.push({ stage: "mark-inactive", message: updateError.message });
+            }
           }
         }
         console.log(`   ✅ Marked ${markedExpired} jobs as is_active = false / expired.`);
