@@ -222,7 +222,10 @@ describe("light fires wait for the workflow to be able to reproduce them", () =>
   it("is refused while LIGHT_FIRES_ENABLED is off, and says why", () => {
     const decision = decideFire(light, [], fireTime, 20, false);
     expect(decision.action).toBe("skip");
-    expect(decision.action === "skip" && decision.reason).toContain("github.event.schedule");
+    // The reason must name the flag. It used to blame `github.event.schedule`, which stopped being the obstacle on
+    // 13 Dec when ingest.yml gained the `fire` input this worker sends.
+    expect(decision.action === "skip" && decision.reason).toContain("LIGHT_FIRES_ENABLED");
+    expect(decision.action === "skip" && decision.reason).not.toContain("all twelve shards");
   });
 
   it("dispatches the fire input once it is enabled", () => {
@@ -246,16 +249,17 @@ describe("dispatch inputs are the scheduled fire's own", () => {
     });
   });
 
-  it("python-ingest gets the same inputs the existing watchdog proves work", () => {
+  it("python-ingest gets the same inputs the existing watchdog proves work, plus the fire it stands in for", () => {
     expect(
       dispatchInputs({
         workflow: "python-ingest.yml",
-        cron: "20 0-23/6 * * *",
+        cron: "20 0 * * *",
         minute: 20,
         hour: 0,
         profile: "python",
       })
     ).toEqual({
+      fire: "20 0 * * *",
       cohort: "both",
       mode: "write-production-expire",
       confirm: "WRITE PRODUCTION AND EXPIRE",

@@ -92,6 +92,12 @@ export type Decision =
 export function dispatchInputs(fire: DeclaredFire): Record<string, string | boolean> {
   if (fire.workflow === "python-ingest.yml") {
     return {
+      // The fire's own cron string, so the run knows which fire it stands in for. Without it a dispatch is
+      // `workflow_dispatch`, which carries no `github.event.schedule`, so python-ingest.yml's profile step could not
+      // tell the 00:20Z fire (20 boards / 9,000s) from a day fire (12 / 2,400s) and every dispatcher fire ran the day
+      // profile - including the night one, for as long as this worker has existed. ingest.yml has carried `fire` since
+      // 13 Dec for the same reason.
+      fire: fire.cron,
       cohort: "both",
       mode: "write-production-expire",
       confirm: "WRITE PRODUCTION AND EXPIRE",
@@ -123,8 +129,13 @@ export function decideFire(
   if (fire.profile === "light" && !lightFiresEnabled) {
     return {
       action: "skip",
+      // Corrected 25 Dec 2026. The reason here used to say a light dispatch would run all twelve shards and skip the
+      // DB pre-flight, because ingest.yml reads `github.event.schedule` - but that stopped being true on 13 Dec, when
+      // ingest.yml gained a `fire` input and this worker started sending it on every light fire. A light dispatch does
+      // behave like its scheduled fire. The only thing that stops one is this flag, so the reason should say that and
+      // nothing else: a skip explained by a limitation that no longer exists is a skip nobody re-examines.
       reason:
-        "light fire not dispatched: ingest.yml picks its profile and its DB pre-flight from github.event.schedule, so a dispatch would run all twelve shards and skip the pre-flight",
+        "light fire not dispatched: LIGHT_FIRES_ENABLED is off, so this worker deliberately carries only the python and source-health fires. The dispatch itself would behave exactly like the scheduled fire - ingest.yml accepts `fire` and every light fire sends it - the flag is the only reason.",
     };
   }
   const windowMs = idempotencyMinutes * 60_000;
