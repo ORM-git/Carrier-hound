@@ -282,7 +282,10 @@ jobs:
     needs: guard
     if: ${{ needs.guard.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # 140, not 120: the in-code deadline below is 110 minutes, and the run still has to write what it fetched, record
+    # coverage and clean up. The job timeout has to stay above the deadline plus the 10-minute watchdog grace (120),
+    # and a job killed at its timeout writes no row at all.
+    timeout-minutes: 140
     permissions:
       actions: read
       contents: read
@@ -301,6 +304,11 @@ jobs:
 
       - name: Run Job Ingestion Shard
         env:
+          # 110, not the code's 100-minute default. A shard's slice is about 1,900 sources and today's pace is about
+          # 5.3 seconds a source, so 100 minutes stops at roughly 1,130 and leaves 40% of the slice unvisited on
+          # every fire. 110 still fits inside the 120-minute fire interval, so no fire is queued behind another and
+          # no shard is lost to a replaced pending run.
+          INGEST_RUN_DEADLINE_MINUTES: '110'
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
