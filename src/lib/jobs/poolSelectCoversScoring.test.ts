@@ -156,6 +156,18 @@ describe("the recommended pool's select list", () => {
     expect(missing).toEqual([]);
   });
 
+  it("carries the years pair on the NO-service-key read, which is the Free feed's own select", () => {
+    // Live, 25 Dec 2026, build 6f00a4629622: 70 Free cards, 70 years chips, every one "0+ years", and the payload
+    // carried no `experience` key at all. #3607 put the pair on service.ts's PUBLIC_SELECT_COLUMNS - the SEARCH route's
+    // Free read - and this constant, the one /api/jobs/recommended's Free pool selects with, was left without it. Two
+    // constants, one fixed: this cell pins the one a Free reader's request actually goes through, so the next change
+    // to the pair cannot land on the other one and call it done.
+    for (const [name, options] of Object.entries(variants)) {
+      if (options.hasServiceKey) continue;
+      expect(columnsOf(options), name).toEqual(expect.arrayContaining(["experience_years_min", "experience_years_max"]));
+    }
+  });
+
   it("carries the base columns for every service-key reader", () => {
     for (const [name, options] of Object.entries(variants)) {
       if (!options.hasServiceKey) continue;
