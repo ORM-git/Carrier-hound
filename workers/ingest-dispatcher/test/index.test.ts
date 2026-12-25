@@ -67,8 +67,13 @@ describe("declared fires", () => {
   });
 
   it("matches python-ingest at :20 on its six-hourly hours only", () => {
+    // The night fire and the day fires carry different cron strings, because the workflow's profile step reads the
+    // fire's own string to decide whether it may run 20 boards over 9,000s or 12 over 2,400s.
     expect(firesAt(at("2026-12-11T00:20:00Z"))).toMatchObject([
-      { workflow: "python-ingest.yml", cron: "20 0-23/6 * * *" },
+      { workflow: "python-ingest.yml", cron: "20 0 * * *" },
+    ]);
+    expect(firesAt(at("2026-12-11T06:20:00Z"))).toMatchObject([
+      { workflow: "python-ingest.yml", cron: "20 6,12,18 * * *" },
     ]);
     expect(firesAt(at("2026-12-11T04:20:00Z"))).toHaveLength(0);
   });
@@ -250,7 +255,7 @@ describe("dispatch inputs are the scheduled fire's own", () => {
     expect(
       dispatchInputs({
         workflow: "python-ingest.yml",
-        cron: "20 0-23/6 * * *",
+        cron: "20 0 * * *",
         minute: 20,
         hour: 0,
         profile: "python",

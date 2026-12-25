@@ -44,7 +44,14 @@ export interface DeclaredFire {
 // fires are gone (a full pass is twelve waves and cannot finish inside the job timeout) and every fire is one
 // wave, so there is no full profile left to schedule.
 const INGEST_HOURS = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22];
-// 20 0-23/6 * * *: every sixth hour from 00 UTC (owner-approved throttle, 11 Dec 2026).
+// Every sixth hour from 00 UTC (owner-approved throttle, 11 Dec 2026).
+//
+// Two cron strings, not one (25 Dec 2026): python-ingest.yml declares the night fire and the day fires as separate
+// schedule entries, because its profile step reads `github.event.schedule` to decide which profile a fire is entitled
+// to. A single combined expression gave every fire the same string, so no fire could be told from another - and the
+// night fire is the one that runs 20 boards over 9,000s instead of 12 over 2,400s.
+const PYTHON_NIGHT_CRON = "20 0 * * *";
+const PYTHON_DAY_CRON = "20 6,12,18 * * *";
 const PYTHON_HOURS = [0, 6, 12, 18];
 
 /** Every fire the two workflow files declare, in UTC. */
@@ -58,7 +65,7 @@ export const DECLARED_FIRES: DeclaredFire[] = [
   })),
   ...PYTHON_HOURS.map((hour) => ({
     workflow: "python-ingest.yml" as Workflow,
-    cron: "20 0-23/6 * * *",
+    cron: hour === 0 ? PYTHON_NIGHT_CRON : PYTHON_DAY_CRON,
     minute: 20,
     hour,
     profile: "python" as const,
