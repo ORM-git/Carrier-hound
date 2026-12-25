@@ -165,6 +165,26 @@ describe("a reader with a resume and no preferences row", () => {
     expect(Math.max(...shares)).toBeGreaterThan(0);
   });
 
+  // The cell that makes this change safe for the readers who were never broken (26 Dec 2026). The claim the patch
+  // rests on is "a reader WITH preferences cannot enter the branch", and until this cell nothing constructed that
+  // reader - the property rested on reading the code. It is asserted twice over: the mark is absent, and the served
+  // page is IDENTICAL whether the profile states India or the United States, so a branch that ever ran for a reader
+  // with preferences would change the pool and fail here even if it forgot to stamp the mark.
+  it("is untouched: no profilebound mark, and the profile's country changes nothing", { timeout: 20000 }, async () => {
+    const prefs = [{
+      user_id: "u-1", roles: ["Full Stack Developer"], experience_level: "mid", remote_preference: "any",
+      locations: ["India"], employment_types: [], categories: ["engineering"], min_salary: null,
+      salary_currency: null, onboarding_completed: true,
+    }];
+    const withUs = await run({ prefs, profile: profile({ location: "United States" }), jobs: [...indian, ...american] });
+    const withIndia = await run({ prefs, profile: profile({ location: "India" }), jobs: [...indian, ...american] });
+
+    expect(withUs.status).toBe(200);
+    expect(withUs.headers.get("server-timing") || "").not.toContain("profilebound");
+    const ids = (r: any) => r.body.jobs.map((j: any) => j.id);
+    expect(ids(withUs), "the profile's country cannot move a reader who has preferences").toEqual(ids(withIndia));
+  });
+
   it("still serves a page when the profile states nothing usable at all, rather than 503", { timeout: 20000 }, async () => {
     const { status, body } = await run({
       prefs: [],
