@@ -440,6 +440,37 @@ describe("S6 POST /api/jobs/top10", () => {
     expectProUnlocked("S6 pro", await res.json());
   });
 
+  // The sort key, pinned with a newer row that scores lower (26 Dec 2026). Until this fix every row floored to the same
+  // value, so the list was ordered by its tie-break alone - recency - and a list called "Top 10 matches" was a recency
+  // list. This seeds the older row with the stronger fit and the newer row weaker, and asserts the older one comes
+  // first. HONESTLY: it cannot red on the pre-fix route - those two rows printed 36 and 35 before the fix too, and the
+  // sort already used that value. It is a forward pin on the sort key, not a guard on the bug that shipped: that bug
+  // needed ten rows whose raws all sat between 1 and 35, which no synthetic corpus here reproduces.
+  it("Pro: the list is ordered by the number it prints, not by recency", async () => {
+    seed({ scoredPro: true });
+    // Each row needs its own employer: the route folds exact title|company|location and then title|company before it
+    // sorts, so two variants of one employer collapse to one row and the cell would assert nothing.
+    const employer = (name: string, id: string) => ({
+      company: name, company_id: id, company_slug: id,
+      companies: { name, logo_url: null, domain: null, canonical_domain: null, category: null },
+    });
+    const olderStronger = fullRow(ID, 72, employer("Higher Fit Co", "co-higher"));
+    const newerWeaker = fullRow(ID2, 1, { ...employer("Lower Fit Co", "co-lower"), skills: [S.skill] });
+    db.tables.jobs = [olderStronger, newerWeaker];
+    db.tables.jobs_public = [olderStronger, newerWeaker].map(viewRow);
+
+    const { POST } = await import("@/app/api/jobs/top10/route");
+    const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
+    expect(res.status).toBe(200);
+    const rows = (await res.json()).jobs.map((r: any) => r.job);
+    const ids = rows.map((r: any) => r.id);
+    expect(ids, "both rows survive the route's dedupe").toEqual(expect.arrayContaining([ID, ID2]));
+    const older = rows.find((r: any) => r.id === ID).matchScore;
+    const newer = rows.find((r: any) => r.id === ID2).matchScore;
+    expect(older, "the older row carries the stronger fit").toBeGreaterThan(newer);
+    expect(ids.indexOf(ID), "the higher-scoring older row comes first").toBeLessThan(ids.indexOf(ID2));
+  });
+
   // The cell a grep could not be (26 Dec 2026). Until today the only guard on this route's number was a source check
   // that its text contained `withSharedScore(computeFitDiagnostics(...), displaySumScore(shared.score))` - which it
   // did, while serving ten rows on the floor at 35 next to breakdowns from a different scorer that could not
