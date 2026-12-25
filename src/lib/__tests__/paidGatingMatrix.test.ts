@@ -154,6 +154,11 @@ const sub = (user_id: string) => ({
   grace_period_end: null, created_at: iso(24),
 });
 
+// Two positional parameters, and the second is the one most callers want: `seed({}, { scoredPro: true })`. Four cells
+// were written `seed({ scoredPro: true })` (26 Dec), which passed the object as the paid row overrides and left `opts`
+// empty - so `scoredPro` was never true, no resume was ever seeded, and those four cells were quietly measuring the
+// unscored shape while their comments described a scored reader. The parity cell in S6 is the one that finally failed
+// on it. If this signature ever grows a third parameter, make it an object before adding a fourth.
 function seed(paid: Partial<Record<string, unknown>> = {}, opts: { scoredPro?: boolean } = {}) {
   // Two roles and one duplicate of the first (main, 19 Dec). Both rows used to share one title and one company_id,
   // which is one role: under the distinct-role rule that page correctly carries ONE open card, so the old pin of two
@@ -472,7 +477,7 @@ describe("S6 POST /api/jobs/top10", () => {
     // Without this the fixture's profile is invisible to the loader, the route correctly falls back to the body, and
     // this cell would be asserting against an answer set the route never used.
     process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
-    seed({ scoredPro: true });
+    seed({}, { scoredPro: true });
     db.tables.user_preferences = [
       ...(db.tables.user_preferences || []),
       { user_id: "pro-1", roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], onboarding_completed: true },
@@ -503,8 +508,12 @@ describe("S6 POST /api/jobs/top10", () => {
       expect(row, `the served row is one this fixture seeded: ${job.id}`).toBeTruthy();
       const storedScore = displaySumScore(scoreJobRecommendation(row as any, stored as any, Date.now()).score);
       const bodyScore = displaySumScore(scoreJobRecommendation(row as any, fromBody as any, Date.now()).score);
-      // One point of slack absorbs the millisecond between the route's clock and this one, which the recency decay reads.
-      expect(Math.abs(job.matchScore - storedScore), `the number is the saved profile's on ${job.id}`).toBeLessThanOrEqual(1);
+      // Exact, not within one (26 Dec). The one-point slack was there because this comparison was measuring two readers:
+      // the fixture's resume never reached the table, so `stored` carried no resume signals and this side scored a
+      // different answer set than the route did. With a real resume seeded, both sides are the same answers and the
+      // same scorer, and the only thing left between them is the clock - which this decays by the day, not the
+      // millisecond.
+      expect(job.matchScore, `the number is the saved profile's on ${job.id}`).toBe(storedScore);
       if (storedScore !== bodyScore) disagreed += 1;
     }
     expect(disagreed, "the fixture must score at least one row differently for the two sources").toBeGreaterThan(0);
@@ -527,9 +536,9 @@ describe("S6 POST /api/jobs/top10", () => {
     const detailRaw = sharedRawScore(detailRow as any, stored as any, true, Date.now());
     expect(detailRaw, "the detail's arithmetic produces a number for this reader").not.toBeNull();
     expect(
-      Math.abs(rows[0].matchScore - displaySumScore(detailRaw as number)),
+      rows[0].matchScore,
       "top10 prints the detail's number for the same job and the same answers"
-    ).toBeLessThanOrEqual(1);
+    ).toBe(displaySumScore(detailRaw as number));
   });
 
   // The sort key, pinned with a newer row that scores lower (26 Dec 2026). Until this fix every row floored to the same
@@ -539,7 +548,7 @@ describe("S6 POST /api/jobs/top10", () => {
   // sort already used that value. It is a forward pin on the sort key, not a guard on the bug that shipped: that bug
   // needed ten rows whose raws all sat between 1 and 35, which no synthetic corpus here reproduces.
   it("Pro: the list is ordered by the number it prints, not by recency", async () => {
-    seed({ scoredPro: true });
+    seed({}, { scoredPro: true });
     // Each row needs its own employer: the route folds exact title|company|location and then title|company before it
     // sorts, so two variants of one employer collapse to one row and the cell would assert nothing.
     const employer = (name: string, id: string) => ({
@@ -570,7 +579,7 @@ describe("S6 POST /api/jobs/top10", () => {
   // This drives the route and asks the served row the question the warden asked by hand: one number, its own parts,
   // and the provenance of both.
   it("Pro: one number, its own parts, and a revision on every row", async () => {
-    seed({ scoredPro: true });
+    seed({}, { scoredPro: true });
     const { POST } = await import("@/app/api/jobs/top10/route");
     const res = await POST(post("/api/jobs/top10", TOKENS.pro, { candidate, limit: 10 }));
     expect(res.status).toBe(200);
@@ -690,7 +699,7 @@ describe("S10 netlify jobs-top10", () => {
   // `shared.score` would have left every check in the repo green - the script that compares scoring functions never
   // compares the two handlers' served rows. Same assertions as S6's Pro cell, made against the handler's own body.
   it("Pro: the twin serves one number, its own parts and a revision on every row", async () => {
-    seed({ scoredPro: true });
+    seed({}, { scoredPro: true });
     const { handler } = await import("../../../netlify/functions/jobs-top10");
     const res = await handler(netlifyEvent(TOKENS.pro, {}, "POST", { candidate, limit: 10 }));
     expect(res.statusCode).toBe(200);
