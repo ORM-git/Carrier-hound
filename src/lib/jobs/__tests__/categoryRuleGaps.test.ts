@@ -96,6 +96,11 @@ describe("the false friends each guard exists for", () => {
     expect(detectCategory("Quality Inspector (Remote, Welding)")).toBe("construction-trades");
     expect(detectCategory("Project Lead (Silicon Engineering, Remote)")).toBe("engineering");
     expect(detectCategory("Quality Inspector (Welding)")).toBe("construction-trades");
+    // 26 Dec 2026, second pass: the event branch dropped the whole parenthetical, so a discipline sitting beside an
+    // event or gender label went with it. Every label is now deleted from inside the parenthetical and the rest kept.
+    expect(detectCategory("Quality Inspector (Welding, Recruitment Event)")).toBe("construction-trades");
+    expect(detectCategory("Quality Inspector (Welding, m/f/d)")).toBe("construction-trades");
+    expect(detectCategory("Project Lead (Silicon Engineering, Job Fair)")).toBe("engineering");
   });
 
   it("a taxi driver is not a tax role", () => {

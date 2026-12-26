@@ -1471,29 +1471,30 @@ const HR_WORD = /(?<![/\-\d])\bhr\b/i;
  * contract type. "Customer Success Manager (Recruitment Event)" was landing in `hr` because "recruitment" was read out
  * of the suffix, while "Customer Success Manager" alone lands customer-support - the label was deciding the category.
  *
- * Two kinds of label, handled two ways:
- *  - An EVENT label is dropped whole. "Recruitment Event" is not a discipline, and deleting only the word "Event" would
- *    leave "Recruitment" deciding the row, which is the defect this exists to fix.
- *  - A WORK MODEL, CONTRACT or SHIFT label is deleted word by word, and the rest of the parenthetical is kept. A mixed
- *    parenthetical carries discipline: "Quality Inspector (Remote, Welding)" must still read construction-trades and
- *    "Project Lead (Silicon Engineering, Remote)" must still read engineering, which dropping the whole parenthetical
- *    would lose.
+ * Every label is deleted from inside the parenthetical and whatever is left is kept, so a label can never take a
+ * discipline with it. An event label is a PHRASE ("recruitment event", "job fair", "career fair", "hiring fair",
+ * "open house") rather than the single word "event", so "Quality Inspector (Welding, Recruitment Event)" still reads
+ * construction-trades while "(Recruitment Event)" on its own leaves nothing and the parenthetical drops. Work model,
+ * contract, shift and urgency labels, and gender notation, are single words or short forms.
  *
  * A parenthetical that carries no label is untouched, so "(Silicon Engineering)" and "(Welding)" still decide the row.
  * If what remains after the labels are gone names no category at all, the full title is used, so a role that lives
  * inside its parentheses cannot be lost either.
  */
-const PARENTHETICAL_EVENT_LABEL =
-  /\b(event|job fair|career fair|hiring fair|open house|urgent|immediate start|asap|m\/f\/d|m\/w\/d|all genders)\b/i;
+const PARENTHETICAL_LABEL_PHRASE =
+  /\b(recruitment events?|hiring events?|job fairs?|career fairs?|hiring fairs?|open houses?|immediate start|work from home|fixed[- ]term|night shift|day shift|evening shift|rotating shift|shift work|part-?time|full-?time|on-?site|in-?office)\b/gi;
 const PARENTHETICAL_LABEL_WORD =
-  /\b(remote|hybrid|on-?site|in-?office|wfh|work from home|contract|contractor|contractual|temporary|temp|part-?time|full-?time|permanent|freelance|casual|seasonal|fixed[- ]term|night shift|day shift|evening shift|rotating shift|shift work|weekend|weekends|evenings|nights|mornings|flexible)\b/gi;
+  /\b(remote|hybrid|wfh|contract|contractor|contractual|temporary|temp|permanent|freelance|casual|seasonal|weekends?|evenings|nights|mornings|flexible|urgent|asap|m\/f\/d|m\/w\/d|all genders)\b/gi;
 
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const full = detectCategoryInner(title, tags);
   const withoutLabels = (title || '')
     .replace(/\(([^)]*)\)/g, (whole, inner: string) => {
-      if (PARENTHETICAL_EVENT_LABEL.test(inner)) return ' ';
-      const kept = inner.replace(PARENTHETICAL_LABEL_WORD, ' ').replace(/\s+/g, ' ').trim();
+      const kept = inner
+        .replace(PARENTHETICAL_LABEL_PHRASE, ' ')
+        .replace(PARENTHETICAL_LABEL_WORD, ' ')
+        .replace(/[\s,;/|-]+/g, ' ')
+        .trim();
       return kept ? ` (${kept})` : ' ';
     })
     .replace(/\s+/g, ' ')
