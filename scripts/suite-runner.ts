@@ -257,6 +257,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-sitemap-robots.ts", command: "npx tsx scripts/test-sitemap-robots.ts", classification: "offline" },
   { name: "scripts/test-softgarden-adapter.ts", command: "npx tsx scripts/test-softgarden-adapter.ts", classification: "offline" },
   { name: "scripts/test-successfactors-adapter.ts", command: "npx tsx scripts/test-successfactors-adapter.ts", classification: "offline" },
+  { name: "scripts/test-board-cursor.ts", command: "npx tsx scripts/test-board-cursor.ts", classification: "offline" },
   { name: "scripts/test-suite-runner-shard-needs.ts", command: "npx tsx scripts/test-suite-runner-shard-needs.ts", classification: "offline" },
   { name: "scripts/test-wpjobs-adapter.ts", command: "npx tsx scripts/test-wpjobs-adapter.ts", classification: "offline" },
   { name: "scripts/test-source-health-freshness.ts", command: "npx tsx scripts/test-source-health-freshness.ts", classification: "offline" },
@@ -512,6 +513,7 @@ export const HEAVY_SUITES: ReadonlyArray<{ name: string; seconds: number }> = [
   { name: "scripts/test-lint-config.ts", seconds: 47.39 },
   { name: "scripts/test-company-logos-and-caps.ts", seconds: 32.84 },
   { name: "scripts/test-successfactors-adapter.ts", seconds: 24.62 },
+  { name: "scripts/test-board-cursor.ts", seconds: 26.5 },
   { name: "scripts/test-country-eligibility-and-currency.ts", seconds: 23.64 },
   { name: "scripts/test-launch-scope-controls.ts", seconds: 18.19 },
 ];

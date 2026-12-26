@@ -45,6 +45,8 @@ const UNPROVEN_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
   "total_unknown",
   "total_mismatch",
   "empty_without_reported_total",
+  // A cursor visit's slice (26 Dec 2026): finished as planned, not failed, and never proof of the whole board.
+  "cursor_partial",
 ]);
 
 /** One persisted fetch-evidence row, as cleanup reads it. */
