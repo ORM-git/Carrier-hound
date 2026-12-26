@@ -140,7 +140,7 @@ check("unknown provider status: skipped", decideSweep(candidate(), untouched({ s
   check("the write filters on status=created", writeFn.includes('"status=eq.created"'));
   check("the write filters on provider_order_id", writeFn.includes("provider_order_id=eq."));
   check("the write filters on the same cutoff", writeFn.includes("created_at=lt."));
-  check("the write sets updated_at explicitly", writeFn.includes("updated_at: new Date().toISOString()"));
+  check("the write names no updated_at, a column the table does not have", !writeFn.includes("updated_at"));
   check("the candidate read never selects user_id", !script.includes("user_id"));
   check("the script refuses to run without the window", script.includes("--window-hours <positive number> is required"));
   check("the script refuses to run without provider keys", script.includes("RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not configured"));

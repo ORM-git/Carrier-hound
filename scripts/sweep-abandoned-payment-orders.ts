@@ -173,7 +173,7 @@ async function expireOne(candidate: SweepCandidate, cutoffIso: string): Promise<
   const res = await fetch(rest(`payment_orders?${query}`), {
     method: "PATCH",
     headers: { ...serviceHeaders, Prefer: "return=representation" },
-    body: JSON.stringify({ status: "expired", updated_at: new Date().toISOString() }),
+    body: JSON.stringify({ status: "expired" }),
   });
   if (!res.ok) throw new Error(`update failed for ${candidate.id}: HTTP ${res.status}`);
   const rows = (await res.json()) as any[];
@@ -221,7 +221,7 @@ async function main() {
   );
 
   if (!apply) {
-    console.log(`APPLY would write ${write.length} rows: status created -> expired, updated_at = now()`);
+    console.log(`APPLY would write ${write.length} rows: status created -> expired`);
     return;
   }
 

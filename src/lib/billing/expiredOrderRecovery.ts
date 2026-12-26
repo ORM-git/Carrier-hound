@@ -101,7 +101,7 @@ export async function reopenExpiredOrderForCapture(
 
   const { data: updated, error: updateErr } = await supabaseAdmin
     .from("payment_orders")
-    .update({ status: "created", updated_at: new Date().toISOString() })
+    .update({ status: "created" }) // no updated_at: payment_orders has no such column (row 280)
     .eq("id", input.orderId)
     .eq("provider_order_id", input.providerOrderId)
     .eq("status", "expired")

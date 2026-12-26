@@ -68,9 +68,11 @@ export async function POST(request: Request) {
     return json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, 401);
   }
 
+  // Status only: payment_orders has no updated_at, and naming it made the database refuse every press (row 280). The
+  // change-history trigger keeps the time.
   let retire = supabaseAdmin
     .from("payment_orders")
-    .update({ status: "expired", updated_at: new Date().toISOString() });
+    .update({ status: "expired" });
   retire = orderId ? retire.eq("id", orderId) : retire.eq("provider_order_id", providerOrderId);
   const { data, error } = await retire
     .eq("user_id", user.id)

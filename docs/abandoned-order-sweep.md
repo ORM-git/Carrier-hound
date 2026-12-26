@@ -38,12 +38,12 @@ The write is one row at a time, with the state re-checked inside the statement:
 
 ```sql
 update public.payment_orders
-   set status = 'expired', updated_at = now()
+   set status = 'expired'
  where id = $1 and provider_order_id = $2 and status = 'created' and created_at < $cutoff
 returning id;
 ```
 
-`updated_at` is set explicitly (the column has no default). Zero rows means the row changed under us (a webhook or
+The write names only `status`: `payment_orders` has no `updated_at` (row 280), and `row_change_history` keeps the time. Zero rows means the row changed under us (a webhook or
 verify set it to `paid`, or the reader cancelled it); it is reported, not retried. A per-run cap (default 50)
 defers the rest.
 
