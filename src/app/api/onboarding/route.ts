@@ -376,7 +376,7 @@ export async function POST(req: Request) {
     // gate reads onboarding_completed_at, so an abandoned step 2 must not have written it.
     const completeOnSave = body.complete !== false;
     if (completeOnSave) {
-      await markAccountOnboardingCompleted(supabaseAdmin, user.id);
+      await markAccountOnboardingCompleted(supabaseAdmin, user.id, undefined, sanitizedRoles);
     }
 
     return jsonResponse({

@@ -12,7 +12,7 @@
  * account.
  */
 import { describe, expect, it } from "vitest";
-import { checkAccountOnboardingCompleted, evaluateAccountOnboarding } from "@/lib/auth/onboarding";
+import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 import { createFakeSupabase } from "./fakeSupabase";
 
 describe("a resume without a preferences row is not a finished account", () => {
@@ -83,5 +83,38 @@ describe("fail-open is unchanged", () => {
     });
     db.insert("candidate_profiles", { user_id: "u-blip", confirmed_at: "2026-12-17T10:44:00Z", deleted_at: null });
     expect(await evaluateAccountOnboarding(db.client, "u-blip")).toBe("unknown");
+  });
+});
+
+describe("the completion marker needs a role", () => {
+  const marked = (db: ReturnType<typeof createFakeSupabase>) =>
+    db.calls.filter((c) => c === "upsert:profiles" || c === "upsert:user_preferences");
+
+  it("no role on the live row and none in this write -> no marker in either table", async () => {
+    const db = createFakeSupabase();
+    db.insert("user_preferences", { user_id: "u-no-roles", roles: [], onboarding_completed: false, deleted_at: null });
+    await markAccountOnboardingCompleted(db.client, "u-no-roles");
+    await markAccountOnboardingCompleted(db.client, "u-no-row");
+    expect(marked(db)).toEqual([]);
+  });
+
+  // The signup path writes roles and the marker together. A guard that reads only the live row would refuse it.
+  it("roles in this write -> both markers, with no role on the live row", async () => {
+    const db = createFakeSupabase();
+    await markAccountOnboardingCompleted(db.client, "u-signup", undefined, ["Data Analyst"]);
+    expect(marked(db)).toEqual(["upsert:profiles", "upsert:user_preferences"]);
+  });
+
+  it("a role on the live row -> both markers (Finish, after the early save)", async () => {
+    const db = createFakeSupabase();
+    db.insert("user_preferences", { user_id: "u-finish", roles: ["PM"], onboarding_completed: false, deleted_at: null });
+    await markAccountOnboardingCompleted(db.client, "u-finish");
+    expect(marked(db)).toEqual(["upsert:profiles", "upsert:user_preferences"]);
+  });
+
+  it("a roles read that fails does not refuse the marker", async () => {
+    const db = createFakeSupabase({ missingDeletedAt: ["user_preferences"] });
+    await markAccountOnboardingCompleted(db.client, "u-old-schema");
+    expect(marked(db)).toEqual(["upsert:profiles", "upsert:user_preferences"]);
   });
 });
