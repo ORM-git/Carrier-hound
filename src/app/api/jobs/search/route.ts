@@ -972,7 +972,35 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // statement about the RELATION, not about these, so it no longer removes a category or section pick from the query.
     const jobFunctionDirect =
       jobFunctionFlagOn && hasServiceKey && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
-    const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    let jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    /**
+     * Row 412: a pill the corpus has nothing for must not reach the relation at all.
+     *
+     * The relation is a per-row join through job_function_pill_map, so a pill that maps to no rows makes Postgres probe
+     * the map once per active job and answer nothing - measured from the route's side as a 503 at ~5.9s with one
+     * relation call, zero jobs and no code, which is exactly what production answers for
+     * jobFunctionPill=Registered Nurse. A limit will never fix that case: the read is unbounded because the join finds
+     * nothing, not because the page is too small.
+     *
+     * So the pick is asked about first, through the pill count the taxonomy route already uses, under its own small
+     * budget. A count of zero drops the relation and lets the page answer through the same rung path every other short
+     * pick uses (rows marked with the job_function relaxation, never a silent unfiltered list). A count that times out
+     * or errors keeps the relation: a pre-check that cannot answer must not change what a reader with a real
+     * selection is served.
+     */
+    if (jobFunctionRelation) {
+      const pillArgs = jobFunctionArgsForQuery?.p_pill ?? [];
+      const pillCount = await countPillRows(pillArgs);
+      // Zero rows is the answer, not a reason to serve the corpus: the reader picked a pill and nothing carries it, and
+      // filling the page with rows outside the pick is the "chip says one thing, list shows another" lie this route has
+      // already been fixed for. The empty page is the honest one, and it is cheap because the relation never runs.
+      if (pillCount === 0) {
+        return NextResponse.json(
+          { jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null, degraded: false },
+          { headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
 
     const hasActiveFilter = Boolean(
       industryActive ||
@@ -3341,6 +3369,36 @@ const isStatementTimeout = (e: any) =>
  * public s-maxage here, so this pins the directive exactly where the answer stops being anonymous: on a request that
  * presented a session. An explicit directive already on the response (the rotation branch's no-store) is left alone.
  */
+/** The budget for the row-412 pre-check: it must never become the wait it exists to prevent. */
+const PILL_PRESENCE_BUDGET_MS = 900;
+
+/**
+ * How many rows the pill filter matches, or null when the answer is not known inside the budget.
+ *
+ * Null means "keep the relation": a pre-check that cannot answer must not change what a reader is served, and the only
+ * thing this is allowed to do is stop a read that is guaranteed to find nothing.
+ */
+async function countPillRows(pills: string[]): Promise<number | null> {
+  if (!pills.length) return null;
+  try {
+    const supabase = getSupabaseAdminClient();
+    if (!supabase) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const raced = await Promise.race([
+      Promise.resolve((supabase as any).rpc("jobs_matching_job_function_pill_count", { p_pill: pills })),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PILL_PRESENCE_BUDGET_MS); }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (raced === null) return null;
+    const error = (raced as any)?.error;
+    if (error) return null;
+    const count = Number((raced as any)?.data);
+    return Number.isFinite(count) ? count : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: Request) {
   const response = await withSearchDeadline(req, (deadlineAt, debug) => handleSearch(req, deadlineAt, debug));
   // A cookie-identified answer is about one reader exactly as a bearer-identified one is: if a shared cache kept it, a

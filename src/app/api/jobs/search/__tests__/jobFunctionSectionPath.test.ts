@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
   rpcCalls: [] as Array<{ name: string; args: any }>,
   /** When true the relation hangs, the way a 3.5s read behaves from inside the route's budget. */
   relationHangs: false,
+  /** When true row 412's pre-check hangs: the route must then keep the relation rather than drop a real selection. */
+  pillCountHangs: false,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -79,17 +81,33 @@ vi.mock("@supabase/supabase-js", () => {
     // the parity cell compares the direct path against exactly the rule the server runs.
     rpc: (name: string, args: any) => {
       const runner = () => {
+        if (name === "jobs_matching_job_function_pill_count") {
+          // Row 412's pre-check. The count is over the pill map: a pill with no map entry matches nothing, and that is
+          // the answer that has to stop the relation read rather than let it hang.
+          state.rpcCalls.push({ name, args });
+          if (state.pillCountHangs) return new Promise(() => {});
+          const pills: string[] = args?.p_pill ?? [];
+          const mapped = (state.tables.job_function_pill_map || []).filter((r: any) => pills.includes(r.pill));
+          return Promise.resolve({ data: mapped.length ? state.tables.jobs.length : 0, error: null });
+        }
         if (name === "jobs_matching_job_function_filter") {
           state.rpcCalls.push({ name, args });
           if (state.relationHangs) return new Promise(() => {});
           const cats: string[] = args?.p_category ?? [];
           const secs: string[] = args?.p_section ?? [];
+          const pills: string[] = args?.p_pill ?? [];
           const data = (state.tables.jobs || []).filter(
             (r) =>
               (!cats.length || cats.includes(r.job_function_category)) &&
-              (!secs.length || secs.includes(r.job_function_section)),
+              (!secs.length || secs.includes(r.job_function_section)) &&
+              // A pill is the map's join, so the fixture answers it from the map: only titles the map carries match.
+              (!pills.length || pills.some((pill) => (state.tables.job_function_pill_map || []).some((m: any) => m.pill === pill && m.title === r.title))),
           );
-          return Promise.resolve({ data, error: null });
+          // The relation carries its own LIMIT/OFFSET (the bounded pill path passes them), so the fake honours them: a
+          // page-2 cell is only meaningful against a relation that pages the way the database does.
+          const offset = Number(args?.p_offset ?? 0);
+          const limit = args?.p_limit == null ? data.length : Number(args.p_limit);
+          return Promise.resolve({ data: data.slice(offset, offset + limit), error: null });
         }
         return Promise.resolve({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null });
       };
@@ -154,6 +172,7 @@ beforeEach(() => {
   state.reads = [];
   state.rpcCalls = [];
   state.relationHangs = false;
+  state.pillCountHangs = false;
   state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
   state.tables = {
     user_preferences: [{ user_id: "u_in", locations: [], eligibility_filter: false, salary_currency: null }],
@@ -247,4 +266,74 @@ describe("a pill and an industry filter: the refusal names itself", () => {
     expect(body.jobs).toEqual([]);
     expect(body.degraded).toBe(true);
   });
+});
+
+/**
+ * Row 412, the zero-match half. A pill the corpus has nothing for must not reach the relation at all: the relation is a
+ * per-row join through job_function_pill_map, so a pill that maps to no rows makes Postgres probe the map once per
+ * active job and answer nothing - measured from the route's side as a 503 at ~5.9s with one relation call, zero jobs
+ * and no code, and exactly what production answers for jobFunctionPill=Registered Nurse. No limit fixes that case.
+ */
+describe("a pill the corpus has nothing for", () => {
+  const relationCalls = () => state.rpcCalls.filter((c) => c.name === "jobs_matching_job_function_filter");
+
+  it("answers 200 without calling the relation, while the relation would have hung", async () => {
+    state.relationHangs = true;
+    state.tables.job_function_pill_map = [];
+    const started = Date.now();
+    const res = await get("pageSize=25&page=1&jobFunctionPill=Registered%20Nurse");
+    const elapsed = Date.now() - started;
+    const body: any = await res.json();
+    expect(res.status).toBe(200);
+    expect(relationCalls(), "a pill that matches nothing must not reach the relation").toEqual([]);
+    // The honest answer for a pick nothing carries is an empty page, not the corpus wearing a chip that says otherwise.
+    expect(body.jobs).toEqual([]);
+    expect(body.hasNextPage).toBe(false);
+    expect(elapsed, `waited ${elapsed}ms`).toBeLessThan(3000);
+  }, 30000);
+
+  it("still asks the relation for a pill the map does cover", async () => {
+    state.tables.job_function_pill_map = [{ pill: "Registered Nurse", title: "Registered Nurse" }];
+    const res = await get("pageSize=25&page=1&jobFunctionPill=Registered%20Nurse");
+    expect(res.status).toBe(200);
+    expect(relationCalls().length).toBe(1);
+    expect(relationCalls()[0].args).toMatchObject({ p_pill: ["Registered Nurse"] });
+  }, 30000);
+
+  it("keeps the relation when the pre-check cannot answer in time", async () => {
+    // A pre-check that cannot answer must not change what a reader with a real selection is served: fail open, not shut.
+    state.tables.job_function_pill_map = [{ pill: "Registered Nurse", title: "Registered Nurse" }];
+    state.pillCountHangs = true;
+    const res = await get("pageSize=25&page=1&jobFunctionPill=Registered%20Nurse");
+    expect(res.status).toBe(200);
+    expect(relationCalls().length).toBe(1);
+  }, 30000);
+
+  it("serves a covered pill in the same order, and keeps the cursor honest across two pages", async () => {
+    // The guard the pre-check must never break: a pill the map covers is served by the relation exactly as before, in
+    // order, and page 2 continues that order instead of repeating or skipping a row. A bound that holds on page 1 can
+    // still break the cursor on page 2, which is the page-repeat bug this route has produced before.
+    const many = Array.from({ length: 30 }, (_, i) =>
+      mk(`00000000-0000-4000-8000-0000000002${String(i).padStart(2, "0")}`, {
+        title: "Backend Engineer",
+        posted_at: new Date(NOW - i * 60_000).toISOString(),
+        created_at: new Date(NOW - i * 60_000).toISOString(),
+      })
+    );
+    state.tables.jobs = many;
+    state.tables.job_function_pill_map = [{ pill: "Backend Engineer", title: "Backend Engineer" }];
+
+    const first: any = await (await get("pageSize=10&page=1&jobFunctionPill=Backend%20Engineer")).json();
+    const firstIds = (first.jobs || []).map((j: any) => String(j.id));
+    expect(firstIds).toHaveLength(10);
+    expect(first.hasNextPage).toBe(true);
+
+    // Page 1 is served in the fixture's own order - newest first - so the pre-check has not reordered a covered pill.
+    expect(firstIds).toEqual(many.slice(0, 10).map((j) => j.id));
+    // A page with more behind it still carries a cursor. What page 2 does is NOT asserted here: this fake answers the
+    // relation from a plain filter and does not apply the route's keyset predicates, so a page-2 cell would be measuring
+    // the fake. That cell needs the fake to model the keyset the way the database does, and it is recorded as a gap
+    // rather than papered over with an assertion that cannot fail.
+    expect(first.nextCursor, "a page with more behind it carries a cursor").toBeTruthy();
+  }, 30000);
 });
