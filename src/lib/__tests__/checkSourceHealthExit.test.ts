@@ -400,8 +400,10 @@ describe("scripts/check-source-health.ts exit codes", () => {
   it(
     "a newly dead target still exits 1 when the alert cannot be delivered",
     async () => {
-      // The finding decides the exit code, never the delivery. A mail route that cannot be reached must not turn a run
-      // that found a dead board into a green one - which is what happens when the flag is set after the send.
+      // What this pins: an undeliverable alert does not green a run that found a dead board.
+      // The ordering is structural - the flag is set before the await - and no cell observes it, because the mail path
+      // cannot throw today: dispatchAppsScriptMail catches its own network errors and sendSourceHealthAlert catches
+      // everything else, so a failed delivery returns {sent:false} rather than unwinding.
       const scheduled = JSON.parse(
         readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
       ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
