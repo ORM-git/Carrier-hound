@@ -769,6 +769,15 @@ function JobsPageInner() {
   // the first-page effect: a cold pool is exactly what the next request gets, so the re-ask is worth one timer, and
   // the key guard means a pool that stays cold can never turn it into a loop.
   const fallbackRefillKeysRef = useRef<Set<string>>(new Set());
+  // The refill's timer, so it is cleared when the page goes away: a timeout that outlives its component is a leak,
+  // and the lifecycle guard is right to call it one.
+  const fallbackRefillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (fallbackRefillTimerRef.current !== null) clearTimeout(fallbackRefillTimerRef.current);
+    },
+    [],
+  );
   // The one automatic retry for a page the server stamped unscored, decided where the settled resume state is
   // visible. A reader with nothing to score is skipped: the route cannot score them, so the retry asks the same
   // question again and gets the same answer - the measured cost was a second full page-1 request on every load of
@@ -2422,7 +2431,8 @@ function JobsPageInner() {
           if (servedFallbackRows && res.jobs.length > 0 && res.jobs.length < FEED_PAGE_SIZE && !fallbackRefillKeysRef.current.has(wireKey)) {
             fallbackRefillKeysRef.current.add(wireKey);
             const waitMs = typeof res.retryAfterMs === "number" && res.retryAfterMs > 0 ? res.retryAfterMs : FEED_SHORT_FALLBACK_REFILL_MS;
-            setTimeout(() => setRetryNonce((n) => n + 1), waitMs);
+            if (fallbackRefillTimerRef.current !== null) clearTimeout(fallbackRefillTimerRef.current);
+            fallbackRefillTimerRef.current = setTimeout(() => setRetryNonce((n) => n + 1), waitMs);
           }
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
