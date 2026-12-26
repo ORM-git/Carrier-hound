@@ -160480,5 +160480,47 @@
     "type": "greenhouse",
     "target": "animalcarecenterpearisburg",
     "enabled": true
+  },
+  {
+    "id": "ashby-siteminder",
+    "name": "Siteminder",
+    "type": "ashby",
+    "target": "siteminder",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-acclaro",
+    "name": "Acclaro",
+    "type": "bamboohr",
+    "target": "acclaro",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-genea",
+    "name": "Genea",
+    "type": "greenhouse",
+    "target": "genea",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-hootsuite",
+    "name": "Hootsuite",
+    "type": "greenhouse",
+    "target": "hootsuite",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-kayzen",
+    "name": "Kayzen",
+    "type": "greenhouse",
+    "target": "kayzen",
+    "enabled": true
+  },
+  {
+    "id": "lever-idt",
+    "name": "IDT",
+    "type": "lever",
+    "target": "idt",
+    "enabled": true
   }
 ]
