@@ -18,6 +18,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
+import { markOnboardingReplaced, replacedByFeed } from "@/lib/auth/onboardingReplaced";
 import OnboardingStep1 from "@/components/onboarding/OnboardingStep1";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import OnboardingStep2, { ResumeParseSummary } from "@/components/onboarding/OnboardingStep2";
@@ -187,6 +188,7 @@ function OnboardingPageInner() {
           presence: resumePresence,
         });
         if (storedResume.bounceToFeed) {
+          if (isCompleted && replacedByFeed(next)) markOnboardingReplaced();
           router.replace(next);
           return;
         }

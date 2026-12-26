@@ -94,6 +94,19 @@ describe("the sign-in branch after the demo", () => {
     expect(nav.push).toHaveBeenCalledWith("/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs");
   });
 
+  it("marks the feed as a replacement when a finished account asked for the setup page, and only then (row 407)", async () => {
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ onboardingCompleted: true }) })) as unknown as typeof fetch;
+    for (const [next, marked] of [["%2Fsettings", false], ["%2Fonboarding%3Fnext%3D%252Fjobs", true]] as const) {
+      nav.replace.mockClear();
+      window.history.replaceState({}, "", `/start?next=${next}`);
+      render(<StartPage />);
+      await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/jobs"));
+      expect(document.cookie.includes("cm_onb_replaced=1")).toBe(marked);
+      cleanup();
+    }
+    document.cookie = "cm_onb_replaced=; max-age=0; path=/; secure";
+  });
+
   it("keeps the chooser when the check has settled, instead of replacing it with the deadline card", async () => {
     // Owner, 19 Dec 2026, live walk on a brand-new account: the chooser appeared, and about fifteen seconds later the
     // deadline card replaced it - "This is taking longer than usual ... We couldn't finish checking your account" -
