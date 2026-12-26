@@ -838,9 +838,13 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * C# whole. 15 stays reachable (PREVIOUS_MATCH_SCORE_VERSION) so the same row can be scored both ways and the pair
  * logged; the golden corpus is re-baselined at 16.
  */
-export const MATCH_SCORE_VERSION = 17;
+/**
+ * 18: the half-credit rule. A job whose skills nobody measured never scores above the same job with a skill the reader
+ * has, and the credit a title earns is a stated part with points. Rows scored under 17 cannot be reused under 18.
+ */
+export const MATCH_SCORE_VERSION = 18;
 /** The scorer the current one replaces. Reachable on purpose: see scoreJobRecommendation's shadow line. */
-export const PREVIOUS_MATCH_SCORE_VERSION = 16;
+export const PREVIOUS_MATCH_SCORE_VERSION = 17;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

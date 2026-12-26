@@ -19,9 +19,9 @@ const job = { id: "shadow-1", title: "Frontend Engineer", company: "Acme", descr
 const lines = (spy: any, prefix: string) => spy.mock.calls.map((c: any[]) => String(c[0])).filter((l: string) => l.startsWith(prefix));
 
 describe("the score version pair", () => {
-  it("is 17 now and 16 is still reachable", () => {
-    expect(MATCH_SCORE_VERSION).toBe(17);
-    expect(PREVIOUS_MATCH_SCORE_VERSION).toBe(16);
+  it("is 18 now and 17 is still reachable", () => {
+    expect(MATCH_SCORE_VERSION).toBe(18);
+    expect(PREVIOUS_MATCH_SCORE_VERSION).toBe(17);
   });
 
   it("caps the sample at 40 rows and spreads it across the request", () => {
@@ -47,13 +47,12 @@ describe("the score version pair", () => {
 
   it("scores a sampled row by both versions and logs the pair only when they differ", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    // 24 Dec: 17 and 16 disagree on a posting that states nothing and whose title is the reader's own role - 17 gives it
-    // the role credit and 16 gave it 0 - so that row is the one logged and counted as changed. (The old aliased-skill
-    // resume is no longer the differing case: it states its skills, so 17 leaves it exactly where 16 had it.)
+    // 18 and 17 disagree on a posting that lists ten skills, one of them the reader's, under the reader's own role: 17
+    // scored it below the same posting with no list. That row is the one logged and counted as changed.
     const aliased = createScoreShadow(1);
-    const silentJob = { id: "shadow-1", title: "Software Engineer", category: "engineering" } as any;
+    const silentJob = { id: "shadow-1", title: "Software Engineer", category: "engineering", skills: ["Python", ...Array.from({ length: 9 }, (_, i) => `Unheld ${i}`)] } as any;
     const silentAnswers = { ...answers(["Python", "Go"], 1), roles: ["Software Engineer"] } as any;
-    // No job titles on the resume: with one, the industry part becomes stated and 17 and 16 agree again.
+    // No job titles on the resume: with one, the industry part becomes stated and carries the row on its own.
     silentAnswers.resumeProfile.jobTitles = [];
     const current = scoreJobRecommendation(silentJob, silentAnswers, NOW, { shadow: aliased, shadowIndex: 0 });
     // Canonical resume against a posting that STATES its level: both versions agree on all four parts, so no pair line
@@ -101,6 +100,6 @@ describe("the score version pair", () => {
     const out = spy.mock.calls.map((c) => String(c[0]));
     spy.mockRestore();
     expect(out[0]).toBe("[ScoreVersion] request=recommended-page sampled=40 changed=7 meanDelta=3.21 maxDelta=41.60");
-    expect(out[1]).toBe("[ScoreVersion] v17=70 v16=60 job=abc");
+    expect(out[1]).toBe("[ScoreVersion] v18=70 v17=60 job=abc");
   });
 });
