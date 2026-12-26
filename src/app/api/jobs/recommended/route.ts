@@ -2704,6 +2704,35 @@ async function getHandler(
       // nobody will read, and write nothing on the way out.
       return respond({ jobs: [], totalCount: null, abandoned: true }, { status: 499, headers: { "x-cm-abandoned": "1" } });
     }
+    // A COLD POOL CACHE IS THE SHAPE THAT HANDS A REAL VISITOR A 503 (26 Dec 2026).
+    //
+    // The pool is cached in the edge cache for POOL_CACHE_TTL_SECONDS (300). After five minutes with no request on a
+    // key, the next reader pays the pool read AND the connection setup behind it, and the strict cap cuts that read:
+    // measured live, 16 of 20 first reads after a 15-32 minute idle were cut, against 0 of 10 one second later. The
+    // reader who arrives on a quiet key is the one who gets "try again" - the worst answer this route has.
+    //
+    // One retry, paid from the response's own remaining room rather than from the tier budget the first attempt already
+    // spent: the connection the first attempt established is still open, so the second attempt is the fast one. It runs
+    // only when the cache MISSED (a hit that timed out is not a cold start) and only when there is room left to ask -
+    // a retry that runs past the deadline is the deadline page it was meant to prevent.
+    if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging && poolCacheState === "miss" && !plainPoolHedge) {
+      const retryCeiling = responseDeadline - RESPONSE_ASSEMBLY_MARGIN_MS;
+      const retryRoom = retryCeiling - Date.now();
+      if (retryRoom >= CONTINUATION_QUERY_FLOOR_MS) {
+        const retryStart = Date.now();
+        const retry = await withQueryBudget(readStrictPool(), retryRoom, retryCeiling);
+        const retryRows = retry.kind === "ok" && !retry.result?.error && Array.isArray(retry.result?.data) ? retry.result.data : [];
+        serverTiming.push(`coldpoolretry;dur=${Date.now() - retryStart};desc="${retry.kind},rows=${retryRows.length}"`);
+        if (retryRows.length > 0) {
+          poolOutcome = retry as { kind: "ok"; result: any };
+          log.info("Cold pool cache: the retry served the strict pool", { rows: retryRows.length, retryMs: Date.now() - retryStart });
+        }
+      } else {
+        // Named, not silent: a retry that was never asked for and one that was asked for and failed are different
+        // diagnoses, and the reader's answer is the same either way.
+        serverTiming.push(`coldpoolretry;dur=0;desc="skipped,${Math.max(0, Math.round(retryRoom))}ms-left"`);
+      }
+    }
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Only a strict timeout allows the plain pool to serve. A pre-started read is reused, never submitted twice.
       // It is the same plain query as before, carrying the unchanged user filters and saved-country intent.
