@@ -3,8 +3,9 @@
  * after bulk load"): migration 20261106q creates analyze_after_ingest
  * (SECURITY DEFINER, pinned search_path, service-role only, fail-open)
  * covering the three tables ingestion rewrites, and scripts/ingest.ts
- * calls it once after a live run (skipped on --dry, fail-open skip until
- * the migration is applied).
+ * calls it once after a live run (skipped on --dry; the call is fail-open and
+ * skipped with a warning when the function is absent - it is applied, and the
+ * migration header carries the evidence).
  * Run: npx tsx scripts/test-analyze-after-ingest-policy.ts
  */
 import * as fs from "fs";
@@ -21,9 +22,13 @@ check("migration file exists", fs.existsSync(migrationPath));
 const sql = fs.readFileSync(migrationPath, "utf8");
 
 check(
-  "migration marked NOT APPLIED with record command",
-  sql.includes("STATUS: NOT APPLIED") &&
-    sql.includes("record-migration.cjs 20261106q_analyze_after_ingest")
+  "migration marked APPLIED, and the mark carries its evidence: the function has been called 23 times " +
+    "(pg_stat_statements, 24 Dec 00:40:38Z onward) and scripts/ingest.ts skips the call with a warning when the " +
+    "function is absent, so a missing function would show no calls at all rather than 23",
+  sql.includes("STATUS: APPLIED") &&
+    sql.includes("record-migration.cjs 20261106q_analyze_after_ingest") &&
+    /23 calls/.test(sql) &&
+    /pg_stat_statements/i.test(sql)
 );
 check(
   "function is SECURITY DEFINER with pinned search_path (house rule 20261106p)",
