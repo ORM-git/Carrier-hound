@@ -10,7 +10,7 @@
  */
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const getPrefs = vi.fn(async (): Promise<any> => null);
 
@@ -29,7 +29,8 @@ vi.mock("@/lib/auth/session", () => ({
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "t" } } }) } }),
 }));
-vi.mock("@/lib/navigation/hardNavigate", () => ({ hardNavigate: vi.fn() }));
+const leave = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/navigation/hardNavigate", () => ({ hardNavigate: leave }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => ({ get: () => null }),
@@ -38,8 +39,22 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn(), hasAnalyticsConsent: () => true }));
 vi.mock("@/lib/analytics/posthog", () => ({ phCapture: vi.fn() }));
 vi.mock("@/components/auth/AppLoadScreen", () => ({ default: () => <div /> }));
-vi.mock("@/components/onboarding/OnboardingStep1", () => ({ default: () => <div /> }));
-vi.mock("@/components/onboarding/OnboardingStep2", () => ({ default: () => <div /> }));
+vi.mock("@/components/onboarding/OnboardingStep1", () => ({
+  default: (p: any) => (
+    <div>
+      <button onClick={() => p.onToggleRole("Sales Manager")}>pick sales</button>
+      <button onClick={p.onNext}>next</button>
+    </div>
+  ),
+}));
+vi.mock("@/components/onboarding/OnboardingStep2", () => ({
+  default: (p: any) => (
+    <div>
+      <button onClick={() => p.onResumeSaved("cv.pdf", { status: "parsed" })}>upload</button>
+      <button onClick={p.onFinish}>finish</button>
+    </div>
+  ),
+}));
 vi.mock("@/lib/resume/presence", async () => {
   const actual = await vi.importActual<any>("@/lib/resume/presence");
   return { ...actual, fetchOnboardingResumePresence: async () => null };
@@ -56,30 +71,47 @@ const categoryCookie = () => {
   return m ? decodeURIComponent(m[1]) : null;
 };
 
+const finishAs = async (roles: string[], pick?: string) => {
+  getPrefs.mockResolvedValue({ roles });
+  render(<OnboardingPage />);
+  await screen.findByText("next");
+  if (pick) fireEvent.click(screen.getByText(pick));
+  fireEvent.click(screen.getByText("next"));
+  fireEvent.click(await screen.findByText("upload"));
+  fireEvent.click(screen.getByText("finish"));
+  await waitFor(() => expect(leave).toHaveBeenCalled());
+};
+
 beforeEach(() => {
+  leave.mockReset();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ preferences: { roles: [] } }), { status: 200 })));
   document.cookie = "cm_demo_category=; Max-Age=0; path=/";
   getPrefs.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("row 406: the handoff records a category the feed can open on", () => {
-  it("records the category the reader's own role implies", async () => {
-    getPrefs.mockResolvedValue({ roles: ["Backend Engineer"] });
-    render(<OnboardingPage />);
-    await waitFor(() => expect(categoryCookie()).toBe("engineering"));
+  it("a new account that picks its role on step 1 opens the feed on that role's category", async () => {
+    await finishAs([], "pick sales");
+    expect(categoryCookie()).toBe("sales");
+  });
+
+  it("records the category the reader's own saved role implies", async () => {
+    await finishAs(["Registered Nurse"]);
+    expect(categoryCookie()).toBe("healthcare");
   });
 
   it("falls back to the product's stated default when the role implies nothing", async () => {
-    getPrefs.mockResolvedValue({ roles: ["Chief of Staff"] });
-    render(<OnboardingPage />);
-    await waitFor(() => expect(categoryCookie()).toBe("engineering"));
+    await finishAs(["Chief of Staff"]);
+    expect(categoryCookie()).toBe("engineering");
   });
 
   it("never overwrites a category the reader picked on the step", async () => {
     document.cookie = "cm_demo_category=healthcare; path=/";
-    getPrefs.mockResolvedValue({ roles: ["Backend Engineer"] });
-    render(<OnboardingPage />);
-    await new Promise((r) => setTimeout(r, 50));
+    await finishAs(["Backend Engineer"]);
     expect(categoryCookie()).toBe("healthcare");
   });
 });

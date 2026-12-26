@@ -204,6 +204,15 @@ describe("payment before onboarding", () => {
     expect(res.status).toBe(200);
   });
 
+  it("a paid reader who signs in on the way to onboarding is sent there once, not to onboarding inside onboarding", async () => {
+    // Finish lands on `next`. Wrapped twice, `next` is /onboarding again, and the reader who finished sees step 1.
+    plan.state = "paid";
+    const res = await run("/login?returnTo=%2Fonboarding%3Fnext%3D%252Fjobs");
+    const target = new URL(location(res));
+    expect(target.pathname).toBe("/onboarding");
+    expect(target.searchParams.get("next")).toBe("/jobs");
+  });
+
   it("fails open: a plan read that failed is not evidence the reader has not paid", async () => {
     plan.state = "unknown";
     const res = await run("/jobs");
