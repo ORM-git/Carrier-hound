@@ -111,10 +111,23 @@ check(
 // The route: the page goes to the function, the outer paging stands down, and the verified order keeps the old call.
 // ---------------------------------------------------------------------------------------------------------------
 
+// The relation may carry the page only when the order is the date order - either already, or because the skip decides it
+// HERE (26 Dec 2026). It used to read `!matchLeadsWithVerified()` alone, and that is false until `verifiedOrderDropped`
+// is set further down the same builder, after the RPC arguments are built: so on the first call the relation always
+// looked unbounded and a pill-only pick took the three-argument call. Measured on builds ff464b487a6b and 7e172d2dd90f,
+// six reads, every one `reads 1 page-1-keyset`; a pick that made a second call came back `relation-bounded` because the
+// flag had been set by then.
 check(
-  "the relation is bounded only in the date order",
-  /const boundedRelation = Boolean\(jobFunctionRelation\) && !matchLeadsWithVerified\(\);/.test(route),
-  "the verified-first order's three-branch keyset stays in the route; bounding it in SQL would be a second implementation"
+  "the relation is bounded in the date order, or when the skip drops that order",
+  /const boundedRelation = Boolean\(jobFunctionRelation\) && \(!matchLeadsWithVerified\(\) \|\| skipVerifiedOrder\);/.test(route),
+  "the verified-first keyset stays in the route; the relation may carry the page only when the order is date order, now or by the skip's decision"
+);
+
+check(
+  "and the skip's decision is asked before the relation decides, not after",
+  route.indexOf("const skipVerifiedOrder = shouldSkipVerifiedFirst({") > 0 &&
+    route.indexOf("const skipVerifiedOrder = shouldSkipVerifiedFirst({") < route.indexOf("const boundedRelation = Boolean(jobFunctionRelation)"),
+  "a decision taken after the RPC arguments were built cannot change them, which is how the bound stayed unreachable"
 );
 
 check(

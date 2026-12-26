@@ -1197,7 +1197,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
        * and pays for it. Measured live 26 Dec: a pill-only pick is date-ordered (`page-1-keyset`, cursor 2-part plus
        * the dateOrder flag), so this covers the shape that costs 2.5s.
        */
-      const boundedRelation = Boolean(jobFunctionRelation) && !matchLeadsWithVerified();
+      /**
+       * The skip decision, asked BEFORE the relation decides whether it can carry the page (26 Dec 2026).
+       *
+       * `boundedRelation` was computed from `matchLeadsWithVerified()`, which is false only once `verifiedOrderDropped`
+       * is set - and that is set further down this same builder, after the RPC arguments have already been built. So on
+       * the first call the relation always looked unbounded and a pill-only pick took the three-argument call: measured
+       * on builds ff464b487a6b and 7e172d2dd90f, six reads, every one `reads 1 page-1-keyset`, while a pick that made a
+       * second call (an extra filter, an extra read) came back `relation-bounded` because the flag had been set by then.
+       * The decision is pure, so asking it here costs nothing and the later block still sets the flag where it belongs.
+       */
+      const skipVerifiedOrder = shouldSkipVerifiedFirst({
+        flagOn: searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv)),
+        sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
+        industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
+      });
+      const boundedRelation = Boolean(jobFunctionRelation) && (!matchLeadsWithVerified() || skipVerifiedOrder);
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
             INDUSTRY_FILTER_RPC,
