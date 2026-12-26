@@ -16,7 +16,6 @@ import httpx
 
 from .enrichment import (
     assign_company_category,
-    assign_legacy_category,
     assign_role_category,
     compute_dedupe_hash,
     detect_country_code,
@@ -446,7 +445,6 @@ def build_normalized_job(
         clean_desc = clean_desc[:description_limit]
     top_keywords = extract_top_keywords(clean_title, clean_desc, max_keywords=8)
     role_category = assign_role_category(clean_title, department, top_keywords)
-    legacy_category = assign_legacy_category(clean_title, role_category)
     logo_url = resolve_logo_url(ats_logo_url or seed.get("logo_url"), canonical_domain)
     dedupe_hash = compute_dedupe_hash(company_name, clean_title, country_code or country_name, clean_location)
     fetched_at = datetime.now(timezone.utc)
@@ -466,7 +464,6 @@ def build_normalized_job(
         "is_remote": is_remote,
         "remote_scope": "remote" if is_remote else "onsite",
         "job_type": _detect_job_type(clean_title, department or "", employment_type),
-        "category": legacy_category,
         "role_category": role_category,
         "salary_text": salary_text,
         "salary_min": salary_min,

@@ -256,7 +256,6 @@ def compute_content_fingerprint(row: dict[str, Any]) -> str:
         str(row.get("remote_scope") or "").strip(),
         str(row.get("remote_eligibility") or "").strip(),
         str(row.get("job_type") or "").strip(),
-        str(row.get("category") or "").strip(),
         str(row.get("role_category") or "").strip(),
         str(row.get("status") or "active").strip(),
         str(bool(row.get("is_active", True))),
@@ -1015,7 +1014,7 @@ class SupabaseSetDiffWriter:
 
         db_columns = {
             "company", "company_id", "title", "location", "country", "country_code",
-            "remote", "is_remote", "remote_scope", "remote_eligibility", "job_type", "category",
+            "remote", "is_remote", "remote_scope", "remote_eligibility", "job_type",
             "role_category", "top_keywords", "skills", "salary_text", "salary_min",
             "salary_max", "salary_period", "currency", "description", "apply_url", "logo_url",
             "source", "source_type", "source_id", "source_job_id", "source_url",
