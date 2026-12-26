@@ -165,29 +165,35 @@ function OnboardingPageInner() {
         }
 
         const isCompleted = await checkAccountOnboardingCompleted(supabase, user.id, { readTombstones: false });
+        // Both resume stores, read for EVERY account and not only a completed one (row 405, 26 Dec 2026). They used to
+        // be read inside the completed branch below, so an account that owns a parsed, confirmed resume but does not read
+        // as completed was asked to upload the resume it already had. The prefill was gated on a verdict about a
+        // different question (should this reader be bounced to /jobs), and a reader in the broken shape is exactly the one
+        // who has to stay. The two doors are read because either one can hold the resume the scorer uses.
+        const [resumeCandidate, resumePresence] = await Promise.all([
+          getCandidateProfile(user.id).catch(() => null),
+          fetchOnboardingResumePresence(user.id).catch(() => null),
+        ]);
+        const resumeReady = resumeStateFrom(Boolean(resumeCandidate?.confirmedAt), resumePresence) === "confirmed";
         // A finished profile with no readable resume is sent here by the feed gate, so it must not be bounced straight
         // back to /jobs - that circle is what the feed gate's own comment calls out. The resume step is the screen the
-        // reader actually needs; both doors are read because either one can hold the resume the scorer uses.
+        // reader actually needs.
         if (isCompleted && !isEditMode) {
-          const [candidate, presence] = await Promise.all([
-            getCandidateProfile(user.id).catch(() => null),
-            fetchOnboardingResumePresence(user.id).catch(() => null),
-          ]);
-          const resumeReady = resumeStateFrom(Boolean(candidate?.confirmedAt), presence) === "confirmed";
           if (!isOnboardingActive() || resumeReady) {
             router.replace(next);
             return;
           }
-          // The reader has a file on record, so the step opens on it instead of asking for a second upload: the
-          // filename is the stored object's own name, and the parse state is what the stored row says.
-          if (presence?.hasUpload && presence.storagePath) {
-            const name = presence.storagePath.split("/").pop() || "Your resume";
-            setSavedResumeName(name);
-            setSavedResumeParse(presence.usable ? { status: "parsed" } : { status: "failed", reason: "parse_error" });
-          }
         } else if (!isOnboardingActive()) {
           router.replace(next);
           return;
+        }
+        // The reader has a file on record, so the step opens on it instead of asking for a second upload: the filename is
+        // the stored object's own name, and the parse state is what the stored row says. This runs for every reader who
+        // reaches the step, completed or not - that is the whole of row 405.
+        if (resumePresence?.hasUpload && resumePresence.storagePath) {
+          const name = resumePresence.storagePath.split("/").pop() || "Your resume";
+          setSavedResumeName(name);
+          setSavedResumeParse(resumePresence.usable ? { status: "parsed" } : { status: "failed", reason: "parse_error" });
         }
 
         // Prefill every saved value for ANY user with saved preferences (partial, completed or
