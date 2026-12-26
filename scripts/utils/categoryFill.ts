@@ -20,7 +20,7 @@
 import { detectCategory } from "./sanitizer";
 
 /** Rows examined per ingest run. Small on purpose: this is a repair, not a sweep. */
-export const CATEGORY_FILL_DEFAULT_LIMIT = 200;
+export const CATEGORY_FILL_DEFAULT_LIMIT = 1000;
 
 export interface CategoryFillRow {
   id: string;
@@ -65,9 +65,15 @@ export interface CategoryFillResult extends CategoryFillPlan {
 /**
  * Read a bounded page of unclassified active rows, classify them, and write.
  *
- * Oldest first: the rows the Python writer left behind are the ones that have been wrong longest, and a newest-first
- * order would starve them behind the steady trickle of new NULLs. The write is guarded by `category is null` so a row
- * that the ingest classified between the read and the write is never overwritten.
+ * The frame is two populations in one query: rows with no category at all (the Python writer no longer sets one), and
+ * rows that carry a value with no `category_source` - the 55,000 the old writer left behind. Measured 26 Dec: zero
+ * active rows have a NULL category today, so without the second half of this predicate the legacy rows would never be
+ * read and would only stop growing, never heal.
+ *
+ * Oldest first: the legacy rows have been wrong longest, and a newest-first order would starve them behind the steady
+ * trickle of new NULLs. The write is guarded by `category_source is null`, so a row classified between the read and
+ * the write is never overwritten - the guard covers both populations, and it is the provenance, not the value, that
+ * says whether this pass owns the row.
  */
 export async function fillMissingCategories(
   supabase: any,
@@ -77,7 +83,7 @@ export async function fillMissingCategories(
   const { data, error } = await supabase
     .from("jobs")
     .select("id, title")
-    .is("category", null)
+    .or("category.is.null,category_source.is.null")
     .eq("is_active", true)
     .not("title", "is", null)
     .order("created_at", { ascending: true })
@@ -95,7 +101,7 @@ export async function fillMissingCategories(
       .from("jobs")
       .update({ category: w.category, category_source: "rules" })
       .eq("id", w.id)
-      .is("category", null);
+      .is("category_source", null);
     if (writeError) {
       failed++;
       continue;

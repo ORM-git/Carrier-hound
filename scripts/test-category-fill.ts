@@ -57,6 +57,11 @@ async function run() {
   await fillMissingCategories(fake.client, { limit: 5 });
   check('the read is limited to the requested page', fake.log.limit === 5, fake.log);
   check('a smaller page than the default is honoured', fake.log.limit < CATEGORY_FILL_DEFAULT_LIMIT, fake.log);
+  check(
+    'the frame is both populations: no category, or a category with no provenance',
+    fake.log.frame === 'category.is.null,category_source.is.null',
+    fake.log.frame
+  );
   await fillMissingCategories(fake.client, { limit: 100000 });
   check('a huge limit is capped, so one run cannot sweep the table', fake.log.limit === 2000, fake.log);
 
@@ -64,7 +69,7 @@ async function run() {
   const w = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
   const out = await fillMissingCategories(w.client, { limit: 10 });
   check('the fill writes category_source rules', w.log.updates[0]?.category_source === 'rules', w.log.updates[0]);
-  check('and the update is guarded by category is null', w.log.guards.includes('category'), w.log.guards);
+  check('and the update is guarded by category_source is null, which covers both populations', w.log.guards.includes('category_source'), w.log.guards);
   check('the result reports what it filled', out.filled === 1 && out.scanned === 1, out);
   check('and the per-category tally is recorded', typeof out.byCategory[out.writes[0].category] === 'number', out.byCategory);
 
@@ -79,13 +84,17 @@ async function run() {
 }
 
 function makeFakeClient(rows: Array<{ id: string; title: string | null }>) {
-  const log: { limit: number | null; updates: any[]; guards: string[] } = { limit: null, updates: [], guards: [] };
+  const log: { limit: number | null; updates: any[]; guards: string[]; frame: string | null } = { limit: null, updates: [], guards: [], frame: null };
   const client = {
     from() {
       const q: any = {
         select: () => q,
         is: (col: string) => {
           log.guards.push(col);
+          return q;
+        },
+        or: (expr: string) => {
+          log.frame = expr;
           return q;
         },
         eq: () => q,
