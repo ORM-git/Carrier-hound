@@ -104,8 +104,8 @@ export function companyCapKey(job: {
  * `hasMore` says whether the capped set continues past them - which is what hasNextPage has to answer, because a
  * promise of another page has to be a promise about rows that will be served.
  *
- * The rows this drops are not deferred to a later page: the cap's promise is "at most maxPerCompany of this employer
- * on a page", and a walk that served them later would just be the flood one page down.
+ * This function only drops. The promise is "at most maxPerCompany of this employer on a page", so a caller that walks a
+ * reader's own filters has to serve the dropped rows on later pages, under the same limit, or they are lost (row 271).
  */
 export function capJobsPerCompanyPage<T extends {
   company?: string | null;

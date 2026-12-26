@@ -189,9 +189,9 @@ describe("the cap is the page's rule, not a branch's", () => {
 });
 
 describe("hasNextPage follows the capped set", () => {
-  it("a page whose rows the cap removed ends the list instead of promising another", async () => {
+  it("a page whose rows the cap removed promises them, and the walk ends when all are served", async () => {
     // Nothing below the anchor but the block and one other row: 25 bulk rows then a single ordinary row, and the
-    // corpus ends there. Capped, that is 3 + 1 = 4 rows - the capped set has no fifth row to promise.
+    // corpus ends there. Capped, that page is 3 + 1 = 4 rows. The other 22 match the same filters (row 271).
     const rows = [];
     for (let i = 0; i < 30; i++) rows.push(row(i, `co_${i}`));
     for (let i = 30; i < 55; i++) rows.push(row(i, "co_bulk"));
@@ -200,14 +200,16 @@ describe("hasNextPage follows the capped set", () => {
     const { status, body } = await get(`&cursor=${encodeURIComponent(await cursorAt(29))}`);
     expect(status).toBe(200);
     expect(body.jobs.length, "what the cap kept").toBe(4);
-    expect(body.hasNextPage, "the capped set ends here").toBe(false);
-    // The promise the client acts on is hasNextPage (page.tsx reads Boolean(res.hasNextPage)), so that is the assertion
-    // that matters. A cursor this answer may still carry is not a promise: following it has to find nothing and end.
-    if (body.nextCursor) {
-      const next = await get(`&cursor=${encodeURIComponent(body.nextCursor)}`);
-      expect(next.body.jobs.length, "a page that cannot advance serves nothing more").toBe(0);
-      expect(next.body.hasNextPage, "and it ends there").toBe(false);
+    expect(body.hasNextPage, "22 rows are left").toBe(true);
+    const ids = body.jobs.map((j: any) => j.id);
+    let last = body;
+    for (let i = 0; i < 20 && last.nextCursor; i++) {
+      last = (await get(`&cursor=${encodeURIComponent(last.nextCursor)}`)).body;
+      expect(last.jobs.length, "the limit holds on every page").toBeLessThanOrEqual(3);
+      ids.push(...last.jobs.map((j: any) => j.id));
     }
+    expect([ids.length, new Set(ids).size], "every row below the anchor, once").toEqual([26, 26]);
+    expect([last.hasNextPage, last.nextCursor ?? null], "and it ends there").toEqual([false, null]);
   }, 60000);
 });
 

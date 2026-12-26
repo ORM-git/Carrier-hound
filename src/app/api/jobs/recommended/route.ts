@@ -101,7 +101,7 @@ import {
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
 } from "@/lib/jobs/jobFunctionFilterV3";
-import { cursorAdvances, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
+import { cursorAdvances, FEED_TAIL_HELD_MAX, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
 import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor, servedKey, servedNames } from "@/lib/pagination/feedTailCursorSigning";
@@ -3339,6 +3339,10 @@ async function getHandler(
     let strictContinuationHasNext = false;
     let strictContinuationCovered = false;
     let cursorPageServed = false;
+    // Row 271: the per-company limit keeps rows off a page, and the anchor then moves past them. Their names ride in the
+    // cursor, and they are served, three to a company again, when nothing strict is left below the anchor.
+    let heldNames: string[] = feedCursor?.held ?? [];
+    let heldPage = false;
     // A continued page that cannot advance past its own anchor is the end of the list (owner, 15 Dec).
     let cursorStuck = false;
     if (tierContinuationOn && !dbPaging && !cachedIds && (!skipTierContinuation || feedCursor) && (cappedJobs.length > 0 || feedCursor)) {
@@ -3444,6 +3448,14 @@ async function getHandler(
           const cappedStrict = feedCursor ? capJobsPerCompanyPage(admitted, COMPANY_CAP_PER_PAGE, window.need) : null;
           const servedStrict: any[] = cappedStrict ? cappedStrict.page : admitted;
           if (cappedStrict) strictContinuationHasNext = cappedStrict.hasMore || strictReadsFull;
+          // A row the limit dropped above the new anchor is held by name. One below it needs no name: the next page reads it.
+          let cappedRowsLeft = false;
+          if (cappedStrict) {
+            const onPage = new Set<string>(servedStrict.map((j: any) => String(j.id)));
+            const reached = admitted.findIndex((j: any) => String(j.id) === String(servedStrict[servedStrict.length - 1]?.id)) + 1;
+            heldNames = [...heldNames, ...admitted.slice(0, reached).filter((j: any) => !onPage.has(String(j.id))).map((j: any) => servedKey(j.id))].slice(0, FEED_TAIL_HELD_MAX);
+            cappedRowsLeft = heldNames.length > 0 || admitted.length > reached;
+          }
           // A read that fills the page is rows the reader asked for, and no rung runs. A read that comes up short is
           // the proof those filters are finished, and the page is composed exactly as it was before this change: the
           // ladder relaxes from there, and every row it adds says which filter gave way. Serving a partial strict read
@@ -3466,17 +3478,28 @@ async function getHandler(
             // Owner, 15 Dec: the strict filters are finished below this anchor, and a page that underfills ends short.
             // It does not borrow the next rung to fill itself; the rung it hands on rides in the cursor this page
             // returns, and the next request walks that rung from the last row served here.
-            // Owner, 17 Dec, via main: the promise follows the capped set. When the cap is what shortened this page and
-            // nothing more is below the anchor, there is no next page to promise - the read returned rows and the cap
-            // removed them, which is an end, not a retry.
-            strictContinuationHasNext = cappedStrict ? (cappedStrict.hasMore || strictReadsFull) : true;
+            // Owner, 17 Dec, via main: the promise follows the capped set. Rows the cap removed are still in that set
+            // (row 271): they are served on later pages, three to a company, so they are a next page to promise.
+            strictContinuationHasNext = cappedStrict ? (cappedStrict.hasMore || strictReadsFull || cappedRowsLeft) : true;
             // Owner, 16 Dec, via main: a SHORT page only means the reader's filters are finished when the read itself
             // came back short. A full read whose rows were filtered afterwards (an excluded skill, the eligibility
             // authority) is a short page for a different reason, and treating it as the end minted a rung and abandoned
             // every eligible row below this anchor - a silent truncation of the reader's own filter set. When the read
             // was full the walk stays strict: the short page is served, and the cursor stays on the last row served.
             // The ladder keeps the case it was meant for, a genuinely exhausted strict set.
-            strictWalkContinues = windowFull;
+            strictWalkContinues = windowFull || cappedRowsLeft;
+            skipTierContinuation = strictWalkContinues || tierBudgetLeftMs <= 0;
+          } else if (feedCursor && (rawJobs || []).some((j: any) => heldNames.includes(servedKey(j.id)))) {
+            const names = new Set(heldNames);
+            const waiting = (rawJobs || []).filter((j: any) => names.has(servedKey(j.id)));
+            strictContinuationRows = capJobsPerCompanyPage(waiting, COMPANY_CAP_PER_PAGE, pageSize).page;
+            const onPage = new Set<string>(strictContinuationRows.map((j: any) => String(j.id)));
+            heldNames = waiting.filter((j: any) => !onPage.has(String(j.id))).map((j: any) => servedKey(j.id));
+            heldPage = true;
+            strictContinuationCovered = true;
+            cursorPageServed = true;
+            strictWalkContinues = heldNames.length > 0;
+            strictContinuationHasNext = strictWalkContinues;
             skipTierContinuation = strictWalkContinues || tierBudgetLeftMs <= 0;
           } else if (feedCursor) {
             // Nothing strict is left below this anchor. The batch walks the ladder from its first rung, and serves that
@@ -4997,8 +5020,8 @@ async function getHandler(
               // The advance check, after the mint decision: a strict page has to move the reader's anchor down, and a
               // rung page has to move that rung's anchor down (or hand the walk to a different rung).
               if (feedCursor) {
-                const advanced = rungPage
-                  ? mintedRung !== cursorRung || rungAnchorAdvances(cursorRungAnchor, mintedRungAnchor)
+                const advanced = heldPage || rungPage
+                  ? heldPage || mintedRung !== cursorRung || rungAnchorAdvances(cursorRungAnchor, mintedRungAnchor)
                   : cursorAdvances(feedCursor, { at: (lastServedHere as any).posted_at ?? null, id: String(lastServedHere.id) });
                 if (!advanced) {
                   cursorStuck = true;
@@ -5027,9 +5050,17 @@ async function getHandler(
               // reads them again from its own top. So only those rows are named, and an explicit country names none.
               const namesRows = !rungPage && !countryCodeParam && poolIntent.savedCountryCodes.length > 0;
               const served = servedNames(feedCursor?.served, namesRows ? paginatedJobs.filter((j: any) => j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")) : []);
-              const mintedAt = rungPage && feedCursor ? feedCursor.at : last.posted_at ?? null;
-              const mintedId = rungPage && feedCursor ? feedCursor.id : String(last.id);
-              return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor, served }, cursorSecret) };
+              // A held page keeps it too: its rows are above the anchor, and the names say which of them are left.
+              const mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
+              const mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);
+              // Page one's own limit orders rows and drops none, so the ones it passed over are held from here.
+              if (!feedCursor) {
+                const onPage = new Set<string>(paginatedJobs.map((j: any) => String(j.id)));
+                heldNames = cappedJobs
+                  .filter((j: any) => !onPage.has(String(j.id)) && cursorAdvances({ at: j.posted_at ?? null, id: String(j.id) }, { at: mintedAt, id: mintedId }))
+                  .map((j: any) => servedKey(j.id)).slice(0, FEED_TAIL_HELD_MAX);
+              }
+              return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor, served, held: mintedRung || !cursorSecret ? [] : heldNames }, cursorSecret) };
             })();
     // ONE place decides what this page's continuation is (22 Dec). The ladder speaks first because its handover is the
     // stronger promise: a rung cursor continues a filtered walk that the ranked pool knows nothing about. Where the
