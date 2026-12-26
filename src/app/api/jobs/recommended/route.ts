@@ -998,6 +998,10 @@ async function getHandler(
     const levelForScoring = parseExperienceLevels(searchParams.get("level")).length === 1 ? searchParams.get("level") : "";
     const queryExperience = searchParams.get("experienceLevel") || searchParams.get("experience") || levelForScoring || "";
     const queryRemote = searchParams.get("remotePreference") || searchParams.get("workModel") || "";
+    // The query applies the reader's own pick. The ranker drops every remote row for a saved "onsite", so a pick of
+    // Remote was answered with on-site jobs: a saved "onsite" gives way to any other pick, a clear included.
+    const pickedWorkModel = (searchParams.get("remoteOnly") === "true" ? "remote" : searchParams.get("workModel") || "").trim().toLowerCase();
+    const savedRemote = queryRemote.trim() || dbAnswers.remotePreference || null;
     const queryLocations = searchParams.get("locations") || searchParams.get("location") || "";
     const queryEmployment = searchParams.get("employmentTypes") || searchParams.get("jobType") || "";
     const queryMinSalary = searchParams.get("minSalary") || searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
@@ -1034,7 +1038,7 @@ async function getHandler(
     const answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
       experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
-      remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
+      remotePreference: savedRemote === "onsite" && pickedWorkModel && pickedWorkModel !== "onsite" ? pickedWorkModel : savedRemote,
       // A country the request names beats the saved locations, the same rule the client now follows: sending
       // countryCode=US and no locations used to fall back to the saved India here, so the pool stayed India-scoped
       // under a bar that said Country: US and the answer was an empty list. The saved row is untouched - it comes back
