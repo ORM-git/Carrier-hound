@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient, getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
+import { decideUploadAdmission } from "@/lib/onboarding/uploadAdmission";
 import {
   BodyTooLargeError,
   MAX_MULTIPART_OVERHEAD_BYTES,
@@ -209,14 +210,36 @@ export async function POST(req: Request) {
     userId = user.id;
 
     // Rate limit before reading the body: per user and per IP, fail closed if the store is down.
+    //
+    // The IP ceiling can no longer refuse an account's FIRST upload in the window (#3680): on a shared egress address
+    // 30 uploads an hour is ordinary traffic, and the refusal read as the reader's own file failing. First uploads are
+    // bounded instead by a separate, larger per-IP budget, so one address still cannot farm accounts without limit.
     const ip = getClientIpFromRequest(req);
-    const [userLimit, ipLimit] = await Promise.all([
-      checkSharedRateLimitStrict(`onboarding_resume:user:${user.id}`, 10, 3600, { env: cfEnv }),
-      checkSharedRateLimitStrict(`onboarding_resume:ip:${ip}`, 30, 3600, { env: cfEnv }),
-    ]);
-    if (!userLimit.allowed || !ipLimit.allowed) {
+    const userLimit = await checkSharedRateLimitStrict(`onboarding_resume:user:${user.id}`, 10, 3600, { env: cfEnv });
+    let ipLimit: Awaited<ReturnType<typeof checkSharedRateLimitStrict>> | null = null;
+    let firstUploadLimit: Awaited<ReturnType<typeof checkSharedRateLimitStrict>> | null = null;
+    if (userLimit.allowed) {
+      ipLimit = await checkSharedRateLimitStrict(`onboarding_resume:ip:${ip}`, 30, 3600, { env: cfEnv });
+      if (!ipLimit.allowed && userLimit.currentCount <= 1) {
+        firstUploadLimit = await checkSharedRateLimitStrict(`onboarding_resume:ip-first:${ip}`, 60, 3600, { env: cfEnv });
+      }
+    }
+    const admission = decideUploadAdmission({
+      user: userLimit,
+      // Fail closed: `ipLimit` is null only if the IP check never ran, which cannot happen today because it is
+      // assigned whenever the user counter allowed. A future edit that skips it should refuse, not admit, on the
+      // signup path.
+      ip: ipLimit ?? { allowed: false, retryAfter: 0, currentCount: 0 },
+      firstUploads: firstUploadLimit,
+    });
+    if (!admission.allowed) {
+      log.warn("[onboarding/resume] upload refused by a rate limit", {
+        reason: admission.reason,
+        userCount: userLimit.currentCount,
+        ipCount: ipLimit?.currentCount ?? 0,
+      });
       const res = json({ error: "Too many uploads. Please try again later." }, 429);
-      res.headers.set("Retry-After", String(Math.max(userLimit.retryAfter, ipLimit.retryAfter, 1)));
+      res.headers.set("Retry-After", String(Math.max(admission.retryAfter, 1)));
       return res;
     }
 
