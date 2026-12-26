@@ -111,6 +111,7 @@ import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
 import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
+import { poolParamsSignature } from "@/lib/jobs/poolCacheKey";
 import { orderRunsByPrintedNumber } from "@/lib/jobs/printedOrder";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
@@ -2522,18 +2523,11 @@ async function getHandler(
     const poolCacheEligible = !dbPaging && !cachedIds && !industryActive && !preferenceExclusionsActive(prefExclusions);
     const poolCacheName = (() => {
       if (!poolCacheEligible) return null;
-      const paramsSignature = Array.from(searchParams.entries())
-        // `cursor` belongs here with `page`: a cursor selects a page out of the pool, it never shapes the pool.
-        // No cursor reaches the cached read - readStrictPool() takes none - and every cursor-shaped read in this
-        // route (readStrictContinuation, the rung reads, the tail read) runs BELOW the pool write, so none of them
-        // can fill this entry either. A cursor read moved above the write would break that, and this key would have
-        // to change with it.
-        // Leaving the cursor in the key rebuilt the same 1,000-row pool for every page after the first - measured
-        // 18 Dec: page 2 1675ms and page 3 2698ms, both full pool misses.
-        .filter(([k]) => k !== "page" && k !== "pageSize" && k !== "cb" && k !== "cursor")
-        .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
-        .map(([k, v]) => `${k}=${v}`)
-        .join("&");
+      // Which parameters shape the pool lives in one place now (26 Dec 2026), because this filter named `cb` alone
+      // and every probe in this repo busts a cache with `_cb`: each of those reads rebuilt the pool, and the "slow
+      // population" measured across 1,240 guest requests was the cache miss the instrument had asked for. Measured on
+      // the live endpoint in one run: plain p50 0.598s, `&cb=<unique>` 0.602s, `&_cb=<unique>` 1.209s.
+      const paramsSignature = poolParamsSignature(searchParams.entries());
       // Everything that shapes the pool query: the table, the pool size, the filters, the answers (the level filter's
       // exception terms come from the saved roles), and the flags whose state changes the SQL. A reader with different
       // filters, a different saved country set or a different profile therefore never reads another's entry.
