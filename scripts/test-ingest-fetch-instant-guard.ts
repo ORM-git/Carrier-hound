@@ -36,14 +36,21 @@ function fakeClient(rows: FakeRow[]) {
   const client = {
     from: (_table: string) => ({
       update: (payload: Record<string, unknown>) => {
-        const filters: Array<{ op: 'eq' | 'lt' | 'in'; col: string; val: unknown }> = [];
+        const filters: Array<{ op: 'eq' | 'lt' | 'in' | 'isnull'; col: string; val: unknown }> = [];
+        const orGroups: Array<Array<{ op: 'eq' | 'lt' | 'in' | 'isnull'; col: string; val: unknown }>> = [];
         const apply = () => {
+          const matches = (row: FakeRow, f: { op: string; col: string; val: unknown }) => {
+            if (f.op === 'eq') return String((row as any)[f.col]) === String(f.val);
+            // SQL, not JavaScript: `col < stamp` is UNKNOWN when the column is NULL, so the row is not matched.
+            // Modelling it as '' made a NULL look like the oldest possible stamp, which is the opposite of what the
+            // database does, and it hid row 208 behind a green cell.
+            if (f.op === 'lt') return (row as any)[f.col] != null && String((row as any)[f.col]) < String(f.val);
+            if (f.op === 'isnull') return (row as any)[f.col] == null;
+            return (f.val as string[]).includes(String((row as any)[f.col]));
+          };
           const targets = rows.filter((row) =>
-            filters.every((f) => {
-              if (f.op === 'eq') return String((row as any)[f.col]) === String(f.val);
-              if (f.op === 'lt') return String((row as any)[f.col] ?? '') < String(f.val);
-              return (f.val as string[]).includes(String((row as any)[f.col]));
-            })
+            // Every plain filter is AND-ed, as PostgREST does; an `or=` is ONE disjunction beside them.
+            filters.every((f) => matches(row, f)) && orGroups.every((group) => group.some((f) => matches(row, f)))
           );
           for (const row of targets) {
             Object.assign(row, payload);
@@ -54,6 +61,18 @@ function fakeClient(rows: FakeRow[]) {
         const chain: any = {
           eq: (col: string, val: unknown) => { filters.push({ op: 'eq', col, val }); return chain; },
           lt: (col: string, val: unknown) => { filters.push({ op: 'lt', col, val }); return chain; },
+          // PostgREST's or= string, limited to the one shape production sends: "col.lt.<stamp>,col.is.null".
+          or: (expr: string) => {
+            const group = String(expr).split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
+              const [col, op, ...rest] = part.split('.');
+              const val = rest.join('.');
+              return op === 'is' && val === 'null'
+                ? { op: 'isnull' as const, col, val: null }
+                : { op: op as 'eq' | 'lt' | 'in', col, val };
+            });
+            orGroups.push(group);
+            return chain;
+          },
           in: (col: string, val: unknown) => { filters.push({ op: 'in', col, val }); return chain; },
           select: async () => apply(),
           then: (resolve: (v: any) => any) => resolve(apply()),
@@ -131,6 +150,24 @@ async function main() {
     await touchUnchangedLastSeen(client, ['job-1'], s, 0, 50, 'fixture', FETCHED_BY_OLD_RUN);
     check('an old run does not move last_seen_at backward', rows[0].last_seen_at === WRITTEN_BY_NEW_RUN, rows[0].last_seen_at);
     check('the skipped heartbeat issues no write', writes.length === 0, writes);
+  }
+  // 5. Row 208: a row that has never been stamped is still seen. `last_seen_at < touchedAt` is UNKNOWN for NULL, so the
+  // forward-only guard silently excluded exactly the rows it was not written about - and no companion update covered
+  // them. The fake above models SQL's NULL comparison rather than ''.replace, which is why this cell can go red.
+  {
+    const rows: FakeRow[] = [{ id: 'job-null', last_seen_at: null as any, title: 'x' }];
+    const { client, writes } = fakeClient(rows);
+    const s = stats();
+    await touchUnchangedLastSeen(client, ['job-null'], s, 0, 50, 'fixture', FETCHED_BY_OLD_RUN);
+    check('a row whose last_seen_at is NULL is heartbeaten too',
+      writes.length === 1 && rows[0].last_seen_at === FETCHED_BY_OLD_RUN, { writes, last: rows[0].last_seen_at });
+  }
+  {
+    const rows: FakeRow[] = [{ id: 'job-newer', last_seen_at: WRITTEN_BY_NEW_RUN, title: 'x' }];
+    const { client, writes } = fakeClient(rows);
+    const s = stats();
+    await touchUnchangedLastSeen(client, ['job-newer'], s, 0, 50, 'fixture', FETCHED_BY_OLD_RUN);
+    check('and the forward-only rule still holds beside it', writes.length === 0, writes);
   }
   {
     const rows: FakeRow[] = [{ id: 'job-1', last_seen_at: STORED_BEFORE_BOTH, title: 'x' }];

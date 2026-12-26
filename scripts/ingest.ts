@@ -2856,7 +2856,10 @@ export async function touchUnchangedLastSeen(
         .from('jobs')
         .update({ last_seen_at: touchedAt, expires_at: expiresAtForFetch(touchedAt) })
         .in('id', chunk)
-        .lt('last_seen_at', touchedAt);
+        // Row 208: `last_seen_at < touchedAt` is UNKNOWN when the column is NULL, so a row that has never been stamped
+        // was outside this guard entirely and never heartbeaten - the guard's own condition was its blind spot. The
+        // or= admits those rows explicitly and keeps the forward-only rule for every row that has a stamp.
+        .or(`last_seen_at.lt.${touchedAt},last_seen_at.is.null`);
     const firstTouch = await jobsWrite(doTouch, { rows: chunk.length });
     if (firstTouch.status === 'deferred') {
       countDeferred(stats, chunk.length);
