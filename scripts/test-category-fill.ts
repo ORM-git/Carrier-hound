@@ -14,7 +14,12 @@
  *
  * Run: npx tsx scripts/test-category-fill.ts
  */
-import { CATEGORY_FILL_DEFAULT_LIMIT, fillMissingCategories, planCategoryFill } from './utils/categoryFill';
+import {
+  CATEGORY_FILL_DEFAULT_LIMIT,
+  CATEGORY_FILL_IDS_PER_STATEMENT,
+  fillMissingCategories,
+  planCategoryFill,
+} from './utils/categoryFill';
 import { detectCategory } from './utils/sanitizer';
 
 let passed = 0;
@@ -79,6 +84,29 @@ async function run() {
   const refusedOut = await fillMissingCategories(refused.client, { limit: 10 });
   check('a row the guard refuses is not counted as filled', refusedOut.filled === 0 && refusedOut.unchanged === 1, refusedOut);
 
+  // ---- 4b. Grouped writes: a batch is a handful of statements, not one per row --------------------------
+  //
+  // Measured 26 Dec 2026 (run 51940054330): 1,000 rows cost 299 seconds in the per-row loop, 0.30 s each, and every
+  // one of those was a round trip. These cells hold the shape that removes it.
+  const many = Array.from({ length: 450 }, (_, i) => ({ id: `id-${i}`, title: i % 2 ? 'Senior Backend Engineer' : 'Registered Nurse - ICU' }));
+  const grouped = makeFakeClient(many, { updatedRows: 1 });
+  const groupedOut = await fillMissingCategories(grouped.client, { limit: 1000 });
+  const categories = new Set(planCategoryFill(many).writes.map((w) => w.category));
+  check(
+    'a 450-row batch is a handful of statements, not one per row',
+    // Eight is a bound on the shape, not on the constant: 450 rows over two categories must not cost more than eight
+    // statements whatever the chunk size is set to, and a per-row loop costs 450.
+    grouped.log.statements.length <= 8 && grouped.log.statements.length >= categories.size,
+    { statements: grouped.log.statements.length, categories: categories.size, rows: 450 }
+  );
+  check(
+    'no statement carries more ids than the url budget allows',
+    grouped.log.statements.every((n) => n <= CATEGORY_FILL_IDS_PER_STATEMENT),
+    grouped.log.statements
+  );
+  check('every planned row is still carried by exactly one statement', grouped.log.statements.reduce((a, b) => a + b, 0) === 450, grouped.log.statements);
+  check('the write still carries the guard on every statement', grouped.log.updateFrame === grouped.log.frame, grouped.log);
+
   // ---- 5. A dry run reads and plans but writes nothing --------------------------------------------------
   const dry = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
   const dryOut = await fillMissingCategories(dry.client, { limit: 10, dryRun: true });
@@ -90,7 +118,17 @@ async function run() {
 }
 
 function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts: { updatedRows?: number } = {}) {
-  const log: { limit: number | null; updates: any[]; guards: string[]; frame: string | null; updateFrame: string | null; updateGuard: string | null; selects: number } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, updateGuard: null, selects: 0 };
+  const log: {
+    limit: number | null;
+    updates: any[];
+    guards: string[];
+    frame: string | null;
+    updateFrame: string | null;
+    updateGuard: string | null;
+    selects: number;
+    /** Rows carried by each write statement, in order. The grouped-write cells read this. */
+    statements: number[];
+  } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, updateGuard: null, selects: 0, statements: [] };
   const client = {
     from() {
       const q: any = {
@@ -106,6 +144,7 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
         },
         eq: () => q,
         not: () => q,
+        in: () => q,
         order: () => q,
         limit: (n: number) => {
           log.limit = n;
@@ -124,6 +163,10 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
             },
             or: (expr: string) => {
               log.updateFrame = expr;
+              return u;
+            },
+            in: (_col: string, ids: string[]) => {
+              log.statements.push(ids.length);
               return u;
             },
             select: () => {
