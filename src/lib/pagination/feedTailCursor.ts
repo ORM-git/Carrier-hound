@@ -107,6 +107,37 @@ export function cursorAdvances(from: FeedTailCursor, to: FeedTailCursor): boolea
 }
 
 /**
+ * The lowest position a served page actually holds, under the cursor's own ordering (26 Dec 2026).
+ *
+ * The walk's next anchor is "where this page got to", and the page's LAST element is not it whenever the rows were
+ * re-ordered for display. Measured live on the feed: page 5 arrived with the anchor `at: null, id: 19817f7f`, served
+ * `0b2c7f73` (below the anchor) and `d0511d3f` (above it), printed them in score order, and the guard read the last
+ * element - `"d0" < "19"` is false - called the page stuck, and ended the list with twenty-four rows still in the
+ * corpus. The same cursor at pageSize 50 served 35 rows before that judgement, which is what a page-size-dependent
+ * end looks like.
+ *
+ * So the anchor is the minimum under the order the cursor reads back in: posted_at DESC NULLS LAST, then id DESC.
+ * The null-posted segment sorts last, so any undated row on the page is the lowest position; among them the smallest
+ * id. With no undated row it is the oldest posted_at, and the smallest id within it. This is deliberately the same
+ * comparison `cursorAdvances` makes, so the position this returns is one the next request can advance from.
+ */
+export function lowestServedAnchor(rows: Array<{ id: unknown; posted_at?: string | null } | null | undefined> | null | undefined): { at: string | null; id: string } | null {
+  let best: { at: string | null; id: string } | null = null;
+  for (const row of rows ?? []) {
+    if (!row || row.id === null || row.id === undefined) continue;
+    const at = (row as { posted_at?: string | null }).posted_at ?? null;
+    const id = String(row.id);
+    if (!best) { best = { at, id }; continue; }
+    // Undated rows come after every dated row, so an undated row always wins the position.
+    if (best.at !== null && at === null) { best = { at, id }; continue; }
+    if (best.at === null && at !== null) continue;
+    if (at !== null && best.at !== null && at < best.at) { best = { at, id }; continue; }
+    if (at === best.at && id < best.id) best = { at, id };
+  }
+  return best;
+}
+
+/**
  * Does a rung's own walk move forward?
  *
  * The same rule as cursorAdvances, applied to the rung's anchor instead of the reader's: a rung is read newest-first

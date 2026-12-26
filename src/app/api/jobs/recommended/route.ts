@@ -100,7 +100,7 @@ import {
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
 } from "@/lib/jobs/jobFunctionFilterV3";
-import { cursorAdvances, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
+import { cursorAdvances, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
 import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor } from "@/lib/pagination/feedTailCursorSigning";
@@ -4878,7 +4878,13 @@ async function getHandler(
               // served 0 new rows while hasNextPage stayed true and the cursors alternated 65 and 69 characters. The
               // reader saw the same jobs with "load more" still offered, forever. A page that cannot advance ends the
               // list, with the same answer the working case gives when the pool runs out: no cursor, hasNextPage false.
-              const lastServedHere = paginatedJobs[paginatedJobs.length - 1];
+              // The page's lowest position, not its last element (26 Dec 2026): the rows are re-ordered for printing
+              // before this runs, so the last card is whichever printed the lowest number, and reading it as the
+              // position called an advancing page stuck and ended the list with rows still in the corpus.
+              const servedLowest = lowestServedAnchor(paginatedJobs as any[]);
+              const lastServedHere = servedLowest
+                ? { ...(paginatedJobs[paginatedJobs.length - 1] as any), posted_at: servedLowest.at, id: servedLowest.id }
+                : paginatedJobs[paginatedJobs.length - 1];
               const last = lastServedHere;
               // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: a rung read that did not answer served
               // nothing, and the position it handed back was the one it was given - the same rung at the same anchor,
