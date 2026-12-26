@@ -108,6 +108,14 @@ export default function ResumePage() {
   const [isRenameModalOpen, setIsRenameModalOpen] = useState<boolean>(false);
   const [renameInput, setRenameInput] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  /**
+   * Which pick the reader is on (row 144 re-cut). The onboarding presence read is fire-and-forget, so it can land after
+   * the reader has already chosen a file - and its answer names a file in the bucket. Without this it would overwrite
+   * the name of the file the reader just picked, showing them a file they did not choose: the same class as the phantom
+   * profile the row exists to kill, one layer down. Bumped on every pick and every fresh load; an answer that lands
+   * against a different generation is dropped.
+   */
+  const pickGenerationRef = useRef(0);
   // Owner, 15 Dec: the file picker closed and the screen did not change until the review appeared. The parse lives in
   // ResumeUploadAndConfirm; it reports its state up so this card can show the reader that work is happening.
   const [isParsing, setIsParsing] = useState(false);
@@ -139,6 +147,7 @@ export default function ResumePage() {
         setIsProDefinitive(Boolean(proRes.isDefinitive));
       })
       .catch(() => {});
+    pickGenerationRef.current += 1;
     try {
       const cp = await getCandidateProfile(userId);
       if (cp && cp.confirmedAt) {
@@ -170,8 +179,12 @@ export default function ResumePage() {
         // Replace control whether or not this second read has answered. Blocking on it held the page back in exactly
         // the state the row exists to fix - a file in storage with no confirmed profile row - and the two cells that
         // pin that state (resumeStoredFile, addResumeSaysReplace) saw no empty state at all.
+        const presenceGeneration = pickGenerationRef.current;
         void fetchOnboardingResumePresence(userId)
           .then((presence) => {
+            // The reader picked a file while this read was in flight: their choice wins, and an answer about the bucket
+            // as it was cannot rename it.
+            if (pickGenerationRef.current !== presenceGeneration) return;
             // A parsed onboarding resume answers for the account, even when an older unsaved file is in the bucket.
             if (presence.storagePath && (presence.usable || !latest)) setStoredResumeFile(presence.storagePath);
             setOnboardingResumeUsable(presence.usable);
@@ -843,7 +856,7 @@ export default function ResumePage() {
         </div>
       )}
 
-      <input ref={fileInputRef} type="file" accept={RESUME_ACCEPT_ATTR} aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) setSelectedFile(file); event.target.value = ""; }} />
+      <input ref={fileInputRef} type="file" accept={RESUME_ACCEPT_ATTR} aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) { pickGenerationRef.current += 1; setSelectedFile(file); } event.target.value = ""; }} />
       {selectedFile && <section aria-label="Review uploaded resume" className="w-full max-w-4xl mx-auto px-4 py-4">
         <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={handleProfileConfirmed} onParsingChange={setIsParsing} />
       </section>}

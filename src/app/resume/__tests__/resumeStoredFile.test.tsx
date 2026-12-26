@@ -5,7 +5,7 @@
 // src/app/resume/page.tsx and the first test goes red.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
   profile: null as any,
@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   pro: { isPro: false, isDefinitive: true } as any,
   /** When true the onboarding presence read rejects outright: the other door to the same bucket is unavailable. */
   presenceRejects: false,
+  /** When set, the presence read waits on this: the ordering a slow second read produces, held open on purpose. */
+  presenceHold: null as null | { resolve: (v: any) => void },
 }));
 
 vi.mock("@/lib/resume/storage", () => ({
@@ -25,6 +27,7 @@ vi.mock("@/lib/resume/storage", () => ({
 vi.mock("@/lib/resume/presence", () => ({
   fetchOnboardingResumePresence: async () => {
     if (h.presenceRejects) throw new Error("presence read unavailable");
+    if (h.presenceHold) return new Promise((resolve) => { h.presenceHold!.resolve = resolve; });
     return { storagePath: null, usable: false };
   },
   presenceFromRows: () => ({ storagePath: null, usable: false }),
@@ -58,6 +61,7 @@ beforeEach(() => {
   h.storedFile = null;
   h.pro = { isPro: false, isDefinitive: true };
   h.presenceRejects = false;
+  h.presenceHold = null;
 });
 afterEach(() => cleanup());
 
@@ -89,6 +93,31 @@ describe("/resume when the file is stored but no profile row was confirmed", () 
     await waitFor(() => expect(screen.getByTestId("resume-empty-state")).toBeTruthy());
     expect(screen.getByText("Your resume file is uploaded")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Replace resume" })).toBeTruthy();
+  });
+
+  it("a late onboarding answer cannot rename the file the reader has since picked", async () => {
+    // The ordering the fire-and-forget read allows: the bucket answer lands after the reader chose a file. Their choice
+    // wins - the late answer names a file that is no longer the one on the page, and showing it would be the same class
+    // of wrong as the phantom profile this row exists to kill.
+    h.storedFile = "resume-user/1733900000000_cv.pdf";
+    h.presenceHold = { resolve: () => {} };
+    render(<ResumePage />);
+    await flush();
+    await waitFor(() => expect(screen.getByTestId("resume-empty-state")).toBeTruthy());
+
+    const input = screen.getByLabelText("Choose resume file") as HTMLInputElement;
+    const picked = new File(["%PDF-1.4"], "newer_cv.pdf", { type: "application/pdf" });
+    fireEvent.change(input, { target: { files: [picked] } });
+    await flush();
+
+    // Now the slow read answers, naming a different file in the bucket.
+    await act(async () => { h.presenceHold!.resolve({ storagePath: "resume-user/onboarding/older_cv.pdf", usable: true }); await flush(); });
+
+    // The page still describes the file the reader picked, not the bucket answer: the "read" heading and sentence are
+    // the onboarding file's story, and they must not be applied over a newer pick.
+    expect(screen.getByText("Your resume file is uploaded")).toBeTruthy();
+    expect(screen.queryByText("Your resume is read")).toBeNull();
+    expect(screen.getByTestId("resume-empty-state")).toBeTruthy();
   });
 
   it("still says Add your resume when nothing is stored", async () => {
