@@ -16,7 +16,7 @@
  */
 import { getCountryCodeClause } from "@/lib/countries";
 
-const WORLDWIDE_WORDS = ["worldwide", "work from anywhere", "anywhere in the world", "all timezones"];
+const WORLDWIDE_WORDS = ["worldwide", "work from anywhere", "anywhere in the world", "global", "all timezones"];
 
 export function eligibilityOrFilter(countryCodes: readonly string[], countryNames: readonly string[] = []): string {
   const clauses: string[] = [
@@ -42,7 +42,12 @@ export function eligibilityOrFilter(countryCodes: readonly string[], countryName
     "and(remote.eq.true," +
       "or(remote_scope.is.null,remote_scope.neq.onsite)," +
       "or(remote_eligibility.is.null,remote_eligibility.neq.country_restricted)," +
-      "country_code.is.null)"
+      // The authority treats the remote-anywhere sentinels as "no known country" (countries.ts:279, isRemoteAnywhereCode),
+      // and `is null` alone does not: XX, UNKNOWN, ALL and WW are values, so a remote row carrying one was dropped by
+      // this clause and kept by the authority - tens of thousands of rows, since XX is the 9 Dec backfill's own value for
+      // remote and unknown jobs. Listed explicitly rather than left to the JS filter, because a prefilter may only ever
+      // over-admit.
+      "or(country_code.is.null,country_code.in.(XX,UNKNOWN,ALL,WW)))"
   );
   return clauses.join(",");
 }
