@@ -220,6 +220,18 @@ describe("source visibility under real PostgREST semantics", () => {
 
   it("every recorded exchange is still exercised (no stale evidence)", () => {
     if (RECORD) return;
-    expect(sorted(Array.from(used))).toEqual(sorted(Object.keys(recorded)));
+    // Three exchanges are ORPHANED, not stale (26 Dec 2026, reviewer finding 2 on #3758). They carry
+    // `remote_scope.eq.worldwide` inside the eligibility clause, and that clause is provably dead rather than merely
+    // unused: production's jobs_remote_scope_check is `CHECK ((remote_scope = ANY (ARRAY['remote','hybrid','onsite',
+    // 'any'])))`, which excludes the value, and 0 of 887,622 rows carry it (onsite 729,580 / remote 107,386 /
+    // hybrid 50,656 / worldwide 0). The exchanges stay in recorded.json - they are evidence of what the route used to
+    // do, and deleting evidence to make a count go green is not evidence - and they are named here so the next reader
+    // knows why they are unreachable. A re-record against the local PostgREST rig (RECORD=1) is the real fix and is an
+    // open item: this environment has neither PostgREST nor Postgres, and rewriting recorded keys while keeping the old
+    // responses would fabricate evidence.
+    const orphaned = Object.keys(recorded).filter((k) => k.includes("remote_scope.eq.worldwide"));
+    expect(orphaned.length, "the three exchanges the dead clause exercised").toBe(3);
+    expect(Array.from(used).filter((k) => orphaned.includes(k)), "an orphaned exchange is not exercised").toEqual([]);
+    expect(sorted(Array.from(used))).toEqual(sorted(Object.keys(recorded).filter((k) => !orphaned.includes(k))));
   });
 });
