@@ -290,3 +290,46 @@ describe("a job-function pick has a rung of its own", () => {
     expectHonestPages(pages);
   });
 });
+
+// Item 3.7 (26 Dec 2026): the rung that served 17 rows ended the feed with rows still in it.
+describe("a rung keeps its walk until its own read runs dry", () => {
+  const at = (hours: number) => new Date(base - hours * 36e5).toISOString();
+  const india = { location: "Pune, India", country_code: "IN", country: "IN" };
+  const serve = (jobs: any[], prefs: Record<string, unknown> = {}) => {
+    state.tables = { ...state.tables, jobs, jobs_public: jobs, user_preferences: [{ ...state.tables.user_preferences[0], ...prefs }] };
+  };
+
+  it("continues a short relaxed page at the rung's own anchor", async () => {
+    // Every third row reads "Pune, India" and carries US: the read returns it, the admission filter drops it.
+    const rows = Array.from({ length: 90 }, (_, i) =>
+      job(UID(100 + i), { title: "Backend Developer", ...india, ...(i % 3 === 0 ? { country_code: "US", country: "US" } : {}), posted_at: at(i) }));
+    serve([job(UID(99), { title: "Content Writer", category: "writing", ...india }), ...rows], { locations: ["India"], country: "IN" });
+    const pages = await walk("&location=India&category=writing", { pageSize: 25, max: 12 });
+    expectHonestPages(pages);
+    expect(pages.flatMap((p) => p.ids), render(pages)).toHaveLength(1 + 60);
+    expect(pages.at(-1)!.hasNextPage).toBe(false);
+  });
+
+  it("obeys the per-company cap on every page of the rung", async () => {
+    const rows = Array.from({ length: 40 }, (_, i) =>
+      job(UID(100 + i), { title: "Backend Developer", ...india, company: `Co ${i % 2}`, company_id: `co_${i % 2}`, posted_at: at(i) }));
+    serve([job(UID(99), { title: "Content Writer", category: "writing", ...india }), ...rows]);
+    const pages = await walk("&location=India&category=writing", { pageSize: 25, max: 30 });
+    expectHonestPages(pages);
+    // The id parity is the company: a Free reader's payload masks the name.
+    for (const p of pages.slice(1)) for (const c of [0, 1])
+      expect(p.ids.filter((id) => Number(id.slice(-3)) % 2 === c).length, render(pages)).toBeLessThanOrEqual(3);
+    // Three full reads and one short one. The cap shortens a short read too, and that is the end (owner, 17 Dec).
+    expect(pages.flatMap((p) => p.ids), render(pages)).toHaveLength(1 + 4 * 6);
+  });
+
+  it("starts a rung without the rows the ranked page already served", async () => {
+    // The company cap puts Co A's fourth row last on page one, so the place rung's anchor sits above Co B's served row.
+    const cos = ["A", "A", "A", "A", "B"];
+    const rows = cos.map((c, i) => job(UID(200 + i), { title: "Frontend Developer", ...india, location: "Bengaluru, India", company: `Co ${c}`, company_id: `co_${c}`, posted_at: at(i) }));
+    serve([...rows, job(UID(210), { title: "Frontend Developer", ...india, posted_at: at(9) })]);
+    const pages = await walk("&location=Bengaluru&countryCode=IN", { pageSize: 25 });
+    expectHonestPages(pages);
+    expect(pages.flatMap((p) => p.ids)).toHaveLength(6);
+  });
+});

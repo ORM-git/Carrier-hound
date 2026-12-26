@@ -3599,7 +3599,9 @@ async function getHandler(
         // load that paints two cards and stops reads as the end of the list, whatever the cursor says. The walk now
         // steps while the page is SHORT, and it accumulates: the next rung's rows are added to the ones already on the
         // page, never instead of them.
-        const servedIds = new Set<string>();
+        // Seeded with the ranked pool: page one serves it in rank order, so a rung read by date can meet its rows again.
+        // A degraded pool is not what page one served, so it seeds nothing.
+        const servedIds = new Set<string>(degradedReason ? [] : cappedJobs.map((j: any) => String(j.id)));
         const servedRungs: Relaxation[] = [];
         let extraRungs = 0;
         // The walk's own budget is the smaller of a flat cap and what is left of the route's deadline (25 Dec 2026,
@@ -3670,8 +3672,7 @@ async function getHandler(
           if (admittedRung.length > 0) {
             // The same cap the page keeps everywhere else. A rung is exactly where one employer's bulk import arrives
             // unshared - a relaxed read is the one that admits rows the strict filters dropped - so it takes its share
-            // of the page like any other producer, and a rung whose capped set ends hands on to the next rung instead
-            // of promising another page of the same rows.
+            // of the page like any other producer.
             const cappedRung = capJobsPerCompanyPage(admittedRung, COMPANY_CAP_PER_PAGE, pageSize);
             // Only rows this page does not already carry: a rung's read can return a row an earlier rung served, and a
             // page that repeats an id is worse than a short one.
@@ -3688,13 +3689,12 @@ async function getHandler(
               if (!tierProvenance) tierProvenance = new Map();
               tierProvenance.set(String(row.id), { tier: declaredOrder.indexOf(rung) + 1, relaxations: [rung] });
             }
-            // `hasMore` is about the rung's OWN read (`survivors.length > pageSize`), not about this page: a rung whose
-            // read returns more rows than the page has room left for reports hasMore: false while the slice cuts some of
-            // its rows, and the cursor then advances past rows nobody ever saw (25 Dec 2026, reviewer). If this batch's
-            // rows did not all fit, the cursor has to stay on this rung.
+            // The rung goes on while its RAW read came back full: admission and the company cap shorten the page, never
+            // the rung (the strict walk's rule, `strictReadsFull`). It also goes on when this batch's rows did not all
+            // fit, or the cursor advances past rows nobody ever saw (25 Dec 2026, reviewer).
             const servedBefore = served.length;
             served = [...served, ...fresh].slice(0, pageSize);
-            more = cappedRung.hasMore || servedBefore + fresh.length > pageSize;
+            more = rawRung.length > pageSize || servedBefore + fresh.length > pageSize;
             servedRung = rung;
             servedRungs.push(rung);
             idx += 1;
@@ -4920,7 +4920,8 @@ async function getHandler(
                   return {};
                 }
               }
-              if (!fullPage && mintedRung && rungProbe) {
+              // An anchor means the rung is part-way through a full read, which is proof enough: the probe reads the top.
+              if (!fullPage && mintedRung && !mintedRungAnchor && rungProbe) {
                 // The page came up short, so the rung it would hand on has to prove it has a row AT ITS TOP: a rung is
                 // entered at its own top now, not below the reader's anchor. A rung that does not is passed over
                 // (nothing was served from it, so no page shows two rungs), and when none of them has anything the list
