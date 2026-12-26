@@ -29,7 +29,8 @@ describe("desktop detail layout (CM data)", () => {
     const strip = screen.getByRole("region", { name: "Job header" });
     expect(within(strip).queryByTestId("share-job-button")).toBeNull();
     expect(within(strip).getByRole("button", { name: "Back to jobs list" })).toBeTruthy();
-    expect(within(strip).getByRole("button", { name: "Hide position" })).toBeTruthy();
+    // 26 Dec 2026: the strip no longer carries a Hide control - the Hidden Jobs concept is gone from the app.
+    expect(within(strip).queryByRole("button", { name: "Hide position" })).toBeNull();
   });
 
   it("the strip shows an Early applicant chip only when the data says so", () => {

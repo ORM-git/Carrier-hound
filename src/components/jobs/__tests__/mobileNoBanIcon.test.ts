@@ -40,7 +40,10 @@ describe("mobile hide control (item 13)", () => {
     expect(actionRow).not.toContain("onHide");
   });
 
-  it("the menu keeps the labeled hide action and desktop keeps its hide button", () => {
-    expect(menu).toContain("Remove From List");
+  it("the card menu no longer carries the hide row", () => {
+    // Owner, 26 Dec 2026: "Remove From List" was the mechanism that created a hidden job, so it went with the
+    // Hidden Jobs view. Three rows remain: Already Applied, Share, Report Issue.
+    expect(menu).not.toContain("Remove From List");
+    expect(menu).not.toContain("onRemoveFromList");
   });
 });

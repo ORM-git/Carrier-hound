@@ -41,15 +41,14 @@ function run() {
     detailCode.includes("onApply") &&
     detailCode.includes("Overview") &&
     detailCode.includes("Company") &&
-    detailCode.includes("onHide") &&
     detailCode.includes("onSave") &&
     detailCode.includes("isScrolled") &&
     detailCode.includes("scrolled-header-chip");
 
   if (!hasStickyHeader) {
-    failures.push("STICKY HEADER FAIL: Header must be sticky (sticky top-14 z-20) with Back, Overview/Company tabs, Share, Report issue, Hide, Heart, Apply, and scrolled compact chip.");
+    failures.push("STICKY HEADER FAIL: Header must be sticky (sticky top-14 z-20) with Back, Overview/Company tabs, Share, Report issue, Heart, Apply, and scrolled compact chip.");
   } else {
-    console.log("  [PASS] sticky header: pinned with top-14 z-20 docking under AppTopBar, with Back, Overview/Company tabs, Share, Report issue, Hide, Heart, Apply, and scrolled compact chip");
+    console.log("  [PASS] sticky header: pinned with top-14 z-20 docking under AppTopBar, with Back, Overview/Company tabs, Share, Report issue, Heart, Apply, and scrolled compact chip");
   }
 
   // 2. Header Body with 2x3 metadata and Match card
@@ -249,12 +248,13 @@ function run() {
     detailCode.includes("Overview") &&
     detailCode.includes("Company") &&
     detailCode.includes("Close job details") &&
-    detailCode.includes("<JobCardMenu");
+    // Share, not the "..." menu: the menu left this strip with the Hidden Jobs concept (owner, 26 Dec 2026).
+    detailCode.includes('data-testid="mobile-header-share-button"');
 
   if (!hasMobileStrip) {
-    failures.push("MOBILE STRIP FAIL: Mobile header must be a single sticky row: X (close) left, Overview/Company tabs centered, '...' menu right.");
+    failures.push("MOBILE STRIP FAIL: Mobile header must be a single sticky row: X (close) left, Overview/Company tabs centered, Share right.");
   } else {
-    console.log("  [PASS] mobile strip: X left, Overview/Company tabs centered, '...' menu right");
+    console.log("  [PASS] mobile strip: X left, Overview/Company tabs centered, Share right");
   }
 
   // 8b. Mobile overview restyle details: 64px logo action row, posted/category pills, grey summary card with

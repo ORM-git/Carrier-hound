@@ -219,7 +219,7 @@ function run() {
   // "..." menu (fallback share button when no menu renders), Apply in the overview action row
   const strip = detailCode.slice(detailCode.indexOf('data-testid="mobile-sticky-header-strip"'), detailCode.indexOf("MATCH INSIGHTS & TRACKER PANEL"));
   const actionRow = detailCode.slice(detailCode.indexOf("w-16 h-16 rounded-2xl"), detailCode.indexOf("{/* Mobile pills:"));
-  const hasMobileStickyBar = !detailCode.includes("md:hidden fixed") && strip.includes("<JobCardMenu") && detailCode.includes('data-testid="mobile-header-share-button"') && actionRow.includes("Apply");
+  const hasMobileStickyBar = !detailCode.includes("md:hidden fixed") && strip.includes('data-testid="mobile-header-share-button"') && actionRow.includes("Apply");
   if (!hasMobileStickyBar) {
     failures.push("MOBILE STICKY BAR FAIL: Mobile detail must keep Share in the sticky strip menu, Apply in the overview action row, and have no fixed bottom strip.");
   } else {
