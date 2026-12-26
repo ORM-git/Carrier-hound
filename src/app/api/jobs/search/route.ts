@@ -1170,6 +1170,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       noOrder = false
     ) => {
       const relationRpc = industryActive || Boolean(jobFunctionRelation);
+      // The page this read is for, computed here rather than at the tail (26 Dec 2026): the bounded job-function
+      // relation takes its limit and its keyset anchor as ARGUMENTS, and it is called before the tail runs. Same three
+      // expressions the tail used, moved up, so every other path reads exactly what it read before.
+      const winLimit = activeLimit ?? fetchLimit;
+      const winCursor = activeCursor !== undefined ? activeCursor : cursor;
+      const winFrom = activeFrom !== undefined ? activeFrom : from;
+      /**
+       * Whether the job-function relation carries its own ORDER BY and LIMIT (26 Dec 2026).
+       *
+       * It only can when the order is the date order. The verified-first order's keyset is a three-branch rule that
+       * lives in cursor.ts and is applied by the route; reproducing it inside SQL would be a second implementation of
+       * the one rule that has already cost a page-repeat bug, so a verified-ordered pill pick keeps the unbounded call
+       * and pays for it. Measured live 26 Dec: a pill-only pick is date-ordered (`page-1-keyset`, cursor 2-part plus
+       * the dateOrder flag), so this covers the shape that costs 2.5s.
+       */
+      const boundedRelation = Boolean(jobFunctionRelation) && !matchLeadsWithVerified();
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
             INDUSTRY_FILTER_RPC,
@@ -1179,8 +1195,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         : jobFunctionRelation
           ? (supabaseAdmin as any).rpc(
               JOB_FUNCTION_FILTER_RPC,
-              jobFunctionRelation,
-              countMode ? { count: countMode } : undefined
+              boundedRelation
+                ? {
+                    ...jobFunctionRelation,
+                    p_limit: winLimit,
+                    p_offset: anchorOffset,
+                    p_after_set: Boolean(winCursor),
+                    p_after_posted_at: winCursor?.posted_at ?? null,
+                    p_after_id: winCursor ? String(winCursor.id) : null,
+                  }
+                : jobFunctionRelation,
+              // A pill pick reports no exact total (owner decision, 26 Dec, via main): a count over the whole matching
+              // set is the aggregate this change exists to stop paying for, and `hasNextPage` carries the one thing the
+              // total was doing. Every other read keeps its count exactly as before.
+              countMode && !boundedRelation ? { count: countMode } : undefined
             )
           : supabaseAdmin.from(targetTable))
         .select(selectOverride ?? selectColumnsWithSkills(), countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
@@ -1447,8 +1475,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       return query;
     }
 
-    const winLimit = activeLimit ?? fetchLimit;
-    const winCursor = activeCursor !== undefined ? activeCursor : cursor;
     if (shouldSkipVerifiedFirst({
       flagOn: searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv)),
       sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
@@ -1456,9 +1482,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     })) {
       verifiedOrderDropped = true; // date-order query now; verified rows go first inside the window below (same as the timeout fallback)
     }
-    const winFrom = activeFrom !== undefined ? activeFrom : from;
-
-    if (isMultiWord) {
+    if (boundedRelation) {
+      // The function ordered and limited already; a second ORDER BY over its page would be work whose result nothing
+      // reads, and an outer LIMIT would be the same limit applied twice.
+      queryShape = "relation-bounded";
+      dbTiming.shape = queryShape;
+    } else if (isMultiWord) {
       queryShape = "multi-word-limit-200";
       dbTiming.shape = queryShape;
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);

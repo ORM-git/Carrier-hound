@@ -161,6 +161,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-early-applicant-badge.ts", command: "npx tsx scripts/test-early-applicant-badge.ts", classification: "offline" },
   { name: "scripts/test-adapter-structured-salaries.ts", command: "npx tsx scripts/test-adapter-structured-salaries.ts", classification: "offline" },
   { name: "scripts/test-radar-drawer-retry-error.ts", command: "npx tsx scripts/test-radar-drawer-retry-error.ts", classification: "offline" },
+  { name: "scripts/test-job-function-filter-bounded.ts", command: "npx tsx scripts/test-job-function-filter-bounded.ts", classification: "offline" },
   { name: "scripts/test-pricing-header-first-render.ts", command: "npx tsx scripts/test-pricing-header-first-render.ts", classification: "offline" },
   { name: "scripts/test-backfill-salaries.ts", command: "npx tsx scripts/test-backfill-salaries.ts", classification: "offline" },
   { name: "scripts/test-location-country-filter.ts", command: "npx tsx scripts/test-location-country-filter.ts", classification: "offline" },
