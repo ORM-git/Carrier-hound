@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   profile: null as any,
   storedFile: null as string | null,
   pro: { isPro: false, isDefinitive: true } as any,
+  /** When true the onboarding presence read rejects outright: the other door to the same bucket is unavailable. */
+  presenceRejects: false,
 }));
 
 vi.mock("@/lib/resume/storage", () => ({
@@ -19,6 +21,14 @@ vi.mock("@/lib/resume/storage", () => ({
   saveCandidateProfileLocally: vi.fn(),
   saveCandidateProfileToSupabase: vi.fn(),
   getLatestResumeFile: async () => h.storedFile,
+}));
+vi.mock("@/lib/resume/presence", () => ({
+  fetchOnboardingResumePresence: async () => {
+    if (h.presenceRejects) throw new Error("presence read unavailable");
+    return { storagePath: null, usable: false };
+  },
+  presenceFromRows: () => ({ storagePath: null, usable: false }),
+  onboardingResumeDecision: () => ({ openOn: "empty", uploads: false }),
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "resume-user", email: "fixture@example.invalid" }) }));
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => h.pro }));
@@ -47,6 +57,7 @@ beforeEach(() => {
   h.profile = null;
   h.storedFile = null;
   h.pro = { isPro: false, isDefinitive: true };
+  h.presenceRejects = false;
 });
 afterEach(() => cleanup());
 
@@ -65,6 +76,19 @@ describe("/resume when the file is stored but no profile row was confirmed", () 
     // says "Your resume file is uploaded", and the control now agrees (owner walk, 19 Dec).
     expect(screen.getByRole("button", { name: "Replace resume" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Fill manually" })).toBeTruthy();
+  });
+
+  it("draws the stored-file state even when the onboarding presence read fails outright", async () => {
+    // The read is fire-and-forget now (row 144 re-cut), so its failure must not reach the page: a reader whose other
+    // door to the bucket is unreachable still has a file in storage, and the page still owes them Replace resume.
+    h.storedFile = "resume-user/1733900000000_cv.pdf";
+    h.presenceRejects = true;
+    render(<ResumePage />);
+    await flush();
+
+    await waitFor(() => expect(screen.getByTestId("resume-empty-state")).toBeTruthy());
+    expect(screen.getByText("Your resume file is uploaded")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Replace resume" })).toBeTruthy();
   });
 
   it("still says Add your resume when nothing is stored", async () => {
