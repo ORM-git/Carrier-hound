@@ -219,6 +219,23 @@ check(
   "the count reads unmasked job rows too"
 );
 
+// The verified order cannot survive a bound (26 Dec 2026). The verified-first keyset is a three-branch rule in
+// cursor.ts with no SQL form, so bounding the read and keeping the order are the same decision - and taking it through
+// SEARCH_SKIP_VERIFIED_FIRST_ENABLED would make the bound vanish the day that flag is turned off. Measured on build
+// 7b62d9dbf38e: a pill-only pick at the default sort answered 503 with db;dur=0;desc="reads 1 page-1-keyset" three
+// attempts of three.
+check(
+  "a job-function pick drops the verified order by construction, not by flag",
+  /if \(jobFunctionRelation && matchLeadsWithVerified\(\)\) verifiedOrderDropped = true;/.test(route),
+  "a bound that rides on a flag stops working when the flag flips, and the reader gets the unbounded call back"
+);
+
+check(
+  "and the verified lift survives the order change",
+  /if \(verifiedOrderDropped\) \{[\s\S]{0,300}?sort\(\(x: any, y: any\) => Number\(Boolean\(y\.verified\)\) - Number\(Boolean\(x\.verified\)\)\)/.test(route),
+  "dropping the order must not drop the reader's verified-first presentation: the rows are re-sorted inside the window"
+);
+
 check(
   "and the outer ORDER BY / LIMIT / RANGE stands down for the bounded relation",
   /if \(boundedRelation\) \{[\s\S]{0,400}?relation-bounded/.test(route),
