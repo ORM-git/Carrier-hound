@@ -8,6 +8,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { demoSampleAnswers } from "@/lib/jobs/demoSampleResume";
 import { sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { withLockedFields } from "@/lib/jobs/lockedFields";
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 import { isDemoWindowOpen } from "@/lib/demo/demoWindow";
 import { demoDummyScore } from "@/lib/demo/demoScore";
 import { toDemoCard } from "@/lib/demo/demoCard";
@@ -136,6 +137,12 @@ const DEMO_COLUMNS = [
  * copied: it empties the place and the pay and sets `comp_masked: true`, so a masked row carries no real value for a
  * curious reader to find in the network response.
  */
+
+/** What a row past the window sends in place of the employer: the feed's own mask, so every reader of a row knows it. */
+const CLOSED_CARD_FIELDS = {
+  company: MASKED_COMPANY_PLACEHOLDER, company_id: null, companyId: null, applyUrl: "", applyDestination: null,
+  logo: null, logoUrl: null, companyLogoUrl: null, companyDomain: null,
+};
 
 /** The hosted mark on the company row, or null. Only a string counts; an embedded join that failed is undefined. */
 
@@ -477,12 +484,7 @@ async function readDemo(request: Request, marks: Marks): Promise<Response> {
           true,
           open
         );
-        if (!open) {
-          card.logo = null;
-          card.logoUrl = null;
-          card.companyLogoUrl = null;
-          card.companyDomain = null;
-        }
+        if (!open) Object.assign(card, CLOSED_CARD_FIELDS);
         // Owner, 19 Dec: the dummy score is not an identity field, so the mask does not withhold it. Gating it on the
         // window is what left a guest's three cards with no score at all - every one of them is closed, so every score
         // came back null and the tour's first step had nothing to point at. The number prints on every guest row, and
@@ -543,12 +545,7 @@ async function readDemo(request: Request, marks: Marks): Promise<Response> {
     // row carries no logo and no domain, including for a company whose mark we do host, so there is nothing in the
     // response to read behind the card. This does not touch which rows are open, the window, or the mask timing:
     // `open` above is the only thing that decides, exactly as it did before.
-    if (!open) {
-      card.logo = null;
-      card.logoUrl = null;
-      card.companyLogoUrl = null;
-      card.companyDomain = null;
-    }
+    if (!open) Object.assign(card, CLOSED_CARD_FIELDS);
     return {
       ...card,
       // Same rule as the guest branch: a row past the window carries no score.

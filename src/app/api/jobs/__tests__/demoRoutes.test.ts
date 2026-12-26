@@ -629,14 +629,27 @@ describe("GET /api/jobs/demo", () => {
       expect(row.companyLogoUrl).toBeNull();
       expect(row.companyDomain).toBeNull();
     }
-    // The company's name is the one field the mask has never withheld server-side: every masked card in the app carries
-    // it and the card draws "Verified Employer" over it instead. Withheld means not shown, and the card's own test is
-    // where the blur is asserted.
-    // The first row past the window, wherever the window now sits.
-    expect(payload.jobs[DEMO_GUEST_OPEN_IDS].company).toBe("Monke Labs");
+    // The first row past the window, wherever the window now sits, carries the feed's mask and not the employer.
+    expect(payload.jobs[DEMO_GUEST_OPEN_IDS].company).toBe("Verified Employer");
 
     // And the number is on every row, in tour order, on the rows the mask closed included.
     expect(payload.jobs.map((j: any) => j.score)).toEqual([...DEMO_DUMMY_SCORES].slice(0, IDS.length));
+  });
+
+  it("sends no employer and no apply link on a masked row, and both on an open one", async () => {
+    const { body } = await mintSignedInSession();
+    db.jobRows = IDS.map(jobRow);
+    const { GET } = await import("../demo/route");
+    const { jobs } = await (await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`))).json();
+    const masked = jobs.filter((row: any) => row.comp_masked);
+    expect(masked.length).toBeGreaterThan(0);
+    for (const row of masked) {
+      expect(row).toMatchObject({ company: "Verified Employer", company_id: null, companyId: null, applyUrl: "", applyDestination: null });
+      expect(JSON.stringify(row)).not.toMatch(/Monke Labs|boards\.example\.com|co-1/);
+    }
+    for (const row of jobs.filter((row: any) => !row.comp_masked)) {
+      expect(row).toMatchObject({ company: "Monke Labs", applyUrl: "https://boards.example.com/jobs/1" });
+    }
   });
 
   it("opens the first five rows and masks the five beyond the window, scores included", async () => {
