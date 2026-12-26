@@ -127,6 +127,11 @@ export function nextCursorRow(
   };
 }
 
+/** The exact columns a cursor row carries, named so this read is not a `select("*")`.
+ *  One line per column of BoardCursorRow; keep the two in step. */
+const CURSOR_COLUMNS =
+  "source_type,board,next_startrow,pass_started_at,pass_visits,pass_boundaries_ok,last_page_startrow,last_page_ids,last_pass_verdict,last_pass_finished_at,updated_at";
+
 /** Minimal client surface, so the store is testable without Supabase. */
 interface CursorClient { from(table: string): any }
 
@@ -140,7 +145,7 @@ export function __resetBoardCursorProbeForTests(): void { hasCursorTable = null;
 export async function loadBoardCursor(client: CursorClient, key: { source_type: string; board: string }): Promise<BoardCursorRow | null | undefined> {
   if (hasCursorTable === false) return undefined;
   try {
-    const { data, error } = await client.from("board_read_cursor").select("*").eq("source_type", key.source_type).eq("board", key.board).maybeSingle();
+    const { data, error } = await client.from("board_read_cursor").select(CURSOR_COLUMNS).eq("source_type", key.source_type).eq("board", key.board).maybeSingle();
     if (error) { hasCursorTable = false; return undefined; }
     hasCursorTable = true;
     return (data as BoardCursorRow | null) ?? null;
