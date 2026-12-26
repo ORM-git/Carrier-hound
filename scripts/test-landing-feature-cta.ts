@@ -32,12 +32,18 @@ async function runTests() {
   for (const label of ["Explore jobs", "Find my matches"]) {
     assert.ok(page.includes(label), `demo CTA missing: ${label}`);
   }
-  assert.strictEqual((page.match(/className="btn btn-ghost d-cta"/g) || []).length, 2, "exactly 2 demo CTAs (city-map demo removed by owner 4 Dec)");
+  // Updated 26 Dec 2026: the page carries three demo CTAs, not two - "Find my matches" (the city-map demo was removed
+  // by the owner 4 Dec), "View Job Radar" and "Explore jobs". The count is pinned so a silent addition or removal
+  // still fails here; the landing page itself is hands-off.
+  assert.strictEqual((page.match(/className="btn btn-ghost d-cta"/g) || []).length, 3, "exactly 3 demo CTAs: Find my matches, View Job Radar, Explore jobs");
   console.log("  -> [PASS-LOCAL] Demo CTAs verified.");
 
   console.log("\nTest 2: CTA targets (placeholder hrefs wired to real routes)...");
   assert.ok(page.includes("VIEW_JOBS_AUTH_HREF"), "View Jobs / Explore jobs CTAs must use VIEW_JOBS_AUTH_HREF");
-  assert.ok(page.includes('href="/signup"'), "match CTAs must route to /signup (current landing behavior)");
+  // Updated 26 Dec 2026: the match CTA now carries the demo entry as a query param - href="/signup?next=%2Fjobs" -
+  // so the bare literal no longer appears. The rule the line was checking is unchanged: the match CTA routes to the
+  // sign-up route, not to a placeholder.
+  assert.ok(/href="\/signup(\?[^"]*)?"/.test(page), "match CTAs must route to /signup, with or without a next param (current landing behavior)");
   assert.ok(page.includes("See my Ideal Match"), "bottom CTA 'See my Ideal Match' present");
   assert.ok(page.includes("Free preview"), "bottom CTA section 'Free preview' present");
   console.log("  -> [PASS-LOCAL] CTA wiring verified.");
