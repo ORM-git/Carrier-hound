@@ -1326,9 +1326,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.status).toBe(200);
         expect(res.headers.get("x-cm-windowed")).toBe("7");
         const clauses = orClauses[3] || [];
-        // The eligibility clause is the one that opens with the worldwide scope probe; the country filter is a separate
-        // clause and opens with the country code.
-        const eligibilityClause = clauses.find((c) => c.startsWith("remote_scope.eq.worldwide")) ?? "";
+        // The eligibility clause is the one that carries the reader's country and NOT the unindexed worldwide probe; the
+        // country filter's own clause is the one that carries that probe. (It used to open with `remote_scope.eq.worldwide`,
+        // which was removed on 26 Dec as dead: remote_scope never holds 'worldwide', so the clause admitted no row.)
+        const eligibilityClause = clauses.find((c) => c.includes("country_code.eq.US") && !c.includes("remote_eligibility.eq.worldwide")) ?? "";
         // The indexed branches, both clauses of the full predicate: the country the reader picked and the worldwide
         // scope probe. That is what makes the read narrower without changing who is eligible.
         expect(eligibilityClause).toContain("country_code.eq.US");
