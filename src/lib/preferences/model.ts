@@ -54,7 +54,7 @@ export interface PreferencesDraft {
   /** The four-bucket employer type (companies.category). Labelled "Company type" in the UI. */
   preferredCompanyTypes: string[];
   excludedCompanyTypes: string[];
-  /** The sector axis (companies.industry): the 24 ids in src/lib/companies/industryTaxonomy.ts. */
+  /** The sector axis (companies.industry): the 23 ids in src/lib/companies/industryTaxonomy.ts. */
   preferredIndustries: string[];
   excludedIndustries: string[];
   /** Owner 9 Dec exclusions (PREFERENCE_EXCLUSIONS_ENABLED): cleared/citizen-only jobs, IC vs manager titles, staffing agencies. */

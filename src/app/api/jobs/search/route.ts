@@ -589,7 +589,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const singleRoleCategory =
         jobRow.role_category || detectRoleCategory(jobRow.title, jobRow.category, isPro ? jobRow.skills : null);
       // The company's industry (the sector axis). No heuristic fallback: unlike category, there is no
-      // name-based detector for 24 sectors, and a guess here would be shown to the reader as fact.
+      // name-based detector for 23 sectors, and a guess here would be shown to the reader as fact.
       const singleCompanyIndustry = isPro && !isInactive ? (jobRow.companies?.industry ?? null) : null;
       const singleCompanyCategory =
         isPro && !isInactive

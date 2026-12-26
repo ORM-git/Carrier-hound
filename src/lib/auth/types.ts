@@ -33,7 +33,7 @@ export interface UserPreferences {
   /** The four-bucket employer type (companies.category). Labelled "Company type" in the UI. */
   preferredCompanyTypes?: string[];
   excludedCompanyTypes?: string[];
-  /** The sector axis (companies.industry): the 24 ids in src/lib/companies/industryTaxonomy.ts. */
+  /** The sector axis (companies.industry): the 23 ids in src/lib/companies/industryTaxonomy.ts. */
   preferredIndustries?: string[];
   excludedIndustries?: string[];
   /** Owner 9 Dec exclusions (jsonb column preference_exclusions, migration drafted separately). undefined = not read / not touched by a save. */
