@@ -23,14 +23,24 @@ describe("/jobs salary currency wiring", () => {
   });
 
   it("resolves that currency once, off the saved value and the profile's country", () => {
-    const decls = Array.from(PAGE.matchAll(/const salaryFloorCurrency = resolveFloorCurrency\(\{([\s\S]*?)\}\);/g));
+    // 26 Dec (row 196): the page calls `floorCurrencyFromRequest(requestSearch, {...})` rather than
+    // `resolveFloorCurrency({...})`, because the request's own currency now comes first - a rupee floor has to print as
+    // rupees. The seam moved; the rule this cell pins did not: one resolve, off the saved value and the profile's
+    // country, and nothing else in the file may resolve a floor currency of its own.
+    const decls = Array.from(
+      PAGE.matchAll(/const salaryFloorCurrency = floorCurrencyFromRequest\(requestSearch,\s*\{([\s\S]*?)\}\)/g)
+    );
     expect(decls.length).toBe(1);
     const body = decls[0][1];
     expect(body).toContain("saved: preferences?.salaryCurrency");
     expect(body).toContain("country: preferences?.country");
     expect(body).toContain("countryCode:");
-    // Nothing else in the file may resolve a floor currency of its own.
-    expect(Array.from(PAGE.matchAll(/resolveFloorCurrency\(/g)).length).toBe(1);
+    // It is the request's currency that is read first, so the search string has to be the one the page actually holds.
+    expect(PAGE).toContain("const [requestSearch] = useState(");
+    // Nothing else in the file may resolve a floor currency of its own - either spelling. This is the half that would
+    // otherwise pass by going to zero and stay passing when a stray call made it one.
+    expect(Array.from(PAGE.matchAll(/resolveFloorCurrency\(/g)).length).toBe(0);
+    expect(Array.from(PAGE.matchAll(/floorCurrencyFromRequest\(/g)).length).toBe(1);
   });
 
   it("has no cast-and-guess key left anywhere in the file", () => {
