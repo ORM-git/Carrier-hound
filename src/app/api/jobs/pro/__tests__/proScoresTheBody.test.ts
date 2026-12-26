@@ -307,3 +307,17 @@ describe("#3629: the detail prints the number the card prints when the resume re
     expect(detail.scoreBasis).toBe("computed");
   });
 });
+
+// The harness itself, held to its contract. The first version of the #3659 cells passed because `maybeSingle` dropped
+// the error and indexed a null row - a crash inside the mock, not the route's behaviour. A mock that turns a failing
+// table into a clean empty answer makes every cell above it measure nothing, so the property is asserted here.
+describe("the harness hands back the error with the row", () => {
+  it("a table made to fail answers an error, not an empty success", async () => {
+    state.errors.candidate_profiles = { message: "connection reset" };
+    const { createClient } = await import("@supabase/supabase-js");
+    const answer = await (createClient("https://fake.supabase.co", "anon-fake") as any)
+      .from("candidate_profiles").select("confirmed_at").eq("user_id", "u_reader").maybeSingle();
+    expect(answer.error).toMatchObject({ message: "connection reset" });
+    expect(answer.data).toBeNull();
+  });
+});
