@@ -35,14 +35,30 @@ function parseOr(expr: string): Term {
   const term = (t: string): Term => {
     const g = /^(and|or)\((.*)\)$/.exec(t);
     if (g) { const parts = split(g[2]).map(term); return g[1] === "and" ? (r) => parts.every((p) => p(r)) : (r) => parts.some((p) => p(r)); }
-    const m = /^([a-z_]+)\.(eq|lt|is)\.(.*)$/.exec(t)!;
+    const m = /^([a-z_]+)\.(eq|neq|lt|gt|lte|gte|is|ilike)\.(.*)$/.exec(t);
+    if (!m) {
+      // A clause the fake does not understand is a hole, not a pass: a request whose filter is dropped here would come
+      // back with the whole corpus and any cell above it would be measuring nothing. It throws instead.
+      throw new Error(`fake: unsupported PostgREST clause "${t}" - teach the parser before trusting a cell that uses it`);
+    }
     const [, col, op, val] = m;
     return (r) => {
       const v = r[col];
       if (op === "is") return val === "null" ? v === null || v === undefined : String(v) === val;
-      if (v === null || v === undefined) return false; // SQL: NULL never satisfies eq/lt
-      if (op === "eq") return String(v) === val;
-      return String(v) < val;
+      if (op === "ilike") {
+        if (v === null || v === undefined) return false;
+        const pattern = val.replace(/^%/, "").replace(/%$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(pattern, "i").test(String(v));
+      }
+      if (v === null || v === undefined) return false; // SQL: NULL never satisfies a comparison
+      switch (op) {
+        case "eq": return String(v) === val;
+        case "neq": return String(v) !== val;
+        case "lt": return String(v) < val;
+        case "gt": return String(v) > val;
+        case "lte": return String(v) <= val;
+        default: return String(v) >= val;
+      }
     };
   };
   const parts = split(expr).map(term);
@@ -87,7 +103,11 @@ vi.mock("@supabase/supabase-js", () => {
           orders.push({ col, asc, nullsFirst: o?.nullsFirst !== undefined ? o.nullsFirst : !asc });
           return b;
         };
-        if (prop === "or") return (expr: string) => { if (/(^|,)(posted_at\.(lt|is)\.|and\(posted_at\.|verified\.|and\(verified)/.test(expr)) ors.push(parseOr(expr)); return b; };
+        if (prop === "or") return (expr: string) => {
+          // Every clause is parsed, and an unsupported one throws inside parseOr rather than being silently dropped.
+          ors.push(parseOr(expr));
+          return b;
+        };
         if (prop === "limit") return (n: number) => ((lim = n), b);
         if (prop === "range") return (from: number, to: number) => ((rangeFrom = from), (rangeTo = to), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
@@ -208,18 +228,21 @@ describe("row 421: a verified-first cursor keeps its anchor for the shapes skip 
     expect(anchor).toBeTruthy();
   });
 
-  // NOT YET DRIVEABLE in this harness: the fake's `or` parser understands eq/lt/is but not `ilike`, so a `q=` request
-  // comes back with the whole corpus and the shape is never exercised. Left skipped rather than green-for-the-wrong-
-  // reason - the fake has to learn ilike before this cell means anything.
+  // NOT YET DRIVEABLE, and now for a measured reason rather than a guess. With the filter taught to the fake, a
+  // multi-word request comes back in an order the verified-first sequence does not describe - the route ranks a
+  // multi-word query on its own score, and the fake records the order columns but has no rank to sort on. The cell
+  // below returned rows that sit BEFORE the anchor in verified-first order (and the anchor itself), which is either the
+  // anchor loss the row describes or a different order entirely; the harness cannot tell those apart, so the shape
+  // stays skipped until the ranking is modelled.
   it.skip("multi-word query: the same cursor still continues exactly after its anchor", async () => {
     const rows = state.tables.jobs;
-    const expected = rowsAfterAnchor(rows, uid(4), PAGE);
-    // Only row 12's title matches "engineer 12"; it sits after the anchor (row 4) in verified-first order, so the
-    // continuation is exactly that row and nothing the reader already had.
-    const { status, ids } = await continuation(verifiedCursorAt(4, 2), "&q=engineer%2012");
+    const admitted = rows.filter((r: any) => /engineer 1/i.test(String(r.title)));
+    const order = expectedMatch(admitted);
+    const anchor = rows.find((r: any) => r.id === order[1]);
+    const cursor = encodeCursor(anchor.posted_at, anchor.id, { verified: anchor.verified });
+    const { status, ids } = await continuation(cursor, "&q=engineer%201");
     expect(status).toBe(200);
-    expect(ids).toEqual([uid(12)]);
-    expect(expected).toBeTruthy();
+    expect(ids).toEqual(order.slice(2, 2 + PAGE));
   });
 
   // NOT YET DRIVEABLE: the request answers 400 in this harness before any cursor is read - the excluded-skills gate
