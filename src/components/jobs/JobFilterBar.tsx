@@ -1586,6 +1586,15 @@ export default function JobFilterBar({
           {/* Saved preferences narrow the feed (they rank the Recommended tab and, with the constraint flag on, filter
               it), so the row a reader reads for "what is narrowing this list" names them too - read-only, because
               they are not session filters and clearing the session does not clear them. */}
+          {/* Labelled as saved (26 Dec 2026). These chips sat in the Active row beside the session chips, under the same
+              Clear all, and survived it - so Clear all looked broken (owner's walk: the saved job-type chip stayed and the
+              badge stayed at 1). The exemption is right: Clear all clears the session, and a saved preference is the
+              reader's account setting, which a session button must not erase. So the chips stay and say what they are. */}
+          {savedFilterRows.length > 0 && (
+            <span data-testid="active-saved-filter-label" className="text-[11px] font-medium text-[#64748B] whitespace-nowrap">
+              Saved preferences (not cleared by Clear all):
+            </span>
+          )}
           {savedFilterRows.map(([label, value]) => (
             <span
               key={`saved-filter-${label}`}
