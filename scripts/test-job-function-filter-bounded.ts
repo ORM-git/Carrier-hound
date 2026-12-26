@@ -140,25 +140,36 @@ check(
   "PostgREST counts the function's OUTPUT, which is now the page, so a count here would answer 26"
 );
 
-// The total is a reader-visible promise, so the bound must not have bought its speed by dropping it. It is read
-// separately, from a function that returns one number rather than 25,544 rows of width 2,533 bytes: measured in
-// production 26 Dec, 22.8ms for the count against 2,237ms counting over the row-returning function's output.
+// The exact total is NOT read for the bounded relation (26 Dec, hours after it shipped). The count function measured
+// 22.8ms on a plan, and in production it exceeds 9s on a pill or a section and 20s with no filter, because the filter
+// arguments are parameters: `p_category IS NULL` cannot be folded at plan time, so the planner walks the whole active
+// set applying a per-row filter. A count cannot stop early the way a page can. The function stays in the database,
+// unused; these cells keep it unused, because the way this comes back is somebody reading a 22.8ms number.
 check(
-  "and the exact total is read separately, from its own function",
-  /JOB_FUNCTION_FILTER_COUNT_RPC/.test(route) && /rpc\(JOB_FUNCTION_FILTER_COUNT_RPC, \{/.test(route),
-  "removing the count read is how a performance change quietly turns an exact total into a guess"
+  "the bounded relation reads no exact count",
+  !/JOB_FUNCTION_FILTER_COUNT_RPC/.test(route),
+  "every first-page pill request would pay a query that runs until statement_timeout cancels it"
 );
 
 check(
-  "and its number is what the page reports, not an estimate",
-  /estimatedCountVal = countedTotal/.test(route),
-  "the count has to land in the value the route answers with, or the read is decoration"
+  "and the call site says why, with the production numbers",
+  /exceeds 20s and is cancelled by statement_timeout/.test(route) &&
+    /pill='Backend Engineer' exceeds 9s/.test(route) &&
+    /Do not turn this back on without fixing it first/.test(route),
+  "the measurement and the reason have to sit where the call would be made, or it gets turned back on"
 );
 
 check(
-  "and a failed count read is logged rather than silently estimated",
-  /job-function total read failed; the page falls back to its estimate/.test(route),
-  "a total that quietly stops being exact is the failure this cell exists to catch"
+  "and the total falls back to the estimate the route already had",
+  /if \(isFirst && queryResult\.count !== undefined\) \{\s*estimatedCountVal = queryResult\.count;/.test(route) &&
+    !/estimatedCountVal = countedTotal/.test(route),
+  "dropping the count read without the estimate would leave the page with no total at all"
+);
+
+check(
+  "the count function is still declared, so nobody has to re-derive whether it exists",
+  /CREATE OR REPLACE FUNCTION public\.jobs_matching_job_function_filter_count\(/.test(sql),
+  "the function stays in the database, unused - removing it is a separate decision"
 );
 
 // Both functions filter status = 'active', and it is not left to the caller. jobs_active_posted_at_id_idx is PARTIAL
