@@ -12,7 +12,7 @@ vi.mock('@/components/CompanyLogo',()=>({default:()=>null}));
 const base={id:'city',title:'Social Media Executive',company:'Fixture',location:'Ahmedabad, Gujarat, India',country:'India',remote:false,remoteScope:'onsite',salary:'₹2,40,000 - ₹3,60,000 /yr',salary_original:null,category:'marketing',type:'Full-time',description:'',skills:[],applyUrl:'https://example.test',date:'',directSource:true,firstSeenAt:new Date().toISOString()} as unknown as LiveJob;
 
 function card(job: LiveJob) {
-  return render(<JobCardContent job={job} index={0} isPro isSaved={false} matchScore={null} isRecent={false} postedRelative={null} companyPills={[]} getTagColorClass={()=>''} formatRelativeTime={()=>''} handleHideJob={()=>{}} handleToggleApplied={()=>{}} handleSaveJob={()=>{}} handleSelectJob={()=>{}} handleLockedAction={()=>{}} />);
+  return render(<JobCardContent job={job} index={0} isPro isSaved={false} matchScore={null} isRecent={false} postedRelative={null} companyPills={[]} getTagColorClass={()=>''} formatRelativeTime={()=>''} handleToggleApplied={()=>{}} handleSaveJob={()=>{}} handleSelectJob={()=>{}} handleLockedAction={()=>{}} />);
 }
 
 afterEach(cleanup);

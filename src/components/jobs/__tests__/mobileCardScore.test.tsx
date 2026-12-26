@@ -47,7 +47,6 @@ function renderCard(salaryVisible: boolean) {
       companyPills={[]}
       getTagColorClass={() => ""}
       formatRelativeTime={() => "1d ago"}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

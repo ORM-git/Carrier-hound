@@ -65,7 +65,6 @@ const reset = (sort: JobFilterValues["sort"]): JobFilterValues => ({
   excludedTitles: [],
   includedCompanies: [],
   excludedCompanies: [],
-  hidden: false,
   sort,
 });
 
@@ -137,7 +136,6 @@ export default function PhoneVideoFilters({
       excludedTitles: filters.excludedTitles ?? [],
       includedCompanies: filters.includedCompanies ?? [],
       excludedCompanies: filters.excludedCompanies ?? [],
-      hidden: false,
     });
     setPicker(null);
     setQuery("");
@@ -308,7 +306,7 @@ export default function PhoneVideoFilters({
   const apply = () => {
     // No salary control in this sheet any more (the Compensation & Sponsorship group is gone): a salaryMin that
     // came in from the bar is carried through unchanged rather than validated here.
-    onApply({ ...draft, hidden: false });
+    onApply({ ...draft });
     closeRef.current();
   };
   // A guest sees one honest sentence where the saved-preference controls would be: these are profile settings,

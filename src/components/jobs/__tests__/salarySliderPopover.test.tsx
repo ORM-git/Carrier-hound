@@ -4,12 +4,12 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import JobFilterBar, { JobFilterValues } from "../JobFilterBar";
 
-const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
+const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match" };
 
 function open(over?: Partial<JobFilterValues>) {
   const onChange = vi.fn();
   const { container } = render(
-    <JobFilterBar filters={{ ...base, ...over }} onChange={onChange} onClearAll={vi.fn()} activeCount={0} hiddenCount={0}
+    <JobFilterBar filters={{ ...base, ...over }} onChange={onChange} onClearAll={vi.fn()} activeCount={0}
       onOpenAllFilters={vi.fn()} onOpenMobileFilters={vi.fn()} isMobileFiltersOpen={false} mobileFiltersTriggerRef={{ current: null }} hasConfirmedResume={false} />,
   );
   const chip = container.querySelector(".chip-salary button") as HTMLElement;

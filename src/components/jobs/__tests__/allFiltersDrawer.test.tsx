@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import AllFiltersDrawer from "../AllFiltersDrawer";
 import type { JobFilterValues } from "../JobFilterBar";
 
-const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
+const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match" };
 const open = (over: Partial<JobFilterValues> = {}, onApply = vi.fn(), onClose = vi.fn(), extra: Partial<React.ComponentProps<typeof AllFiltersDrawer>> = {}) => {
   render(<AllFiltersDrawer isOpen onClose={onClose} filters={{ ...base, ...over }} onApply={onApply} onResetAll={vi.fn()} activeCount={0} {...extra} />);
   return { onApply, onClose };
@@ -17,8 +17,8 @@ describe("All Filters drawer (desktop, four sections)", () => {
   it("shows the four sections in the rail and one scrolling form with a heading for each", () => {
     open();
     const nav = screen.getByRole("navigation", { name: "Filter sections" });
-    for (const t of ["Basic Job Criteria", "Areas of Interests", "Company Insights", "Preferences & Hidden"]) expect(within(nav).getByText(t)).toBeTruthy();
-    for (const t of ["Basic Job Criteria", "Areas of Interests", "Company Insights", "Preferences & Hidden"]) expect(screen.getAllByRole("heading", { name: t }).length).toBe(1);
+    for (const t of ["Basic Job Criteria", "Areas of Interests", "Company Insights"]) expect(within(nav).getByText(t)).toBeTruthy();
+    for (const t of ["Basic Job Criteria", "Areas of Interests", "Company Insights"]) expect(screen.getAllByRole("heading", { name: t }).length).toBe(1);
     expect(within(nav).getByText(/Applying for Intern\/New Grad\?/)).toBeTruthy();
     // Owner, 12 Dec: the Compensation & Sponsorship section is gone from the drawer, not hidden behind a flag.
     expect(within(nav).queryByText(/Compensation/)).toBeNull();
@@ -83,14 +83,14 @@ describe("All Filters drawer (desktop, four sections)", () => {
   });
 
   it("date posted Clear All empties the window; Reset All clears every control", () => {
-    const { onApply } = open({ datePosted: "7d", jobType: "contract", salaryMin: "80000", company: "Acme", hidden: true });
+    const { onApply } = open({ datePosted: "7d", jobType: "contract", salaryMin: "80000", company: "Acme" });
     fireEvent.click(screen.getByLabelText("Clear date posted"));
     fireEvent.click(screen.getByText("Reset All"));
     fireEvent.click(screen.getByText("Confirm"));
-    expect(applied(onApply)).toMatchObject({ datePosted: "", jobType: "", salaryMin: "", company: "", hidden: false });
+    expect(applied(onApply)).toMatchObject({ datePosted: "", jobType: "", salaryMin: "", company: "" });
   });
 
-  it("hidden-positions switch is wired, every active filter is a chip, and the badge counts filter groups", () => {
+  it("every active filter is a chip, and the badge counts filter groups", () => {
     // 5 chips (jobType, workModel, entry, senior, datePosted) but 4 filter groups: the badge uses
     // the same group-count rule as the page's activeFiltersCount, not the chip count.
     // Owner, 18 Dec: the chip row shows every active filter up to eight, as the reference desktop panel does,
@@ -101,9 +101,8 @@ describe("All Filters drawer (desktop, four sections)", () => {
       expect(row.getByText(label)).toBeTruthy();
     expect(screen.queryByText(/^\+\d+ Filters$/)).toBeNull();
     expect(screen.getByText("All Filters").parentElement!.textContent).toContain("4");
-    fireEvent.click(screen.getByRole("switch", { name: "View Hidden Positions toggle" }));
     fireEvent.click(screen.getByText("Confirm"));
-    expect(applied(onApply).hidden).toBe(true);
+    expect(applied(onApply)).toMatchObject({ jobType: "full-time", workModel: "remote" });
   });
 
   it("offers no company-type section at all, and keeps the company name search", () => {

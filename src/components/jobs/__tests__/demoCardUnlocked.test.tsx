@@ -50,7 +50,6 @@ function card(props: Partial<React.ComponentProps<typeof JobCardContent>> = {}) 
       companyPills={[]}
       getTagColorClass={() => ""}
       formatRelativeTime={() => ""}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

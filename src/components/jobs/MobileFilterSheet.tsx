@@ -25,8 +25,6 @@ interface MobileFilterSheetProps {
   onApply: (updated: JobFilterValues) => void;
   onResetAll: () => void;
   activeCount: number;
-  hiddenCount: number;
-  hideHiddenJobs?: boolean;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
   /** Paid account. Everything but the job category is locked for a guest or Free reader (owner, 14 Dec). */
   isPro?: boolean;
@@ -43,8 +41,6 @@ export default function MobileFilterSheet({
   onApply,
   onResetAll,
   activeCount,
-  hiddenCount,
-  hideHiddenJobs = false,
   triggerRef,
   isPro = true,
   planUnknown = false,
@@ -87,9 +83,9 @@ export default function MobileFilterSheet({
 
   useEffect(() => {
     if (isOpen) {
-      setDraft({ ...filters, hidden: hideHiddenJobs ? false : filters.hidden });
+      setDraft({ ...filters });
     }
-  }, [isOpen, filters, hideHiddenJobs]);
+  }, [isOpen, filters]);
 
   // Trap focus, handle Escape key, and lock body overflow
   useEffect(() => {
@@ -169,11 +165,10 @@ export default function MobileFilterSheet({
     draft.salaryMin,
     draft.sourceType,
     draft.company,
-    !hideHiddenJobs && draft.hidden,
   ].filter((v) => Boolean(v && v !== "all")).length;
 
   const handleApply = () => {
-    onApply({ ...draft, hidden: hideHiddenJobs ? false : draft.hidden });
+    onApply({ ...draft });
     close();
   };
 
@@ -190,7 +185,6 @@ export default function MobileFilterSheet({
       salaryMin: "",
       sourceType: "",
       company: "",
-      hidden: false,
       sort: filters.sort,
     });
   };
@@ -349,19 +343,6 @@ export default function MobileFilterSheet({
                   type="button"
                   onClick={() => setDraft((p) => ({ ...p, datePosted: "" }))}
                   aria-label="Remove date posted"
-                  className="hover:text-rose-600 transition"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-            {!hideHiddenJobs && draft.hidden && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#CBD5E1] text-[#0F172A] font-medium text-[11px]">
-                <span>Hidden Jobs</span>
-                <button
-                  type="button"
-                  onClick={() => setDraft((p) => ({ ...p, hidden: false }))}
-                  aria-label="Remove hidden jobs filter"
                   className="hover:text-rose-600 transition"
                 >
                   <X className="w-3 h-3" />
@@ -672,32 +653,6 @@ export default function MobileFilterSheet({
           </div>
 
 
-
-          {/* Section 3: Hidden Positions Toggle (Pro-only: locked for a guest or Free reader, owner 14 Dec) */}
-          {!hideHiddenJobs && (locked ? lockedField("View Hidden Positions") : <div className="p-4 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between">
-            <div>
-              <p className="text-xs font-bold text-[#0F172A]">View Hidden Positions</p>
-              <p className="text-[10px] text-[#64748B]">
-                {hiddenCount > 0 ? `${hiddenCount} jobs currently hidden` : "No jobs hidden yet"}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDraft((p) => ({ ...p, hidden: !p.hidden }))}
-              role="switch"
-              aria-checked={draft.hidden}
-              aria-label="View Hidden Positions"
-              className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer min-h-[24px] ${
-                draft.hidden ? "bg-[#2563EB]" : "bg-slate-300"
-              }`}
-            >
-              <span
-                className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform transform ${
-                  draft.hidden ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </button>
-          </div>)}
         </div>
       </div>
     </div>

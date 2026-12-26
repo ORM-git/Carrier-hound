@@ -180,15 +180,6 @@ import {
 // depends on it is then offered as unavailable, so the drawer never reads a stale yes.
 const NO_CAPABILITIES = { industryFilter: false, companyTypeFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
 
-const GUEST_HIDDEN_JOBS_KEY = "cm_hidden_jobs_guest";
-
-function getScopedHiddenJobsKey(userId?: string | null): string {
-  if (userId && userId.trim()) {
-    return `cm_hidden_jobs_${userId.trim()}`;
-  }
-  return GUEST_HIDDEN_JOBS_KEY;
-}
-
 type JobTab = "recommended" | "saved" | "liked" | "applied";
 
 interface SavedFilterPreset {
@@ -357,7 +348,6 @@ function JobsPageInner() {
   if (!jobSelectionGateRef.current) jobSelectionGateRef.current = new LatestJobSelectionGate();
   const pendingJobIdRef = useRef<string | null>(null);
   const scrollPositionRef = useRef<number>(0);
-  const [viewHiddenJobs, setViewHiddenJobs] = useState(false);
   const [isPhone, setIsPhone] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 639px)");
@@ -487,26 +477,6 @@ function JobsPageInner() {
   // A different signed-in identity invalidates any pending years commit (the capability refresh is not tied to the account).
   useEffect(() => { yearsEpoch.current++; }, [user?.id]);
 
-  // Hidden jobs list persisted in localStorage
-  const [hiddenJobIds, setHiddenJobIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    try {
-      const storageKey = getScopedHiddenJobsKey(user?.id);
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          setHiddenJobIds(parsed);
-          return;
-        }
-      }
-      setHiddenJobIds([]);
-    } catch {
-      setHiddenJobIds([]);
-    }
-  }, [user?.id]);
-
   // The feed reports entitlementUnknown when a signed-in reader's entitlement read failed: the plan is not known,
   // which is the same window as a pending billing read and gets the same silent treatment.
   const [entitlementUnknown, setEntitlementUnknown] = useState<boolean>(false);
@@ -534,10 +504,6 @@ function JobsPageInner() {
   /** Marks a guest's demo as taken, so it runs once per browser and a return visit lands in the one-open state. */
   const GUEST_DEMO_DONE_KEY = "cm.demo.tourDone.v1";
 
-  // Owner's paid feature, 13 Dec: the Hidden Jobs view is Pro-only. Hiding is browser-local (cm_hidden_jobs_<userId>),
-  // so there is no server list to refuse - what has to hold is that a non-Pro reader never sees the hidden view, whether
-  // they opened /jobs?hidden=true directly or the chip set it. proFieldsVisible keeps a Pro reader's view while billing
-  // is still unknown; the effect below closes it the moment billing says Free, and the existing sync then strips the param.
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
   // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
@@ -578,7 +544,6 @@ function JobsPageInner() {
   const proFieldsVisible = isPro && !planUnknown;
   // Both depend on the plan claim above, so they sit below it rather than above the session state it now needs.
   const canOpenJobDetail = isPro && !planUnknown;
-  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone && proFieldsVisible;
   // The grace ending opens the feed for a session that never arrived: bounded, and the same bound the header uses.
   useEffect(() => {
     if (!authPendingGraceOver || user) return;
@@ -1324,7 +1289,6 @@ function JobsPageInner() {
     const qSourceType = params.get("sourceType") || params.get("source") || "";
     const qCompany = params.get("company") || "";
     const qYears = yearsFromUrlParam(params.get("years"));
-    const qHidden = params.get("hidden") === "true";
     const qTab = params.get("tab");
     const qSort = params.get("sort") || params.get("sortBy");
     const qId = params.get("id") || params.get("jobId");
@@ -1375,7 +1339,6 @@ function JobsPageInner() {
     if (qCountry) setSelectedCountryCode(qCountry);
     if (qSourceType) setSelectedSourceType(qSourceType);
     if (qCompany) setSelectedCompany(qCompany);
-    if (qHidden) setViewHiddenJobs(true);
     if (qSort === "match" || qSort === "newest") setSortBy(qSort);
 
     if (qTab === "liked" || qTab === "saved") {
@@ -1462,15 +1425,17 @@ function JobsPageInner() {
     // While readiness is unknown the URL years param is left as is; once known-unavailable it is dropped.
     if (yearsFilterReady !== null) syncParam("years", yearsToUrlParam(effectiveYears));
     syncParam("country", selectedCountryCode);
-    syncParam("hidden", viewHiddenJobs ? "true" : null);
     syncParam("sort", sortBy === "newest" ? "newest" : null);
     syncParam("id", selectedJob?.id || pendingJobIdRef.current || null);
 
-    // Clean up legacy aliases
+    // Clean up legacy aliases. "hidden" is one of them: the Hidden Jobs view is gone from the product (owner,
+    // 26 Dec), so an old shared link or bookmark carrying ?hidden=true is stripped on load instead of sitting in the
+    // address bar naming a view that no longer exists.
     current.delete("liked");
     current.delete("jobId");
     current.delete("sortBy");
     current.delete("q");
+    current.delete("hidden");
 
     const qs = current.toString();
     const newUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
@@ -1495,8 +1460,6 @@ function JobsPageInner() {
     selectedDatePosted,
     selectedExperience,
     remoteOnly,
-    viewHiddenJobs,
-    effectiveViewHiddenJobs,
     sortBy,
     selectedWorkModel,
     selectedSalaryMin,
@@ -1581,7 +1544,6 @@ function JobsPageInner() {
         const qSalaryMin = params.get("salaryMin") || params.get("salary") || "";
       const qSourceType = params.get("sourceType") || params.get("source") || "";
       const qCompany = params.get("company") || "";
-      const qHidden = params.get("hidden") === "true";
       const qTab = params.get("tab");
       const qSort = params.get("sort") || params.get("sortBy");
       const qId = params.get("id") || params.get("jobId");
@@ -1620,7 +1582,6 @@ function JobsPageInner() {
       setSelectedSalaryMin(qSalaryMin);
       setSelectedSourceType(qSourceType);
       setSelectedCompany(qCompany);
-      setViewHiddenJobs(qHidden);
       setSortBy(qSort === "newest" ? "newest" : "match");
 
       if (qTab === "liked" || qTab === "saved") {
@@ -1945,13 +1906,6 @@ function JobsPageInner() {
   // context lands in. That makes a real downgrade the one transition that must still refetch: the rows on screen
   // are the server's Pro rows, and a Free account must not keep reading them. Only a definitive true -> false
   // does it, so the ordinary unknown -> answer path (either way) never fires a second request.
-  // A definitive Free answer closes the hidden view. The chip is locked for Free as well, so this is the second half
-  // of one rule rather than a separate behaviour: no path leaves a non-Pro reader looking at hidden rows.
-  useEffect(() => {
-    if (!isProDefinitive || isPro) return;
-    setViewHiddenJobs(false);
-  }, [isPro, isProDefinitive]);
-
   const prevDefinitiveProRef = useRef<boolean | null>(null);
   useEffect(() => {
     if (!isProDefinitive) return;
@@ -3213,10 +3167,10 @@ function JobsPageInner() {
       selectedExcludedCompanies.length
   );
 
-  // Filtered Jobs based on activeTab, client-side secondary filters, and hidden ids
+  // Filtered Jobs based on activeTab and the client-side secondary filters
   const filteredJobs = useMemo(() => {
     // Demo (owner, 14 Dec): the rows the demo session minted are already scoped to the chosen category and already
-    // unmasked, so the page's own filter pipeline never runs on them - a hidden-job list or a saved filter would
+    // unmasked, so the page's own filter pipeline never runs on them - a saved filter would
     // silently empty the tour. After the pricing return the guest feed's masked rows stay, with the one open row on
     // top, which is the state the funnel exists to end in.
     // Before the demo's own state is known, render nothing rather than the guest feed: the masked rows of a guest feed
@@ -3270,12 +3224,7 @@ function JobsPageInner() {
     // screen - rows the reader was sent disappeared silently, which is the same class of lie as a quiet widening. The
     // server already applied what it could, and every row it served in a fallback says so.
     const applyReaderFilters = !fallbackRows;
-    let result = sourceJobs.filter((job) => {
-      if (effectiveViewHiddenJobs) {
-        return hiddenJobIds.includes(job.id);
-      }
-      return !hiddenJobIds.includes(job.id);
-    });
+    let result = sourceJobs;
 
     // Each of these filters is one the server's ladder can step down. A row the server relaxed to bring in is shown
     // here too - otherwise the page drops exactly the rows that carry the "Broader match" pill, and a filter the
@@ -3373,8 +3322,6 @@ function JobsPageInner() {
     postDemo,
     postDemoFeed.rows,
     resolvedJobsMap,
-    hiddenJobIds,
-    effectiveViewHiddenJobs,
     selectedCountryCode,
     selectedLocation,
     selectedWorkModel,
@@ -3621,7 +3568,6 @@ function JobsPageInner() {
     setSelectedExcludedCompanies([]);
     yearsEpoch.current++;
     setSelectedYears(INHERIT_YEARS);
-    setViewHiddenJobs(false);
     setSortBy("match");
     setPage(1);
     setMobileFiltersOpen(false);
@@ -3648,7 +3594,6 @@ function JobsPageInner() {
       p.delete("sourceType");
       p.delete("source");
       p.delete("company");
-      p.delete("hidden");
       p.delete("sort");
       p.delete("sortBy");
       const qs = p.toString();
@@ -4036,36 +3981,6 @@ function JobsPageInner() {
   };
 
 
-  const handleHideJob = (e: React.MouseEvent, jobId: string) => {
-    e.stopPropagation();
-    // Already hidden: a repeat tap must not push a duplicate id (the count badge counts entries).
-    if (hiddenJobIds.includes(jobId)) return;
-    const updated = [...hiddenJobIds, jobId];
-    setHiddenJobIds(updated);
-    try {
-      const storageKey = getScopedHiddenJobsKey(user?.id);
-      localStorage.setItem(storageKey, JSON.stringify(updated));
-    } catch {}
-    toast.info(
-      "Job hidden from feed",
-      { autoClose: 3000 }
-    );
-  };
-
-  const handleUnhideJob = (e: React.MouseEvent, jobId: string) => {
-    e.stopPropagation();
-    if (!hiddenJobIds.includes(jobId)) return;
-    const updated = hiddenJobIds.filter((id) => id !== jobId);
-    setHiddenJobIds(updated);
-    try {
-      const storageKey = getScopedHiddenJobsKey(user?.id);
-      localStorage.setItem(storageKey, JSON.stringify(updated));
-    } catch {}
-    toast.info(
-      "Job restored to feed",
-      { autoClose: 3000 }
-    );
-  };
 
   // Owner, 14 Dec: the filter half of the guest demo funnel. A tap on any locked filter (everything except
   // category) closes whatever sheet is open and sends the reader to the pricing page.
@@ -4248,7 +4163,6 @@ function JobsPageInner() {
       onRemove: handleClearExcludedSkills,
     },
     { label: "Company", value: selectedCompany },
-    { label: "Hidden jobs", value: effectiveViewHiddenJobs ? "Shown" : "" },
   ].filter((row) => Boolean(row.value));
 
   // One score per job + candidate snapshot + scoring version: remember what each card showed, and give the
@@ -4309,8 +4223,7 @@ function JobsPageInner() {
     (selectedExcludedTitles.length ? 1 : 0) +
     (selectedIncludedCompanies.length ? 1 : 0) +
     (selectedExcludedCompanies.length ? 1 : 0) +
-    (effectiveYears.mode !== "inherit" ? 1 : 0) +
-    (effectiveViewHiddenJobs ? 1 : 0);
+    (effectiveYears.mode !== "inherit" ? 1 : 0);
   const hasActiveFilters = activeFiltersCount > 0;
   // Phone + saved preferences: Filters is the saved-preferences sheet (as in the reference video); its badge counts them.
   const phoneSavedFilters = Boolean(isPhone && user && preferences);
@@ -4384,7 +4297,6 @@ function JobsPageInner() {
     includedCompanies: selectedIncludedCompanies,
     excludedCompanies: selectedExcludedCompanies,
     requiredYears: selectedYears,
-    hidden: effectiveViewHiddenJobs,
     sort: sortBy,
   }), [
     selectedCountryCode,
@@ -4414,8 +4326,6 @@ function JobsPageInner() {
     selectedJobFunction.category,
     selectedJobFunction.section,
     selectedJobFunction.pill,
-    // viewHiddenJobs is not read here; effectiveViewHiddenJobs is, and it is already listed.
-    effectiveViewHiddenJobs,
     sortBy,
   ]);
   filterValuesRef.current = filterValues;
@@ -4506,7 +4416,6 @@ function JobsPageInner() {
     if (patch.salaryMin !== undefined) persistSalaryFloor(String(patch.salaryMin));
     if (patch.sourceType !== undefined) setSelectedSourceType(patch.sourceType);
     if (patch.company !== undefined) setSelectedCompany(patch.company);
-    if (patch.hidden !== undefined) setViewHiddenJobs(patch.hidden);
     if (patch.sort !== undefined) setSortBy(patch.sort);
     // The taxonomy tree writes its own three fields, and this handler used to drop them: the pick arrived, the
     // category chip was cleared by the picker, and nothing replaced it, so a section or pill never reached the URL
@@ -4568,7 +4477,6 @@ function JobsPageInner() {
     if (updated.includedCompanies) setSelectedIncludedCompanies(updated.includedCompanies);
     if (updated.excludedCompanies) setSelectedExcludedCompanies(updated.excludedCompanies);
     if (nextYears) setSelectedYears(nextYears);
-    setViewHiddenJobs(updated.hidden);
     setSortBy(updated.sort);
     // Same drop as the bar's handler, on the drawer's path: the draft carries the tree's three fields
     // (AllFiltersDrawer.tsx:711-713, passed whole at :416) and this handler applied none of them.
@@ -4870,10 +4778,6 @@ function JobsPageInner() {
                   }
                 }}
                 onBack={handleBackToList}
-                onHide={(e) => {
-                  handleHideJob(e || ({ stopPropagation: () => {} } as any), selectedJob.id);
-                  handleBackToList();
-                }}
                 onRetryUnlock={proUnlockFailed ? undefined : () => handleRetryUnlock(selectedJob.id)}
                 isRetryingUnlock={isRetryingUnlock}
                 similarJobs={similarJobs}
@@ -4934,7 +4838,6 @@ function JobsPageInner() {
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
                   activeCount={phoneSavedFilters ? savedPreferenceCount : activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
-                  hiddenCount={hiddenJobIds.length}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
                   // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not.
                   //
@@ -5037,8 +4940,6 @@ function JobsPageInner() {
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
-                  hiddenCount={hiddenJobIds.length}
-                  hideHiddenJobs={isPhone}
                   triggerRef={filtersTriggerRef}
                   isPro={isPro}
                   planUnknown={planUnknown}
@@ -5225,9 +5126,7 @@ function JobsPageInner() {
                         )}
                       </div>
                       <h3 className="text-base font-bold text-[#0F172A]">
-                        {effectiveViewHiddenJobs
-                          ? "No hidden positions"
-                          : (activeTab === "saved" || activeTab === "liked")
+                        {(activeTab === "saved" || activeTab === "liked")
                           ? savedCount === 0
                             ? "No saved jobs yet"
                             : "No saved jobs match your active filters"
@@ -5242,9 +5141,7 @@ function JobsPageInner() {
                           : "No positions currently found"}
                       </h3>
                       <p className="text-xs text-[#475569] max-w-sm mx-auto">
-                        {effectiveViewHiddenJobs
-                          ? "Positions you hide from the feed will appear here so you can unhide them anytime."
-                          : (activeTab === "saved" || activeTab === "liked")
+                        {(activeTab === "saved" || activeTab === "liked")
                           ? savedCount === 0
                             ? "Save roles you're interested in by clicking the bookmark/heart icon on any job card to review them later."
                             : "Try clearing or broadening your filters to view all your saved roles."
@@ -5426,9 +5323,6 @@ function JobsPageInner() {
                               companyPills={companyPills}
                               getTagColorClass={getTagColorClass}
                               formatRelativeTime={arrivalAgeLabel}
-                              handleHideJob={handleHideJob}
-                              isHidden={hiddenJobIds.includes(job.id)}
-                              handleUnhideJob={handleUnhideJob}
                               handleToggleApplied={handleToggleApplied}
                               isApplied={appliedJobIds.includes(job.id)}
                               handleSaveJob={handleSaveJob}
@@ -5631,8 +5525,8 @@ function JobsPageInner() {
                     </div>
                     {/* Owner, 13 Dec: with nothing applied the panel renders nothing. It used to print
                         "No filters applied. Showing all listings in this tab.", which is a claim about the reader's
-                        filters - false beside a list narrowed by entitlement (the Pro-only hidden view) and false for
-                        a reader whose only filters are saved ones. Rows when there are filters, silence when there are none. */}
+                        filters - false for a reader whose only filters are saved ones. Rows when there are filters,
+                        silence when there are none. */}
                     {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedCompanyTypes.length === 0 && appliedIndustries.length === 0 ? null : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map((row) => (

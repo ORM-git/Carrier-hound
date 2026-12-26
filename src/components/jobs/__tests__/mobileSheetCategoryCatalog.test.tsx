@@ -36,14 +36,14 @@ describe("the phone sheet's category select is the catalog", () => {
       calls.push(String(input));
       return new Response(JSON.stringify({ categories: CATALOG }), { status: 200, headers: { "content-type": "application/json" } });
     }) as any;
-    render(<MobileFilterSheet isOpen onClose={() => {}} filters={{ ...filters, countryCode: "IN", jobType: "full-time" }} onApply={() => {}} onResetAll={() => {}} activeCount={0} hiddenCount={0} />);
+    render(<MobileFilterSheet isOpen onClose={() => {}} filters={{ ...filters, countryCode: "IN", jobType: "full-time" }} onApply={() => {}} onResetAll={() => {}} activeCount={0} />);
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     expect(calls[0]).toContain("countryCode=IN");
     expect(calls[0]).toContain("jobType=full-time");
   });
 
   it("offers the catalog's options with the catalog's labels, including the ones the hand-kept nine lacked", async () => {
-    render(<MobileFilterSheet isOpen onClose={() => {}} filters={filters} onApply={() => {}} onResetAll={() => {}} activeCount={0} hiddenCount={0} />);
+    render(<MobileFilterSheet isOpen onClose={() => {}} filters={filters} onApply={() => {}} onResetAll={() => {}} activeCount={0} />);
     const select = screen.getByLabelText("Select Job Category") as HTMLSelectElement;
     await waitFor(() => expect(select.options.length).toBe(CATALOG.length + 1));
     const values = Array.from(select.options).map((o) => o.value);

@@ -13,7 +13,7 @@ import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import type { JobFilterValues } from "@/components/jobs/JobFilterBar";
 
-const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" } as JobFilterValues;
+const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match" } as JobFilterValues;
 
 beforeEach(() => {
   vi.useFakeTimers();

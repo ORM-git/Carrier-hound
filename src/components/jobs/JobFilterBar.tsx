@@ -68,7 +68,6 @@ export interface JobFilterValues {
   excludedCompanies?: string[];
   /** Explicit required-years choice (inherit | any | range). Adapter in jobs/page + service; control owned by the drawer. */
   requiredYears?: ExplicitYears;
-  hidden: boolean;
   sort: "match" | "newest";
 }
 
@@ -89,7 +88,6 @@ interface JobFilterBarProps {
   appliedFilters?: JobFilterValues | null;
   onClearAll: () => void;
   activeCount: number;
-  hiddenCount: number;
   onOpenAllFilters: () => void;
   onOpenMobileFilters: () => void;
   isMobileFiltersOpen: boolean;
@@ -149,7 +147,6 @@ export default function JobFilterBar({
   onChange,
   onClearAll,
   activeCount,
-  hiddenCount,
   onOpenAllFilters,
   onOpenMobileFilters,
   isMobileFiltersOpen,
@@ -885,7 +882,7 @@ export default function JobFilterBar({
           </div>
         </div>
 
-        {/* ROW 2: Work Model, Date Posted, Years of Experience, Min Salary, Source, Company, Hidden Jobs, All Filters */}
+        {/* ROW 2: Work Model, Date Posted, Years of Experience, Min Salary, Source, Company, All Filters */}
         {/* The container keeps its shape - flex flex-wrap items-center - and the chip group inside it does the work
             ROW 1 already does for Sort: it takes flex-1 min-w-0 flex-wrap so it absorbs the width deficit, and All
             Filters stays pinned beside it with shrink-0. Owner, 16 Dec 2026 ("Extra space mat lagao uss all filters
@@ -1403,47 +1400,6 @@ export default function JobFilterBar({
           </div>
           )}
 
-          {/* Hidden Jobs Toggle Chip (Pro-only; owner, 13 Dec - it drew a Lock icon and stayed clickable; for a Free
-              reader it is locked and its tap opens the paywall, owner 14 Dec) */}
-          {locked ? (
-            lockedChip("Hidden Jobs", "Hidden Jobs: Pro feature")
-          ) : planUnknown && !isPro ? null : !isPro ? (
-            <button
-              type="button"
-              disabled
-              aria-label="Hidden Jobs: Pro feature"
-              title="Hidden Jobs is a Pro feature"
-              className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-not-allowed"
-            >
-              <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
-              <span className="whitespace-nowrap">Hidden Jobs</span>
-              {hiddenCount > 0 && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-slate-200 text-slate-700 shrink-0">
-                  {hiddenCount}
-                </span>
-              )}
-            </button>
-          ) : (
-          <button
-            type="button"
-            onClick={() => onChange({ hidden: !filters.hidden })}
-            aria-label="Toggle Hidden Jobs"
-            className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-semibold transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-              filters.hidden
-                ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
-                : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
-            }`}
-          >
-            <Lock className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
-            <span className="whitespace-nowrap">Hidden Jobs</span>
-            {hiddenCount > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-slate-200 text-slate-700 shrink-0">
-                {hiddenCount}
-              </span>
-            )}
-          </button>
-
-          )}
 
           </div>
           {/* All Filters Button (locked for a Free reader: the drawer is a Pro surface, owner 14 Dec) */}
@@ -1642,19 +1598,6 @@ export default function JobFilterBar({
             </span>
           ))}
 
-          {chipFilters.hidden && (
-            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>Viewing Hidden Jobs</span>
-              <button
-                type="button"
-                onClick={() => onChange({ hidden: false })}
-                aria-label="Remove hidden jobs filter"
-                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          )}
 
                     {chipFilters.salaryMin && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">

@@ -36,7 +36,6 @@ function card(job: LiveJob, onLocked = vi.fn(), signedIn = true) {
       companyPills={[]}
       getTagColorClass={() => ''}
       formatRelativeTime={() => ''}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

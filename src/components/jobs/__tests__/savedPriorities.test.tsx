@@ -7,7 +7,7 @@ import SavedPrioritiesNote from "../SavedPrioritiesNote";
 import type { JobFilterValues } from "../JobFilterBar";
 import { savedPrioritiesSummary } from "@/lib/preferences/savedControlDisplay";
 
-const f: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
+const f: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match" };
 afterEach(() => cleanup());
 
 describe("saved priorities context", () => {

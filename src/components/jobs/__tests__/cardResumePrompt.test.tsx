@@ -54,7 +54,6 @@ function renderCard(overrides: Record<string, unknown> = {}, job: LiveJob = base
       companyPills={[]}
       getTagColorClass={() => ""}
       formatRelativeTime={() => ""}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

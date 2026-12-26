@@ -126,7 +126,6 @@ export interface ParsedJobUrlState {
   datePosted: string;
   experience: string;
   remoteOnly: boolean;
-  viewHiddenJobs: boolean;
   sortBy: "newest" | "match";
   activeTab: "recommended" | "saved" | "applied" | "external";
   jobId: string | null;
@@ -143,7 +142,6 @@ export function parseJobUrlParams(searchParamsString: string): ParsedJobUrlState
   const qType = params.get("type") || params.get("jobType") || "";
   const qDate = params.get("datePosted") || params.get("date") || "";
   const qExp = params.get("experience") || params.get("exp") || "";
-  const qHidden = params.get("hidden") === "true";
   const qTab = params.get("tab");
   const qSort = params.get("sort") || params.get("sortBy");
   const qId = params.get("id") || params.get("jobId");
@@ -168,7 +166,6 @@ export function parseJobUrlParams(searchParamsString: string): ParsedJobUrlState
     datePosted: qDate,
     experience: qExp,
     remoteOnly: qRemote,
-    viewHiddenJobs: qHidden,
     sortBy: qSort === "match" ? "match" : "newest",
     activeTab,
     jobId: qId || null,
@@ -204,9 +201,6 @@ export function serializeJobUrlParams(state: Partial<ParsedJobUrlState>): string
   }
   if (state.remoteOnly) {
     params.set("remote", "true");
-  }
-  if (state.viewHiddenJobs) {
-    params.set("hidden", "true");
   }
   if (state.sortBy === "match") {
     params.set("sort", "match");
@@ -678,7 +672,7 @@ async function runSuite() {
   // Test 1: Modern parameters parsing
   console.log("Test 1: Parsing canonical modern URL parameters...");
   const sampleUuid = "11111111-2222-3333-4444-555555555555";
-  const modernQs = `?tab=saved&search=Senior+Engineer&category=engineering&location=Remote&level=Senior&type=Full-time&datePosted=Past+week&experience=5%2B+Years&remote=true&hidden=true&sort=match&id=${sampleUuid}`;
+  const modernQs = `?tab=saved&search=Senior+Engineer&category=engineering&location=Remote&level=Senior&type=Full-time&datePosted=Past+week&experience=5%2B+Years&remote=true&sort=match&id=${sampleUuid}`;
   const modernState = parseJobUrlParams(modernQs);
 
   assert.strictEqual(modernState.activeTab, "saved", "activeTab must be saved");
@@ -690,7 +684,6 @@ async function runSuite() {
   assert.strictEqual(modernState.datePosted, "Past week", "datePosted must match");
   assert.strictEqual(modernState.experience, "5+ Years", "experience must match");
   assert.strictEqual(modernState.remoteOnly, true, "remoteOnly must be true");
-  assert.strictEqual(modernState.viewHiddenJobs, true, "viewHiddenJobs must be true");
   assert.strictEqual(modernState.sortBy, "match", "sortBy must be match");
   assert.strictEqual(modernState.jobId, sampleUuid, "jobId must match UUID");
   console.log("  -> [PASS-LOCAL] Modern parameter parsing verified.");

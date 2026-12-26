@@ -26,19 +26,19 @@ h.transport=async()=>page([fixtureJob(1)],false,1);
 });
 afterEach(()=>{cleanup();window.history.replaceState(null,"","/jobs");});
 it("real Jobs page hides an already-open desktop drawer on phone resize and restores it on desktop",async()=>{
-window.history.replaceState(null,"","/jobs?hidden=true");render(<JobsPage/>);await flush();
+window.history.replaceState(null,"","/jobs");render(<JobsPage/>);await flush();
 fireEvent.click(screen.getByRole("button",{name:"Open all filters drawer"}));await flush();
-expect(screen.getByLabelText("View Hidden Positions toggle")).toBeTruthy();
+expect(screen.getAllByText("Basic Job Criteria").length).toBeGreaterThan(0);
 await act(async()=>{phone=true;listeners.forEach(f=>f());});await flush();
-expect(screen.queryByLabelText("View Hidden Positions toggle")).toBeNull();
-expect(screen.queryByText("Viewing Hidden Jobs")).toBeNull();
+expect(screen.queryByText("Basic Job Criteria")).toBeNull();
 await act(async()=>{phone=false;listeners.forEach(f=>f());});await flush();
-expect(screen.getByLabelText("View Hidden Positions toggle")).toBeTruthy();
+expect(screen.getAllByText("Basic Job Criteria").length).toBeGreaterThan(0);
 });
-it("real phone Jobs URL hidden=true opens ordinary sheet without hidden controls and Apply clears URL state",async()=>{
+it("real phone Jobs: a stale ?hidden=true is inert and is stripped from the address bar",async()=>{
 phone=true;window.history.replaceState(null,"","/jobs?hidden=true");render(<JobsPage/>);await flush();
+expect(window.location.search).not.toContain("hidden=true");
 fireEvent.click(screen.getByRole("button",{name:"Open filter settings"}));await flush();
-expect(screen.queryByLabelText("View Hidden Positions")).toBeNull();
+expect(screen.queryByText(/Hidden Positions|Hidden Jobs/)).toBeNull();
 fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Update"}));await flush();
 expect(window.location.search).not.toContain("hidden=true");
 });

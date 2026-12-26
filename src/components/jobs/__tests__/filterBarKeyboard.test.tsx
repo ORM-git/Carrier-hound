@@ -14,7 +14,7 @@ import JobFilterBar, { JobFilterValues } from "../JobFilterBar";
  */
 
 const base: JobFilterValues = {
-  location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match",
+  location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match",
 };
 
 const renderBar = (over: Partial<JobFilterValues> = {}, opts: { locked?: boolean } = {}) =>
@@ -27,7 +27,6 @@ const renderBar = (over: Partial<JobFilterValues> = {}, opts: { locked?: boolean
       {...(opts.locked ? { onLockedFilterTap: vi.fn(), isPro: false } : {})}
       onClearAll={vi.fn()}
       activeCount={0}
-      hiddenCount={0}
       onOpenAllFilters={vi.fn()}
       onOpenMobileFilters={vi.fn()}
       isMobileFiltersOpen={false}
@@ -49,7 +48,6 @@ const CONTROLS = [
   /Min Salary filter/,
   /Source filter/,
   /Company filter/,
-  /Toggle Hidden Jobs/,
   /Open all filters drawer/,
 ];
 
@@ -76,7 +74,7 @@ describe("the desktop filter bar is operable by keyboard alone", () => {
 
   it("no filter label is bare text in a div: each one lives inside its button", () => {
     renderBar();
-    for (const label of ["Level", "Work model", "Date Posted", "Experience", "Min Salary", "Source", "Company", "Hidden Jobs"]) {
+    for (const label of ["Level", "Work model", "Date Posted", "Experience", "Min Salary", "Source", "Company"]) {
       const text = screen.getAllByText(label)[0];
       expect(text.closest("button"), `${label} is not inside a button`).not.toBeNull();
     }

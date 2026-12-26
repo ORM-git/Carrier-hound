@@ -131,8 +131,7 @@ describe("the demo flag is the only other way out of the lock", () => {
   } as unknown as LiveJob;
   const props = {
     index: 0, isPro: false, isSaved: false, matchScore: null, isRecent: false, postedRelative: null,
-    companyPills: [], getTagColorClass: () => "", formatRelativeTime: () => "",
-    handleHideJob: () => {}, handleToggleApplied: () => {}, handleSaveJob: () => {},
+    companyPills: [], getTagColorClass: () => "", formatRelativeTime: () => "", handleToggleApplied: () => {}, handleSaveJob: () => {},
     handleSelectJob: () => {}, handleLockedAction: () => {},
   };
 

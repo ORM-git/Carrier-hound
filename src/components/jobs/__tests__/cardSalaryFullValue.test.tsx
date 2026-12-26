@@ -48,7 +48,6 @@ function renderCard(job: LiveJob) {
       companyPills={[]}
       getTagColorClass={() => ""}
       formatRelativeTime={() => ""}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

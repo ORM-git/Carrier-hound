@@ -30,7 +30,6 @@ export interface ActiveFilterValues {
   includedCompanies?: string[];
   excludedCompanies?: string[];
   requiredYears?: { mode?: string } | null;
-  hidden?: boolean;
 }
 
 /** "all" is the value both the bar and the route read as "no constraint", so it is not a filter. */
@@ -59,8 +58,7 @@ export function activeFilterGroupCount(values: ActiveFilterValues, opts: { years
     (anyOf(values.excludedTitles) ? 1 : 0) +
     (anyOf(values.includedCompanies) ? 1 : 0) +
     (anyOf(values.excludedCompanies) ? 1 : 0) +
-    (yearsOn && values.requiredYears && values.requiredYears.mode !== "inherit" ? 1 : 0) +
-    (values.hidden ? 1 : 0)
+    (yearsOn && values.requiredYears && values.requiredYears.mode !== "inherit" ? 1 : 0)
   );
 }
 
@@ -90,7 +88,6 @@ export function activeFilterLabels(values: ActiveFilterValues, opts: { yearsOn?:
   if (anyOf(values.includedCompanies)) labels.push("included companies");
   if (anyOf(values.excludedCompanies)) labels.push("excluded companies");
   if (yearsOn && values.requiredYears && values.requiredYears.mode !== "inherit") labels.push("years of experience");
-  if (values.hidden) labels.push("hidden jobs");
   return labels;
 }
 

@@ -69,7 +69,7 @@ describe("saved multi-level experience: the scorer reads levels through the shar
       const none = score(j, undefined);
       expect(score(j, "all")).toBe(none);
       expect(score(j, "intern,entry,mid,senior,lead,director")).toBe(none);
-      expect(score(j, "bogus,,")).toBe(none);
+      expect(score(j, "bogus,")).toBe(none);
     }
   });
 

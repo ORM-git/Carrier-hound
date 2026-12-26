@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { MoreHorizontal, Ban, CheckCircle2, Share2, Flag, Undo2 } from "lucide-react";
+import { MoreHorizontal, CheckCircle2, Share2, Flag, Undo2 } from "lucide-react";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { toast } from "react-toastify";
 import type { LiveJob } from "@/lib/jobs/service";
@@ -9,7 +9,6 @@ import { getCanonicalJobUrl, getReportJobMailto } from "@/components/jobs/JobDet
 
 export interface JobCardMenuProps {
   job: LiveJob;
-  onRemoveFromList: () => void;
   onAlreadyApplied: () => void;
   /** This job already carries the applied mark, so the applied row offers its inverse instead. */
   isApplied?: boolean;
@@ -20,7 +19,6 @@ export interface JobCardMenuProps {
 
 export function JobCardMenu({
   job,
-  onRemoveFromList,
   onAlreadyApplied,
   isApplied = false,
   className = "",
@@ -85,7 +83,7 @@ export function JobCardMenu({
       e.preventDefault();
       e.stopPropagation();
       setFocusedIndex((prev) => {
-        const next = (prev + 1) % 4;
+        const next = (prev + 1) % 3;
         itemRefs.current[next]?.focus();
         return next;
       });
@@ -93,7 +91,7 @@ export function JobCardMenu({
       e.preventDefault();
       e.stopPropagation();
       setFocusedIndex((prev) => {
-        const next = (prev - 1 + 4) % 4;
+        const next = (prev - 1 + 3) % 3;
         itemRefs.current[next]?.focus();
         return next;
       });
@@ -105,8 +103,8 @@ export function JobCardMenu({
     } else if (e.key === "End") {
       e.preventDefault();
       e.stopPropagation();
-      setFocusedIndex(3);
-      itemRefs.current[3]?.focus();
+      setFocusedIndex(2);
+      itemRefs.current[2]?.focus();
     } else if (e.key === "Tab") {
       e.preventDefault();
       e.stopPropagation();
@@ -179,30 +177,13 @@ export function JobCardMenu({
           data-testid="job-card-menu-popover"
           className="absolute right-0 top-full mt-1.5 w-48 bg-white rounded-[12px] shadow-lg border border-[#E2E8F0] p-1.5 z-50 text-left animate-in fade-in zoom-in-95 duration-100"
         >
-          {/* Row 1: Remove From List */}
+
+          {/* Row 1: Already Applied - or its inverse once the mark is set, so a mis-click is not permanent.
+              Same slot, same write, one label: the row says what clicking it does. */}
           <button
             ref={(el) => { itemRefs.current[0] = el; }}
             role="menuitem"
             tabIndex={focusedIndex === 0 ? 0 : -1}
-            data-testid="job-card-menu-item-remove"
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsOpen(false);
-              onRemoveFromList();
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium text-[#1E293B] hover:bg-[#F1F5F9] hover:text-[#0F172A] rounded-lg transition text-left cursor-pointer focus:bg-[#F1F5F9] focus:outline-none"
-          >
-            <Ban className="w-4 h-4 text-[#64748B] shrink-0" />
-            <span>Remove From List</span>
-          </button>
-
-          {/* Row 2: Already Applied - or its inverse once the mark is set, so a mis-click is not permanent.
-              Same slot, same write, one label: the row says what clicking it does. */}
-          <button
-            ref={(el) => { itemRefs.current[1] = el; }}
-            role="menuitem"
-            tabIndex={focusedIndex === 1 ? 0 : -1}
             data-testid="job-card-menu-item-applied"
             type="button"
             onClick={(e) => {
@@ -218,11 +199,11 @@ export function JobCardMenu({
             <span>{isApplied ? "Clear Applied Mark" : "Already Applied"}</span>
           </button>
 
-          {/* Row 3: Share */}
+          {/* Row 2: Share */}
           <button
-            ref={(el) => { itemRefs.current[2] = el; }}
+            ref={(el) => { itemRefs.current[1] = el; }}
             role="menuitem"
-            tabIndex={focusedIndex === 2 ? 0 : -1}
+            tabIndex={focusedIndex === 1 ? 0 : -1}
             data-testid="job-card-menu-item-share"
             type="button"
             onClick={(e) => {
@@ -235,11 +216,11 @@ export function JobCardMenu({
             <span>Share</span>
           </button>
 
-          {/* Row 4: Report Issue */}
+          {/* Row 3: Report Issue */}
           <button
-            ref={(el) => { itemRefs.current[3] = el; }}
+            ref={(el) => { itemRefs.current[2] = el; }}
             role="menuitem"
-            tabIndex={focusedIndex === 3 ? 0 : -1}
+            tabIndex={focusedIndex === 2 ? 0 : -1}
             data-testid="job-card-menu-item-report"
             type="button"
             onClick={(e) => {

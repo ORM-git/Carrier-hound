@@ -155,7 +155,6 @@ export interface UserDetail {
 
 export const NOT_STORED = [
   "Jobs shown, logins, filters, searches and job clicks are recorded only from when the user_events migration is applied and the capture code is live, and only for signed-in users who accepted cookies. Earlier history does not exist.",
-  "Hidden jobs are not recorded.",
   "Page views before the attribution fix (#1044) are mostly stored without a user id and cannot be assigned to a user.",
   "Resume file contents and tailored resume bodies are not shown here by design (metadata only).",
 ];

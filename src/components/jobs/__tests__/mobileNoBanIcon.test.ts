@@ -23,23 +23,24 @@ describe("mobile hide control (item 13)", () => {
     expect(footer).not.toContain('aria-label="Hide position"');
   });
 
-  it("mobile detail strip uses the labeled card menu instead of a ban button", () => {
+  // Owner, 26 Dec 2026: the Hidden Jobs concept is gone from the app, so neither the sticky strip nor the overview
+  // action row carries a hide control any more - the strip keeps Share, the action row keeps Heart/Apply.
+  it("mobile detail strip carries Share, not a ban button or a hide row", () => {
     const strip = between(detail, 'data-testid="mobile-sticky-header-strip"', "MATCH INSIGHTS & TRACKER PANEL");
     expect(strip).not.toContain("<Ban");
-    expect(strip).toContain("<JobCardMenu");
-    expect(strip).toContain("onRemoveFromList={() => onHide()}");
-    expect(strip).toContain('className="-my-1"'); // 44px target without growing the sticky strip
+    expect(strip).not.toContain("onHide");
+    expect(strip).not.toContain("onRemoveFromList");
+    expect(strip).toContain('data-testid="mobile-header-share-button"');
   });
 
-  it("the overview action row intentionally carries the block-icon Hide circle", () => {
+  it("the overview action row carries no block-icon Hide circle", () => {
     const actionRow = between(detail, "w-16 h-16 rounded-2xl", "{/* Mobile pills:");
-    expect(actionRow).toContain("<Ban");
-    expect(actionRow).toContain('aria-label="Hide position"');
-    expect(actionRow).toContain("onHide");
+    expect(actionRow).not.toContain("<Ban");
+    expect(actionRow).not.toContain('aria-label="Hide position"');
+    expect(actionRow).not.toContain("onHide");
   });
 
   it("the menu keeps the labeled hide action and desktop keeps its hide button", () => {
     expect(menu).toContain("Remove From List");
-    expect(detail).toContain('aria-label="Hide position"'); // desktop header (hidden md:flex)
   });
 });

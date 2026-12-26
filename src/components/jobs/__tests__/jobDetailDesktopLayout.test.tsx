@@ -14,7 +14,7 @@ const job = (over: Partial<LiveJob> = {}): LiveJob => ({
   applyUrl: "https://careers.fixture.invalid/1", description: "Needs 5-8 years of product design work.", skills: ["Figma"], ...over,
 });
 const show = (j: LiveJob, isPro = true) =>
-  render(<JobDetailView job={j} candidate={null} user={{ id: "u" } as any} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onToggleApplied={() => {}} onBack={() => {}} onHide={() => {}} />);
+  render(<JobDetailView job={j} candidate={null} user={{ id: "u" } as any} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onToggleApplied={() => {}} onBack={() => {}} />);
 afterEach(cleanup);
 
 describe("desktop detail layout (CM data)", () => {

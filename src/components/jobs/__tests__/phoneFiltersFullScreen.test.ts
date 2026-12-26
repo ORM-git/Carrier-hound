@@ -19,7 +19,7 @@ const base: JobFilterValues = {
   workModel: "",
   datePosted: "",
   sort: "match",
-  hidden: false,
+
   excludedTitles: [],
   includedCompanies: [],
   excludedCompanies: [],

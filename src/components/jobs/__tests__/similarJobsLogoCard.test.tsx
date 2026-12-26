@@ -43,7 +43,6 @@ const show = (similarJobs: LiveJob[], opts: { isPro?: boolean; onSimilarLogoUnre
       onApply={() => {}}
       onToggleApplied={() => {}}
       onBack={() => {}}
-      onHide={() => {}}
       similarJobs={similarJobs}
       onSimilarLogoUnresolved={opts.onSimilarLogoUnresolved}
     />

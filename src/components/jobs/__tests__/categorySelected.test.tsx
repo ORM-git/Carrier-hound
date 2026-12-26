@@ -21,7 +21,7 @@ import JobFunctionPicker from "../JobFunctionPicker";
 import type { JobFilterValues } from "../JobFilterBar";
 
 const filters: JobFilterValues = {
-  location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match",
+  location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match",
 };
 
 const CATALOG = [

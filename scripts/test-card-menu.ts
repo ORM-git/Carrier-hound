@@ -33,7 +33,6 @@ function run() {
     // firstSeenAt. Corrupting formatDesktopPillTime (no longer used) proved nothing.
     jobsPageCode = jobsPageCode.replace(/arrivalAgeLabel\(job\.firstSeenAt\)/g, "formatBrokenPillTime(job.postedAt)");
     jobsPageCode = jobsPageCode.replace(/getCardLabelPills\(job\.jobFunctionSection, job\.jobFunctionCategory\)/g, "getCardLabelPills((job as any))");
-    menuCompCode = menuCompCode.replace(/Remove From List/g, "Delete All");
     menuCompCode = menuCompCode.replace(/Already Applied/g, "");
     menuCompCode = menuCompCode.replace(/navigator\.share/g, "undefinedShare");
     menuCompCode = menuCompCode.replace(/getReportJobMailto/g, "");
@@ -181,17 +180,17 @@ function run() {
     console.log("  [PASS] Meta grid purity: Empty cells stay empty, zero invented defaults");
   }
 
-  // Footer action buttons: Hide, Save, Apply (no AI/Tailor Resume CTA on the Jobs list, at any width)
-  const hasFooterActions = jobsPageCode.includes("handleHideJob") &&
-    jobsPageCode.includes("handleSaveJob") &&
+  // Footer action buttons: Save, Apply (no AI/Tailor Resume CTA on the Jobs list, at any width). Hide is gone with
+  // the Hidden Jobs concept (owner, 26 Dec 2026), so the audit no longer pins it.
+  const hasFooterActions = jobsPageCode.includes("handleSaveJob") &&
     jobsPageCode.includes("Apply");
   const hasNoTailorResumeCta = !jobsPageCode.includes("Tailor Resume");
   if (!hasFooterActions) {
-    failures.push("FOOTER ACTIONS FAIL: Footer action buttons (Hide, Save, Apply) must be present.");
+    failures.push("FOOTER ACTIONS FAIL: Footer action buttons (Save, Apply) must be present.");
   } else if (!hasNoTailorResumeCta) {
     failures.push("FOOTER ACTIONS FAIL: Jobs list must not show a Tailor Resume / AI CTA at any width.");
   } else {
-    console.log("  [PASS] Footer actions: Hide, Save, and Apply buttons preserved; no Tailor Resume/AI CTA on Jobs list");
+    console.log("  [PASS] Footer actions: Save and Apply buttons preserved; no Tailor Resume/AI CTA on Jobs list");
   }
 
   // Right panel preserved (listings-only Job Facts panel or legacy dark match panel)
@@ -244,48 +243,39 @@ function run() {
   }
 
   // -------------------------------------------------------------------------
-  // 6. POPOVER 4 ROWS / ACTIONS
+  // 6. POPOVER 3 ROWS / ACTIONS
   // -------------------------------------------------------------------------
-  // Row 1: Remove From List
-  const hasRemoveAction = menuCompCode.includes('data-testid="job-card-menu-item-remove"') &&
-    menuCompCode.includes("Remove From List") &&
-    menuCompCode.includes("onRemoveFromList");
-  if (!hasRemoveAction) {
-    failures.push("ACTION 1 FAIL: Popover must include 'Remove From List' action wiring to existing hide/remove handler.");
-  } else {
-    console.log("  [PASS] Action 1: 'Remove From List' row calling hide/remove action");
-  }
 
-  // Row 2: Already Applied
+  // Row 1: Already Applied
   const hasAppliedAction = menuCompCode.includes('data-testid="job-card-menu-item-applied"') &&
     menuCompCode.includes("Already Applied") &&
     menuCompCode.includes("onAlreadyApplied");
   if (!hasAppliedAction) {
-    failures.push("ACTION 2 FAIL: Popover must include 'Already Applied' action wiring to existing tracker toggle.");
+    failures.push("ACTION 1 FAIL: Popover must include 'Already Applied' action wiring to existing tracker toggle.");
   } else {
-    console.log("  [PASS] Action 2: 'Already Applied' row calling mark-as-applied and updating count");
+    console.log("  [PASS] Action 1: 'Already Applied' row calling mark-as-applied and updating count");
   }
 
-  // Row 3: Share (navigator.share fallback to clipboard copy)
+  // Row 2: Share (navigator.share fallback to clipboard copy)
   const hasShareAction = menuCompCode.includes('data-testid="job-card-menu-item-share"') &&
     menuCompCode.includes("Share") &&
     menuCompCode.includes("navigator.share") &&
     menuCompCode.includes("copyTextToClipboard") &&
     menuCompCode.includes("toast");
   if (!hasShareAction) {
-    failures.push("ACTION 3 FAIL: Popover must include 'Share' with navigator.share and clipboard copy toast fallback.");
+    failures.push("ACTION 2 FAIL: Popover must include 'Share' with navigator.share and clipboard copy toast fallback.");
   } else {
-    console.log("  [PASS] Action 3: 'Share' row with navigator.share and clipboard copy toast fallback");
+    console.log("  [PASS] Action 2: 'Share' row with navigator.share and clipboard copy toast fallback");
   }
 
-  // Row 4: Report Issue (mailto with prefilled job link)
+  // Row 3: Report Issue (mailto with prefilled job link)
   const hasReportAction = menuCompCode.includes('data-testid="job-card-menu-item-report"') &&
     menuCompCode.includes("Report Issue") &&
     menuCompCode.includes("getReportJobMailto");
   if (!hasReportAction) {
-    failures.push("ACTION 4 FAIL: Popover must include 'Report Issue' row opening mailto with prefilled job details.");
+    failures.push("ACTION 3 FAIL: Popover must include 'Report Issue' row opening mailto with prefilled job details.");
   } else {
-    console.log("  [PASS] Action 4: 'Report Issue' row opening verified mailto support destination");
+    console.log("  [PASS] Action 3: 'Report Issue' row opening verified mailto support destination");
   }
 
   // -------------------------------------------------------------------------

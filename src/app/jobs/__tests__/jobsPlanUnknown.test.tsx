@@ -70,7 +70,6 @@ describe("unknown plan renders no Pro value, and the fact slots blur", () => {
 
     // A Pro-only control is not drawn at all while the plan is unread: no lock, no disabled chip.
     expect(screen.queryByLabelText("Company filter: Pro feature")).toBeNull();
-    expect(screen.queryByLabelText("Hidden Jobs: Pro feature")).toBeNull();
     // A control a Free reader can use stays present and enabled.
     const allFilters = screen.getAllByRole("button", { name: /All Filters/i });
     expect(allFilters.length).toBeGreaterThan(0);
