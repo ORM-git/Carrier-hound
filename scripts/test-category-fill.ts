@@ -69,9 +69,15 @@ async function run() {
   const w = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
   const out = await fillMissingCategories(w.client, { limit: 10 });
   check('the fill writes category_source rules', w.log.updates[0]?.category_source === 'rules', w.log.updates[0]);
-  check('and the update is guarded by category_source is null, which covers both populations', w.log.guards.includes('category_source'), w.log.guards);
+  check('the update guard is the same predicate as the read', w.log.updateFrame === w.log.frame, w.log);
+  check('the update asks for the rows it changed, so an empty update is not a fill', w.log.selects === 1, w.log);
   check('the result reports what it filled', out.filled === 1 && out.scanned === 1, out);
   check('and the per-category tally is recorded', typeof out.byCategory[out.writes[0].category] === 'number', out.byCategory);
+
+  // A row the guard refuses (classified between the read and the write) is counted as unchanged, not as filled.
+  const refused = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }], { updatedRows: 0 });
+  const refusedOut = await fillMissingCategories(refused.client, { limit: 10 });
+  check('a row the guard refuses is not counted as filled', refusedOut.filled === 0 && refusedOut.unchanged === 1, refusedOut);
 
   // ---- 5. A dry run reads and plans but writes nothing --------------------------------------------------
   const dry = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
@@ -83,8 +89,8 @@ async function run() {
   if (failed > 0) process.exit(1);
 }
 
-function makeFakeClient(rows: Array<{ id: string; title: string | null }>) {
-  const log: { limit: number | null; updates: any[]; guards: string[]; frame: string | null } = { limit: null, updates: [], guards: [], frame: null };
+function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts: { updatedRows?: number } = {}) {
+  const log: { limit: number | null; updates: any[]; guards: string[]; frame: string | null; updateFrame: string | null; selects: number } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, selects: 0 };
   const client = {
     from() {
       const q: any = {
@@ -94,7 +100,8 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>) {
           return q;
         },
         or: (expr: string) => {
-          log.frame = expr;
+          if (log.updates.length === 0) log.frame = expr;
+          else log.updateFrame = expr;
           return q;
         },
         eq: () => q,
@@ -108,9 +115,14 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>) {
           log.updates.push(payload);
           const u: any = {
             eq: () => u,
-            is: (col: string) => {
-              log.guards.push(col);
-              return Promise.resolve({ error: null });
+            or: (expr: string) => {
+              log.updateFrame = expr;
+              return u;
+            },
+            select: () => {
+              log.selects++;
+              const count = opts.updatedRows ?? 1;
+              return Promise.resolve({ data: Array.from({ length: count }, (_, i) => ({ id: `r${i}` })), error: null });
             },
           };
           return u;

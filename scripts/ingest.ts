@@ -5766,7 +5766,8 @@ async function main() {
       const categoryFill = await fillMissingCategories(supabase, { limit: CATEGORY_FILL_DEFAULT_LIMIT });
       if (categoryFill.scanned > 0) {
         const failedNote = categoryFill.failed > 0 ? `, ${categoryFill.failed} failed` : '';
-        console.log(`   category fill: ${categoryFill.filled}/${categoryFill.scanned} rows classified, ${categoryFill.leftNull} left null (no title)${failedNote}`);
+        const unchangedNote = categoryFill.unchanged > 0 ? `, ${categoryFill.unchanged} unchanged` : '';
+        console.log(`   category fill: ${categoryFill.filled}/${categoryFill.scanned} rows classified, ${categoryFill.leftNull} left null (no title)${unchangedNote}${failedNote}`);
       }
     } catch (err: any) {
       recordDegradation('category fill', err);
