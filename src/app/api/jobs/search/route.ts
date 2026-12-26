@@ -1498,6 +1498,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     })) {
       verifiedOrderDropped = true; // date-order query now; verified rows go first inside the window below (same as the timeout fallback)
     }
+    // A job-function relation drops the verified order by CONSTRUCTION, not by flag (26 Dec 2026).
+    //
+    // The verified-first keyset is a three-branch rule in cursor.ts with no SQL form, so a pick that keeps that order has
+    // to materialise the whole matching set before the route can order and limit it. Bounding the read and keeping the
+    // order are therefore the same decision, and a bound that depends on SEARCH_SKIP_VERIFIED_FIRST_ENABLED silently
+    // stops working the day that flag is turned off - the reader gets the unbounded call and the 503 back, and nothing
+    // says so. Measured on build 7b62d9dbf38e: a pill-only pick at the default sort answered 503 with
+    // db;dur=0;desc="reads 1 page-1-keyset" on three attempts of three, while the same pick with sortBy=date came back
+    // relation-bounded in db 1,134ms.
+    //
+    // What the reader keeps: the lift is not dropped with the order. `verifiedOrderDropped` re-sorts the returned rows
+    // verified first, stably, keeping date order inside each group (see the sort below), and the cursor is already taken
+    // from the date-last row - the same treatment the timeout fallback has always given a verified-ordered request.
+    // What changes: a verified row older than the returned window no longer leads page 1, which is the trade this route
+    // already makes for every other unindexed filter.
+    if (jobFunctionRelation && matchLeadsWithVerified()) verifiedOrderDropped = true;
     if (boundedRelation) {
       // The function ordered and limited already; a second ORDER BY over its page would be work whose result nothing
       // reads, and an outer LIMIT would be the same limit applied twice.
