@@ -36,3 +36,29 @@ What did produce runs on that head:
 
 So the pattern is worth knowing in both directions: an open or a reopen can silently produce nothing, and a push to the same branch reliably does. If a PR needs a run against current `main`, push the refreshed head rather than reopening the PR, and do not read a reopen as "CI was asked for and passed".
 
+
+## A green reading can be green on files it never compiled (26 Dec 2026)
+
+Two ways a scoped type check passes without having looked at the code. Both were found the same night, in two lanes, on the same class of mistake.
+
+1. **The inherited `include`.** A `tsconfig` written with only `files` set still inherits the repository's own `include`, so tsc compiles the whole app - on this repository that is the full tree on one core, and it dies before it reports anything. The config has to carry `include: []` beside the explicit `files` list.
+2. **The untracked file.** `git diff --name-only` does not list untracked files. A patch applied to a worktree and gated **before it is committed** is therefore gated without the files it adds: five of eight heads in one lane were read that way and came back clean on an incomplete reading. Either commit before gating, or add the untracked half to the list.
+
+The shape that avoids both:
+
+```
+BASE=origin/main
+{ git diff --name-only "$BASE"...HEAD; git ls-files --others --exclude-standard; } \
+  | grep -E '\.(ts|tsx)$' | sed 's|^|  "|; s|$|",|'
+```
+
+with `"include": []` and that list as `"files"` in the config beside it. Reading a committed `HEAD` removes the second trap by construction rather than by care, which is the only version of it worth writing down.
+
+A check that passes because it never looked is the same class of mistake as a cell that passes because it cannot fail. **Prove the gate fails before trusting it** - plant a deliberate type error and confirm it is reported at the exact line, then remove it.
+
+## What a deploy can tell you, and what it cannot (26 Dec 2026)
+
+- **The Cloudflare token in the vault is narrower than its name.** `GET /user/tokens/verify` answers active, and `GET /accounts` returns an empty list - no account-level permission, so every Pages deployments endpoint is unreachable, because each one needs an account id in the path. Pages deployments cannot be listed and a deploy cannot be re-triggered from here. The only re-trigger available is a push, which is the thing not to do while a build is in flight.
+- **`/api/version`, cache-busted, is the only window into whether a deploy happened.** It cannot say why one did not.
+- **A build can take ten and a half minutes and be healthy.** Builds measured on 26 Dec ran from about one and a half to ten and a half minutes; the slow one was not wedged and landed on its own. Do not read a slow build as a broken one, and do not push to "fix" it.
+- **A push to `main` while a build is in flight can supersede that build.** Merge one at a time and confirm `/api/version` between merges. Two merges two and a half minutes apart were enough to have the second build replace the first.
