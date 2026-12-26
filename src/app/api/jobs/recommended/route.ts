@@ -5059,6 +5059,13 @@ async function getHandler(
       // promise of another page for a page that served the window it was already given.
       // A stuck cursor ends the list, except when the read that would have advanced it failed: a failed tail is not
       // evidence of the end, and the client's own press is what asks again (owner, 15 Dec).
+      // Row 444: the fallback's cursor is not conditioned on the walk looking stuck. A page the pool never answered is
+      // "we do not know", and the cursor the client sent is how it asks again - whether or not this page repeated a row
+      // it already had. It sits outside the cursorStuck branch for that reason, and the branch below now names only the
+      // continuation timeout, so nextCursor is assigned once on every path.
+      ...(degradedReason === "pool-timeout-fallback" && searchParams.get("cursor")
+        ? { nextCursor: searchParams.get("cursor") as string }
+        : {}),
       ...(cursorStuck && !(searchParams.get("cursor") && (tailFailed || cursorTerminalFailed || rungReadFailed))
         ? degradedReason === "continuation-timeout" && searchParams.get("cursor")
           // A continuation that did not answer is not evidence of NO PROGRESS either (owner, 16 Dec, measured on the live
@@ -5080,7 +5087,12 @@ async function getHandler(
       // A continuation that never answered is the one case where we KNOW we do not know: hasNextPage false would say
       // "no more rows" to every consumer, including one that never reads the marker. So the marked answer carries true,
       // and the cursor the client holds stays a way to ask (owner, 15 Dec).
-      ...(degradedReason === "continuation-timeout" ? { hasNextPage: true } : {}),
+      // Row 444: a page served from the pool-timeout fallback is the same "we do not know" as a continuation that never
+      // answered. The cheap recent read found one row and the pool never answered, so a short page from it is not
+      // evidence of the end - measured live on 6b27029c5bda: country IN + full-time + remote + senior answered 200 in
+      // 4.75s with x-cm-degraded: pool-timeout-fallback and ONE row, no hasNextPage, and the same URL seventeen seconds
+      // later served 25. The answer keeps the marker, and the client's press asks again.
+      ...(degradedReason === "continuation-timeout" || degradedReason === "pool-timeout-fallback" ? { hasNextPage: true } : {}),
       // Last word on the flag, and it belongs to the reads that did not answer: a tail, terminal or rung read that
       // failed is not evidence that the list ended, so nothing below may dress it as one (owner, 15 Dec). The answer is
       // still marked degraded; the client keeps its cursor and asks again.

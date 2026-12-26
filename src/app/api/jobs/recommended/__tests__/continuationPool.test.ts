@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } 
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { isCompanyMarkRead } from "./jobsReadLabel";
+import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
 // same worker starts from the real default.
@@ -351,4 +352,43 @@ describe("a row with no computed score carries no revision", () => {
       expect(j.scoreRevision, j.id).toBeNull();
     }
   });
+});
+
+describe("a page from the pool-timeout fallback is not the end of the list", () => {
+  /* 26 Dec 2026, live on build 6b27029c5bda: country IN + jobType=full-time + workModel=remote + level=senior answered
+     200 in 4.75s with x-cm-degraded: pool-timeout-fallback and ONE row, no hasNextPage - and the same URL seventeen
+     seconds later served 25 rows with no degraded header. The pool read never answered, so a short page from it is not
+     evidence that the list ended; the reader was told the answer was complete when it was the fallback.
+     The cell is a continuation, because that is the case the route has to get right: a first page has no cursor to hand
+     back, and minting one from a fallback read is a separate question this row does not answer. */
+  it("keeps the marker and hands the cursor back when the cheap read served one row", async () => {
+    const DAY = 86400e3;
+    const anchor = job("t0-anchor", {
+      title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN",
+      remote: true, remote_scope: "remote", job_type: "full-time",
+      posted_at: new Date(base + DAY).toISOString(), created_at: new Date(base + DAY).toISOString(),
+    });
+    const served = job("t0-served", {
+      title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN",
+      remote: true, remote_scope: "remote", job_type: "full-time",
+    });
+    state.tables = {
+      jobs: [anchor, served], jobs_public: [anchor, served], subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
+    };
+    const cursor = await signFeedTailCursor({ at: anchor.posted_at as string, id: "t0-anchor" }, "test-secret");
+    state.poolDelayMs = 4500;
+    try {
+      const { status, body } = await call(`&country=IN&jobType=full-time&workModel=remote&level=senior&cursor=${encodeURIComponent(cursor)}`);
+      expect(body.degraded, `fixture must produce the fallback page, got ${body.degraded}`).toBe("pool-timeout-fallback");
+      expect(status).toBe(200);
+      // The fake answers the cheap read from a plain filter and does not apply the cursor keyset, so this asserts the
+      // row is served rather than the page being exactly that row. What the row is about is the marker and the cursor.
+      expect(ids(body), "the row the cheap read found is served").toContain("t0-served");
+      expect(body.hasNextPage, "a short page from an unanswered read is not the end").toBe(true);
+      expect(body.nextCursor, "the client's next press asks the same question").toBe(cursor);
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  }, 30000);
 });
