@@ -396,39 +396,25 @@ input[type="password"]::-ms-clear {
   }
 }
 
-@container (max-width: 599px) {
-  .chip-jobtype:not(.chip-active) {
-    display: none !important;
-  }
-}
-
 /* Row 2 responsive visibility */
 @container (max-width: 449px) {
-  .chip-date:not(.chip-active) {
-    display: none !important;
-  }
-}
-
-@container (max-width: 599px) {
-  .chip-experience:not(.chip-active) {
-    display: none !important;
-  }
-}
-
-@container (max-width: 779px) {
-  .chip-salary:not(.chip-active) {
-    display: none !important;
-  }
-}
-
-@container (max-width: 899px) {
-  .chip-source:not(.chip-active) {
-    display: none !important;
-  }
+  .chip-date:not(.chip-active),
+  .chip-jobtype:not(.chip-active),
+  .chip-experience:not(.chip-active),
+  .chip-salary:not(.chip-active),
+  .chip-source:not(.chip-active),
   .chip-company:not(.chip-active) {
     display: none !important;
   }
 }
+
+/* Every desktop pill lays out at every desktop width (26 Dec 2026). Five rules used to hide an inactive pill once the
+   bar's container fell under a width - Job type and Experience under 600px, Min Salary under 780px, Source and Company
+   under 900px - to keep the bar to two rows. Nothing replaced them: no overflow control, no "more" mark. So at a 1024px
+   window (a container between 450 and 599px) Experience, Min Salary, Source and Company had no layout box at all, and at
+   1280 Source and Company had none; they were in the DOM, unreachable, and nothing said they existed (owner's walk,
+   26 Dec). The bar is flex-wrap, so they now wrap onto another row instead. Under 450px (the phone) every one of
+   them stays hidden exactly as before: there the Filters sheet is the entry point. */
 
 
 /* ---------------------------------------------------------------------------------------------------------------
