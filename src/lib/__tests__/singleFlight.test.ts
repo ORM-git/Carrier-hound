@@ -86,6 +86,12 @@ describe("singleFlight adoption on the shared TTL-miss paths", () => {
       src.indexOf("export async function GET")
     );
     expect(compute).toContain("memoryCache = {");
-    expect(read("src/lib/jobs/radarAggregate.ts")).toContain("from('ingest_runs')");
+    // The radar's freshness stamp must still come from the newest completed ingest. Since 26 Dec that read lives in
+    // the shared module - one definition for the radar gate and the facet snapshot - so the pin follows the seam
+    // instead of the file it used to sit in. Deleting it would let the aggregate date itself from anything.
+    expect(read("src/lib/jobs/radarAggregate.ts")).toContain(
+      'import { newestCompletedIngest } from "@/lib/jobs/ingestFreshness"'
+    );
+    expect(read("src/lib/jobs/ingestFreshness.ts")).toContain("from('ingest_runs')");
   });
 });
