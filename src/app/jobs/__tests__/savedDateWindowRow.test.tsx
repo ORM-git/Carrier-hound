@@ -14,7 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, resetHarness } from "./jobsHarness";
 
-const session = vi.hoisted(() => ({ save: vi.fn(async () => undefined) }));
+// The mock declares its arguments so `mock.calls` is a tuple of that shape: an untyped `vi.fn()` makes `calls` an empty
+// tuple, and reading [0] off it is TS2493 rather than a value.
+const session = vi.hoisted(() => ({
+  save: vi.fn(async (_prefs: Record<string, any>, _userId?: string) => undefined),
+}));
 vi.mock("@/lib/auth/session", async () => {
   const base = await (await import("./jobsHarness")).sessionMock();
   return { ...base, saveUserPreferences: session.save };
