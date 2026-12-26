@@ -13,7 +13,7 @@ import { cityLabel, locationSummary } from "@/lib/jobs/locationParts";
 import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
-import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/displayScore";
+import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";

@@ -7,6 +7,7 @@ import { boostBelow80, displaySumScore } from "@/lib/matcher/scoring";
 
 export { boostBelow80 };
 import { normalizeSkillList } from "./skillKey";
+import { SHARE_KEYS } from "./shareKeys";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
 
 /**
@@ -170,20 +171,9 @@ export interface MatchBreakdown {
 // The four tile maxima, from SCORE_PART_MAX in recommendations.ts.
 const BREAKDOWN_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, recency: 5 } as const;
 
-/**
- * Every key a share can carry, in the order a surface draws them. Exported because the renderers iterate it: a surface
- * with its own copy of this list draws fewer bars than the number has parts, which is the defect the share model exists
- * to remove (26 Dec 2026, the title's credit).
- */
-export const SHARE_KEYS = ["skills", "experience", "seniority", "industry", "role"] as const;
-/** The word each share is drawn under. One place, so a key cannot reach a panel without a label. */
-export const SHARE_LABELS: Record<(typeof SHARE_KEYS)[number], string> = {
-  skills: "Skills",
-  experience: "Experience",
-  seniority: "Seniority",
-  industry: "Industry",
-  role: "Role",
-};
+// The key list lives in its own module: a client component importing it from here would drag the ranking and resume
+// graph into the browser bundle, and the allow-list boundary cell says so. Re-exported for the server-side callers.
+export { SHARE_KEYS, SHARE_LABELS } from "./shareKeys";
 /**
  * The per-part shares as whole numbers that add up to `total`: floor each, then hand the leftover points to the parts
  * with the largest remainders. Rounding each part on its own would leave the bars a point away from the number, which

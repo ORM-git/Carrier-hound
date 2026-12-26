@@ -11,7 +11,7 @@ function applyLinkTitle(applyUrl: string | null | undefined): string {
     : `${label}. Initial URL only; ownership and redirects not verified.`;
 }
 import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
-import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/displayScore";
+import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
 import { descriptionStateOf } from "@/lib/jobs/descriptionRead";
 
 import { copyTextToClipboard } from "@/lib/clipboard";
