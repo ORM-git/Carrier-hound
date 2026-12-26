@@ -3,11 +3,12 @@ import { rowSkillsForIngest } from "../rowSkills";
 import { extractJobSkills } from "../../jobs/skillExtraction";
 
 /**
- * The live write path writes only what the title supports (13 Dec 2026).
+ * The `titleOnly` OPTION, not the ingest default (26 Dec 2026).
  *
- * Measured on 50 rows written by the full extractor: about one in four skills wrong, every one from body text. The
- * skills filter is live, so a wrong skill excludes a job a reader should have seen. Thin and precise beats full and
- * wrong until the body classifier is fixed.
+ * The ingest read only the title from 13 Dec, after a 50-row sample found about one in four skills wrong and every one
+ * of them from body text. That trade is over: the body gates are what changed, and `rowSkillsForIngest` reads the body
+ * again. The option itself stays, for a caller that must not read a body at all, and this file pins its behaviour and
+ * the coverage it reports - it no longer describes what the live write path does.
  */
 describe("rowSkillsForIngest", () => {
   it("keeps a skill the title supports", () => {

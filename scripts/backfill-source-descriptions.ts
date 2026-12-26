@@ -163,6 +163,8 @@ function buildSourceId(type: string, target: string): string {
 interface StoredRow {
   id: string;
   source_job_id: string | null;
+  /** The employer, so the employer-mention gate can fire when the late body is read for skills (26 Dec 2026). */
+  company: string | null;
   description: string | null;
   /** Whether a job_descriptions row exists at all (its text may still be empty). */
   hasDescriptionRow: boolean;
@@ -305,7 +307,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title, posted_at, scoring_inputs, category, description')
+      .select('id, source_job_id, title, posted_at, scoring_inputs, category, description, company')
       .eq('source_id', sourceId)
       .eq('is_active', true)
       // Ordered by id: PostgREST has no stable order without one, and an unordered range over a board
@@ -313,7 +315,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
       .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
     if (error) throw new Error(`jobs read failed for ${sourceId}: ${error.message}`);
-    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null; description: string | null }>;
+    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null; description: string | null; company: string | null }>;
     for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: r.description ?? null, hasDescriptionRow: false });
     if (rows.length < pageSize) break;
     from += pageSize;
@@ -364,27 +366,32 @@ async function writePostedAt(supabase: SupabaseClient, fills: Array<{ id: string
  * fields and dropped `scoring_inputs`, so the fill's guard read undefined in every real run and re-derived a value for
  * rows that already had one. A test that hands writeDescriptions a hand-built row cannot see that; this can.
  */
-export function descriptionUpdatesFor(
-  jobs: ReadonlyArray<{ source_job_id?: string | null; description?: string | null }>,
-  stored: Map<string, StoredRow>
-): Array<{
+/**
+ * One row shape for everything this script hands to `rowSkillsForIngest` (26 Dec 2026).
+ *
+ * It exists because the same shape was written out three times - the return type, the local array, and
+ * `writeDescriptions`'s parameter - and adding a field to two of the three is what three CI rounds found. One type, and
+ * every literal typed against it, so a field cannot be added at one call site and missed at another.
+ */
+export interface DescriptionUpdate {
   id: string;
   title: string;
   description: string;
   hasDescriptionRow: boolean;
   storedText: string | null;
+  /** The value already stored, so the late-body fill can skip a row that has one instead of re-deriving it. */
   scoring_inputs?: unknown;
+  /** The row's category, which the derivation reads. */
   category?: string | null;
-}> {
-  const updates: Array<{
-    id: string;
-    title: string;
-    description: string;
-    hasDescriptionRow: boolean;
-    storedText: string | null;
-    scoring_inputs?: unknown;
-    category?: string | null;
-  }> = [];
+  /** The employer, so the employer-mention gate can fire on the skills derived from a late body. */
+  company?: string | null;
+}
+
+export function descriptionUpdatesFor(
+  jobs: ReadonlyArray<{ source_job_id?: string | null; description?: string | null }>,
+  stored: Map<string, StoredRow>
+): DescriptionUpdate[] {
+  const updates: DescriptionUpdate[] = [];
   for (const job of jobs) {
     if (hasNoBodyAtAll(job.description)) continue;
     const row = stored.get(job.source_job_id ?? '');
@@ -399,6 +406,8 @@ export function descriptionUpdatesFor(
       // Carried, not rebuilt: the fill's guard reads this, and an undefined here made the guard a no-op in a real run.
       scoring_inputs: row.scoring_inputs,
       category: row.category,
+      // The employer, so the employer-mention gate can fire when the late body is read for skills (26 Dec 2026).
+      company: row.company,
     });
   }
   return updates;
@@ -406,17 +415,7 @@ export function descriptionUpdatesFor(
 
 export async function writeDescriptions(
   supabase: SupabaseClient,
-  updates: Array<{
-    id: string;
-    title: string;
-    description: string;
-    hasDescriptionRow: boolean;
-    storedText: string | null;
-    /** The value already stored, so the late-body fill can skip a row that has one instead of re-deriving it. */
-    scoring_inputs?: unknown;
-    /** The row's category, which the derivation reads; dropped before this, so the fill always saw undefined. */
-    category?: string | null;
-  }>
+  updates: DescriptionUpdate[]
 ): Promise<number> {
   let written = 0;
   // One row per job_id: a board can return the same posting twice (two locations under one requisition
@@ -496,7 +495,7 @@ export async function writeDescriptions(
     // actually took a body.
     for (const u of batch) {
       if (!wrote.has(u.id)) continue;
-      const skills = rowSkillsForIngest({ title: u.title, description: u.description });
+      const skills = rowSkillsForIngest({ title: u.title, description: u.description, company: u.company });
       const { error: skillErr } = await supabase.from('jobs').update({ skills }).eq('id', u.id);
       if (skillErr) console.error(`   skills update failed for ${u.id}: ${skillErr.message}`);
       // The score's inputs are derived from the body too, and a row whose body only arrives here kept a body and no

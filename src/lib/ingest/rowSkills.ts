@@ -20,6 +20,12 @@ export interface IngestSkillSource {
   title?: string | null;
   description?: string | null;
   skills?: unknown;
+  /**
+   * The employer, when the caller knows it. Rule 3 rejects a skill whose only sentence names the employer
+   * ("About Docker" on a Docker posting, "companies that Eye Security protects"), and it cannot do that without the
+   * name. Optional so every existing caller still compiles; every ingest caller passes it (26 Dec 2026).
+   */
+  company?: string | null;
 }
 
 /** Adapter skills if any, else deterministic extraction from title + description. */
@@ -34,5 +40,8 @@ export function rowSkillsForIngest(job: IngestSkillSource): string[] {
   // neighbouring function ("at the intersection of Product Management" -> Product Management). Until the body
   // classifier is fixed, this path writes what the title supports and leaves the rest null, because a wrong skill
   // makes the live skills filter exclude a job a reader should have seen.
-  return extractJobSkills({ title: job.title, description: job.description }, { titleOnly: true }).skills;
+  // The body is read again (26 Dec 2026). Title-only was the 13 Dec trade while the body extractor wrote about one
+  // skill in four wrong; the gates above are what makes the body safe to read, and #3453's six-line change is this one.
+  // The employer's name goes with it, because the employer-mention gate cannot fire on the ingest path without it.
+  return extractJobSkills({ title: job.title, description: job.description, company: job.company }).skills;
 }
