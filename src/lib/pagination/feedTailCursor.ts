@@ -49,7 +49,7 @@ const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
 /** The names a cursor may carry: 8 characters each, so 100 of them keep the query string under 1,000 characters. */
 export const FEED_TAIL_SERVED_MAX = 100;
-/** shortcut: 200 held names, 1,600 characters. A longer list loses its oldest rows; raise it if a live list needs more. */
+/** 200 held names, 1,600 characters. When the list is full, a page ends before the next row that it would have to name. */
 export const FEED_TAIL_HELD_MAX = 200;
 const FEED_TAIL_NAMES = new RegExp(`^((?:[0-9a-f]{8}){0,${FEED_TAIL_SERVED_MAX}})(?:-((?:[0-9a-f]{8}){1,${FEED_TAIL_HELD_MAX}}))?$`);
 /** The names segment: `served`, then `-held` when there is any. Empty when there is neither. */

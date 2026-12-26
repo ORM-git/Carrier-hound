@@ -18,7 +18,7 @@ import { isCompanyMarkRead as isCompanyMark } from "./jobsReadLabel";
 
 afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failRead: null as null | ((size: number) => boolean) }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failRead: null as null | ((size: number) => false | "error" | "no row list"), reads: [] as Array<{ size: number; calls: string[] }> }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -41,12 +41,23 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
-      if (table.startsWith("jobs") && !isCompanyMarkRead && range && state.failRead?.(range[1] - range[0] + 1)) return { data: null, error: { message: "read failed" } };
+      const size = range ? range[1] - range[0] + 1 : 0;
+      if (table.startsWith("jobs") && !isCompanyMarkRead && range) state.reads.push({ size, calls });
+      const failure = table.startsWith("jobs") && !isCompanyMarkRead && range && state.failRead?.(size);
+      if (failure) return { data: null, error: failure === "error" ? { message: "read failed" } : null };
       if (range) data = data.slice(range[0], range[1] + 1);
       return { data, error: null };
     };
+    const calls: string[] = [];
     const b: any = new Proxy({}, {
       get(_t, prop) {
+        const step = stepOf(prop);
+        return typeof step === "function" && ["eq", "in", "or", "not", "gte", "gt", "lt", "lte", "is", "ilike"].includes(String(prop))
+          ? (...args: any[]) => { calls.push(`${String(prop)}(${JSON.stringify(args)})`); return (step as any)(...args); }
+          : step;
+      },
+    });
+    const stepOf = (prop: string | symbol): any => {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         if (prop === "select") return (cols: string) => ((isCompanyMarkRead = isCompanyMarkRead || isCompanyMark(cols)), b);
         if (prop === "eq") return (c: string, v: unknown) => ((isCompanyMarkRead = isCompanyMarkRead || c === "id"), preds.push((r) => r[c] === v), b);
@@ -65,8 +76,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
         return () => b;
-      },
-    });
+    };
     return b;
   }
   const client = {
@@ -113,8 +123,8 @@ type Page = {
   degraded: string | null;
 };
 
-const onePage = async (qs: string, cursor: string | null, pageSize: number): Promise<Page & { body: any }> => {
-  const url = `http://localhost/api/jobs/recommended?pageSize=${pageSize}&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+const onePage = async (qs: string, cursor: string | null, pageSize: number, page = 1): Promise<Page & { body: any }> => {
+  const url = `http://localhost/api/jobs/recommended?pageSize=${pageSize}&page=${page}${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
   const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
   const body = await res.json();
   return {
@@ -405,22 +415,26 @@ describe("a rung keeps its walk until its own read runs dry", () => {
   // The held list is full long before these walks end. Nothing may be lost for that, wherever the employer's jobs are.
   const writers = (n: number, employer: (i: number) => string | null) => Array.from({ length: n }, (_, i) =>
     job(UID(300 + i), { title: "Content Writer", category: "writing", ...india, company: employer(i) ?? `co${i}`, company_id: employer(i) ?? `co${i}`, posted_at: at(i) }));
-  /** The walk as the page makes it: it stops when a page promises no other. Each row once, three to an employer a page. */
-  const walkAll = async (rows: any[], beforePage: (held: number) => void = () => {}) => {
-    serve(rows);
+  /** The walk as the page makes it: the page number goes up with the cursor, and it stops when a page promises no other. Each row once, three to an employer a page. */
+  const walkAll = async (rows: any[], beforePage: (held: number) => void = () => {}, saved = "") => {
+    serve(rows, saved ? state.tables.user_preferences[0] : {});
     const employer = new Map(rows.map((r: any) => [r.id, r.company_id]));
     const ids: string[] = [];
     let cursor: string | null = null;
     let peak = 0;
+    let page = 1;
     for (let n = 0; n < 400; n++) {
       beforePage(cursor ? parseFeedTailCursor(cursor)?.held?.length ?? 0 : 0);
-      const p: Page = await onePage("&location=India&category=writing", cursor, 25);
+      const p: Awaited<ReturnType<typeof onePage>> = await onePage("&location=India&category=writing", cursor, 25, page);
+      if (p.body.error) continue; // a failed page is asked for again, with the same cursor
       const count = new Map<string, number>();
       for (const id of p.ids) count.set(employer.get(id)!, (count.get(employer.get(id)!) ?? 0) + 1);
-      expect(Math.max(0, ...count.values())).toBeLessThanOrEqual(3);
+      // A page whose own read did not answer shows the pool's rows again, as it does today: those can break the limit.
+      if (!p.degraded) expect(Math.max(0, ...count.values())).toBeLessThanOrEqual(3);
       ids.push(...p.ids);
       if (!p.hasNextPage) break;
       // An answer that promises more and carries no cursor asks for the same page again.
+      if (p.nextCursor && p.nextCursor !== cursor) page++;
       cursor = p.nextCursor ?? cursor;
       peak = Math.max(peak, parseFeedTailCursor(cursor!)?.held?.length ?? 0);
     }
@@ -457,13 +471,62 @@ describe("a rung keeps its walk until its own read runs dry", () => {
     } finally { delete process.env.RECOMMENDED_POOL_ROWS; }
   }, 30000);
 
+  // 100 jobs, half from one employer. 200 newer ones push the held jobs out of the pool, whose reads are 60 rows, and 100
+  // more where the eligibility clause is left to the filter after the read.
+  const pushOut = async (qs: string, failFirst: boolean) => {
+    process.env.RECOMMENDED_POOL_ROWS = "60";
+    const rows = writers(100, (i) => (i % 2 ? "big" : null));
+    const newer = Array.from({ length: 200 }, (_, i) =>
+      job(UID(900 + i), { title: "Content Writer", category: "writing", ...india, company: `new${i}`, company_id: `new${i}`, posted_at: at(-1 - i) }));
+    let arrived = false;
+    let failed = 0;
+    state.reads = [];
+    try {
+      const { missing } = await walkAll(rows, (held) => {
+        if (held >= 15 && !arrived) { arrived = true; state.reads = []; serve([...newer, ...rows], state.tables.user_preferences[0]); }
+        state.failRead = failFirst ? (size) => (size === 200 && failed === 0 && ++failed ? "no row list" : false) : null;
+      }, qs);
+      return { arrived, missing, failed };
+    } finally { state.failRead = null; delete process.env.RECOMMENDED_POOL_ROWS; }
+  };
+
+  it("a recovery read that answers with no row list is unknown, and the held jobs stay", async () => {
+    expect(await pushOut("", true)).toEqual({ arrived: true, missing: 0, failed: 1 });
+  }, 30000);
+
+  it.each([[12], [22]])("a read below the cursor that fails on both tries loses nothing on page %s", async (failOn) => {
+    let asked = 0;
+    let failed = 0;
+    try {
+      const { missing } = await walkAll(writers(300, (i) => (i % 10 ? "big" : null)), () => {
+        asked++;
+        state.failRead = asked === failOn ? (size) => (size === 26 && ++failed ? "error" : false) : null;
+      });
+      expect([failed, missing]).toEqual([2, 0]);
+    } finally { state.failRead = null; }
+  }, 60000);
+
+  it.each([["one read", ""], ["two arms", "true"]])("the recovery read asks for the rows the pool read asks for, below it (%s)", async (_name, flag) => {
+    if (flag) process.env.CM_COUNTRY_EQUALITY_ONLY = flag;
+    try {
+      state.tables.user_preferences = [{ ...state.tables.user_preferences[0], locations: ["India"], country: "IN" }];
+      expect(await pushOut("saved", false)).toMatchObject({ arrived: true, missing: 0 });
+      // The predicates, without the keyset and without the bound that a full country arm puts on the remote arm.
+      const shape = (calls: string[]) => calls.filter((c) => !c.startsWith('gte(["posted_at"') && !/^(or|not)\(\["posted_at\.lt\./.test(c) && !/^or\(\["and\(posted_at\.is\.null/.test(c)).sort().join("\n");
+      const recovery = new Set(state.reads.filter((r) => r.size === 200).map((r) => shape(r.calls)));
+      const pool = new Set(state.reads.filter((r) => r.size === 160).map((r) => shape(r.calls)));
+      expect(recovery.size).toBe(flag ? 2 : 1);
+      expect(recovery).toEqual(pool);
+    } finally { delete process.env.CM_COUNTRY_EQUALITY_ONLY; }
+  }, 30000);
+
   it.each([["while it holds jobs back", 1], ["while it serves the held jobs", -1]])("a pool read that fails %s loses none", async (_name, direction) => {
     let failed = 0;
     let before = 0;
     try {
       const { missing } = await walkAll(writers(150, (i) => (i % 2 ? "big" : null)), (held) => {
         // Every read of the pool's size fails, for two pages.
-        state.failRead = held > 10 && (held - before) * direction >= 0 && failed < 2 ? (size) => size >= 200 : null;
+        state.failRead = held > 10 && (held - before) * direction >= 0 && failed < 2 ? (size) => size >= 200 && "error" : null;
         if (state.failRead) failed++;
         before = held;
       });
