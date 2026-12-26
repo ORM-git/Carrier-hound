@@ -36,7 +36,39 @@ export const EXPERIENCE_LEVEL_LABELS: Record<CanonicalExperienceLevel, string> =
 // Existing title keywords (unchanged from the pre-multi-select server/client heuristic).
 const LEAD_KEYWORDS = ["staff", "principal", "lead"] as const;
 const SENIOR_KEYWORDS = ["senior", "sr."] as const;
-const ENTRY_KEYWORDS = ["junior", "entry", "associate"] as const;
+// trainee and graduate (26 Dec 2026): "Graduate Engineer Trainee" fired nothing and fell to mid. A stronger level word in
+// the same title still wins, because lead and senior are tried first.
+const ENTRY_KEYWORDS = ["junior", "entry", "associate", "trainee", "graduate"] as const;
+
+/**
+ * Literal phrases in which a level keyword names a function, not a rank (26 Dec 2026). Matching stays SUBSTRING on
+ * purpose: measured over a clean 1,000-row lead slice, 80 rows were Leader, Leadership or Teamlead and 3 were plural
+ * "Crew Leads", all correctly lead, against 9 wrong (8 staffing, 1 "Leads Generation") - word boundaries would move
+ * about 83 right rows out of lead to fix 9. So a keyword counts unless the title also carries one of its phrases here.
+ * principal is the one conditional entry: it names a rank (Principal Scientist, Principal Engineer) unless the same
+ * title carries a school word. "high school" rather than bare "high", which would sweep "Principal Engineer, High
+ * Performance Computing". "associated" is left out: no measured title needed it.
+ *
+ * Not covered, on purpose or for lack of a measured case:
+ *   - a title that carries BOTH senses ("Team Lead, Lead Generation") loses the rank: the phrase vetoes the keyword
+ *     for the whole title, because a substring filter cannot tell which occurrence it matched;
+ *   - other institutional senses of staff ("Staff Nurse", "Staff Writer", "Staff Accountant") stay lead;
+ *   - other school words ("Head Teacher", "college", "university", "campus") do not make principal a school principal;
+ *   - graduate inside a longer word ("Postgraduate", "Undergraduate") counts as entry;
+ *   - "Associate Director" is director and "Senior Associate" is senior, as before: priority, not this list, decides.
+ */
+const KEYWORD_NEGATIVE_CONTEXT: Readonly<Record<string, readonly string[]>> = {
+  staff: ["staffing"],
+  lead: ["pleading", "lead generation", "leads generation", "lead gen"],
+  entry: ["data entry", "re-entry", "reentry"],
+  principal: ["school", "elementary", "high school", "academy", "education"],
+};
+
+/** The client half of a keyword: present as a substring, and none of its negative phrases in the same title. */
+function titleHasKeyword(lowerTitle: string, word: string): boolean {
+  if (!lowerTitle.includes(word)) return false;
+  return !(KEYWORD_NEGATIVE_CONTEXT[word] ?? []).some((phrase) => lowerTitle.includes(phrase));
+}
 const INTERN_JOB_TYPE = "internship";
 // Whole-word title phrases (same set the seniority backfill uses). Regex-matched, never substring-matched.
 const DIRECTOR_PHRASES = ["director", "vp", "vice president", "head of", "chief"] as const;
@@ -154,7 +186,7 @@ export function resolveEffectiveLevel(
   return undefined;
 }
 
-const hasAny = (text: string, words: readonly string[]) => words.some((w) => text.includes(w));
+const hasAny = (text: string, words: readonly string[]) => words.some((w) => titleHasKeyword(text, w));
 
 /** True for a Director / Executive title (whole-word director, vp, vice president, head of, chief). */
 export function isDirectorTitle(title?: string | null): boolean {
@@ -196,8 +228,23 @@ export function matchesExperienceLevelFilter(
 }
 
 // --- Server clauses (PostgREST logic-tree syntax), built only from the constants above ---------
-const anyTitle = (words: readonly string[]) => `or(${words.map((w) => `title.ilike.%${w}%`).join(",")})`;
-const noTitle = (words: readonly string[]) => words.map((w) => `title.not.ilike.%${w}%`).join(",");
+// The server half of titleHasKeyword, one keyword at a time: substring present AND none of its phrases; and its exact
+// negation, substring absent OR one of its phrases present. noTitle is the negation of anyTitle by construction, so a
+// title the positive arm refuses is never refused by the negative arms too ("Staffing Coordinator" lands in mid).
+const keywordArm = (w: string): string => {
+  const phrases = KEYWORD_NEGATIVE_CONTEXT[w] ?? [];
+  return phrases.length === 0
+    ? `title.ilike.%${w}%`
+    : `and(title.ilike.%${w}%,${phrases.map((p) => `title.not.ilike.%${p}%`).join(",")})`;
+};
+const notKeywordArm = (w: string): string => {
+  const phrases = KEYWORD_NEGATIVE_CONTEXT[w] ?? [];
+  return phrases.length === 0
+    ? `title.not.ilike.%${w}%`
+    : `or(title.not.ilike.%${w}%,${phrases.map((p) => `title.ilike.%${p}%`).join(",")})`;
+};
+const anyTitle = (words: readonly string[]) => `or(${words.map(keywordArm).join(",")})`;
+const noTitle = (words: readonly string[]) => words.map(notKeywordArm).join(",");
 // NULL job_type is "not internship" (a bare neq would drop NULL rows).
 const NOT_INTERN = `or(job_type.is.null,job_type.neq.${INTERN_JOB_TYPE})`;
 // Whole-word director match, one condition per phrase (PostgREST imatch, explicit ASCII boundaries).
