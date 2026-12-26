@@ -387,7 +387,15 @@ function parseNumericAmounts(text: string, currency: string): number[] {
 
   // Normalize range separators and commas
   // First, strip isolated 401(k) and year-like keywords
-  let clean = stripRetirementMentions(text)
+  // Row 218: a range that states its scale once ("INR 2.5-4L", "Rs 3-5 lakh") came back as nothing, because the first
+  // number carries no suffix and a bare 2.5 is not a salary. The scale belongs to the whole range, so it is written onto
+  // both ends before anything parses them: "2.5-4L" reads as "2.5L-4L" and every existing path then sees a normal range.
+  const withStatedScale = (value: string) =>
+    value.replace(
+      /(\d+(?:\.\d+)?)\s*([-\u2013\u2014])\s*(\d+(?:\.\d+)?)\s*(k|lac|lakh|lakhs|l|m|cr|crores|crore)\b/gi,
+      (_all, low, dash, high, unit) => `${low}${unit}${dash}${high}${unit}`
+    );
+  let clean = stripRetirementMentions(withStatedScale(text))
     .replace(/\u0000\d+\u0000/g, '')
     .replace(/\b(?:since|founded\s+in|class\s+of|expected\s+graduation)\s*20\d\d\b/gi, '');
 
