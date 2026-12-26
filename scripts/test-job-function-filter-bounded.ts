@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { keysetAfterFilter } from "../src/lib/pagination/cursor";
+import { shouldSkipVerifiedFirst } from "../src/lib/jobs/skipVerifiedFirst";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failures = 0;
@@ -209,6 +210,35 @@ check(
   "and the outer ORDER BY / LIMIT / RANGE stands down for the bounded relation",
   /if \(boundedRelation\) \{[\s\S]{0,400}?relation-bounded/.test(route),
   "the function already ordered and limited; a second ORDER BY over its page is work nothing reads"
+);
+
+// ---------------------------------------------------------------------------------------------------------------
+// The gate the bound hangs on (26 Dec 2026).
+// ---------------------------------------------------------------------------------------------------------------
+// boundedRelation is Boolean(jobFunctionRelation) && !matchLeadsWithVerified(); matchLeadsWithVerified() is false only
+// when verifiedOrderDropped is true, and that needs shouldSkipVerifiedFirst - which requires hasUnindexedFilter. The
+// job-function predicate was not in that set, so a pill-only pick at the default sort kept the verified order and fell
+// to the three-argument call: measured on build 7b62d9dbf38e, 503 with db;dur=0;desc="reads 1 page-1-keyset" three
+// attempts out of three, while the same pick with sortBy=date (db 1,134ms) and with jobType=full-time (db 1,690ms)
+// came back relation-bounded and 200. The predicate is in the set or the bound is decoration.
+const hasUnindexedStart = route.indexOf("const hasUnindexedFilter = Boolean(");
+const hasUnindexedEnd = route.indexOf("\n    );", hasUnindexedStart);
+const hasUnindexedBlock =
+  hasUnindexedStart >= 0 && hasUnindexedEnd > hasUnindexedStart ? route.slice(hasUnindexedStart, hasUnindexedEnd) : "";
+
+check(
+  "a job-function pick counts as an unindexed filter, so the verified order steps aside for it",
+  /jobFunctionRelation/.test(hasUnindexedBlock),
+  "without it a pill-only pick keeps the verified-first order, whose keyset has no SQL form, and the route falls back to the unbounded call"
+);
+
+check(
+  "and the skip that drops that order still fires on the filter flag alone",
+  shouldSkipVerifiedFirst({
+    flagOn: true, sortBy: "match", isMultiWord: false, hasUnindexedFilter: true, excludedSkills: false,
+    industryActive: false, stableSessionActive: false, cursor: null, page: 1, hasCursorParam: false,
+  }) === true,
+  "shouldSkipVerifiedFirst is the only thing that sets verifiedOrderDropped; if it stops firing, the bounded relation is unreachable again"
 );
 
 console.log(`${checks - failures}/${checks} checks passed`);

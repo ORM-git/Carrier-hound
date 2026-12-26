@@ -1027,7 +1027,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       isRequiredYearsRangeActive(requiredYears) ||
       Boolean(yearsBandsExpr) ||
       industryActive ||
-      excludedSkillKeys.length > 0
+      excludedSkillKeys.length > 0 ||
+      // A job-function pick is an unindexed filter too, and leaving it out of this set was the bound's undoing
+      // (26 Dec 2026). The verified-first order's keyset is a three-branch rule in cursor.ts with no SQL form, so a
+      // pill-only pick that kept that order had to materialise the whole matching set before the route could order and
+      // limit it - measured on build 7b62d9dbf38e: 503, db;dur=0;desc="reads 1 page-1-keyset", three attempts out of
+      // three, while the same pick with sortBy=date (db 1,134ms) and with jobType=full-time (db 1,690ms) both came back
+      // relation-bounded and 200. In this set, shouldSkipVerifiedFirst drops the verified ORDER and the relation takes
+      // its bounded call; the verified lift still happens inside the returned window, as it does on the timeout
+      // fallback. The direct-predicate picks (section, category) are not here: they do not go through the relation.
+      Boolean(jobFunctionRelation)
     );
     // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
     const feedNoCount = feedNoCountEnabled();
