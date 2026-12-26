@@ -1464,7 +1464,28 @@ export function classifyCategory(
  */
 const HR_WORD = /(?<![/\-\d])\bhr\b/i;
 
+/**
+ * Category detection reads the title with its parentheticals removed first (26 Dec 2026).
+ *
+ * A board appends labels to a title that are not role words: an event it is hiring at, a shift, a location, a work
+ * model. "Customer Success Manager (Recruitment Event)" was landing in `hr` because "recruitment" was read out of the
+ * suffix, while "Customer Success Manager" on its own lands customer-support - the label was deciding the category.
+ *
+ * The rule: the words outside the parentheses decide. The parenthetical is consulted only when the rest of the title
+ * names no category at all, so a title whose role lives inside it - "Engineer (Backend)" - keeps its reading, and a
+ * label like "(Remote)", "(Contract)" or "(Recruitment Event)" cannot move the row.
+ */
 export function detectCategory(title: string = '', tags: string[] = []): string {
+  const full = detectCategoryInner(title, tags);
+  const withoutParentheticals = (title || '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (withoutParentheticals && withoutParentheticals.toLowerCase() !== (title || '').trim().toLowerCase()) {
+    const stripped = detectCategoryInner(withoutParentheticals, tags);
+    if (stripped !== 'other') return stripped;
+  }
+  return full;
+}
+
+function detectCategoryInner(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
   // Owner report, 12 Dec: "Enterprise Security Sales Specialist" and "Platform Partnerships Manager" were coming
