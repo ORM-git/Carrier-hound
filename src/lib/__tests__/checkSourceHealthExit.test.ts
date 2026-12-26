@@ -64,7 +64,11 @@ const wholeCycle = (id: string, h: number): Row[] =>
  * Runs the CLI as the cron does. `probeStatus` installs the vendor fetch stub (fixtures/deadTargetProbeStub.cjs), so
  * the dead-target probe answers that status instead of calling the board's API.
  */
-function runCli(probeStatus?: number, expectedSources = "fixture-board"): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runCli(
+  probeStatus?: number,
+  expectedSources = "fixture-board",
+  mailUrl = ""
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const preload = probeStatus ? ["-r", path.join(repoRoot, "src", "lib", "__tests__", "fixtures", "deadTargetProbeStub.cjs")] : [];
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [...preload, "-r", "tsx", CLI], {
@@ -82,8 +86,10 @@ function runCli(probeStatus?: number, expectedSources = "fixture-board"): Promis
         SOURCE_HEALTH_EXPECTED_SOURCES: expectedSources,
         DEAD_TARGET_PROBE_STUB_STATUS: probeStatus ? String(probeStatus) : "",
         SOURCE_HEALTH_STALE_HOURS: "24",
-        APPS_SCRIPT_MAIL_URL: "",
-        APPS_SCRIPT_MAIL_SECRET: "",
+        // Empty by default: no test sends mail. A test that wants the delivery to fail passes a mailUrl it cannot reach.
+        APPS_SCRIPT_MAIL_URL: mailUrl,
+        APPS_SCRIPT_MAIL_SECRET: mailUrl ? "test-mail-secret" : "",
+        SOURCE_HEALTH_ALERT_EMAIL: mailUrl ? "owner@example.com" : "",
       },
     });
     let stdout = "";
@@ -319,6 +325,108 @@ describe("scripts/check-source-health.ts exit codes", () => {
       expect(r.code).toBe(1);
       // The probe really ran: the stub answered 404 for this board, so the gate judged a dead board, not an empty read.
       expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+    },
+    120_000
+  );
+
+  it(
+    "the dead-target gate runs when the health verdict is already red",
+    async () => {
+      // 26 Dec 2026: the gate sat inside `if (decision.exitCode === 0)`, so the job's daily failure on
+      // reindex_maintenance (cancelling at the 15s role timeout since 20 Dec) kept it switched off on every run, and
+      // the 11:13Z run printed no [DEAD-TARGETS] line at all. The boards it exists to find went unreported for six
+      // days. This cell drives that shape: the run is already red on the radar lag before the gate is reached, and
+      // the dead-target work must still happen. It reds if the block goes back under the verdict.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(7.5); // past the 6h threshold: the verdict is already 1 before the gate runs
+      evidenceRows = [0, 1, 2].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      const r = await runCli(404);
+      expect(r.stderr).toContain("radar payload is");
+      expect(r.code).toBe(1);
+      expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+      expect(r.stdout).toContain(
+        `::error::[DEAD-TARGET-ALERT] enabled target that failed on every attempt: ${target!.id}`
+      );
+    },
+    120_000
+  );
+
+  it(
+    "a newly failing target does not overwrite an unavailable verdict",
+    async () => {
+      // Exit 2 means "the check could not judge". The gate may have found a board, but the verdict outranks it: the
+      // run still reports 2, so an unreadable window is never republished as a dead-board failure.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [0, 1, 2].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      const r = await runCli(404, ""); // no expected source list: freshness not_configured, verdict 2
+      expect(r.stderr).toContain("[SOURCE-HEALTH-UNAVAILABLE]");
+      expect(r.code).toBe(2);
+      expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+    },
+    120_000
+  );
+
+  it(
+    "a newly dead target still exits 1 when the alert cannot be delivered",
+    async () => {
+      // What this pins: an undeliverable alert does not green a run that found a dead board.
+      // The ordering is structural - the flag is set before the await - and no cell observes it, because the mail path
+      // cannot throw today: dispatchAppsScriptMail catches its own network errors and sendSourceHealthAlert catches
+      // everything else, so a failed delivery returns {sent:false} rather than unwinding.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [0, 1, 2].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      // A mail route that exists in the environment but cannot be reached: delivery fails, the alert stands.
+      const r = await runCli(404, "fixture-board", "http://127.0.0.1:1/apps-script");
+      expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+      expect(r.stdout).toContain("alert email not sent (dispatch_failed)");
+      expect(r.code).toBe(1);
     },
     120_000
   );

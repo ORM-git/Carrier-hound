@@ -393,9 +393,19 @@ async function main() {
   if (decision.error) console.error(annotationError(decision.error));
   if (decision.alert) await emailAlert(decision.alert.kind, decision.alert.summary);
   if (decision.message) console.log(decision.message);
-  // The dead-target gate is additional, never a replacement: it runs only when the health verdict is otherwise a
-  // pass, so an unavailable window still exits 2 and a degraded one still exits 1 with its own alert.
-  if (decision.exitCode === 0) {
+  // The dead-target gate is additional, never a replacement, and it is no longer conditional on a pass.
+  //
+  // It used to run only inside `if (decision.exitCode === 0)`, so any unrelated failure switched it off for the whole
+  // run. Measured on 26 Dec 2026: the source-health job had failed every day since 20 Dec on `reindex_maintenance`
+  // cancelling at the 15s statement timeout, and the run of 11:13Z that day printed no `[DEAD-TARGETS]` line at all -
+  // the gate never ran, the seven-day evidence read never happened, and 27 boards that fail every attempt went
+  // unreported. A gate silenced by a failure it does not own is the same defect as a gate that cannot fire.
+  //
+  // What it must not do is change the verdict. The exit code stays the one the health gate decided - an unavailable
+  // window is still 2 and a degraded one is still 1 - and a newly failing target still fails a run that would
+  // otherwise have passed. Its own failure to read evidence is a warning, never a verdict.
+  let deadTargetAlert = false;
+  try {
     const knownDead = readDeadTargetBaseline();
     const scan = await findDeadTargets(client, knownDead);
     const dead = scan.dead;
@@ -436,11 +446,24 @@ async function main() {
     if (newDead.length) {
       const list = newDead.map((d) => `${d.id} (${d.failures} failed attempts, last ${d.lastFailureAt})`).join("; ");
       console.error(`[DEAD-TARGET-ALERT] enabled targets that failed on every attempt: ${list}`);
-      await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
-      process.exit(1);
+      // The finding decides the exit code, never the delivery. Set before the send, and the send gets its own catch:
+      // an alert that cannot be delivered is still an alert, and a run that found a dead board must not exit 0 because
+      // the mail failed. Ordering it after the await put the flag in the hands of the mail route.
+      deadTargetAlert = true;
+      try {
+        await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`::warning::[DEAD-TARGET-ALERT-UNDELIVERED] ${message}`);
+      }
     }
+  } catch (error) {
+    // A gate that cannot read its evidence must not turn a green run red, and must not overwrite a verdict that was
+    // already made. It says so and the run carries on to the exit code the health gate chose.
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`::warning::[DEAD-TARGETS-UNAVAILABLE] ${message}`);
   }
-  process.exit(decision.exitCode);
+  process.exit(decision.exitCode || (deadTargetAlert ? 1 : 0));
 }
 
 main().catch((error) => {
