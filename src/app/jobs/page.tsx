@@ -117,6 +117,15 @@ import {
 } from "@/lib/jobs/feedFailureReason";
 import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS, TIER_SETTLE_RACE_MS } from "@/lib/jobs/feedBootstrapGate";
+
+/**
+ * How long a short fallback page waits before it re-asks once, when the server named no wait of its own.
+ *
+ * Owner report, 26 Dec: the first load of a cold session served three cards and stayed on them. The ranked pool is
+ * warm within seconds of the request that missed it, so this is a short wait rather than the reader's problem; the
+ * "Try again" control stays for the case where it is not.
+ */
+const FEED_SHORT_FALLBACK_REFILL_MS = 4000;
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { filtersLocked } from "@/lib/jobs/filterLock";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
@@ -756,6 +765,10 @@ function JobsPageInner() {
   // usable list, and says what happened instead of offering a Retry that can never work.
   const [rejectedCategory, setRejectedCategory] = useState<string>("");
   const [retryNonce, setRetryNonce] = useState<number>(0);
+  // One automatic re-ask per filter key for a fallback that served less than a page. See the short-fallback block in
+  // the first-page effect: a cold pool is exactly what the next request gets, so the re-ask is worth one timer, and
+  // the key guard means a pool that stays cold can never turn it into a loop.
+  const fallbackRefillKeysRef = useRef<Set<string>>(new Set());
   // The one automatic retry for a page the server stamped unscored, decided where the settled resume state is
   // visible. A reader with nothing to score is skipped: the route cannot score them, so the retry asks the same
   // question again and gets the same answer - the measured cost was a second full page-1 request on every load of
@@ -2399,6 +2412,18 @@ function JobsPageInner() {
           const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
           reportNonDeadlineDegradedAnswer(res);
           setFallbackRows(servedFallbackRows);
+          // Owner report, 26 Dec (his own screenshot): the first load of a cold session painted a handful of cards
+          // under a notice claiming the list was wider than his filters, and it stayed on that answer for the life of
+          // the page - a reload of the same URL painted 71 cards where the first paint had three, and the request the
+          // page had just made answered 25 rows with `hasNextPage: true`. A fallback that served less than a page is
+          // therefore re-asked once, after the wait the server itself named (or a short default), because the ranked
+          // pool that was still warming is exactly what the next request gets. Once per filter key, so a pool that
+          // stays cold cannot become a request loop.
+          if (servedFallbackRows && res.jobs.length > 0 && res.jobs.length < FEED_PAGE_SIZE && !fallbackRefillKeysRef.current.has(wireKey)) {
+            fallbackRefillKeysRef.current.add(wireKey);
+            const waitMs = typeof res.retryAfterMs === "number" && res.retryAfterMs > 0 ? res.retryAfterMs : FEED_SHORT_FALLBACK_REFILL_MS;
+            setTimeout(() => setRetryNonce((n) => n + 1), waitMs);
+          }
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
@@ -5211,6 +5236,8 @@ function JobsPageInner() {
                         <FeedDegradedNotice
                           reason={noticeReason}
                           windowDays={noticeWindowDays}
+                          servedCount={displayedJobs.length}
+                          pageSize={FEED_PAGE_SIZE}
                           needsResume={deadlineNeedsResume}
                           resumeUnknown={!resumeSettled}
                           scored={deadlineAnswerScored}
