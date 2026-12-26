@@ -16,7 +16,7 @@
  * /api/jobs/job-functions response, which answers from the snapshot - so the check is runnable by hand without
  * credentials.
  *
- * How "the refresh did not write" is detected: the snapshot's own computed_at against FACET_SNAPSHOT_MAX_AGE_SECONDS.
+ * How "the refresh did not write" is detected: the snapshot's own computed_at against FACETS_SNAPSHOT_MAX_AGE_SECONDS.
  * The refresh writes computed_at at write time and this check runs seconds later in the same run, so a row inside the
  * bound is this run's row. A row outside it means the refresh failed, was skipped, or this is a by-hand run - and a deny
  * report about a stale snapshot is a report about the wrong day, so the check pays for the function instead of guessing.
