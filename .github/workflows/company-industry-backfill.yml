@@ -27,7 +27,13 @@ on:
         default: ''
         type: string
       limit:
-        description: 'Companies to process this wave (1-50000)'
+        # 2,000 is the proven wave size. Measured 26 Dec 2026: a dispatch at limit 10000 died in the scan with
+        # "canceling statement due to statement timeout" - the company scan is a keyset-paged read and a 10,000-row
+        # window exceeds Supabase's statement timeout, while both 2,000-limit runs on 24 Dec completed. The ceiling is
+        # the scan, not the classifier and not this input's 50,000 maximum, so raising the number does not widen the
+        # wave: it fails the run. Waves of 2,000, resuming with start_after, and re-run any wave whose run ends
+        # `failure` - a crashed wave leaves the companies it had not reached unwritten, with no refusal log.
+        description: 'Companies to process this wave (1-50000; 2,000 is the proven size, 10,000 hits a statement timeout)'
         required: true
         default: '2000'
         type: string
