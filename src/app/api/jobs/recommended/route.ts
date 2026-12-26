@@ -3567,11 +3567,15 @@ async function getHandler(
       // honest is unchanged - declaredOrder is only the filters this reader actually set, so a page one with nothing
       // to step stays the empty list it is, and a page that served nothing because its reads failed is degraded and
       // never reaches here.
+      // Only a POOL TIMEOUT suppresses the walk (26 Dec 2026): that answer has its own single widening, and stepping the
+      // ladder over it would serve rows from two different rules at once. Every OTHER degraded reason must still walk.
+      // `!degradedReason` was the gate until lean-text-skip existed, and it turned a relaxation of the match set into a
+      // 503 for a reader whose page one composed to nothing - the one outcome that is never allowed.
       if (
         !rungWalk &&
         from === 0 &&
         !feedCursor && !rankedCursor && !dbCursor && !tailCursor &&
-        !degradedReason && !poolWindowServed &&
+        degradedReason !== "pool-timeout" && degradedReason !== "pool-timeout-fallback" && !poolWindowServed &&
         cappedJobs.length === 0 &&
         declaredOrder.length > 0
       ) {
