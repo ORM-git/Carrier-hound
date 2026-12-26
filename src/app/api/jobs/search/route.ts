@@ -166,7 +166,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off" }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -302,7 +302,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
     const clientStartedAt = Date.now();
-    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
+    // The connection span, measured where the client is built (26 Dec 2026). This route had no `net` mark while the
+    // recommended route had one, and this is the route with the measured cold-read 503s - so the one span nobody could
+    // see sat on the route where the failures were. One duration per PostgREST call, in the order the calls were made;
+    // `net1` against `db` separates a TLS handshake from a cold plan and page cache.
+    const netDurations: number[] = [];
+    dbTiming.net = netDurations;
+    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number) => netDurations.push(ms) });
     debugMark(opts.debug, "t_client_created", Date.now() - clientStartedAt);
 
     const hasServiceKey = Boolean(
@@ -3568,7 +3574,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off" } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3622,6 +3628,13 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // what" - the question this whole investigation started from - and the shape was already computed here; it was only
   // being written to a log line. `reads 2 hydrate-by-id` says both things in one mark.
   appendServerTiming(res, "db", timing.dbMs, [dbReadCountDesc(timing.dbQueries), timing.shape].filter(Boolean).join(" ") || undefined);
+  // One mark per PostgREST call, in call order: `net1;dur=...` is the first call's whole span - DNS, TLS, the request
+  // and the response - and the difference from `db` is the part Postgres cannot see. Gated on the same header the
+  // recommended route uses (`x-cm-timing: full`), so an ordinary reader's header is unchanged and a measuring client
+  // asks for it explicitly.
+  if ((req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full") {
+    (timing.net ?? []).forEach((ms, i) => appendServerTiming(res, `net${i + 1}`, Math.round(ms)));
+  }
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
   appendServerTiming(res, "ratelimit", timing.rateLimitMs);
   // The rows cache's own answer, in words: `hit`, `miss-stored`, `store-failed`, or `skipped:<reason>`. Absent means the
