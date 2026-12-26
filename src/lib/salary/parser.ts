@@ -364,6 +364,22 @@ export function formatSalaryUnlessUnknown(
   return formatSalary(min, max, currency, 'yearly', opts);
 }
 
+/**
+ * A Keka job: by its source, or by the posting address that the Keka adapter writes, because not every read carries the
+ * source. Its pay text names no period and its numbers are stored for the salary filter only (row 221), so the card keeps
+ * the text. Keka only, on purpose: rows of other sources with no period print numbers today, and that must not change.
+ */
+const KEKA_JOB_URL = /^https:\/\/[^/]+\.keka\.com\/careers\/jobdetails\//;
+
+/** The salary string a card prints: the formatted numbers, else the source's text, else null. */
+export function salaryForDisplay(
+  row: { source?: string | null; apply_url?: string | null; salary_text?: string | null; salary_min?: number | null; salary_max?: number | null; currency?: string | null; salary_period?: SalaryPeriod | string | null },
+  options?: { displayCurrency?: string }
+): string | null {
+  if (!row.salary_period && row.salary_text && (row.source === 'keka' || KEKA_JOB_URL.test(row.apply_url ?? ''))) return row.salary_text;
+  return formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency as string, row.salary_period as SalaryPeriod, options) || row.salary_text || null;
+}
+
 // Daily/weekly wording, same regex style. jobs.salary_period cannot store these periods yet (checklist #21).
 // "Total OTE", "OTE:", "on-target earnings": the figure is a total package, not base salary.
 export const OTE_ONLY = /(?:\btotal\s+ote\b|\bote\b|\bon[-\s]target\s+earnings\b)/i;

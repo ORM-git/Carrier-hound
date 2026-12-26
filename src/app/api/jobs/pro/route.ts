@@ -11,7 +11,7 @@ import { displaySumScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
-import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { salaryForDisplay } from "@/lib/salary/parser";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { sanitizeSearchQuery } from "@/lib/api/jobs";
@@ -351,9 +351,9 @@ export async function GET(req: Request) {
         ]);
 
         const formattedJobs = rawJobs.map((j: any) => {
-          const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+          const originalSalary = salaryForDisplay(j);
           const displaySalary = preferredCurrency
-            ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+            ? salaryForDisplay(j, { displayCurrency: preferredCurrency })
             : originalSalary;
           const descriptionRead = resolveDescriptionRead(j.description, descMap.get(j.id));
           const resolvedDesc = descriptionRead.text;
@@ -417,9 +417,9 @@ export async function GET(req: Request) {
     ]);
 
     const row: any = job;
-    const originalSalary = formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
+    const originalSalary = salaryForDisplay({ ...job, salary_min: row.salary_min });
     const displaySalary = preferredCurrency
-      ? (formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
+      ? salaryForDisplay({ ...job, salary_min: row.salary_min }, { displayCurrency: preferredCurrency })
       : originalSalary;
     const isInactive = Boolean(row.is_active === false || row.status === "expired" || row.status === "closed");
     const singleDescriptionRead = resolveDescriptionRead(job.description, descMap.get(job.id));
@@ -557,9 +557,9 @@ export async function POST(req: Request) {
       : await loadCompanyProfiles(supabaseAdmin, rawJobs);
 
     const formattedJobs = rawJobs.map((j: any) => {
-      const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+      const originalSalary = salaryForDisplay(j);
       const displaySalary = preferredCurrency
-        ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+        ? salaryForDisplay(j, { displayCurrency: preferredCurrency })
         : originalSalary;
       const descriptionRead = resolveDescriptionRead(j.description, descMap.get(j.id));
       const resolvedDesc = descriptionRead.text;
