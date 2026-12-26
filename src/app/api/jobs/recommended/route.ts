@@ -103,7 +103,7 @@ import {
 import { cursorAdvances, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
-import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor, servedKey, servedNames } from "@/lib/pagination/feedTailCursorSigning";
 import { poolFingerprint } from "@/lib/pagination/rankedFeedCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
@@ -3638,14 +3638,17 @@ async function getHandler(
               : feedCursor
                 ? { at: feedCursor.at, id: String(feedCursor.id) }
                 : null;
+          // Rows the walk already served, as the cursor names them. The read is wider by that number, so dropping them
+          // leaves the page this rung would have had. Only the other-countries rung can meet one (see the mint).
+          const named = new Set(spec.worldwideOnly ? feedCursor?.served : []);
           const readRung = (budgetMs: number) => readTerminalRead(() => withQueryBudget(
             buildPoolQuery(tierAnswersFor(rung), false, false,
-              rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize, keyset: true } : undefined,
+              rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize + named.size, keyset: true } : undefined,
               { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly), undefined, undefined, undefined, false,
               // `dropYearsBands` has to travel with the rung: it is what turns this read into the one that serves the
               // rows the band cannot see (25 Dec 2026). Without it the experience rung is planned, walked, and reads
               // exactly what the strict read already read - an empty page over an empty page.
-              { excludeStrict: spec.excludeStrict, limit: pageSize + 1, dropJobFunction: spec.dropJobFunction, dropYearsBands: spec.dropYearsBands }),
+              { excludeStrict: spec.excludeStrict, limit: pageSize + 1 + named.size, dropJobFunction: spec.dropJobFunction, dropYearsBands: spec.dropYearsBands }),
             budgetMs,
           ));
           let rungOutcome = await readRung(Math.max(RUNG_READ_FLOOR_MS, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())));
@@ -3665,7 +3668,7 @@ async function getHandler(
             idx = -1;
             break;
           }
-          const rawRung: any[] = rungOutcome.result?.data || [];
+          const rawRung: any[] = (rungOutcome.result?.data || []).filter((row: any) => !named.has(servedKey(row.id))).slice(0, pageSize + 1);
           // The T7 hard guarantee, same as the fan-out's: never a restricted-region or on-site row from the other-countries rung.
           // A rung that dropped the place must not have its rows dropped again here by the row-level location
           // predicate: that is how the place rung came to serve nothing on every build before this change, whatever
@@ -4948,9 +4951,13 @@ async function getHandler(
               // A rung page keeps the reader's own anchor: the strict walk is exactly where it was, and the rung's
               // position rides in the rung segment instead. Every cursor this route mints is signed over all four fields,
               // the rung's anchor included.
+              // A saved country admits worldwide-remote rows, and the other-countries rung has no complement for them: it
+              // reads them again from its own top. So only those rows are named, and an explicit country names none.
+              const namesRows = !rungPage && !countryCodeParam && poolIntent.savedCountryCodes.length > 0;
+              const served = servedNames(feedCursor?.served, namesRows ? paginatedJobs.filter((j: any) => j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")) : []);
               const mintedAt = rungPage && feedCursor ? feedCursor.at : last.posted_at ?? null;
               const mintedId = rungPage && feedCursor ? feedCursor.id : String(last.id);
-              return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor }, cursorSecret) };
+              return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor, served }, cursorSecret) };
             })();
     // ONE place decides what this page's continuation is (22 Dec). The ladder speaks first because its handover is the
     // stronger promise: a rung cursor continues a filtered walk that the ranked pool knows nothing about. Where the

@@ -217,6 +217,38 @@ describe("the harness reads a strict page", () => {
   });
 });
 
+// A saved country admits worldwide-remote rows, and the other-countries rung reads those rows from its own top.
+describe("a rung starts without the rows the walk already served", () => {
+  const row = (i: number, o: Record<string, unknown> = {}) => job(UID(4000 + i), {
+    title: "Content Writer", category: "writing", location: "Pune, India", country_code: "IN", country: "IN",
+    posted_at: new Date(base - i * 3_600_000).toISOString(), ...o,
+  });
+  const worldwide = { location: "Remote, India", country_code: null, country: null, remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide" };
+  const serve = (rows: any[], prefs: Record<string, unknown> = {}) => {
+    state.tables = { ...state.tables, jobs: rows, jobs_public: rows, user_preferences: [{ ...state.tables.user_preferences[0], ...prefs }] };
+  };
+  afterEach(() => { delete process.env.RECOMMENDED_POOL_ROWS; });
+
+  it("serves no page-one row again on a later page", async () => {
+    // Two spellings of the picked category: page one shows the exact one first, so its last card is not its oldest row.
+    serve(Array.from({ length: 80 }, (_, i) => row(i, { title: "Frontend Developer", category: i % 2 ? "engineering" : "software" })));
+    const [first, ...later] = await walk("&location=India&category=engineering", { pageSize: 25, max: 6 });
+    expect(later.length).toBeGreaterThan(1);
+    expect(later.flatMap((p) => p.ids).filter((id) => first.ids.includes(id))).toEqual([]);
+  });
+
+  it("within the cap, does not serve a row again on a rung's first page, in the ranked pool or past it", async () => {
+    // Every fifth row is worldwide-remote and reads "India": the strict walk serves it, some of them past the cut-down
+    // pool. Every fifth row after it is worldwide-remote and reads no country: only the rung can serve it.
+    process.env.RECOMMENDED_POOL_ROWS = "25";
+    const rows = Array.from({ length: 90 }, (_, i) => row(i, i % 5 === 0 ? worldwide : i % 5 === 1 ? { ...worldwide, location: "Remote" } : {}));
+    serve(rows, { locations: ["India"], country: "IN" });
+    const pages = await walk("&location=India&category=writing", { pageSize: 10, max: 14 });
+    expectHonestPages(pages);
+    expect(new Set(pages.flatMap((p) => p.ids)).size, render(pages)).toBe(rows.length);
+  });
+});
+
 // The empty-page gate (main, 25 Dec 2026, from the owner's "jobright jaisa filter aur feed chahiye"): a page one that
 // serves nothing is not an honest empty state, it is a broken feed - the reader set a filter, the corpus has rows one
 // rung away, and the page answers nothing. The gate already stepped the ladder for a place; a job type with no

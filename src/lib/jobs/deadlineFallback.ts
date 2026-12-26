@@ -822,7 +822,7 @@ export async function cheapDegradedResponse(
       ? Boolean(await readRankedFeedCursor(incomingCursor, cursorSecret))
       : false;
     const mintFromServed: { nextCursor?: string } = lastServed
-      ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
+      ? { nextCursor: await signFeedTailCursor({ at: lastServed.posted_at || null, id: String(lastServed.id), served: incomingTailAnchor?.served }, cursorSecret) }
       : {};
     const anchor: { nextCursor?: string } = incomingCursor
       ? incomingRankedVerified
