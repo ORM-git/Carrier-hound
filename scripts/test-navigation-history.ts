@@ -162,13 +162,14 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   // Unauthenticated mount guard (guest login) and completed-account auto-redirect on `/onboarding` replace protected URL
   {
     file: "src/app/onboarding/page.tsx",
-    // 3 since the resume gate landed (22 Dec): the completed-account redirect split into two branches - the reader
-    // whose resume is ready, and the reader whose resume is already on record but whose onboarding flag is not set.
-    // Both replace `next`; the login guard is unchanged.
-    expectedCount: 3,
+    // 2 since 26 Dec (row 405): the two `router.replace(next)` branches collapsed into one when the bounce/prefill
+    // decision moved out of the page into `decideStoredResumeStep`. The branches were split on the resume-ready
+    // verdict; that verdict is now the exported decision's job, so the page has one redirect site left. The login
+    // guard is unchanged, and the count staying exact is the point of this entry - a third call would be reviewed.
+    expectedCount: 2,
     requiredSnippets: [
       { snippet: "router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`)", count: 1 },
-      { snippet: "router.replace(next)", count: 2 },
+      { snippet: "router.replace(next)", count: 1 },
     ],
   },
   // Unauthenticated mount guard on `/profile` replaces protected URL to prevent Back-button loop
