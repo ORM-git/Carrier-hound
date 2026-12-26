@@ -1,5 +1,23 @@
 name: Source Health Monitoring
 
+# CRON HERE IS A DELIVERY WINDOW, NOT A CLOCK (measured 26 Dec 2026).
+#
+# Across the eight days 18-26 Dec, not one fire landed on its cron. The 04:30Z slot arrived between 09:35Z and
+# 12:14Z, the 12:30Z slot between 17:26Z and 21:12Z, and on 19 and 26 Dec only one of the two arrived at all:
+#
+#   26 Dec  11:13Z            25 Dec  11:44Z, 18:53Z     24 Dec  11:51Z, 19:01Z
+#   23 Dec  11:45Z, 19:12Z    22 Dec  11:58Z, 19:30Z     21 Dec  12:14Z, 21:12Z
+#   20 Dec  10:21Z, 17:26Z    19 Dec  10:15Z             18 Dec  10:44Z
+#
+# The workflow is `active` and the schedule above has not changed since 12 Dec, so this is the scheduler delivering
+# late, not a defect in this file. Two consequences, both of them rules:
+#
+#   1. A slot that has not arrived by mid-afternoon has not been missed. On 26 Dec the 12:30Z slot was called
+#      missing at 14:01Z and would have arrived, on past form, around 18:00-21:00Z. Do not open a defect for it.
+#   2. Do not build anything time-critical on a GitHub schedule. Anything that must happen at a specific minute
+#      belongs in a lane that is already awake. This job is a daily check whose lateness costs nothing that
+#      matters; the second slot exists so a dropped one is caught by the other, and adding dispatch machinery to
+#      buy punctuality would add a new way for the guard to be wrong.
 on:
   schedule:
     - cron: '30 4 * * *' # Daily at 04:30 UTC
