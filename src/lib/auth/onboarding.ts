@@ -365,14 +365,26 @@ export async function resolvePostAuthDestination(
  * Persists onboarding completion for an account.
  * Writes to public.profiles.onboarding_completed_at and public.user_preferences.onboarding_completed.
  * Surfaces Supabase write errors instead of swallowing them.
+ * Writes nothing when the account has no role: `rolesBeingWritten` counts first, then the live row.
  */
 export async function markAccountOnboardingCompleted(
   supabase: SupabaseClient | any,
   userId: string,
-  completedAt: string = new Date().toISOString()
+  completedAt: string = new Date().toISOString(),
+  rolesBeingWritten: readonly string[] = []
 ): Promise<void> {
   if (!supabase || !userId || typeof userId !== "string") {
     throw new Error("Invalid supabase client or userId for markAccountOnboardingCompleted");
+  }
+
+  if (rolesBeingWritten.length === 0) {
+    const { data: row, error } = await supabase
+      .from("user_preferences").select("roles").eq("user_id", userId).is("deleted_at", null).maybeSingle();
+    // A read that failed is not evidence of a missing role, so only a clean answer refuses the marker.
+    if (!error && !(Array.isArray(row?.roles) && row.roles.length > 0)) {
+      log.warn("Completion marker refused: the account has no saved role");
+      return;
+    }
   }
 
   // 1. Persist to profiles
