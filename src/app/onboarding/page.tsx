@@ -27,6 +27,8 @@ import { normalizeUserCountries } from "@/lib/countries";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
 import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
 import { getCandidateProfile } from "@/lib/resume/storage";
+import { DEMO_CATEGORY_COOKIE, DEMO_DEFAULT_CATEGORY, readCookieValue, writeDemoCategoryCookie } from "@/lib/demo/demoCategoryCookie";
+import { categoryForRoles } from "@/lib/demo/categoryFromRole";
 
 /**
  * How long Finish waits for the preferences save before it stops waiting. The answers are usually already saved by the
@@ -195,6 +197,15 @@ function OnboardingPageInner() {
         // never invents defaults, and a partial user never sees a blank form that would then
         // overwrite their saved roles and job types on submit.
         const prefs = await getUserPreferences(user.id);
+        // Row 406 (26 Dec 2026): the feed's category has one durable home, `cm_demo_category`, and one writer, the demo's
+        // category step - which this funnel never reaches. Sign-in goes to /pricing, then /onboarding, then /jobs, and by
+        // then the account is completed, so the gate that sends an unpaid, not-onboarded reader to the category step never
+        // fires. The reader landed on Category All with no parameter and nothing saying a choice was lost. So the handoff
+        // records one: the category their own step-1 role implies, or the product's stated default when it implies none.
+        // Only when the cookie is absent, so a reader who picked on the step keeps that pick.
+        if (typeof document !== "undefined" && !readCookieValue(document.cookie, DEMO_CATEGORY_COOKIE)) {
+          writeDemoCategoryCookie(categoryForRoles(prefs?.roles) ?? DEMO_DEFAULT_CATEGORY);
+        }
         if (prefs) {
           setExistingPrefs(prefs);
 
