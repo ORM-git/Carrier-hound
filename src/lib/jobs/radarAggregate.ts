@@ -89,13 +89,59 @@ interface RadarLocationGroup {
  * Returns null when the function is not in the database yet, so the paged path still works before the
  * migration is applied.
  */
-async function fetchLocationGroups(supabase: any): Promise<RadarLocationGroup[] | null> {
+/**
+ * The grouped read's outcome, with the reason it did not happen (26 Dec 2026).
+ *
+ * The refresher fell back to the paged walk on every rebuild and said nothing about why: run 476's step log carried
+ * two lines in 905 seconds - `read path=pages units=731795` and the total - while `radar_location_groups()` was never
+ * called. `fetchLocationGroups` returned null through one of four conditions and no log distinguished them, so the
+ * cause had to be guessed from outside. This carries it instead: one line where the decision is made, and the same
+ * word on the fallback's own line.
+ *
+ * The reasons are deliberately a closed set of four, so a log reader can count them:
+ *   - `no-rpc`: the client has no `.rpc` (older supabase-js, or a test double).
+ *   - `rpc-error`: PostgREST answered with an error; its code and message ride the log line.
+ *   - `not-array`: no error and the payload is not an array.
+ *   - `empty`: an array with nothing in it.
+ * Anything else is `ok`. Nothing about the walk, the caps or the timeouts changes here.
+ */
+type LocationGroupsOutcome =
+  | { groups: RadarLocationGroup[]; reason: "ok" }
+  | { groups: null; reason: "no-rpc" | "rpc-error" | "not-array" | "empty" };
+
+const RADAR_LOCATION_GROUPS_FN = 'radar_location_groups';
+
+async function fetchLocationGroups(supabase: any): Promise<LocationGroupsOutcome> {
   // A client without .rpc (older supabase-js, or a test double) must fall through to the paged read
   // rather than throw: this function's contract is that the paged path still works before the
   // function is applied, and an unconditional call makes that promise unreachable.
-  if (typeof supabase?.rpc !== 'function') return null;
-  const { data, error } = await supabase.rpc('radar_location_groups');
-  if (error || !Array.isArray(data) || data.length === 0) return null;
+  if (typeof supabase?.rpc !== 'function') {
+    console.log(
+      `radar aggregate: location groups unavailable (reason=no-rpc, fn=${RADAR_LOCATION_GROUPS_FN}): the client has no .rpc, so the grouped read cannot be called`,
+    );
+    return { groups: null, reason: 'no-rpc' };
+  }
+  const { data, error } = await supabase.rpc(RADAR_LOCATION_GROUPS_FN);
+  if (error) {
+    // The code and the message, not just "an error": a missing function (PGRST202), a permission denial and a
+    // statement timeout are three different fixes and they arrive here as the same falsy `error` object.
+    console.log(
+      `radar aggregate: location groups unavailable (reason=rpc-error, fn=${RADAR_LOCATION_GROUPS_FN}): code=${(error as any)?.code ?? 'none'} message=${(error as any)?.message ?? String(error)}`,
+    );
+    return { groups: null, reason: 'rpc-error' };
+  }
+  if (!Array.isArray(data)) {
+    console.log(
+      `radar aggregate: location groups unavailable (reason=not-array, fn=${RADAR_LOCATION_GROUPS_FN}): the RPC answered without an error and the payload is ${data === null ? 'null' : typeof data}`,
+    );
+    return { groups: null, reason: 'not-array' };
+  }
+  if (data.length === 0) {
+    console.log(
+      `radar aggregate: location groups unavailable (reason=empty, fn=${RADAR_LOCATION_GROUPS_FN}): the RPC answered with an empty array, so there are no groups to count`,
+    );
+    return { groups: null, reason: 'empty' };
+  }
   // The applied function returns total_count and verified_count. Reading `total`/`verified` here summed
   // zeros, the builder produced an empty aggregate, and the refresh failed every fire on 12 Dec while the
   // site kept serving a payload hours old. Accept either name so a rename on either side cannot do this
@@ -109,14 +155,17 @@ async function fetchLocationGroups(supabase: any): Promise<RadarLocationGroup[] 
     // One line in the job log beats a 14-second silent zero: name the keys the function actually sent.
     console.log(`radar aggregate: grouped unit missing counts, keys=${Object.keys(missing).join(',')}`);
   }
-  return data.map((g: any) => ({
-    location: g.location ?? null,
-    country_code: g.country_code ?? null,
-    remote_scope: g.remote_scope ?? null,
-    remote_eligibility: g.remote_eligibility ?? null,
-    total: Number(g.total_count ?? g.total) || 0,
-    verified: Number(g.verified_count ?? g.verified) || 0,
-  }));
+  return {
+    groups: data.map((g: any) => ({
+      location: g.location ?? null,
+      country_code: g.country_code ?? null,
+      remote_scope: g.remote_scope ?? null,
+      remote_eligibility: g.remote_eligibility ?? null,
+      total: Number(g.total_count ?? g.total) || 0,
+      verified: Number(g.verified_count ?? g.verified) || 0,
+    })),
+    reason: 'ok',
+  };
 }
 
 /**
@@ -194,10 +243,11 @@ export function radarRefreshNeeded(args: {
 export async function buildRadarPayload(supabase: any): Promise<any> {
     // 1. Latest ingest_run metadata (for the as-of time) and the corpus, grouped in the database when the
     // grouping function is deployed and read in keyed pages otherwise.
-    const [latestRun, groups] = await Promise.all([
+    const [latestRun, locationGroups] = await Promise.all([
       newestCompletedIngest(supabase),
       fetchLocationGroups(supabase),
     ]);
+    const groups = locationGroups.groups;
 
     // 2. One unit per group when the database grouped for us, one unit per job on the paged fallback.
     type RadarUnit = {
@@ -349,7 +399,13 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
       }
     });
 
-    console.log(`radar aggregate: read path=${path} units=${units.length} active=${totalActive}`);
+    // The fallback's own line says why it is the fallback (26 Dec 2026): without it the only evidence that the grouped
+    // read did not run is the absence of a call in pg_stat_statements, which is not something a run log can show.
+    console.log(
+      path === 'groups'
+        ? `radar aggregate: read path=${path} units=${units.length} active=${totalActive}`
+        : `radar aggregate: read path=${path} units=${units.length} active=${totalActive} reason=${locationGroups.reason}`,
+    );
     // Two stamps, two different questions. `dataAsOf` is how fresh the DATA is: the finish of the newest
     // completed ingest, which cannot move until an ingest finishes. `computedAt` is how fresh this BUILD is:
     // the stored row is rebuilt on read once it ages past fifteen minutes, and without this field a working
