@@ -2404,6 +2404,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
 
       if (!feedNoCount) approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      /**
+       * Row 418: a pill-only page must not report the page's own size as the set's size.
+       *
+       * The bounded relation carries no count, so the fallback above answers "26" for a pill whose real set is tens of
+       * thousands - a number the page cannot know, displayed as if it did. The pill count is cheap and already exists
+       * (the taxonomy route uses it: 0.35-1.01s for 168-2,553 rows), so ask it under the same small budget as the
+       * presence check. When it cannot answer, the total is null: a page with no number is honest, a page with the
+       * wrong one is not.
+       */
+      if (jobFunctionRelation && !feedNoCount && count == null) {
+        approximateTotalCount = await countPillRows(jobFunctionRelation.p_pill ?? []);
+      }
       // A topped-up short page: the total is what we show, never the exact-match estimate.
       if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }

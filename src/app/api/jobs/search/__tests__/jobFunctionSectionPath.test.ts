@@ -337,3 +337,40 @@ describe("a pill the corpus has nothing for", () => {
     expect(first.nextCursor, "a page with more behind it carries a cursor").toBeTruthy();
   }, 30000);
 });
+
+/**
+ * Row 418: the pill-only first page reported the page's own size as the set's size. The bounded relation carries no
+ * count, so the route's fallback answered "26" for a pill whose real set is tens of thousands - a number the page
+ * cannot know, shown as if it did.
+ */
+describe("a pill-only page's total", () => {
+  // The count is only reported when the route reports counts at all: this row is about the number it shows, so the flag
+  // is turned on for these cells and restored after them.
+  beforeAll(async () => { (await import("@/lib/jobs/feedNoCount")).__setFeedNoCountForTests(false); });
+  afterAll(async () => { (await import("@/lib/jobs/feedNoCount")).__setFeedNoCountForTests(null); });
+  const many = () => Array.from({ length: 30 }, (_, i) =>
+    mk(`00000000-0000-4000-8000-0000000003${String(i).padStart(2, "0")}`, {
+      title: "Backend Engineer",
+      posted_at: new Date(NOW - i * 60_000).toISOString(),
+      created_at: new Date(NOW - i * 60_000).toISOString(),
+    })
+  );
+
+  it("reports the pill's own count, not the page's size", async () => {
+    state.tables.jobs = many();
+    state.tables.job_function_pill_map = [{ pill: "Backend Engineer", title: "Backend Engineer" }];
+    const body: any = await (await get("pageSize=10&page=1&jobFunctionPill=Backend%20Engineer")).json();
+    expect((body.jobs || []).length).toBe(10);
+    expect(body.totalCount, "the set's size, not the page's").toBe(30);
+  }, 30000);
+
+  it("reports no number at all when the count cannot be read", async () => {
+    state.tables.jobs = many();
+    state.tables.job_function_pill_map = [{ pill: "Backend Engineer", title: "Backend Engineer" }];
+    state.pillCountHangs = true;
+    const body: any = await (await get("pageSize=10&page=1&jobFunctionPill=Backend%20Engineer")).json();
+    expect((body.jobs || []).length).toBe(10);
+    // A page with no number is honest; a page with the wrong one is not.
+    expect(body.totalCount).toBeNull();
+  }, 30000);
+});
