@@ -19,6 +19,8 @@ import { canonicalJobFunctionNames, canonicalPillName } from "@/lib/jobs/jobFunc
 
 export const JOB_FUNCTION_PILL_FILTER_FLAG = "JOB_FUNCTION_PILL_FILTER_ENABLED";
 export const JOB_FUNCTION_FILTER_RPC = "jobs_matching_job_function_filter";
+/** The exact total for the same filter, one number instead of a row set (26 Dec 2026). */
+export const JOB_FUNCTION_FILTER_COUNT_RPC = "jobs_matching_job_function_filter_count";
 export const JOB_FUNCTION_FACETS_RPC = "job_function_facet_counts";
 export const JOB_FUNCTION_CATEGORY_PARAM = "jobFunctionCategory";
 export const JOB_FUNCTION_SECTION_PARAM = "jobFunctionSection";

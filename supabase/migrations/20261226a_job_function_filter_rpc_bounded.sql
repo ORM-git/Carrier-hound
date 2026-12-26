@@ -51,6 +51,12 @@ AS $function$
   SELECT j.*
   FROM public.jobs j
   WHERE j.is_active
+    -- `status = 'active'` is what makes the ORDER BY below affordable, and it is what every table read on this route
+    -- already applies. jobs_active_posted_at_id_idx is PARTIAL on (is_active AND status = 'active'), so without this
+    -- predicate the planner cannot use it and the ordered read falls back to walking the whole is_active set in date
+    -- order: measured in production 26 Dec, 2,530ms with the predicate absent against 181ms with it present, for the
+    -- same 26 rows. It changes no rows today (is_active 732,780 = status='active' 732,780).
+    AND j.status = 'active'
     AND (p_category IS NULL OR j.job_function_category = ANY (p_category))
     AND (p_section  IS NULL OR j.job_function_section  = ANY (p_section))
     AND (
@@ -87,3 +93,45 @@ COMMENT ON FUNCTION public.jobs_matching_job_function_filter(text[], text[], tex
 
 REVOKE ALL ON FUNCTION public.jobs_matching_job_function_filter(text[], text[], text[], integer, integer, boolean, timestamptz, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_filter(text[], text[], text[], integer, integer, boolean, timestamptz, uuid) TO service_role;
+
+-- The exact total, read separately from the page (26 Dec 2026).
+--
+-- A bounded relation cannot answer a count: PostgREST counts the function's OUTPUT, which is now the page, so asking the
+-- bounded call for a count would return 26. The count therefore has its own function, and it is cheap precisely because
+-- it returns one number instead of 25,544 rows of width 2,533 bytes: measured in production 26 Dec, 22.8ms for this
+-- predicate against 2,237ms counting over the row-returning function's output. The route keeps an exact total, which is
+-- a reader-visible promise, and the page stops paying 2.5s for it.
+CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter_count(
+  p_category text[] DEFAULT NULL,
+  p_section  text[] DEFAULT NULL,
+  p_pill     text[] DEFAULT NULL
+)
+RETURNS bigint
+LANGUAGE sql
+STABLE
+SET search_path TO ''
+AS $function$
+  SELECT count(*)
+  FROM public.jobs j
+  WHERE j.is_active
+    AND j.status = 'active'
+    AND (p_category IS NULL OR j.job_function_category = ANY (p_category))
+    AND (p_section  IS NULL OR j.job_function_section  = ANY (p_section))
+    AND (
+      p_pill IS NULL
+      OR EXISTS (
+        SELECT 1
+        FROM public.job_function_pill_map p
+        WHERE p.title_key = lower(btrim(j.title))
+          AND p.pill = ANY (p_pill)
+          AND p.category = j.job_function_category
+      )
+    );
+$function$;
+
+COMMENT ON FUNCTION public.jobs_matching_job_function_filter_count(text[], text[], text[]) IS
+  'Exact total for the job function filter, as one number rather than a row set. Same predicate as jobs_matching_job_function_filter, including status = active, which is what lets both use jobs_active_posted_at_id_idx (26 Dec 2026).';
+
+REVOKE ALL ON FUNCTION public.jobs_matching_job_function_filter_count(text[], text[], text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_filter_count(text[], text[], text[]) TO service_role;
+

@@ -135,9 +135,63 @@ check(
 );
 
 check(
-  "a pill pick asks for no exact total",
+  "the bounded call itself carries no count",
   /countMode && !boundedRelation \? \{ count: countMode \} : undefined/.test(route),
-  "a count over the matching set is the aggregate this change exists to stop paying for"
+  "PostgREST counts the function's OUTPUT, which is now the page, so a count here would answer 26"
+);
+
+// The total is a reader-visible promise, so the bound must not have bought its speed by dropping it. It is read
+// separately, from a function that returns one number rather than 25,544 rows of width 2,533 bytes: measured in
+// production 26 Dec, 22.8ms for the count against 2,237ms counting over the row-returning function's output.
+check(
+  "and the exact total is read separately, from its own function",
+  /JOB_FUNCTION_FILTER_COUNT_RPC/.test(route) && /rpc\(JOB_FUNCTION_FILTER_COUNT_RPC, \{/.test(route),
+  "removing the count read is how a performance change quietly turns an exact total into a guess"
+);
+
+check(
+  "and its number is what the page reports, not an estimate",
+  /estimatedCountVal = countedTotal/.test(route),
+  "the count has to land in the value the route answers with, or the read is decoration"
+);
+
+check(
+  "and a failed count read is logged rather than silently estimated",
+  /job-function total read failed; the page falls back to its estimate/.test(route),
+  "a total that quietly stops being exact is the failure this cell exists to catch"
+);
+
+// Both functions filter status = 'active', and it is not left to the caller. jobs_active_posted_at_id_idx is PARTIAL
+// on (is_active AND status = 'active'), so without the predicate in the function the ordered read cannot use it:
+// measured in production 26 Dec, 2,530ms without it against 181ms with it, for the same 26 rows.
+const rowFn = sql.slice(sql.indexOf("CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter("));
+const rowFnBody = rowFn.slice(0, rowFn.indexOf("$function$;"));
+const countFn = sql.slice(sql.indexOf("CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter_count("));
+const countFnBody = countFn.slice(0, countFn.indexOf("$function$;"));
+
+check(
+  "the row function filters status = active itself, not the caller",
+  /AND j\.status = 'active'/.test(rowFnBody),
+  "jobs_active_posted_at_id_idx is partial on status = 'active'; a caller-side filter cannot reach the index"
+);
+
+check(
+  "and the count function filters the same rows, or the total would disagree with the page",
+  /AND j\.status = 'active'/.test(countFnBody),
+  "a total counted over a different predicate than the page is a wrong number, not a slow one"
+);
+
+check(
+  "the count function returns one number, not a row set",
+  /RETURNS bigint/.test(countFnBody + countFn.slice(countFn.indexOf("$function$;"), countFn.indexOf("$function$;") + 400)) || /RETURNS bigint/.test(countFn),
+  "a SETOF count would cost what the row function costs"
+);
+
+check(
+  "and it is service-role only, like the row function",
+  /REVOKE ALL ON FUNCTION public\.jobs_matching_job_function_filter_count\(text\[\], text\[\], text\[\]\) FROM PUBLIC, anon, authenticated;/.test(sql) &&
+    /GRANT EXECUTE ON FUNCTION public\.jobs_matching_job_function_filter_count\(text\[\], text\[\], text\[\]\) TO service_role;/.test(sql),
+  "the count reads unmasked job rows too"
 );
 
 check(
