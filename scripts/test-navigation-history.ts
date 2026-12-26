@@ -159,18 +159,13 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 1,
     requiredSnippets: [{ snippet: 'router.replace("/auth/callback?returnTo=%2Fjobs")', count: 1 }],
   },
-  // Unauthenticated mount guard (guest login) and completed-account auto-redirect on `/onboarding` replace protected URL
+  // Completed-account auto-redirect on `/onboarding` replaces protected URL
   {
     file: "src/app/onboarding/page.tsx",
-    // 2 since 26 Dec (row 405): the two `router.replace(next)` branches collapsed into one when the bounce/prefill
-    // decision moved out of the page into `decideStoredResumeStep`. The branches were split on the resume-ready
-    // verdict; that verdict is now the exported decision's job, so the page has one redirect site left. The login
-    // guard is unchanged, and the count staying exact is the point of this entry - a third call would be reviewed.
-    expectedCount: 2,
-    requiredSnippets: [
-      { snippet: "router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`)", count: 1 },
-      { snippet: "router.replace(next)", count: 1 },
-    ],
+    // 1 since 26 Dec (onboarding spinner): the login guard replaces the document (hardNavigate), because a route change
+    // that the server sends back here left the load screen up for ever.
+    expectedCount: 1,
+    requiredSnippets: [{ snippet: "router.replace(next)", count: 1 }],
   },
   // Unauthenticated mount guard on `/profile` replaces protected URL to prevent Back-button loop
   {

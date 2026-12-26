@@ -40,6 +40,12 @@ import { categoryForRoles } from "@/lib/demo/categoryFromRole";
  */
 const FINISH_SAVE_BOUND_MS = 8000;
 
+/** How long the account check may take before the reader gets a way on. The value /start uses, for the same reads. */
+const CHECK_DEADLINE_MS = 15000;
+
+/** Set when this tab went to the sign-in page from here. If it comes back with no session, a second trip is a loop. */
+const SIGN_IN_SENT_KEY = "cm_onb_signin_sent";
+
 /** Resolves with `work`, or rejects with `message` once `ms` has passed. The timer is cleared in the same scope. */
 async function awaitWithBound<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +92,9 @@ function OnboardingPageInner() {
   const [userId, setUserId] = useState<string | undefined>(undefined);
   const [authToken, setAuthToken] = useState<string | undefined>(undefined);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  // The check threw, ran out of time, or came back from sign-in with no session. The reader gets a screen with buttons.
+  const [checkFailed, setCheckFailed] = useState(false);
+  const signInHref = `/login?returnTo=${encodeURIComponent(rawNext ? `/onboarding?next=${encodeURIComponent(rawNext)}` : "/onboarding")}`;
   const [isSaving, setIsSaving] = useState(false);
   const [processingError, setProcessingError] = useState<string | null>(null);
 
@@ -151,14 +160,23 @@ function OnboardingPageInner() {
   // Auth gate & existing preferences check
   useEffect(() => {
     let isMounted = true;
+    // A read that never answers does not throw, so only a timer can end the load screen for it.
+    const deadline = setTimeout(() => setCheckFailed(true), CHECK_DEADLINE_MS);
     getAuthUser().then(async (user) => {
       if (!isMounted) return;
       if (!user) {
-        const returnUrl = rawNext ? `/onboarding?next=${encodeURIComponent(rawNext)}` : "/onboarding";
-        router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`);
+        // A new document, not a route change. When the server still accepts the session it sends /login back to this
+        // address, and a route change to the page that is already open does nothing: the load screen stayed for ever.
+        if (window.sessionStorage.getItem(SIGN_IN_SENT_KEY)) {
+          setCheckFailed(true);
+          return;
+        }
+        window.sessionStorage.setItem(SIGN_IN_SENT_KEY, "1");
+        hardNavigate(signInHref);
         return;
       }
 
+      window.sessionStorage.removeItem(SIGN_IN_SENT_KEY);
       setUserId(user.id);
 
       try {
@@ -243,12 +261,16 @@ function OnboardingPageInner() {
           setCheckingAuth(false);
         }
       }
+    }).catch((err) => {
+      console.warn("Could not check the account on onboarding:", err);
+      if (isMounted) setCheckFailed(true);
     });
 
     return () => {
       isMounted = false;
+      clearTimeout(deadline);
     };
-  }, [router, rawNext, next, isEditMode]);
+  }, [router, signInHref, next, isEditMode]);
 
   // Logout handler
   const handleLogout = async () => {
@@ -497,6 +519,35 @@ function OnboardingPageInner() {
       setIsSaving(false);
     }
   };
+
+  if (checkingAuth && checkFailed) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4">
+        <div role="alert" className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-sm space-y-4 text-center">
+          <h1 className="text-lg font-bold text-zinc-900">We couldn&apos;t check your account</h1>
+          <p className="text-sm leading-relaxed text-zinc-600">
+            Your session may have ended, or the connection is slow. Sign in again, or try this page again.
+          </p>
+          <div className="flex flex-col gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => hardNavigate(signInHref)}
+              className="min-h-[44px] px-5 rounded-full text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white transition"
+            >
+              Sign in again
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="min-h-[44px] px-5 rounded-full text-sm font-semibold text-zinc-600 hover:text-zinc-900 transition"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (checkingAuth) {
     // Same load screen as the sign-in hand-off, so the chain reads as one app (owner, 14 Dec: "After signin - load
