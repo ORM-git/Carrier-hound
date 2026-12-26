@@ -274,7 +274,7 @@ export async function saveResumeProfile(
 async function loadOnboardingProfileForRanking(
   supabaseAdmin: any,
   userId: string
-): Promise<OnboardingResumeProfile | null> {
+): Promise<ResumeDoorAnswer> {
   try {
     const [profileRes, pointerRes] = await Promise.all([
       supabaseAdmin
@@ -284,14 +284,17 @@ async function loadOnboardingProfileForRanking(
         .maybeSingle(),
       supabaseAdmin.from("onboarding_resume_uploads").select("storage_path").eq("user_id", userId).maybeSingle(),
     ]);
-    if (profileRes?.error || pointerRes?.error) return null;
+    // A read that errored is not a reader without a resume (#3659): the door says so instead of answering null.
+    if (profileRes?.error || pointerRes?.error) return { profile: null, failed: true };
     const row = profileRes?.data;
-    if (!row || row.parse_status !== "parsed") return null;
-    if (!pointerRes?.data?.storage_path || pointerRes.data.storage_path !== row.source_storage_path) return null;
+    if (!row || row.parse_status !== "parsed") return { profile: null, failed: false };
+    if (!pointerRes?.data?.storage_path || pointerRes.data.storage_path !== row.source_storage_path) {
+      return { profile: null, failed: false };
+    }
     const profile = normalizeStoredProfile(row.profile);
-    return hasProfileSignal(profile) ? profile : null;
+    return { profile: hasProfileSignal(profile) ? profile : null, failed: false };
   } catch {
-    return null;
+    return { profile: null, failed: true };
   }
 }
 
@@ -303,18 +306,19 @@ async function loadOnboardingProfileForRanking(
 async function loadCandidateProfileForRanking(
   supabaseAdmin: any,
   userId: string
-): Promise<OnboardingResumeProfile | null> {
+): Promise<ResumeDoorAnswer> {
   try {
     const { data, error } = await supabaseAdmin
       .from("candidate_profiles")
       .select("skills, headline, location, experience_json, education_json, confirmed_at")
       .eq("user_id", userId)
       .maybeSingle();
-    if (error || !data || !data.confirmed_at) return null;
+    if (error) return { profile: null, failed: true };
+    if (!data || !data.confirmed_at) return { profile: null, failed: false };
     const profile = profileFromCandidateRow(data);
-    return hasProfileSignal(profile) ? profile : null;
+    return { profile: hasProfileSignal(profile) ? profile : null, failed: false };
   } catch {
-    return null;
+    return { profile: null, failed: true };
   }
 }
 
@@ -336,6 +340,26 @@ export async function loadResumeProfileForRanking(
   /** Per-door durations, so a caller can tell what each door cost (owner, 16 Dec). Durations only, nothing about the user. */
   onDoor?: (door: "onboarding" | "candidate", ms: number) => void
 ): Promise<OnboardingResumeProfile | null> {
+  const { profile } = await loadResumeProfileForRankingWithOutcome(supabaseAdmin, userId, onDoor);
+  return profile;
+}
+
+/** One door's answer: the profile it found, and whether the read itself failed. */
+type ResumeDoorAnswer = { profile: OnboardingResumeProfile | null; failed: boolean };
+
+/**
+ * The same read, keeping the difference between "this reader has no resume" and "the read did not answer" (#3659).
+ *
+ * Both doors used to answer `null` for a reader with no resume, a read that errored and a missing table, so a caller
+ * could not tell them apart and a null score read as a product fact about the reader. `failed` is true only when no
+ * profile was found AND at least one door errored: a door that errored while the other answered a profile is still an
+ * answer, and a door that answered "no row" is not a failure at all.
+ */
+export async function loadResumeProfileForRankingWithOutcome(
+  supabaseAdmin: any,
+  userId: string,
+  onDoor?: (door: "onboarding" | "candidate", ms: number) => void
+): Promise<ResumeDoorAnswer> {
   const timed = async <T>(door: "onboarding" | "candidate", work: Promise<T>): Promise<T> => {
     const started = Date.now();
     try {
@@ -349,7 +373,9 @@ export async function loadResumeProfileForRanking(
     timed("candidate", loadCandidateProfileForRanking(supabaseAdmin, userId)),
   ]);
   // Order is the rule, not timing: the onboarding store wins whenever it has an answer.
-  return fromOnboarding ?? fromCandidate;
+  const profile = fromOnboarding.profile ?? fromCandidate.profile;
+  const failed = profile == null && (fromOnboarding.failed || fromCandidate.failed);
+  return { profile, failed };
 }
 
 /**

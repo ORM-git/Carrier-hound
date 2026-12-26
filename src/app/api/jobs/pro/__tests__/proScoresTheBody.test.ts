@@ -16,12 +16,23 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
+  // #3659: a table can be made to error, always or once, and every read is counted, so a cell can tell a failed read
+  // from an empty one and can see the retry happen.
+  errors: {} as Record<string, any>,
+  errorOnce: new Set<string>(),
+  reads: {} as Record<string, number>,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
     const run = () => {
+      state.reads[table] = (state.reads[table] ?? 0) + 1;
+      if (state.errors[table]) return { data: null, count: 0, error: state.errors[table] };
+      if (state.errorOnce.has(table)) {
+        state.errorOnce.delete(table);
+        return { data: null, count: 0, error: { message: "connection reset" } };
+      }
       const data = (state.tables[table] || []).filter((r) =>
         filters.every(([c, v]) => (Array.isArray(v) ? v.includes(r[c]) : r[c] === v)));
       return { data, count: data.length, error: null };
@@ -129,6 +140,9 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
+  state.errors = {};
+  state.errorOnce = new Set<string>();
+  state.reads = {};
   state.users = { [TOKEN]: { id: "u_reader", email: "reader@example.com", user_metadata: {} } };
   state.tables = {
     jobs: [{ ...ROW }],
@@ -163,6 +177,20 @@ const proScore = async () => {
   );
   const body = await res.json();
   return body?.jobs?.[0]?.matchScore ?? null;
+};
+
+const proJob = async () => {
+  vi.resetModules();
+  const proPost = (await import("@/app/api/jobs/pro/route")).POST;
+  const res = await proPost(
+    new Request("https://careermonke.test/api/jobs/pro", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ ids: [JOB_ID] }),
+    }),
+  );
+  const body = await res.json();
+  return body?.jobs?.[0] ?? null;
 };
 
 const searchScore = async () => {
@@ -243,3 +271,21 @@ describe("the detail read (GET ?id=) scores the same body as the list", () => {
   });
 });
 
+describe("#3659: a failed resume read is not a reader with no resume", () => {
+  it("says read-failed rather than not-computed, and tries the read twice", { timeout: 30000 }, async () => {
+    state.errors.onboarding_resume_profiles = { message: "connection reset" };
+    state.errors.candidate_profiles = { message: "connection reset" };
+    const job = await proJob();
+    expect(job.matchScore).toBeNull();
+    expect(job.scoreBasis).toBe("read-failed");
+    // The retry is the feed's second chance: two attempts at the onboarding door before the answer is given up on.
+    expect(state.reads.onboarding_resume_profiles).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a read that fails once and answers on the retry still scores the row", { timeout: 30000 }, async () => {
+    state.errorOnce.add("candidate_profiles");
+    const job = await proJob();
+    expect(job.matchScore).not.toBeNull();
+    expect(job.scoreBasis).toBe("computed");
+  });
+});
