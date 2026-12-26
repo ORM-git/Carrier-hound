@@ -19989,6 +19989,13 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.board_read_cursor TO service_role;
 --
 -- The body below is the live definition byte for byte. Same signature, same return type, same grants, same
 -- `SET search_path TO ''`. Applied to production by CREATE OR REPLACE, no drop.
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone). The function already exists in
+-- production, so an undo restores the previous body; this file cannot restore it, and the previous body is the
+-- one recorded in the PR that applied this change.
+--   -- the previous definition of jobs_matching_job_function_filter_count (see pg_get_functiondef before this ran)
+-- ============================================================================
+
 CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter_count(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[], p_pill text[] DEFAULT NULL::text[])
  RETURNS bigint
  LANGUAGE sql
@@ -20032,7 +20039,13 @@ AS $function$
       WHERE j.is_active
         AND j.status = 'active')
  END;
-$function$
+$function$;
+
+-- The grants the live function carries, so a rebuild from this repo does not hand out an execute grant production does
+-- not have. A function created without a revoke keeps the default PUBLIC EXECUTE; production's acl is
+-- `postgres=X/postgres service_role=X/postgres`. Owner, 26 Dec 2026.
+revoke all on function public.jobs_matching_job_function_filter_count(text[], text[], text[]) from public, anon, authenticated;
+grant execute on function public.jobs_matching_job_function_filter_count(text[], text[], text[]) to service_role;
 
 
 -- ------------------------------------------------------------------------------
@@ -20060,6 +20073,13 @@ $function$
 -- It is a fence, not a rewrite: the same join written plainly is reordered back into the bad shape by the planner,
 -- and MATERIALIZED is the one word that stops it because the outer limit stops being visible to the inner plan.
 -- are unchanged; the route needs no change. It was applied to production by CREATE OR REPLACE, no drop.
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone). The function already exists in
+-- production, so an undo restores the previous body; this file cannot restore it, and the previous body is the
+-- one recorded in the PR that applied this change.
+--   -- the previous definition of jobs_matching_job_function_filter (see pg_get_functiondef before this ran)
+-- ============================================================================
+
 CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[], p_pill text[] DEFAULT NULL::text[], p_limit integer DEFAULT NULL::integer, p_offset integer DEFAULT 0, p_after_set boolean DEFAULT false, p_after_posted_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_after_id uuid DEFAULT NULL::uuid)
  RETURNS SETOF jobs
  LANGUAGE sql
@@ -20143,5 +20163,5 @@ AS $function$
  ORDER BY posted_at DESC NULLS LAST, id DESC
  LIMIT LEAST(GREATEST(COALESCE(p_limit, 101), 0), 10000)
  OFFSET GREATEST(COALESCE(p_offset, 0), 0));
-$function$
+$function$;
 
