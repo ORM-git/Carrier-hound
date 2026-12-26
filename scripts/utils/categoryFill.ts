@@ -23,6 +23,15 @@ import { jobsWrite } from "./jobsWriteGate";
 /** Rows examined per ingest run. Small on purpose: this is a repair, not a sweep. */
 export const CATEGORY_FILL_DEFAULT_LIMIT = 1000;
 
+/**
+ * Ids per write statement.
+ *
+ * A grouped statement carries its ids in the URL (`?id=in.(...)`), so this is a length budget, not a preference: 200
+ * uuids is about 7.6 KB of query string, which PostgREST accepts comfortably. 1,000 in one statement would be 38 KB
+ * and is the kind of thing that works in a test and fails on the gateway.
+ */
+export const CATEGORY_FILL_IDS_PER_STATEMENT = 200;
+
 export interface CategoryFillRow {
   id: string;
   title: string | null;
@@ -108,43 +117,51 @@ export async function fillMissingCategories(
   let unchanged = 0;
   if (opts.dryRun) return { ...plan, filled: 0, failed: 0, unchanged: 0, byCategory };
 
+  // Grouped writes: one statement per (category, chunk of ids), not one per row.
+  //
+  // Measured 26 Dec 2026, run 51940054330: the per-row loop spent 299 seconds on 1,000 rows, about 0.30 s each, and
+  // that is a PostgREST round trip rather than a classifier. The same 1,000 rows are about twenty statements this way.
+  // At 0.30 s a row the batch size was never the lever - raising it only bought a longer fire.
+  //
+  // The guard is unchanged and still the same predicate as the read, so a row this pass planned is a row it may still
+  // write. `.select("id")` because PostgREST reports no row count for an update that matches nothing: without it,
+  // every non-error reads as a fill. The count is the rows it returned, not the rows it asked for - and a row
+  // classified between the read and the write comes back missing, which is what `unchanged` records.
+  const idsByCategory = new Map<string, string[]>();
   for (const w of plan.writes) {
-    // The guard is the same predicate as the read, so a row this pass planned is a row it may still write. It used to
-    // be `category_source is null` alone, which meant a row with a NULL category and a source already set was read on
-    // every run, never writable, and counted as filled each time - and that count is the instrument that is supposed
-    // to be watched falling, so overstating it is the wrong direction.
-    //
-    // `.select("id")` because PostgREST reports no row count for an update that matches nothing: without it, every
-    // non-error reads as a fill. The count is the rows it returned, not the rows it asked for.
-    //
-    // Through the write gate, like every other jobs write in the ingest, so `maxInFlight` stays honest: one statement
-    // at a time here today, but a second writer added later would otherwise be invisible to the gate.
-    const written = await jobsWrite(
-      () =>
-        supabase
-          .from("jobs")
-          .update({ category: w.category, category_source: "rules" })
-          .eq("id", w.id)
-          .or("category.is.null,category_source.is.null")
-          .select("id"),
-      { rows: 1 }
-    );
-    if (written.status === "deferred") {
-      unchanged++;
-      continue;
+    const ids = idsByCategory.get(w.category);
+    if (ids) ids.push(w.id);
+    else idsByCategory.set(w.category, [w.id]);
+  }
+
+  for (const [category, ids] of idsByCategory) {
+    for (let i = 0; i < ids.length; i += CATEGORY_FILL_IDS_PER_STATEMENT) {
+      const chunk = ids.slice(i, i + CATEGORY_FILL_IDS_PER_STATEMENT);
+      // Through the write gate, like every other jobs write in the ingest, so `maxInFlight` stays honest.
+      const written = await jobsWrite(
+        () =>
+          supabase
+            .from("jobs")
+            .update({ category, category_source: "rules" })
+            .in("id", chunk)
+            .or("category.is.null,category_source.is.null")
+            .select("id"),
+        { rows: chunk.length }
+      );
+      if (written.status === "deferred") {
+        unchanged += chunk.length;
+        continue;
+      }
+      const { data: updated, error: writeError } = written.value;
+      if (writeError) {
+        failed += chunk.length;
+        continue;
+      }
+      const changed = Array.isArray(updated) ? updated.length : 0;
+      filled += changed;
+      byCategory[category] = (byCategory[category] || 0) + changed;
+      unchanged += chunk.length - changed;
     }
-    const { data: updated, error: writeError } = written.value;
-    if (writeError) {
-      failed++;
-      continue;
-    }
-    if (!Array.isArray(updated) || updated.length === 0) {
-      // Classified between the read and the write, or already stamped: not a failure and not a fill.
-      unchanged++;
-      continue;
-    }
-    filled++;
-    byCategory[w.category] = (byCategory[w.category] || 0) + 1;
   }
   return { ...plan, filled, failed, unchanged, byCategory };
 }
