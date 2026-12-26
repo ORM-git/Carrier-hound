@@ -1,6 +1,8 @@
 // Row 71 tier continuation in /api/jobs/recommended, behind TIER_CONTINUATION_ENABLED (ships on; an explicit
 // false turns it off). Owner, 13 Dec: the rung order is src/lib/jobs/relaxationLadder.ts, category second to last.
 // Mocked Supabase only (same evaluation approach as route.test.ts); never a real database.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
@@ -264,6 +266,32 @@ describe("a slow strict pool still continues", () => {
     // Which path produced the short page: the strict pool hit its own cap, so the answer says so. The point is that
     // "degraded" and "still filling the page" are not opposites - it is degraded AND continued.
     expect(body.degraded).toBe("pool-timeout");
+  });
+});
+
+describe("the empty-page ladder is suppressed only by a pool timeout", () => {
+  // Source pins, and why they are source pins rather than a driven cell: the rung walk lives inside the handler behind
+  // the pool, the budget and the degradation machinery, and no fixture in this suite drives that block. What this
+  // guards is the shape of the gate itself, because the failure it prevents is silent and severe.
+  //
+  // 26 Dec 2026: the gate was `!degradedReason`, which was correct while every degraded reason meant a pool timeout.
+  // `lean-text-skip` made it wrong: a Pro free-text search that skipped its re-read and composed to zero rows answered
+  // a 503 with "jobs are taking too long" instead of walking the ladder - an error page for a reader whose page one was
+  // merely empty, which is the one outcome the owner's rule forbids.
+  const ROUTE = readFileSync(resolve(__dirname, "../route.ts"), "utf8");
+  const start = ROUTE.indexOf("if (\n        !rungWalk &&");
+  const gate = ROUTE.slice(start, ROUTE.indexOf("shortPageFill = true;", start));
+
+  it("names the two pool reasons and not the whole degraded set", () => {
+    expect(gate).toContain('degradedReason !== "pool-timeout"');
+    expect(gate).toContain('degradedReason !== "pool-timeout-fallback"');
+    expect(gate).not.toContain("!degradedReason");
+  });
+
+  it("and the relaxation it was opened for is still a degraded reason, so the pin is not vacuous", () => {
+    // If lean-text-skip ever stops being a degraded reason, this cell's premise is gone and the gate could go back to
+    // `!degradedReason` without anyone noticing what it had been protecting.
+    expect(ROUTE).toContain('degradedReason = "lean-text-skip"');
   });
 });
 
