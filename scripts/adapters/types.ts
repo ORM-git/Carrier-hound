@@ -9,6 +9,8 @@ export interface AdapterFetchReport {
   pages: { index: number; status: 'ok' | 'error' | 'rate_limited' | 'timeout'; httpStatus: number | null; jobsReturned: number }[];
   /** Total the provider reported for the whole board, or null when it reports none. */
   reportedTotal: number | null;
+  /** Where a cursor visit started and stopped (26 Dec 2026). Absent for every visit that ran without a cursor. */
+  cursor?: CursorVisitReport;
   /**
    * source_job_ids whose body this fetch obtained with a request of its own (a per-posting detail GET). The pipeline
    * compares this with what it managed to write, so a body that was paid for and then dropped is counted rather than
@@ -69,6 +71,38 @@ export interface FetchContext {
    * skips expiry for that board instead of reading the subset as an absence.
    */
   partialListing?: boolean;
+  /**
+   * Read this board from a saved position, at most `pageBudget` listing pages this visit (26 Dec 2026). Absent: the
+   * adapter reads the whole listing as it always has. Only adapters that declare supportsCursor read it.
+   */
+  cursor?: CursorVisitPlan;
+}
+
+/** Where one visit of a cursor board starts. src/lib/ingestion/boardCursor.ts plans it from the saved row. */
+export interface CursorVisitPlan {
+  /** First listing offset this visit owns: 0 at the top, else where the last visit stopped. */
+  startrow: number;
+  /** Listing pages this visit may request, the boundary re-read included. */
+  pageBudget: number;
+  /**
+   * The last page the previous visit read, re-read first so the stitch can be checked: its offset and the job ids it
+   * held in order. null on the first visit of a pass.
+   */
+  boundary: { startrow: number; ids: string[] } | null;
+}
+
+/** What one cursor visit read. */
+export interface CursorVisitReport {
+  /** Offset of the first page this visit owns (the boundary re-read excluded). */
+  startrow: number;
+  /** Offset the next visit starts at, or null when this visit reached the end of the listing. */
+  nextStartrow: number | null;
+  /** The last page this visit read: the next visit re-reads it to check the stitch. */
+  lastPage: { startrow: number; ids: string[] } | null;
+  /** The boundary re-read showed the same ids in the same order (true), something else (false), or there was none (null). */
+  boundaryMatched: boolean | null;
+  /** Not one whole read: the visit did not start at offset 0, or did not reach the end. */
+  partial: boolean;
 }
 
 /**
@@ -114,5 +148,7 @@ export interface SourceAdapter {
   readonly type: string;
   /** Set when fetchJobs can reuse a stored detail; the pipeline then preloads knownJobs for this source. */
   readonly preloadsKnownJobs?: boolean;
+  /** Reads FetchContext.cursor: can start mid-listing and stop at a page budget (26 Dec 2026). */
+  readonly supportsCursor?: boolean;
   fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]>;
 }

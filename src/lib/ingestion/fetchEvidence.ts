@@ -12,7 +12,9 @@ export interface PageAttempt { index: number; status: PageStatus; httpStatus: nu
 
 export type IncompleteReason =
   | "no_pages" | "page_error" | "page_rate_limited" | "page_timeout" | "page_gap" | "capped"
-  | "total_mismatch" | "total_unknown" | "empty_without_reported_total";
+  | "total_mismatch" | "total_unknown" | "empty_without_reported_total"
+  // A cursor visit (26 Dec 2026) that started or stopped mid-board: a slice of the listing by design, never a whole read.
+  | "cursor_partial";
 /**
  * Reasons that mean a board's read failed outright, as distinct from finished-but-unproven. The
  * source-health gate counts these as failures and readAcceptance treats them as interrupted reads.
@@ -39,6 +41,12 @@ export interface CompletenessInput {
   capped?: boolean;
   /** The source is declared to return the whole board in one response (no pagination, no total). */
   singleResponseSource?: boolean;
+  /**
+   * A cursor visit that did not both start at the top of the listing and reach its end (26 Dec 2026). Such a visit is
+   * a slice of the board, so the rows it lacks say nothing about whether they are gone: it is never complete, whatever
+   * its pages and total say. A failed page still reports as that failure, since it is the stronger fact.
+   */
+  cursorPartial?: boolean;
 }
 
 export function evaluateBoardCompleteness(input: CompletenessInput): Completeness {
@@ -47,6 +55,7 @@ export function evaluateBoardCompleteness(input: CompletenessInput): Completenes
   for (const p of pages) {
     if (p.status !== "ok") return { complete: false, reason: `page_${p.status}` as IncompleteReason };
   }
+  if (input.cursorPartial) return { complete: false, reason: "cursor_partial" };
   if (pages.some((p, i) => p.index !== i)) return { complete: false, reason: "page_gap" };
   if (input.capped) return { complete: false, reason: "capped" };
   const returned = pages.reduce((n, p) => n + p.jobsReturned, 0);

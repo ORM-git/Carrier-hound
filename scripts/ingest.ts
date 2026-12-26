@@ -76,6 +76,7 @@ import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/inge
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import type { Completeness, FetchEvidence } from '@/lib/ingestion/fetchEvidence';
+import { cursorPagesFromEnv, loadBoardCursor, nextCursorRow, planCursorVisit, saveBoardCursor, type BoardCursorRow } from '../src/lib/ingestion/boardCursor';
 import { closeAllowedByVerdict, verdictReason } from '@/lib/ingestion/expiryGate';
 import { isTestPostingTitle } from '@/lib/ingest/testPostingTitle';
 import { buildRunOrder, partitionSources, rotationPhase } from '../src/lib/ingestion/sourceRotation';
@@ -2146,8 +2147,33 @@ async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: Fetc
  * an adapter that declares preloadsKnownJobs gets its stored rows, and a preload that fails lands on
  * the source as a warning instead of quietly turning detail reuse off.
  */
+/** The cursor row each fetch context was planned from, so the visit's end can write the next one. */
+const cursorRowByContext = new WeakMap<FetchContext, BoardCursorRow | null>();
+export function boardCursorKey(source: SourceConfig): { source_type: string; board: string } {
+  return { source_type: source.type, board: String(source.target ?? '').trim().toLowerCase() };
+}
+
+/**
+ * After a cursor visit: write where the next visit starts (26 Dec 2026). The stitched verdict, when a pass ends, is
+ * logged and stored on the row, never handed to the close path - see src/lib/ingestion/boardCursor.ts for why.
+ */
+export async function recordCursorVisit(
+  supabase: SupabaseClient,
+  source: SourceConfig,
+  fetchCtx: FetchContext,
+  visitStartedAt: string,
+  nowIso: string = new Date().toISOString()
+): Promise<void> {
+  const visit = fetchCtx.report?.cursor;
+  if (!visit || !cursorRowByContext.has(fetchCtx)) return;
+  const { row, passVerdict } = nextCursorRow(cursorRowByContext.get(fetchCtx) ?? null, boardCursorKey(source), visit, visitStartedAt, nowIso);
+  const saved = await saveBoardCursor(supabase as any, row);
+  if (!saved) console.warn(`   [Board Cursor] ${source.name}: cursor not saved; the next visit starts from the last saved position`);
+  if (passVerdict) console.log(`   [Board Cursor] ${source.name}: stitched pass ended (${passVerdict.reason}); recorded, closes nothing`);
+}
+
 export async function prepareFetchContext(
-  adapter: { preloadsKnownJobs?: boolean },
+  adapter: { preloadsKnownJobs?: boolean; supportsCursor?: boolean },
   supabase: SupabaseClient | null,
   source: SourceConfig,
   stats: SourceStats
@@ -2164,6 +2190,16 @@ export async function prepareFetchContext(
   };
   if (supabase && adapter.preloadsKnownJobs) {
     fetchCtx.knownJobs = await preloadKnownJobs(supabase, source, stats);
+  }
+  // Cursor boards (26 Dec 2026): off unless INGEST_BOARD_CURSOR_PAGES is a positive whole number and the adapter can
+  // resume. A missing or unreadable cursor table reads the board whole, as today.
+  const cursorPages = cursorPagesFromEnv(process.env.INGEST_BOARD_CURSOR_PAGES);
+  if (supabase && adapter.supportsCursor && cursorPages !== null) {
+    const row = await loadBoardCursor(supabase as any, boardCursorKey(source));
+    if (row !== undefined) {
+      fetchCtx.cursor = planCursorVisit(row, cursorPages);
+      cursorRowByContext.set(fetchCtx, row);
+    }
   }
   return fetchCtx;
 }
@@ -5041,6 +5077,9 @@ async function main() {
       }
       if (supabase && !isDryRun && runEvidence) {
         await recordSourceEvidence(supabase, runEvidence);
+      }
+      if (supabase && !isDryRun) {
+        await recordCursorVisit(supabase, source, fetchCtx, sourceStartedAt);
       }
       // Carried onto the source row so the JSON report has it too (main, 25 Dec 2026): the adapter's page log and its
       // reported total reached fetch_evidence and stopped there, which left the report unable to say why a board

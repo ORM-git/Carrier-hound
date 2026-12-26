@@ -257,6 +257,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-sitemap-robots.ts", command: "npx tsx scripts/test-sitemap-robots.ts", classification: "offline" },
   { name: "scripts/test-softgarden-adapter.ts", command: "npx tsx scripts/test-softgarden-adapter.ts", classification: "offline" },
   { name: "scripts/test-successfactors-adapter.ts", command: "npx tsx scripts/test-successfactors-adapter.ts", classification: "offline" },
+  { name: "scripts/test-board-cursor.ts", command: "npx tsx scripts/test-board-cursor.ts", classification: "offline" },
   { name: "scripts/test-suite-runner-shard-needs.ts", command: "npx tsx scripts/test-suite-runner-shard-needs.ts", classification: "offline" },
   { name: "scripts/test-wpjobs-adapter.ts", command: "npx tsx scripts/test-wpjobs-adapter.ts", classification: "offline" },
   { name: "scripts/test-source-health-freshness.ts", command: "npx tsx scripts/test-source-health-freshness.ts", classification: "offline" },

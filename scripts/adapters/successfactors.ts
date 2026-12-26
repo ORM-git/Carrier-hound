@@ -143,6 +143,12 @@ export class SuccessFactorsAdapter implements SourceAdapter {
   readonly preloadsKnownJobs = true;
   /** Bounded per board: a tenant can carry 547 postings (mahindracareers) and each host is paced at 1s. */
   maxDetailFetchesPerBoard = 50;
+  /**
+   * The listing can be read in slices (26 Dec 2026): nine tenants need 59-438 requests for one whole read against a
+   * fire of about 50 minutes, so a whole read per visit is not a budget question. A visit with ctx.cursor starts where
+   * the last one stopped and reads at most pageBudget pages. See src/lib/ingestion/boardCursor.ts.
+   */
+  readonly supportsCursor = true;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const startedAt = (ctx?.now ?? Date.now)();
@@ -151,24 +157,47 @@ export class SuccessFactorsAdapter implements SourceAdapter {
     const all: SfRow[] = [];
     const seen = new Set<string>();
     let total: number | null = null;
-    let startrow = 0;
-    for (let page = 0; page < MAX_PAGES; page++) {
+    // A cursor visit re-reads the previous visit's last page first, so the stitch can be checked, then carries on from
+    // where that visit stopped. Without a cursor every line below behaves as it always has: start at 0, read to the end.
+    const plan = ctx?.cursor ?? null;
+    let startrow = plan ? (plan.boundary ? plan.boundary.startrow : plan.startrow) : 0;
+    // With a boundary to re-read, one page would only ever re-read it and never advance, so such a visit gets two.
+    const pageLimit = plan ? Math.max(plan.boundary ? 2 : 1, plan.pageBudget) : MAX_PAGES;
+    let reachedEnd = false;
+    let boundaryMatched: boolean | null = null;
+    let lastPage: { startrow: number; ids: string[] } | null = null;
+    for (let page = 0; page < pageLimit; page++) {
       const html = await politeFetchText(`https://${host}/search/?q=&startrow=${startrow}`);
       let rows = parseSfRows(html);
       if (rows.length === 0) rows = parseSfTiles(html);
       if (page === 0) {
         total = parseSfTotal(html);
         // No rows and no stated total on the first page: client-side render, blocked page or markup change. Not "0 jobs".
-        if (rows.length === 0) throw new Error('successfactors: first page has no job rows (not treated as 0 jobs)');
+        if (rows.length === 0 && startrow === 0) throw new Error('successfactors: first page has no job rows (not treated as 0 jobs)');
+        if (plan?.boundary) {
+          const ids = rows.map((r) => r.id);
+          boundaryMatched = ids.length === plan.boundary.ids.length && ids.every((id, i) => id === plan.boundary!.ids[i]);
+        }
       }
       const fresh = rows.filter((r) => !seen.has(r.id));
       ctx?.report?.pages.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: fresh.length });
       for (const r of fresh) { seen.add(r.id); all.push(r); }
+      if (rows.length > 0) lastPage = { startrow, ids: rows.map((r) => r.id) };
       startrow += rows.length;
-      if (rows.length === 0 || fresh.length === 0 || (total !== null && startrow >= total)) break;
+      if (rows.length === 0 || fresh.length === 0 || (total !== null && startrow >= total)) { reachedEnd = true; break; }
     }
     if (total !== null && ctx?.report) ctx.report.reportedTotal = total;
-    if (total !== null && all.length < total) {
+    // A visit is one whole read only when it started at the top, had no boundary to re-read and reached the end. Every
+    // other visit is a slice: it reports cursor_partial, and it says so on ctx.partialListing too, so the disappearance
+    // check skips the board on either signal.
+    const partial = plan ? !(plan.startrow === 0 && !plan.boundary && reachedEnd) : false;
+    if (plan && ctx) {
+      if (ctx.report) {
+        ctx.report.cursor = { startrow: plan.startrow, nextStartrow: reachedEnd ? null : startrow, lastPage, boundaryMatched, partial };
+      }
+      if (partial) ctx.partialListing = true;
+    }
+    if (!partial && total !== null && all.length < total) {
       throw new Error(`successfactors: ${host} stated ${total} jobs but only ${all.length} rows were read`);
     }
 
