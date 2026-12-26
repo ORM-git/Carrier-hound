@@ -324,8 +324,18 @@ describe("a picker value with no registry entry would fall back to its own spell
     ).toBe(true);
   });
 
-  it("an Ahmedabad search still finds its own spelling", () => {
+  it("an Ahmedabad search finds the misspelling and the Gujarati name", () => {
+    // 26 Dec 2026 (review): the first version of this cell only asserted that "Ahmedabad, Gujarat, India" matches, and
+    // that passes on main without any entry at all - the unregistered fallback uses the picker's own spelling, which is
+    // exactly this string. A green that cannot go red is not evidence. These two spellings are the ones Indian listings
+    // actually use, and neither is the picker's value, so only a registry entry can supply them.
     const resolved = resolveLocationFilter("Ahmedabad, Gujarat");
-    expect(locationMatchesPatterns("Ahmedabad, Gujarat, India", resolved.patterns)).toBe(true);
+    expect(resolved.patterns, "the registry resolves Ahmedabad to its own spellings").toContain("ahemdabad");
+    expect(resolved.patterns, "and to the Gujarati name").toContain("amdavad");
+    expect(
+      locationMatchesPatterns("Ahemdabad, Gujarat, India", resolved.patterns),
+      "a row that spells it Ahemdabad is found by an Ahmedabad search"
+    ).toBe(true);
+    expect(locationMatchesPatterns("Amdavad, Gujarat, India", resolved.patterns)).toBe(true);
   });
 });
