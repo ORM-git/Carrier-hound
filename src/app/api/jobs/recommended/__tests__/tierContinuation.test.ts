@@ -265,6 +265,27 @@ describe("a slow strict pool still continues", () => {
     // "degraded" and "still filling the page" are not opposites - it is degraded AND continued.
     expect(body.degraded).toBe("pool-timeout");
   });
+
+  it("the slow warning carries the strict read's own duration beside the phase's", async () => {
+    // The read stops at its 400ms cap, then the fallback takes 700ms: the phase is over 1,000ms and the read is not.
+    state.hangJobsQueryNo = 1;
+    state.slowJobsQueryNo = 2;
+    state.slowMs = 700;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { status } = await call();
+      expect(status).toBe(200);
+      const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("Strict pool slow"));
+      expect(lines, "the guard still warns, once").toHaveLength(1);
+      const field = (name: string) => Number(new RegExp(`"${name}":(\\d+)`).exec(lines[0])?.[1] ?? NaN);
+      expect(field("thresholdMs")).toBe(400);
+      expect(field("strictMs"), "the phase holds the fallback").toBeGreaterThanOrEqual(1000);
+      expect(field("strictReadMs"), "the read stopped at its cap").toBeGreaterThanOrEqual(390);
+      expect(field("strictReadMs"), "the read is not the phase").toBeLessThan(700);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe("flag on", () => {
