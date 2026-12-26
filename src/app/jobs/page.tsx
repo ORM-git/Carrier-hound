@@ -91,7 +91,7 @@ import {
 import { floorCurrencyFromRequest } from "@/lib/salary/floorCurrency";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
-import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+import { appendPage, nextPageRows, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { passesFilter } from "@/lib/jobs/relaxedRow";
 import { locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
@@ -2753,8 +2753,11 @@ function JobsPageInner() {
           }
           // Server order kept; ids already shown or repeated within this page are skipped.
           const prevRows = liveJobsRef.current;
-          const nextRows = appendPage(prevRows, res.jobs);
-          const added = nextRows.slice(prevRows.length);
+          // A restarted cursor answers page 1 (#272): these rows REPLACE the list rather than extending it, or the reader
+          // sees rows they already have repeated under their scroll. Everything else still appends.
+          const restarted = Boolean(res.cursorRestarted);
+          const nextRows = nextPageRows(prevRows, res.jobs, restarted);
+          const added = restarted ? nextRows : nextRows.slice(prevRows.length);
           if (added.length) {
             grew = true;
             // The page yielded: the per-gesture allowance starts again.

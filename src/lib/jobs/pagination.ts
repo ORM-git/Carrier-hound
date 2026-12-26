@@ -14,6 +14,22 @@ export function appendPage<T extends { id: string }>(prev: readonly T[], incomin
   return out;
 }
 
+/**
+ * The rows a continuation leaves the list with.
+ *
+ * A cursor that does not parse is answered as page 1 - by design, because a cursor minted before a deploy must not turn
+ * into an error page (owner, 15 Dec). The answer is only a defect when it is silent: a client that appends it shows the
+ * reader rows they already have, under their own scroll, and nothing on the page says the list restarted (row 272). So
+ * an answer that says `cursorRestarted` REPLACES the list, and everything else still extends it.
+ */
+export function nextPageRows<T extends { id: string }>(
+  prev: readonly T[],
+  incoming: readonly T[],
+  restarted: boolean
+): T[] {
+  return restarted ? appendPage([], incoming) : appendPage(prev, incoming);
+}
+
 export type PageLoadOutcome = "applied" | "busy" | "stale" | "error";
 
 /**

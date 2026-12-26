@@ -351,9 +351,17 @@ async function getHandler(
   /** Set when this answer is past the ranked pool's depth: the walk crossed from rank order into the recency tail. */
   let orderDepth: string | null = null;
   let poolArmsPartial = false;
+  // Row 272: set once the request's cursor has been read (below), and read by respond() so EVERY answer carries it - the
+  // early error bodies included, where it is false and therefore absent.
+  let cursorRestarted = false;
   const respond = (body: any, init?: ResponseInit) => {
+    // A 200 that is not the continuation of the cursor the request sent says so, whatever branch built it. Absent when
+    // false, so every healthy answer is byte-identical to what it was.
+    const okStatus = (init?.status ?? 200) < 300;
+    const withRestart = cursorRestarted && okStatus ? { ...body, cursorRestarted: true } : body;
+
     responseStatus = init?.status ?? 200;
-    const response = NextResponse.json(body, init);
+    const response = NextResponse.json(withRestart, init);
     response.headers.set("X-CM-Request-ID", timing.requestId);
     response.headers.set("x-cm-order", orderWord);
     // A pool built from one arm is a smaller pool, not a broken one. Said in the header and in the body, so a partial answer
@@ -1270,6 +1278,11 @@ async function getHandler(
     // page is normal on this feed, so page length is never what steps the ladder - the rung in the cursor is.
     // A cursor written before 16 Dec names the category rung "role"; the relaxation is now called "category". Mapping
     // it on read keeps a live walk resumable instead of sending it back to the top of the ladder.
+    // Row 272: whether the request's own cursor parsed at all. A cursor that does not parse is answered as page 1 - by
+    // design, because a cursor minted before a deploy must not become an error page - but the answer has to SAY so: a
+    // client that appends it repeats rows the reader already has, under their own scroll, and nothing on the page says
+    // the list restarted. The field is the fix; the client replaces instead of appending.
+    cursorRestarted = Boolean(cursorParam) && !(rankedCursor || dbCursor || tailCursor || feedCursor);
     const cursorRung = feedCursor?.rung === "role" ? "category" : (feedCursor?.rung ?? null);
     // Where the rung being walked stands, in its own list. Separate from `at`/`id` above on purpose: those are the
     // reader's place in the READER'S filters, and a relaxed batch is not a step in that walk.

@@ -2352,6 +2352,27 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("says so when a cursor did not parse and the answer is page 1 (#272)", async () => {
+      // Owner, 26 Dec, the decision: serve page 1 rather than a 400 - a stale cursor after a deploy must not be an error
+      // page - but say so in a named field, so the client replaces the list instead of appending rows the reader already
+      // has under their own scroll.
+      const bogus = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=2&pageSize=5&cursor=not-a-real-cursor")
+      );
+      const bogusBody = await bogus.json();
+      expect(bogus.status).toBe(200);
+      expect(bogusBody.cursorRestarted).toBe(true);
+
+      // A cursor this route minted is not a restart, and the field stays absent rather than being sent as false.
+      const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5"));
+      const firstBody = await first.json();
+      expect(firstBody.nextCursor).toBeTruthy();
+      const continued = await recommendedRoute(
+        req(`http://localhost/api/jobs/recommended?page=2&pageSize=5&cursor=${encodeURIComponent(firstBody.nextCursor)}`)
+      );
+      expect((await continued.json()).cursorRestarted).toBeUndefined();
+    }, 20000);
+
     it("a deadline answer advances a recency cursor to the last row it served, and still echoes a ranked one", async () => {
       // Renamed 25 Dec 2026 with the change it now tests: this cell used to assert that a verified TAIL cursor came
       // back unchanged, and a cell named for the old rule sitting on the change that reinterprets it is how the echo

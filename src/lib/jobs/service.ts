@@ -289,6 +289,12 @@ export interface GetJobsResult {
   /** Set once the feed has run past the matched pool: the anchor the next page continues from. */
   tailCursor?: string | null;
   hasNextPage?: boolean;
+  /**
+   * The request carried a cursor and the answer is not its continuation: the cursor did not parse and the server served
+   * page 1 (row 272). The list must be REPLACED with these rows, not extended - appending them repeats rows the reader
+   * already has, under their own scroll, with nothing saying the list restarted.
+   */
+  cursorRestarted?: boolean;
   isDegraded?: boolean;
   /**
    * A degraded answer that still carried rows: the list is real but wider than the reader's filters (the server
