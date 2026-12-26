@@ -2162,6 +2162,8 @@ async function getHandler(
     // has already spent its budget, which is exactly why the larger floor would refuse it.
     const CHEAP_RETRY_SEND_RESERVE_MS = 300;
     const CHEAP_RETRY_MIN_MS = 400;
+    // What a full pool still costs once it is in hand (row 187): 630-730ms measured. The send margin is already outside.
+    const LATE_POOL_COMPOSE_MS = 750;
     // A ceiling only ever shortens a stage that still has room to run. When less than a stage's own floor is left,
     // the stage keeps its own budget: the wrapper's expiry path answers that request, and turning the wait into an
     // instant timeout would race it to a 503 instead of the page of real cards it serves.
@@ -2462,7 +2464,7 @@ async function getHandler(
       eligibilityCodeCount: eligibilityCodes.length,
     });
     const eligibilityOverfetch = eligibilityOmitted ? ELIGIBILITY_OVERFETCH_ROWS : 0;
-    const readStrictPool = (withDescription = false) => {
+    const startStrictPool = (withDescription = false) => {
       if (!strictPoolArms) {
         const soloStart = Date.now();
         // A read cut off by the strict budget never reaches the .then, so before this a timed-out pool left no trace
@@ -2537,6 +2539,9 @@ async function getHandler(
         onHedge: (rows, arm) => serverTiming.push(`armshedge;dur=${Date.now() - strictStart};desc="arm=${arm === 0 ? "country" : "remote"},rows=${rows}"`),
       });
     };
+    // Kept, because the strict cap stops the wait and not the read (row 187): the rows can still arrive in time to serve.
+    let strictPoolInFlight: Promise<any> | null = null;
+    const readStrictPool = (withDescription = false) => (strictPoolInFlight = startStrictPool(withDescription));
     // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
     // match, with everything personal (eligibility, scoring, capping, masking) applied after it. Measured live 13 Dec:
     // one pool read is 468 KB and 1.6s of the route's time, while Postgres executes the same statement in 4.9ms - so
@@ -2666,7 +2671,8 @@ async function getHandler(
     // select, so their text is fetched by id, once, for exactly those rows.
     // The ok branch only: a TIMEOUT pool must behave exactly as it does with the flag off, so the lean
     // transform never runs on it and the existing timeout path below is untouched.
-    if (leanScoringInputsOn && hasResume && poolOutcome.kind === "ok" && Array.isArray(poolOutcome.result?.data)) {
+    const scoreFromLeanInputs = async () => {
+      if (!(leanScoringInputsOn && hasResume && poolOutcome.kind === "ok" && Array.isArray(poolOutcome.result?.data))) return;
       const okPool = poolOutcome;
       const poolRows: any[] = okPool.result.data;
       const stored = poolRows.map((row) => readScoringInputs(row.scoring_inputs));
@@ -2744,7 +2750,8 @@ async function getHandler(
           };
         }
       }
-    }
+    };
+    await scoreFromLeanInputs();
     if (abandoned.value) {
       plainPoolHedge?.cancel();
       // The deadline answered this request already. Stop here rather than rank, score, hydrate and compose a page
@@ -2971,6 +2978,25 @@ async function getHandler(
           // three TS2339s (the pool payload log and the db-paged count). The literal is already assignable.
           poolOutcome = { kind: "ok", result: { data: [], error: null } };
         }
+      }
+    }
+    // Row 187: the fallback above holds the newest few rows, ranked without the reader's answers, so it is another page and
+    // not a slower one. With it in hand, wait for the pool read it stands in for, inside the same query budget, until only
+    // the time to compose is left.
+    // The wait wins over quietly serving other jobs (main, 19 Dec 2026, at the plain pool above).
+    if ((poolWindowServed || fallbackWindowDays !== null) && strictPoolInFlight) {
+      const lateStart = Date.now();
+      const late = await withQueryBudget(strictPoolInFlight, undefined, Math.min(strictStart + TOTAL_QUERY_BUDGET_MS, responseDeadline - LATE_POOL_COMPOSE_MS), undefined, 0);
+      const arrived = late.kind === "ok" && !late.result?.error && Array.isArray(late.result?.data) && late.result.data.length > 0;
+      serverTiming.push(`latepool;dur=${Date.now() - lateStart};desc="${arrived ? "served" : "missed"}"`);
+      if (arrived) {
+        poolOutcome = late;
+        poolArmsPartial = Boolean((late as any).result.armsPartial);
+        poolDegraded = false;
+        poolWindowServed = false;
+        degradedReason = null;
+        fallbackWindowDays = null;
+        await scoreFromLeanInputs();
       }
     }
     const { data: rawPoolRows, error } = poolOutcome.result;
