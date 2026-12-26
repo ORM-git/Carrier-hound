@@ -8,7 +8,7 @@ import type { User } from "@supabase/supabase-js";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import MobileProfileSources from "@/components/profile/MobileProfileSources";
 import ProfileDrawers, { ProfileSection } from "@/components/profile/ProfileDrawers";
-import { getCandidateProfile, saveConfirmedCandidateProfile } from "@/lib/resume/storage";
+import { getCandidateProfile, getOnboardingResumeFacts, saveConfirmedCandidateProfile } from "@/lib/resume/storage";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
@@ -62,11 +62,8 @@ export default function ProfilePage() {
       .catch(() => {});
     try {
       const cp = await getCandidateProfile(userId);
-      if (cp && cp.confirmedAt) {
-        setCandidate(cp);
-      } else {
-        setCandidate(cp || null);
-      }
+      // No confirmed profile: show what onboarding read from the file, never an empty page over a parsed resume (row 144).
+      setCandidate(cp?.confirmedAt || !userId ? cp : (await getOnboardingResumeFacts(userId)) ?? cp);
     } catch (err) {
       console.warn("Failed to load candidate profile:", err);
       setCandidate(null);

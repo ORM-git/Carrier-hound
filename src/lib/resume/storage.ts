@@ -8,7 +8,8 @@ import {
   computeJobHash,
 } from "./tailor";
 
-import { educationForRead, educationForStorage, placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
+import { educationForRead, educationForStorage, normalizeStoredProfile, placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
+import { experienceFromTitles, presenceFromRows } from "@/lib/resume/presenceRules";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "resume/storage" } });
@@ -254,6 +255,44 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
   });
 
   return profileInFlightPromise;
+}
+
+/**
+ * What onboarding read from the current resume file, for a reader with no confirmed profile. Null when no parse is usable:
+ * the rule is presenceFromRows, the one the feed and /resume ask, so the surfaces cannot disagree about one file.
+ * Not cached: Finish, or an edit on /profile, writes the confirmed row that replaces it.
+ */
+export async function getOnboardingResumeFacts(userId: string, clientOverride?: any): Promise<CandidateProfile | null> {
+  try {
+    const supabase = clientOverride || createClient();
+    const read = (table: string, columns: string) => supabase.from(table).select(columns).eq("user_id", userId).maybeSingle();
+    const [upload, parse, row] = await Promise.all([
+      read("onboarding_resume_uploads", "storage_path"),
+      read("onboarding_resume_profiles", "profile, parse_status, source_storage_path, parsed_at"),
+      read("candidate_profiles", "email, phone, confirmed_at"),
+    ]);
+    // A confirmed profile that failed to load is not missing: an edit over these facts would replace it.
+    if (row.error || row.data?.confirmed_at) return null;
+    const usable = presenceFromRows(upload.error ? null : upload.data, !upload.error, parse.error ? null : parse.data).usable;
+    const facts = usable ? normalizeStoredProfile(parse.data.profile) : null;
+    if (!facts) return null;
+    return {
+      name: "",
+      email: row.data?.email || "",
+      phone: row.data?.phone || "",
+      location: facts.location || "",
+      headline: "",
+      summary: "",
+      skills: facts.skills,
+      experience: experienceFromTitles(facts.jobTitles),
+      education: facts.education.map((entry, i) => ({ id: `edu-onboarding-${i + 1}`, ...entry })),
+      certifications: [],
+      updatedAt: parse.data.parsed_at,
+    };
+  } catch (error) {
+    log.warn("Could not read the onboarding resume", { error });
+    return null;
+  }
 }
 
 /**

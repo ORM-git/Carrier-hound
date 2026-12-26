@@ -10,6 +10,8 @@
  * store, so a user who uploaded at onboarding was scored by a resume the page told them they did not have.
  */
 
+import type { WorkExperienceItem } from "./types";
+
 export type ResumePresenceState = "confirmed" | "unconfirmed" | "none";
 
 export interface OnboardingResumePresence {
@@ -71,6 +73,16 @@ export function presenceFromRows(
     usable,
     storagePath,
   };
+}
+
+/**
+ * The roles of an onboarding parse as profile entries. The parse stores titles only, so the company, the dates and the
+ * bullets stay empty for the reader to fill.
+ */
+export function experienceFromTitles(titles: unknown): WorkExperienceItem[] {
+  return (Array.isArray(titles) ? titles : [])
+    .filter((title): title is string => typeof title === "string" && title.trim().length > 0)
+    .map((title, i) => ({ id: `exp-onboarding-${i + 1}`, role: title.trim(), company: "", startDate: "", endDate: "", bullets: [], needsReview: true }));
 }
 
 /**

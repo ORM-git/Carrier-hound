@@ -54,17 +54,6 @@ const USER = "u-1";
 const OLD = "2026-12-20T07:00:00.000Z";
 const NEW = "2026-12-20T07:30:00.000Z";
 
-const EXPERIENCE = [
-  {
-    id: "e1",
-    company: "Example Corp",
-    role: "Marketing Manager",
-    startDate: "2020-01",
-    endDate: "present",
-    bullets: ["Grew organic traffic"],
-  },
-];
-
 const parseRow = (parsedAt: string, overrides: any = {}) => ({
   parse_status: "parsed",
   parsed_at: parsedAt,
@@ -73,7 +62,6 @@ const parseRow = (parsedAt: string, overrides: any = {}) => ({
     headline: "Marketing Manager",
     skills: ["Brand strategy", "SEO", "copywriting"],
     location: "Mumbai, India",
-    experience: EXPERIENCE,
     education: [{ year: "2017", degree: "MBA Marketing", institution: "Symbiosis" }],
     jobTitles: ["Marketing Manager"],
     preferredRoles: ["Marketing Manager"],

@@ -12,7 +12,7 @@ vi.mock("@/lib/billing/subscription", () => billing);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => {}, push: () => {} }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/profile" }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "u-1", email: "payer@example.invalid", user_metadata: {} }) }));
 const profileRead = vi.hoisted(() => ({ candidate: null as any }));
-vi.mock("@/lib/resume/storage", () => ({ getCandidateProfile: async () => profileRead.candidate, saveConfirmedCandidateProfile: vi.fn() }));
+vi.mock("@/lib/resume/storage", () => ({ getCandidateProfile: async () => profileRead.candidate, getOnboardingResumeFacts: async () => null, saveConfirmedCandidateProfile: vi.fn() }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({
   default: ({ children, isPro }: any) => (
     <div>

@@ -162,18 +162,19 @@ export default function ResumePage() {
           latest = null;
         }
         setStoredResumeFile(latest);
-        if (!latest) {
-          // The same file can arrive through the other door: a resume uploaded during onboarding Step 2 lives in
-          // the same private bucket under <uid>/onboarding/ and is recorded in onboarding_resume_uploads. Read it
-          // without holding the page on it: an unreachable or placeholder Supabase URL must never delay the
-          // empty state, which is the first thing the user sees.
-          void fetchOnboardingResumePresence(userId)
-            .then((presence) => {
-              if (presence.storagePath) setStoredResumeFile(presence.storagePath);
-              setOnboardingResumeUsable(presence.usable);
-            })
-            .catch(() => {});
-        }
+        // The same file can arrive through the other door: a resume uploaded during onboarding Step 2 lives in
+        // the same private bucket under <uid>/onboarding/ and is recorded in onboarding_resume_uploads. Read it
+        // without holding the page on it: an unreachable or placeholder Supabase URL must never delay the
+        // empty state, which is the first thing the user sees.
+        const onboardingRead = fetchOnboardingResumePresence(userId)
+          .then((presence) => {
+            // A parsed onboarding resume answers for the account, even when an older unsaved file is in the bucket.
+            if (presence.storagePath && (presence.usable || !latest)) setStoredResumeFile(presence.storagePath);
+            setOnboardingResumeUsable(presence.usable);
+          })
+          .catch(() => {});
+        // Storage has just answered, so this read cannot hold the page on a dead connection.
+        if (latest) await onboardingRead;
       }
     } catch {
       setCandidate(null);

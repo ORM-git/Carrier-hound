@@ -34,7 +34,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createLogger } from "@/lib/observability/logger";
 import { getValidReturnUrl } from "./returnTo";
-import { presenceFromRows } from "@/lib/resume/presenceRules";
+import { experienceFromTitles, presenceFromRows } from "@/lib/resume/presenceRules";
 import { onboardingStateFromSignals, type AccountOnboardingState } from "./onboardingSignals";
 
 const log = createLogger({ context: { module: "auth/onboarding" } });
@@ -465,12 +465,15 @@ export async function syncParsedResumeFactsAtCommit(
   const parseAt = Date.parse(String(parseRow.parsed_at || ""));
   if (!Number.isFinite(parseAt)) return "skipped-no-parse";
 
-  const { data: confirmed, error: confirmedError } = await supabase
+  const { data: existing, error: confirmedError } = await supabase
     .from("candidate_profiles")
     .select("confirmed_at, updated_at")
     .eq("user_id", userId)
     .maybeSingle();
   if (confirmedError) return "skipped-no-parse";
+  // Row 144: the upload writes the reader's email and phone to this table just after the parse, with no confirmed_at.
+  // That row is not a confirmed resume. Read as one, it was newer than the parse, so Finish copied nothing.
+  const confirmed = existing?.confirmed_at ? existing : null;
 
   if (confirmed) {
     const confirmedAt = Date.parse(String(confirmed.updated_at || confirmed.confirmed_at || ""));
@@ -487,7 +490,7 @@ export async function syncParsedResumeFactsAtCommit(
     row.confirmed_at = new Date(parseAt).toISOString();
     // ...and, having nothing curated to protect, the whole fact set the parse carries. `raw_resume_text` stays out on
     // purpose: the onboarding store is built to hold no raw text, and this copies from it.
-    if (Array.isArray(parsed.experience)) row.experience_json = parsed.experience;
+    row.experience_json = experienceFromTitles(parsed.jobTitles);
     for (const key of ["name", "headline", "summary"] as const) {
       const value = parsed[key];
       if (typeof value === "string" && value.trim()) row[key] = value.trim();
