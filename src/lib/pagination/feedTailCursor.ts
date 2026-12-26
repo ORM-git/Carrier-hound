@@ -31,12 +31,20 @@ export interface FeedTailCursor {
    * the signature body are unchanged and every cursor already in flight still parses and verifies.
    */
   rungAnchor?: RungAnchor | null;
+  /**
+   * Rows already served that a later rung can meet again, as short names. It says what not to serve, never where to
+   * resume: `at` and `id` stay the position. Only a signed cursor carries it, and only when there is such a row.
+   */
+  served?: string[];
 }
 
 const FEED_TAIL_TAG = "t1";
 const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
+/** The names a cursor may carry: 8 characters each, so 100 of them keep the query string under 1,000 characters. */
+export const FEED_TAIL_SERVED_MAX = 100;
+const FEED_TAIL_SERVED = new RegExp(`^(?:[0-9a-f]{8}){1,${FEED_TAIL_SERVED_MAX}}$`);
 /** The rung segment's own separator: `category~<ts>~<uuid>`. It cannot collide with "|", so the field count holds. */
 const RUNG_ANCHOR_SEP = "~";
 
@@ -60,6 +68,13 @@ export function encodeFeedTailCursor(c: FeedTailCursor): string {
 
 export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
   if (!raw || typeof raw !== "string") return null;
+  // 6 parts is a signed cursor that also names served rows: read the other five as always.
+  const six = raw.split("|");
+  if (six.length === 6) {
+    const [served] = six.splice(4, 1);
+    const rest = FEED_TAIL_SERVED.test(served) ? parseFeedTailCursor(six.join("|")) : null;
+    return rest && { ...rest, served: served.match(/.{8}/g)! };
+  }
   // A cursor that travels through a URL or a query parser can arrive with the timestamp's "+" turned into a space.
   // Rejecting that read as "no cursor" and silently serving page one again is how a feed repeats itself, so the
   // space is put back before the timestamp is validated.

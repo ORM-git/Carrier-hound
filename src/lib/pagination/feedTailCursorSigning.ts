@@ -6,10 +6,16 @@
  * plain encode/parse helpers stay in feedTailCursor.ts, which is client-safe and holds no secret.
  */
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
-import { parseFeedTailCursor, rungSegment, type FeedTailCursor } from "@/lib/pagination/feedTailCursor";
-import { encodeRankedFeedCursor, parseRankedFeedCursor, type RankedFeedCursor } from "@/lib/pagination/rankedFeedCursor";
+import { FEED_TAIL_SERVED_MAX, parseFeedTailCursor, rungSegment, type FeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { encodeRankedFeedCursor, parseRankedFeedCursor, poolFingerprint, type RankedFeedCursor } from "@/lib/pagination/rankedFeedCursor";
 
 const FEED_TAIL_TAG = "t1";
+
+/** One row's name in `served`: 8 hex characters over the whole id. */
+export const servedKey = (id: unknown): string => poolFingerprint([{ id }]);
+/** The names a page hands on: the ones it was given, then its own. The first names win: a rung starts at the newest rows. */
+export const servedNames = (before: string[] | undefined, rows: Array<{ id?: unknown }>): string[] =>
+  [...new Set([...(before ?? []), ...rows.map((r) => servedKey(r.id))])].slice(0, FEED_TAIL_SERVED_MAX);
 
 /**
  * The cursor is signed (owner, 15 Dec, via main).
@@ -79,7 +85,7 @@ export async function signFeedTailCursor(c: FeedTailCursor, secret: string | nul
   // unsigned rung cursor would otherwise both be four parts and could not be told apart.
   // The rung segment carries the rung's own anchor after a "~" (owner, 16 Dec, via main), so the body still has four
   // fields and the signature still covers every part of the position - the rung's anchor included.
-  const body = [FEED_TAIL_TAG, c.at ?? "", c.id, rungSegment(c)].join("|");
+  const body = [FEED_TAIL_TAG, c.at ?? "", c.id, rungSegment(c), ...(c.served?.length ? [c.served.join("")] : [])].join("|");
   if (!secret) return body;
   return `${body}|${await signatureFor(body, secret)}`;
 }
@@ -95,10 +101,10 @@ export async function readFeedTailCursor(raw: string | null | undefined, secret:
   // anchors, edited rungs and truncated signatures all read the same way and the caller answers the strict first page.
   if (!secret) return null;
   const parts = String(raw).split("|");
-  if (parts.length !== 5) return null;
-  const body = parts.slice(0, 4).join("|");
+  if (parts.length !== 5 && parts.length !== 6) return null;
+  const body = parts.slice(0, -1).join("|");
   const expected = await signatureFor(body, secret);
-  if (!signaturesMatch(parts[4], expected)) return null;
+  if (!signaturesMatch(parts[parts.length - 1], expected)) return null;
   return parsed;
 }
 
