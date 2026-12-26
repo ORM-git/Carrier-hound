@@ -143,7 +143,13 @@ export const TOOL_FIELD_GATE: Record<string, RegExp> = {
 // skill from every Product Manager row unless the title names the skill - the over-blocking class this list has been
 // narrowed for twice. "alliances" and "channel" are here because a Strategic Alliances Director's AWS is the
 // partnership, not the skill.
-const NON_TECHNICAL_TITLE = /\b(?:recruit\w*|sourc\w*|talent|nurse|clinical|physician|therapist|behavior\w*|legal|counsel|lawyer|paralegal|account(?:ant|ing)|finance|controller|auditor|designer|writer|editor|copywriter|sales|marketing|brand|content|coordinator|administrator|assistant|driver|teacher|instructor|cashier|clerk|receptionist|warehouse|admissions|scheduler|planner|buyer|merchandis\w*|operator|business\s+development|account\s+executive|sdr|bdr|partnerships?|alliances?|channel|expansion\s+manager|program(?:me)?\s+manager)\b/i;
+// 26 Dec 2026: "program manager" is out for the same reason "product manager" was never in. It dropped SQL and Python
+// from every plain Program Manager row, and a programme manager is as likely to query a warehouse as a product manager
+// is - rule 2 exists for SAP on a CDL-A driver, not for a title that plausibly uses the tool. A Technical Program
+// Manager already escaped this list through TECHNICAL_TITLE; the plain title should not be blocked where that one is not.
+// The cost is stated in the PR body: a non-technical programme manager at a non-tech employer can now keep a stray
+// technical word from a body sentence, because SQL is not an ordinary-word skill and no sentence test guards it.
+const NON_TECHNICAL_TITLE = /\b(?:recruit\w*|sourc\w*|talent|nurse|clinical|physician|therapist|behavior\w*|legal|counsel|lawyer|paralegal|account(?:ant|ing)|finance|controller|auditor|designer|writer|editor|copywriter|sales|marketing|brand|content|coordinator|administrator|assistant|driver|teacher|instructor|cashier|clerk|receptionist|warehouse|admissions|scheduler|planner|buyer|merchandis\w*|operator|business\s+development|account\s+executive|sdr|bdr|partnerships?|alliances?|channel|expansion\s+manager)\b/i;
 const TECHNICAL_TITLE = /\b(?:engineer\w*|developer|scientist|analyst|architect|data|software|technical|devops|sre|platform|security|systems?|programmer|qa|tester|automation|machine\s+learning|ml|ai|it)\b/i;
 const TECHNICAL_SKILL = /^(?:Python|Java|JavaScript|TypeScript|C\+\+|C#|Go|Golang|Rust|Ruby|PHP|Swift|Kotlin|Scala|R|SQL|HTML|CSS|React|Angular|Vue(?:\.js)?|Svelte|Next\.js|Node\.js|Django|Flask|Laravel|Spring Boot|\.NET|GraphQL|REST API|MySQL|PostgreSQL|MongoDB|Redis|Snowflake|BigQuery|Airflow|dbt|Spark|Apache Spark|Kafka|Docker|Kubernetes|Terraform|Ansible|AWS|Azure|GCP|Google Cloud|Linux|Bash|Shell|Git|GitHub|GitLab|GitHub Actions|GitLab CI|Jenkins|CI\/CD|Machine Learning|Deep Learning|NLP|LLM|PyTorch|TensorFlow|Scikit-Learn|Pandas|NumPy|Computer Vision|OpenAI|LangChain|Security|OAuth|Microservices|gRPC|System Design|API Design|Data Modeling|ETL|SAP)$/i;
 
@@ -201,7 +207,8 @@ const ORDINARY_WORD_FIELD: Record<string, RegExp> = {
   "Market Research": /\b(?:marketing|growth|brand|research|insights?|strategy|product)\b/i,
   Recruiting: /\b(?:hr|human\s+resources?|people|talent|recruit\w*|staffing)\b/i,
   "Business Development": /\b(?:business\s+development|sales|partnerships?|account\s+management|growth)\b/i,
-  Shell: /\b(?:devops|sre|engineer\w*|developer|linux|sysadmin|platform|data|software|backend|back-end|infrastructure)\b/i,
+  // Shell was removed on 26 Dec with Shell's own entry in ORDINARY_WORD_SKILLS: a field entry for a name that is no
+  // longer an ordinary word can never be read, so it is not a guard, it is a line that looks like one.
 };
 
 const REQUIREMENT_CONTEXT_RE = /\b(?:experience\s+(?:with|in|using)|proficien\w*|skilled?\s+(?:in|with)|knowledge\s+of|familiar\w*\s+with|ability\s+to|requirements?|qualifications?|you\s+will\s+(?:use|work\s+with)|must\s+have|hands-on|expertise\s+in|strong\s+\w+\s+skills?|skills?\s*(?::|include))\b/i;
@@ -305,6 +312,8 @@ export interface SkillExtractionResult {
   companyMentionRejected: number;
   /** How many ordinary English words were rejected for want of a requirements construction. */
   ordinaryWordRejected?: number;
+  /** How many skills were rejected because every occurrence sat inside the employer's company-description region. */
+  regionRejected?: number;
   /** True when the page was recognised as boilerplate and nothing was extracted. */
   boilerplatePage?: boolean;
   /** Characters of description actually scanned. */
@@ -343,7 +352,13 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
   const haystack = `${title}\n${description}`;
   // Lowercased once: rule 3 compares a sentence against the employer's name when the caller supplies it.
   const companyName = (input.company || "").trim().toLowerCase();
-  const region = aboutRegion(fullDescription);
+  // The region is computed over `haystack`, the same string every index below is taken from. It used to be computed
+  // over `fullDescription`, which is `haystack` with the title and its newline removed: every rule-6 comparison was
+  // then short by `title.length + 1`, so the window reached backwards into the role text by exactly the length of the
+  // title. The same posting kept Kubernetes under "Ops Lead" and dropped it under "Senior Director of Commercial
+  // Strategy and Business Operations EMEA", and since rowSkillsForIngest reads the body, a dropped skill filters a
+  // real job out of the live list. One string, one coordinate space.
+  const region = aboutRegion(haystack);
   if (!haystack.trim()) {
     return { skills: [], fromTitle: false, contextRejected: 0, fieldRejected: 0, technicalTitleRejected: 0, companyMentionRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
   }
@@ -411,5 +426,5 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
     if (!fromTitle && skill.pattern.test(title)) fromTitle = true;    if (found.size >= SKILL_MATCH_LIMIT) break;
   }
 
-  return { skills: Array.from(found), fromTitle, contextRejected, fieldRejected, technicalTitleRejected, companyMentionRejected, ordinaryWordRejected, boilerplatePage: false, descriptionChars: fullDescription.length, skippedDescriptionChars };
+  return { skills: Array.from(found), fromTitle, contextRejected, fieldRejected, technicalTitleRejected, companyMentionRejected, ordinaryWordRejected, regionRejected, boilerplatePage: false, descriptionChars: fullDescription.length, skippedDescriptionChars };
 }
