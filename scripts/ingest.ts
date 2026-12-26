@@ -13,6 +13,8 @@ import {
 } from '../src/lib/ingest/boardSelfHeal';
 import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage, type ShardSource } from '../src/lib/observability/sourceHealth';
 import { fillMissingCategories, CATEGORY_FILL_DEFAULT_LIMIT } from './utils/categoryFill';
+import { buildRadarPayload } from '../src/lib/jobs/radarAggregate';
+import { writeRadarCacheRow } from '../src/lib/cache/radarAggregateRow';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
 import { detailReuseWindowMs } from './utils/ingestWindows';
@@ -4414,6 +4416,33 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
   }
 }
 
+/**
+ * Build the radar aggregate and store it, best-effort.
+ *
+ * Called at the close of an ingest run so the reader route has a row to serve. Never throws: a run's job is the corpus,
+ * and a failed radar write is reported and left for the next wave rather than turning a good run into a failed one.
+ * Skipped on a dry run, and skipped when there is no client at all.
+ */
+async function refreshRadarAggregate(
+  supabase: SupabaseClient | null,
+  opts: { dryRun?: boolean } = {}
+): Promise<void> {
+  if (!supabase || opts.dryRun) return;
+  const startedAt = Date.now();
+  try {
+    const payload = await buildRadarPayload(supabase);
+    const written = await writeRadarCacheRow(supabase, payload);
+    const ms = Date.now() - startedAt;
+    if (written) {
+      console.log(`Radar Aggregate:  refreshed in ${ms}ms (${payload?.header?.totalActive ?? "?"} active rows)`);
+    } else {
+      console.warn(`   \u26a0\ufe0f Radar Aggregate: built in ${ms}ms but NOT stored (row cap or write error); the reader keeps the previous row`);
+    }
+  } catch (err: any) {
+    console.warn(`   \u26a0\ufe0f Radar Aggregate: refresh failed after ${Date.now() - startedAt}ms: ${err?.message || err}`);
+  }
+}
+
 async function main() {
   // Platform kill switch (admin, runtime, admin_flag_overrides). Fail-open: any read problem runs ingest as usual.
   try {
@@ -5922,6 +5951,13 @@ async function main() {
 
   // The same numbers in a file the workflow uploads, so they outlive the log.
   writeIngestReport(summary, shardProgress, process.cwd(), previousBlocked);
+
+  // The radar aggregate is refreshed here, at the close of a run, and nowhere else (owner, 26 Dec 2026). The reader
+  // route used to build it - a deferred rebuild on a stale row and an inline build under a 12s budget on a miss - which
+  // made a reader pay for an aggregate over the whole active set (mean 18.6s, max 78.4s across 163 calls) that this
+  // pipeline already owns. It rides every wave, so the payload's worst-case age is one wave interval plus one build,
+  // and it is best-effort: an ingest run never fails because the radar did.
+  await refreshRadarAggregate(supabase, { dryRun: isDryRun });
 
   // The same rule on the main path: cleanup runs here too, and a stage that failed means the run did not do its job.
   const cleanupFailures = (summary.cleanup as any)?.failures ?? [];

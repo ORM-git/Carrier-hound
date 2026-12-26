@@ -58,46 +58,53 @@ describe("/api/radar stored aggregate row", () => {
     expect((await res.json()).header.totalActive).toBe(5);
   });
 
-  it("stale row: served immediately and a background rebuild starts", async () => {
-    h.row = { payload: goodPayload, computed_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() };
+  it("stale row: served, marked stale, and no build starts", async () => {
+    // Owner, 26 Dec 2026: the reader path stops building. The refresh rides the ingest run, so a stale row is served as
+    // it is, with a header that says so - an older payload is honest, a reader paying 18.6s for the cron's work is not.
+    h.row = { payload: goodPayload, computed_at: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString() };
     const res = await get();
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Cache")).toBe("ROW-STALE");
-    await vi.waitFor(() => expect(h.upserts.length).toBe(1));
+    expect(res.headers.get("X-Radar-Stale")).toBe("1");
+    expect((await res.json()).header.totalActive).toBe(5);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.jobsReads).toBe(0);
+    expect(h.upserts).toHaveLength(0);
   });
 
-  it("missing row: builds, answers, and writes the row", async () => {
+  it("missing row: answers 503 warming up without building anything", async () => {
+    // A cold row means the ingest run has not written one yet. The reader is told to retry rather than made to pay for
+    // a rebuild the pipeline owns, and this route never reads jobs_public on any path now.
     const res = await get();
-    expect(res.status).toBe(200);
-    expect(res.headers.get("X-Cache")).toBe("MISS");
-    expect(h.upserts).toHaveLength(1);
-    expect(h.upserts[0].id).toBe(1);
-    expect(h.upserts[0].total_active).toBe(1);
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBe("5");
+    expect(res.headers.get("X-Radar-Cold")).toBe("1");
+    expect(h.jobsReads).toBe(0);
+    expect(h.upserts).toHaveLength(0);
   });
 
-  it("empty or malformed row is treated as missing", async () => {
+  it("empty or malformed row is treated as missing, and answered as warming up", async () => {
     for (const bad of [{ payload: {}, computed_at: new Date().toISOString() }, { payload: { header: { totalActive: 0 }, cities: [] }, computed_at: new Date().toISOString() }, { payload: [], computed_at: "x" }]) {
       h.row = bad; h.jobsReads = 0;
       const res = await get();
-      expect(res.headers.get("X-Cache")).toBe("MISS");
-      expect(h.jobsReads).toBeGreaterThan(0);
+      expect(res.status).toBe(503);
+      expect(res.headers.get("X-Radar-Cold")).toBe("1");
+      expect(h.jobsReads).toBe(0);
     }
   });
 
-  it("a build slower than the budget answers 503 with Retry-After instead of hanging, and keeps building", async () => {
+  it("a cold row answers 503 at once instead of holding the request for a build", async () => {
     vi.resetModules();
     const { GET } = await import("../route");
-    vi.useFakeTimers();
     h.jobsDelayMs = 60_000;
-    const pending = GET(new Request("https://careermonke.com/api/radar"));
-    await vi.advanceTimersByTimeAsync(13_000);
-    const res = await pending;
+    const started = Date.now();
+    const res = await GET(new Request("https://careermonke.com/api/radar"));
+    // No 12s budget to wait out: there is no build to wait for.
+    expect(Date.now() - started).toBeLessThan(2_000);
     expect(res.status).toBe(503);
     expect(res.headers.get("Retry-After")).toBe("5");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
-    await vi.advanceTimersByTimeAsync(60_000);
-    vi.useRealTimers();
-    await vi.waitFor(() => expect(h.upserts.length).toBe(1));
+    expect(h.jobsReads).toBe(0);
   });
 
   it("without the service role key the row is not read or written", async () => {
@@ -105,23 +112,22 @@ describe("/api/radar stored aggregate row", () => {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
     h.row = { payload: goodPayload, computed_at: new Date().toISOString() };
     const res = await get();
-    expect(res.headers.get("X-Cache")).toBe("MISS");
+    expect(res.status).toBe(503);
+    expect(res.headers.get("X-Radar-Cold")).toBe("1");
     expect(h.upserts).toHaveLength(0);
+    expect(h.jobsReads).toBe(0);
   });
 
-  it("stale row with a failing rebuild: a second request within a minute does not start another rebuild", async () => {
+  it("two stale requests both serve the row and neither reads jobs_public", async () => {
     h.jobsFail = true;
-    h.row = { payload: goodPayload, computed_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() };
+    h.row = { payload: goodPayload, computed_at: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString() };
     vi.resetModules();
     const { GET } = await import("../route");
-    await GET(new Request("https://careermonke.com/api/radar"));
-    await vi.waitFor(() => expect(h.jobsReads).toBeGreaterThan(0));
-    await new Promise((r) => setTimeout(r, 50));
-    const reads = h.jobsReads;
-    const res = await GET(new Request("https://careermonke.com/api/radar"));
-    expect(res.headers.get("X-Cache")).toBe("ROW-STALE");
-    await new Promise((r) => setTimeout(r, 50));
-    expect(h.jobsReads).toBe(reads);
+    const first = await GET(new Request("https://careermonke.com/api/radar"));
+    const second = await GET(new Request("https://careermonke.com/api/radar"));
+    expect(first.headers.get("X-Radar-Stale")).toBe("1");
+    expect(second.headers.get("X-Radar-Stale")).toBe("1");
+    expect(h.jobsReads).toBe(0);
     expect(h.upserts).toHaveLength(0);
   });
 });
@@ -143,27 +149,22 @@ describe("radar row size cap counts UTF-8 bytes", () => {
   });
 });
 
-describe("/api/radar cold-miss cooldown (RADAR_MISS_BUILD_COOLDOWN_ENABLED)", () => {
-  it("OFF: every cold request starts its own build", async () => {
+describe("/api/radar cold rows never build, flag or no flag", () => {
+  it("no cold request reads jobs_public, with the cooldown flag off", async () => {
     delete process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED;
-    h.jobsFail = true;
     vi.resetModules();
     const { GET } = await import("../route");
     await GET(new Request("https://careermonke.com/api/radar"));
-    const first = h.jobsReads;
     await GET(new Request("https://careermonke.com/api/radar"));
-    expect(h.jobsReads).toBeGreaterThan(first);
+    expect(h.jobsReads).toBe(0);
   });
-  it("ON: second cold request in the minute is a fast 503 and reads no jobs", async () => {
+  it("no cold request reads jobs_public, with the cooldown flag on", async () => {
     process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED = "true";
-    h.jobsFail = true;
     vi.resetModules();
     const { GET } = await import("../route");
-    await GET(new Request("https://careermonke.com/api/radar"));
-    const first = h.jobsReads;
     const res = await GET(new Request("https://careermonke.com/api/radar"));
     expect(res.status).toBe(503);
-    expect(h.jobsReads).toBe(first);
+    expect(h.jobsReads).toBe(0);
     delete process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED;
   });
 });

@@ -3,7 +3,17 @@
  * Every call is best effort: a missing table, a missing or malformed row, a non-service key or any error is a miss
  * (read) or a no-op (write). The caller then computes as before.
  */
-export const RADAR_ROW_FRESH_MS = 15 * 60 * 1000;
+/**
+ * How long the stored row is served as fresh.
+ *
+ * Owner, 26 Dec 2026: the row is written by the ingest run and by nothing else, and a wave fires every two hours
+ * (`.github/workflows/ingest.yml`, `17 0-23/2 * * *`). Fifteen minutes was right when the reader route rebuilt the
+ * aggregate itself - it meant "a reader has not paid for this yet" - and it is wrong now: it would mark the row stale
+ * for most of every cycle and make the header say "old payload" about a row that is as fresh as anything can be. The
+ * window is one wave plus the build's own worst case (78.4s recorded), so "stale" now means "a wave did not land",
+ * which is the thing worth telling a client.
+ */
+export const RADAR_ROW_FRESH_MS = 2 * 60 * 60 * 1000 + 5 * 60 * 1000; // one 2h wave interval + 5 minutes of build margin
 const MAX_PAYLOAD_BYTES = 250_000; // table CHECK is 262144 bytes
 
 export interface RadarCacheRow {

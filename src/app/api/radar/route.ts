@@ -4,11 +4,9 @@ import { createClient } from '@supabase/supabase-js';
 import { reportRequestErrorToSentry } from '@/lib/monitoring/sentryServerReporter';
 
 import { createLogger } from "@/lib/observability/logger";
-import { singleFlight } from "@/lib/cache/singleFlight";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { radarJsonResponse } from "@/lib/api/radarResponse";
-import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
-import { readRadarCacheRow, writeRadarCacheRow, RADAR_ROW_FRESH_MS } from "@/lib/cache/radarAggregateRow";
+import { readRadarCacheRow, RADAR_ROW_FRESH_MS } from "@/lib/cache/radarAggregateRow";
 
 const baseLog = createLogger({ context: { route: "/api/radar" } });
 
@@ -21,35 +19,18 @@ interface CachedRadarData {
 }
 
 let memoryCache: CachedRadarData | null = null;
-// A cold rebuild is allowed this long inside one request before the client is asked to retry.
-const RADAR_BUILD_BUDGET_MS = 12_000;
-const STALE_REBUILD_COOLDOWN_MS = 60_000;
-let lastStaleRebuildAt = 0;
-// Cold-miss guard (RADAR_MISS_BUILD_COOLDOWN_ENABLED, default off). singleFlight is a per-call pass-through, so with
-// no stored row every request starts its own full aggregate read. When on, one isolate starts at most one such build
-// a minute; the other requests get the same 503 warming answer at once instead of piling on the database.
-const MISS_BUILD_COOLDOWN_MS = 60_000;
-let lastMissBuildAt = 0;
 
-/** Let a rebuild finish after the response (Cloudflare waitUntil). Never throws and never reaches the client. */
-async function deferRebuild(task: Promise<unknown>, req: Request): Promise<void> {
-  const run = task.catch((err) => reportRequestErrorToSentry(req, err));
-  try {
-    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
-    const ctx = mod?.getRequestContext();
-    if (ctx?.ctx?.waitUntil) ctx.ctx.waitUntil(run);
-  } catch {}
-}
+/*
+ * This route does not build the aggregate. It reads the stored row and serves it (owner, 26 Dec 2026).
+ *
+ * It used to fire `deferRebuild(rebuild())` on a stale row and build inline under a 12s budget on a miss. Both were a
+ * reader paying for work the ingest pipeline owns: `radar_location_groups` has no LIMIT, walks the whole active set and
+ * aggregates it, with a recorded mean of 18.6s and a max of 78.4s across 163 calls - and the guest feed's p50 doubled in
+ * the half hour after an ingest run closed. The refresh now rides the ingest run itself (`scripts/ingest.ts` writes the
+ * row when a run closes), so the worst-case age of this payload is one ingest cadence, and a cold row is answered as
+ * "warming up" instead of being built by whoever asked first.
+ */
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
-async function computeRadarPayload(supabase: any, now: number): Promise<any> {
-  const payload = await buildRadarPayload(supabase);
-  memoryCache = {
-    payload,
-    cachedAt: now,
-  };
-  return payload;
-}
 
 export async function GET(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
@@ -93,14 +74,6 @@ export async function GET(req: Request) {
   const hasServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
   const publicHeaders = { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' };
 
-  // Rebuild the aggregate and refresh the stored row. Used inline on a miss and in the background on a stale row.
-  const rebuild = () =>
-    singleFlight("radar:aggregate", async () => {
-      const fresh = await computeRadarPayload(supabase, Date.now());
-      if (hasServiceRole) await writeRadarCacheRow(supabase, fresh);
-      return fresh;
-    });
-
   try {
     // Stored aggregate (one small row). Fresh: serve it. Stale: serve it now and rebuild after the response.
     const row = hasServiceRole ? await readRadarCacheRow(supabase) : null;
@@ -108,40 +81,21 @@ export async function GET(req: Request) {
       memoryCache = { payload: row.payload, cachedAt: row.computedAt };
       const stale = now - row.computedAt >= RADAR_ROW_FRESH_MS;
       if (edgeKey) await writeEdgePayload(edgeKey, row.payload, stale ? 60 : CACHE_TTL_MS / 1000);
-      if (stale && now - lastStaleRebuildAt > STALE_REBUILD_COOLDOWN_MS) {
-        lastStaleRebuildAt = now; // at most one background rebuild per isolate per minute
-        await deferRebuild(rebuild(), req);
-      }
       return radarJsonResponse(req, row.payload, {
         'Cache-Control': stale ? 'public, s-maxage=60, stale-while-revalidate=120' : publicHeaders['Cache-Control'],
         'X-Cache': stale ? 'ROW-STALE' : 'ROW-HIT',
+        // Named for what it is, so a client or a diagnostic can tell an older payload from a fresh one without reading
+        // the age out of the body. The refresh belongs to the ingest run; this header is the honest part.
+        ...(stale ? { 'X-Radar-Stale': '1' } : {}),
       });
     }
 
-    // No usable row (first request after deploy, or the table is empty): build it, but never hold the request
-    // past the budget. Past it, the build keeps running after the response and the client is told to retry.
-    if (process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED === "true" && !memoryCache && now - lastMissBuildAt < MISS_BUILD_COOLDOWN_MS) {
-      return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
-    }
-    lastMissBuildAt = now;
-    const building = rebuild();
-    let budgetTimer: ReturnType<typeof setTimeout> | undefined;
-    const payload = await Promise.race([building, new Promise<null>((r) => { budgetTimer = setTimeout(() => r(null), RADAR_BUILD_BUDGET_MS); })]);
-    if (budgetTimer) clearTimeout(budgetTimer);
-    if (!payload) {
-      await deferRebuild(building, req);
-      if (memoryCache) {
-        return radarJsonResponse(req, memoryCache.payload, { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120', 'X-Cache': 'STALE' });
-      }
-      return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
-    }
-
-    if (edgeKey) await writeEdgePayload(edgeKey, payload, CACHE_TTL_MS / 1000);
-
-    return radarJsonResponse(req, payload, {
-      ...publicHeaders,
-      'X-Cache': 'MISS',
-    });
+    // No usable row: the ingest run has not written one yet. Answer immediately and honestly rather than build it here
+    // - the build is the ingest pipeline's, and a reader who waits 12 seconds for it is a reader paying for the cron.
+    return NextResponse.json(
+      { error: 'warming up', retryAfter: 5 },
+      { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store', 'X-Radar-Cold': '1' } }
+    );
   } catch (err: any) {
     log.error("Radar Aggregation Error", { error: err?.message || String(err) });
     reportRequestErrorToSentry(req, err);
