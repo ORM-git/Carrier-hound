@@ -54,7 +54,11 @@ check(!isScheduledCronWorkflow("enrich-worker"), "enrich-worker is no longer all
 check(isScheduledCronWorkflow("Corpus Cleanup (daily)"), "corpus cleanup is allowlisted");
 check(isScheduledCronWorkflow("Deploy Drift Check"), "deploy drift check is allowlisted");
 check(isScheduledCronWorkflow("daily candidate matching & digest cron"), "case-insensitive allowlist matching works");
-check(SCHEDULED_CRON_WORKFLOWS.length === 20, `all 20 scheduled cron workflows are cataloged (found ${SCHEDULED_CRON_WORKFLOWS.length})`);
+// 21 since 26 Dec: "Job Function Facet Snapshot Refresh" gained a */30 backstop schedule and was registered here
+// in the same PR, because a cron whose whole job is noticing that a refresh stopped happening cannot fail silently.
+// The count is pinned so a scheduled workflow cannot be added without being watched; when this number changes, the
+// entry that changed it belongs in this comment.
+check(SCHEDULED_CRON_WORKFLOWS.length === 21, `all 21 scheduled cron workflows are cataloged (found ${SCHEDULED_CRON_WORKFLOWS.length})`);
 
 // Non-cron workflows must be excluded
 check(!isScheduledCronWorkflow("Continuous Integration (Build, Lint & Test)"), "CI workflow is excluded");
