@@ -18,7 +18,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 const routerReplace = vi.fn();
 /** The rows the two resume doors read, per table. Empty means "this account owns no resume". */
-const rows = vi.hoisted(() => ({ tables: {} as Record<string, any[]> }));
+const rows = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, stable: new Map<string, any>(), builders: new Map<string, any>() }));
 
 vi.mock("@/lib/auth/onboarding", () => ({
   checkAccountOnboardingCompleted: vi.fn(async () => false),
@@ -33,25 +33,36 @@ vi.mock("@/lib/auth/session", () => ({
   signOutUser: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/supabase/client", () => {
-  const chain = (table: string) => {
-    const result = () => ({ data: (rows.tables[table] || [])[0] ?? null, error: null });
+  // Answers only the calls the two resume doors make: .select().eq().maybeSingle(). Two rules, both learned the hard
+  // way at CI: nothing here carries `then`, and every call returns the SAME object for a given table rather than a
+  // fresh one. A stub that builds a new value per call hands the page a new identity on every render, and a page that
+  // puts that value into state from an effect re-renders forever - which is a worker that never reports, at any heap.
+  const resultFor = (table: string) => {
+    const cached = rows.stable.get(table);
+    if (cached) return cached;
+    const value = { data: (rows.tables[table] || [])[0] ?? null, error: null };
+    rows.stable.set(table, value);
+    return value;
+  };
+  const builderFor = (table: string) => {
+    const cached = rows.builders.get(table);
+    if (cached) return cached;
     const b: any = {
       select: () => b,
       eq: () => b,
       order: () => b,
       limit: () => b,
-      maybeSingle: async () => result(),
-      single: async () => result(),
-      then: (res: any) => Promise.resolve({ data: rows.tables[table] || [], error: null }).then(res),
+      maybeSingle: async () => resultFor(table),
+      single: async () => resultFor(table),
     };
+    rows.builders.set(table, b);
     return b;
   };
-  return {
-    createClient: () => ({
-      auth: { getSession: async () => ({ data: { session: { access_token: "t", user: { id: "u-1" } } } }) },
-      from: chain,
-    }),
+  const client = {
+    auth: { getSession: async () => ({ data: { session: { access_token: "t", user: { id: "u-1" } } } }) },
+    from: (table: string) => builderFor(table),
   };
+  return { createClient: () => client };
 });
 vi.mock("@/lib/navigation/hardNavigate", () => ({ hardNavigate: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -83,6 +94,8 @@ const reachStepTwo = async () => {
 beforeEach(() => {
   routerReplace.mockClear();
   rows.tables = {};
+  rows.stable.clear();
+  rows.builders.clear();
   localStorage.clear();
 });
 afterEach(cleanup);
