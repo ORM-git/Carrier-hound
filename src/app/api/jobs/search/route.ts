@@ -972,7 +972,47 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // statement about the RELATION, not about these, so it no longer removes a category or section pick from the query.
     const jobFunctionDirect =
       jobFunctionFlagOn && hasServiceKey && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
-    const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    let jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    /**
+     * Row 412: a pill the corpus has nothing for must not reach the relation at all.
+     *
+     * The relation is a per-row join through job_function_pill_map, so a pill that maps to no rows makes Postgres probe
+     * the map once per active job and answer nothing - measured from the route's side as a 503 at ~5.9s with one
+     * relation call, zero jobs and no code, which is exactly what production answers for
+     * jobFunctionPill=Registered Nurse. A limit will never fix that case: the read is unbounded because the join finds
+     * nothing, not because the page is too small.
+     *
+     * So the pick is asked about first, through the pill count the taxonomy route already uses, under its own small
+     * budget. A count of zero answers an empty page with a zero total, and the relation is never built.
+     *
+     * Empty, not relaxed (reviewer, 26 Dec 2026: this paragraph used to say the zero count "drops the relation and lets
+     * the page answer through the same rung path every other short pick uses", which is not what the code does and not
+     * what it should do). A relaxed page here would be the lie this route has already been fixed for - the chip says
+     * Registered Nurse and the list shows rows that are not. The ladder widens a pick the corpus can partly answer; a
+     * pick nothing carries is not a short answer to widen, because no rung makes a zero non-zero without leaving the
+     * pick behind. So the empty page is the honest answer and the cheap one: the relation that takes ~5.9s to find
+     * nothing never runs. A count that times out or errors keeps the relation: a pre-check that cannot answer must not
+     * change what a reader with a real selection is served.
+     */
+    // Row 418 asks the same question the presence check above already asked (reviewer, 26 Dec 2026): on a covered pill
+    // the route read the count RPC twice for one number, at 0.35-1.01s a call on a route that 503s at about 6s. The
+    // presence check's answer is kept here and reused below, so a pill page reads it once. Null is kept as null - a
+    // count that could not be read stays unread rather than being asked again under a second budget.
+    let pillPresenceCount: number | null = null;
+    if (jobFunctionRelation) {
+      const pillArgs = jobFunctionArgsForQuery?.p_pill ?? [];
+      const pillCount = await countPillRows(pillArgs);
+      pillPresenceCount = pillCount;
+      // Zero rows is the answer, not a reason to serve the corpus: the reader picked a pill and nothing carries it, and
+      // filling the page with rows outside the pick is the "chip says one thing, list shows another" lie this route has
+      // already been fixed for. The empty page is the honest one, and it is cheap because the relation never runs.
+      if (pillCount === 0) {
+        return NextResponse.json(
+          { jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null, degraded: false },
+          { headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
 
     const hasActiveFilter = Boolean(
       industryActive ||
@@ -2376,6 +2416,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
 
       if (!feedNoCount) approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      /**
+       * Row 418: a pill-only page must not report the page's own size as the set's size.
+       *
+       * The bounded relation carries no count, so the fallback above answers "26" for a pill whose real set is larger
+       * than one page - a number the page cannot know, displayed as if it did. The pill count is cheap and already exists
+       * (the taxonomy route uses it: 0.35-1.01s for 168-2,553 rows), so ask it under the same small budget as the
+       * presence check. When it cannot answer, the total is null: a page with no number is honest, a page with the
+       * wrong one is not.
+       */
+      if (jobFunctionRelation && !feedNoCount && count == null) {
+        // The presence check's answer, not a second read of it (row 418, reviewer 26 Dec 2026). A zero never reaches
+        // this line - that page has already answered empty - so this is the set's size or null when it could not be read.
+        approximateTotalCount = pillPresenceCount;
+      }
       // A topped-up short page: the total is what we show, never the exact-match estimate.
       if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }
@@ -3341,6 +3395,36 @@ const isStatementTimeout = (e: any) =>
  * public s-maxage here, so this pins the directive exactly where the answer stops being anonymous: on a request that
  * presented a session. An explicit directive already on the response (the rotation branch's no-store) is left alone.
  */
+/** The budget for the row-412 pre-check: it must never become the wait it exists to prevent. */
+const PILL_PRESENCE_BUDGET_MS = 900;
+
+/**
+ * How many rows the pill filter matches, or null when the answer is not known inside the budget.
+ *
+ * Null means "keep the relation": a pre-check that cannot answer must not change what a reader is served, and the only
+ * thing this is allowed to do is stop a read that is guaranteed to find nothing.
+ */
+async function countPillRows(pills: string[]): Promise<number | null> {
+  if (!pills.length) return null;
+  try {
+    const supabase = getSupabaseAdminClient();
+    if (!supabase) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const raced = await Promise.race([
+      Promise.resolve((supabase as any).rpc("jobs_matching_job_function_pill_count", { p_pill: pills })),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PILL_PRESENCE_BUDGET_MS); }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (raced === null) return null;
+    const error = (raced as any)?.error;
+    if (error) return null;
+    const count = Number((raced as any)?.data);
+    return Number.isFinite(count) ? count : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: Request) {
   const response = await withSearchDeadline(req, (deadlineAt, debug) => handleSearch(req, deadlineAt, debug));
   // A cookie-identified answer is about one reader exactly as a bearer-identified one is: if a shared cache kept it, a
