@@ -506,6 +506,36 @@ describe("a rung keeps its walk until its own read runs dry", () => {
     } finally { state.failRead = null; }
   }, 60000);
 
+  // Row 279: 40 strict jobs, then 60 that only a rung serves. On one page the pool read spends the whole budget.
+  describe("a page that the ladder budget cut short is not the end of the list", () => {
+    const rows = [...writers(40, () => null), ...Array.from({ length: 60 }, (_, i) =>
+      job(UID(700 + i), { title: "Backend Developer", ...india, company: `eng${i}`, company_id: `eng${i}`, posted_at: at(200 + i) }))];
+    let spent = 0;
+    const cutNextPage = () => { spent = 0; state.failRead = (size) => { if (size >= 200) spent ||= 5000; return false; }; };
+    beforeEach(() => { spent = 0; const now = Date.now.bind(Date); vi.spyOn(Date, "now").mockImplementation(() => now() + spent); });
+    afterEach(() => { state.failRead = null; vi.restoreAllMocks(); });
+
+    it.each([["page one, short", 1, 10], ["the first page past the strict jobs", 2, 10], ["a page inside a rung", 3, 40]])("the cursor walk loses nothing (%s)", async (_name, cutOn, strict) => {
+      let asked = 0;
+      let cut = 0;
+      const { missing, repeated } = await walkAll([...rows.slice(0, strict), ...rows.slice(40)], () => {
+        cut ||= spent;
+        state.failRead = null;
+        spent = 0;
+        if (++asked === cutOn) cutNextPage();
+      });
+      expect({ cut: cut || spent, missing, repeated }).toEqual({ cut: 5000, missing: 0, repeated: 0 });
+    }, 30000);
+
+    it("a page asked for by its number hands back the last row it served", async () => {
+      serve(rows);
+      cutNextPage();
+      const page = await onePage("&location=India&category=writing", null, 25, 2);
+      expect([spent, page.ids.length, page.hasNextPage]).toEqual([5000, 15, true]);
+      expect(parseFeedTailCursor(page.nextCursor!)).toMatchObject({ id: page.ids.at(-1) });
+    }, 30000);
+  });
+
   it.each([["one read", ""], ["two arms", "true"]])("the recovery read asks for the rows the pool read asks for, below it (%s)", async (_name, flag) => {
     if (flag) process.env.CM_COUNTRY_EQUALITY_ONLY = flag;
     try {

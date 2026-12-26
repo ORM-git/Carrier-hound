@@ -2924,7 +2924,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // next hop. The page's rows are the newest N of the keyset order, so the oldest of them, by the same keys the query
     // ordered on, is exactly where the next hop continues: every served row sits at or above it, whatever order the
     // page is shown in. Computed from the set rather than from the array, so a later reorder cannot move it.
-    if (sessionServed === null && nextCursor && rows.length > 0) {
+    // Row 279: a page that the ladder budget cut short continues from here too, on every walk. Not a search of two or more
+    // words: its query reads no cursor, so a cursor would serve this page again.
+    if (sessionServed === null && (nextCursor || (ladderBudgetDropped && !isMultiWord)) && rows.length > 0) {
       const verifiedFirst = matchLeadsWithVerified();
       const verifiedRank = (v: any) => (v === null || v === undefined ? 0 : v ? 1 : 2);
       const sortsBefore = (a: any, b: any) => {

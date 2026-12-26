@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   users: {} as Record<string, any>,
   countReads: 0,
   countFails: false,
+  rungHangs: false,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -28,6 +29,7 @@ vi.mock("@supabase/supabase-js", () => {
     let range: [number, number] | null = null;
     let limit: number | null = null;
     let countMode: string | null = null;
+    let byCategory = false;
     const run = () => {
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
@@ -52,15 +54,15 @@ vi.mock("@supabase/supabase-js", () => {
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
-        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "then") return (res: any, rej: any) => (state.rungHangs && table.startsWith("jobs") && !byCategory ? new Promise(() => {}) : Promise.resolve(run())).then(res, rej);
         if (prop === "select") return (_cols: string, opts?: { count?: string }) => ((countMode = opts?.count ?? null), b);
-        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
-        if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((byCategory ||= c === "category"), preds.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => ((byCategory ||= c === "category"), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "gte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] >= v), b);
         if (prop === "lte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] <= v), b);
         if (prop === "not") return (c: string, op: string, v: string) => (preds.push((r) => !(op === "ilike" && String(r[c] ?? "").toLowerCase().includes(v.replace(/^%|%$/g, "").toLowerCase()))), b);
-        if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
+        if (prop === "or") return (expr: string) => ((byCategory ||= expr.includes("category")), preds.push((r) => matchesPostgrestOr(expr, r)), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
         if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
         if (prop === "limit") return (n: number) => ((limit = n), b);
@@ -126,6 +128,7 @@ beforeEach(() => {
   process.env.TIER_CONTINUATION_ENABLED = "true";
   state.countReads = 0;
   state.countFails = false;
+  state.rungHangs = false;
   state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
   state.tables = {
     user_preferences: [{ user_id: "u_in", locations: [], eligibility_filter: false, salary_currency: null }],
@@ -210,4 +213,32 @@ describe("a page-number request past the strict set (row 273)", () => {
     // Named: this is the end a page-number caller cannot get past, not the end of the list.
     expect(page3.pagePastStrict).toBe(true);
   });
+});
+
+// Row 279: page two holds the last 5 strict rows, and the rung read that fills it spends the budget.
+describe("a page that the ladder budget cut short hands back a cursor", () => {
+  afterEach(() => { delete process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS; });
+
+  it.each([["the cursor walk", true], ["the page-number walk", false]])("%s goes on to every job, each one once", async (_name, byCursor) => {
+    process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS = "2000";
+    const served: string[] = [];
+    let cursor: string | null = null;
+    for (let page = 1; page <= 8; page++) {
+      state.rungHangs = page === 2;
+      const body: any = await (await get(`${QS}&page=${page}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`)).json();
+      served.push(...ids(body));
+      if (page === 2) expect([body.partialReason, ids(body).length, body.hasNextPage, Boolean(body.nextCursor)]).toEqual(["ladder", 5, true, true]);
+      if (!body.hasNextPage) break;
+      cursor = byCursor || page > 1 ? body.nextCursor : null;
+    }
+    expect(served).toHaveLength(70);
+    expect(new Set(served).size).toBe(70);
+  }, 20000);
+
+  it("a search of two words keeps no cursor, because its query does not read one", async () => {
+    process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS = "2000";
+    state.rungHangs = true;
+    const body: any = await (await get(`${QS}&page=2&q=backend%20engineer`)).json();
+    expect([body.partialReason, ids(body).length, body.nextCursor]).toEqual(["ladder", 5, null]);
+  }, 20000);
 });
