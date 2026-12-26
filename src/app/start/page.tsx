@@ -20,6 +20,7 @@
  * comes back to /settings, not to the feed.
  */
 
+import { freshSignupHref } from "@/lib/navigation/nextChain";
 import { phCapture } from "@/lib/analytics/posthog";
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -222,7 +223,7 @@ export default function StartPage() {
           return;
         }
         // A reader who just finished signup at /auth/callback has already answered the question this page asks, so they
-        // continue to the same destination the Sign up button would give them. A reader arriving from a door (a landing
+        // continue to the category step, which comes before payment (owner, 18 Dec; row 178). A reader arriving from a door (a landing
         // CTA, the login page, a gated page) has not, and gets both options below.
         //
         // Owner, 17 Dec 2026: this used to be "this browser has ever opened the demo", which swallowed the choice for a
@@ -230,13 +231,12 @@ export default function StartPage() {
         // sets no condition here: choosing View demo again is the reader's call and the demo handles a return visit.
         if (justSignedUp) {
           setPhase("complete");
-          go(signupFunnelHref(returnTo));
+          go(freshSignupHref(returnTo));
           return;
         }
         // Owner, 18 Dec 2026: a signed-in reader heading for Jobs does not get the chooser - but only once their
         // funnel is settled. This sits AFTER the just-signed-up branch on purpose: a brand-new signup whose
-        // destination is Jobs still goes pricing, then onboarding, then Jobs. Putting it earlier sent that reader
-        // straight to the feed, unpaid and un-onboarded, which is the conversion path rather than a popup.
+        // destination is Jobs picks a category first, even in a browser that holds an older pick.
         if (isJobsPath(returnTo)) {
           setPhase("complete");
           go(returnTo);

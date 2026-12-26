@@ -14,6 +14,8 @@
  * two helpers are that rule, in one place, so a new call site cannot reintroduce the nesting by composing by hand.
  */
 
+import { categoryStepHref } from "@/lib/demo/demoFunnel";
+
 /** The path part of a same-site destination, before any query string. */
 function pathOf(destination: string): string {
   const query = destination.indexOf("?");
@@ -50,4 +52,20 @@ export function signupFunnelHref(destination: string): string {
   const safe = destination || "/jobs";
   if (pathOf(safe) === "/pricing") return safe;
   return withPricingStep(withOnboardingStep(safe));
+}
+
+/**
+ * Where a Free reader goes the moment their signup is confirmed: the category step, before payment (owner, 18 Dec).
+ *
+ * A Jobs destination continues to the feed after the pick, where the open jobs come before the payment screen. So does
+ * a signup that named no destination, which arrives here as a bare /onboarding. Any other destination continues to
+ * payment and onboarding after the pick, as before. A reader who asked for the plans gets the plans.
+ */
+export function freshSignupHref(destination: string): string {
+  if (pathOf(destination) === "/pricing") return destination;
+  const target = pathOf(destination) === "/onboarding"
+    ? new URLSearchParams(destination.slice("/onboarding".length)).get("next") || "/jobs"
+    : destination || "/jobs";
+  const isFeed = pathOf(target) === "/jobs" || target.startsWith("/jobs/");
+  return categoryStepHref(isFeed ? target : signupFunnelHref(target));
 }

@@ -6,7 +6,7 @@
 // Owner, 17 Dec 2026: that rule was being overridden here by a "this browser has ever opened the demo" redirect, so a
 // returning reader who had looked at the demo days ago never saw the choice at all - the reader the rule is about.
 // The choice now stays for every door arrival. The one reader who has already answered it, someone who just finished
-// signup at /auth/callback, is continued to payment by a one-shot marker the callback leaves and this page consumes on
+// signup at /auth/callback, is continued to the category step by a one-shot marker the callback leaves and this page consumes on
 // its first render, whatever it then decides.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,9 +37,8 @@ import { DEMO_SEEN_KEY } from "@/lib/demo/demoFunnel";
 import { JUST_SIGNED_UP_KEY } from "@/lib/auth/justSignedUp";
 
 const PRICING_HREF = "/pricing?next=%2Fonboarding%3Fnext%3D%252Fsettings";
-// The path a brand-new signup takes when their destination is Jobs. Pinned separately because the Jobs bypass must
-// never swallow it: that is the conversion path, not a popup.
-const PRICING_HREF_FOR_JOBS = "/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs";
+// The path a brand-new signup takes when their destination is Jobs, or when the signup named none (row 178).
+const CATEGORY_STEP_FOR_JOBS = "/demo?phase=category&next=%2Fjobs";
 const ONBOARDING_HREF = "/onboarding?next=%2Fsettings";
 
 beforeEach(() => {
@@ -132,21 +131,19 @@ describe("the sign-in branch after the demo", () => {
     expect(screen.queryByTestId("start-signup")).toBeNull();
   });
 
-  it("still sends a brand-new signup heading for Jobs through pricing and onboarding", async () => {
-    // The ordering that matters: the Jobs bypass must not run before this branch. A reader who just finished signup
-    // and is on their way to Jobs goes pricing -> onboarding -> Jobs, unpaid and un-onboarded only until they get
-    // there. Removing the ordering (bypass placed before the marker check) fails exactly this case.
-    window.history.replaceState({}, "", "/start?next=%2Fjobs");
+  it.each(["/jobs", "/onboarding"])("sends a brand-new Free signup to the category screen, never to pricing (%s)", async (destination) => {
+    // Owner, 18 Dec: signup, category, five open jobs, payment, onboarding. A bare /signup arrives as /onboarding.
+    window.history.replaceState({}, "", `/start?next=${encodeURIComponent(destination)}`);
     window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
     render(<StartPage />);
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(PRICING_HREF_FOR_JOBS));
-    expect(nav.replace).not.toHaveBeenCalledWith("/jobs");
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(CATEGORY_STEP_FOR_JOBS));
+    expect(new Set(nav.replace.mock.calls.flat())).toEqual(new Set([CATEGORY_STEP_FOR_JOBS]));
   });
 
   it("continues a reader who just finished signup at the callback, and consumes the marker", async () => {
     window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
     render(<StartPage />);
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(PRICING_HREF));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(`/demo?phase=category&next=${encodeURIComponent(PRICING_HREF)}`));
     expect(screen.queryByTestId("start-demo")).toBeNull();
     expect(window.sessionStorage.getItem(JUST_SIGNED_UP_KEY)).toBeNull();
     // Owner, 17 Dec 2026: once this page has decided where the reader goes, it must keep the shell up until the

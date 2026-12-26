@@ -9,14 +9,13 @@ import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingG
 import { evaluateResumeGate, resumeStepRedirectFor } from "@/lib/auth/resumeGate";
 import { reportOnboardingGateOpen } from "@/lib/auth/onboardingGateConfig";
 import {
-  DEMO_CATEGORY_PHASE,
-  DEMO_PHASE_PARAM,
   DEMO_REQUIRE_RESUME_PARAM,
   DEMO_REQUIRE_RESUME_VALUE,
   DEMO_ROUTE,
   isDemoEntryTarget,
   isDemoOnboardingTarget,
   isDemoOriginTarget,
+  categoryStepHref,
 } from "@/lib/demo/demoFunnel";
 import {
   DEMO_CATEGORY_COOKIE,
@@ -939,8 +938,7 @@ async function middlewareImpl(request: NextRequest) {
               });
               return response;
             }
-            const categoryStep = `/demo?${DEMO_PHASE_PARAM}=${DEMO_CATEGORY_PHASE}&next=${encodeURIComponent(`${pathname}${search}`)}`;
-            const toCategoryStep = NextResponse.redirect(new URL(categoryStep, request.url));
+            const toCategoryStep = NextResponse.redirect(new URL(categoryStepHref(`${pathname}${search}`), request.url));
             for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
             return toCategoryStep;
           }
