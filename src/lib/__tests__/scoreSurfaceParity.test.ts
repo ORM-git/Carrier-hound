@@ -67,7 +67,15 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
     // - it takes the same displaySumScore the feed takes, which keeps this a wiring cell rather than a claim about a
     // band that no longer exists.
     expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(50);
-    expect(displayMatchScore({}, { score: 78 })).toBe(displaySumScore(78));
+    // Row 287: this used to read `expect(displayMatchScore({}, { score: 78 })).toBe(displaySumScore(78))`, which is a
+    // tautology - the fallback branch IS displaySumScore(fallback.score) - so it would have passed with the wiring
+    // replaced by the raw number. These assert values the raw number cannot produce: the display floor turns a 3 into 35
+    // and the ceiling turns a 100 into 99, while the server path is clamped only and prints the 3 as a 3. A cell that
+    // compares the function to itself is not a cell.
+    expect(displayMatchScore({}, { score: 3 })).toBe(35);
+    expect(displayMatchScore({}, { score: 100 })).toBe(99);
+    expect(displayMatchScore({ matchScore: 3 }, null)).toBe(3);
+    expect(displayMatchScore({}, { score: 78 })).toBe(78);
     // A zero fallback lands on the display minimum like every other path.
     expect(displayMatchScore({}, { score: 0 })).toBe(ZERO_MATCH_DISPLAY);
   });
