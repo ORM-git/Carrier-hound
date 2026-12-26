@@ -16,6 +16,9 @@
 --    Nurse` returns 0ms as a literal query and cancelled at 15s through the single-arm body.
 --
 -- The body below is the live definition byte for byte. Signature, argument defaults, grants and `SET search_path TO ''`
+--
+-- It is a fence, not a rewrite: the same join written plainly is reordered back into the bad shape by the planner,
+-- and MATERIALIZED is the one word that stops it because the outer limit stops being visible to the inner plan.
 -- are unchanged; the route needs no change. It was applied to production by CREATE OR REPLACE, no drop.
 CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[], p_pill text[] DEFAULT NULL::text[], p_limit integer DEFAULT NULL::integer, p_offset integer DEFAULT 0, p_after_set boolean DEFAULT false, p_after_posted_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_after_id uuid DEFAULT NULL::uuid)
  RETURNS SETOF jobs
