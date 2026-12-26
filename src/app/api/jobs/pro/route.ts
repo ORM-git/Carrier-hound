@@ -24,6 +24,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";
 import { evaluateCompanyProfileFreshness } from "@/lib/company-profile/enrichment";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { isEligibleCompanyJob, sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
@@ -212,7 +213,7 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
         .order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(5);
       jobsByCompany.set(companyId, error ? { status: "error", jobs: [] } : {
         status: "ready",
-        jobs: (sameCompanyJobs || []).filter((job: any) => isEligibleCompanyJob(job, companyId, currentJobId)).slice(0, 5).map((job: any) => ({ id: job.id, title: job.title || "Untitled Position", company: job.company || "", location: job.location || "", postedAt: job.posted_at || null, logoUrl: job.companies?.logo_url || null })),
+        jobs: (sameCompanyJobs || []).filter((job: any) => isEligibleCompanyJob(job, companyId, currentJobId)).slice(0, 5).map((job: any) => ({ id: job.id, title: job.title ? cleanJobTitle(job.title) : "Untitled Position", company: job.company || "", location: job.location || "", postedAt: job.posted_at || null, logoUrl: job.companies?.logo_url || null })),
       });
     } catch {
       jobsByCompany.set(companyId, { status: "error", jobs: [] });
