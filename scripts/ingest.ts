@@ -26,13 +26,22 @@ import { countSourcesFetched, countSourcesWritten } from './lib/ingestCoverage';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
 import type { FetchContext, KnownJob } from './adapters/types';
 
+function isBuiltEvidence(value: SourceRunEvidenceInput | FetchEvidence): value is FetchEvidence {
+  return typeof (value as FetchEvidence).completeness === 'object' && (value as FetchEvidence).completeness !== null;
+}
+
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
 let fetchEvidenceDisabled = false;
 const FETCH_EVIDENCE_RPC_TIMEOUT_MS = 10_000;
-export async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
+/**
+ * Accepts the evidence object already built (26 Dec 2026): the disappearance guard reads the SAME object's
+ * completeness, so the verdict that decides a close and the verdict the row records cannot drift. A plain input is
+ * still accepted for the failure path, which closes nothing.
+ */
+export async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput | FetchEvidence): Promise<void> {
   if (fetchEvidenceDisabled) return;
   try {
-    const evidence = buildSourceRunEvidence(input);
+    const evidence = isBuiltEvidence(input) ? input : buildSourceRunEvidence(input);
     let rpcTimer: ReturnType<typeof setTimeout> | undefined;
     let persisted: PersistResult;
     try {
@@ -66,6 +75,8 @@ import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoring
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import type { Completeness, FetchEvidence } from '@/lib/ingestion/fetchEvidence';
+import { closeAllowedByVerdict, verdictReason } from '@/lib/ingestion/expiryGate';
 import { isTestPostingTitle } from '@/lib/ingest/testPostingTitle';
 import { buildRunOrder, partitionSources, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
@@ -1291,6 +1302,11 @@ export type DisappearanceCheck = {
   companyId: string | null;
   returned: Set<string>;
   skipReason: 'empty' | 'incomplete' | null;
+  /**
+   * The read's completeness verdict - the same object recorded in job_fetch_evidence (26 Dec 2026). A close needs
+   * closeAllowedByVerdict(closeVerdict); absent means no verdict was computed, and that never closes a row.
+   */
+  closeVerdict?: Completeness | null;
 };
 
 /** One read for the shard's companies and one for its board rows, instead of one per board. */
@@ -1487,7 +1503,21 @@ export async function expireDisappeared(
       target: check.target,
       reason: 'incomplete' as const,
     }));
-  const live = checks.filter((check) => !check.skipReason && check.sourceId);
+  // The verdict gate (26 Dec 2026): a listing the adapter calls whole still closes nothing unless the read's own
+  // completeness verdict allows it (src/lib/ingestion/expiryGate.ts).
+  const unproven = checks.filter((check) => !check.skipReason && check.sourceId && !closeAllowedByVerdict(check.closeVerdict));
+  if (unproven.length > 0) {
+    const byReason = new Map<string, number>();
+    for (const check of unproven) byReason.set(verdictReason(check.closeVerdict), (byReason.get(verdictReason(check.closeVerdict)) ?? 0) + 1);
+    console.log(
+      `   [Disappearance Detection] ${unproven.length} board(s) not judged: the read was not provably whole ` +
+        `(${Array.from(byReason.entries()).map(([r, n]) => `${r} ${n}`).join(', ')}), so no stored row was closed against it.`
+    );
+    for (const check of unproven) {
+      skipped.push({ source_key: `${check.atsType}:${check.target}`, type: check.atsType, target: check.target, reason: 'incomplete' as const });
+    }
+  }
+  const live = checks.filter((check) => !check.skipReason && check.sourceId && closeAllowedByVerdict(check.closeVerdict));
   // The boards expiry declined to judge, named by count rather than by name: a run that skips expiry on a hundred
   // boards looks exactly like a run that found nothing to expire, and only one of those is a feed that is being kept.
   const incomplete = checks.filter((check) => check.skipReason === 'incomplete');
@@ -1713,6 +1743,10 @@ export function boardSeenPlanFor(entry: BoardSeenEntry): { write: boolean; expir
   // A complete listing that returned nothing has nothing to expire, and reading the board's rows to prove that would
   // be the per-job work this row exists to avoid.
   if (check.skipReason === 'empty') return { write: true, expire: false, jobCount: 0, reason: 'complete and empty' };
+  // The board was read and answered, so its liveness row is still written; it only closes rows on a whole verdict.
+  if (!closeAllowedByVerdict(check.closeVerdict)) {
+    return { write: true, expire: false, jobCount, reason: `read not provably whole (${verdictReason(check.closeVerdict)})` };
+  }
   return { write: true, expire: true, jobCount, reason: 'judged' };
 }
 
@@ -1829,6 +1863,7 @@ export async function expireDisappearedLegacy(
   let expired = 0;
   for (const check of checks) {
     if (check.skipReason) continue;
+    if (!closeAllowedByVerdict(check.closeVerdict)) continue;
     try {
       const query = supabase.from('jobs').select('id, source_job_id').eq('source', check.atsType).eq('is_active', true);
       if (check.companyId) query.eq('company_id', check.companyId);
@@ -4987,9 +5022,13 @@ async function main() {
       stats.normalized = validJobs.length;
       console.log(`   Fetched: ${stats.fetched} | Valid: ${stats.normalized} | Skipped: ${stats.skipped}`);
 
-      // Row 78: persist this run's fetch evidence (best-effort; never blocks ingestion).
-      if (supabase && !isDryRun) {
-        await recordSourceEvidence(supabase, {
+      // Row 78: persist this run's fetch evidence (best-effort; never blocks ingestion). Built ONCE (26 Dec 2026): the
+      // disappearance check below carries this object's completeness, so the guard and the stored row share a verdict,
+      // and a board whose evidence write failed or timed out still has its verdict in hand.
+      // A build that throws leaves no verdict, and no verdict closes nothing: evidence stays best-effort for the run.
+      let runEvidence: FetchEvidence | null = null;
+      try {
+        runEvidence = buildSourceRunEvidence({
           source: source.type, board: source.target, startedAt: sourceStartedAt,
           finishedAt: new Date().toISOString(),
           // mapped = what the adapter itself returned from its response (ingest-level dedupe/validation is not a fetch gap).
@@ -4997,6 +5036,11 @@ async function main() {
           report: fetchCtx.report,
           capped: Boolean(MAX_PER_SOURCE),
         });
+      } catch (e) {
+        recordDegradation('fetch evidence', e);
+      }
+      if (supabase && !isDryRun && runEvidence) {
+        await recordSourceEvidence(supabase, runEvidence);
       }
       // Carried onto the source row so the JSON report has it too (main, 25 Dec 2026): the adapter's page log and its
       // reported total reached fetch_evidence and stopped there, which left the report unable to say why a board
@@ -5360,6 +5404,7 @@ async function main() {
                 listingCut || listingIsPartial(fetchCtx),
                 stats.failed
               ),
+              closeVerdict: runEvidence?.completeness ?? null,
             };
             detectQueue.push(disappearanceCheck);
             // Board-seen: the flush makes this board's decision once the whole board has been read. Queued for every

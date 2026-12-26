@@ -205,6 +205,8 @@ function boardCheck(overrides: Partial<DisappearanceCheck> = {}): DisappearanceC
     companyId: 'company-1',
     returned: new Set(['a1', 'a2', 'a3']),
     skipReason: null,
+    // A whole read, as every cell here describes (26 Dec 2026: a close needs the read's verdict).
+    closeVerdict: { complete: true, reason: 'all_pages_ok_total_matches' },
     ...overrides,
   };
 }
