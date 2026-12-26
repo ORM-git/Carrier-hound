@@ -66,13 +66,23 @@ describe("/api/jobs/search diag line", () => {
 
   // Five since 22 Dec 2026: the id-first hydrate is its own shape, because it is its own statement and the one a
   // reader could not see before (a `reads=2` page with no way to tell the second read was a lookup by id).
+  // Six since 26 Dec: `relation-bounded` is the job-function relation ordering and limiting inside SQL, where the
+  // outer ORDER BY / LIMIT / RANGE stands down because the function already did both. It is its own shape for the same
+  // reason as the hydrate - the page is served by a statement the diag log could not otherwise name.
   it("tracks every query shape, each with its own label", () => {
     const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
       .map((m) => m[1])
       .filter((l) => l !== "unset");
     expect(new Set(labels)).toEqual(
-      new Set(["multi-word-limit-200", "keyset-cursor", "offset-range", "page-1-keyset", "hydrate-by-id"])
+      new Set([
+        "multi-word-limit-200",
+        "keyset-cursor",
+        "offset-range",
+        "page-1-keyset",
+        "hydrate-by-id",
+        "relation-bounded",
+      ])
     );
-    expect(labels.length).toBe(5);
+    expect(labels.length).toBe(6);
   });
 });
