@@ -166,7 +166,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off" }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -1464,8 +1464,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       return query;
     }
 
+    // Read once, and recorded on the timing object so the response can say what this request actually acted on (26 Dec
+    // 2026): the flag's state was only inferable from the shape string, and a mark beside `db` ends that.
+    const skipVerifiedFirstOn = searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv));
+    dbTiming.skipVerifiedFirst = skipVerifiedFirstOn ? "on" : "off";
     if (shouldSkipVerifiedFirst({
-      flagOn: searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv)),
+      flagOn: skipVerifiedFirstOn,
       sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
       industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
     })) {
@@ -3510,7 +3514,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off" } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3574,5 +3578,16 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   const middlewareMs = middlewareTimingFrom(req.headers);
   if (middlewareMs !== null) appendServerTiming(res, "middleware", middlewareMs, "pre-handler");
   appendServerTiming(res, "app", stopApp());
+  // Whether the verified-order skip is ON, as a mark rather than an inference (26 Dec 2026). The flag's state could not
+  // be read from outside: the Cloudflare token cannot enumerate the account, the account id is a write-only secret, and
+  // the runbook said OFF while a live response said `relation-bounded` - a shape only reachable with the flag on. So the
+  // only evidence was the shape string, and the gate's whole effect rests on it. `skipverified;desc="on"` beside
+  // `db;desc="reads 1 relation-bounded"` is the pair that needs no dashboard.
+  //
+  // It is not read again here. The handler records the value it actually acted on (`timing.skipVerifiedFirst`), read
+  // through the same expression its own skip uses, so the mark cannot drift from the behaviour it describes - and it is
+  // absent, not "off", on a request that never reached the handler (a 429 or a paused platform), where the flag was
+  // never consulted and "off" would be a claim.
+  if (timing.skipVerifiedFirst) appendServerTiming(res, "skipverified", 0, timing.skipVerifiedFirst);
   return appendServerTiming(res, "flags", flagMs, flagSource);
 }
