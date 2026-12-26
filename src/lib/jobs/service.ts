@@ -587,7 +587,11 @@ async function readErrorBody(res: Response): Promise<{ error: string | null; deg
  * on 15 Dec. A continuation timeout is not here: that answer continues a list the reader already has, and the notice
  * is a page-level statement about the list itself.
  */
-const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback"]);
+// `lean-text-skip` joined on 26 Dec: on a pool-cache hit whose text read failed, the route serves the cached rows
+// instead of re-reading the pool, and on a Pro free-text search that re-read would have widened its OR to description
+// matches. The list can therefore hold fewer matches than the same request returned before, which is a relaxation the
+// reader is entitled to see for the same reason the pool fallbacks are.
+const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback", "lean-text-skip"]);
 
 function raisesDegradedNotice(reason: unknown): boolean {
   return typeof reason === "string" && NOTICE_DEGRADED_REASONS.has(reason);
