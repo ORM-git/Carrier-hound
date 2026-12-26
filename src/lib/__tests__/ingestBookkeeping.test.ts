@@ -188,6 +188,7 @@ describe("batched ingest bookkeeping", () => {
       companyId: `c-${target}`,
       returned: new Set(returned),
       skipReason,
+      closeVerdict: { complete: true as const, reason: "all_pages_ok_total_matches" as const },
     });
 
     // empty fetch: guarded before the scan

@@ -94,9 +94,10 @@ describe("row 78 source-run evidence wiring helper", () => {
     const src = fs.readFileSync("scripts/ingest.ts", "utf8");
     expect(src).toContain("@/lib/ingestion/sourceRunEvidence");
     expect(src).toContain("@/lib/ingestion/persistFetchEvidence");
-    const calls = src.match(/await recordSourceEvidence\(supabase, \{/g) || [];
+    // Success path passes the evidence object it built once (the guard reads the same object); catch path builds inline.
+    const calls = src.match(/await recordSourceEvidence\(supabase, (\{|runEvidence\))/g) || [];
     expect(calls.length).toBe(2); // success path and catch path
-    const guards = src.match(/if \(supabase && !isDryRun\) \{\n        await recordSourceEvidence/g) || [];
+    const guards = src.match(/if \(supabase && !isDryRun( && runEvidence)?\) \{\n        await recordSourceEvidence/g) || [];
     expect(guards.length).toBe(2);
     // QA: the whole block is try/catch'd, the rpc await is timeboxed, and a missing
     // function disables evidence for the rest of the run instead of warning per source.

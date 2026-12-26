@@ -36,6 +36,7 @@ function entry(over: Partial<BoardSeenEntry> & { skipReason?: 'empty' | 'incompl
       companyId: null,
       returned: new Set(Array.from({ length: jobs }, (_, i) => `job-${i}`)),
       skipReason: over.skipReason === undefined ? null : over.skipReason,
+      closeVerdict: { complete: true, reason: 'all_pages_ok_total_matches' },
     } as never,
     ids: [],
     stats,
