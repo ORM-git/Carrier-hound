@@ -45,7 +45,12 @@ vi.mock("@supabase/supabase-js", () => {
           return (c: string, v: unknown) => (prop === "eq" || prop === "in" ? filters.push([c, v]) : undefined, b);
         }
         if (prop === "maybeSingle" || prop === "single") {
-          return async () => ({ data: run().data[0] ?? null, error: null });
+          // The error travels with the row (#3659): a table made to fail must reach the caller as a failed read, not as
+          // a clean empty answer, or a cell about read failures would be testing the mock's error handling instead.
+          return async () => {
+            const r = run();
+            return { data: (r.data ?? [])[0] ?? null, error: r.error };
+          };
         }
         return () => b;
       },
