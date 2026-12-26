@@ -201,6 +201,12 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // same from the outside. Slack equals the cadence, so a run from within the last hour stands the dispatch down and
   // the two triggers cannot double-fire.
   { key: "enrich-worker", workflow: "enrich-worker.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
+  // The job-function facet snapshot. Its `workflow_run` trigger is the delivery path; this entry is what makes its
+  // `*/30` cron real, because GitHub's scheduler has not delivered this repo's crons since 11 Dec 2026. Measured on
+  // build 9b4f5c9af45c: the snapshot the sheet was reading was 108-109 minutes old with no clock to refresh it, so the
+  // backstop is the fix for a reader-visible staleness rather than a tidiness item. Slack equals the cadence, so a run
+  // from within the last hour stands this down and the two triggers cannot double-fire.
+  { key: "job-function-facets", workflow: "job-function-facets-refresh.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
 ];
 
 /**

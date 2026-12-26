@@ -5,7 +5,8 @@
  * Read-only apart from the one cache row. Exits 1 if the aggregate is empty or the row could not be written.
  */
 import { createClient } from "@supabase/supabase-js";
-import { buildRadarPayload, newestCompletedIngest, radarRefreshNeeded } from "../src/lib/jobs/radarAggregate";
+import { buildRadarPayload, radarRefreshNeeded } from "../src/lib/jobs/radarAggregate";
+import { newestCompletedIngest } from "../src/lib/jobs/ingestFreshness";
 import { readRadarCacheRow, writeRadarCacheRow } from "../src/lib/cache/radarAggregateRow";
 
 async function main() {

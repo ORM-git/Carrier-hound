@@ -8,6 +8,7 @@ import {
   parseJobFunctionNames,
 } from "@/lib/jobs/jobFunctionFilterV3";
 import { FACETS_DEADLINE_MS } from "@/lib/jobs/jobFunctionFacetsDeadline";
+import { FACET_SNAPSHOT_FRESH_MS } from "@/lib/cache/jobFunctionFacetSnapshot";
 import { curatedTree, knownNames, mergeCounts, TAXONOMY_PROVENANCE, type FacetCountRow } from "@/lib/jobs/jobFunctionTaxonomy";
 
 export const runtime = "edge";
@@ -18,11 +19,16 @@ const SNAPSHOT_READ_BUDGET_MS = 2500;
 /**
  * The flag that takes the corpus count off the reader path (23 Dec).
  *
- * OFF is today: a cold colo runs `job_function_facet_counts`, a GROUP BY over the whole jobs table, and pays 9.2-9.8s
- * for a payload that is 19 categories and the same for every reader.
- * ON is the definition from the repo plus a counts snapshot row: one small read, no scan, and a complete answer when the
- * snapshot is missing. Default off so this lands as a switch rather than a surprise, and so the flip is a decision with
- * the before-and-after in hand.
+ * OFF: a cold colo runs `job_function_facet_counts`, a GROUP BY over the whole jobs table, and pays 9.2-9.8s for a
+ * payload that is 19 categories and the same for every reader.
+ * ON: the definition from the repo plus a counts snapshot row - one small read, no scan, and a complete answer (the
+ * definition without numbers) when the snapshot is missing.
+ *
+ * This comment used to say "OFF is today" and quote 9.2-9.8s as what a reader pays. That stopped being true when the
+ * flag was turned on, and it was left behind: measured live on build 9b4f5c9af45c (26 Dec 2026), four cold colos
+ * answered in 0.336-0.934s on the snapshot path, none of them calling the RPC. A comment that describes a path the
+ * build does not take is how the next person measures the wrong thing, so it no longer states which way the flag is
+ * set - the deploy does, and the `facetsnapshot` mark on any live response says which path answered.
  */
 const JOB_FUNCTION_TAXONOMY_STATIC = "JOB_FUNCTION_TAXONOMY_STATIC";
 const taxonomyStaticEnabled = (value: string | undefined) => String(value ?? "").trim().toLowerCase() === "true";
@@ -299,6 +305,18 @@ export async function GET(request: Request) {
       },
       { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=300" } },
     );
+    // How old the numbers are, in seconds, and whether they are past the freshness bound (26 Dec 2026). The
+    // Server-Timing mark already carries the age, but a mark is for whoever is reading headers; this is the same fact in
+    // a form the sheet can put on screen. A stale snapshot with an honest age beats an empty sheet, so an over-age row is
+    // still served - it is labelled, not withheld.
+    if (counts) {
+      const computedMs = Date.parse(snapshotComputedAt);
+      if (Number.isFinite(computedMs)) {
+        const ageSeconds = Math.max(0, Math.round((Date.now() - computedMs) / 1000));
+        staticResponse.headers.set("x-cm-facets-age", String(ageSeconds));
+        if (Date.now() - computedMs > FACET_SNAPSHOT_FRESH_MS) staticResponse.headers.set("x-cm-facets-stale", "1");
+      }
+    }
     mark("app", Date.now() - startedAt);
     const answered = withMarks(staticResponse);
     if (staticCache && !counts) {
@@ -367,8 +385,9 @@ export async function GET(request: Request) {
   }
 
   if (error) {
-    // A missing function is the deployment order, not a fault: the sheet then shows categories only, which is the
-    // behaviour every reader has today.
+    // A missing function is the deployment order, not a fault: the sheet then shows categories only, which is what a
+    // reader got before the static path was turned on. This branch is on the RPC path, so a reader only reaches it with
+    // the flag off - which is why it says "a reader got" rather than "a reader gets".
     const missing = String(error?.code || "") === "PGRST202" || /could not find the function|does not exist/i.test(String(error?.message || ""));
     return NextResponse.json({ ok: false, error: missing ? "not deployed" : "unavailable" }, { status: missing ? 404 : 503 });
   }

@@ -157,3 +157,58 @@ export async function writeFacetSnapshot(supabase: any, payload: unknown): Promi
     return false;
   }
 }
+
+/**
+ * Whether the snapshot is worth rebuilding (26 Dec 2026).
+ *
+ * The row had no age bound at all. Measured live on build 9b4f5c9af45c: the route was serving a snapshot **108-109
+ * minutes old**, written by a workflow that fires only on `workflow_run` for the ingest pipelines and has no cron. So
+ * the sheet's counts lagged the corpus by however long it had been since an ingest finished, and an ingest that stopped
+ * would leave the sheet serving hours-old counts while every other surface looked healthy.
+ *
+ * Two reasons to refresh, and a skip needs both to be false:
+ *   - `data-moved`: the newest completed ingest finished after the snapshot was computed. Every count in the row comes
+ *     from rows an ingest wrote, so this is the only thing that can change the numbers.
+ *   - `over-age`: the row is older than FACET_SNAPSHOT_FRESH_MS. The corpus can move without an ingest (cleanup, the
+ *     expiry gate, a manual write), so age is its own reason rather than a fallback.
+ *
+ * Everything that cannot PROVE the row is current refreshes: no row, an unparsable `computed_at`, and - deliberately -
+ * a snapshot whose age cannot be established. The cost of a needless rebuild is one 6.9s GROUP BY in CI; the cost of a
+ * wrong skip is a sheet whose counts stop moving.
+ */
+export function facetSnapshotRefreshNeeded(args: {
+  hasSnapshot: boolean;
+  computedAt?: string | null;
+  newestIngestFinishedAt?: string | null;
+  now?: number;
+}): { refresh: boolean; reason: "no-snapshot" | "unreadable-computed-at" | "data-moved" | "over-age" | "fresh" } {
+  if (!args.hasSnapshot) return { refresh: true, reason: "no-snapshot" };
+  const now = typeof args.now === "number" && Number.isFinite(args.now) ? args.now : Date.now();
+  const computedAt = Date.parse(String(args.computedAt ?? ""));
+  if (!Number.isFinite(computedAt)) return { refresh: true, reason: "unreadable-computed-at" };
+  const ingestAt = Date.parse(String(args.newestIngestFinishedAt ?? ""));
+  if (Number.isFinite(ingestAt) && ingestAt > computedAt) return { refresh: true, reason: "data-moved" };
+  if (now - computedAt > FACET_SNAPSHOT_FRESH_MS) return { refresh: true, reason: "over-age" };
+  return { refresh: false, reason: "fresh" };
+}
+
+/**
+ * The row's `computed_at`, or null when there is no usable row. One small read, never the payload.
+ *
+ * A read that fails is a null here rather than a throw: the caller treats null as "no snapshot" and refreshes, which is
+ * the safe direction for a cache that must not freeze.
+ */
+export async function readFacetSnapshotMeta(supabase: any): Promise<{ computedAt: string | null } | null> {
+  try {
+    const { data, error } = await supabase
+      .from(FACET_SNAPSHOT_TABLE)
+      .select("computed_at")
+      .eq("id", 1)
+      .maybeSingle();
+    if (error || !data) return null;
+    const computedAt = typeof data.computed_at === "string" ? data.computed_at : null;
+    return { computedAt };
+  } catch {
+    return null;
+  }
+}
