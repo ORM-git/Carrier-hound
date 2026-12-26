@@ -17,13 +17,18 @@ describe("a body that arrives after the row was written", () => {
     expect(Array.isArray(out.scoring_inputs?.skills)).toBe(true);
   });
 
-  it("does no work for a row whose stored value carries no provenance, whatever its body says", () => {
-    // The common path: a known row whose description is rewritten. It must cost nothing and must not be re-derived.
-    // A value with no `from` cannot be judged, so it stands - see scoringInputsFreezeRule.test.ts for the case where
-    // a value does record its body and a much longer one replaces it.
+  it("derives once over a row whose stored value carries no provenance, and then leaves it alone", () => {
+    // 25 Dec 2026, and this cell used to assert the opposite. Every value written before 18 Dec carries no `from`,
+    // so refusing to judge one made those rows permanent: the description could grow and the stored value could never
+    // be replaced. There are 157,823 active rows in that shape. Deriving once is bounded because the value comes back
+    // with its `from`, so the second visit is judged and refused - which is the common path this cell used to describe.
     const stored = { v: 1, skills: ["spanish"], requiredYearsMin: 3 };
     const out = scoringInputsForLateBody(stored, { title: "Bilingual Family Support Worker", description: BODY, category: "other" });
-    expect(out).toEqual({});
+    expect(out.scoring_inputs).toBeDefined();
+    expect(out.scoring_inputs!.from).toBe(BODY.length);
+    // The write is a one-time cost per row, not a re-derivation on every visit.
+    const again = scoringInputsForLateBody(out.scoring_inputs, { title: "Bilingual Family Support Worker", description: BODY, category: "other" });
+    expect(again).toEqual({});
   });
 
   it("does not derive from a body under the floor, which cannot state a requirement", () => {

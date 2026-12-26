@@ -161,9 +161,13 @@ async function main() {
   check('a row with a body and no value gets one at the description write', late.log.scoringWrites === 1, late.log);
   check('and the value it writes is the derived shape, not an empty object', !!late.log.lastScoring?.skills, late.log.lastScoring);
 
-  // ---- 7. A row that already has a value is not written again -----------------------------------------
+  // ---- 7. A row whose value records its body is not written again --------------------------------------
+  // 25 Dec 2026: this fixture used to carry a value with no `from`, which made the case assert the freeze rule that
+  // was removed - a value with no provenance was never re-derived, so the row could not improve. That shape is 7b now,
+  // and this is the shape it becomes after one write: a value that records the body it came from, against an unchanged
+  // body. This is the common path, and it must still cost nothing.
   const already = fakeWithWrites({
-    batch: [{ data: [{ id: 'id-1', source_job_id: 'j1', scoring_inputs: { v: 1, skills: ['x'], requiredYearsMin: 3 } }] }],
+    batch: [{ data: [{ id: 'id-1', source_job_id: 'j1', scoring_inputs: { v: 1, skills: ['x'], requiredYearsMin: 3, from: BODY.length } }] }],
     single: () => ({ error: null }),
   });
   await insertNewJobs(
@@ -172,7 +176,23 @@ async function main() {
     stats(),
     { hasJobDescriptionsTable: true, batchChunk: [{ source_job_id: 'j1', title: 'Bilingual Family Support Worker', description: BODY, source: 'paylocity', category: 'other' } as any], retryDelayMs: 0 }
   );
-  check('the common path - a row that already has a value - does no extra write at all', already.log.scoringWrites === 0, already.log);
+  check('the common path - a row whose value records its body - does no extra write at all', already.log.scoringWrites === 0, already.log);
+
+  // ---- 7b. A value with no provenance is derived once, and comes back carrying one ----------------------
+  // Red before 25 Dec: the old gate refused a value it could not judge, so this row wrote nothing and stayed at
+  // whatever the pre-18-Dec derivation said forever.
+  const noProvenance = fakeWithWrites({
+    batch: [{ data: [{ id: 'id-1', source_job_id: 'j1', scoring_inputs: { v: 1, skills: ['x'], requiredYearsMin: 3 } }] }],
+    single: () => ({ error: null }),
+  });
+  await insertNewJobs(
+    noProvenance.client,
+    [{ source_job_id: 'j1', title: 'Bilingual Family Support Worker', description: BODY, apply_url: 'u2' }],
+    stats(),
+    { hasJobDescriptionsTable: true, batchChunk: [{ source_job_id: 'j1', title: 'Bilingual Family Support Worker', description: BODY, source: 'paylocity', category: 'other' } as any], retryDelayMs: 0 }
+  );
+  check('a value with no provenance is derived exactly once', noProvenance.log.scoringWrites === 1, noProvenance.log);
+  check('and the value written back records the body it came from', noProvenance.log.lastScoring?.from === BODY.length, noProvenance.log.lastScoring);
 
   // ---- 8. A body under the floor gets nothing: the gate is not loosened by this patch ------------------
   const under = fakeWithWrites({

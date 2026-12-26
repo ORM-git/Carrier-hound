@@ -572,9 +572,13 @@ async function run() {
     );
     const wrote = await writeDescriptions(store.client as any, updates);
     check(wrote === 2, `both rows take a body (actual: ${wrote})`);
+    // 25 Dec 2026: this used to expect one write, because the stored value on `src-with-value` carries no `from` and
+    // the old gate refused a value it could not judge. A value with no provenance is now derived once, so both rows
+    // write and the one that had a value comes back carrying the body it came from. Red on the old code, which wrote
+    // only the second row.
     check(
-      store.log.scoringFor.join(',') === 'job-no-value',
-      `exactly one scoring write, on the row that had none (actual: ${store.log.scoringFor.join(',') || 'none'})`
+      store.log.scoringFor.join(',') === 'job-with-value,job-no-value',
+      `a scoring write on both rows, the one with no provenance included (actual: ${store.log.scoringFor.join(',') || 'none'})`
     );
   }
 
