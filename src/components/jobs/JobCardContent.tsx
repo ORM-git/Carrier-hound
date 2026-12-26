@@ -263,7 +263,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
         if (typeof value !== "number") continue;
         // A part the posting does not state is drawn too: its share is the credit the scorer gave it, in a lighter fill,
         // so the reader sees what the silence was worth instead of a part that quietly vanished.
-        const stated = (job.matchBreakdown as Record<string, unknown>)[key];
+        const stated = (job.matchBreakdown as unknown as Record<string, unknown>)[key];
         if (value === 0 && !(credited as Record<string, true | undefined>)[key] && stated === null) continue;
         whyBars.push({ label: SHARE_LABELS[key], value, credited: Boolean((credited as Record<string, true | undefined>)[key]) });
       }
