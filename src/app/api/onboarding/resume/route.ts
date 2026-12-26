@@ -226,7 +226,10 @@ export async function POST(req: Request) {
     }
     const admission = decideUploadAdmission({
       user: userLimit,
-      ip: ipLimit ?? { allowed: true, retryAfter: 0, currentCount: 0 },
+      // Fail closed: `ipLimit` is null only if the IP check never ran, which cannot happen today because it is
+      // assigned whenever the user counter allowed. A future edit that skips it should refuse, not admit, on the
+      // signup path.
+      ip: ipLimit ?? { allowed: false, retryAfter: 0, currentCount: 0 },
       firstUploads: firstUploadLimit,
     });
     if (!admission.allowed) {
