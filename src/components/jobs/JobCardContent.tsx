@@ -13,6 +13,7 @@ import { cityLabel, locationSummary } from "@/lib/jobs/locationParts";
 import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
+import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/displayScore";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
@@ -255,14 +256,16 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
     const shares = job.matchBreakdown.shares;
     if (shares) {
       const credited = job.matchBreakdown.credited || {};
-      const labels = { skills: "Skills", experience: "Experience", seniority: "Seniority", industry: "Industry" } as const;
-      for (const key of ["skills", "experience", "seniority", "industry"] as const) {
+      // The bars come from the same key list the shares do (26 Dec 2026). A surface with its own four-key list drew
+      // fewer bars than the number had parts the moment the title's credit became a share.
+      for (const key of SHARE_KEYS) {
         const value = shares[key];
         if (typeof value !== "number") continue;
         // A part the posting does not state is drawn too: its share is the credit the scorer gave it, in a lighter fill,
         // so the reader sees what the silence was worth instead of a part that quietly vanished.
-        if (value === 0 && !credited[key] && job.matchBreakdown[key] === null) continue;
-        whyBars.push({ label: labels[key], value, credited: Boolean(credited[key]) });
+        const stated = (job.matchBreakdown as Record<string, unknown>)[key];
+        if (value === 0 && !(credited as Record<string, true | undefined>)[key] && stated === null) continue;
+        whyBars.push({ label: SHARE_LABELS[key], value, credited: Boolean((credited as Record<string, true | undefined>)[key]) });
       }
     } else {
       // Rows served before the shares existed still draw their own parts, so an old cached response is not a blank panel.
