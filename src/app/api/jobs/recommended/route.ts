@@ -1,5 +1,6 @@
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
+import { MAX_OFFSET_PAGE } from "@/lib/jobs/offsetPage";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -432,6 +433,26 @@ async function getHandler(
     const { searchParams } = new URL(req.url);
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    // The same bound and the same no-cursor condition as /api/jobs/search (MAX_OFFSET_PAGE): a bare page number past it
+    // is refused before any read. A request that carries a cursor is unaffected however deep it goes. A refused caller
+    // still gets its 429 first, as on every other early 400 in this route.
+    const cursorParam = searchParams.get("cursor") || "";
+    if (!cursorParam && page > MAX_OFFSET_PAGE) {
+      return rateLimitedInstead(() => respond(
+        {
+          error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
+          code: "OFFSET_PAGE_OUT_OF_RANGE",
+          reason: "offset-page-out-of-range",
+          page: page,
+          maxPage: MAX_OFFSET_PAGE,
+          howToContinue: "request page 1 and follow nextCursor for deeper pages",
+          jobs: [],
+          totalCount: null,
+          nextCursor: null,
+        },
+        { status: 400 }
+      ));
+    }
 
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
     const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;

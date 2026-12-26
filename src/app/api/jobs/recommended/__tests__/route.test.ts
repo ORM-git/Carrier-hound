@@ -1764,7 +1764,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The other half of #2148, and the reason the first case cannot stand alone: zero rows and `hasNextPage: false`
       // is the honest answer when the corpus really ended, and the dishonest one when a query failed. The difference
       // is whether the answer says it degraded. This is the honest side; the case above is the failing side.
-      for (const qs of ["page=8&pageSize=50", "page=500&pageSize=25", "page=500&pageSize=50"]) {
+      // Inside the offset-page bound, a page past the end is an honest 200 with nothing on it.
+      for (const qs of ["page=8&pageSize=50"]) {
         const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?${qs}`, "tok-user-no-answers"));
         expect(res.status).toBe(200);
         const body = await res.json();
@@ -1774,6 +1775,18 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.hasNextPage).toBe(false);
         expect(body.degraded).toBeFalsy();
         expect(res.headers.get("x-cm-degraded")).toBeNull();
+      }
+      // Past the bound it is a refusal, not an empty page (26 Dec): a bare page number deeper than MAX_OFFSET_PAGE is
+      // an OFFSET read, and the same request through /api/jobs/search has been refused since 22 Dec. 500 is past it, so
+      // the answer names the bound and the way forward instead of costing a deep read to say "nothing here".
+      for (const qs of ["page=500&pageSize=25", "page=500&pageSize=50"]) {
+        const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?${qs}`, "tok-user-no-answers"));
+        expect(res.status).toBe(400);
+        const body = await res.json();
+        expect(body.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
+        expect(body.jobs.length).toBe(0);
+        expect(body.totalCount).toBeNull();
+        expect(body.howToContinue).toContain("nextCursor");
       }
     }, 25000);
 
