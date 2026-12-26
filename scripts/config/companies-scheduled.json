@@ -145404,13 +145404,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-drivewealth",
-    "name": "DriveWealth",
-    "type": "greenhouse",
-    "target": "drivewealth",
-    "enabled": true
-  },
-  {
     "id": "ashby-rollstack",
     "name": "Rollstack",
     "type": "ashby",
@@ -145432,45 +145425,10 @@
     "enabled": true
   },
   {
-    "id": "ashby-inbolt",
-    "name": "Inbolt",
-    "type": "ashby",
-    "target": "inbolt",
-    "enabled": true
-  },
-  {
-    "id": "ashby-jinba-io",
-    "name": "Jinba.io",
-    "type": "ashby",
-    "target": "carnot-ai",
-    "enabled": true
-  },
-  {
-    "id": "ashby-context",
-    "name": "Context",
-    "type": "ashby",
-    "target": "context",
-    "enabled": true
-  },
-  {
-    "id": "teamtailor-fit-health-clubs",
-    "name": "FIT Health Clubs",
-    "type": "teamtailor",
-    "target": "fit-careers",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-cloud-chamber-montreal",
     "name": "Cloud Chamber Montreal",
     "type": "greenhouse",
     "target": "cloudchamberfr",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-goodwin",
-    "name": "Goodwin",
-    "type": "greenhouse",
-    "target": "goodwin",
     "enabled": true
   },
   {
@@ -145488,13 +145446,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-wongdoody",
-    "name": "WongDoody",
-    "type": "greenhouse",
-    "target": "wongdoody",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-extenteam-client-roles",
     "name": "Extenteam Client Roles",
     "type": "greenhouse",
@@ -145506,13 +145457,6 @@
     "name": "Liberate",
     "type": "greenhouse",
     "target": "liberate",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-cloud-chamber",
-    "name": "Cloud Chamber",
-    "type": "greenhouse",
-    "target": "cloudchamberen",
     "enabled": true
   },
   {

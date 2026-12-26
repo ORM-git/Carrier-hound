@@ -116,6 +116,34 @@ and therefore did not produce a verdict. Checked by hand using the adapter's nor
 [the hosted board](https://bankabc.applytojob.com/apply) displayed JazzHR's inactive career-page screen.
 These checks retire the old JazzHR target, not Bank ABC as an employer.
 
+## Removed a second time, 2026-12-26 (re-added by the 21 Dec reconciliation)
+
+`f92c8dce9` (21 Dec, "reconcile the greenhouse wave-4 branch") added **1,569 entries to the config in one commit,
+with no deletions**, taking the file from 20,737 entries at its parent `de6a7656` to 22,306. Among them were boards
+this file already records as removed, so the register and the config disagreed for five days. Each of the eight below
+was requested again on 2026-12-26 and still answered 404, so each is removed a second time:
+
+| Slug | Id it had | Config | Type | Status seen 2026-12-26 |
+| --- | --- | --- | --- | --- |
+| `context` | `ashby-context` | `companies-scheduled.json` | ashby | 404 |
+| `inbolt` | `ashby-inbolt` | `companies-scheduled.json` | ashby | 404 |
+| `jinba-io` | `ashby-jinba-io` | `companies-scheduled.json` | ashby | 404 - roles now pages on jinba.io, no ATS API |
+| `cloud-chamber` | `greenhouse-cloud-chamber` | `companies-scheduled.json` | greenhouse | 404, and 404 on ashby and lever too |
+| `drivewealth` | `greenhouse-drivewealth` | `companies-scheduled.json` | greenhouse | 404 |
+| `goodwin` | `greenhouse-goodwin` | `companies-scheduled.json` | greenhouse | 404 |
+| `wongdoody` | `greenhouse-wongdoody` | `companies-scheduled.json` | greenhouse | 404 |
+| `fit-health-clubs` | `teamtailor-fit-health-clubs` | `companies-scheduled.json` | teamtailor | 404 |
+
+Three ids this file names are **deliberately present** in the config and must stay, because the board is alive at a
+new address: `ashby-doctolib` (116 postings), `ashby-thoughtworks` (45) and `ashby-lotus` (4), each re-checked
+2026-12-26. `ashby-rollstack` answers 200 with zero postings - an empty board, not a dead one, and this file's 404 row
+for it is stale. `jazzhr-bankabc` now answers an HTML page where this file recorded a 410, so it is unresolved and
+left alone.
+
+The origin of the re-add is in this file's history and it is a reconciliation commit, not a whole-file regeneration.
+Nothing in the repo compared the result against this register, which is what `scripts/test-dead-board-register.ts`
+now does.
+
 ## If one comes back
 
 Add the entry to the config it lived in with its old id, keep this line, and note the date it started answering
