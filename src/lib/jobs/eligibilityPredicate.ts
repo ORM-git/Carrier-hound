@@ -14,7 +14,7 @@
  * 4. everything else is ineligible - including a row with no country at all that is not remote, because unknown is
  *    not the same as eligible.
  */
-import { getCountryCodeClause } from "@/lib/countries";
+import { getCountryCodeClause, noKnownCountryClause } from "@/lib/countries";
 
 /**
  * Measured 26 Dec 2026 on the India profile (eligibilityCodes ['IN'], eligibilityNames ['India'], strict visible set
@@ -63,7 +63,8 @@ export function eligibilityOrFilter(countryCodes: readonly string[], countryName
       // country_code 'XX' are 13,296, the OR drops 13,043 of them, and 12,199 of those are country_restricted and
       // rejected by the authority too - leaving up to 844 that it keeps unless their location names a foreign country.
       // Listed explicitly rather than left to the JS filter, because a prefilter may only ever over-admit.
-      "or(country_code.is.null,country_code.in.(XX,UNKNOWN,ALL,WW)))"
+      noKnownCountryClause() +
+      ")"
   );
   return clauses.join(",");
 }
