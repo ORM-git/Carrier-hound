@@ -173,7 +173,7 @@ describe("flag", () => {
 
   it("OFF: the response keys are exactly today's", async () => {
     expect(Object.keys((await call(NEWEST)).json)).toEqual(
-      ["jobs", "totalCount", "totalCountScope", "nextCursor", "hasNextPage", "hasMore", "page", "pageSize", "isPro", "appliedEligibility"]);
+      ["jobs", "jobFunctionFilter", "totalCount", "totalCountScope", "nextCursor", "hasNextPage", "hasMore", "page", "pageSize", "isPro", "appliedEligibility"]);
   });
 });
 

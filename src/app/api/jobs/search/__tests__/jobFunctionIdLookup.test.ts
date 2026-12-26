@@ -159,3 +159,52 @@ describe("row 403: a guest is filtered too, and told the filter applied", () => 
     expect(body.jobFunctionFilter).toBe("applied");
   });
 });
+
+describe("row 403: the pill pick, which an id lookup cannot carry", () => {
+  it("serves the row and names the reason rather than dropping it silently", async () => {
+    // The sheet writes category, section and pill together, so a specific-role pick arrives with a pill and
+    // `idJobFunctionColumnArgs` is null: the relation function is what a pill needs and an id lookup does not call it.
+    const res = await lookup(`id=${ROW.id}&jobFunctionPill=Registered%20Nurse`);
+    const body: any = await res.json();
+    expect(res.status).toBe(200);
+    expect((body.jobs || []).length, "the row is still served").toBe(1);
+    expect(body.jobFunctionFilter, "and the answer says the pill could not apply").toBe("not-applied:pill");
+  });
+});
+
+describe("row 403: the list path names a rung that dropped the pick", () => {
+  it("reports not-applied:rung when the widened row carries the job_function relaxation", async () => {
+    // The ladder widens a short pick and serves a row the pick excludes; that row's provenance says which rung gave way,
+    // and the response's field has to agree with it. Same fixture shape as jobFunctionSectionPath.test.ts.
+    const NURSE = {
+      ...ROW,
+      id: "00000000-0000-4000-8000-000000000201",
+      title: "Registered Nurse",
+      job_function_category: "Healthcare",
+      job_function_section: "Clinical & Regulatory",
+      category: "healthcare",
+    };
+    const NURSE2 = { ...NURSE, id: "00000000-0000-4000-8000-000000000202", title: "Senior Nurse" };
+    const SALES = {
+      ...ROW,
+      id: "00000000-0000-4000-8000-000000000203",
+      title: "Account Executive",
+      job_function_category: "Sales",
+      job_function_section: "Inside Sales",
+      category: "sales",
+    };
+    state.tables.jobs = [NURSE, NURSE2, SALES];
+    state.tables.jobs_public = [NURSE, NURSE2, SALES];
+    const res = await search(new Request(
+      "http://localhost/api/jobs/search?pageSize=25&page=1&jobFunctionSection=Clinical%20%26%20Regulatory&eligibility=off",
+      { headers: { Authorization: "Bearer tok-in" } },
+    ));
+    const body: any = await res.json();
+    expect(res.status).toBe(200);
+    const served = body.jobs || [];
+    const widened = served.find((j: any) => String(j.id) === SALES.id);
+    expect(widened, "the ladder served a row the pick excludes, or this cell proves nothing").toBeTruthy();
+    expect(widened.tierProvenance?.relaxations ?? [], "and that row names the job_function rung").toContain("job_function");
+    expect(body.jobFunctionFilter, "so the response says the pick did not apply to everything served").toBe("not-applied:rung");
+  });
+});
