@@ -22,6 +22,12 @@
  * was still running when the signal was sent, give the handler a bounded grace, hard-kill the process group if it is
  * still there, and record which of the two happened. The kill is a no-op when the handler did its job.
  *
+ * 26 Dec 2026: cell 2 failed on a loaded runner as `actual: 143, expected: 6`. 143 is 128+15, a SIGTERM kill, so
+ * the number was the harness's kill and not the script's exit code - the file had a `killed` / `killReason` path for
+ * exactly that distinction and then asserted on `code` anyway. A killed child produced no exit code, so it is not
+ * evidence about the script in either direction: the signal cell now retries once, and every cell that reads an exit
+ * code names a load kill instead of reporting it as the script's own answer.
+ *
  * Run: npx tsx scripts/test-backfill-deadline-summary.ts
  */
 import assert from 'assert';
@@ -191,6 +197,23 @@ function run(
 }
 
 /**
+ * A killed child produced no exit code, so an assertion on `code` is not evidence about the script in either
+ * direction. `code === null` with a signal, a code at or above 128 (143 is 128+15, SIGTERM), our own SIGKILL after
+ * the grace, and the child ceiling all mean the runner ended the child before it could answer.
+ *
+ * This fails rather than passing: the cell observed nothing, and a cell that reports "observed nothing" as a pass is
+ * how a broken handler would hide. The message says which it was, so the reader does not have to guess whether the
+ * product broke or the machine starved.
+ */
+function assertObserved(r: Run, label: string, what: string) {
+  if (!r.killed) return;
+  assert.fail(
+    `${label}: ${what} could not be observed - the child was killed before it could answer (${r.killReason ?? 'killed'}). ` +
+      `This is a LOAD KILL, not a product failure: the script never chose the code ${r.code ?? 'null'} that came back.`
+  );
+}
+
+/**
  * The invariant, asserted the way the workflow consumes it: `tail -n 1` of stdout is the summary, and it parses.
  * A path that prints its numbers twice would make the trend double-count, and a path that prints them before its
  * last line would make the workflow copy something else into the job summary.
@@ -214,6 +237,7 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     // about the exit path, not the work.
     const deadline = await run(['--source=workable', '--minutes=0'], empty.url);
     console.log('deadline cell: code', deadline.code, 'stdout:', JSON.stringify(deadline.stdout.slice(0, 400)), 'stderr:', JSON.stringify(deadline.stderr.slice(0, 300)));
+    assertObserved(deadline, 'deadline', 'the out-of-time exit code');
     assert.strictEqual(deadline.code, 6, 'out of time exits 6');
     assert.ok(/OUT OF TIME/.test(deadline.stderr), 'and says on stderr that it stopped for time');
     assertSummaryIsTheLastLine(deadline, 'deadline');
@@ -221,10 +245,20 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     // Cell 2 - signal. GitHub cancels a job with SIGINT then SIGTERM. A killed run used to print nothing; it now
     // prints what it did and leaves with 6. The child is held alive by a database that never answers: the run
     // asks the database what it already holds before it fetches a board, so it sits on that query.
-    const signalled = await run(['--source=workable', '--limit=1', '--minutes=105'], hang.url, true);
+    const signalArgs = ['--source=workable', '--limit=1', '--minutes=105'];
+    let signalled = await run(signalArgs, hang.url, true);
+    // One retry, and only when the first attempt was killed. A killed child answered nothing, so the second attempt
+    // is not a second chance for the product - it is the first chance for the cell to observe the handler. If both
+    // attempts are killed the assertion below names it as a load kill and the file stays red, because a runner that
+    // cannot give the child its grace twice has not produced evidence either.
+    if (signalled.killed) {
+      console.log('signal cell: first attempt was killed, nothing observed -', signalled.killReason, '- retrying once');
+      signalled = await run(signalArgs, hang.url, true);
+    }
     console.log('signal cell: code', signalled.code, 'signal', signalled.signal, 'signalled', signalled.signalled, 'stdout:', JSON.stringify(signalled.stdout.slice(0, 400)));
     assert.ok(signalled.ready, 'the child announced its handlers before the signal was sent');
     assert.ok(signalled.signalled, 'the signal was sent');
+    assertObserved(signalled, 'signal', 'the handler exit code');
     // What the handler DECIDES is the cell's subject: on SIGTERM it prints the summary and leaves with 6. Whether the
     // harness had to hard-kill it first is a statement about the machine, so nothing here asserts that it did not
     // (23 Dec: `actual: true, expected: false` on exactly that, on a loaded shard, against a head that passes in 4.3s
@@ -250,6 +284,7 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     // Cell 3 - the invariant on a run that finishes its work: one source, no boards matched, nothing to write.
     const clean = await run(['--source=workable', '--only=workable:__none__', '--minutes=105'], empty.url);
     console.log('clean cell: code', clean.code, 'stdout:', JSON.stringify(clean.stdout.slice(0, 400)));
+    assertObserved(clean, 'clean', 'the exit code');
     assert.strictEqual(clean.code, 0, 'a run with nothing to do exits 0');
     assertSummaryIsTheLastLine(clean, 'clean');
 
@@ -288,6 +323,7 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
         db.close();
       }
       console.log(branch.label, 'cell: code', result.code, 'stdout:', JSON.stringify(result.stdout.slice(0, 400)), 'stderr:', JSON.stringify(result.stderr.slice(0, 300)));
+      assertObserved(result, branch.label, 'the exit code');
       const fetched = Number((/"fetched":(\d+)/.exec(result.stdout) || [])[1] ?? -1);
       assert.ok(fetched >= 0, `${branch.label}: the summary line carries the fetched count (stdout: ${result.stdout.slice(0, 200)})`);
       if (branch.fixture === 'postings') {
