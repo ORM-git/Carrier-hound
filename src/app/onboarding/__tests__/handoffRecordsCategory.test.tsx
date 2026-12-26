@@ -30,9 +30,11 @@ vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "t" } } }) } }),
 }));
 const leave = vi.hoisted(() => vi.fn());
+const stored = vi.hoisted(() => ({ profile: null as any }));
+const replace = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/navigation/hardNavigate", () => ({ hardNavigate: leave }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace, push: vi.fn() }),
   useSearchParams: () => ({ get: () => null }),
 }));
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
@@ -61,10 +63,11 @@ vi.mock("@/lib/resume/presence", async () => {
 });
 vi.mock("@/lib/resume/storage", async () => {
   const actual = await vi.importActual<any>("@/lib/resume/storage");
-  return { ...actual, getCandidateProfile: async () => null };
+  return { ...actual, getCandidateProfile: async () => stored.profile };
 });
 
 import OnboardingPage from "@/app/onboarding/page";
+import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 
 const categoryCookie = () => {
   const m = document.cookie.match(/(?:^|;\s*)cm_demo_category=([^;]*)/);
@@ -113,5 +116,20 @@ describe("row 406: the handoff records a category the feed can open on", () => {
     document.cookie = "cm_demo_category=healthcare; path=/";
     await finishAs(["Backend Engineer"]);
     expect(categoryCookie()).toBe("healthcare");
+  });
+});
+
+describe("row 407: the page sends a finished account to the feed", () => {
+  it("marks the feed as a replacement, so the feed can say so", async () => {
+    vi.mocked(checkAccountOnboardingCompleted).mockResolvedValueOnce(true);
+    stored.profile = { confirmedAt: "2026-12-01T00:00:00.000Z" };
+    try {
+      render(<OnboardingPage />);
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/jobs"));
+      expect(document.cookie).toContain("cm_onb_replaced=1");
+    } finally {
+      stored.profile = null;
+      document.cookie = "cm_onb_replaced=; max-age=0; path=/";
+    }
   });
 });

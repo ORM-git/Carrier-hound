@@ -29,6 +29,7 @@ import { AUTH_READ_TIMEOUT_MS, getProAccessStatus } from "@/lib/billing/subscrip
 import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
+import { markOnboardingReplaced } from "@/lib/auth/onboardingReplaced";
 import { isDemoEntryTarget } from "@/lib/demo/demoFunnel";
 import { signupFunnelHref, withOnboardingStep } from "@/lib/navigation/nextChain";
 
@@ -186,6 +187,7 @@ export default function StartPage() {
         }
         if (status?.onboardingCompleted) {
           setPhase("complete");
+          if (returnTo.split(/[?#]/)[0] === "/onboarding") markOnboardingReplaced();
           go("/jobs");
           return;
         }

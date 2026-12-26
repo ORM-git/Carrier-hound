@@ -23,6 +23,7 @@ import {
   DEMO_WINDOW_COOKIE_MAX_AGE_SECONDS,
 } from "@/lib/demo/demoCategoryCookie";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
+import { ONBOARDING_REPLACED_COOKIE, ONBOARDING_REPLACED_MAX_AGE_SECONDS, replacedByFeed } from "@/lib/auth/onboardingReplaced";
 import { createLogger } from "@/lib/observability/logger";
 import { landingCtaRedirectTarget } from "@/lib/landing/viewJobsHref";
 import { MIDDLEWARE_TIMING_HEADER, startTiming, withMiddlewareTiming } from "@/lib/observability/serverTiming";
@@ -1038,6 +1039,10 @@ async function middlewareImpl(request: NextRequest) {
             const destination = getValidReturnUrl(request.nextUrl.searchParams.get("next"), "/jobs");
             const redirect = NextResponse.redirect(new URL(destination, request.url));
             for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+            // The feed says that it replaced the setup page (row 407). The page reads this, so it is not httpOnly.
+            if (replacedByFeed(destination)) {
+              redirect.cookies.set(ONBOARDING_REPLACED_COOKIE, "1", { path: "/", maxAge: ONBOARDING_REPLACED_MAX_AGE_SECONDS, sameSite: "lax", secure: true });
+            }
             return redirect;
           }
           // Owner, 16 Dec 2026: onboarding and the resume are paid steps now. A definite "unpaid" answer

@@ -9,6 +9,7 @@ import { listedCardRows } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
+import { consumeOnboardingReplaced } from "@/lib/auth/onboardingReplaced";
 import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, similarJobsFor, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
@@ -919,6 +920,9 @@ function JobsPageInner() {
       $insert_id: `search:${user?.id ?? "anon"}:${query}:${countKnown ? rowsReturned : "unknown"}`,
     });
   }, [debouncedSearch, loadingJobs, liveJobs, sortBy, demoPathname, user?.id]);
+  // The reader asked for the setup page and got this one (onboardingReplaced.ts).
+  const [onboardingReplaced, setOnboardingReplaced] = useState(false);
+  useEffect(() => { if (consumeOnboardingReplaced()) setOnboardingReplaced(true); }, []);
   const demoFirstCommitRef = useRef(true);
   useEffect(() => {
     const { demo: onDemoRoute, entry } = resolveDemoArrival({
@@ -5023,6 +5027,19 @@ function JobsPageInner() {
                       </span>
                     </div>
                   ) : null}
+                  {onboardingReplaced && (
+                    <div
+                      data-testid="onboarding-replaced-notice"
+                      role="status"
+                      className="flex items-start gap-2 rounded-[12px] border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-[12px] text-[#475569]"
+                    >
+                      <AlertCircle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                      <span>
+                        You asked for the setup page. Your setup is already finished, so we opened your jobs.
+                        {selectedCategory ? ` The list shows the category ${categoryPickLabel(selectedCategory)}.` : ""}
+                      </span>
+                    </div>
+                  )}
                   {feedListStale && (
                     /* The click's own answer, in the place the reader is looking. The column used to go blank here for
                        the length of the request (4 s to 11 s measured on live, 24 Dec), which is what "nothing happens
