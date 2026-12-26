@@ -11,6 +11,7 @@ function applyLinkTitle(applyUrl: string | null | undefined): string {
     : `${label}. Initial URL only; ownership and redirects not verified.`;
 }
 import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
+import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
 import { descriptionStateOf } from "@/lib/jobs/descriptionRead";
 
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -531,13 +532,16 @@ export default function JobDetailView({
   const unstated = job.matchBreakdown?.unstated;
   // Owner, 21 Dec (option (a)): the panel draws the same four shares the card draws, so the bars add up to the number
   // here as well. A row served before the shares existed falls back to its own parts, so an old response is not blank.
-  const shareOf = (key: "skills" | "experience" | "seniority" | "industry"): number | null => {
+  // The panel draws from the same key list the shares do (26 Dec 2026), so a part the scorer records cannot be left
+  // undrawn here while it is counted in the number above.
+  const shareOf = (key: (typeof SHARE_KEYS)[number]): number | null => {
     const shares = job.matchBreakdown?.shares;
     if (shares && typeof shares[key] === "number") return shares[key];
+    if (key === "role") return null;
     return job.matchBreakdown ? job.matchBreakdown[key] : null;
   };
-  const creditedPart = (key: "skills" | "experience" | "seniority" | "industry"): boolean =>
-    Boolean(job.matchBreakdown?.shares && job.matchBreakdown?.credited?.[key]);
+  const creditedPart = (key: (typeof SHARE_KEYS)[number]): boolean =>
+    Boolean(job.matchBreakdown?.shares && job.matchBreakdown?.credited?.[key as "skills" | "experience" | "seniority" | "industry"]);
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
         { label: "Skills", value: shareOf("skills"), unknownLabel: "—", note: unstatedNote(unstated?.skills), credited: creditedPart("skills") },
@@ -551,6 +555,11 @@ export default function JobDetailView({
           credited: creditedPart("seniority"),
         },
         { label: "Industry", value: shareOf("industry"), unknownLabel: "—", note: unstatedNote(unstated?.industry), credited: creditedPart("industry") },
+        // The title's credit is a part of its own, drawn only on a row that has one, so today's four-part panel is
+        // unchanged for every other row.
+        ...(typeof shareOf("role") === "number"
+          ? [{ label: SHARE_LABELS.role, value: shareOf("role"), unknownLabel: "—", note: "", credited: false }]
+          : []),
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
