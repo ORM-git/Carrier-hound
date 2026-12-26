@@ -22,6 +22,8 @@ export default function FeedDegradedNotice({
   needsResume = false,
   resumeUnknown = false,
   scored = false,
+  servedCount,
+  pageSize,
 }: {
   reason?: string | null;
   /** The last N days of postings, when the server narrowed this page to a posted_at window. */
@@ -52,6 +54,18 @@ export default function FeedDegradedNotice({
    * the disclosure stays.
    */
   scored?: boolean;
+  /**
+   * The rows this answer actually served, and how many a full page holds.
+   *
+   * Owner report, 26 Dec, from a screenshot of his own feed: one card under a line claiming the list was "wider
+   * than your filters". The claim was false in the only way that mattered to him - the list was NARROWER than the
+   * request. Measured live the same night on a cold Pro session: three cards under that sentence while the very
+   * same request, made from the same page a second later, answered 25 rows. A wider SET and a shorter LIST are
+   * both true of the fallback, and the reader is looking at the list, so a short fallback page says it stopped
+   * short instead of claiming breadth it does not show.
+   */
+  servedCount?: number;
+  pageSize?: number;
 }) {
   // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
   // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
@@ -167,6 +181,29 @@ export default function FeedDegradedNotice({
       <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
         <span data-testid="feed-degraded-pool">
           This list isn&apos;t ranked right now, so the order may look off.
+        </span>
+        {windowSpan}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="feed-degraded-retry"
+            className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
+  // A fallback that served less than a page is a short list, whatever its pool was. See servedCount above.
+  const shortFallback =
+    typeof servedCount === "number" && typeof pageSize === "number" && servedCount > 0 && servedCount < pageSize;
+  if (shortFallback) {
+    return (
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-short">
+          Search is slow right now, so this list stopped short of the jobs it should show.
         </span>
         {windowSpan}
         {onRetry && (

@@ -180,3 +180,24 @@ describe("the two sentences cover the three cuts", () => {
     expect(text).toMatch(/stopped at the jobs found so far/i);
   });
 });
+
+describe("a short fallback page does not claim breadth", () => {
+  // Owner report, 26 Dec, from a screenshot of his own feed: one card under a line saying the list was "wider than
+  // your filters". Measured live the same night on a cold Pro session: three cards under that sentence, while the
+  // same request from the same page a second later answered 25 rows with hasNextPage true. A wider set and a
+  // shorter list are both true of the fallback; the reader is looking at the list.
+  it("says it stopped short when the fallback served less than a page", () => {
+    render(<FeedDegradedNotice servedCount={3} pageSize={25} onRetry={() => {}} />);
+
+    expect(screen.getByTestId("feed-degraded-short").textContent).toMatch(/stopped short/i);
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    expect(screen.getByTestId("feed-degraded-retry")).toBeTruthy();
+  });
+
+  it("keeps the wider-set sentence when the fallback did serve a full page", () => {
+    render(<FeedDegradedNotice servedCount={25} pageSize={25} onRetry={() => {}} />);
+
+    expect(screen.queryByTestId("feed-degraded-short")).toBeNull();
+    expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
+  });
+});
