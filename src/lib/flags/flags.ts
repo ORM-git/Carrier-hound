@@ -51,6 +51,15 @@ export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
     reason: "ON unless explicitly off: a visible filter that does nothing is worse than no filter.",
   },
   {
+    envVar: "RADAR_MISS_BUILD_COOLDOWN_ENABLED",
+    // 26 Dec 2026, from the SQL lane's read of /api/radar: 163 calls in 45.9 hours against 98 workflow runs, so about
+    // 40% of them are the route's own background rebuilds - 50.6 minutes of database time at a mean of 18.6s and a max
+    // of 78s. With no stored row every request started its own full aggregate read, took its 503 at twelve seconds, and
+    // left the query running in waitUntil. On, one isolate starts at most one such build a minute and the rest get the
+    // same warming answer at once. RADAR_BUILD_BUDGET_MS is untouched: twelve seconds is a separate argument.
+    reason: "ON unless explicitly off: a cold miss was starting one full aggregate read per request, about 40% of the route's database time.",
+  },
+  {
     envVar: "TIER_CONTINUATION_ENABLED",
     // Owner, 13 Dec, on two screenshots of a filtered feed that ended: "khatam nhi hona chyiye ... ek engineering
     // catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho filters halki halki loose karte hue". The feed
@@ -85,8 +94,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Country search matches the picked country codes plus the reserved XX remote-anywhere sentinel, and nothing else: rows with a null country_code match no country search, and no location text is compared. Turn on only after the country_code backfill has written XX for bare-remote rows and a real code for country-qualified remote. OFF = the historical OR clause, unchanged." },
   { envVar: "DEMO_RATE_LIMIT_REDIS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "The demo mint counts its rate limit in Redis (one atomic INCR+TTL EVAL) instead of the shared Supabase RPC, which costs about a second on every guest mint (measured 21 Dec 2026: the mint's rl stage 746-1,014ms warm while the rate-limit statement itself runs in 3.45ms). OFF = the shared RPC, unchanged. Turning it on trades a global limit for a per-isolate one while Redis is down, so the flip is the owner's call." },
-  { envVar: "RADAR_MISS_BUILD_COOLDOWN_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "/api/radar with no stored aggregate row: one isolate starts at most one full rebuild a minute, other requests get the 503 warming answer at once. OFF = every request starts its own rebuild (today)." },
+  { envVar: "RADAR_MISS_BUILD_COOLDOWN_ENABLED", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
+    description: "/api/radar with no stored aggregate row: one isolate starts at most one full rebuild a minute, other requests get the 503 warming answer at once. Ships ON since 26 Dec 2026 through SHIP_ON_FLAGS, not through this field: with no stored row every request started its own full aggregate read (163 calls in 45.9h against 98 workflow runs, ~40% of them the route's own rebuilds, 50.6 minutes of database time at a mean of 18.6s and a max of 78s). An explicit false/0/off/no turns it off." },
   { envVar: "NEXT_PUBLIC_CM_GLOBE_DESIGN", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Radar: /radar mounts the ported Job Globe design in place of the existing globe. OFF = the existing globe, unchanged. Build-time, so flipping it is a host environment change plus a redeploy." },
   { envVar: "NEXT_PUBLIC_AUTORENEW_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",

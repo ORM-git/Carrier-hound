@@ -67,7 +67,7 @@ check("every registry entry defaults to false", FLAGS.every((f) => f.defaultEnab
 // every further addition has to come here and say so, which is the point. The guard stops an unbounded list of things
 // that ship on by accident, not a fourth reasoned entry.
 check("the ship-on allowlist is small and every entry names a reason",
-  SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 4
+  SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 5
   && SHIP_ON_FLAGS.every((f) => f.reason.trim().length >= 20));
 check("every ship-on flag is registered and uses off_by_explicit_false",
   SHIP_ON_FLAGS.every((f) => {

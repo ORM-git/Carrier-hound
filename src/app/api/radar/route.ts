@@ -1,3 +1,4 @@
+import { isFlagEnabled } from "@/lib/flags/flags";
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -120,7 +121,9 @@ export async function GET(req: Request) {
 
     // No usable row (first request after deploy, or the table is empty): build it, but never hold the request
     // past the budget. Past it, the build keeps running after the response and the client is told to retry.
-    if (process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED === "true" && !memoryCache && now - lastMissBuildAt < MISS_BUILD_COOLDOWN_MS) {
+    // Read through the registry, not process.env directly: the flag ships ON through SHIP_ON_FLAGS, and a route that
+    // reads the raw variable never sees that (26 Dec 2026). An explicit false/0/off/no still turns it off.
+    if (isFlagEnabled("RADAR_MISS_BUILD_COOLDOWN_ENABLED") && !memoryCache && now - lastMissBuildAt < MISS_BUILD_COOLDOWN_MS) {
       return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
     }
     lastMissBuildAt = now;

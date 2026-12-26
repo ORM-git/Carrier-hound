@@ -145,7 +145,9 @@ describe("radar row size cap counts UTF-8 bytes", () => {
 
 describe("/api/radar cold-miss cooldown (RADAR_MISS_BUILD_COOLDOWN_ENABLED)", () => {
   it("OFF: every cold request starts its own build", async () => {
-    delete process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED;
+    // Unset means ON since 26 Dec 2026 (SHIP_ON_FLAGS), so OFF has to be said explicitly - a cell that deletes the
+    // variable would now be testing the shipped default and calling it off.
+    process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED = "false";
     h.jobsFail = true;
     vi.resetModules();
     const { GET } = await import("../route");
