@@ -7,6 +7,22 @@ import { resolve } from "node:path";
 // is worse than an error. This pins all three.
 const SRC = readFileSync(resolve(__dirname, "../route.ts"), "utf8");
 
+// The flag's state could not be read from outside (26 Dec 2026): the Cloudflare token cannot enumerate the account, the
+// account id is a write-only secret, and the runbook said OFF while a live response said `relation-bounded` - a shape
+// only reachable with the flag on. The response now carries the answer as `skipverified;desc="on"|"off"`, recorded from
+// the value the handler actually acted on, so the mark cannot drift from the behaviour it describes.
+describe("/api/jobs/search skip-verified mark", () => {
+  it("emits the flag's resolved value as its own timing mark", () => {
+    expect(SRC).toContain('appendServerTiming(res, "skipverified", 0, timing.skipVerifiedFirst)');
+  });
+
+  it("records the value the skip itself used, not a second read of the flag", () => {
+    expect(SRC).toContain("const skipVerifiedFirstOn = searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv));");
+    expect(SRC).toContain('dbTiming.skipVerifiedFirst = skipVerifiedFirstOn ? "on" : "off";');
+    expect(SRC).toContain("flagOn: skipVerifiedFirstOn,");
+  });
+});
+
 describe("/api/jobs/search diag line", () => {
   it("is gated on the diag param, so a normal load writes nothing", () => {
     expect(SRC).toContain('if (searchParams.get("diag") === "1") {');
