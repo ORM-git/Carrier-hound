@@ -3662,10 +3662,19 @@ function JobsPageInner() {
   // back (audit, 13 Dec). Only the button that says "Clear saved preferences" dismisses them.
   const handleResetFilters = () => {
     resetSessionFilters();
+    // Row 290: "Clear all" is the control that tells the reader the floor is gone, so the SAVED floor goes with the
+    // live one - otherwise the next load re-applies it and the button lied. It sits here rather than inside
+    // resetSessionFilters on purpose: a suggested search also resets the session, and a preset must not wipe a saved
+    // value (see handleApplySavedFilter below).
+    persistSalaryFloor("");
   };
   const handleClearSavedPriorities = () => {
     resetSessionFilters();
     dismissSaved(SAVED_CONTROL_KEYS);
+    // Row 290, same lie in the other button: this one dismisses the saved chips, so it must dismiss the saved salary
+    // floor too. Clearing the chips and leaving the floor means the next load re-applies a value the button said was
+    // gone. The floor lives in preferences rather than in the dismissed-chips list, so it needs its own write.
+    persistSalaryFloor("");
   };
 
   const handleToggleApplied = async (job: LiveJob) => {
