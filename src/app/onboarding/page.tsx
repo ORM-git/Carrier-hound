@@ -25,7 +25,8 @@ import { setFirstJobsMarker } from "@/components/onboarding/onboardingMarkers";
 import { isOnboardingActive, isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { normalizeUserCountries } from "@/lib/countries";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
-import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
+import { fetchOnboardingResumePresence } from "@/lib/resume/presence";
+import { decideStoredResumeStep } from "@/lib/resume/presenceRules";
 import { getCandidateProfile } from "@/lib/resume/storage";
 
 /**
@@ -174,26 +175,25 @@ function OnboardingPageInner() {
           getCandidateProfile(user.id).catch(() => null),
           fetchOnboardingResumePresence(user.id).catch(() => null),
         ]);
-        const resumeReady = resumeStateFrom(Boolean(resumeCandidate?.confirmedAt), resumePresence) === "confirmed";
-        // A finished profile with no readable resume is sent here by the feed gate, so it must not be bounced straight
-        // back to /jobs - that circle is what the feed gate's own comment calls out. The resume step is the screen the
-        // reader actually needs.
-        if (isCompleted && !isEditMode) {
-          if (!isOnboardingActive() || resumeReady) {
-            router.replace(next);
-            return;
-          }
-        } else if (!isOnboardingActive()) {
+        // Whether to bounce and whether to open on the stored file are one decision, exported so it can be tested
+        // without mounting this page (row 405; see decideStoredResumeStep).
+        const storedResume = decideStoredResumeStep({
+          isCompleted,
+          isEditMode: Boolean(isEditMode),
+          onboardingActive: isOnboardingActive(),
+          candidateConfirmed: Boolean(resumeCandidate?.confirmedAt),
+          presence: resumePresence,
+        });
+        if (storedResume.bounceToFeed) {
           router.replace(next);
           return;
         }
         // The reader has a file on record, so the step opens on it instead of asking for a second upload: the filename is
         // the stored object's own name, and the parse state is what the stored row says. This runs for every reader who
         // reaches the step, completed or not - that is the whole of row 405.
-        if (resumePresence?.hasUpload && resumePresence.storagePath) {
-          const name = resumePresence.storagePath.split("/").pop() || "Your resume";
-          setSavedResumeName(name);
-          setSavedResumeParse(resumePresence.usable ? { status: "parsed" } : { status: "failed", reason: "parse_error" });
+        if (storedResume.prefill) {
+          setSavedResumeName(storedResume.prefill.name);
+          setSavedResumeParse(storedResume.prefill.parse);
         }
 
         // Prefill every saved value for ANY user with saved preferences (partial, completed or
