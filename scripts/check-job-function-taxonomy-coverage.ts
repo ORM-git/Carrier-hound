@@ -8,23 +8,57 @@
  *
  *   npx tsx scripts/check-job-function-taxonomy-coverage.ts
  *
- * Counts come from public.job_function_facet_counts(null, null) when a service key is in the environment (the CI path,
- * and the same call the snapshot refresh makes). With no key it reads the public /api/jobs/job-functions response, which
- * answers from that function - so the check is runnable by hand without credentials.
+ * Counts come from the snapshot row the refresh step in the same workflow run just wrote, and from
+ * public.job_function_facet_counts(null, null) only when that row is not there or is too old to be this run's. Both
+ * answer the same question - the refresh calls the function with the same null arguments - and until 26 Dec 2026 this
+ * check called the function a second time, so every ingest cycle paid for the same whole-corpus GROUP BY twice, seconds
+ * apart (owner decision: the refresh runs once, the check reads what it wrote). With no key it reads the public
+ * /api/jobs/job-functions response, which answers from the snapshot - so the check is runnable by hand without
+ * credentials.
+ *
+ * How "the refresh did not write" is detected: the snapshot's own computed_at against FACETS_SNAPSHOT_MAX_AGE_SECONDS.
+ * The refresh writes computed_at at write time and this check runs seconds later in the same run, so a row inside the
+ * bound is this run's row. A row outside it means the refresh failed, was skipped, or this is a by-hand run - and a deny
+ * report about a stale snapshot is a report about the wrong day, so the check pays for the function instead of guessing.
+ * There is no separate run marker to keep in step with the row, and the fallback direction is the safe one: too old means
+ * query live, never serve it anyway. The bound is 900s by default; set FACETS_SNAPSHOT_MAX_AGE_SECONDS=0 to force the
+ * function, or a larger value on a by-hand run that wants the cheap path.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { compareTaxonomyCoverage, type CoverageCountRow } from "../src/lib/jobs/jobFunctionTaxonomyCoverage";
+import { readFacetSnapshot } from "../src/lib/cache/jobFunctionFacetSnapshot";
 
 const CURATED = path.resolve(__dirname, "../data/jobright-job-function-taxonomy.json");
 const PUBLIC_FACETS_URL = process.env.FACETS_URL || "https://careermonke.com/api/jobs/job-functions";
+
+/** Default reuse bound: the refresh runs seconds before this check in the same workflow run. */
+const SNAPSHOT_MAX_AGE_MS = (() => {
+  const raw = Number(process.env.FACETS_SNAPSHOT_MAX_AGE_SECONDS ?? "900");
+  return Number.isFinite(raw) && raw >= 0 ? raw * 1000 : 900_000;
+})();
+
+const humanAge = (ms: number): string => (ms < 0 ? "in the future" : ms < 90_000 ? `${Math.round(ms / 1000)}s` : `${(ms / 60_000).toFixed(1)}m`);
 
 async function liveRows(): Promise<CoverageCountRow[]> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
   if (url && key) {
     const supabase = createClient(url, key, { auth: { persistSession: false } });
+    // The snapshot reader drops rows with no category or no section (the unclassified bucket); compareTaxonomyCoverage
+    // skips exactly those rows too, so reading the row here cannot change a number the report prints.
+    const snapshot = await readFacetSnapshot(supabase);
+    const ageMs = snapshot ? Date.now() - snapshot.computedAt : Number.POSITIVE_INFINITY;
+    if (snapshot && ageMs <= SNAPSHOT_MAX_AGE_MS) {
+      console.log(`facet counts: reading the snapshot written ${humanAge(ageMs)} ago, not re-running job_function_facet_counts`);
+      return snapshot.rows;
+    }
+    console.log(
+      snapshot
+        ? `facet counts: snapshot is ${humanAge(ageMs)} old, past the ${SNAPSHOT_MAX_AGE_MS / 1000}s reuse bound, so this run did not write it - running job_function_facet_counts`
+        : "facet counts: no usable snapshot row - running job_function_facet_counts",
+    );
     const { data, error } = await supabase.rpc("job_function_facet_counts", { p_category: null, p_section: null });
     if (error) throw new Error(`job_function_facet_counts failed: ${error.message || error}`);
     return (data || []) as CoverageCountRow[];
