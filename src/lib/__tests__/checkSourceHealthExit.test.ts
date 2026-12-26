@@ -323,6 +323,74 @@ describe("scripts/check-source-health.ts exit codes", () => {
     120_000
   );
 
+  it(
+    "the dead-target gate runs when the health verdict is already red",
+    async () => {
+      // 26 Dec 2026: the gate sat inside `if (decision.exitCode === 0)`, so the job's daily failure on
+      // reindex_maintenance (cancelling at the 15s role timeout since 20 Dec) kept it switched off on every run, and
+      // the 11:13Z run printed no [DEAD-TARGETS] line at all. The boards it exists to find went unreported for six
+      // days. This cell drives that shape: the run is already red on the radar lag before the gate is reached, and
+      // the dead-target work must still happen. It reds if the block goes back under the verdict.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(7.5); // past the 6h threshold: the verdict is already 1 before the gate runs
+      evidenceRows = [0, 1, 2].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      const r = await runCli(404);
+      expect(r.stderr).toContain("radar payload is");
+      expect(r.code).toBe(1);
+      expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+      expect(r.stdout).toContain(
+        `::error::[DEAD-TARGET-ALERT] enabled target that failed on every attempt: ${target!.id}`
+      );
+    },
+    120_000
+  );
+
+  it(
+    "a newly failing target does not overwrite an unavailable verdict",
+    async () => {
+      // Exit 2 means "the check could not judge". The gate may have found a board, but the verdict outranks it: the
+      // run still reports 2, so an unreadable window is never republished as a dead-board failure.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [0, 1, 2].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      const r = await runCli(404, ""); // no expected source list: freshness not_configured, verdict 2
+      expect(r.stderr).toContain("[SOURCE-HEALTH-UNAVAILABLE]");
+      expect(r.code).toBe(2);
+      expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+    },
+    120_000
+  );
+
   it("names unprobed targets without failing the gate or treating them as dead", async () => {
     const scheduled = JSON.parse(
       readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
