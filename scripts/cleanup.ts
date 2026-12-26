@@ -1336,9 +1336,20 @@ export async function runJobCleanup(
 
       if (!dryRun) {
         // The stamp rides in the SAME update that expires the row (owner, 25 Dec 2026). `expired_at` and
-        // `expiry_reason` are the only record of why a row went, and 520,854 rows reach their expiry date on 29 Dec:
-        // after that, an expired row with no reason cannot be told apart from one that was lost. No second write and
-        // no backfill - a row already gone has no reason to record.
+        // `expiry_reason` are the only record of why a row went, and a large share of the corpus reaches its expiry
+        // date at once: after that, an expired row with no reason cannot be told apart from one that was lost. No
+        // second write and no backfill - a row already gone has no reason to record.
+        //
+        // The per-day histogram, measured 26 Dec 2026 over active rows (snapshot, not a law - it moves every day):
+        //   29 Dec 91,709 | 30 Dec 217,442 | 31 Dec 137,754 | 1 Jan 105,715   (29+30 Dec = 309,151)
+        // This comment used to read "520,854 rows reach their expiry date on 29 Dec", which matched neither 29 Dec
+        // alone (91,709) nor 29 Dec onward through 1 Jan (552,620), and was planned from anyway. Two things it also
+        // left out, both of which decide how many of those rows actually expire: a date only acts on a board whose
+        // last read inside the unseen window was COMPLETE (readAcceptance.ts, 23 Dec), and a row the complete read
+        // did not list was already expired by the ingest's own board sweep. Measured 26 Dec: of the 309,151 rows
+        // dated 29-30 Dec, 142,005 sit on a board with a complete read inside the 7-day window, 3,014 have no
+        // evidence at all and are shielded, and the rest are on boards read incompletely. The dated cohort is a
+        // population to be careful with, not a deletion forecast.
         //
         // The column holds the BUCKET the reason falls into (expiryReasonBucket: unseen | max-age | expires_at), not
         // the full sentence: the sentence carries the row's own dates and read verdict, so keying writes by it would
