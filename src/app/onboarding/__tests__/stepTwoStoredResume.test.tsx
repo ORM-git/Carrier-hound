@@ -5,15 +5,20 @@
  * The two resume stores were read only inside `if (isCompleted && !isEditMode)`, so the prefill was gated on a verdict
  * about a different question - should this reader be bounced to /jobs. An account that owns a parsed, confirmed resume
  * but does not read as completed therefore rendered the upload prompt. These cells are page-level on purpose: the
- * assertion is that the step the reader actually lands on carries the stored resume, not that a helper returns a value.
+ * assertion is that the step the reader lands on carries the stored resume, not that a helper returns a value.
+ *
+ * The page is mounted with the SAME mocks the existing page-level cell uses (`finishSyncWiring.test.tsx`), and the two
+ * resume doors are answered through the supabase client stub rather than by replacing their modules: a module mock that
+ * spreads `importActual` was what made this file's first version unreliable under coverage, and the shape below is the
+ * one already proven in this suite.
  */
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const routerReplace = vi.fn();
-const presence = vi.fn(async () => null as any);
-const candidate = vi.fn(async () => null as any);
+/** The rows the two resume doors read, per table. Empty means "this account owns no resume". */
+const rows = vi.hoisted(() => ({ tables: {} as Record<string, any[]> }));
 
 vi.mock("@/lib/auth/onboarding", () => ({
   checkAccountOnboardingCompleted: vi.fn(async () => false),
@@ -27,9 +32,27 @@ vi.mock("@/lib/auth/session", () => ({
   saveUserPreferences: vi.fn(async () => undefined),
   signOutUser: vi.fn(async () => undefined),
 }));
-vi.mock("@/lib/supabase/client", () => ({
-  createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "t" } } }) } }),
-}));
+vi.mock("@/lib/supabase/client", () => {
+  const chain = (table: string) => {
+    const result = () => ({ data: (rows.tables[table] || [])[0] ?? null, error: null });
+    const b: any = {
+      select: () => b,
+      eq: () => b,
+      order: () => b,
+      limit: () => b,
+      maybeSingle: async () => result(),
+      single: async () => result(),
+      then: (res: any) => Promise.resolve({ data: rows.tables[table] || [], error: null }).then(res),
+    };
+    return b;
+  };
+  return {
+    createClient: () => ({
+      auth: { getSession: async () => ({ data: { session: { access_token: "t", user: { id: "u-1" } } } }) },
+      from: chain,
+    }),
+  };
+});
 vi.mock("@/lib/navigation/hardNavigate", () => ({ hardNavigate: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: routerReplace, push: vi.fn() }),
@@ -48,14 +71,6 @@ vi.mock("@/components/onboarding/OnboardingStep2", () => ({
     <div data-testid="step-two">{initialResumeName ? `stored resume: ${initialResumeName}` : "upload a resume"}</div>
   ),
 }));
-vi.mock("@/lib/resume/presence", async () => {
-  const actual = await vi.importActual<any>("@/lib/resume/presence");
-  return { ...actual, fetchOnboardingResumePresence: () => presence() };
-});
-vi.mock("@/lib/resume/storage", async () => {
-  const actual = await vi.importActual<any>("@/lib/resume/storage");
-  return { ...actual, getCandidateProfile: () => candidate() };
-});
 
 import OnboardingPage from "@/app/onboarding/page";
 
@@ -67,8 +82,7 @@ const reachStepTwo = async () => {
 
 beforeEach(() => {
   routerReplace.mockClear();
-  presence.mockReset();
-  candidate.mockReset();
+  rows.tables = {};
   localStorage.clear();
 });
 afterEach(cleanup);
@@ -76,19 +90,20 @@ afterEach(cleanup);
 describe("row 405: step 2 opens on the resume the account already has", () => {
   it("prefills a stored resume for an account that does not read as completed", async () => {
     // The row's shape: a confirmed candidate profile, a stored upload, and onboarding_completed_at still null.
-    candidate.mockResolvedValue({ confirmedAt: "2026-12-24T00:00:00.000Z" });
-    presence.mockResolvedValue({ hasUpload: true, storagePath: "resumes/u-1/cv.pdf", usable: true });
+    rows.tables = {
+      onboarding_resume_uploads: [{ user_id: "u-1", storage_path: "resumes/u-1/cv.pdf" }],
+      onboarding_resume_profiles: [{ user_id: "u-1", parse_status: "parsed", source_storage_path: "resumes/u-1/cv.pdf" }],
+      candidate_profiles: [{ user_id: "u-1", confirmed_at: "2026-12-24T00:00:00.000Z", skills: ["Go"] }],
+    };
     const step = await reachStepTwo();
-    await waitFor(() => expect(step.textContent).toContain("stored resume: cv.pdf"));
+    await waitFor(() => expect(step.textContent).toContain("stored resume: cv.pdf"), { timeout: 2000 });
     expect(step.textContent).not.toContain("upload a resume");
     expect(routerReplace, "and the reader is not bounced out of the step").not.toHaveBeenCalled();
   });
 
   it("still asks for an upload when the account owns no resume", async () => {
     // The other half of the rule: the prefill must not invent a resume for a reader who has none.
-    candidate.mockResolvedValue(null);
-    presence.mockResolvedValue(null);
     const step = await reachStepTwo();
-    await waitFor(() => expect(step.textContent).toContain("upload a resume"));
+    await waitFor(() => expect(step.textContent).toContain("upload a resume"), { timeout: 2000 });
   });
 });
