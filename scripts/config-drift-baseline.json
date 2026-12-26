@@ -34,7 +34,7 @@
     ".github/workflows/oracle-descriptions-backfill.yml": "dc1d28baae6d15e4343be98c43042f8d0c73c687ccb7473a3061235f6d2d0020",
     ".github/workflows/postgrest-fixture-record.yml": "a32acd3efbc01bb019aa25543cbd63cc5269278de110b0fb71c3b46544ad89fc",
     ".github/workflows/python-ingest.yml": "1ec0bafcd4a10cb8fbe4c797a9a4a42bba4e968994f3715762364cb0a8b19249",
-    ".github/workflows/radar-refresh-cron.yml": "1787ea2dfeaf1a2c5492a1cbe247646300c22ce57391a2a98280676987f1c077",
+    ".github/workflows/radar-refresh-cron.yml": "a50fa5574bec417519d28d15cd80944fccfb8bba4c1b775eaf51508f0c659dbd",
     ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
     ".github/workflows/workflow-failure-alert.yml": "1c7e57269b19d10feee62812598c9d342c659145a902190a9780ff5d2557a52b",

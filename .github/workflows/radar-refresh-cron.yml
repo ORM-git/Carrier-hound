@@ -26,7 +26,13 @@ on:
     branches:
       - main
   schedule:
-    - cron: '7,37 * * * *'
+    # Hourly since 26 Dec 2026 (owner's word, via main): the rebuild was costing ~1,010s of database time twice an hour
+    # and failing with the same rpc-error 57014 on three consecutive runs without ever reaching path=groups, so the row
+    # it produced was one the fallback could have produced for nothing. The payload carries dataAsOf from the last
+    # ingest completion, so a row up to an hour old is still honest about what it describes and the page reads the row,
+    # not the corpus. Reversible in one line when the index fix lands. The 35-minute timeout and the reason= line stay:
+    # that line is what made the failure visible.
+    - cron: '7 * * * *'
   workflow_dispatch:
 
 permissions:
