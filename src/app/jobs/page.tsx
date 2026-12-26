@@ -4132,8 +4132,9 @@ function JobsPageInner() {
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
     // company from the previous state would AND with the preset and return rows that do not fit it. It calls the
-    // session reset directly rather than going through handleResetFilters, which is now only an alias for it: a preset
-    // must not inherit the Clear-all button's meaning if that ever changes again.
+    // session reset directly rather than going through handleResetFilters, which since row 290 also clears the reader's
+    // SAVED salary floor: a preset must not clear a saved value, and it must not inherit whatever the Clear-all button
+    // comes to mean later.
     resetSessionFilters();
     setSearch(preset.search ?? "");
     setSelectedCategory(preset.category ?? "");
