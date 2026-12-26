@@ -86,7 +86,18 @@ describe("/api/jobs/search diag line", () => {
   // outer ORDER BY / LIMIT / RANGE stands down because the function already did both. It is its own shape for the same
   // reason as the hydrate - the page is served by a statement the diag log could not otherwise name.
   it("tracks every query shape, each with its own label", () => {
-    const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
+    // These cells assert on ASSIGNMENTS, and prose that quotes an assignment is not one: a doc comment explaining
+    // `queryShape = "relation-bounded"` counted as a seventh shape and failed this cell while the route was correct
+    // (26 Dec 2026). So `//` lines and the lines of a block comment are dropped before matching - keep that step, and
+    // keep it here, or the next comment that names a shape breaks a cell about behaviour.
+    const SRC_CODE = SRC.replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n")
+      .filter((line) => {
+        const trimmed = line.trim();
+        return !trimmed.startsWith("//") && !trimmed.startsWith("*");
+      })
+      .join("\n");
+    const labels = Array.from(SRC_CODE.matchAll(/queryShape = "([a-z0-9-]+)"/g))
       .map((m) => m[1])
       .filter((l) => l !== "unset");
     expect(new Set(labels)).toEqual(
