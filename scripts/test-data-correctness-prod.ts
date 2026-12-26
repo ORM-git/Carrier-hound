@@ -429,12 +429,15 @@ async function runHermeticTests() {
   const catSocial = detectCategory("Social Media Coordinator");
   assert(catSocial === "marketing", "'Social Media Coordinator' correctly maps to 'marketing'");
 
-  // Word boundary for TPM / Product:
+  // Word boundary for TPM / program management. Updated 26 Dec 2026: the owner moved Project and Program Managers
+  // out of product into their own category, so these two assertions were pinning the rule that was replaced. The
+  // boundary the comment was originally about still matters - a Program Manager is not a Product Manager - it just
+  // now lands in program-management rather than product.
   const catTPM = detectCategory("Technical Program Manager (TPM)");
-  assert(catTPM === "product", "'Technical Program Manager (TPM)' correctly maps to 'product'");
+  assert(catTPM === "program-management", "'Technical Program Manager (TPM)' correctly maps to 'program-management'");
 
   const catResearchPM = detectCategory("Research Program Manager");
-  assert(catResearchPM === "product", "'Research Program Manager' correctly maps to 'product'");
+  assert(catResearchPM === "program-management", "'Research Program Manager' correctly maps to 'program-management'");
 
   // Substring safety checks:
   const catAcquisition = detectCategory("Data Acquisition Engineer");
@@ -485,8 +488,12 @@ async function runHermeticTests() {
   const catEventStream = detectCategory("Senior Software Engineer, Event Streaming");
   assert(catEventStream === "engineering", `'Senior Software Engineer, Event Streaming' must stay engineering (got: '${catEventStream}')`);
 
+  // Updated 26 Dec 2026. The guard this line was written for still holds - the word "Operations" must not carry a
+  // title into `operations` - but the expected bucket was stale: the sanitizer treats "site reliability" as a
+  // deliberate devops signal (scripts/utils/sanitizer.ts, devopsStrongSignal), measured at 503 devops rows. So the
+  // assertion now fails only if the title lands in `operations` or `other`, which is what it was protecting against.
   const catSiteRelOps = detectCategory("Site Reliability Operations");
-  assert(catSiteRelOps === "engineering", `'Site Reliability Operations' must stay engineering (got: '${catSiteRelOps}')`);
+  assert(catSiteRelOps === "devops", `'Site Reliability Operations' must map to devops, never operations (got: '${catSiteRelOps}')`);
 
   // Classifier v2: domain classes (title-first, canonical slugs), explicit engineering branch, 'other' fallback.
   const v2cases: Array<[string, string]> = [
