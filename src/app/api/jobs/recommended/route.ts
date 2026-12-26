@@ -1,3 +1,4 @@
+import { feedDbPaging } from "@/lib/jobs/feedSort";
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
 import { MAX_OFFSET_PAGE } from "@/lib/jobs/offsetPage";
@@ -1226,7 +1227,11 @@ async function getHandler(
     // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
     // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
     // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
-    const dbPaging = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && hasExplicitFilterParams(searchParams);
+    const dbPaging = feedDbPaging(
+      getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1",
+      hasExplicitFilterParams(searchParams),
+      searchParams.get("sort"),
+    );
     // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
     const feedNoCount = feedNoCountEnabled();
     const pageFrom = (page - 1) * pageSize;
