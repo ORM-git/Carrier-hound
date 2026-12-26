@@ -35,6 +35,8 @@ const fetchCalls: FetchCall[] = [];
 let demoRoutesLive = true;
 /** Serve a three-row first page that still says there is more: the shape the scroll-to-load fix is about. */
 let shortFirstPage = false;
+/** When set, the next corpus page answers 429 with this many seconds to wait: the demo's budget, spent. */
+let refuseNextPage: number | null = null;
 
 function jsonResponse(payload: unknown, ok = true, status = 200) {
   return { ok, status, json: async () => payload } as unknown as Response;
@@ -60,6 +62,11 @@ function installFetch() {
     if (url.startsWith("/api/jobs/demo?")) {
       if (!demoRoutesLive) return jsonResponse({ error: "not_found" }, false, 404);
       const parsed = new URL(url, "https://x.test");
+      if (refuseNextPage !== null && (parsed.searchParams.get("corpus") === "1" || parsed.searchParams.get("cursor"))) {
+        // The shape row 147 measured: the budget is spent, the server says so with a wait, and the rows already served
+        // must stay on screen with a sentence instead of a control that does nothing.
+        return jsonResponse({ error: "rate_limited", retryAfter: refuseNextPage }, false, 429);
+      }
       if (shortFirstPage) {
         // A category whose whole corpus is a handful of rows: the first page does not fill a viewport, and the server
         // still says there is more. This is the shape measured live on 19 Dec 2026.
@@ -750,5 +757,37 @@ describe("a demo first page too short to scroll", () => {
     // desktop and the phone tree, so each title appears more than once.
     expect((await screen.findAllByText(/Short Page Role 4/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Short Page Role 1/).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * Row 147, the reader-visible half: the server answered 429 on the next page and the guest was left with a spinner and
+ * no words. The hook has said "refused, not ended" since 19 Dec; this is the page that has to draw it - the cards
+ * already served stay, the tail becomes one sentence, and nothing keeps spinning or invites a retry into the limit.
+ */
+describe("a demo page refused by the rate limit", () => {
+  beforeEach(() => {
+    shortFirstPage = true;
+    refuseNextPage = 120;
+  });
+  afterEach(() => {
+    shortFirstPage = false;
+    refuseNextPage = null;
+  });
+
+  it("keeps the cards it served, says why it stopped, and leaves no spinner running", { timeout: 20000 }, async () => {
+    render(<JobsPage />);
+    await pickCategory();
+
+    const refused = await screen.findByTestId("demo-corpus-refused", {}, { timeout: 10000 });
+    expect(refused.textContent).toContain("You have reached the end of what the demo shows");
+
+    // The three rows the server did serve are still on screen: a refusal is not an empty list.
+    expect(screen.getAllByText(/Short Page Role 1/).length).toBeGreaterThan(0);
+
+    // No spinner and no button: the tail is the sentence, not a control that would retry into the limit.
+    expect(screen.queryByText(/Loading more jobs/)).toBeNull();
+    expect(screen.queryByTestId("demo-corpus-tail")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Load more jobs$/i })).toBeNull();
   });
 });
