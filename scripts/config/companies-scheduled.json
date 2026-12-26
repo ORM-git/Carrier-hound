@@ -33548,7 +33548,7 @@
     "name": "Multibank Group",
     "type": "ashby",
     "target": "mexdigital",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "ashby-neon-health",
@@ -35648,7 +35648,7 @@
     "name": "Sabi",
     "type": "ashby",
     "target": "sabi",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "ashby-sage-ai-labs",
@@ -87917,7 +87917,7 @@
     "name": "RiseGuide",
     "type": "ashby",
     "target": "RiseGuide",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "ashby-znanylekarz",
@@ -88477,7 +88477,7 @@
     "name": "Puzzle Tech",
     "type": "ashby",
     "target": "puzzle-consulting-services",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "ashby-qorelo",
@@ -145471,7 +145471,7 @@
     "name": "Dapster",
     "type": "ashby",
     "target": "Dapster",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "ashby-jinba-io",
@@ -145492,7 +145492,7 @@
     "name": "Payabli",
     "type": "ashby",
     "target": "payabli",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "teamtailor-fit-health-clubs",
