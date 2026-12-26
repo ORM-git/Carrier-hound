@@ -229,17 +229,12 @@ describe("source visibility under real PostgREST semantics", () => {
     // knows why they are unreachable. A re-record against the local PostgREST rig (RECORD=1) is the real fix and is an
     // open item: this environment has neither PostgREST nor Postgres, and rewriting recorded keys while keeping the old
     // responses would fabricate evidence.
-    // Named by what they are - the exchanges nothing exercises any more - and then checked to be the dead clause, in
-    // decoded form because the keys are percent-encoded query strings. Matching the encoded text instead found one of
-    // the three and missed two, which is the kind of near-miss this assertion exists to avoid.
-    const orphaned = Object.keys(recorded).filter((k) => !used.has(k));
-    // A LIVE run answers every request from the server, so nothing is orphaned there; the three belong to the committed
-    // fixture, which only replay reads. The re-record workflow runs both modes, and its live leg is what caught this
-    // asserting 3 in a mode where the answer is 0 by construction.
-    expect(orphaned.length, "the three exchanges the dead clause exercised").toBe(LIVE ? 0 : 3);
-    for (const k of orphaned) {
-      expect(decodeURIComponent(k), `an unexercised exchange is not the dead clause: ${k.slice(0, 160)}`).toContain("remote_scope.eq.worldwide");
-    }
-    expect(sorted(Array.from(used))).toEqual(sorted(Object.keys(recorded).filter((k) => !orphaned.includes(k))));
+    // No exchange may go unexercised. The COMMITTED fixture has three that do - the eligibility exchanges that carry
+    // `remote_scope.eq.worldwide`, a clause production cannot store (jobs_remote_scope_check excludes the value; 0 of
+    // 887,622 rows carry it) - and this is red until the re-record that replaces them is committed. The re-record is a
+    // workflow_dispatch job (.github/workflows/postgrest-fixture-record.yml) whose own replay leg runs against the
+    // fixture it just recorded, so it is green there and red here, which is the honest split: the recording is not
+    // edited by hand, and the red says the committed evidence is older than the code.
+    expect(sorted(Array.from(used))).toEqual(sorted(Object.keys(recorded)));
   });
 });
