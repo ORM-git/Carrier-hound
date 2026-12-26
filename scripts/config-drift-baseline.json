@@ -20,7 +20,7 @@
     ".github/workflows/backfill-scoring-inputs.yml": "e3249bea9278e50795f89abcb6ac3ba882ac46f8e80a771dccc7cc470952f775",
     ".github/workflows/category-ai-dry-run.yml": "1588fe163ea4b76e30a67f9762bd1b135f7d0e657a01acbe0a0a90f28a6b1f6c",
     ".github/workflows/category-backfill.yml": "d4c47bf23b23aa214b85c4ce1d540f939b23187f3f0929965736691c274e49d5",
-    ".github/workflows/company-industry-backfill.yml": "7ef1c7aa1c492de7e5577f6952f56ccac7ac4ac1e22d7bcf219f9f160c06bbee",
+    ".github/workflows/company-industry-backfill.yml": "eb7d7b680e0357dd4947cad3ef69a3226800bc13f6cd7a805992696d1e9e44c6",
     ".github/workflows/company-logo-repair.yml": "5e108c7cd4ddaafa4fd3e80c9ecd9a8037d8dbc134ab43105d16ba8734c51e01",
     ".github/workflows/db-health-probe.yml": "57e05cf60028a3a8c94092f4c49abdcacdb1b8ea409541f1943a335ac48d7bd2",
     ".github/workflows/db-reconciliation.yml": "6cdec18a1e349633f34e15243fc5bc522ed71d4d6e097b23888ba8987bf54d3f",
