@@ -1,7 +1,7 @@
 -- APPLIED to production 2026-12-14 (one transaction, additive parts only; the company backfill has NOT run).
 -- Originally drafted as a proposed file for the owner to run; the standing instruction on 13-14 Dec was that the
 -- agent runs the SQL, which is how it was applied. This header said "PROPOSED, NOT APPLIED" until 14 Dec.
--- 20261214a_company_industry.sql - the industry axis: companies.industry (24 sectors), the two preference column
+-- 20261214a_company_industry.sql - the industry axis: companies.industry (23 sectors), the two preference column
 -- pairs, and the one RPC that filters the feed by sector and by company type.
 --
 -- What this adds and why

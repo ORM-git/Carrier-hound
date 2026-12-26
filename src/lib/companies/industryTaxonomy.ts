@@ -4,12 +4,12 @@
  * Why this file exists. `companies.category` classifies an EMPLOYER into four buckets (MNC / Big Tech,
  * Product / YC, Startups, Indian IT & Other). That is a company TYPE, and the UI used to print it under the
  * word "Industry". JobRight scores a third part called "Industry Experience" and offers Industry and Excluded
- * Industry filters over a sector list, and we had neither. This is that list: 24 sectors, closed, small enough
+ * Industry filters over a sector list, and we had neither. This is that list: 23 sectors, closed, small enough
  * to be read on one screen and to be classified reliably from a company's name and domain.
  *
  * Rules this taxonomy keeps:
  *  - Closed and versioned. A sector is added here, never written ad hoc into a row: the CHECK constraint in
- *    the migration carries the same 24 ids, so a value that is not in this file cannot reach the database.
+ *    the migration carries the same 23 ids, so a value that is not in this file cannot reach the database.
  *  - One industry per company. A company that genuinely spans two sectors gets the one its name and domain
  *    point at; the classifier never emits two, because a filter over a multi-value column is a different
  *    feature and a second answer is a second thing to be wrong.

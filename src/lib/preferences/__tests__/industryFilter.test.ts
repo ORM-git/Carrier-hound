@@ -13,7 +13,7 @@ import {
 import { INDUSTRY_IDS } from "@/lib/companies/industryTaxonomy";
 import { draftFromPreferences, validateDraft } from "../model";
 
-// Two axes, two param pairs, one RPC. The industry axis carries the 24 sectors (companies.industry); the company
+// Two axes, two param pairs, one RPC. The industry axis carries the 23 sectors (companies.industry); the company
 // type axis carries the four employer buckets (companies.category) that used to be printed under the word
 // "Industry". These tests keep them from being confused again.
 

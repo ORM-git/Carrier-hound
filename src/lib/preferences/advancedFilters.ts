@@ -128,7 +128,7 @@ export interface AdvancedCapabilities {
   excludedSkillsFilter: boolean;
   /**
    * Industry include/exclude is applied: RPC applied + readiness flag + service key. Real companies.industry
-   * values (the 24 sectors) only; jobs without a known company industry never match an include and are always
+   * values (the 23 sectors) only; jobs without a known company industry never match an include and are always
    * kept by an exclude. Same for Free and Pro.
    */
   industryFilter: boolean;
@@ -220,7 +220,7 @@ export function computeAdvancedCapabilities(input: {
 }
 
 // --- Industry include / exclude (the sector axis) ---------------------------------------------------
-// Real companies.industry values only (the 24 sectors in src/lib/companies/industryTaxonomy.ts). A job whose
+// Real companies.industry values only (the 23 sectors in src/lib/companies/industryTaxonomy.ts). A job whose
 // company has no industry, or no linked company, NEVER matches an include list and is ALWAYS kept by an exclude
 // list (excluded-skills semantics: unknown is not a match). Membership is decided in the database by the
 // jobs_matching_industry_filter RPC BEFORE paging, never by filtering a fetched page. Free and Pro both get the
@@ -243,7 +243,7 @@ export function appendIndustryParams(params: URLSearchParams, include: readonly 
 export type IndustryParse = { ok: true; include: IndustryId[]; exclude: IndustryId[] } | { ok: false };
 
 /**
- * Server side. BOTH params absent = no filter. A PRESENT param must be a strict JSON array of 0..24 known sector
+ * Server side. BOTH params absent = no filter. A PRESENT param must be a strict JSON array of 0..23 known sector
  * ids without duplicates; anything else is invalid and the route must reject (400) before any query: a malformed
  * saved filter never turns into an unfiltered feed. A valid empty array is a no-op.
  */
