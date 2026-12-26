@@ -205,3 +205,14 @@ was written under and the checksum it actually ran, and this table carries the m
 
 Rule for any backfill of these rows: record what is verified present, and use a null checksum unless the hash comes from
 the text that actually ran. A hash that describes a file nobody executed is the same lie as a missing row.
+
+## Migrations whose status line is wrong
+
+The table inventory above is machine-checked. These are the other half of drift: a migration file whose `STATUS:` line
+claims one thing while the database says another. A status line is a claim like any other, and this is the list of ones
+that turned out to be stale.
+
+- `20261106q_analyze_after_ingest.sql` - said "NOT APPLIED - apply manually" and had been running after every ingest for
+  weeks. `public.analyze_after_ingest()` shows 23 calls at a 6,003ms mean in `pg_stat_statements` over the window from
+  24 Dec 00:40:38Z, and `scripts/ingest.ts` skips the call with a warning when the function is absent, so 23 calls is
+  proof of presence rather than of a caller that tolerated absence. Corrected 26 Dec 2026.

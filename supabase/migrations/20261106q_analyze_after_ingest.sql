@@ -1,7 +1,13 @@
 -- ============================================================================
 -- Migration: 20261106q_analyze_after_ingest.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106q_analyze_after_ingest
+-- STATUS: APPLIED (corrected 26 Dec 2026). This line said "NOT APPLIED - apply manually" while the function had been
+-- running after every ingest for weeks: pg_stat_statements records 23 calls at a 6,003ms mean for
+-- public.analyze_after_ingest() in the window since 24 Dec 00:40:38Z, and a function cannot be called before it
+-- exists. scripts/ingest.ts skips it with a warning until it is applied, so a missing function would have produced no
+-- calls at all rather than 23. The status line was paperwork, not the state of the database - which is the same class
+-- of defect as a config value read by no code: it is a claim nobody re-checked.
+--   Recorded with: node scripts/record-migration.cjs 20261106q_analyze_after_ingest
+--   Evidence: pg_stat_statements, public.analyze_after_ingest(), 23 calls, 6,003ms mean, window from 24 Dec 00:40:38Z.
 --
 -- Database row #73 (ANALYZE after bulk load).
 --
