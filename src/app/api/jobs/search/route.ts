@@ -118,6 +118,20 @@ const MAX_OFFSET_PAGE = 100;
 // than truncated, so a caller can never believe it read a set it did not. 60 is the tracker's own badge ceiling.
 const MAX_BATCH_IDS = 60;
 
+/**
+ * Row 403: whether the job-function filter narrowed this answer, always stated rather than inferred from an empty or a
+ * full page. `not-applied:rung` is the list path's own value: the ladder dropped the pick for the rows that were served,
+ * which is how the same request can answer 8 rows once and 50 another time with nothing in the body saying why.
+ */
+type JobFunctionFilterReport =
+  | "applied"
+  | "not-applied:not-requested"
+  | "not-applied:no-service-key"
+  | "not-applied:flag-off"
+  | "not-applied:pill"
+  | "not-applied:rung"
+  | "not-applied:unavailable";
+
 
 
 function sanitizeSearchQuery(input: string): string {
@@ -470,6 +484,36 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // (src/components/tracker/TrackerPageInner.tsx used to fan out up to 60 single-id reads on every load).
     const idsParam = searchParams.get("ids");
     if (idParam || idsParam) {
+      // Row 403: the job-function filter is a column predicate the list path applies at :1147-1148, and this branch
+      // returned before that parameter was ever parsed. A reader who set the filter and opened a job by id got the
+      // same row whatever they picked, and nothing in the response said so. Parsed here, applied with the SAME two
+      // predicates when this read can carry them, and reported either way.
+      const idJobFunctionArgs = jobFunctionFilterArgs({
+        category: searchParams.get(JOB_FUNCTION_CATEGORY_PARAM),
+        section: searchParams.get(JOB_FUNCTION_SECTION_PARAM),
+        pill: searchParams.get(JOB_FUNCTION_PILL_PARAM),
+      });
+      const idJobFunctionFlagOn = jobFunctionPillFilterEnabled(getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv));
+      // A guest gets null here on purpose: jobs_public carries none of the job_function columns, so a predicate on
+      // one is a 42703 rather than a filter. The report below says that instead of hiding it.
+      const idJobFunctionArgsForQuery = jobFunctionArgsForReader({ args: idJobFunctionArgs, hasServiceKey });
+      // A pill is matched through the relation function (SETOF jobs, measured 3.5-3.8s for a section pick on 23 Dec),
+      // which an id lookup should not pay for. A category and a section are plain columns.
+      const idJobFunctionColumnArgs =
+        idJobFunctionFlagOn && idJobFunctionArgsForQuery && !idJobFunctionArgsForQuery.p_pill?.length
+          ? idJobFunctionArgsForQuery
+          : null;
+      // Always present on this path, and the only way a caller can tell "the filter narrowed this" from "the filter
+      // could not apply here". The list path adds `not-applied:rung` for the ladder.
+      const jobFunctionFilterReport: JobFunctionFilterReport = !idJobFunctionArgs
+        ? "not-applied:not-requested"
+        : !hasServiceKey
+          ? "not-applied:no-service-key"
+          : !idJobFunctionFlagOn
+            ? "not-applied:flag-off"
+            : idJobFunctionColumnArgs
+              ? "applied"
+              : "not-applied:pill";
       const requestedIds = idParam
         ? [idParam]
         : String(idsParam).split(",").map((value) => value.trim()).filter(Boolean);
@@ -503,10 +547,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description, skills, experience_years_min, experience_years_max"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, experience_years_min, experience_years_max";
 
-      const { data: rawRows, error: singleError } = await (supabaseAdmin
+      let singleQuery = supabaseAdmin
         .from(targetTable)
-        .select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any)
-        .in("id", cleanIds);
+        .select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any;
+      // The same two predicates, in the same order, as the list path (:1147-1148): a row the filter would exclude from
+      // the list is not served by an id lookup either, so the two paths cannot disagree about the same row.
+      if (idJobFunctionColumnArgs?.p_section?.length) singleQuery = singleQuery.in("job_function_section", idJobFunctionColumnArgs.p_section);
+      if (idJobFunctionColumnArgs?.p_category?.length) singleQuery = singleQuery.in("job_function_category", idJobFunctionColumnArgs.p_category);
+      const { data: rawRows, error: singleError } = await singleQuery.in("id", cleanIds);
 
       if (singleError) {
         log.error("single query error", { error: singleError.message || singleError });
@@ -544,6 +592,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null,
           // The marker is a statement about one id. A batch that found none of its ids answers an empty list.
           jobLookup: idParam && hasServiceKey ? "not-found" : null,
+          // Row 403: an empty answer under a filter is a different statement from an empty answer without one, and a
+          // caller that cannot tell them apart cannot tell "filtered out" from "gone".
+          jobFunctionFilter: jobFunctionFilterReport,
         });
       }
 
@@ -687,6 +738,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // The single-id marker keeps its meaning. A batch answers an empty list without it: it named a set, and
         // "none of these exist" is the list being empty, not a property of one id.
         ...(idParam && jobsOut.length === 0 ? { jobLookup: hasServiceKey ? "not-found" : null } : {}),
+        jobFunctionFilter: jobFunctionFilterReport,
       });
     }
 
@@ -3085,8 +3137,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // `x-cm-empty` on the page where the distinction actually matters. Null on a genuine end of results, which is the
     // case this must not decorate: nothing was cut there.
     const emptyCut = rows.length === 0 ? cutReason : null;
+    // Row 403: the same statement the id lookup carries, so a caller never has to infer from a full or empty page whether
+    // the job-function pick applied. `not-applied:rung` is this path's own: the pick was dropped for the rows served.
+    const listJobFunctionReport: JobFunctionFilterReport = !jobFunctionArgs
+      ? "not-applied:not-requested"
+      : servedRelaxations.includes("job_function" as Relaxation)
+        ? "not-applied:rung"
+        : !hasServiceKey
+          ? "not-applied:no-service-key"
+          : !jobFunctionFlagOn
+            ? "not-applied:flag-off"
+            : jobFunctionDirect || jobFunctionRelation
+              ? "applied"
+              : "not-applied:unavailable";
     return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+      jobFunctionFilter: listJobFunctionReport,
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
       totalCount: approximateTotalCount,
       totalCountScope,
