@@ -446,8 +446,16 @@ async function main() {
     if (newDead.length) {
       const list = newDead.map((d) => `${d.id} (${d.failures} failed attempts, last ${d.lastFailureAt})`).join("; ");
       console.error(`[DEAD-TARGET-ALERT] enabled targets that failed on every attempt: ${list}`);
-      await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
+      // The finding decides the exit code, never the delivery. Set before the send, and the send gets its own catch:
+      // an alert that cannot be delivered is still an alert, and a run that found a dead board must not exit 0 because
+      // the mail failed. Ordering it after the await put the flag in the hands of the mail route.
       deadTargetAlert = true;
+      try {
+        await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`::warning::[DEAD-TARGET-ALERT-UNDELIVERED] ${message}`);
+      }
     }
   } catch (error) {
     // A gate that cannot read its evidence must not turn a green run red, and must not overwrite a verdict that was

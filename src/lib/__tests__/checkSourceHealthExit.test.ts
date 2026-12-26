@@ -64,7 +64,11 @@ const wholeCycle = (id: string, h: number): Row[] =>
  * Runs the CLI as the cron does. `probeStatus` installs the vendor fetch stub (fixtures/deadTargetProbeStub.cjs), so
  * the dead-target probe answers that status instead of calling the board's API.
  */
-function runCli(probeStatus?: number, expectedSources = "fixture-board"): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runCli(
+  probeStatus?: number,
+  expectedSources = "fixture-board",
+  mailUrl = ""
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const preload = probeStatus ? ["-r", path.join(repoRoot, "src", "lib", "__tests__", "fixtures", "deadTargetProbeStub.cjs")] : [];
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [...preload, "-r", "tsx", CLI], {
@@ -82,8 +86,10 @@ function runCli(probeStatus?: number, expectedSources = "fixture-board"): Promis
         SOURCE_HEALTH_EXPECTED_SOURCES: expectedSources,
         DEAD_TARGET_PROBE_STUB_STATUS: probeStatus ? String(probeStatus) : "",
         SOURCE_HEALTH_STALE_HOURS: "24",
-        APPS_SCRIPT_MAIL_URL: "",
-        APPS_SCRIPT_MAIL_SECRET: "",
+        // Empty by default: no test sends mail. A test that wants the delivery to fail passes a mailUrl it cannot reach.
+        APPS_SCRIPT_MAIL_URL: mailUrl,
+        APPS_SCRIPT_MAIL_SECRET: mailUrl ? "test-mail-secret" : "",
+        SOURCE_HEALTH_ALERT_EMAIL: mailUrl ? "owner@example.com" : "",
       },
     });
     let stdout = "";
@@ -387,6 +393,38 @@ describe("scripts/check-source-health.ts exit codes", () => {
       expect(r.stderr).toContain("[SOURCE-HEALTH-UNAVAILABLE]");
       expect(r.code).toBe(2);
       expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+    },
+    120_000
+  );
+
+  it(
+    "a newly dead target still exits 1 when the alert cannot be delivered",
+    async () => {
+      // The finding decides the exit code, never the delivery. A mail route that cannot be reached must not turn a run
+      // that found a dead board into a green one - which is what happens when the flag is set after the send.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [0, 1, 2].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      // A mail route that exists in the environment but cannot be reached: delivery fails, the alert stands.
+      const r = await runCli(404, "fixture-board", "http://127.0.0.1:1/apps-script");
+      expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+      expect(r.stdout).toContain("alert email not sent (dispatch_failed)");
+      expect(r.code).toBe(1);
     },
     120_000
   );
