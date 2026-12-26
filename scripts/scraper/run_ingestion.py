@@ -633,6 +633,7 @@ async def run_master_ingestion(
                     "fetched": rep["fetched"],
                     "error": rep["error"],
                     "unchanged": rep.get("unchanged", False),
+                    "truncated": bool(rep.get("truncated")),
                 }
             )
             if not rep["completed"] or rep["status"] == "failed":
@@ -951,6 +952,8 @@ async def run_master_ingestion(
                        duplicate_skipped=len(dups),
                        race_skipped=raced,
                        inserted=len(keys & key_sets["inserted_source_keys"]), updated=len(keys & key_sets["updated_source_keys"]),
+                       verified=len({(str(j.get("source_id") or ""), str(j.get("source_job_id") or "")) for j in rep["jobs"] if j.get("verified")}
+                                    & (key_sets["inserted_source_keys"] | key_sets["updated_source_keys"])),
                        # not persisted for a reason other than rejection/duplicate (stopped writes, withheld writes)
                        failed=(len(keys) - rej - len(dups) - raced - len(persisted)) if writes_attempted else 0,
                        expired=expired_by_source.get(src["source"], 0))
@@ -1213,6 +1216,27 @@ def ingest_run_status(report: dict[str, Any]) -> str:
     return "success"
 
 
+def run_family_summary(report: dict[str, Any]) -> dict[str, Any]:
+    """What each source family fetched, wrote, failed and left unread, from the report's own source rows."""
+    families: dict[str, dict[str, int]] = {}
+    failed_boards = []
+    for src in report.get("sources") or []:
+        fam = families.setdefault(str(src.get("source_type") or "unknown"), dict.fromkeys(
+            ("boards", "boards_failed", "boards_truncated", "fetched", "inserted", "updated", "verified"), 0))
+        fam["boards"] += 1
+        fam["boards_truncated"] += bool(src.get("truncated"))
+        for key in ("fetched", "inserted", "updated", "verified"):
+            fam[key] += int(src.get(key) or 0)
+        if not src.get("completed"):
+            fam["boards_failed"] += 1
+            failed_boards.append({"source": src.get("source"), "error": str(src.get("error") or "")[:200]})
+    return {
+        "families": families,
+        "failed_boards": failed_boards,
+        "truncated_boards": (report.get("workday") or {}).get("truncated_boards") or [],
+    }
+
+
 def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = None) -> bool:
     """Write this cohort's row into ingest_runs, the table the source-health gate reads.
 
@@ -1230,7 +1254,9 @@ def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = 
         key = src.get("source")
         if key:
             per_source[key] = int(src.get("inserted") or 0) + int(src.get("updated") or 0)
+    total_active = sum(per_source.values())
     per_source["coverage"] = coverage
+    per_source["summary"] = run_family_summary(report)  # a reserved key: every reader already skips it as a source
     started, finished = report.get("started_at"), report.get("finished_at")
     duration = None
     try:
@@ -1242,11 +1268,9 @@ def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = 
         "finished_at": finished,
         "duration_seconds": duration,
         "companies_processed": len(sources),
-        "total_active": sum(per_source[k] for k in per_source if k != "coverage"),
-        "total_verified": sum(
-            int(s.get("inserted") or 0) + int(s.get("updated") or 0)
-            for s in sources if s.get("source_type") in ("greenhouse", "lever", "ashby")
-        ),
+        "total_active": total_active,
+        # Counted from the rows' own `verified` flag: a list of three families read 0 for every Workday run.
+        "total_verified": sum(int(s.get("verified") or 0) for s in sources),
         "per_source_counts": per_source,
         "status": status,
     }
