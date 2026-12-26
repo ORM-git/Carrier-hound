@@ -9,9 +9,15 @@
  * `normalizeDate` answered 10:30Z - five and a half hours wrong, with nothing saying so. A null is recoverable; a
  * wrong instant is a lie in the corpus, so the two lanes are also pinned against each other here.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { normalizeDate } from '../../../../scripts/utils/sanitizer';
+import { parseCareerPlugPostedAt } from '../../../../scripts/adapters/careerplug';
+import { OracleCloudAdapter } from '../../../../scripts/adapters/oracle';
+import { parseRipplingPostedAt } from '../../../../scripts/adapters/rippling';
+import { politeFetchJson } from '../../../../scripts/utils/polite-fetch';
 import { normalizeDateWithProvenance } from '@/lib/jobs/dateProvenance';
+
+vi.mock('../../../../scripts/utils/polite-fetch', () => ({ politeFetch: vi.fn(), politeFetchText: vi.fn(), politeFetchJson: vi.fn() }));
 
 const iso = (s: string) => normalizeDateWithProvenance(s).iso;
 
@@ -77,5 +83,64 @@ describe('the abbreviations the sources print', () => {
     // a wrong one is a lie in the corpus.
     expect(normalizeDate('Jan 15, 2026 10:30 AST')).toBeNull();
     expect(normalizeDate('Jan 15, 2026 10:30 XYZ')).toBeNull();
+  });
+});
+
+describe('row 168: every door reads a named zone, with or without a clock time', () => {
+  it('reads a date with a zone and no time as the same date with the numeric offset', () => {
+    for (const date of ['Jan 15, 2026', '15 January 2026', '2026-01-15', 'Thu, 15 Jan 2026']) {
+      for (const zone of ['IST', 'ist', 'India Standard Time', 'Asia/Kolkata']) {
+        expect(normalizeDate(`${date} ${zone}`), `${date} ${zone}`).toBe(normalizeDate(`${date} GMT+0530`));
+        expect(iso(`${date} ${zone}`)).toBe('2026-01-14T18:30:00.000Z');
+      }
+    }
+  });
+
+  it('reads the full names of the Indian zone as IST', () => {
+    expect(normalizeDate('Jan 15, 2026 10:30 India Standard Time')).toBe('2026-01-15T05:00:00.000Z');
+    expect(normalizeDate('2026-01-15T10:30:00 Asia/Kolkata')).toBe('2026-01-15T05:00:00.000Z');
+  });
+
+  it('keeps the posting date of a CareerPlug, a Rippling and an Oracle row, in the right order', async () => {
+    const zoned = 'Jan 15, 2026 10:30 IST';
+    const ld = (datePosted: string) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', datePosted })}</script>`;
+    expect(parseCareerPlugPostedAt(ld(zoned))).toBe('2026-01-15T05:00:00.000Z');
+    expect(parseRipplingPostedAt({ createdOn: zoned })).toBe('2026-01-15T05:00:00.000Z');
+
+    // Newest first by posted_at, as the feed sorts: 10:30 IST is between 04:00Z and 06:00Z.
+    const dates = ['2026-01-15T04:00:00Z', zoned, '2026-01-15T06:00:00Z'];
+    vi.mocked(politeFetchJson).mockImplementation(async (url: any) => (String(url).includes('RequisitionDetails') ? {} : {
+      items: [{ TotalJobsCount: 3, requisitionList: dates.map((PostedDate, i) => ({ Id: String(i), Title: `Engineer ${i}`, PostedDate, PrimaryLocation: 'Pune, India' })) }],
+    }) as any);
+    const rows = await new OracleCloudAdapter().fetchJobs({ name: 'Acme', target: 'acme.fa.us2.oraclecloud.com:CX_1', type: 'oracle' } as any);
+    const newestFirst = [...rows].sort((a, b) => Date.parse(b.posted_at as string) - Date.parse(a.posted_at as string));
+    expect(newestFirst.map((r) => r.posted_at)).toEqual(['2026-01-15T06:00:00.000Z', '2026-01-15T05:00:00.000Z', '2026-01-15T04:00:00.000Z']);
+  });
+});
+
+describe('row 168: a date that parsed before parses to the same instant', () => {
+  // Every value below is what the parser answered on the base commit.
+  it.each([
+    ['2026-01-15', '2026-01-15T00:00:00.000Z'],
+    ['2026-01-15T10:30:00', '2026-01-15T10:30:00.000Z'],
+    ['2026-01-15T10:30:00Z', '2026-01-15T10:30:00.000Z'],
+    ['2026-12-11T14:19:35+00:00', '2026-12-11T14:19:35.000Z'],
+    ['2026-01-15T10:30:00.123456', '2026-01-15T10:30:00.123Z'],
+    ['2026-01-15T10:30:00.123456+05:30', '2026-01-15T05:00:00.123Z'],
+    ['2026-01-15 10:30:00', '2026-01-15T10:30:00.000Z'],
+    ['Jan 15, 2026', '2026-01-15T00:00:00.000Z'],
+    ['01/15/2026', '2026-01-15T00:00:00.000Z'],
+    ['15 Jan 2026 10:30', '2026-01-15T10:30:00.000Z'],
+    ['Thu, 15 Jan 2026 10:30:00 GMT', '2026-01-15T10:30:00.000Z'],
+    ['Thu, 15 Jan 2026 10:30:00 +0000', '2026-01-15T10:30:00.000Z'],
+    ['Jan 15, 2026 10:30 PST', '2026-01-15T18:30:00.000Z'],
+    ['Jan 15, 2026 GMT+0500', '2026-01-14T19:00:00.000Z'],
+    ['Jan 15, 2026 10:30 (IST)', '2026-01-15T10:30:00.000Z'],
+    ['Jan 15, 2026 AST', null],
+    ['not a date', null],
+  ])('%s', (input, expected) => {
+    expect(normalizeDate(input)).toBe(expected);
+    // The CareerPlug, Rippling and Oracle doors now read through the same parser.
+    expect(parseRipplingPostedAt({ createdOn: input })).toBe(expected);
   });
 });

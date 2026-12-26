@@ -154,6 +154,8 @@ const NAMED_ZONE_SUFFIX = /(?:^|[\s,])([A-Za-z]{2,5})(,?\s*)$/;
 export function resolveNamedZone(
   input: string,
 ): { rewritten: string; zone: string; offset: string } | null {
+  // The Indian zone's two full names say what "IST" says, with no second reading.
+  input = input.replace(/(?:Asia\/(?:Kolkata|Calcutta)|India Standard Time)(?=,?\s*$)/i, "IST");
   const match = NAMED_ZONE_SUFFIX.exec(input);
   if (!match) return null;
   const zone = match[1].toUpperCase();
@@ -161,7 +163,9 @@ export function resolveNamedZone(
   if (!offset) return null;
   // Everything before the token, without the space that separated it: "10:30 IST" -> "10:30+05:30".
   const tokenStart = match.index + match[0].length - match[2].length - match[1].length;
-  const rewritten = `${input.slice(0, tokenStart).trimEnd()}${offset}`;
+  // With no hh:mm before it, the offset needs "GMT": V8 rejects "Jan 15, 2026+05:30" (row 168).
+  const before = input.slice(0, tokenStart).trimEnd();
+  const rewritten = `${before}${/\d:\d/.test(before) ? "" : " GMT"}${offset}`;
   return { rewritten, zone, offset };
 }
 
