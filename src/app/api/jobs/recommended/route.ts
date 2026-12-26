@@ -2562,6 +2562,7 @@ async function getHandler(
     let plainPoolHedge: ReturnType<typeof schedulePoolFallback<Awaited<ReturnType<typeof readPlainPool>>>> | undefined;
     let poolCacheState: "hit" | "miss" | "off" = "off";
     let poolOutcome: { kind: "ok"; result: any } | { kind: "timeout" };
+    let strictReadMs: number | null = null; // null: the pool cache answered
     const poolCacheStart = Date.now();
     const cachedPoolRows = poolCacheName ? await readEdgePayload<any[]>(edgeCacheKey(req.url, poolCacheName)) : null;
     if (cachedPoolRows && Array.isArray(cachedPoolRows) && cachedPoolRows.length > 0) {
@@ -2573,8 +2574,12 @@ async function getHandler(
         tierDeadline - Date.now() >= PLAIN_POOL_HEDGE_DELAY_MS + CONTINUATION_QUERY_FLOOR_MS) {
         plainPoolHedge = schedulePoolFallback(PLAIN_POOL_HEDGE_DELAY_MS, readPlainPool);
       }
+      // STRICT_SLOW_MS is a guard here, not this read's bound: `tierDeadline` was set first and binds first. The cap only
+      // cuts the read when RECOMMENDED_STRICT_CAP_MS is below the tier budget, so tuning it does not make the read faster.
+      const strictReadStart = Date.now();
       try {
         poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), STRICT_SLOW_MS);
+        strictReadMs = Date.now() - strictReadStart;
       } catch (error) {
         plainPoolHedge?.cancel();
         throw error;
@@ -3211,6 +3216,7 @@ async function getHandler(
     // slow - was the one case that refused to continue, and a slow query turned into a feed that looked empty: he
     // photographed exactly that, three cards under a saved Full-time filter on the match sort. Latency buys a smaller
     // tier budget, not no tiers.
+    // It reads the PHASE (limiter wait, cache write, fallback included), not the strict query; `strictReadMs` is the query.
     const strictSlow = strictMs > STRICT_SLOW_MS;
     // A degraded pool is the strongest case for the ladder, not a reason to skip it: the plain-pool fallback is what a
     // strict pool that ran out of its cap degrades to, and it is a SHORT page - the exact shape the owner photographed
@@ -3408,11 +3414,11 @@ async function getHandler(
     }
     if (strictSlow && !skipTierContinuation) {
       log.warn("Strict pool slow; continuing with the rest of the tier budget", {
-        strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
+        strictMs, strictReadMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
       });
     } else if (strictSlow) {
       log.warn("Strict pool slow and the tier budget is spent; serving the strict rows", {
-        strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
+        strictMs, strictReadMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
       });
     }
     // The ladder runs against what is left of this request's budget rather than a fixed slice of it, so a slow strict
