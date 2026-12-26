@@ -3350,6 +3350,20 @@ async function getHandler(
     const admitUnserved = (rows: any[]) => admitRows(rows).filter((j: any) => servedBelow.size === 0 || !servedBelow.has(servedKey(j.id)));
     const holdPage = (rows: any[], need: number) =>
       capPageHolding(rows, COMPANY_CAP_PER_PAGE, need, FEED_TAIL_HELD_MAX - heldNames.length, (j: any) => poolIds.has(String(j.id)));
+    /** One window of raw rows below the pool, built as the pool read is: same intent, same arms, same eligibility rule. */
+    const readBelowPool = async (below: { at: string | null; id: string }): Promise<any[] | null> => {
+      const arms: Array<"country" | "remote" | undefined> = strictPoolArms ? ["country", "remote"] : [undefined];
+      const outcomes = await Promise.all(arms.map((arm) => withQueryBudget(
+        buildPoolQuery(
+          answers, false, false, { cursor: { postedAt: below.at, id: below.id }, from: 0, to: FEED_TAIL_HELD_MAX - 1, keyset: true },
+          strictFilters, false, undefined, arm, poolIntent, false, undefined, false, eligibilityOmitted,
+        ),
+        Math.min(1200, TIER_QUERY_CAP_MS),
+      )));
+      // An error, no answer in time, or an answer with no row list (poolReadFailed) is unknown, not empty.
+      if (outcomes.some((o) => o.kind !== "ok" || poolReadFailed(o))) return null;
+      return mergePoolArms(outcomes.map((o: any) => o.result.data), FEED_TAIL_HELD_MAX);
+    };
     /** The held rows, from the pool. Null when they could not be read, which is not evidence that they are gone. */
     const findHeld = async (): Promise<any[] | null> => {
       const names = new Set(heldNames);
@@ -3358,14 +3372,14 @@ async function getHandler(
       if (names.size === 0 || found.length > 0) return found;
       if (poolDegraded || poolWindowServed || poolArmsPartial) return null;
       // A held row was in the pool when it was named. Newer jobs can push it out of a full pool, and it is then just below.
+      // The reach is 600 raw rows below the pool's oldest row, in three keyset reads of 200, and only when none of the held
+      // rows is still in the pool. Raw rows include ones that the location, skill and eligibility filters then drop, so the
+      // reach in matching jobs is less than 600. When the three reads come up empty, the names are dropped at the next
+      // cursor and the walk moves to the relaxation ladder, with no degraded marker. That is a limit, stated here.
       let below = (rawPoolRows?.length ?? 0) >= poolRowCount ? lowestServedAnchor(rawPoolRows as any[]) : null;
       for (let round = 0; below && round < STRICT_CAP_BACKFILL_ROUNDS; round++) {
-        const outcome: any = await withQueryBudget(
-          buildPoolQuery(answers, false, false, { cursor: { postedAt: below.at, id: below.id }, from: 0, to: FEED_TAIL_HELD_MAX - 1, keyset: true }, strictFilters),
-          Math.min(1200, TIER_QUERY_CAP_MS),
-        );
-        if (outcome.kind !== "ok" || outcome.result?.error) return null;
-        const rows: any[] = outcome.result?.data || [];
+        const rows = await readBelowPool(below);
+        if (!rows) return null;
         found = admitRows(rows).filter(isHeld);
         if (found.length > 0) break;
         below = rows.length >= FEED_TAIL_HELD_MAX ? lowestServedAnchor(rows) : null;
@@ -3518,6 +3532,7 @@ async function getHandler(
             if (!waiting) {
               // The held rows could not be read. The same answer as a strict read that did not answer: ask again.
               degradedReason = "continuation-timeout";
+              poolReadHasFailed = true; // so that a deep page does not answer "end of list"
               strictContinuationHasNext = true;
               strictContinuationCovered = true;
               cursorPageServed = true;
@@ -3544,6 +3559,7 @@ async function getHandler(
           // Still no answer after the retry: say so, and keep the cursor. hasNextPage stays true because we do not
           // know the end - answering "no more rows" here is the one thing this route must never do on a guess.
           degradedReason = "continuation-timeout";
+          poolReadHasFailed = true;
           strictContinuationHasNext = true;
           log.warn("Strict continuation did not answer after a retry; marked degraded and kept the cursor", {
             budgetMs: Math.max(1200, FALLBACK_RESERVE_MS),
@@ -5055,7 +5071,9 @@ async function getHandler(
                 const advanced = heldPage || rungPage
                   ? heldPage || mintedRung !== cursorRung || rungAnchorAdvances(cursorRungAnchor, mintedRungAnchor)
                   : cursorAdvances(feedCursor, { at: (lastServedHere as any).posted_at ?? null, id: String(lastServedHere.id) });
-                if (!advanced) {
+                // A page whose own read did not answer has nothing to advance on: its rows are the pool's, by page number, and an
+                // anchor taken from them can jump over rows that this walk has not served (row 271).
+                if (!advanced || degradedReason === "continuation-timeout") {
                   cursorStuck = true;
                   return {};
                 }
