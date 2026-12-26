@@ -42,7 +42,7 @@ import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSessi
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_COUNT_RPC, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -1170,6 +1170,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       noOrder = false
     ) => {
       const relationRpc = industryActive || Boolean(jobFunctionRelation);
+      // The page this read is for, computed here rather than at the tail (26 Dec 2026): the bounded job-function
+      // relation takes its limit and its keyset anchor as ARGUMENTS, and it is called before the tail runs. Same three
+      // expressions the tail used, moved up, so every other path reads exactly what it read before.
+      const winLimit = activeLimit ?? fetchLimit;
+      const winCursor = activeCursor !== undefined ? activeCursor : cursor;
+      const winFrom = activeFrom !== undefined ? activeFrom : from;
+      /**
+       * Whether the job-function relation carries its own ORDER BY and LIMIT (26 Dec 2026).
+       *
+       * It only can when the order is the date order. The verified-first order's keyset is a three-branch rule that
+       * lives in cursor.ts and is applied by the route; reproducing it inside SQL would be a second implementation of
+       * the one rule that has already cost a page-repeat bug, so a verified-ordered pill pick keeps the unbounded call
+       * and pays for it. Measured live 26 Dec: a pill-only pick is date-ordered (`page-1-keyset`, cursor 2-part plus
+       * the dateOrder flag), so this covers the shape that costs 2.5s.
+       */
+      const boundedRelation = Boolean(jobFunctionRelation) && !matchLeadsWithVerified();
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
             INDUSTRY_FILTER_RPC,
@@ -1179,8 +1195,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         : jobFunctionRelation
           ? (supabaseAdmin as any).rpc(
               JOB_FUNCTION_FILTER_RPC,
-              jobFunctionRelation,
-              countMode ? { count: countMode } : undefined
+              boundedRelation
+                ? {
+                    ...jobFunctionRelation,
+                    p_limit: winLimit,
+                    p_offset: anchorOffset,
+                    p_after_set: Boolean(winCursor),
+                    p_after_posted_at: winCursor?.posted_at ?? null,
+                    p_after_id: winCursor ? String(winCursor.id) : null,
+                  }
+                : jobFunctionRelation,
+              // No count on the bounded call itself: PostgREST counts the function's OUTPUT, which is now the page, so
+              // a count here would answer 26. The exact total is read separately, below, from a function that returns
+              // one number instead of 25,544 rows. Every other read keeps its count exactly as before.
+              countMode && !boundedRelation ? { count: countMode } : undefined
             )
           : supabaseAdmin.from(targetTable))
         .select(selectOverride ?? selectColumnsWithSkills(), countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
@@ -1447,8 +1475,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       return query;
     }
 
-    const winLimit = activeLimit ?? fetchLimit;
-    const winCursor = activeCursor !== undefined ? activeCursor : cursor;
     if (shouldSkipVerifiedFirst({
       flagOn: searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv)),
       sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
@@ -1456,9 +1482,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     })) {
       verifiedOrderDropped = true; // date-order query now; verified rows go first inside the window below (same as the timeout fallback)
     }
-    const winFrom = activeFrom !== undefined ? activeFrom : from;
-
-    if (isMultiWord) {
+    if (boundedRelation) {
+      // The function ordered and limited already; a second ORDER BY over its page would be work whose result nothing
+      // reads, and an outer LIMIT would be the same limit applied twice.
+      queryShape = "relation-bounded";
+      dbTiming.shape = queryShape;
+    } else if (isMultiWord) {
       queryShape = "multi-word-limit-200";
       dbTiming.shape = queryShape;
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
@@ -1865,6 +1894,28 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
         if (isFirst && queryResult.count !== undefined) {
           estimatedCountVal = queryResult.count;
+        } else if (isFirst && countMode && jobFunctionRelation && !matchLeadsWithVerified()) {
+          // The bounded relation answers no count of its own, and the total is a reader-visible promise rather than a
+          // statistic, so it is read here as its own cheap query. Measured in production 26 Dec: 22.8ms for this
+          // predicate, against 2,237ms counting over the row-returning function's output - the row fetch is the part
+          // that had to stop being unbounded, not the count.
+          const countRes = await timedWindow(budgetQuery(
+            (supabaseAdmin as any).rpc(JOB_FUNCTION_FILTER_COUNT_RPC, {
+              p_category: (jobFunctionRelation as any).p_category ?? null,
+              p_section: (jobFunctionRelation as any).p_section ?? null,
+              p_pill: (jobFunctionRelation as any).p_pill ?? null,
+            })
+          ));
+          const countedTotal = countRes && !(countRes as any).error ? Number((countRes as any).data) : NaN;
+          if (Number.isFinite(countedTotal)) {
+            estimatedCountVal = countedTotal;
+          } else {
+            // The page is already answered; the total falls back to the estimate it used before this count existed
+            // rather than failing a read that has rows in hand.
+            log.warn("job-function total read failed; the page falls back to its estimate", {
+              error: (countRes as any)?.error?.message ?? null,
+            });
+          }
         }
 
         const rawBatch = queryResult.data || [];
