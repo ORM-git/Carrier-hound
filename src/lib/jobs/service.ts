@@ -954,7 +954,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         // An explicit clear travels too: without the parameter the route falls back to the saved value.
         if (jobType) recParams.set("jobType", jobType);
-        if (workModel && workModel !== "all") recParams.set("workModel", workModel);
+        if (workModel) recParams.set("workModel", workModel); // "all" too: a clear, as for the job type above
         if (countryCode) recParams.set("country_code", countryCode);
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);

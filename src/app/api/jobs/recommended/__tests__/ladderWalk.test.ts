@@ -249,6 +249,41 @@ describe("a rung starts without the rows the walk already served", () => {
   });
 });
 
+// Row 215: Work model is read twice, once into the ranker and once into the query. "Open to remote: off" is saved as
+// "onsite", and the ranker drops every remote row for it. The page sends the saved value beside the reader's own pick.
+describe("the reader's own Work model beats the saved one", () => {
+  const onsite = [1, 2, 3].map((n) => job(UID(30 + n), { title: "Frontend Developer", remote: false, remote_scope: "onsite" }));
+  const remote = [1, 2, 3].map((n) => job(UID(40 + n), { title: "Frontend Developer", remote: true, remote_scope: "remote" }));
+  const ids = (rows: any[]) => rows.map((r) => r.id).sort();
+  beforeEach(() => {
+    const jobs = [...onsite, ...remote];
+    state.tables = { ...state.tables, jobs, jobs_public: jobs, user_preferences: [{ ...state.tables.user_preferences[0], remote_preference: "onsite" }] };
+  });
+
+  it.each(["&workModel=remote", "&remoteOnly=true"])("a pick of Remote serves the remote rows (%s)", async (pick) => {
+    const pages = await walk(`&remotePreference=onsite${pick}`);
+    expect(pages[0].ids.sort(), render(pages)).toEqual(ids(remote));
+    expect(pages[0].rungs).toEqual([]);
+  });
+
+  it("a clear serves both kinds", async () => {
+    const pages = await walk("&workModel=all");
+    expect(pages[0].ids.sort(), render(pages)).toEqual(ids([...onsite, ...remote]));
+  });
+
+  it("with no pick, the saved value still decides", async () => {
+    const pages = await walk("&remotePreference=onsite");
+    expect(pages.flatMap((p) => p.ids).sort(), render(pages)).toEqual(ids(onsite));
+  });
+
+  it("a pick of On-site still widens for a reader who saved no limit", async () => {
+    state.tables.user_preferences[0].remote_preference = "any";
+    const pages = await walk("&remotePreference=any&workModel=onsite");
+    expect(pages[0].ids.sort(), render(pages)).toEqual(ids(onsite));
+    expect(pages.flatMap((p) => p.ids).sort(), render(pages)).toEqual(ids([...onsite, ...remote]));
+  });
+});
+
 // The empty-page gate (main, 25 Dec 2026, from the owner's "jobright jaisa filter aur feed chahiye"): a page one that
 // serves nothing is not an honest empty state, it is a broken feed - the reader set a filter, the corpus has rows one
 // rung away, and the page answers nothing. The gate already stepped the ladder for a place; a job type with no

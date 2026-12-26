@@ -264,6 +264,8 @@ describe("a dismissed saved Work model stops being used, ranking included", () =
   it("applies no work-model clause and drops the saved work model when the reader sends workModel=all", async () => {
     const url = await recommendedUrl({ workModel: "all" });
     const params = new URL(url, "http://t").searchParams;
+    // The clear itself travels: without it the route falls back to the saved row (row 215).
+    expect(params.get("workModel")).toBe("all");
     // No work-model clause of any spelling, and the saved remote preference does not ride along in its place.
     expect(params.get("workModel")).not.toBe("remote");
     expect(params.get("workModel")).not.toBe("hybrid");
