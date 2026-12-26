@@ -1,4 +1,4 @@
--- 20261226b_job_function_filter_limit_bound.sql
+-- 20261226d_job_function_filter_limit_bound.sql
 --
 -- Bounds the row count jobs_matching_job_function_filter can return when a caller omits p_limit, and gives the pill
 -- filter its own plan (26 Dec 2026).
