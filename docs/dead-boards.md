@@ -144,6 +144,43 @@ The origin of the re-add is in this file's history and it is a reconciliation co
 Nothing in the repo compared the result against this register, which is what `scripts/test-dead-board-register.ts`
 now does.
 
+## Removed 2026-12-26, wave 2 (404 on the board API, checked against the adapter's own URL)
+
+The dead-target gate flagged 31 enabled targets in source-health run 56. Six of them are already recorded above and
+removed in the same round; these nineteen are the rest that could be verified. Each was requested with the URL the
+adapter itself uses, with the target token exactly as configured:
+
+| Slug | Id it had | Config | Type | Status seen 2026-12-26 |
+| --- | --- | --- | --- | --- |
+| `anagram` | `ashby-anagram` | `companies-scheduled.json` | ashby | 404 |
+| `bridger` | `ashby-bridger` | `companies-scheduled.json` | ashby | 404 |
+| `sainapse` | `ashby-sainapse` | `companies-scheduled.json` | ashby | 404 |
+| `SKELAR` | `ashby-skelar` | `companies-scheduled.json` | ashby | 404 |
+| `TENTENS-Tech` | `ashby-tentens-tech` | `companies-scheduled.json` | ashby | 404 |
+| `airia` | `greenhouse-airia` | `companies-scheduled.json` | greenhouse | 404 |
+| `cloud-chamber (fr)` | `greenhouse-cloud-chamber-montreal` | `companies-scheduled.json` | greenhouse | 404 - both cloud-chamber tokens are gone, and ashby and lever have no board for the company either |
+| `daylight` | `greenhouse-daylight` | `companies-scheduled.json` | greenhouse | 404 |
+| `exadelinc` | `greenhouse-exadel-inc-website` | `companies-scheduled.json` | greenhouse | 404 |
+| `extenteam` | `greenhouse-extenteam-client-roles` | `companies-scheduled.json` | greenhouse | 404 |
+| `hotmartcareersbr` | `greenhouse-hotmart` | `companies-scheduled.json` | greenhouse | 404 - both hotmart tokens are gone, and ashby and lever have no board for the company either |
+| `hotmartcareersesp` | `greenhouse-hotmart-esp` | `companies-scheduled.json` | greenhouse | 404 |
+| `layerzerolabs` | `greenhouse-layerzerolabs` | `companies-scheduled.json` | greenhouse | 404 |
+| `liberate` | `greenhouse-liberate` | `companies-scheduled.json` | greenhouse | 404 |
+| `vest81` | `greenhouse-vest81` | `companies-scheduled.json` | greenhouse | 404 |
+| `martin-systems` | `breezy-zeus-fire-and-security` | `companies-scheduled.json` | breezy | 404 on the adapter URL (martin-systems.breezy.hr/json) |
+| `ace` | `recruitee-ace-company` | `companies-scheduled.json` | recruitee | 404 on the adapter URL (ace.recruitee.com/api/offers/) |
+| `bbdo` | `personio-bbdo-germany` | `companies-scheduled.json` | personio | 404 on both jobs.personio.de/xml and jobs.personio.com/xml |
+| `robusta` | `workable-robusta` | `companies-scheduled.json` | workable | 404 on the widget endpoint |
+
+**One of the 31 is left in the config on purpose: `rippling-duku-ai`.** Rippling threw 403 challenges in the same
+run, the v2 board endpoint answers 403 to a direct request today and the v1 endpoint answers 404 - which is a vendor
+that is unreliable today, not a verified dead board. It stays enabled and is named here rather than removed to make a
+list tidy.
+
+The same caution applies to any id whose slug and token differ (`ashby-puzzle-tech` / `puzzle-consulting-services`,
+`ashby-multibank-group` / `mexdigital`): a 404 proves the token is gone, not that the company is. Those were removed
+in the first wave of this round and the register records the token that was checked.
+
 ## If one comes back
 
 Add the entry to the config it lived in with its old id, keep this line, and note the date it started answering
