@@ -1,5 +1,6 @@
 "use client";
 
+import { jobFunctionChips } from "@/lib/jobs/jobFunctionChips";
 import React, { useState, useEffect, useRef, useCallback, useId } from "react";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
 import type { CountryOptionWithCount } from "@/lib/jobs/countryCatalog";
@@ -1485,19 +1486,24 @@ export default function JobFilterBar({
               surface that says "these are your filters" showed nothing, so the reader could not see the pick or
               remove it (live, 24 Dec - the deterministic half of the direct-load report; the feed itself came and
               went, the missing chip did not). One chip for the three levels, named by the most specific one set. */}
-          {(chipFilters.jobFunctionPill || chipFilters.jobFunctionSection || chipFilters.jobFunctionCategory) && (
-            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{chipFilters.jobFunctionPill || chipFilters.jobFunctionSection || chipFilters.jobFunctionCategory}</span>
+          {/* One chip per picked role, each with its own remove (26 Dec 2026). The URL packs several roles into one
+              jobFunctionPill value joined by "|" (JOB_FUNCTION_LIST_SEPARATOR), and this chip used to print that packed
+              value as it stood - "Java Engineer|Full Stack Engineer|Backend Engineer" on the owner's own feed. The pipe
+              is URL packing, so the chip splits it with the same parser the request uses. Removing a role keeps the
+              others; removing the last one clears the pick at every level, as the single chip's remove always did. */}
+          {jobFunctionChips(chipFilters).map((chip) => (
+            <span key={`jf-${chip.label}`} data-testid="job-function-chip" className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+              <span>{chip.label}</span>
               <button
                 type="button"
-                onClick={() => onChange({ jobFunctionCategory: "", jobFunctionSection: "", jobFunctionPill: "" })}
-                aria-label={`Remove job function filter ${chipFilters.jobFunctionPill || chipFilters.jobFunctionSection || chipFilters.jobFunctionCategory}`}
+                onClick={() => onChange(chip.remove)}
+                aria-label={`Remove job function filter ${chip.label}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
             </span>
-          )}
+          ))}
 
           {chipFilters.category && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">

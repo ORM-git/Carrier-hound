@@ -51,3 +51,33 @@ describe("the Active row shows a taxonomy pick", () => {
     expect(screen.queryByLabelText(/remove job function filter/i)).toBeNull();
   });
 });
+
+describe("several roles picked: one chip per role (26 Dec 2026)", () => {
+  // The owner's own feed: jobFunctionPill=Java+Engineer%7CFull+Stack+Engineer%7CBackend+Engineer, and the chip printed
+  // the packed value with its pipes. The pipe is URL packing; the chip splits it.
+  const PACKED = "Java Engineer|Full Stack Engineer|Backend Engineer";
+
+  it("renders three chips named by role, and no chip carries a pipe", () => {
+    renderBar(vi.fn(), { jobFunctionPill: PACKED });
+    const chips = screen.getAllByTestId("job-function-chip");
+    expect(chips.map((c) => c.textContent)).toEqual(["Java Engineer", "Full Stack Engineer", "Backend Engineer"]);
+    expect(chips.some((c) => (c.textContent || "").includes("|"))).toBe(false);
+  });
+
+  it("each chip's remove drops that role and keeps the others", () => {
+    const { onChange } = renderBar(vi.fn(), { jobFunctionPill: PACKED });
+    fireEvent.click(screen.getByLabelText("Remove job function filter Full Stack Engineer"));
+    expect(onChange).toHaveBeenCalledWith({ jobFunctionPill: "Java Engineer|Backend Engineer" });
+  });
+
+  it("removing the last role clears the pick at every level", () => {
+    const { onChange } = renderBar(vi.fn(), { jobFunctionPill: "Backend Engineer", jobFunctionSection: "Engineering" });
+    fireEvent.click(screen.getByLabelText("Remove job function filter Backend Engineer"));
+    expect(onChange).toHaveBeenCalledWith({ jobFunctionCategory: "", jobFunctionSection: "", jobFunctionPill: "" });
+  });
+
+  it("a pill name with a comma in it stays one chip", () => {
+    renderBar(vi.fn(), { jobFunctionPill: "Machine Learning, Deep Learning" });
+    expect(screen.getAllByTestId("job-function-chip").map((c) => c.textContent)).toEqual(["Machine Learning, Deep Learning"]);
+  });
+});
