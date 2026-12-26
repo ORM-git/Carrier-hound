@@ -23,6 +23,19 @@ describe("/api/jobs/search skip-verified mark", () => {
   });
 });
 
+// The connection span (26 Dec 2026). This route had no `net` mark while the recommended route had one, and this is the
+// route with the measured cold-read 503s, so the span nobody could see sat where the failures were.
+describe("/api/jobs/search net marks", () => {
+  it("times every PostgREST call where the client is built", () => {
+    expect(SRC).toContain("getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number) => netDurations.push(ms) })");
+  });
+
+  it("emits them in call order, gated on the same header the recommended route uses", () => {
+    expect(SRC).toContain('(req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full"');
+    expect(SRC).toContain("appendServerTiming(res, `net${i + 1}`, Math.round(ms))");
+  });
+});
+
 describe("/api/jobs/search diag line", () => {
   it("is gated on the diag param, so a normal load writes nothing", () => {
     expect(SRC).toContain('if (searchParams.get("diag") === "1") {');
