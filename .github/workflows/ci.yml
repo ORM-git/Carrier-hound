@@ -31,9 +31,16 @@ permissions:
 # another merge run was right about correctness and wrong about cost: the merge commit's tree was already read back
 # equal to the composed tree, and its cells were green on the identical head, so the superseded run re-tests code that
 # is already merged. A pull request still cancels only itself, and a manual dispatch still gets a group of its own.
+# 26 Dec 2026: REVERSED for main only, below. The queue this saved was real; the evidence it destroyed was worth
+# more. A cancelled merge run cannot be read, and tonight that meant three deploys we could not explain.
 concurrency:
   group: "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || (github.ref == 'refs/heads/main' && 'main') || format('run-{0}', github.run_id) }}"
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+  # A push to main queues behind the running build instead of cancelling it (26 Dec). Three merges in three
+  # minutes started three runs, each cancelling the one before, and production moved once - the commit that
+  # closed a live leak was one of the cancelled ones. A pull request still cancels its superseded run, where
+  # cancelling is correct: a newer push to the same PR makes the older run worthless.
+  # This stops CI destroying its own evidence; it does not make a burst of merges deploy in order.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # One job used to run every check one after another, so the whole gate waited
 # on the sum of them (20+ minutes, almost all of it the script suites). The work
