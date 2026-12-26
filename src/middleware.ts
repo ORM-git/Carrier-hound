@@ -884,7 +884,7 @@ async function middlewareImpl(request: NextRequest) {
               ? isFeedDestination
                 ? destination
                 : `/start?next=${encodeURIComponent(getValidReturnUrl(destination))}`
-              : `/onboarding?next=${encodeURIComponent(destination)}`;
+              : onboardingRedirectFor(destination);
         }
         const redirect = NextResponse.redirect(new URL(destination, request.url));
         for (const cookie of authResponse.cookies.getAll()) redirect.cookies.set(cookie);
