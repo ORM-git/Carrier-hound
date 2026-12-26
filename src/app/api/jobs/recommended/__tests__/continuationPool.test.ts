@@ -218,7 +218,8 @@ describe("a location filter survives the pool timing out", () => {
     };
     // The pool read is slow and the reader's budget is short, which is the live shape: the pool loses its budget while
     // the cheap recent read, which is a small range, answers at once. A wide range is the pool; a page-sized one is not.
-    state.poolDelayMs = 4500;
+    // Past the whole request, not only past the pool's cap: a pool that answers at 4.5s is served now (row 187).
+    state.poolDelayMs = 20000;
     try {
       const { status, body } = await call("&location=San%20Francisco");
       // On the code this cell was written against: 503 `pool-timeout-empty`, 0 rows - the "Couldn't load jobs" panel.
@@ -229,7 +230,7 @@ describe("a location filter survives the pool timing out", () => {
     } finally {
       state.poolDelayMs = 0;
     }
-  });
+  }, 15000);
 });
 
 describe("a salary floor survives the pool timing out", () => {

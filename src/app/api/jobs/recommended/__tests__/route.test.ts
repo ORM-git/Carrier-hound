@@ -6388,7 +6388,8 @@ describe("6. A degraded answer never ships an empty page", () => {
       expiries += 1;
       // The first three budget races - the hung pools - lose on purpose and at once; everything after them is the
       // probe's own read, which answers, so it is handed the real work.
-      return expiries <= 3 ? Promise.resolve(onTimeout) : work;
+      // The fifth is the last wait for that hung pool (row 187), so it loses too.
+      return expiries <= 3 || expiries === 5 ? Promise.resolve(onTimeout) : work;
     };
     const restore = await hangBudgetedPoolsButNotTheProbe(3);
     try {
@@ -8170,4 +8171,74 @@ describe("a pill and an industry filter cannot both be served", () => {
     expect(recRes.status).toBe(searchRes.status);
     expect(searchBody.jobs).toEqual([]);
   });
+});
+
+// Row 187. The strict cap stops the wait at about 4.1s and leaves the read running. The page then came from the newest
+// few rows, ranked without the reader's answers: 13 of the same 25 jobs on this corpus.
+describe("row 187: a slow pool read serves the healthy page, not another one", () => {
+  const URL_SF = "http://localhost/api/jobs/recommended?page=1&pageSize=25&location=San%20Francisco&country_code=US";
+  const TITLES = ["Frontend Developer", "React Engineer", "Nurse", "Sales Advisor", "UI Engineer", "Accountant", "Web Developer", "Driver"];
+
+  const slowFirstJobsRead = async (ms: number) => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    let jobsQueries = 0;
+    const slow = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") return (onF: any, onR: any) => new Promise((r) => setTimeout(r, ms)).then(() => t).then(onF, onR);
+          const v = (t as any)[p];
+          return typeof v === "function" ? (...args: any[]) => slow(v.apply(t, args)) : v;
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => (table.startsWith("jobs") && jobsQueries++ === 0 ? slow(db.from(table)) : db.from(table)),
+    };
+  };
+
+  beforeEach(() => {
+    const base = generateTestCorpus(1)[0];
+    const rows = Array.from({ length: 300 }, (_, i) => ({
+      ...base,
+      id: `88888888-8888-4888-8888-${String(i).padStart(12, "0")}`,
+      title: `${TITLES[i % 8]} ${i}`, company: `Bay ${i}`, company_id: `co_bay_${i}`,
+      location: "San Francisco, CA", country_code: "US", remote: false, is_remote: false, remote_scope: "onsite",
+      skills: i % 2 ? ["React", "TypeScript"] : ["Excel"], posted_at: new Date(Date.now() - i * 3 * 3600e3).toISOString(),
+    }));
+    for (const table of new Set([state.tables.jobs, state.tables.jobs_public])) table.push(...rows);
+  });
+  afterEach(() => {
+    delete (globalThis as any).__mockSupabaseClient;
+    delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+  });
+
+  const ask = async (token: string) => {
+    const res = await recommendedRoute(req(URL_SF, token));
+    const body = await res.json();
+    return { status: res.status, degraded: res.headers.get("x-cm-degraded"), ids: body.jobs.map((j: any) => j.id), scores: body.jobs.map((j: any) => j.matchScore), next: Boolean(body.nextCursor) };
+  };
+
+  it.each([["tok-pro-with-answers", "0"], ["tok-free-with-answers", "0"], ["tok-pro-with-answers", "1"]])(
+    "serves the same 25 jobs in the same order when the pool answers at 4.6s (%s, lean inputs %s)",
+    async (token, lean) => {
+      process.env.RECOMMENDED_LEAN_SCORING_INPUTS = lean;
+      const healthy = await ask(token);
+      expect(healthy.ids).toHaveLength(25);
+      await slowFirstJobsRead(4600);
+      expect(await ask(token)).toEqual(healthy);
+    },
+    20000,
+  );
+
+  it("still answers with rows, and still says it is degraded, when the pool never answers", async () => {
+    await slowFirstJobsRead(60000);
+    const started = Date.now();
+    const late = await ask("tok-pro-with-answers");
+    expect(late.status).toBe(200);
+    expect(late.degraded).toBe("pool-timeout-fallback");
+    expect(late.ids.length).toBeGreaterThan(0);
+    // Inside the request's own 6.5s deadline, so the wait never turns this page into the deadline page.
+    expect(Date.now() - started).toBeLessThan(6200);
+  }, 20000);
 });
