@@ -983,14 +983,26 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
      * nothing, not because the page is too small.
      *
      * So the pick is asked about first, through the pill count the taxonomy route already uses, under its own small
-     * budget. A count of zero drops the relation and lets the page answer through the same rung path every other short
-     * pick uses (rows marked with the job_function relaxation, never a silent unfiltered list). A count that times out
-     * or errors keeps the relation: a pre-check that cannot answer must not change what a reader with a real
-     * selection is served.
+     * budget. A count of zero answers an empty page with a zero total, and the relation is never built.
+     *
+     * Empty, not relaxed (reviewer, 26 Dec 2026: this paragraph used to say the zero count "drops the relation and lets
+     * the page answer through the same rung path every other short pick uses", which is not what the code does and not
+     * what it should do). A relaxed page here would be the lie this route has already been fixed for - the chip says
+     * Registered Nurse and the list shows rows that are not. The ladder widens a pick the corpus can partly answer; a
+     * pick nothing carries is not a short answer to widen, because no rung makes a zero non-zero without leaving the
+     * pick behind. So the empty page is the honest answer and the cheap one: the relation that takes ~5.9s to find
+     * nothing never runs. A count that times out or errors keeps the relation: a pre-check that cannot answer must not
+     * change what a reader with a real selection is served.
      */
+    // Row 418 asks the same question the presence check above already asked (reviewer, 26 Dec 2026): on a covered pill
+    // the route read the count RPC twice for one number, at 0.35-1.01s a call on a route that 503s at about 6s. The
+    // presence check's answer is kept here and reused below, so a pill page reads it once. Null is kept as null - a
+    // count that could not be read stays unread rather than being asked again under a second budget.
+    let pillPresenceCount: number | null = null;
     if (jobFunctionRelation) {
       const pillArgs = jobFunctionArgsForQuery?.p_pill ?? [];
       const pillCount = await countPillRows(pillArgs);
+      pillPresenceCount = pillCount;
       // Zero rows is the answer, not a reason to serve the corpus: the reader picked a pill and nothing carries it, and
       // filling the page with rows outside the pick is the "chip says one thing, list shows another" lie this route has
       // already been fixed for. The empty page is the honest one, and it is cheap because the relation never runs.
@@ -2407,14 +2419,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       /**
        * Row 418: a pill-only page must not report the page's own size as the set's size.
        *
-       * The bounded relation carries no count, so the fallback above answers "26" for a pill whose real set is tens of
-       * thousands - a number the page cannot know, displayed as if it did. The pill count is cheap and already exists
+       * The bounded relation carries no count, so the fallback above answers "26" for a pill whose real set is larger
+       * than one page - a number the page cannot know, displayed as if it did. The pill count is cheap and already exists
        * (the taxonomy route uses it: 0.35-1.01s for 168-2,553 rows), so ask it under the same small budget as the
        * presence check. When it cannot answer, the total is null: a page with no number is honest, a page with the
        * wrong one is not.
        */
       if (jobFunctionRelation && !feedNoCount && count == null) {
-        approximateTotalCount = await countPillRows(jobFunctionRelation.p_pill ?? []);
+        // The presence check's answer, not a second read of it (row 418, reviewer 26 Dec 2026). A zero never reaches
+        // this line - that page has already answered empty - so this is the set's size or null when it could not be read.
+        approximateTotalCount = pillPresenceCount;
       }
       // A topped-up short page: the total is what we show, never the exact-match estimate.
       if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;

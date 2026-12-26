@@ -364,6 +364,18 @@ describe("a pill-only page's total", () => {
     expect(body.totalCount, "the set's size, not the page's").toBe(30);
   }, 30000);
 
+  it("reads the pill count once for a covered pill, not once per question", async () => {
+    state.tables.jobs = many();
+    state.tables.job_function_pill_map = [{ pill: "Backend Engineer", title: "Backend Engineer" }];
+    state.rpcCalls.length = 0;
+    const body: any = await (await get("pageSize=10&page=1&jobFunctionPill=Backend%20Engineer")).json();
+    const countReads = state.rpcCalls.filter((c: any) => c.name === "jobs_matching_job_function_pill_count").length;
+    // Presence and total are one question about one pill. At 0.35-1.01s a read on a route that 503s at about 6s, the
+    // second read is time the page cannot spare, and it can only ever answer the same number.
+    expect(countReads, "one count read answers both the presence check and the total").toBe(1);
+    expect(body.totalCount).toBe(30);
+  }, 30000);
+
   it("reports no number at all when the count cannot be read", async () => {
     state.tables.jobs = many();
     state.tables.job_function_pill_map = [{ pill: "Backend Engineer", title: "Backend Engineer" }];
