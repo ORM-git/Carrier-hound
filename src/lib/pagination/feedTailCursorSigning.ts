@@ -6,7 +6,7 @@
  * plain encode/parse helpers stay in feedTailCursor.ts, which is client-safe and holds no secret.
  */
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
-import { FEED_TAIL_SERVED_MAX, parseFeedTailCursor, rungSegment, type FeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { FEED_TAIL_SERVED_MAX, namesSegment, parseFeedTailCursor, rungSegment, type FeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { encodeRankedFeedCursor, parseRankedFeedCursor, poolFingerprint, type RankedFeedCursor } from "@/lib/pagination/rankedFeedCursor";
 
 const FEED_TAIL_TAG = "t1";
@@ -85,7 +85,7 @@ export async function signFeedTailCursor(c: FeedTailCursor, secret: string | nul
   // unsigned rung cursor would otherwise both be four parts and could not be told apart.
   // The rung segment carries the rung's own anchor after a "~" (owner, 16 Dec, via main), so the body still has four
   // fields and the signature still covers every part of the position - the rung's anchor included.
-  const body = [FEED_TAIL_TAG, c.at ?? "", c.id, rungSegment(c), ...(c.served?.length ? [c.served.join("")] : [])].join("|");
+  const body = [FEED_TAIL_TAG, c.at ?? "", c.id, rungSegment(c), ...(namesSegment(c) ? [namesSegment(c)] : [])].join("|");
   if (!secret) return body;
   return `${body}|${await signatureFor(body, secret)}`;
 }
