@@ -160354,5 +160354,131 @@
     "type": "htmllist",
     "target": "xiotz.com/careers",
     "enabled": true
+  },
+  {
+    "id": "ashby-115ventures",
+    "name": "115ventures",
+    "type": "ashby",
+    "target": "115ventures",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-warp",
+    "name": "Warp",
+    "type": "greenhouse",
+    "target": "warp",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-ramp",
+    "name": "RAMP",
+    "type": "greenhouse",
+    "target": "ramp",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-aceable",
+    "name": "Aceable",
+    "type": "greenhouse",
+    "target": "aceable",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-actblue",
+    "name": "ActBlue",
+    "type": "greenhouse",
+    "target": "actblue",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-addatainitiative",
+    "name": "Alzheimer's Disease Data Initiative",
+    "type": "greenhouse",
+    "target": "addatainitiative",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-adeedo",
+    "name": "Adeedo!",
+    "type": "greenhouse",
+    "target": "adeedo",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-adicettherapeuticsinc",
+    "name": "Adicet Bio",
+    "type": "greenhouse",
+    "target": "adicettherapeuticsinc",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-afcvolunteers",
+    "name": "Advocates for Children - Interns and Volunteers",
+    "type": "greenhouse",
+    "target": "afcvolunteers",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-agopportunistic",
+    "name": "Assured Guaranty Opportunistic",
+    "type": "greenhouse",
+    "target": "agopportunistic",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-aippublishing",
+    "name": "AIP Publishing",
+    "type": "greenhouse",
+    "target": "aippublishing",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-allianceus",
+    "name": "Alliance US",
+    "type": "greenhouse",
+    "target": "allianceus",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-alphasensehelsinki",
+    "name": "AlphaSense Helsinki",
+    "type": "greenhouse",
+    "target": "alphasensehelsinki",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-alphasightsresumedrop",
+    "name": "AlphaSights Campus Recruiting",
+    "type": "greenhouse",
+    "target": "alphasightsresumedrop",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-alphataraxia",
+    "name": "Alphataraxia",
+    "type": "greenhouse",
+    "target": "alphataraxia",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-amity",
+    "name": "Amity",
+    "type": "greenhouse",
+    "target": "amity",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-amperon",
+    "name": "Amperon",
+    "type": "greenhouse",
+    "target": "amperon",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-animalcarecenterpearisburg",
+    "name": "Animal Care Center - Pearisburg",
+    "type": "greenhouse",
+    "target": "animalcarecenterpearisburg",
+    "enabled": true
   }
 ]
