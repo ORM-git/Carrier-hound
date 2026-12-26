@@ -56,7 +56,7 @@ async function run() {
   const fake = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
   await fillMissingCategories(fake.client, { limit: 5 });
   check('the read is limited to the requested page', fake.log.limit === 5, fake.log);
-  check('a smaller page than the default is honoured', fake.log.limit < CATEGORY_FILL_DEFAULT_LIMIT, fake.log);
+  check('a smaller page than the default is honoured', (fake.log.limit ?? 0) < CATEGORY_FILL_DEFAULT_LIMIT, fake.log);
   check(
     'the frame is both populations: no category, or a category with no provenance',
     fake.log.frame === 'category.is.null,category_source.is.null',
@@ -69,7 +69,7 @@ async function run() {
   const w = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
   const out = await fillMissingCategories(w.client, { limit: 10 });
   check('the fill writes category_source rules', w.log.updates[0]?.category_source === 'rules', w.log.updates[0]);
-  check('the update guard is the same predicate as the read', w.log.updateFrame === w.log.frame, w.log);
+  check('the update guard is the same predicate as the read', w.log.updateFrame === w.log.frame && w.log.updateGuard === null, w.log);
   check('the update asks for the rows it changed, so an empty update is not a fill', w.log.selects === 1, w.log);
   check('the result reports what it filled', out.filled === 1 && out.scanned === 1, out);
   check('and the per-category tally is recorded', typeof out.byCategory[out.writes[0].category] === 'number', out.byCategory);
@@ -90,7 +90,7 @@ async function run() {
 }
 
 function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts: { updatedRows?: number } = {}) {
-  const log: { limit: number | null; updates: any[]; guards: string[]; frame: string | null; updateFrame: string | null; selects: number } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, selects: 0 };
+  const log: { limit: number | null; updates: any[]; guards: string[]; frame: string | null; updateFrame: string | null; updateGuard: string | null; selects: number } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, updateGuard: null, selects: 0 };
   const client = {
     from() {
       const q: any = {
@@ -115,6 +115,13 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
           log.updates.push(payload);
           const u: any = {
             eq: () => u,
+            // The guard pin asserts on the frame the update carries. If the code under test goes back to `.is(...)`
+            // on this chain, this cell must fail with a named check rather than a TypeError from the stub.
+            is: (col: string) => {
+              log.guards.push(col);
+              log.updateGuard = col;
+              return u;
+            },
             or: (expr: string) => {
               log.updateFrame = expr;
               return u;
