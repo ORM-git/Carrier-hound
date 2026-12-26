@@ -116,7 +116,14 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
-import { readStoredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
+import {
+  readStoredDescriptions,
+  unavailableStoredMap,
+  hydrateScoreInputRow,
+  readStoredDescriptionPresence,
+  unavailablePresenceMap,
+  resolveDescriptionState,
+} from "@/lib/jobs/descriptionRead";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -4051,7 +4058,20 @@ async function getHandler(
     let jobDescReadMs = 0;
     // The budget's fallback used to be an empty map, which the reader could not tell from "this posting has no body".
     // It is now one `unavailable` entry per id asked for, so a timeout states itself instead of going quiet.
-    const descMapPromise = (jobDescIdsAsked.size > 0
+    // A reader who is neither Pro nor signed in is served the state and never the text: the masked shape below sets
+    // `description: ""` for them and `maskedRowScore` is null, so no body this read returns can reach a card or a
+    // number. For that reader the read asks for the body's SIZE instead of the body (migration 20261226a), and the
+    // state comes out of `resolveDescriptionState` with the same precedence and the same 400-character floor. Measured
+    // live on 064a05734, guest, banded, pageSize 50: 50 of 50 rows `complete` with `description` length 0, 452ms at 10
+    // ids and 897-913ms at 50 - every one of those bodies was read and thrown away.
+    const bodyUnused = !isPro && !isSignedIn;
+    const descPresencePromise = bodyUnused
+      ? (jobDescIdsAsked.size > 0
+          ? raceWithBudget(readStoredDescriptionPresence(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, unavailablePresenceMap([...jobDescIdsAsked]))
+          : Promise.resolve(unavailablePresenceMap([]))
+        ).then((m) => { jobDescReadMs = Date.now() - jobDescStart; return m; })
+      : null;
+    const descMapPromise = bodyUnused ? null : (jobDescIdsAsked.size > 0
       ? raceWithBudget(readStoredDescriptions(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, unavailableStoredMap([...jobDescIdsAsked]))
       : Promise.resolve(unavailableStoredMap([]))
     ).then((m) => { jobDescReadMs = Date.now() - jobDescStart; return m; });
@@ -4175,8 +4195,27 @@ async function getHandler(
     // second read rather than the whole page being read again. The test is against the ids ASKED, not against the map's
     // contents: a row with no stored body is legitimately absent from the map, and testing the map would re-read it on
     // every page for ever.
-    {
-      const descMap = await descMapPromise;
+    if (descPresencePromise) {
+      // The state-only branch. The row keeps the column it came in with, so `resolveDescriptionState` applies the same
+      // precedence the full read's `hydrateScoreInputRow` did, and the text is set to "" here rather than carried on a
+      // row that will be masked - which is what the masked shape does to it anyway.
+      const presence = await descPresencePromise;
+      const finalIds = paginatedJobs.map((r: any) => String(r.id)).filter(Boolean);
+      const uncovered = finalIds.filter((id) => !jobDescIdsAsked.has(id));
+      if (uncovered.length > 0) {
+        const refillStart = Date.now();
+        const refillBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+        const refillMap = await raceWithBudget(readStoredDescriptionPresence(supabaseAdmin, uncovered), refillBudget, unavailablePresenceMap(uncovered));
+        for (const [id, read] of refillMap) presence.set(id, read);
+        serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length}"`);
+      }
+      for (const row of paginatedJobs as any[]) {
+        row.descriptionState = resolveDescriptionState(row.description, presence.get(String(row.id)));
+        row.description = "";
+      }
+      serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},refill=${uncovered.length},state-only"`);
+    } else {
+      const descMap = await descMapPromise!;
       const finalIds = paginatedJobs.map((r: any) => String(r.id)).filter(Boolean);
       const uncovered = finalIds.filter((id) => !jobDescIdsAsked.has(id));
       if (uncovered.length > 0) {

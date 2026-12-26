@@ -189,3 +189,92 @@ export function descriptionStateOf(row: unknown): DescriptionReadState | undefin
     ? state
     : undefined;
 }
+
+/**
+ * The size of a stored body, without the body (26 Dec 2026).
+ *
+ * A reader who is neither signed in nor Pro is served `descriptionState` and never the text: both feed shapes empty
+ * `description` for that reader (`recommended/route.ts` masked shape, `search/route.ts`), and a guest has no score to
+ * make from the body either. The full read still ran for them, one page of posting bodies per answer, and every one of
+ * those bodies was then discarded. Measured live on build 064a05734, guest, banded `yearsBands=0-1`, pageSize 50: 50 of
+ * 50 rows came back `complete` with `description` length 0, and the read cost 452ms for 10 ids against 897-913ms for
+ * 50 - the one recommended-only cost on the page that grows with page size.
+ *
+ * So the state comes from the length alone. `char_length` is computed in the database by the
+ * `job_description_states` view (migration 20261226a), and `resolveDescriptionState` applies the same precedence and
+ * the same floor `resolveDescriptionRead` does, so a row reports the state it reported before the text was fetched.
+ */
+export interface StoredDescriptionPresence {
+  state: StoredDescriptionState;
+  chars: number;
+}
+
+export function unavailablePresence(): StoredDescriptionPresence {
+  return { state: "unavailable", chars: 0 };
+}
+
+export function noneStoredPresence(): StoredDescriptionPresence {
+  return { state: "none", chars: 0 };
+}
+
+/** Every id asked for, marked unavailable: the fallback a budgeted presence read returns. */
+export function unavailablePresenceMap(ids: string[]): Map<string, StoredDescriptionPresence> {
+  const map = new Map<string, StoredDescriptionPresence>();
+  for (const id of Array.from(new Set(ids.filter(Boolean)))) map.set(id, unavailablePresence());
+  return map;
+}
+
+/**
+ * One read of `job_description_states` for the ids in hand: the same shape and the same failure contract as
+ * `readStoredDescriptions`, with the size where the text used to be. An id with no row is `none`; a query error marks
+ * all of them `unavailable`, so a failed read cannot pass for an empty posting.
+ */
+export async function readStoredDescriptionPresence(
+  supabaseAdmin: any,
+  ids: string[]
+): Promise<Map<string, StoredDescriptionPresence>> {
+  const map = new Map<string, StoredDescriptionPresence>();
+  const validIds = Array.from(new Set(ids.filter(Boolean)));
+  if (validIds.length === 0) return map;
+
+  for (const id of validIds) map.set(id, noneStoredPresence());
+
+  try {
+    const { data, error } = await (supabaseAdmin as any)
+      .from("job_description_states")
+      .select("job_id, text_chars")
+      .in("job_id", validIds);
+
+    if (error) return unavailablePresenceMap(validIds);
+
+    if (Array.isArray(data)) {
+      for (const row of data) {
+        if (!row?.job_id) continue;
+        const chars = Number(row.text_chars);
+        map.set(String(row.job_id), { state: "stored", chars: Number.isFinite(chars) && chars > 0 ? chars : 0 });
+      }
+    }
+    return map;
+  } catch {
+    return unavailablePresenceMap(validIds);
+  }
+}
+
+/**
+ * The row's state from its size alone, with `resolveDescriptionRead`'s precedence: the row's own column first (and its
+ * own length decides the label), then the stored body's length. A row that was never asked for, or a read that failed,
+ * is `unavailable` - never `empty`.
+ */
+export function resolveDescriptionState(
+  jobDescription: unknown,
+  presence: StoredDescriptionPresence | undefined,
+  floor: number = DESCRIPTION_SNIPPET_FLOOR
+): DescriptionReadState {
+  const column = typeof jobDescription === "string" ? jobDescription.trim() : "";
+  if (column.length > 0) return column.length < floor ? "snippet" : "complete";
+
+  if (!presence) return "unavailable";
+  if (presence.state === "unavailable") return "unavailable";
+  if (presence.state === "none" || presence.chars <= 0) return "empty";
+  return presence.chars < floor ? "snippet" : "complete";
+}
