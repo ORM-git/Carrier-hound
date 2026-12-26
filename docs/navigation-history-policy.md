@@ -44,7 +44,7 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/login/page.tsx` | 129 | Successful email/password sign-in hands off to the shared `/auth/callback` routing | `router.replace(`/auth/callback?returnTo=...`)` | `replace` | Compliant |
 | `src/app/signup/page.tsx` | 126 | Signup that returns an immediate session hands off to `/auth/callback` | `router.replace(`/auth/callback?returnTo=...`)` | `replace` | Compliant |
 | `src/app/auth/reset-password/page.tsx` | 51 | One-time password-reset screen replaced after the new password is saved | `router.replace("/auth/callback?returnTo=%2Fjobs")` | `replace` | Compliant |
-| `src/app/onboarding/page.tsx` | 144 | Unauthenticated mount guard on `/onboarding` | ``router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`)`` | `replace` | Compliant |
+| `src/app/onboarding/page.tsx` | 174 | Unauthenticated mount guard on `/onboarding`, in a new document (26 Dec) | `hardNavigate(signInHref)` | `location.replace` | Compliant |
 | `src/app/onboarding/page.tsx` | 178 | Completed-account auto-redirect off `/onboarding` to `next` once the resume is ready (22 Dec resume gate) | `router.replace(next)` | `replace` | Compliant |
 | `src/app/onboarding/page.tsx` | 189 | Completed-account auto-redirect off `/onboarding` to `next` when the resume is already on record (22 Dec resume gate) | `router.replace(next)` | `replace` | Compliant |
 | `src/app/profile/page.tsx` | 73 | Unauthenticated mount guard on `/profile` | `router.replace("/login?returnTo=/profile")` | `replace` | Compliant |
