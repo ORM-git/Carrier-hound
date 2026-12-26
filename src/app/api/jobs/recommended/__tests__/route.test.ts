@@ -4053,7 +4053,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     // without teaching this harness a per-read delay seam the whole suite would carry.
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
-      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "worldwide" });
+      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "remote" });
       const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
       state.tables.jobs = [inBoth, countryOnly];
       state.tables.jobs_public = [inBoth, countryOnly];
@@ -4092,11 +4092,15 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
         }),
       );
       // Newer than every country row, so a correct bounded read must still bring it into the pool.
+      // Schema-valid and genuinely worldwide (reviewer, 26 Dec 2026): production's jobs_remote_scope_check allows
+      // only remote / hybrid / onsite / any, so `remote_scope: "worldwide"` is a row the table refuses to store. What
+      // makes this row reach an India reader is the worldwide signal the indexed predicate actually reads - the
+      // location word - not a scope value that cannot exist.
       const freshRemote = mk("us-remote-fresh", "Software Engineer", {
-        location: "Austin, TX",
+        location: "Remote (Worldwide)",
         country_code: "US",
         remote: true,
-        remote_scope: "worldwide",
+        remote_scope: "remote",
         posted_at: new Date(now).toISOString(),
       });
       state.tables.jobs = [...countryRows, freshRemote];
@@ -4170,7 +4174,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     process.env.RECOMMENDED_POOL_ROWS = "25";
     try {
       const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
-      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: true, remote_scope: "worldwide" });
+      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Remote (Worldwide)", country_code: "US", remote: true, remote_scope: "remote" });
       state.tables.jobs = [countryOnly, remoteOnly];
       state.tables.jobs_public = [countryOnly, remoteOnly];
 
@@ -4192,9 +4196,9 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
   it("the saved-country pool is read as two ordered arms, merged without a duplicate card", async () => {
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
-      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "worldwide" });
+      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "remote" });
       const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
-      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: true, remote_scope: "worldwide" });
+      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Remote (Worldwide)", country_code: "US", remote: true, remote_scope: "remote" });
       const neither = mk("us-onsite", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: false, remote_scope: "onsite" });
       state.tables.jobs = [inBoth, countryOnly, remoteOnly, neither];
       state.tables.jobs_public = [inBoth, countryOnly, remoteOnly, neither];
@@ -4232,7 +4236,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
       // Salary stays visible to signed-in users (owner, 24 Nov); every fixture here is salary-bearing.
       expect(j.company).toBe("Verified Employer");
       expect(j.applyUrl).toBe("");
-      expect(j.salary).not.toBe("");
+      expect(j.salary, `row ${j.id} must carry its salary`).not.toBe("");
       expect(j.description).toBe("");
       expect(j.skills).toEqual([]);
       expect(j.logoUrl).toBeNull();
