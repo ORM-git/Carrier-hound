@@ -164,15 +164,38 @@ describe("/api/jobs/search with saved skill exclusions", () => {
 // filter does not need it. Measured live: excluding ["Python"] returned the same 25 ids as no exclusion, three of
 // them carrying Python.
 describe("exclusions apply in memory with the RPC flag off", () => {
-  it("is inert while the gate is restored, and answers rather than 500", async () => {
+  it("filters when the variable is unset, and answers rather than 500", async () => {
     const previous = process.env.CM_EXCLUDED_SKILLS_KEYS;
     delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     try {
-      // 15 Dec, live on build a0b9b090e628: with the keys ungated, /api/jobs/search answers 500 for ANY
-      // excludedSkills value - a nonsense skill as much as a real one - while the same request without the param
-      // answers 200. The per-row fail-open wrapper does not catch it, so the throw is not in the filter. The gate is
-      // back until it is identified; this asserts the honest interim state: the answer is unchanged, and above all it
-      // is an answer. Restore the filtering assertion in the commit that finds the throw.
+      // 26 Dec 2026: the variable ships ON (SHIP_ON_FLAGS), so unset means the filter runs. Until today this cell
+      // asserted the opposite - "the answer is unchanged" - which was the honest state while the gate stood in for the
+      // unidentified 14/15 Dec throw. That throw does not reproduce on this tree in any of the shapes
+      // excludedSkillsKeysFlag.test.ts:5-8 records, so the cell now asserts what the code does: the excluded rows are
+      // gone, the page is refilled from further down the same ordered set, and the answer is a 200.
+      const plain = await body(req(""));
+      const excluded = await body(req(exclusion(["Java"])));
+      const javaIds = new Set(state.tables.jobs.filter((r: any) => r.skills.includes("Java")).map((r: any) => r.id));
+      const got = excluded.jobs.map((j: any) => j.id);
+      expect(got.some((id: string) => javaIds.has(id))).toBe(false);
+      expect(got).not.toEqual(plain.jobs.map((j: any) => j.id));
+      // Refilled from further down the same stream, so it is still a full page and still has a next one.
+      expect(excluded.jobs.length).toBe(25);
+      expect(excluded.nextCursor).not.toBeNull();
+      expect(state.rpcCalls).toEqual([]);
+    } finally {
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_KEYS;
+      else process.env.CM_EXCLUDED_SKILLS_KEYS = previous;
+    }
+  });
+
+  it("is inert when the variable is an explicit 0, and answers rather than 500", async () => {
+    const previous = process.env.CM_EXCLUDED_SKILLS_KEYS;
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "0";
+    try {
+      // The rollback: one variable, no deploy, effective on the next request. This is the case production takes if the
+      // filter ever 500s or drops rows it should keep - and it has to answer 200 with the page unchanged, because an
+      // error card is what a filter must never become.
       const plain = await body(req(""));
       const excluded = await body(req(exclusion(["Java"])));
       expect(excluded.jobs.map((j: any) => j.id)).toEqual(plain.jobs.map((j: any) => j.id));

@@ -62,10 +62,12 @@ check("no duplicate env var names", registered.size === FLAGS.length);
 // The invariant is the literal false on every entry, plus a named allowlist for the flags that must ship ON. A flag
 // that ships on is visible here with its reason; nothing is on by accident.
 check("every registry entry defaults to false", FLAGS.every((f) => f.defaultEnabled === false));
-// The cap is the guard: a short, named list, each entry carrying a sentence. Raised from 3 to 4 on 25 Dec 2026 when
-// EXPERIENCE_BANDS_ENABLED joined it; every further addition has to come here and say so, which is the point.
+// The cap is the guard: a short, named list, each entry carrying a sentence. It was three because three was the
+// length of the list the day it was written; raised to four on 26 Dec 2026 when CM_EXCLUDED_SKILLS_KEYS joined, and
+// every further addition has to come here and say so, which is the point. The guard stops an unbounded list of things
+// that ship on by accident, not a fourth reasoned entry.
 check("the ship-on allowlist is small and every entry names a reason",
-  SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 3
+  SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 4
   && SHIP_ON_FLAGS.every((f) => f.reason.trim().length >= 20));
 check("every ship-on flag is registered and uses off_by_explicit_false",
   SHIP_ON_FLAGS.every((f) => {
