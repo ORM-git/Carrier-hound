@@ -8449,13 +8449,6 @@
     "enabled": true
   },
   {
-    "id": "workable-robusta",
-    "name": "Robusta Studio",
-    "type": "workable",
-    "target": "robusta",
-    "enabled": true
-  },
-  {
     "id": "workable-rovex-technologies-corporation",
     "name": "Rovex Technologies",
     "type": "workable",
@@ -19516,13 +19509,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-skelar",
-    "name": "SKELAR",
-    "type": "ashby",
-    "target": "SKELAR",
-    "enabled": true
-  },
-  {
     "id": "ashby-sandstone",
     "name": "Sandstone",
     "type": "ashby",
@@ -21382,13 +21368,6 @@
     "name": "Brandlight",
     "type": "ashby",
     "target": "brandlight",
-    "enabled": true
-  },
-  {
-    "id": "ashby-bridger",
-    "name": "Bridger",
-    "type": "ashby",
-    "target": "bridger",
     "enabled": true
   },
   {
@@ -26051,13 +26030,6 @@
     "name": "Aircall.io",
     "type": "greenhouse",
     "target": "aircallioinc",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-airia",
-    "name": "Airia",
-    "type": "greenhouse",
-    "target": "airia",
     "enabled": true
   },
   {
@@ -33544,13 +33516,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-multibank-group",
-    "name": "Multibank Group",
-    "type": "ashby",
-    "target": "mexdigital",
-    "enabled": true
-  },
-  {
     "id": "ashby-neon-health",
     "name": "Neon Health",
     "type": "ashby",
@@ -35644,13 +35609,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-sabi",
-    "name": "Sabi",
-    "type": "ashby",
-    "target": "sabi",
-    "enabled": true
-  },
-  {
     "id": "ashby-sage-ai-labs",
     "name": "Sage AI Labs",
     "type": "ashby",
@@ -35732,13 +35690,6 @@
     "name": "Sailpeak",
     "type": "ashby",
     "target": "sailpeak",
-    "enabled": true
-  },
-  {
-    "id": "ashby-sainapse",
-    "name": "Sainapse",
-    "type": "ashby",
-    "target": "sainapse",
     "enabled": true
   },
   {
@@ -55041,13 +54992,6 @@
     "enabled": true
   },
   {
-    "id": "personio-bbdo-germany",
-    "name": "BBDO Germany",
-    "type": "personio",
-    "target": "bbdo",
-    "enabled": true
-  },
-  {
     "id": "personio-bdh-klinik-hessisch-oldendorf-ggmbh",
     "name": "BDH-Klinik Hessisch Oldendorf gGmbH",
     "type": "personio",
@@ -62531,13 +62475,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-hotmart-esp",
-    "name": "Hotmart (ESP)",
-    "type": "greenhouse",
-    "target": "hotmartcareersesp",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-gsa",
     "name": "GSA",
     "type": "greenhouse",
@@ -64260,13 +64197,6 @@
     "enabled": true
   },
   {
-    "id": "breezy-zeus-fire-and-security",
-    "name": "Zeus Fire and Security",
-    "type": "breezy",
-    "target": "martin-systems",
-    "enabled": true
-  },
-  {
     "id": "breezy-meals-on-wheels-central-texas-in-home-care",
     "name": "Meals on Wheels Central Texas In Home Care",
     "type": "breezy",
@@ -64530,13 +64460,6 @@
     "name": "Andmore",
     "type": "recruitee",
     "target": "andmore",
-    "enabled": true
-  },
-  {
-    "id": "recruitee-ace-company",
-    "name": "ACE Company BV",
-    "type": "recruitee",
-    "target": "ace",
     "enabled": true
   },
   {
@@ -78554,13 +78477,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-hotmart",
-    "name": "Hotmart",
-    "type": "greenhouse",
-    "target": "hotmartcareersbr",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-goat-group",
     "name": "GOAT Group",
     "type": "greenhouse",
@@ -87528,13 +87444,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-tentens-tech",
-    "name": "TENTENS Tech",
-    "type": "ashby",
-    "target": "TENTENS-Tech",
-    "enabled": true
-  },
-  {
     "id": "ashby-resolveai",
     "name": "ResolveAI",
     "type": "ashby",
@@ -87910,13 +87819,6 @@
     "name": "Unlimited",
     "type": "ashby",
     "target": "unlimitedindustries",
-    "enabled": true
-  },
-  {
-    "id": "ashby-riseguide",
-    "name": "RiseGuide",
-    "type": "ashby",
-    "target": "RiseGuide",
     "enabled": true
   },
   {
@@ -88470,13 +88372,6 @@
     "name": "Progress Partners",
     "type": "ashby",
     "target": "progress-partners",
-    "enabled": true
-  },
-  {
-    "id": "ashby-puzzle-tech",
-    "name": "Puzzle Tech",
-    "type": "ashby",
-    "target": "puzzle-consulting-services",
     "enabled": true
   },
   {
@@ -145432,24 +145327,10 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-drivewealth",
-    "name": "DriveWealth",
-    "type": "greenhouse",
-    "target": "drivewealth",
-    "enabled": true
-  },
-  {
     "id": "ashby-rollstack",
     "name": "Rollstack",
     "type": "ashby",
     "target": "rollstack",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-vest81",
-    "name": "Vest",
-    "type": "greenhouse",
-    "target": "vest81",
     "enabled": true
   },
   {
@@ -145460,101 +145341,10 @@
     "enabled": true
   },
   {
-    "id": "ashby-inbolt",
-    "name": "Inbolt",
-    "type": "ashby",
-    "target": "inbolt",
-    "enabled": true
-  },
-  {
-    "id": "ashby-dapster",
-    "name": "Dapster",
-    "type": "ashby",
-    "target": "Dapster",
-    "enabled": true
-  },
-  {
-    "id": "ashby-jinba-io",
-    "name": "Jinba.io",
-    "type": "ashby",
-    "target": "carnot-ai",
-    "enabled": true
-  },
-  {
-    "id": "ashby-context",
-    "name": "Context",
-    "type": "ashby",
-    "target": "context",
-    "enabled": true
-  },
-  {
-    "id": "ashby-payabli",
-    "name": "Payabli",
-    "type": "ashby",
-    "target": "payabli",
-    "enabled": true
-  },
-  {
-    "id": "teamtailor-fit-health-clubs",
-    "name": "FIT Health Clubs",
-    "type": "teamtailor",
-    "target": "fit-careers",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-cloud-chamber-montreal",
-    "name": "Cloud Chamber Montreal",
-    "type": "greenhouse",
-    "target": "cloudchamberfr",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-goodwin",
-    "name": "Goodwin",
-    "type": "greenhouse",
-    "target": "goodwin",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-exadel",
     "name": "Exadel",
     "type": "greenhouse",
     "target": "externaljobboards",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-exadel-inc-website",
-    "name": "Exadel Inc (Website)",
-    "type": "greenhouse",
-    "target": "exadelinc",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-wongdoody",
-    "name": "WongDoody",
-    "type": "greenhouse",
-    "target": "wongdoody",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-extenteam-client-roles",
-    "name": "Extenteam Client Roles",
-    "type": "greenhouse",
-    "target": "extenteam",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-liberate",
-    "name": "Liberate",
-    "type": "greenhouse",
-    "target": "liberate",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-cloud-chamber",
-    "name": "Cloud Chamber",
-    "type": "greenhouse",
-    "target": "cloudchamberen",
     "enabled": true
   },
   {
@@ -148302,13 +148092,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-anagram",
-    "name": "Anagram",
-    "type": "ashby",
-    "target": "anagram",
-    "enabled": true
-  },
-  {
     "id": "ashby-ankorstore",
     "name": "Ankorstore",
     "type": "ashby",
@@ -150483,13 +150266,6 @@
     "name": "CSG Consultants",
     "type": "greenhouse",
     "target": "csgconsultants",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-daylight",
-    "name": "Daylight",
-    "type": "greenhouse",
-    "target": "daylight",
     "enabled": true
   },
   {
@@ -153430,13 +153206,6 @@
     "name": "Lawmatics",
     "type": "greenhouse",
     "target": "lawmatics",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-layerzerolabs",
-    "name": "LayerZero Labs",
-    "type": "greenhouse",
-    "target": "layerzerolabs",
     "enabled": true
   },
   {
