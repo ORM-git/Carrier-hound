@@ -33,7 +33,12 @@ permissions:
 # is already merged. A pull request still cancels only itself, and a manual dispatch still gets a group of its own.
 concurrency:
   group: "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || (github.ref == 'refs/heads/main' && 'main') || format('run-{0}', github.run_id) }}"
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+  # Cancel a superseded PULL REQUEST run: a newer push to the same PR makes the older run worthless.
+  #
+  # Do NOT cancel on main (26 Dec 2026). Every merge to main starts a run, and cancelling the previous one meant a
+  # burst of merges left only the last commit ever built - three merges in three minutes produced three cancelled or
+  # superseded runs and production did not move once. A push to main now queues behind the running build instead.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # One job used to run every check one after another, so the whole gate waited
 # on the sum of them (20+ minutes, almost all of it the script suites). The work
