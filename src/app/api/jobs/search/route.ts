@@ -1899,7 +1899,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // statistic, so it is read here as its own cheap query. Measured in production 26 Dec: 22.8ms for this
           // predicate, against 2,237ms counting over the row-returning function's output - the row fetch is the part
           // that had to stop being unbounded, not the count.
-          const pillCountStart = Date.now();
           const countRes = await timedWindow(budgetQuery(
             (supabaseAdmin as any).rpc(JOB_FUNCTION_FILTER_COUNT_RPC, {
               p_category: (jobFunctionRelation as any).p_category ?? null,
@@ -1907,7 +1906,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               p_pill: (jobFunctionRelation as any).p_pill ?? null,
             })
           ));
-          serverTiming.push(`pillcount;dur=${Date.now() - pillCountStart}`);
           const countedTotal = countRes && !(countRes as any).error ? Number((countRes as any).data) : NaN;
           if (Number.isFinite(countedTotal)) {
             estimatedCountVal = countedTotal;
