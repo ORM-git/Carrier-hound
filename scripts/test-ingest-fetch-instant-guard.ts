@@ -151,8 +151,42 @@ async function main() {
     const src = fs.readFileSync(path.join(here, 'ingest.ts'), 'utf8');
     const fetchedAtDeclared = /const sourceFetchedAt = new Date\(\)\.toISOString\(\);/.test(src);
     check('ingest.ts declares the source fetch instant', fetchedAtDeclared);
-    check('the update call passes the fetch instant',
-      /updateExistingJobs\(\s*supabase,\s*toUpdate,\s*stats,\s*hasJobDescriptionsTable,\s*UPDATE_RETRY_DELAY_MS,\s*5,\s*sourceFetchedAt\s*\)/.test(src));
+    // Behavioural, not a signature: cells 2 and 4 above already prove a row written through updateExistingJobs and a
+    // heartbeat carry the FETCH instant rather than the write instant. What this cell still has to prove is that the
+    // production call site passes it at all, or the fix is dead code - and it proves that by argument POSITION rather
+    // than by the literal text of its neighbours. The old check pinned the sixth argument's literal value, `5`, and
+    // went red when that argument became the bulk/per-row conditional; a signature check that reads positions survives
+    // an argument whose value changes and fails when the argument order does, which is the thing that matters.
+    const callArgs = (source: string, name: string): string[][] => {
+      const calls: string[][] = [];
+      let from = 0;
+      for (;;) {
+        const at = source.indexOf(name, from);
+        if (at === -1) break;
+        let i = at + name.length;
+        // The name ends with the opening paren, so the scan starts inside the call: depth is 1, not 0.
+        let depth = 1;
+        let arg = '';
+        const args: string[] = [];
+        for (; i < source.length; i++) {
+          const ch = source[i];
+          if (ch === '(') { depth++; }
+          if (ch === ')') { depth--; if (depth === 0) { i++; break; } }
+          if (ch === ',' && depth === 1) { args.push(arg.trim()); arg = ''; continue; }
+          arg += ch;
+        }
+        args.push(arg.trim());
+        calls.push(args);
+        from = i;
+      }
+      return calls;
+    };
+    // Line comments stripped first: the bulk/per-row argument carries one inline, and a comma inside it would split
+    // the argument list at the wrong place.
+    const updateCalls = callArgs(src.replace(/\/\/[^\n]*/g, ''), 'updateExistingJobs(').filter((args) => args.length > 1 && args[1] === 'toUpdate');
+    check('the production update call passes the fetch instant as its seventh argument',
+      updateCalls.length > 0 && updateCalls.every((args) => args[6] === 'sourceFetchedAt'),
+      updateCalls.map((args) => args.slice(0, 8)));
     check('the unchanged heartbeat passes the fetch instant',
       /touchUnchangedLastSeen\(\s*supabase,\s*unchanged\.map\(\(row\) => row\.id\),\s*stats,\s*UPDATE_RETRY_DELAY_MS,\s*UNCHANGED_TOUCH_CHUNK,\s*source\.name,\s*sourceFetchedAt\s*\)/.test(src));
     // The stamp has to be taken before the fetch, not after the rows are in hand.
