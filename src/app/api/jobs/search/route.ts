@@ -1166,6 +1166,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const winCursor = activeCursor !== undefined ? activeCursor : cursor;
       const winFrom = activeFrom !== undefined ? activeFrom : from;
       /**
+       * The offset the bounded relation is given (26 Dec 2026).
+       *
+       * A bare page number is a position inside the list, and the bounded path applies no outer RANGE - it sets
+       * `queryShape = "relation-bounded"` and returns the function's page as it comes. So the position has to travel as
+       * an argument or it does not exist: the call passed `p_offset: anchorOffset`, which is 0 for every window read,
+       * and page 2 of a date-ordered pill pick answered page 1 - measured on build 7b62d9dbf38e, 25 of 25 ids
+       * identical between `?jobFunctionPill=Backend Engineer&sortBy=date&limit=25` and the same URL with `&page=2`.
+       * A repeat looks like data, which is worse than the 503 this path replaced.
+       *
+       * A cursor read keeps its own anchor: `anchorOffset` is the ladder's position below an anchor, and a request
+       * carrying a cursor has already moved the position, so offsetting it again would skip a page.
+       */
+      const barePageOffset = page > 1 && !cursorParam && winFrom > 0 ? winFrom : anchorOffset;
+      /**
        * Whether the job-function relation carries its own ORDER BY and LIMIT (26 Dec 2026).
        *
        * It only can when the order is the date order. The verified-first order's keyset is a three-branch rule that
@@ -1188,7 +1202,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
                 ? {
                     ...jobFunctionRelation,
                     p_limit: winLimit,
-                    p_offset: anchorOffset,
+                    p_offset: barePageOffset,
                     p_after_set: Boolean(winCursor),
                     p_after_posted_at: winCursor?.posted_at ?? null,
                     p_after_id: winCursor ? String(winCursor.id) : null,
