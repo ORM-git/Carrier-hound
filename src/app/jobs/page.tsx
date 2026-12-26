@@ -88,7 +88,7 @@ import {
   filterValuesLabel,
   salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
-import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
+import { floorCurrencyFromRequest } from "@/lib/salary/floorCurrency";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
@@ -565,7 +565,10 @@ function JobsPageInner() {
      India, a reader who picked nothing was on an INR feed with a dollar floor - #1477 back in through the new default,
      on the surface where the number decides which jobs pass. "all" passes through as it does in the feed, and the floor
      falls to its own default for it, which is today's behaviour for a worldwide reader. */
-  const salaryFloorCurrency = resolveFloorCurrency({
+  const [requestSearch] = useState(() => (typeof window !== "undefined" ? window.location.search : ""));
+  /* The request's own currency comes first (row 196): the route reads the floor in salaryMinCurrency, so the chip has to
+     format it in the same one, or a rupee floor shows a dollar sign. */
+  const salaryFloorCurrency = floorCurrencyFromRequest(requestSearch, {
     saved: preferences?.salaryCurrency,
     country: preferences?.country,
     countryCode: resolveFeedCountry(queryCountryCode, preferences?.countryCode),
@@ -580,7 +583,6 @@ function JobsPageInner() {
   // The request as it arrived. Read once, at first render: by the time the preferences read answers, the URL-sync
   // effect has already rewritten the URL without its parameters, so a guard that read window.location at seed time saw
   // an empty request and seeded the saved floor over the reader's own.
-  const [requestSearch] = useState(() => (typeof window !== "undefined" ? window.location.search : ""));
   const salaryFloorSeededRef = useRef(false);
   useEffect(() => {
     if (salaryFloorSeededRef.current || !preferences) return;
