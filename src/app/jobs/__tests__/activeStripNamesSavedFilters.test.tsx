@@ -86,6 +86,21 @@ describe("the Active row names every filter that is narrowing the list", () => {
     expect(s.getByText("Country (saved): IN")).toBeTruthy();
   });
 
+  // Owner's walk, 26 Dec: Clear all emptied the session and left the saved chips in the same row, so Clear all looked
+  // broken. They stay (a session button must not erase an account setting), and the row says so before them.
+  it("labels the saved chips as not cleared by Clear all", async () => {
+    await mount("/jobs?search=zzqqxxv");
+    const label = strip().getByTestId("active-saved-filter-label");
+    expect(label.textContent).toMatch(/saved preferences/i);
+    expect(label.textContent).toMatch(/not cleared by clear all/i);
+  });
+
+  it("shows no saved label when there is no saved preference on the row", async () => {
+    h.prefs = null as any;
+    await mount("/jobs?search=zzqqxxv");
+    expect(document.querySelector('[data-testid="active-saved-filter-label"]')).toBeNull();
+  });
+
   it("does not double-list a saved preference the reader has made explicit", async () => {
     // With country confirmed on the bar it is a session filter with its own removable chip; the panel does not list
     // it twice and neither does the row.
