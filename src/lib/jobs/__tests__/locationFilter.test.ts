@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LOCATION_OPTIONS } from "@/data/onboardingCategories";
-import { applyLocationPoolFilter, locationAdmitsRow, locationOrClause, normaliseLocationInput, resolveLocationFilter, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, locationAdmitsRow, locationMatchesPatterns, locationOrClause, normaliseLocationInput, resolveLocationFilter, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilters";
 
 /**
@@ -308,5 +308,34 @@ describe("the place rule is handed a resolved country code", () => {
     expect(
       locationAdmitsRow({ location: "KOTA BANDUNG, Jawa Barat, id", country_code: "ID" }, "Kota", resolvePlaceCountryCode("any"))
     ).toBe(true);
+  });
+});
+
+// Two picker values had no registry entry (26 Dec 2026): "Kolkata, West Bengal" and "Ahmedabad, Gujarat". An
+// unregistered city falls back to its own spelling, so a reader who picked Kolkata matched rows spelled "kolkata" and
+// nothing else - which is the 13 Dec failure in a smaller form, and silent. The cell names the row that failed.
+describe("a picker value with no registry entry would fall back to its own spelling", () => {
+  it("a Kolkata search finds a row stored as Calcutta", () => {
+    const resolved = resolveLocationFilter("Kolkata, West Bengal");
+    expect(resolved.patterns, "the registry resolves Kolkata to its own spellings").toContain("calcutta");
+    expect(
+      locationMatchesPatterns("Calcutta, West Bengal, India", resolved.patterns),
+      "a row that spells it Calcutta is found by a Kolkata search"
+    ).toBe(true);
+  });
+
+  it("an Ahmedabad search finds the misspelling and the Gujarati name", () => {
+    // 26 Dec 2026 (review): the first version of this cell only asserted that "Ahmedabad, Gujarat, India" matches, and
+    // that passes on main without any entry at all - the unregistered fallback uses the picker's own spelling, which is
+    // exactly this string. A green that cannot go red is not evidence. These two spellings are the ones Indian listings
+    // actually use, and neither is the picker's value, so only a registry entry can supply them.
+    const resolved = resolveLocationFilter("Ahmedabad, Gujarat");
+    expect(resolved.patterns, "the registry resolves Ahmedabad to its own spellings").toContain("ahemdabad");
+    expect(resolved.patterns, "and to the Gujarati name").toContain("amdavad");
+    expect(
+      locationMatchesPatterns("Ahemdabad, Gujarat, India", resolved.patterns),
+      "a row that spells it Ahemdabad is found by an Ahmedabad search"
+    ).toBe(true);
+    expect(locationMatchesPatterns("Amdavad, Gujarat, India", resolved.patterns)).toBe(true);
   });
 });

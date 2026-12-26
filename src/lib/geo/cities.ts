@@ -301,6 +301,26 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     coordinates: [80.2707, 13.0827],
     aliases: ['chennai', 'madras'],
   },
+  {
+    // A picker value with no entry here falls back to its own spelling and misses every other one (26 Dec 2026): the
+    // drawer offers "Kolkata, West Bengal" and "Ahmedabad, Gujarat", and neither city had an entry, so a reader who
+    // picked Kolkata matched rows spelled "kolkata" and nothing else. "calcutta" is the spelling that matters - it is
+    // the one Indian listings still use.
+    id: 'kolkata',
+    name: 'Kolkata',
+    countryCode: 'IN',
+    region: 'asia_pac',
+    coordinates: [88.3639, 22.5726],
+    aliases: ['kolkata', 'calcutta'],
+  },
+  {
+    id: 'ahmedabad',
+    name: 'Ahmedabad',
+    countryCode: 'IN',
+    region: 'asia_pac',
+    coordinates: [72.5714, 23.0225],
+    aliases: ['ahmedabad', 'ahemdabad', 'amdavad'],
+  },
 
   // APAC & Middle East
   {
