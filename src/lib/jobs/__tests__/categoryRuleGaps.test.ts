@@ -88,6 +88,16 @@ describe("the false friends each guard exists for", () => {
     expect(detectCategory("Federal Construction Quality Control Manager")).toBe("construction-trades");
   });
 
+  it("a label inside a parenthetical does not decide the category, and does not take the discipline with it", () => {
+    // 26 Dec 2026. An event label is dropped whole: deleting only the word "Event" would leave "Recruitment" deciding
+    // the row, which is the defect. A work-model or shift label is deleted word by word and the rest of the
+    // parenthetical is kept, because a mixed parenthetical carries the discipline the row belongs to.
+    expect(detectCategory("Customer Success Manager (Recruitment Event)")).toBe("customer-support");
+    expect(detectCategory("Quality Inspector (Remote, Welding)")).toBe("construction-trades");
+    expect(detectCategory("Project Lead (Silicon Engineering, Remote)")).toBe("engineering");
+    expect(detectCategory("Quality Inspector (Welding)")).toBe("construction-trades");
+  });
+
   it("a taxi driver is not a tax role", () => {
     // \btax\b is a whole word for exactly this reason.
     expect(detectCategory("Taxi Driver")).not.toBe("finance");
