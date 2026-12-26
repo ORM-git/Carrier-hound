@@ -6,7 +6,7 @@
 // goes back to a read per row: getLiveJobsByIds would not be called, and getLiveJobById would be.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
   apps: [] as any[],
@@ -71,5 +71,17 @@ describe("the tracker reads its badges in one request", () => {
     expect(asked.sort()).toEqual([1, 2, 3, 4, 5].map(uuid).sort());
     // The per-row read is what this replaced. If it comes back, the fan-out is back.
     expect(h.byId).not.toHaveBeenCalled();
+  });
+});
+
+// Row 191: a job saved as a Free reader is stored with the server's mask word in place of its employer.
+describe("a job that was saved while its employer was hidden", () => {
+  it("shows the employer when the live row has one, and Company hidden when it does not", async () => {
+    h.apps = h.apps.slice(0, 2).map((app) => ({ ...app, company: "Verified Employer" }));
+    h.byIds = vi.fn(async () => ({ [uuid(1)]: { id: uuid(1), company: "Acme Rockets" } }));
+    const { container } = render(<TrackerPage />);
+    await waitFor(() => expect(screen.getAllByText("Acme Rockets").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("Company hidden").length).toBeGreaterThan(0);
+    expect(container.innerHTML).not.toMatch(/verified employer/i);
   });
 });

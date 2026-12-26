@@ -314,7 +314,9 @@ describe("the ported globe builds and draws real cities", () => {
     expect(bucket, `route would answer 400 for city=${sent}`).not.toBeNull();
     expect(bucket!.id).toBe("sf-bay");
     await waitFor(() => expect(container.textContent).toContain("Senior Backend Engineer"), { timeout: 4000 });
-    expect(container.textContent).toContain("Verified Employer");
+    // Row 191: the route's mask word is not shown to a reader, and neither is it in the link's own name.
+    expect(container.textContent).toContain("Company hidden");
+    expect(container.innerHTML).not.toMatch(/verified employer/i);
   }, 30000);
 
   it("sends a value the route accepts for every pin, multi-word cities included", async () => {

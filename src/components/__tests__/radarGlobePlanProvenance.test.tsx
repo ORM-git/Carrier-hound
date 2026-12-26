@@ -94,3 +94,28 @@ describe("the Radar globe renders the Pro shape only for a definite Pro answer",
     await waitFor(() => expect(screen.queryByText("Free View")).toBeNull());
   });
 });
+
+// Row 191: "Verified Employer" is the word the server puts in place of a hidden employer. The drawer printed it, so a
+// masked row read as verified, and the label went away when the row became real on Pro.
+describe("a hidden employer is called hidden", () => {
+  const masked = { data: [{ ...FIXTURE_CARD, company: "Verified Employer", verified: false }] };
+  const open = async (isPro: boolean) => {
+    h.publicResult = async () => masked;
+    const view = render(<Radar isPro={isPro} />);
+    fireEvent.click(screen.getByRole("button", { name: /List$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Bangalore.*IN/ }));
+    await screen.findByText("Fixture role");
+    return view.container;
+  };
+
+  it("Free: the drawer says Company hidden, and never the mask word", async () => {
+    const drawer = await open(false);
+    expect(screen.getByText("Company hidden")).toBeTruthy();
+    expect(drawer.innerHTML).not.toMatch(/verified (employer|company)/i);
+  });
+
+  it("Pro: the same row shows its employer", async () => {
+    await open(true);
+    expect(await screen.findByText("Unlocked fixture")).toBeTruthy();
+  });
+});

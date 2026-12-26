@@ -41,6 +41,7 @@ import TrackerMatchBadge from "@/components/matcher/TrackerMatchBadge";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { getAuthUser } from "@/lib/auth/session";
 import { getLiveJobsByIds, type LiveJob } from "@/lib/jobs/service";
+import { companyLabel, radarCompanyName } from "@/lib/jobs/radarCompanies";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
@@ -202,7 +203,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
   // the name it had at save time, so a masked or renamed employer would stay wrong for ever. The stored
   // copy is the fallback for rows the live read has not answered for (or jobs that no longer exist).
   const liveCompany = (app: TrackedApplication): string =>
-    (app.jobId ? jobRows[app.jobId]?.company : "") || app.company;
+    radarCompanyName(app.jobId ? jobRows[app.jobId]?.company : "") ?? (app.company && companyLabel(app.company));
   const liveTitle = (app: TrackedApplication): string =>
     (app.jobId ? jobRows[app.jobId]?.title : "") || app.title;
 
@@ -1026,7 +1027,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <div>
                 <h3 className="text-base font-bold text-[#0F172A]">
-                  {activeNotesApp.company} Notes
+                  {liveCompany(activeNotesApp)} Notes
                 </h3>
                 <p className="text-xs text-[#475569]">{activeNotesApp.title}</p>
               </div>
