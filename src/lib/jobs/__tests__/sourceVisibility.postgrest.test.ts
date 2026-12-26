@@ -229,9 +229,14 @@ describe("source visibility under real PostgREST semantics", () => {
     // knows why they are unreachable. A re-record against the local PostgREST rig (RECORD=1) is the real fix and is an
     // open item: this environment has neither PostgREST nor Postgres, and rewriting recorded keys while keeping the old
     // responses would fabricate evidence.
-    const orphaned = Object.keys(recorded).filter((k) => k.includes("remote_scope.eq.worldwide"));
+    // Named by what they are - the exchanges nothing exercises any more - and then checked to be the dead clause, in
+    // decoded form because the keys are percent-encoded query strings. Matching the encoded text instead found one of
+    // the three and missed two, which is the kind of near-miss this assertion exists to avoid.
+    const orphaned = Object.keys(recorded).filter((k) => !used.has(k));
     expect(orphaned.length, "the three exchanges the dead clause exercised").toBe(3);
-    expect(Array.from(used).filter((k) => orphaned.includes(k)), "an orphaned exchange is not exercised").toEqual([]);
+    for (const k of orphaned) {
+      expect(decodeURIComponent(k), `an unexercised exchange is not the dead clause: ${k.slice(0, 160)}`).toContain("remote_scope.eq.worldwide");
+    }
     expect(sorted(Array.from(used))).toEqual(sorted(Object.keys(recorded).filter((k) => !orphaned.includes(k))));
   });
 });
