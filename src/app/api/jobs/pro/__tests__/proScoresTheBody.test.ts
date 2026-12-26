@@ -289,3 +289,16 @@ describe("#3659: a failed resume read is not a reader with no resume", () => {
     expect(job.scoreBasis).toBe("computed");
   });
 });
+
+// #3629, the shape the reader sees: a resume read that misses once gives a number on the card and null on the detail,
+// because the feed retries and the detail did not. Same reader, same row, same run.
+describe("#3629: the detail prints the number the card prints when the resume read misses once", () => {
+  it("matches the list's number after a single failed resume read", { timeout: 30000 }, async () => {
+    state.errorOnce.add("candidate_profiles");
+    const detail = await proDetail();
+    const listed = await proListRow();
+    expect(detail?.matchScore).not.toBeNull();
+    expect(detail.matchScore).toBe(listed.matchScore);
+    expect(detail.scoreBasis).toBe("computed");
+  });
+});
