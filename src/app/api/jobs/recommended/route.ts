@@ -2674,6 +2674,11 @@ async function getHandler(
         // full pool read for rows of the same shape, still without description. Serve the rows in hand the way the
         // re-read's own failure branch does: stored inputs score from them, the rest from their title. Nothing is dropped.
         serverTiming.push('leanpoolretry;dur=0;desc="skipped on pool-cache hit"');
+        // Named in the response, not only in a timing header (26 Dec). On a Pro free-text search the re-read this
+        // replaces would have widened its OR to description matches, so the cached pool can be a smaller match set than
+        // the same request returned before. A timing mark is not something a reader sees, so the skip is named where
+        // every other relaxation is named and the page can say something gave way.
+        degradedReason = "lean-text-skip";
         poolOutcome = {
           kind: "ok",
           result: {
