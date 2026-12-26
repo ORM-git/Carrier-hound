@@ -245,14 +245,13 @@ describe("row 421: a verified-first cursor keeps its anchor for the shapes skip 
     expect(ids).toEqual(order.slice(2, 2 + PAGE));
   });
 
-  // NOT YET DRIVEABLE: the request answers 400 in this harness before any cursor is read - the excluded-skills gate
-  // wants something this fake does not provide. The shape is unexercised until that gate is satisfied in the test.
-  it.skip("excluded skills: the same cursor still continues exactly after its anchor", async () => {
+  it("excluded skills: the same cursor still continues exactly after its anchor", async () => {
     process.env.EXCLUDED_SKILLS_KEYS_FLAG = "true";
     try {
       const rows = state.tables.jobs;
       const expected = rowsAfterAnchor(rows, uid(4), PAGE);
-      const { status, ids } = await continuation(verifiedCursorAt(4, 2), "&excludedSkills=Python");
+      // The param is a JSON array of skill names (parseExcludedSkillParams), not a bare word.
+      const { status, ids } = await continuation(verifiedCursorAt(4, 2), `&excludedSkills=${encodeURIComponent('["Python"]')}`);
       expect(status).toBe(200);
       expect(ids).toEqual(expected);
     } finally {
