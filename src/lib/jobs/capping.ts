@@ -104,8 +104,8 @@ export function companyCapKey(job: {
  * `hasMore` says whether the capped set continues past them - which is what hasNextPage has to answer, because a
  * promise of another page has to be a promise about rows that will be served.
  *
- * The rows this drops are not deferred to a later page: the cap's promise is "at most maxPerCompany of this employer
- * on a page", and a walk that served them later would just be the flood one page down.
+ * This function only drops. The promise is "at most maxPerCompany of this employer on a page", so a caller that walks a
+ * reader's own filters has to serve the dropped rows on later pages, under the same limit, or they are lost (row 271).
  */
 export function capJobsPerCompanyPage<T extends {
   company?: string | null;
@@ -126,6 +126,36 @@ export function capJobsPerCompanyPage<T extends {
     survivors.push(job);
   }
   return { page: survivors.slice(0, pageSize), hasMore: survivors.length > pageSize };
+}
+
+/**
+ * The same page, for a walk that must not lose what the cap takes off it (row 271).
+ *
+ * The walk's anchor becomes the page's last row, so every dropped row above that row has to be retained by the caller.
+ * `room` is how many it can still take and `canHold` says which. A row that would leave an unretainable one above it is
+ * not taken: the page ends before it, and the next page reads on from there with fresh counts. The first row is always
+ * taken, so a page over a non-empty list always advances. `rest` is true when rows below the page are left in `jobs`.
+ */
+export function capPageHolding<T extends Parameters<typeof companyCapKey>[0]>(
+  jobs: T[], maxPerCompany: number, pageSize: number, room: number, canHold: (job: T) => boolean
+): { page: T[]; held: T[]; rest: boolean; stopped: boolean } {
+  const page: T[] = [];
+  const held: T[] = [];
+  let dropped: T[] = [];
+  let reached = 0;
+  const counts = new Map<string, number>();
+  for (let i = 0; i < jobs.length && page.length < pageSize; i++) {
+    const key = companyCapKey(jobs[i]);
+    const used = counts.get(key) ?? 0;
+    if (key && used >= maxPerCompany) { dropped.push(jobs[i]); continue; }
+    if (dropped.length > 0 && (held.length + dropped.length > room || !dropped.every(canHold))) return { page, held, rest: true, stopped: true };
+    held.push(...dropped);
+    dropped = [];
+    counts.set(key, used + 1);
+    page.push(jobs[i]);
+    reached = i + 1;
+  }
+  return { page, held, rest: reached < jobs.length, stopped: false };
 }
 
 /** Server-only env var holding the HMAC key for companyGroupId. Never use a NEXT_PUBLIC_ name. */

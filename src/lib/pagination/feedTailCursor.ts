@@ -36,6 +36,11 @@ export interface FeedTailCursor {
    * resume: `at` and `id` stay the position. Only a signed cursor carries it, and only when there is such a row.
    */
   served?: string[];
+  /**
+   * Strict rows the per-company limit kept off the pages above `at`/`id`, as the same short names (row 271). They are
+   * served when nothing strict is left below the anchor. Only a signed cursor carries it.
+   */
+  held?: string[];
 }
 
 const FEED_TAIL_TAG = "t1";
@@ -44,7 +49,12 @@ const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
 /** The names a cursor may carry: 8 characters each, so 100 of them keep the query string under 1,000 characters. */
 export const FEED_TAIL_SERVED_MAX = 100;
-const FEED_TAIL_SERVED = new RegExp(`^(?:[0-9a-f]{8}){1,${FEED_TAIL_SERVED_MAX}}$`);
+/** shortcut: 200 held names, 1,600 characters. A longer list loses its oldest rows; raise it if a live list needs more. */
+export const FEED_TAIL_HELD_MAX = 200;
+const FEED_TAIL_NAMES = new RegExp(`^((?:[0-9a-f]{8}){0,${FEED_TAIL_SERVED_MAX}})(?:-((?:[0-9a-f]{8}){1,${FEED_TAIL_HELD_MAX}}))?$`);
+/** The names segment: `served`, then `-held` when there is any. Empty when there is neither. */
+export const namesSegment = (c: FeedTailCursor): string =>
+  (c.served ?? []).join("") + (c.held?.length ? `-${c.held.join("")}` : "");
 /** The rung segment's own separator: `category~<ts>~<uuid>`. It cannot collide with "|", so the field count holds. */
 const RUNG_ANCHOR_SEP = "~";
 
@@ -68,12 +78,13 @@ export function encodeFeedTailCursor(c: FeedTailCursor): string {
 
 export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
   if (!raw || typeof raw !== "string") return null;
-  // 6 parts is a signed cursor that also names served rows: read the other five as always.
+  // 6 parts is a signed cursor that also names rows: read the other five as always.
   const six = raw.split("|");
   if (six.length === 6) {
-    const [served] = six.splice(4, 1);
-    const rest = FEED_TAIL_SERVED.test(served) ? parseFeedTailCursor(six.join("|")) : null;
-    return rest && { ...rest, served: served.match(/.{8}/g)! };
+    const [names] = six.splice(4, 1);
+    const [, served, held] = (names && FEED_TAIL_NAMES.exec(names)) || [];
+    const rest = served === undefined ? null : parseFeedTailCursor(six.join("|"));
+    return rest && { ...rest, ...(served ? { served: served.match(/.{8}/g)! } : {}), ...(held ? { held: held.match(/.{8}/g)! } : {}) };
   }
   // A cursor that travels through a URL or a query parser can arrive with the timestamp's "+" turned into a space.
   // Rejecting that read as "no cursor" and silently serving page one again is how a feed repeats itself, so the

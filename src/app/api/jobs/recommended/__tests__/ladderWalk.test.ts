@@ -12,12 +12,13 @@
 // Mocked Supabase only (same evaluation approach as route.test.ts and tierContinuation.test.ts); never a real database.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
-import { parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { FEED_TAIL_HELD_MAX, FEED_TAIL_SERVED_MAX, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { feedCursorSecret, servedKey, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 import { isCompanyMarkRead as isCompanyMark } from "./jobsReadLabel";
 
 afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failRead: null as null | ((size: number) => boolean) }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -40,6 +41,7 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
+      if (table.startsWith("jobs") && !isCompanyMarkRead && range && state.failRead?.(range[1] - range[0] + 1)) return { data: null, error: { message: "read failed" } };
       if (range) data = data.slice(range[0], range[1] + 1);
       return { data, error: null };
     };
@@ -376,6 +378,117 @@ describe("a rung keeps its walk until its own read runs dry", () => {
     expect(pages.flatMap((p) => p.ids), render(pages)).toHaveLength(1 + 60);
     expect(pages.at(-1)!.hasNextPage).toBe(false);
   });
+
+  // Row 271: the cap took these rows off a page and the cursor then moved past them, so the feed ended without them.
+  it.each([[2, "half the jobs from two employers"], [6, "half the jobs from six employers"], [1, "half the jobs from one employer"]])(
+    "serves every matching job, and three to an employer on each page (%s: %s)",
+    async (big) => {
+      const rows = Array.from({ length: 150 }, (_, i) => {
+        const co = i % 2 ? `big${((i - 1) / 2) % big}` : `co${i}`;
+        return job(UID(300 + i), { title: "Content Writer", category: "writing", ...india, company: co, company_id: co, posted_at: at(i) });
+      });
+      serve(rows);
+      const pages = await walk("&location=India&category=writing", { pageSize: 25, max: 60 });
+      expectHonestPages(pages);
+      expect(pages.flatMap((p) => p.ids), render(pages)).toHaveLength(150);
+      const employer = new Map(rows.map((r: any) => [r.id, r.company_id]));
+      for (const p of pages) {
+        const count = new Map<string, number>();
+        for (const id of p.ids) count.set(employer.get(id)!, (count.get(employer.get(id)!) ?? 0) + 1);
+        expect(Math.max(0, ...count.values()), render(pages)).toBeLessThanOrEqual(3);
+      }
+      expect(pages.at(-1)!.nextCursor).toBeNull();
+    },
+    30000,
+  );
+
+  // The held list is full long before these walks end. Nothing may be lost for that, wherever the employer's jobs are.
+  const writers = (n: number, employer: (i: number) => string | null) => Array.from({ length: n }, (_, i) =>
+    job(UID(300 + i), { title: "Content Writer", category: "writing", ...india, company: employer(i) ?? `co${i}`, company_id: employer(i) ?? `co${i}`, posted_at: at(i) }));
+  /** The walk as the page makes it: it stops when a page promises no other. Each row once, three to an employer a page. */
+  const walkAll = async (rows: any[], beforePage: (held: number) => void = () => {}) => {
+    serve(rows);
+    const employer = new Map(rows.map((r: any) => [r.id, r.company_id]));
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    let peak = 0;
+    for (let n = 0; n < 400; n++) {
+      beforePage(cursor ? parseFeedTailCursor(cursor)?.held?.length ?? 0 : 0);
+      const p: Page = await onePage("&location=India&category=writing", cursor, 25);
+      const count = new Map<string, number>();
+      for (const id of p.ids) count.set(employer.get(id)!, (count.get(employer.get(id)!) ?? 0) + 1);
+      expect(Math.max(0, ...count.values())).toBeLessThanOrEqual(3);
+      ids.push(...p.ids);
+      if (!p.hasNextPage) break;
+      // An answer that promises more and carries no cursor asks for the same page again.
+      cursor = p.nextCursor ?? cursor;
+      peak = Math.max(peak, parseFeedTailCursor(cursor!)?.held?.length ?? 0);
+    }
+    return { missing: rows.filter((r: any) => !ids.includes(r.id)).length, repeated: ids.length - new Set(ids).size, peak };
+  };
+  it.each([
+    ["70% of 450 jobs from one employer", 450, 500, (i: number) => (i % 10 < 7 ? "big" : null)],
+    ["90% of 300 jobs from one employer", 300, 500, (i: number) => (i % 10 ? "big" : null)],
+    ["260 jobs in a row from one employer, first in the list", 300, 500, (i: number) => (i < 260 ? "big" : null)],
+    ["260 jobs in a row from one employer, inside the list", 320, 500, (i: number) => (i >= 30 && i < 290 ? "big" : null)],
+    ["500 jobs over a pool of 125, 70% from one employer", 500, 25, (i: number) => (i % 10 < 7 ? "big" : null)],
+  ])("serves every matching job once when more are held back than it can name or find (%s)", async (_name, n, pool, employer) => {
+    process.env.RECOMMENDED_POOL_ROWS = String(pool);
+    try {
+      const { missing, repeated, peak } = await walkAll(writers(n, employer));
+      expect({ missing, repeated }).toEqual({ missing: 0, repeated: 0 });
+      expect(peak).toBeLessThanOrEqual(FEED_TAIL_HELD_MAX);
+    } finally { delete process.env.RECOMMENDED_POOL_ROWS; }
+  }, 90000);
+
+  it("serves a held job that newer jobs pushed out of the pool", async () => {
+    process.env.RECOMMENDED_POOL_ROWS = "25"; // and the 100 rows that a country read adds
+    const rows = writers(100, (i) => (i % 2 ? "big" : null));
+    const newer = Array.from({ length: 200 }, (_, i) =>
+      job(UID(900 + i), { title: "Content Writer", category: "writing", ...india, company: `new${i}`, company_id: `new${i}`, posted_at: at(-1 - i) }));
+    let arrived = false;
+    try {
+      const { missing } = await walkAll(rows, (held) => {
+        if (held < 30 || arrived) return;
+        arrived = true;
+        serve([...newer, ...rows]);
+      });
+      expect([arrived, missing]).toEqual([true, 0]);
+    } finally { delete process.env.RECOMMENDED_POOL_ROWS; }
+  }, 30000);
+
+  it.each([["while it holds jobs back", 1], ["while it serves the held jobs", -1]])("a pool read that fails %s loses none", async (_name, direction) => {
+    let failed = 0;
+    let before = 0;
+    try {
+      const { missing } = await walkAll(writers(150, (i) => (i % 2 ? "big" : null)), (held) => {
+        // Every read of the pool's size fails, for two pages.
+        state.failRead = held > 10 && (held - before) * direction >= 0 && failed < 2 ? (size) => size >= 200 : null;
+        if (state.failRead) failed++;
+        before = held;
+      });
+      expect([failed, missing]).toEqual([2, 0]);
+    } finally { state.failRead = null; }
+  }, 60000);
+
+  it("the route accepts the largest cursor it can mint: 200 held names and 100 served ones", async () => {
+    // 25 newer rows that no cursor names, then the 200 held rows. A refused cursor reads as no cursor and serves the 25.
+    const rows = Array.from({ length: 225 }, (_, i) =>
+      job(UID(300 + i), { title: "Content Writer", category: "writing", ...india, company: `co${i}`, company_id: `co${i}`, posted_at: at(i) }));
+    serve(rows);
+    const held = rows.slice(25);
+    const position = { at: "2020-01-01T00:00:00.123456+00:00", id: UID(1) };
+    const served = Array.from({ length: FEED_TAIL_SERVED_MAX }, (_, i) => servedKey(`served-${i}`));
+    const largest = await signFeedTailCursor({ ...position, served, held: held.map((r: any) => servedKey(r.id)) }, feedCursorSecret());
+    expect(parseFeedTailCursor(largest)!.held).toHaveLength(FEED_TAIL_HELD_MAX);
+    const page = await onePage("&location=India&category=writing", largest, 25);
+    expect(page.ids).toEqual(held.slice(0, 25).map((r: any) => r.id));
+    expect(page.hasNextPage).toBe(true);
+    // The page after it is minted from this one: the same position and served names, and the 175 held rows that are left.
+    expect(parseFeedTailCursor(page.nextCursor!)).toMatchObject({ ...position, served, held: held.slice(25).map((r: any) => servedKey(r.id)) });
+    const refused = await onePage("&location=India&category=writing", `${largest.slice(0, -1)}${largest.endsWith("0") ? "1" : "0"}`, 25);
+    expect(refused.ids).toEqual(rows.slice(0, 25).map((r: any) => r.id));
+  }, 30000);
 
   it("obeys the per-company cap on every page of the rung", async () => {
     const rows = Array.from({ length: 40 }, (_, i) =>
