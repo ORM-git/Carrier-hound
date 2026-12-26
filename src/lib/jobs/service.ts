@@ -974,6 +974,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
         if (company && company.trim() && company.toLowerCase() !== "all") recParams.set("company", company.trim());
         if (search && search.trim()) recParams.set("search", search.trim());
+        // The reader's own sort (26 Dec 2026). The route has to be told which order to build: it never read a sort at
+        // all, so `newest` and `match` asked the same question and the page re-ordered the twenty-five rows it had.
+        // Sent in the server's own vocabulary (`sort`), not the client's (`sortBy`), which the search route uses.
+        if (sortBy) recParams.set("sort", sortBy);
 
         // A failed request is a retryable error, never a silently unpersonalized or empty feed.
         // The stall guard bounds the wait: a hung request becomes the same retryable degraded
