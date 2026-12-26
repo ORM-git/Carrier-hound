@@ -4,6 +4,8 @@ import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWi
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedRawScore } from "@/lib/jobs/displayScore";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
+import { loadResumeProfileForRankingWithOutcome } from "@/lib/onboarding/resumeParse";
+import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { NextResponse } from "next/server";
 import { displaySumScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
@@ -242,10 +244,17 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
 //
 // Only a row with no score at all (no answers to score against) stays null. scoreBasis names which case this is, the
 // same word the recommended route sends and the card reads through scoreIsComputed.
-function proScoreFields(row: any, answers: Awaited<ReturnType<typeof loadDisplayScoreAnswers>>, scoredAt: number) {
+function proScoreFields(
+  row: any,
+  answers: Awaited<ReturnType<typeof loadDisplayScoreAnswers>>,
+  scoredAt: number,
+  /** The resume read did not answer, so a null here is a failure and not a fact about the reader (#3659). */
+  resumeReadFailed = false,
+) {
   const raw = sharedRawScore(row, answers, true, scoredAt);
   const matchScore = raw == null ? null : displaySumScore(raw);
-  return { matchScore, scoreBasis: scoreBasisOf(matchScore) };
+  const scoreBasis = matchScore == null && resumeReadFailed ? ("read-failed" as const) : scoreBasisOf(matchScore);
+  return { matchScore, scoreBasis };
 }
 
 export async function GET(req: Request) {
@@ -278,9 +287,29 @@ export async function GET(req: Request) {
       answers: null,
       currency: undefined,
     };
+    // The resume profile is read HERE, once, with the feed's second chance, and passed in (#3659). The builder used to
+    // issue this read itself, which left the detail with no retry and no way to say a failed read was a failure: a
+    // reader whose profile did not arrive was shown the same "no score" as a reader who has no resume at all.
+    let resumeProfile: Awaited<ReturnType<typeof loadResumeProfileForRankingWithOutcome>>["profile"] = null;
+    let resumeReadFailed = false;
+    let resumeLoadStarted = false;
+    const loadResumeOnce = async () => {
+      if (resumeLoadStarted) return;
+      resumeLoadStarted = true;
+      if (!isOnboardingStep2EnabledServer(cfEnv)) return;
+      let outcome = await loadResumeProfileForRankingWithOutcome(supabaseAdmin, authCheck.user.id);
+      if (outcome.failed) {
+        // One retry, exactly as the feed retries a read that missed its budget: scoring a row needs nothing from a
+        // slow store, and a second attempt is cheap next to telling a paid reader they have no resume.
+        outcome = await loadResumeProfileForRankingWithOutcome(supabaseAdmin, authCheck.user.id);
+      }
+      resumeProfile = outcome.profile;
+      resumeReadFailed = outcome.failed;
+    };
     const applyPreferences = async (preferenceRow: Awaited<ReturnType<typeof loadProPreferenceRow>>) => {
+      await loadResumeOnce();
       const fromRow = preferenceRow.ok
-        ? { answers: await loadDisplayScoreAnswers(supabaseAdmin, authCheck.user.id, cfEnv, { row: preferenceRow.row }), currency: salaryCurrencyFromRow(preferenceRow.row) }
+        ? { answers: await loadDisplayScoreAnswers(supabaseAdmin, authCheck.user.id, cfEnv, { row: preferenceRow.row, resumeProfile }), currency: salaryCurrencyFromRow(preferenceRow.row) }
         : { answers: await loadDisplayScoreAnswers(supabaseAdmin, authCheck.user.id, cfEnv), currency: await readSalaryCurrency(supabaseAdmin, authCheck.user.id) };
       resolved.answers = fromRow.answers;
       // Convert only when the caller or the saved preference names a currency that is not the default 'USD'.
@@ -333,7 +362,7 @@ export async function GET(req: Request) {
           // at all and printed a different number here than /api/jobs/search printed for the same job. The map was
           // already in hand; it was applied to the returned object one line too late.
           const scoredRow = resolvedDesc === j.description ? j : { ...j, description: resolvedDesc };
-          const unlockScoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt);
+          const unlockScoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt, resumeReadFailed);
           return {
             ...j,
             applyDestination: classifyApplyDestination(j.apply_url),
@@ -399,7 +428,7 @@ export async function GET(req: Request) {
     // resolver supplied the text for the returned object; the score, the revision and the breakdown were still made
     // from the raw row, whose column is empty on most rows, so the detail printed a lower number than the card.
     const scoredRow = scoreInputRow(row, descMap.get(job.id));
-    const scoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt);
+    const scoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt, resumeReadFailed);
     const formattedJob = {
       ...job,
       companyProfile: job.company_id ? profileMap.get(job.company_id) || null : null,
@@ -482,11 +511,21 @@ export async function POST(req: Request) {
       preferenceRow = data ?? null;
     } catch {}
 
+    // Same explicit read and one retry as GET (#3659), so a failed read here is a failure and not a reader who has
+    // no resume. The builder issues no resume read of its own once it is handed the profile.
+    let resumeProfile: Awaited<ReturnType<typeof loadResumeProfileForRankingWithOutcome>>["profile"] = null;
+    let resumeReadFailed = false;
+    if (isOnboardingStep2EnabledServer(await getCfEnv())) {
+      let outcome = await loadResumeProfileForRankingWithOutcome(supabaseAdmin, authCheck.user.id);
+      if (outcome.failed) outcome = await loadResumeProfileForRankingWithOutcome(supabaseAdmin, authCheck.user.id);
+      resumeProfile = outcome.profile;
+      resumeReadFailed = outcome.failed;
+    }
     const displayAnswers = await loadDisplayScoreAnswers(
       supabaseAdmin,
       authCheck.user.id,
       await getCfEnv(),
-      preferenceRow ? { row: preferenceRow } : undefined,
+      preferenceRow ? { row: preferenceRow, resumeProfile } : undefined,
     );
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
@@ -526,7 +565,7 @@ export async function POST(req: Request) {
       const resolvedDesc = descriptionRead.text;
       // Same rule on the list branch: the number is computed from the body the card shows, not from the column.
       const scoredRow = resolvedDesc === j.description ? j : { ...j, description: resolvedDesc };
-      const listScoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt);
+      const listScoreFields = proScoreFields(scoredRow, displayAnswers, scoredAt, resumeReadFailed);
       return {
         ...j,
         applyDestination: classifyApplyDestination(j.apply_url),
