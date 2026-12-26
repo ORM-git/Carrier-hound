@@ -25,7 +25,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { eligibilityIndexedFilter } from "@/lib/jobs/eligibilityPredicate";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
-import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { salaryForDisplay } from "@/lib/salary/parser";
 import { readStoredDescriptions, resolveDescriptionRead, scoreInputRow, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -727,7 +727,7 @@ export async function cheapDegradedResponse(
         scoreRevision: rowScore === null ? null : scoreInputRevision(scoredRowOf(row), proShape, scoredAt, scoreAnswers),
         scoreBasis: scoreBasisOf(rowScore),
       };
-      const salaryText = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "";
+      const salaryText = salaryForDisplay(row) || "";
       const descriptionRead = resolveDescriptionRead(row.description, descMap.get(String(row.id)));
       return withLockedFields(proShape ? {
       id: row.id,
@@ -736,8 +736,8 @@ export async function cheapDegradedResponse(
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
-      salary: formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "",
-      salary_display: formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null,
+      salary: salaryForDisplay(row) || "",
+      salary_display: salaryForDisplay(row),
       salary_original: null,
       category: row.category || "other",
       remote: Boolean(row.remote),

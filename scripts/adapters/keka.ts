@@ -2,7 +2,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { DESCRIPTION_STORE_CHARS, cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate, parseSalary } from '../utils/sanitizer';
 
 // Live since before 2026-12-10: 81 configured boards, 77 answering, 1,439 postings in the 10 Dec health file. The earlier
 // "DRAFT, owner-gated, flag OFF" header was stale and cost a reader an hour on 2026-12-12; if this ever stops being true,
@@ -65,6 +65,11 @@ export class KekaAdapter implements SourceAdapter {
       const location = cleanText(locs.join('; ') || 'Unspecified');
       const remote = detectRemote(title, location); // no work-mode field in this feed
       const url = `https://${tenant}.keka.com/careers/jobdetails/${id}`;
+      // Rupee text only: the parser refuses an amount that cannot be yearly pay, and it does not know the Gulf currencies.
+      // The numbers serve the salary filter. The text names no period, so none is stored and the card keeps the text (row 221).
+      const pay = /^\s*(?:INR\b|₹|Rs\b)/i.test(j.salaryRangeFormat || '')
+        ? parseSalary(j.salaryRangeFormat, { title, location, isExplicitSalaryField: true })
+        : null;
       out.push({
         source: 'keka',
         source_type: 'ats',
@@ -83,10 +88,10 @@ export class KekaAdapter implements SourceAdapter {
         descriptionFull: cleanDescriptionForExtraction(j.description),
         apply_url: url,
         source_url: url,
-        salary_text: j.salaryRangeFormat || null, // formatted text only: period and units are not reliable
-        salary_min: null,
-        salary_max: null,
-        currency: null as any,
+        salary_text: j.salaryRangeFormat || null,
+        salary_min: pay?.salary_min ?? null,
+        salary_max: pay?.salary_max ?? null,
+        currency: (pay?.salary_min != null ? 'INR' : null) as any,
         salary_period: null as any,
         category: source.category || detectCategory(title, [j.departmentName || '']),
         posted_at: normalizeDate(j.publishedOn),

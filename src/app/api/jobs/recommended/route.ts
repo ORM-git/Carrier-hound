@@ -44,7 +44,7 @@ import {
 import { resolveFeedEntitlement } from "@/lib/jobs/feedEntitlement";
 import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
-import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { salaryForDisplay } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
@@ -4535,7 +4535,8 @@ async function getHandler(
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
-      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      // The helper needs the row's address to recognise Keka when the read carries no source.
+      const originalSalary = salaryForDisplay({ ...row, apply_url: row.apply_url ?? openRowApplyUrlById.get(String(row.id)) });
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {
