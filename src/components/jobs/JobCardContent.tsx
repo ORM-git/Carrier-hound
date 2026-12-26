@@ -659,15 +659,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       // without contradicting the ring.
                                       const tier = matchTier(cardScore);
                                       const verdict = tier ? MATCH_TIER_CARD_LABEL[tier] : null;
-                                      // Owner, 21 Dec (option (a) with a stated floor): when the number is the display
-                                      // minimum rather than the measured sum, the card says so. An unstated floor is what
-                                      // would invert the order - a rejected 35 above a genuine 16 - and a stated one is a
-                                      // route from the explanation to the number.
-                                      const floored = job.matchBreakdown?.floorApplied === true;
                                       return (
                                         <>
                                           {verdict ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div> : null}
-                                          {floored ? <div data-testid="card-score-floor" className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 mt-0.5">minimum</div> : null}
                                         </>
                                       );
                                     })()}
@@ -771,10 +765,6 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW</span>
                                       ) : mobileVerdict ? (
                                         <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">{mobileVerdict}</span>
-                                      ) : null}
-                                      {/* Same rule as the laptop panel: a floored number says it is a minimum. */}
-                                      {job.matchBreakdown?.floorApplied === true ? (
-                                        <span data-testid="mobile-card-score-floor" className="text-[8px] font-semibold uppercase tracking-wider text-[#94A3B8] leading-none">minimum</span>
                                       ) : null}
                                     </div>
                                     );
