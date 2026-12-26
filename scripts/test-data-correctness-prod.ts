@@ -545,7 +545,9 @@ async function runHermeticTests() {
     ["Real Estate Agent", "sales"],
     ["Security Guard", "other"],
     ["Security Officer", "other"],
-    ["Social Worker", "other"],
+    // 26 Dec 2026: a social worker is a healthcare and social assistance role, not `other`. The classifier already
+    // returns healthcare; the expectation was the stale half.
+    ["Social Worker", "healthcare"],
     ["Project Manager Construction", "construction-trades"],
     ["School Counselor", "education"],
     ["Mental Health Counselor", "healthcare"],
@@ -559,7 +561,9 @@ async function runHermeticTests() {
     ["Financial Software Engineer", "engineering"],
     ["Accounting Software Developer", "engineering"],
     ["Air Traffic Controller", "logistics"],
-    ["Crew Member", "other"],
+    // 26 Dec 2026: a crew member is a retail/food-service role and the classifier has always said retail here; the
+    // expectation was stale. Same shape as Social Worker below.
+    ["Crew Member", "retail"],
     ["Video Editor", "design"],  // owner: Hearst visual roles -> design
     ["Technical Host", "other"],
     ["Pilot Plant Operator", "other"],
@@ -585,6 +589,10 @@ async function runHermeticTests() {
     ["Event and Venue General Manager", "hospitality"],
     ["Associate Director Congresses and Events", "hospitality"],
     ["Manager Projects and Events", "hospitality"],
+    // 26 Dec 2026: KNOWN CLASSIFIER DEFECT, fixture left as the correct expectation. "Customer Success Manager" alone
+    // returns customer-support; the "(Recruitment Event)" suffix - an event label a board appended to the title, not a
+    // role word - moves it to hr, because "recruitment" is read out of the parenthetical. The fixture is right and the
+    // classifier is wrong, so this line stays red until the classifier ignores an event label in a title suffix.
     ["Customer Success Manager (Recruitment Event)", "customer-support"],
     ["Game Producer Cosmetics & Events", "other"],
     ["Logistics Security & Loss Prevention Manager", "logistics"],
