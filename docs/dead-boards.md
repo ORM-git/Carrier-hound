@@ -76,6 +76,27 @@ the specific API targets, not the employers. Existing jobs, the dead-target base
 | `drivewealth` | `drivewealth` | `companies-phase2.json` | greenhouse | 404 on the same board token |
 | `goodwin` | `greenhouse-goodwin` | `companies-scheduled.json` | greenhouse | 404 |
 
+## Removed 2026-12-26 (404 on every attempt, re-checked against the board API)
+
+Source-health run 56 (2026-12-26T17:46:08Z) flagged these as enabled targets that failed on every attempt. Each was
+then requested directly from the canonical Ashby posting API (`https://api.ashbyhq.com/posting-api/job-board/<token>`)
+on 2026-12-26 and answered 404, so the board is gone rather than blocked. None of the six has a board on another
+provider: no greenhouse, lever, bamboohr or workable entry exists for the same target.
+
+| Slug | Id it had | Config it was removed from | Type | Status seen |
+| --- | --- | --- | --- | --- |
+| `sabi` | `ashby-sabi` | `companies-scheduled.json` | ashby | 404 |
+| `riseguide` | `ashby-riseguide` | `companies-scheduled.json` | ashby | 404 |
+| `puzzle-consulting-services` | `ashby-puzzle-tech` | `companies-scheduled.json` | ashby | 404 |
+| `payabli` | `ashby-payabli` | `companies-scheduled.json` | ashby | 404 - recorded in the 16 Dec section above and re-added by `f92c8dce9` (21 Dec), removed again here |
+| `dapster` | `ashby-dapster` | `companies-scheduled.json` | ashby | 404 |
+| `mexdigital` | `ashby-multibank-group` | `companies-scheduled.json` | ashby | 404 |
+
+Three further targets in the same run - `personio-bbdo-germany`, `recruitee-ace-company` and
+`breezy-zeus-fire-and-security` - are **not** removed in this section: their endpoints are not the Ashby API, so a
+404 from a guessed URL would not be evidence. Each is checked against its own adapter's URL and removed in the wave-2
+section below.
+
 ## Re-homed, not removed (the board answers on another host)
 
 | Slug | Id | Was | Now | Status seen 2026-12-16 |
