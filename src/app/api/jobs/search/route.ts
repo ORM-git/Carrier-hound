@@ -1077,6 +1077,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // position to continue from, and the cursor for it is this row. Without it a dropped rung would either end the walk or
     // claim a next page with no cursor to ask for (18 Dec).
     let scanLastRawCursor: { posted_at: string | null; id: string | number; verified?: boolean | null } | null = null;
+    // Set when the scan stopped because a window repeated rows it already had: the strict set goes no further.
+    let strictHandedOver = false;
     const ladderBudgetLeftMs = () =>
       scanDeadlineAt !== null
         ? scanDeadlineAt - Date.now()
@@ -1154,6 +1156,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // rung that gives it away has to build its query WITHOUT it - the same rule the feed applies with `dropJobFunction`.
     // Declared here rather than threaded through eight positional arguments: the builder reads it, one call site sets it.
     let rungDropsJobFunction = false;
+    // Set only while the walk asks which rows an earlier state served. Those rows already came out of the job-function or
+    // industry relation, and the bounded relation would answer with its own first page, so that read asks the table.
+    let membershipRead = false;
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -1173,7 +1178,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // and a sort of the matches, instead of the primary-key lookup it is asking for.
       noOrder = false
     ) => {
-      const relationRpc = industryActive || Boolean(jobFunctionRelation);
+      const relationRpc = !membershipRead && (industryActive || Boolean(jobFunctionRelation));
       // The page this read is for, computed here rather than at the tail (26 Dec 2026): the bounded job-function
       // relation takes its limit and its keyset anchor as ARGUMENTS, and it is called before the tail runs. Same three
       // expressions the tail used, moved up, so every other path reads exactly what it read before.
@@ -1218,14 +1223,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
         industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
       });
-      const boundedRelation = Boolean(jobFunctionRelation) && (!matchLeadsWithVerified() || skipVerifiedOrder);
-      let query = (industryActive
+      const boundedRelation = !membershipRead && Boolean(jobFunctionRelation) && (!matchLeadsWithVerified() || skipVerifiedOrder);
+      let query = (relationRpc && industryActive
         ? (supabaseAdmin as any).rpc(
             INDUSTRY_FILTER_RPC,
             { p_include: industryInclude, p_exclude: industryExclude, p_type_include: companyTypesInclude, p_type_exclude: companyTypesExclude },
             countMode ? { count: countMode } : undefined
           )
-        : jobFunctionRelation
+        : relationRpc && jobFunctionRelation
           ? (supabaseAdmin as any).rpc(
               JOB_FUNCTION_FILTER_RPC,
               boundedRelation
@@ -1633,6 +1638,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     } else if (needsSkillsForExclusion) {
       rowsCache = { hit: null, store: async () => {} };
       dbTiming.rowsCacheState = "skipped-exclusion";
+    } else if ((cursor?.rung ?? 0) > 0) {
+      // The strict rows below a rung's anchor are not this page, so they are neither read from the store nor put in it.
+      rowsCache = { hit: null, store: async () => {} };
+      dbTiming.rowsCacheState = "skipped-rung";
     } else {
       rowsCache = await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
         tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
@@ -2016,6 +2025,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // out is different and keeps its turn - that is a scan reading past ineligible rows, which is what the five-
         // window cap and the wider scanSize exist for.
         if (batchDuplicates > 0 && accumulatedEligible.length === beforeWindow) {
+          strictHandedOver = true;
           break;
         }
       }
@@ -2462,7 +2472,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // one-rung change before this line: page two came back [strict-1, category-1] with strict-1 already on page one, and
     // it would have come back again on every rung page after it. Dropping them here is what stops one rung per batch
     // from turning into repeats; nothing is lost, because a short strict page means there is no unserved strict row left.
-    if (startRung > 0 && !rowsCache.hit && sessionServed === null) rows = [];
+    if (startRung > 0 && !rowsCache.hit && sessionServed === null) {
+      rows = [];
+      hasNextPage = false;
+      nextCursor = null;
+    }
+    // A short strict page with strict rows still behind it is not the end of the strict set. The next page continues it.
+    const strictUnfinished = hasNextPage && Boolean(nextCursor) && !strictHandedOver;
+    // The last strict rows filled this page exactly, so the rungs start on the next page.
+    const rungsStartNext = ladderOn && sessionServed === null && plannedRungs.length > 0 && !hasNextPage && rows.length >= pageSize;
     // A page-number request carries no anchor, so the rung read below would start at the relaxed set's own top on every
     // page: page N then re-serves the window page N-1 already gave, and that window can hold strict rows the first pages
     // already served - the same shape as row 271's seven repeats. Measured live on de09ba22df8a, country IN + category
@@ -2516,13 +2534,97 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // search repeated the first, which is an endless feed of one screen. With no position there is no honest page to
     // build, so the walk ends the way a failed count ends it.
     if (rows.length === 0 && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
+    // One state of the walk: the strict set, one rung, or the tail. Each is the same builder with its own filters.
+    type WalkState = { bar: FilterBar; rung?: LadderRung };
+    const buildState = (state: WalkState, ...args: Parameters<typeof buildSearchQuery>): any => {
+      const previous = filterBar;
+      filterBar = state.bar;
+      rungDropsYearsBands = state.rung === "experience";
+      rungDropsJobFunction = state.rung === "job_function";
+      try {
+        return buildSearchQuery(...args);
+      } finally {
+        filterBar = previous;
+        rungDropsYearsBands = false;
+        rungDropsJobFunction = false;
+      }
+    };
+    /** Which of these rows an earlier state already served, by primary key. Null when a read did not answer. */
+    const servedEarlier = async (raw: any[], earlier: WalkState[]): Promise<Set<string> | null> => {
+      const ids = raw.map((r) => String(r.id));
+      const answers = await Promise.all(earlier.map(async (state) => {
+        membershipRead = true;
+        let query: any;
+        try {
+          query = buildState(state, null, null, 0, ids.length, "id", undefined, undefined, 0, true).in("id", ids);
+        } finally {
+          membershipRead = false;
+        }
+        const outcome = await boundedLadderQuery(query, "served");
+        if (!outcome.ok || outcome.value?.error || !Array.isArray(outcome.value?.data)) return null;
+        const hit = new Set((outcome.value.data as any[]).map((r) => String(r.id)));
+        // The location clause is a prefilter: a row that it matched and the row check refused was never served.
+        return filterRowsByLocation(raw.filter((r) => hit.has(String(r.id))), state.bar.location, resolvePlaceCountryCode(countryCodeParam));
+      }));
+      return answers.includes(null) ? null : new Set(answers.flat().map((r: any) => String(r.id)));
+    };
+    /**
+     * Up to `need` new rows of one state, newest first, below `anchor` or from the state's own top.
+     *
+     * A state starts at its own top, because its newest rows are newer than the last strict row (row 48: the walk used to
+     * continue from the oldest row of the page, and every newer row of the rung was lost). `at` is the last row the read
+     * looked at, so the next page continues there. `exhausted` is true only when the state has no row left.
+     */
+    const readState = async (
+      state: WalkState, earlier: WalkState[], anchor: any, need: number, admits: (r: any) => boolean, label: string, offset = 0,
+    ): Promise<{ found: any[]; at: any; exhausted: boolean; answered: boolean }> => {
+      const found: any[] = [];
+      let at = anchor;
+      // Room for the rows an earlier state already served; never more than the largest page this route reads.
+      const size = earlier.length > 0 ? Math.min(need * 2, 50) : need;
+      const windows = earlier.length > 0 ? WALK_WINDOWS : 1;
+      for (let window = 0; window < windows; window++) {
+        const skip = window === 0 ? offset : 0;
+        let query = buildState(state, null, at, skip, size + 1, undefined, undefined, undefined, at ? skip : 0);
+        // The database applies eligibility too, so the windows are not spent on rows this reader cannot take.
+        if (isEligibilityFilterActive) query = query.or(eligibilityOrFilter(normalizedUserCountries.codes, normalizedUserCountries.names));
+        const outcome = await boundedLadderQuery(query, label);
+        if (!outcome.ok) return { found, at, exhausted: false, answered: false };
+        if (outcome.value?.error || !Array.isArray(outcome.value?.data)) {
+          log.warn("search walk read failed; the walk goes on to the next state", { label, error: outcome.value?.error?.message });
+          return { found, at, exhausted: true, answered: true };
+        }
+        const raw = (outcome.value.data as any[]).slice(0, size);
+        const served = raw.length > 0 && earlier.length > 0 ? await servedEarlier(raw, earlier) : new Set<string>();
+        if (!served) return { found, at, exhausted: false, answered: false };
+        for (const row of raw) {
+          if (found.length === need) return { found, at, exhausted: false, answered: true };
+          at = { posted_at: cursorTs(row.posted_at) ?? null, id: String(row.id), verified: row.verified ?? null };
+          if (served.has(at.id) || servedIds.has(at.id) || !admits(row)) continue;
+          servedIds.add(at.id);
+          found.push(row);
+        }
+        if (outcome.value.data.length <= size) return { found, at, exhausted: true, answered: true };
+      }
+      return { found, at, exhausted: false, answered: true };
+    };
+    const admitsReader = (r: any) => !isEligibilityFilterActive || isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true });
+    // Where the walk stopped, in the state it stopped in. Set, it is the page's cursor.
+    let walkCursor: string | null = null;
+    // True when every rung this request planned has been read to its end, which is when the tail may start.
+    let rungsDone = true;
+    let walkStates: WalkState[] = [{ bar: strictFilterBar }];
+    // An empty strict set walks cumulative rungs, and the pages after the first have to know it: the cursor says so.
+    let cumulativeWalk = Boolean(cursor?.cumulative);
+    const encodeWalk = (at: any, tier: number) =>
+      encodeCursor(at.posted_at, String(at.id), { ...cursorKeyOpts(at), rung: tier, cumulative: cumulativeWalk });
     // Eligibility no longer switches the ladder off (22 Dec). It used to: one reader with work authorisation set had
     // the whole rung disabled, so a small-town search whose single row the eligibility predicate removed answered an
     // empty page with nothing to explain it, while a guest got 25 rows for the same query. The reader who told us more
     // got less. Eligibility is a HARD constraint and stays one - the rung's own rows go through the same predicate
     // below - while the place rung relaxes, which is what it is for.
     if (ladderOn && sessionServed === null && !rowsCache.hit && excludedSkillKeys.length === 0
-      && !pageNumberRefused
+      && !pageNumberRefused && !strictUnfinished
       // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is
       // nothing to widen and no time to widen it. Stepping a rung here is what lost the rows on the first honest run of
       // this path - the cut page was built, then one unbounded rung query hung and the outer race answered 503 with
@@ -2535,8 +2637,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         );
         for (const [id, provenance] of tierProvenance ?? []) baseProvenance.set(id, provenance);
         tierProvenance = baseProvenance;
-        // The tail's own accounting: what this page already served, not what the strict scan returned.
-        const have = servedIds;
         // One entry per rung, and no entry for a filter that is not one: keying this map by LadderRung is what makes
         // "a rung that clears a filter the reader can see and that is not a rung" impossible to write by accident.
         // The category is a rung again (settled 14 Dec, wired 15 Dec): it is planned second to last, after place, and it
@@ -2577,11 +2677,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // helps - the set is not exhausted there, it is one relaxation short - and the tail that would widen everything is
         // gated to the keyset sort, so on the match sort such a set ended with nothing at all. So for an empty set each
         // rung keeps the drops the rungs before it made and adds its own, in the ladder's order, geography still last.
-        const exactEmptyWalk = rows.length === 0 && !cursor && from === 0;
+        const exactEmptyWalk = (rows.length === 0 && !cursor && from === 0) || cumulativeWalk;
+        cumulativeWalk = exactEmptyWalk;
+        // The strict set, then one state per rung, in the order the walk reads them.
+        walkStates = [{ bar: strictFilterBar }, ...rungs.map((rung, i) => ({
+          rung,
+          bar: exactEmptyWalk
+            ? rungs.slice(0, i + 1).reduce((acc, r) => ({ ...acc, ...cleared[r] }), { ...strictFilterBar })
+            : { ...strictFilterBar, ...cleared[rung] },
+        }))];
         // Every planned rung is reachable on an empty set: there is no page to protect and the budget below still bounds
         // the walk, so the cap that stops a short page from walking past the reader's filters twice does not apply.
         const rungCap = exactEmptyWalk ? rungs.length : MAX_RUNGS_PER_PAGE;
-        for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
+        let i = firstRungIndex;
+        for (; i < rungs.length && rows.length < pageSize; i++) {
           if (Date.now() > ladderDeadline) {
             // The walk's own budget, not a rung's: it used to break here in silence, and on an empty page that is
             // indistinguishable from "no jobs" - the reader got 200, no rows, no cursor and nothing naming the cut
@@ -2599,104 +2708,54 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           }
           rungsWalked++;
           const rung = rungs[i];
-          // The rung the cursor came from continues from that anchor; a rung reached mid-page starts at its own top.
-          // A page-number request's anchor is the strict set's last row, found above.
-          const rungAnchor = i === firstRungIndex ? (cursor ?? pageNumberAnchor) : null;
-          // Cumulative on an empty set, one filter per rung and never mixed: the rung keeps what the rungs before it gave
-          // way on and adds its own, so a set that needs two relaxations is reached in two labelled steps rather than
-          // never. A short page keeps the one-filter-per-rung shape it was measured on.
-          filterBar = exactEmptyWalk
-            ? rungs.slice(0, i + 1).reduce((acc, r) => ({ ...acc, ...cleared[r] }), { ...strictFilterBar })
-            : { ...strictFilterBar, ...cleared[rung] };
-          try {
-            const need = pageSize - rows.length;
-            // An eligibility read is filtered after the query, so a rung that fetches exactly the rows it needs comes
-            // back short by however many the predicate removes - and a short page is how a feed looks like it is running
-            // out. Ask for more than the page needs when the predicate will run, so the page can still fill; the cap
-            // keeps a rung from turning into a scan.
-            const rungFetch = need + 1 + (isEligibilityFilterActive ? Math.min(need * 3, 75) : 0);
-            let rungQuery: any;
-            rungDropsYearsBands = rung === "experience";
-            rungDropsJobFunction = rung === "job_function";
-            try {
-              rungQuery = buildSearchQuery(null, rungAnchor, rungFrom, rungFetch, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
-            } finally {
-              rungDropsYearsBands = false;
-              rungDropsJobFunction = false;
-            }
-            // The offset belongs to the first rung read: the rows it skips are the ones the pages before this one
-            // served, and every rung after this one starts at its own top.
-            rungFrom = 0;
-            // The scan's budget, not a new one: a rung that cannot answer in the time left is dropped and the page keeps
-            // what the strict scan found (18 Dec).
-            const rungOutcome = await boundedLadderQuery(rungQuery, `rung${i + 1}`);
-            if (!rungOutcome.ok) {
-              ladderBudgetDropped = true;
-              log.warn("search rung dropped: the scan budget is spent", { rung });
-              break;
-            }
-            const rungResult: any = rungOutcome.value;
-            if (rungResult?.error || !Array.isArray(rungResult?.data)) continue;
-            const fresh = (rungResult.data as any[]).filter((r) => !have.has(String(r.id)));
-            // The hard constraint, applied to the rung's own rows exactly as it is applied to the strict page above: a
-            // rung may widen where a job is, never who may take it. Without this line the ladder would be the one path
-            // that hands a reader a job their work authorisation excludes.
-            const eligibleFresh = isEligibilityFilterActive
-              ? applyEligibilityFilter(fresh, normalizedUserCountries.codes, { filterEnabled: true }).eligibleJobs
-              : fresh;
-            // T7: the country rung holds worldwide/open remote only - never a restricted region or an on-site row.
-            const usable = rung === "other_countries"
-              ? eligibleFresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
-              : eligibleFresh;
-            // Dry below this anchor: nothing was served, so stepping on does not mix two rungs on the page.
-            if (usable.length === 0) {
-              if (pageNumberWalk && i < rungs.length - 1) {
-                // A rung below this one is still planned, and a page number cannot say where inside it this page
-                // starts; end the page rather than restart that rung at its top and repeat rows an earlier page
-                // already served.
-                pageNumberRefused = true;
-                break;
-              }
-              continue;
-            }
-            for (const r of usable.slice(0, need)) {
-              have.add(String(r.id));
-              rows.push(r);
-              // A row from a cumulative step stands on every filter that gave way to reach it, in ladder order, so the
-              // card and the header name all of them rather than the last one.
-              tierProvenance.set(String(r.id), {
-                tier: i + 1,
-                relaxations: exactEmptyWalk ? rungs.slice(0, i + 1).map((r) => RUNG_RELAXATION[r]) : [RUNG_RELAXATION[rung]],
-              });
-              ladderAdded++;
-            }
-            // On to the next rung: one that answered short is narrow, not stingy, and the next one is broader. The
-            // loop's own conditions end the walk when the page is full, the rungs run out, or the cap is reached.
-            // A page-number walk stops here: the rung it just read is the only one it can locate a position in.
-            if (pageNumberWalk && rows.length < pageSize && i < rungs.length - 1) {
-              pageNumberRefused = true;
-              break;
-            }
-            continue;
-          } finally {
-            filterBar = strictFilterBar;
+          // The rung the cursor came from continues below it. Any other rung starts at its own top. A page-number
+          // request's anchor is the strict set's last row, found above.
+          const rungAnchor = cursor && startRung === i + 1 ? cursor : i === firstRungIndex ? pageNumberAnchor : null;
+          const need = pageSize - rows.length;
+          // T7: the country rung holds worldwide/open remote only - never a restricted region or an on-site row. And a rung
+          // may widen where a job is, never who may take it: the reader's eligibility is checked on its rows too.
+          const admits = (r: any) => admitsReader(r)
+            && (rung !== "other_countries" || (r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide")));
+          const step = await readState(walkStates[i + 1], pageNumberWalk ? [] : walkStates.slice(0, i + 1), rungAnchor, need, admits, `rung${i + 1}`, rungFrom);
+          // The offset belongs to the first rung read: the rows it skips are the ones the pages before this one served.
+          rungFrom = 0;
+          for (const r of step.found) {
+            rows.push(r);
+            // A row from a cumulative step stands on every filter that gave way to reach it, in ladder order, so the
+            // card and the header name all of them rather than the last one.
+            tierProvenance.set(String(r.id), {
+              tier: i + 1,
+              relaxations: exactEmptyWalk ? rungs.slice(0, i + 1).map((r) => RUNG_RELAXATION[r]) : [RUNG_RELAXATION[rung]],
+            });
+            ladderAdded++;
+          }
+          if (step.at) walkCursor = encodeWalk(step.at, i + 1);
+          if (!step.answered) {
+            // The scan's budget, not a new one: the page keeps what it has, and the next page asks this rung again.
+            ladderBudgetDropped = true;
+            log.warn("search rung dropped: the scan budget is spent", { rung });
+            break;
+          }
+          if (!step.exhausted) break;
+          // A page-number walk stops after one rung with a row: the rung it just read is the only one it can locate a
+          // position in, and restarting the next one at its top would repeat rows an earlier page already served.
+          if (pageNumberWalk && rows.length < pageSize && i < rungs.length - 1) {
+            pageNumberRefused = true;
+            break;
           }
         }
-        if (ladderAdded > 0) {
-          // The next page continues from the last row served, in that row's rung.
-          const lastRow: any = rows[rows.length - 1];
-          if (lastRow) {
-            const lastTier = tierProvenance.get(String(lastRow.id))?.tier ?? 0;
-            nextCursor = encodeCursor(cursorTs(lastRow.posted_at), lastRow.id, { ...(cursorKeyOpts(lastRow) ?? {}), rung: lastTier });
-            // A page that stopped on a rung can come back SHORT, because that rung had only a few rows left. That is the
-            // shape of one rung per batch, not the end of the list, so the promise is made whenever a rung served a row:
-            // the cursor always carries somewhere to ask from - this rung below its anchor, then the next rung, then the
-            // tail. The client treats this flag and the cursor as the authority and never the page's length
-            // (service.ts:949 only falls back to `rows.length >= pageSize` when the field is absent; page.tsx:2278 proves
-            // the end from `!nextCursor && !hasNextPage`). A short page read as "no more jobs" would be worse than the
-            // mixing this replaces, and it is the same failure as the 106-card stop.
-            hasNextPage = rows.length >= pageSize || ladderAdded > 0;
-          }
+        rungsDone = i >= rungs.length;
+        if (!rungsDone && !walkCursor) {
+          // Stopped before a rung with nothing read below it: continue from the last known row, in the state before it.
+          const lastStrict: any = cursor ?? rows[rows.length - 1];
+          if (lastStrict) walkCursor = encodeWalk({ ...lastStrict, posted_at: cursorTs(lastStrict.posted_at) ?? null }, i);
+        }
+        if (walkCursor && (ladderAdded > 0 || !rungsDone)) {
+          // The cursor always carries somewhere to ask from - this rung below its anchor, then the next rung, then the
+          // tail - so a short page here is not the end. The client treats this flag and the cursor as the authority and
+          // never the page's length.
+          nextCursor = walkCursor;
+          hasNextPage = true;
         }
       }
     }
@@ -2724,7 +2783,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize && ladderAdded === 0
       // A page-number request whose position could not be located is finished: the tail would read from the top of the
       // feed with no anchor, which is the repeat this whole path exists to stop.
-      && !pageNumberRefused) {
+      && !pageNumberRefused
+      // And not before the reader's own rows and every rung are finished: the tail skips what those states hold.
+      && rungsDone && (!strictUnfinished || plannedRungs.length === 0)) {
       const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : null;
       const tailNeed = pageSize - rows.length;
       // The date window is NOT cleared here (main, 20 Dec 2026). It stopped being a rung for the same reason: a row
@@ -2748,15 +2809,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         ...(workModelActive ? (["work_model"] as Relaxation[]) : []),
       ]));
       const tailTier = tailRelaxations.length > 0 ? plannedRungs.length + 1 : 0;
-      const previousFilterBar = filterBar;
-      filterBar = tailFilters;
       try {
         // Where the tail continues from: the last row served, else the request's cursor, else the boundary the
         // strict scan stopped at. That last one matters on a page that came up empty - an eligibility read that
         // scanned its bound and found nothing has already advanced past everything it read, so starting the tail at
         // the top of the feed would only re-read the rows the scan rejected.
+        //
+        // A tail that has cleared a filter starts at its own top instead, like every other state: its newest rows are
+        // newer than the last row of the rung before it (row 48).
+        const ownTop = tailTier > 0 && (Boolean(cursor) || from === 0);
         const scanBoundary = !anchorRow && !cursor && nextCursor ? decodeCursor(nextCursor) : null;
-        const tailAnchor = anchorRow
+        const tailAnchor = ownTop
+          ? (startRung === tailTier ? cursor : null)
+          : anchorRow
           ? { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: anchorRow.id }
           : cursor
             ? { posted_at: cursor.posted_at ?? null, id: cursor.id }
@@ -2767,47 +2832,28 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // read from 0 serves the top of the corpus as if it were that page - which is how page 1000 came back with two
         // rows after the rungs had correctly found nothing. A cursor anchor already carries where to continue from.
         const tailFrom = tailAnchor ? 0 : from;
-        let tailQuery: any = buildSearchQuery(null, tailAnchor, tailFrom, tailNeed + 1);
-        // Eligibility in the query as well as in memory. The strict page can filter in memory because its scan is
-        // bounded; the tail's job is to fetch past what the filters match, so without the clause a reader whose
-        // eligible rows sit far below the scan window gets a tail of rows that are all ineligible and an empty page
-        // again. The clause is the one /api/jobs/recommended's pool query already uses (route.ts:595). The in-memory
-        // check below stays as the authority it always was - eligibility.ts decides, this clause only narrows.
-        if (isEligibilityFilterActive) {
-          tailQuery = tailQuery.or(eligibilityOrFilter(normalizedUserCountries.codes, normalizedUserCountries.names));
-        }
-        const tailOutcome = await boundedLadderQuery(tailQuery, "tail");
-        if (!tailOutcome.ok) ladderBudgetDropped = true;
-        const tailResult: any = tailOutcome.ok ? tailOutcome.value : { error: { message: "scan budget spent" } };
-        if (tailResult?.error || !Array.isArray(tailResult?.data)) {
-          log.warn("search tail query failed; the page ends where the rungs ended", { error: tailResult?.error?.message });
-        } else {
-          const freshTail = (tailResult.data as any[]).filter((r) => !servedIds.has(String(r.id)));
-          // Eligibility holds here exactly as it holds on the strict page: same predicate, same country list.
-          const usable = isEligibilityFilterActive
-            ? freshTail.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true }))
-            : freshTail;
-          const take = usable.slice(0, tailNeed);
-          if (take.length > 0) {
-            const baseProvenance = tierProvenance ?? new Map<string, { tier: number; relaxations: Relaxation[] }>(
-              (rows as any[]).map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
-            );
-            for (const r of take) {
-              rows.push(r);
-              servedIds.add(String(r.id));
-              // The terminal state says so: every rung, so the card can say why it is here and print no number.
-              baseProvenance.set(String(r.id), { tier: tailTier, relaxations: tailRelaxations });
-            }
-            tierProvenance = baseProvenance;
-            const lastTail: any = rows[rows.length - 1];
-            nextCursor = encodeCursor(cursorTs(lastTail.posted_at), lastTail.id, { ...(cursorKeyOpts(lastTail) ?? {}), rung: tailTier });
-            hasNextPage = rows.length >= pageSize;
+        // The country rung is not in this list: it serves remote rows only, so it did not serve the tail's own rows.
+        const earlier = tailTier > 0 ? walkStates.filter((state) => state.rung !== "other_countries") : [];
+        const step = await readState({ bar: tailFilters }, earlier, tailAnchor, tailNeed, admitsReader, "tail", tailFrom);
+        if (!step.answered) ladderBudgetDropped = true;
+        if (step.found.length > 0) {
+          const baseProvenance = tierProvenance ?? new Map<string, { tier: number; relaxations: Relaxation[] }>(
+            (rows as any[]).map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
+          );
+          for (const r of step.found) {
+            rows.push(r);
+            // The terminal state says so: every rung, so the card can say why it is here and print no number.
+            baseProvenance.set(String(r.id), { tier: tailTier, relaxations: tailRelaxations });
           }
+          tierProvenance = baseProvenance;
         }
+        // A read that did not answer before its first row leaves the walk at the end of the state before it.
+        const stop = step.at ?? cursor ?? (anchorRow && { ...anchorRow, posted_at: cursorTs(anchorRow.posted_at) ?? null });
+        walkCursor = !step.exhausted && stop ? encodeWalk(stop, step.at ? tailTier : plannedRungs.length) : null;
+        nextCursor = walkCursor;
+        hasNextPage = Boolean(walkCursor);
       } catch (err) {
         log.warn("search tail threw; the page ends where the rungs ended", { error: err instanceof Error ? err.message : String(err) });
-      } finally {
-        filterBar = previousFilterBar;
       }
     }
 
@@ -2864,13 +2910,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       rows = rankByCompany(rows as any[]);
     }
 
+    if (rungsStartNext && !pageNumberRefused) {
+      const last: any = rows[rows.length - 1];
+      nextCursor = encodeCursor(cursorTs(last.posted_at), last.id, cursorKeyOpts(last));
+      hasNextPage = true;
+    }
+
     // The cursor is the row the SORT ends on, not the row the display ends on (22 Dec). The page is displayed
     // company-diversified (guest rule: at most 3 rows per company), so its last displayed row is not the last row of the
     // keyset order the cursor describes - and a cursor that describes the display order re-serves or skips rows on the
     // next hop. The page's rows are the newest N of the keyset order, so the oldest of them, by the same keys the query
     // ordered on, is exactly where the next hop continues: every served row sits at or above it, whatever order the
     // page is shown in. Computed from the set rather than from the array, so a later reorder cannot move it.
-    if (sessionServed === null && nextCursor && rows.length > 0) {
+    // A page that stopped inside a rung or the tail already carries that state's own position (walkCursor).
+    if (sessionServed === null && nextCursor && !walkCursor && rows.length > 0) {
       const verifiedFirst = matchLeadsWithVerified();
       const verifiedRank = (v: any) => (v === null || v === undefined ? 0 : v ? 1 : 2);
       const sortsBefore = (a: any, b: any) => {
@@ -3328,6 +3381,8 @@ function isEmbedUnsupported(err: any): boolean {
 }
 
 const LADDER_BUDGET_MS = 2500;
+/** How many windows one walk state may read for one page. A page that needs more ends short and its cursor goes on. */
+const WALK_WINDOWS = 5;
 
 const isStatementTimeout = (e: any) =>
   e?.code === "57014" || String(e?.code) === "57014" || (typeof e?.message === "string" && (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));

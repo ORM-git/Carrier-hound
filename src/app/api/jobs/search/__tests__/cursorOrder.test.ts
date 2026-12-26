@@ -328,7 +328,9 @@ describe("a relaxed page is one ordered set, and its cursor describes it", () =>
     expect(decoded.verified).toBeUndefined();
     expect(decoded.dateOrder).toBe(true);
     expect(decoded.rung).toBe(1);
-    expect(JSON.parse(Buffer.from(j.nextCursor, "base64url").toString())).toEqual([String(sortLast.postedAt), sortLast.id, "date", 1]);
+    // The strict set is empty here, so the walk is cumulative, and the cursor says so (row 48).
+    expect(decoded.cumulative).toBe(true);
+    expect(JSON.parse(Buffer.from(j.nextCursor, "base64url").toString())).toEqual([String(sortLast.postedAt), sortLast.id, "date", 1, 1]);
   });
 
   it("the cursor follows the sort order, not the display order", async () => {

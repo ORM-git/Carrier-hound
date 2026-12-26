@@ -253,3 +253,47 @@ describe("the tail says which filter gave way, whatever the reader's filters are
     expect(row.tierProvenance.relaxations).toContain("work_model");
   });
 });
+
+// Row 48: the walk ended while jobs remained. After the strict set, each rung continued from the oldest row of the page,
+// so every newer row of the rung was skipped. Every walk here must reach every job the reader may see, once.
+describe("a Newest walk ends only when no job is left (row 48)", () => {
+  const CATEGORIES = ["engineering", "sales", "design", "finance"];
+  const CORPUS = Array.from({ length: 120 }, (_, i) => {
+    const n = i + 1;
+    const at = new Date(NOW - n * 3_600_000).toISOString();
+    return mk(`00000000-0000-4000-8000-${String(100 + n).padStart(12, "0")}`, {
+      title: `${n % 7 === 0 ? "Senior " : ""}${CATEGORIES[n % 4]} specialist`, category: CATEGORIES[n % 4], company_id: `co_${n}`,
+      job_type: n % 6 === 0 ? "contract" : "full-time", posted_at: at, created_at: at,
+      ...(n % 3 === 0 ? { country_code: "US", location: "Boston, MA" } : n % 5 === 0 ? { location: "Pune, India" } : {}),
+    });
+  });
+  const inIndia = (r: any) => r.country_code === "IN";
+  const asGuest = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`));
+
+  beforeEach(() => { state.tables = { ...state.tables, jobs: CORPUS, jobs_public: CORPUS }; });
+
+  const cells: Array<[string, (r: any) => boolean]> = [
+    ["", () => true],
+    ["category=design", () => true],
+    ["category=design&country_code=IN&jobType=contract", inIndia],
+    ["location=Pune&country_code=IN", inIndia],
+    ["level=senior", () => true],
+    // No strict row at all: each rung also keeps the filters the rungs before it gave away.
+    ["category=legal&country_code=IN&jobType=contract", inIndia],
+  ];
+  for (const [who, read] of [["a signed-in reader", get], ["a guest", asGuest]] as const) {
+    it.each(cells)(`${who}: ?%s`, async (filters, allowed) => {
+      const served: string[] = [];
+      let cursor = "";
+      let more = true;
+      for (let hop = 0; more && hop < 60; hop++) {
+        const body: any = await (await read(`${filters}&page=1&pageSize=10&sortBy=newest${cursor && `&cursor=${encodeURIComponent(cursor)}`}`)).json();
+        served.push(...ids(body));
+        cursor = body.nextCursor ?? "";
+        more = Boolean(body.hasNextPage && cursor);
+      }
+      expect(served.length, "a job was served twice").toBe(new Set(served).size);
+      expect([...served].sort()).toEqual(CORPUS.filter(allowed).map((r) => r.id).sort());
+    });
+  }
+});

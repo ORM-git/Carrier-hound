@@ -399,19 +399,21 @@ describe("a display slug filters the same rows as the canonical value (owner rep
 });
 
 describe("a page that needed no widening is untouched", () => {
-  it("a full strict page is byte-identical with the ladder on and off", async () => {
+  it("a full strict page holds the same rows with the ladder on and off", async () => {
     state.tables.jobs = [STRICT, PART_TIME];
     state.tables.jobs_public = state.tables.jobs;
     const qs = "category=engineering&page=1&pageSize=2&sortBy=newest";
 
     process.env.TIER_CONTINUATION_ENABLED = "true";
-    const on = await (await get(qs)).text();
+    const on: any = await (await get(qs)).json();
     process.env.TIER_CONTINUATION_ENABLED = "false";
-    const off = await (await get(qs)).text();
+    const off: any = await (await get(qs)).json();
 
-    expect(on).toBe(off);
-    expect(JSON.parse(on).jobs.every((j: any) => j.tierProvenance === undefined)).toBe(true);
-    expect(JSON.parse(on).relaxed).toBeUndefined();
+    expect(on.jobs).toEqual(off.jobs);
+    expect(on.jobs.every((j: any) => j.tierProvenance === undefined)).toBe(true);
+    expect(on.relaxed).toBeUndefined();
+    // Only the way on differs: the rungs start on the next page, so a page that is exactly full is not the end (row 48).
+    expect([on.hasNextPage, off.hasNextPage]).toEqual([true, false]);
   });
 });
 

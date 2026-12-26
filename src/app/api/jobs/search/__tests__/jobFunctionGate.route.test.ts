@@ -133,7 +133,8 @@ describe("the Job Function v2 gate, asserted on the clause the route sends", () 
       headers: { Authorization: "Bearer tok-in" },
     }));
     const body: any = await res.json();
-    const jobsGroups = state.groups.filter((g) => g.table === "jobs" || g.table === "jobs_public");
+    // A read by primary key asks which rows an earlier state served (row 48). It is not a page read, so it is left out.
+    const jobsGroups = state.groups.filter((g) => (g.table === "jobs" || g.table === "jobs_public") && !g.ins.some(([column]) => column === "id"));
     // Three shapes, named by what each query does with the two filters:
     //   strict  carries the category and the job type
     //   rung    carries the category, drops the job type (the one filter it relaxes)

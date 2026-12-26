@@ -26,6 +26,8 @@ export interface KeysetCursorPayload {
    * every cursor written before the ladder existed means, so an old cursor keeps working and restarts nothing.
    */
   rung?: number;
+  /** The walk's strict set was empty, so each rung also keeps the filters that the rungs before it gave away. */
+  cumulative?: boolean;
 }
 
 export interface KeysetPageResult<T> {
@@ -49,7 +51,7 @@ export const POSTED_AT_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9}
 /** Third element of a date-ordered cursor: the order it was minted in, in place of a verified key. */
 export const DATE_ORDER_CURSOR_MARK = "date";
 
-export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified?: boolean | null; rung?: number; dateOrder?: boolean }): string {
+export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified?: boolean | null; rung?: number; dateOrder?: boolean; cumulative?: boolean }): string {
   let exactPostedAt: string | null = null;
   if (typeof postedAt === "string" && POSTED_AT_REGEX.test(postedAt.trim())) {
     exactPostedAt = postedAt.trim();
@@ -65,7 +67,7 @@ export function encodeCursor(postedAt: string | null | undefined, id: string, op
       : [exactPostedAt, id];
   // The rung is appended only when there is one, so a strict page's cursor is byte-identical to what it was before the
   // ladder existed, and every cursor already in a reader's browser decodes as rung 0.
-  const payload = JSON.stringify(rung > 0 ? [...base, rung] : base);
+  const payload = JSON.stringify(rung > 0 ? [...base, rung, ...(opts?.cumulative ? [1] : [])] : base);
 
   if (typeof Buffer !== "undefined") {
     return Buffer.from(payload, "utf-8")
@@ -132,12 +134,13 @@ export function decodeCursor(cursorStr?: string | null): KeysetCursorPayload | n
     // A 4th element is the ladder rung. Anything that is not a positive integer is treated as strict (rung 0) rather
     // than rejecting the cursor: a malformed rung must not cost a reader their page.
     const rung = parsed.length >= 4 && Number.isSafeInteger(parsed[3]) && parsed[3] > 0 ? (parsed[3] as number) : 0;
+    const walk = rung > 0 ? { rung, ...(parsed[4] === 1 ? { cumulative: true } : {}) } : {};
 
     if (parsed.length >= 3) {
       const v = parsed[2];
-      if (v === DATE_ORDER_CURSOR_MARK) return { posted_at, id: idRaw, dateOrder: true, ...(rung > 0 ? { rung } : {}) };
+      if (v === DATE_ORDER_CURSOR_MARK) return { posted_at, id: idRaw, dateOrder: true, ...walk };
       if (v !== true && v !== false && v !== null) return null;
-      return { posted_at, id: idRaw, verified: v, ...(rung > 0 ? { rung } : {}) };
+      return { posted_at, id: idRaw, verified: v, ...walk };
     }
 
     return {
