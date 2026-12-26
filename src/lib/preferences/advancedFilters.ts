@@ -8,6 +8,7 @@
  * (unknown is not "fails"). Upper handle at the top = no upper bound; 0..top = no filter.
  */
 import { normalizeSkillList, skillKey } from "@/lib/jobs/skillKey";
+import { isFlagEnabled } from "@/lib/flags/flags";
 import { INDUSTRY_IDS, isIndustryId, normalizeIndustryIds, type IndustryId } from "@/lib/companies/industryTaxonomy";
 import {
   buildRequiredYearsClause,
@@ -101,8 +102,22 @@ export function excludedSkillsRpcReady(value: string | undefined | null): boolea
  */
 export const EXCLUDED_SKILLS_KEYS_FLAG = "CM_EXCLUDED_SKILLS_KEYS";
 
+/**
+ * ON unless the variable says otherwise (26 Dec 2026).
+ *
+ * The reader-facing control is in the drawer either way, and a control we show and do not honour teaches the reader
+ * the site is broken. It shipped OFF behind `v === "1"`, and production therefore ran with the control inert while
+ * the one variable a dashboard showed (`CM_EXCLUDED_SKILLS_RPC`) was read by nothing at runtime at all - so flipping
+ * it changed nothing and the filter looked broken rather than switched off.
+ *
+ * A behaviour that only happens if someone remembers to set a variable is a bug waiting to be reported, so the
+ * default is ON and only an explicit off value turns it off.
+ */
 export function excludedSkillsKeysEnabled(value: string | undefined | null): boolean {
-  return value === "1";
+  // One source of truth: the registry's `off_by_explicit_false` rule plus SHIP_ON_FLAGS for the unset case. A local
+  // false-y list would be a second implementation of the same rule, which is how a flag ends up on in one place and
+  // off in another (the same reason `experienceBandsEnabled` stopped carrying one).
+  return isFlagEnabled(EXCLUDED_SKILLS_KEYS_FLAG, typeof value === "string" ? { [EXCLUDED_SKILLS_KEYS_FLAG]: value } : {});
 }
 
 // --- Server capability (what the server can honestly apply right now) ------------------------------

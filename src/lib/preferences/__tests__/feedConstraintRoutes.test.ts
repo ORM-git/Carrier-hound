@@ -454,13 +454,16 @@ describe.each([
     delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     const off = await call(`pageSize=50&${ex("react")}`);
     expect(off.status).toBe(200);
-    // Search stays gated and inert, and it is not a rule about the flag: lifting the gate on 15 Dec made the live
-    // route answer 500 for ANY excludedSkills value (measured on build a0b9b090e628, a nonsense skill as much as a
-    // real one, while the same request without the param answered 200). The throw is somewhere other than the per-row
-    // filter, which is fail-open and cannot produce that. Recommended applies the filter and is unaffected.
-    expect(titles(off.body)).toEqual(
-      _name === "search" ? ALL : ALL.filter((t) => t !== "Frontend Engineer")
-    );
+    // Both routes filter, and this cell is what says so (26 Dec 2026). Until today the search route was the exception:
+    // its keys were gated on this variable and the variable was off by default, so a reader's saved exclusion was
+    // silently inert there while the drawer showed the control. The variable now ships ON (SHIP_ON_FLAGS), so unset
+    // means the filter runs on both routes and this asserts the filtered page rather than the unfiltered one.
+    //
+    // The 15 Dec 500 that kept the search gate in place (build a0b9b090e628, any non-empty excludedSkills value, while
+    // the same request without the param answered 200) does not reproduce on this tree in any shape
+    // excludedSkillsKeysFlag.test.ts:5-8 records, and the per-row filter is fail-open, so it could not have produced
+    // that error anyway. If it ever turns up in production the answer is CM_EXCLUDED_SKILLS_KEYS=0, no deploy.
+    expect(titles(off.body)).toEqual(ALL.filter((t) => t !== "Frontend Engineer"));
     // Without a service key the skills column cannot be read, so the param is ignored and the feed is never refused.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);

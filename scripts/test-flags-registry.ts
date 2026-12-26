@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { FLAGS, SHIP_ON_FLAGS, isFlagEnabled, getFlagDefinition, shipsOn } from "../src/lib/flags/flags";
+import { excludedSkillsKeysEnabled } from "../src/lib/preferences/advancedFilters";
 
 let passed = 0;
 let failed = 0;
@@ -61,10 +62,12 @@ check("no duplicate env var names", registered.size === FLAGS.length);
 // The invariant is the literal false on every entry, plus a named allowlist for the flags that must ship ON. A flag
 // that ships on is visible here with its reason; nothing is on by accident.
 check("every registry entry defaults to false", FLAGS.every((f) => f.defaultEnabled === false));
-// The cap is the guard: a short, named list, each entry carrying a sentence. Raised from 3 to 4 on 25 Dec 2026 when
-// EXPERIENCE_BANDS_ENABLED joined it; every further addition has to come here and say so, which is the point.
+// The cap is the guard: a short, named list, each entry carrying a sentence. It was three because three was the
+// length of the list the day it was written; raised to four on 26 Dec 2026 when CM_EXCLUDED_SKILLS_KEYS joined, and
+// every further addition has to come here and say so, which is the point. The guard stops an unbounded list of things
+// that ship on by accident, not a fourth reasoned entry.
 check("the ship-on allowlist is small and every entry names a reason",
-  SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 3
+  SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 4
   && SHIP_ON_FLAGS.every((f) => f.reason.trim().length >= 20));
 check("every ship-on flag is registered and uses off_by_explicit_false",
   SHIP_ON_FLAGS.every((f) => {
@@ -90,14 +93,20 @@ check("truthy_words: unset, false, 0, no, empty are off",
   [undefined, "false", "0", "no", ""].every((v) => isFlagEnabled("AI_GLOBAL_DISABLE", { AI_GLOBAL_DISABLE: v }) === false));
 check("AI_GLOBAL_DISABLE rule matches the handler's own parser",
   /normalized === "true" \|\| normalized === "1" \|\| normalized === "yes" \|\| normalized === "on"/.test(fs.readFileSync(path.join(root, "src/lib/ai/serviceHandler.ts"), "utf8")));
+// The example is a flag that is actually read at runtime. It used to be CM_EXCLUDED_SKILLS_RPC, whose only reader in
+// the tree was this file - so the rule was pinned against a knob nothing honoured (26 Dec 2026, when that entry was
+// removed and the real variable, CM_EXCLUDED_SKILLS_KEYS, took its place).
 check("strict_one: only exact 1 is on",
-  isFlagEnabled("CM_EXCLUDED_SKILLS_RPC", { CM_EXCLUDED_SKILLS_RPC: "1" }) === true
-  && ["true", " 1", "yes", "", undefined].every((v) => isFlagEnabled("CM_EXCLUDED_SKILLS_RPC", { CM_EXCLUDED_SKILLS_RPC: v }) === false));
+  isFlagEnabled("RECOMMENDED_FILTERED_DB_PAGING", { RECOMMENDED_FILTERED_DB_PAGING: "1" }) === true
+  && ["true", " 1", "yes", "", undefined].every((v) => isFlagEnabled("RECOMMENDED_FILTERED_DB_PAGING", { RECOMMENDED_FILTERED_DB_PAGING: v }) === false));
 check("one_or_true: exact 1 or true is on, nothing else",
   ["1", "true"].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === true)
   && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));
-check("CM_EXCLUDED_SKILLS_RPC rule matches excludedSkillsRpcReady",
-  /return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
+check("CM_EXCLUDED_SKILLS_KEYS defaults on, and only an explicit off turns it off",
+  excludedSkillsKeysEnabled(undefined) === true
+  && excludedSkillsKeysEnabled("1") === true
+  && excludedSkillsKeysEnabled("0") === false
+  && excludedSkillsKeysEnabled("false") === false);
 check("AI streaming rule matches the stream route's own check",
   /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
 check("off_by_explicit_false: unset, empty, unrecognised are on",

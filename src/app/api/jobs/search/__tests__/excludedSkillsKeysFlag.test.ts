@@ -84,9 +84,23 @@ beforeEach(() => {
 const EX = encodeURIComponent(JSON.stringify(["Java"]));
 
 describe("excluded skills, with the filter's own variable", () => {
-  it("is inert while the variable is off - and the param is still answered, never an error", async () => {
+  // The default is ON (26 Dec 2026). It shipped OFF behind `v === "1"`, so production ran with the drawer's control
+  // doing nothing while the variable a dashboard showed - CM_EXCLUDED_SKILLS_RPC - was read by no runtime code at all.
+  // A behaviour that only happens if someone remembers to set a variable is a bug waiting to be reported, so the
+  // unset case is now the working case and this cell pins it: nothing is set here.
+  it("filters with the variable unset - the control works without anyone remembering a variable", async () => {
+    expect(process.env.CM_EXCLUDED_SKILLS_KEYS).toBeUndefined();
+    const res = await get(`pageSize=10&excludedSkills=${EX}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(ids(body), "the excluded skill is honoured by default").not.toContain(JAVA.id);
+    expect(ids(body)).toEqual(expect.arrayContaining([GO.id]));
+  });
+
+  it("is inert only when the variable says so explicitly - and the param is still answered, never an error", async () => {
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "0";
     const body = await (await get(`pageSize=10&excludedSkills=${EX}`)).json();
-    expect(ids(body)).toContain(JAVA.id);
+    expect(ids(body), "an explicit off leaves the rows alone").toContain(JAVA.id);
   });
 
   it("hides a job that lists the skill, and keeps every row that states none", async () => {
