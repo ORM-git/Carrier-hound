@@ -66,10 +66,16 @@ jobs:
       # A warning, never a gate (owner decision, 23 Dec): a deny introduced by a corpus change cannot be fixed at
       # this moment, and blocking the write would only leave a stale snapshot. The pull-request check is where a deny
       # gets fixed; this step exists so the same number turns up in the run log without costing anyone a red pipeline.
+      #
+      # It reads the snapshot the step above just wrote and does not call job_function_facet_counts again (owner
+      # decision, 26 Dec): both steps were running the same whole-corpus aggregate seconds apart, so every ingest cycle
+      # paid for it twice. The fallback is the snapshot's own computed_at - older than the bound below means this run's
+      # refresh did not write, so the check runs the function rather than reporting on another day's numbers.
       - name: Report taxonomy denies (does not block the write)
         if: always()
         continue-on-error: true
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FACETS_SNAPSHOT_MAX_AGE_SECONDS: "900"
         run: npx tsx scripts/check-job-function-taxonomy-coverage.ts
