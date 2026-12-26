@@ -43,7 +43,7 @@ import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSessi
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_COUNT_RPC, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -1883,29 +1883,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
         if (isFirst && queryResult.count !== undefined) {
           estimatedCountVal = queryResult.count;
-        } else if (isFirst && countMode && jobFunctionRelation && !matchLeadsWithVerified()) {
-          // The bounded relation answers no count of its own, and the total is a reader-visible promise rather than a
-          // statistic, so it is read here as its own cheap query. Measured in production 26 Dec: 22.8ms for this
-          // predicate, against 2,237ms counting over the row-returning function's output - the row fetch is the part
-          // that had to stop being unbounded, not the count.
-          const countRes = await timedWindow(budgetQuery(
-            (supabaseAdmin as any).rpc(JOB_FUNCTION_FILTER_COUNT_RPC, {
-              p_category: (jobFunctionRelation as any).p_category ?? null,
-              p_section: (jobFunctionRelation as any).p_section ?? null,
-              p_pill: (jobFunctionRelation as any).p_pill ?? null,
-            })
-          ));
-          const countedTotal = countRes && !(countRes as any).error ? Number((countRes as any).data) : NaN;
-          if (Number.isFinite(countedTotal)) {
-            estimatedCountVal = countedTotal;
-          } else {
-            // The page is already answered; the total falls back to the estimate it used before this count existed
-            // rather than failing a read that has rows in hand.
-            log.warn("job-function total read failed; the page falls back to its estimate", {
-              error: (countRes as any)?.error?.message ?? null,
-            });
-          }
         }
+        // No exact count is read for the bounded relation (26 Dec, reverted hours after it shipped). The separate count
+        // function measured 22.8ms on a plan I read, and it does not hold in production: with the filter arguments as
+        // parameters `p_category IS NULL` cannot be folded at plan time, so the planner walks the whole active set
+        // through jobs_active_match_covering_idx applying a per-row filter at cost 1,895,054. Measured on production:
+        // no filter at all exceeds 20s and is cancelled by statement_timeout, pill='Backend Engineer' exceeds 9s, and
+        // section='Backend Engineering' exceeds 9s. A count cannot stop early the way a page can, so every first-page
+        // pill request paid a query that ran until it was cancelled - the one thing that must never sit in front of a
+        // reader. The route falls back to the estimate it used before the count existed.
+        //
+        // The function is still in the database, unused. Do not turn this back on without fixing it first: it needs the
+        // filter folded at plan time (a plpgsql branch per shape, or a partial index per pill) and a measurement in
+        // production, not on a plan read.
 
         const rawBatch = queryResult.data || [];
         if (rawBatch.length === 0) {
