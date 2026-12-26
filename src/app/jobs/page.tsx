@@ -13,7 +13,7 @@ import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, 
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
-import { clearedDateWindowPatch } from "@/lib/jobs/dateWindowSave";
+import { clearedDateWindowPatch, effectiveDateWindow } from "@/lib/jobs/dateWindowSave";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
 import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
@@ -4194,6 +4194,13 @@ function JobsPageInner() {
 
   // Right-panel summary rows, derived only from the live filter state. A row may carry its own removal, because a
   // filter the reader cannot see is a filter they cannot take off.
+  // Row 205: the request applies the stricter of the bar's window and the reader's saved one (service.ts:828), so the
+  // panel has to name that window rather than the bar's own value - a saved "Past 3 days" under a bar reading "Any
+  // time" was a filter the reader could neither see nor remove from this screen.
+  const appliedDateWindow = effectiveDateWindow(
+    selectedDatePosted,
+    savedFeedConstraintsEnforced() && sortBy === "match" ? preferences?.datePosted ?? null : null
+  );
   const currentFilterRows: Array<{ label: string; value: string; onRemove?: () => void }> = [
     { label: "Search", value: search.trim() },
     { label: "Country", value: selectedCountryCode },
@@ -4202,7 +4209,13 @@ function JobsPageInner() {
     { label: "Level", value: parseExperienceLevels(selectedLevel).map((l) => EXPERIENCE_LEVEL_LABELS[l]).join(", ") },
     { label: "Job type", value: filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType) },
     { label: "Work model", value: filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : "")) },
-    { label: "Posted", value: selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : "" },
+    {
+      label: "Posted",
+      value: appliedDateWindow.window ? filterValueLabel(DATE_POSTED_FILTER_LABELS, appliedDateWindow.window) : "",
+      // The saved half is cleared by the same path the bar's "Any time" uses, so the two cannot disagree about how to
+      // take it off.
+      onRemove: appliedDateWindow.fromSaved ? () => handleFilterChange({ datePosted: "all" }) : undefined,
+    },
     { label: "Experience", value: selectedExperience },
     { label: "Salary", value: salaryFloorLabel(selectedSalaryMin, salaryFloorCurrency) },
     { label: "Source", value: selectedSourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : "" },
