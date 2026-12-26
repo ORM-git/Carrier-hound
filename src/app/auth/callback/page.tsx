@@ -74,7 +74,7 @@ export default function AuthCallbackPage() {
     const navigate = (destination: string) => {
       if (cancelled || navigated) return;
       navigated = true;
-      // This reader just chose Sign up and finished it here, so /start continues them to payment instead of asking
+      // This reader just chose Sign up and finished it here, so /start continues them to the category step instead of asking
       // again which of its two options they want. One-shot: /start reads and clears it on its first render.
       if (destination.startsWith("/start")) markJustSignedUp();
       clearCandidateProfileMemoryCache();

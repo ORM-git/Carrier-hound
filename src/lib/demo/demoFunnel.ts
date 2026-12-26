@@ -307,6 +307,11 @@ export function demoEntryHref(): string {
   return `${DEMO_ROUTE}?${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`;
 }
 
+/** The category step for a signed-in reader, carrying where the pick hands them next. */
+export function categoryStepHref(next: string): string {
+  return `${DEMO_ROUTE}?${DEMO_PHASE_PARAM}=${DEMO_CATEGORY_PHASE}&next=${encodeURIComponent(next)}`;
+}
+
 /** The post-payment entry: onboarding first, with the resume it needs, then the app. */
 export function demoOnboardingHref(next: string): string {
   return `/onboarding?${DEMO_REQUIRE_RESUME_PARAM}=${DEMO_REQUIRE_RESUME_VALUE}&next=${encodeURIComponent(next)}`;

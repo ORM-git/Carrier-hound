@@ -83,7 +83,7 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
       // NAVIGATION_HELPER_POLICY below. Two call sites that cannot be read on their own are a weaker gate than two that
       // can, so the helper file is inspected too rather than trusted.
       { snippet: "router.replace(withOnboardingStep(returnTo))", count: 1 },
-      { snippet: "router.replace(signupFunnelHref(returnTo))", count: 1 },
+      { snippet: "router.replace(freshSignupHref(returnTo))", count: 1 },
       { snippet: "router.replace(returnTo)", count: 3 },
     ],
   },
@@ -277,6 +277,13 @@ export const NAVIGATION_HELPER_POLICY: NavigationHelperPolicyEntry[] = [
         orderedSnippets: [
           'pathOf(safe) === "/pricing"',
           "return withPricingStep(withOnboardingStep(safe));",
+        ],
+      },
+      {
+        name: "freshSignupHref",
+        orderedSnippets: [
+          'pathOf(destination) === "/pricing"',
+          "return categoryStepHref(isFeed ? target : signupFunnelHref(target));",
         ],
       },
     ],
