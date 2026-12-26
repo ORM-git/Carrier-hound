@@ -2102,6 +2102,155 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    // Rows 195 and 323: a pool read that FAILED (it did not run out of time) went past every fallback above. An error
+    // answered a bare 503 with no x-cm-degraded, and an answer with no row list answered an empty, finished feed.
+    const failJobsReads = async (count: number, answer: () => Promise<any>) => {
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const failing = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") return (onF: any, onR: any) => answer().then(onF, onR);
+            const v = (t as any)[p];
+            return typeof v === "function" ? (...args: any[]) => failing(v.apply(t, args)) : v;
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) =>
+          (table === "jobs" || table === "jobs_public") && jobsQueries++ < count ? failing(db.from(table)) : db.from(table),
+      };
+      return () => { delete (globalThis as any).__mockSupabaseClient; };
+    };
+    const FAILED_READS: Array<[string, () => Promise<any>]> = [
+      ["an error", () => Promise.resolve({ data: null, error: { message: "simulated read error" } })],
+      ["no row list", () => Promise.resolve({ data: null, error: null })],
+      ["no answer object", () => Promise.resolve(undefined)],
+      ["a rejection", () => Promise.reject(new Error("fetch failed"))],
+    ];
+
+    it.each(FAILED_READS)("row 195: a paying reader's first location call degrades to a page with rows when the pool answers %s", async (_name, answer) => {
+      const inCity = state.tables.jobs.slice(0, 8).map((row: any, i: number) => ({
+        ...row, id: `77777777-7777-4777-8777-77777777777${i}`, location: "San Francisco, CA", country_code: "US", remote: false, is_remote: false, remote_scope: "onsite",
+      }));
+      state.tables.jobs.push(...inCity);
+      state.tables.jobs_public.push(...inCity);
+      // Two failures: the pool read and its one retry.
+      const restore = await failJobsReads(2, answer);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&location=San%20Francisco&country_code=US", "tok-pro-with-answers")
+        );
+        const body = await res.json();
+        expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(200);
+        expect(body.degraded, "the degrade path was taken").toBe("pool-timeout");
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        expect(res.headers.get("Server-Timing") || "", "and the cause is named").toContain('poolread;desc="failed"');
+        expect(body.jobs.length).toBe(5);
+        for (const job of body.jobs) expect(job.location).toContain("San Francisco");
+      } finally {
+        restore();
+      }
+    }, 25000);
+
+    it.each(FAILED_READS)("row 323: one pool read that answers %s changes nothing on the page for any reader", async (_name, answer) => {
+      for (const tok of ["tok-pro-with-answers", "tok-free-with-answers", ""]) {
+        const url = "http://localhost/api/jobs/recommended?page=1&pageSize=5";
+        const ask = async () => recommendedRoute(tok ? req(url, tok) : new Request(url));
+        const healthy = await (await ask()).json();
+        const restore = await failJobsReads(1, answer);
+        try {
+          const res = await ask();
+          const body = await res.json();
+          expect(res.status, tok).toBe(200);
+          expect(res.headers.get("x-cm-degraded"), tok).toBeNull();
+          expect(body.jobs.map((j: any) => j.id), tok).toEqual(healthy.jobs.map((j: any) => j.id));
+          expect(body.hasNextPage, tok).toBe(healthy.hasNextPage);
+        } finally {
+          restore();
+        }
+      }
+    }, 25000);
+
+    // Past the ranked pool too: a read that failed says nothing about where the list ends, so page 41 is not an empty end.
+    it.each(FAILED_READS)("rows 195 and 323: when every read answers %s, each page is the 503 that asks for a retry, never an empty feed", async (_name, answer) => {
+      for (const tok of ["tok-pro-with-answers", "tok-free-with-answers", ""]) {
+        for (const query of ["page=1&pageSize=5", "page=3&pageSize=5", "page=41&pageSize=25", "page=41&pageSize=25&category=engineering"]) {
+          const url = `http://localhost/api/jobs/recommended?${query}`;
+          const restore = await failJobsReads(99, answer);
+          try {
+            const res = await recommendedRoute(tok ? req(url, tok) : new Request(url));
+            expect(res.status, `${tok || "guest"} ${query}`).toBe(503);
+            expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+            expect(res.headers.get("Retry-After")).toBe("2");
+          } finally {
+            restore();
+          }
+        }
+      }
+    }, 25000);
+
+    it.each([[200, 2], [1200, 1]])("rows 195 and 323: a pool read that fails after %i ms is issued %i time(s), inside one tier budget", async (delay, reads) => {
+      // Budget 2,000: the tier budget is 1,333 and a read needs 500 to start. The second read never answers.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      let asked = 0;
+      const restore = await failJobsReads(reads, () => (asked++ === 0
+        ? new Promise((done) => setTimeout(() => done({ data: null, error: { message: "slow failure" } }), delay))
+        : new Promise(() => {})));
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect((marks.match(/soloArmStart/g) || []).length, marks).toBe(reads);
+        expect(Number(/strict;dur=(\d+)/.exec(marks)?.[1]), marks).toBeLessThan(1900);
+        expect(res.status).toBe(200);
+        expect((await res.json()).jobs.length).toBeGreaterThan(0);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("rows 195 and 323: a degraded answer says in its mark and in one log line whether the read failed or was slow", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const failed = FAILED_READS[0][1];
+      const never = () => new Promise(() => {});
+      let asked = 0;
+      const cases: Array<[string, number, string, number, () => Promise<any>]> = [
+        ["failed", 200, "pool-timeout", 2, failed],
+        // The first read fails and the second never answers: the failure is what sent the request here.
+        ["failed", 200, "pool-timeout", 2, () => (asked++ === 0 ? failed() : never())],
+        ["failed", 503, "pool-timeout-fallback", 99, failed],
+        ["slow", 200, "pool-timeout", 1, never],
+      ];
+      try {
+        for (const [cause, status, degraded, count, answer] of cases) {
+          const lines: string[] = [];
+          const spies = (["log", "warn", "error"] as const).map((level) =>
+            vi.spyOn(console, level).mockImplementation((...args: any[]) => { lines.push(args.map(String).join(" ")); }));
+          const restore = await failJobsReads(count, answer);
+          try {
+            const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+            expect(res.status).toBe(status);
+            expect((res.headers.get("Server-Timing") || "").match(/poolread;desc="\w+"/g)).toEqual([`poolread;desc="${cause}"`]);
+            const counted = lines.filter((line) => line.includes("Pool degraded answer"));
+            expect(counted).toHaveLength(1);
+            expect(JSON.parse(counted[0])).toMatchObject({ poolread: cause, degraded, status });
+          } finally {
+            restore();
+            for (const spy of spies) spy.mockRestore();
+          }
+        }
+      } finally {
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("rows 195 and 323: a healthy page carries no pool-read cause", async () => {
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+      expect(res.headers.get("Server-Timing") || "").not.toContain("poolread;desc=");
+    }, 25000);
+
     it("when the cheap read finds nothing either, the answer is a real 503 so the page offers a retry", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(4);

@@ -2392,8 +2392,12 @@ async function getHandler(
         const withAbort = controller && typeof (q as any)?.abortSignal === "function" ? (q as any).abortSignal(controller.signal) : q;
         const query = Promise.resolve(withAbort);
         query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
-        const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget(
-          query.then((result: any) => ({ kind: "ok" as const, result })),
+        const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget<{ kind: "ok"; result: any } | { kind: "timeout" }>(
+          // A rejection, or no answer object at all, is an error result: every caller reads `result.error` and moves on.
+          query.then(
+            (result: any) => ({ kind: "ok" as const, result: result ?? { data: null, error: { message: "no answer" } } }),
+            (error: any) => ({ kind: "ok" as const, result: { data: null, error } }),
+          ),
           budget,
           { kind: "timeout" } as const,
         );
@@ -2582,6 +2586,25 @@ async function getHandler(
     // uncached read whose strict pool is still pending at the delay can pay the cost this addresses. It can add one
     // in-flight SQL read during the overlap, so it stays off until a load check enables it.
     const PLAIN_POOL_HEDGE_DELAY_MS = 900;
+    // Rows 195 and 323: a pool read that errored, or that carries no row list, gave no pool. It is not an answer, and it
+    // used to be served as one: a 503 for the error, an empty finished feed for the missing list.
+    const poolReadFailed = (outcome: Awaited<ReturnType<typeof withQueryBudget>>): boolean =>
+      outcome.kind === "ok" && (Boolean(outcome.result.error) || !Array.isArray(outcome.result.data));
+    // So it takes the path of a read that ran out of time, which ends in the fallbacks below.
+    // A failed read says nothing about where the list ends, so a deep page never answers "end of list" on one.
+    let poolReadHasFailed = false;
+    const failedAsTimeout = (outcome: Awaited<ReturnType<typeof withQueryBudget>>): typeof outcome => {
+      if (!poolReadFailed(outcome)) return outcome;
+      poolReadHasFailed = true;
+      log.error("Pool read failed; taking the timeout path", { error: (outcome as any).result.error?.message ?? "no row list" });
+      return { kind: "timeout" };
+    };
+    // Which of the two put this request on the fallbacks. The reader is told "slow" for both, and that sentence is the
+    // owner's, so each degraded answer says in its mark and in one log line which one it was. That is the count.
+    let poolReadCause: "failed" | "slow" | null = null;
+    const logPoolDegradedAnswer = (status: number, rows: number) => {
+      if (poolReadCause) log.warn("Pool degraded answer", { poolread: poolReadCause, degraded: degradedReason, status, rows });
+    };
     const allowPlainPoolHedge = Boolean(!dbPaging && !cachedIds && !req.headers.has("authorization")
       && page === 1 && !searchParams.has("cursor")
       && isFlagEnabled("RECOMMENDED_PLAIN_POOL_HEDGE", { RECOMMENDED_PLAIN_POOL_HEDGE: getRuntimeEnv("RECOMMENDED_PLAIN_POOL_HEDGE", cfEnv) }));
@@ -2591,7 +2614,7 @@ async function getHandler(
       const query = buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent);
       // The signal goes in as the budget's outer signal rather than on the builder: the budget sets its own abort on
       // the builder, and a second abortSignal() call would replace this one and leave the hedge uncancellable.
-      const outcome = await withQueryBudget(query, undefined, tierDeadline, signal);
+      const outcome = failedAsTimeout(await withQueryBudget(query, undefined, tierDeadline, signal));
       return { outcome, duration: Date.now() - start };
     };
     let plainPoolHedge: ReturnType<typeof schedulePoolFallback<Awaited<ReturnType<typeof readPlainPool>>>> | undefined;
@@ -2613,7 +2636,19 @@ async function getHandler(
       // cuts the read when RECOMMENDED_STRICT_CAP_MS is below the tier budget, so tuning it does not make the read faster.
       const strictReadStart = Date.now();
       try {
-        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), STRICT_SLOW_MS);
+        const readPool = () => cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool();
+        poolOutcome = await withQueryBudget(readPool(), STRICT_SLOW_MS);
+        // One more try, because a second answer is the reader's own full page. It gets what is left of the tier budget and
+        // never a second cap, and with no time left the read is not started (building it already issues it).
+        const firstReadFailed = poolReadFailed(poolOutcome);
+        if (firstReadFailed && tierDeadline - Date.now() >= CONTINUATION_QUERY_FLOOR_MS) {
+          poolOutcome = await withQueryBudget(readPool(), undefined, tierDeadline);
+        }
+        poolOutcome = failedAsTimeout(poolOutcome);
+        if (poolOutcome.kind === "timeout") {
+          poolReadCause = firstReadFailed ? "failed" : "slow";
+          timingReasons.push(`poolread;desc="${poolReadCause}"`);
+        }
         strictReadMs = Date.now() - strictReadStart;
       } catch (error) {
         plainPoolHedge?.cancel();
@@ -2761,7 +2796,7 @@ async function getHandler(
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Only a strict timeout allows the plain pool to serve. A pre-started read is reused, never submitted twice.
       // It is the same plain query as before, carrying the unchanged user filters and saved-country intent.
-      log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
+      log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized, poolread: poolReadCause });
       poolDegraded = true;
       degradedReason = "pool-timeout";
       try {
@@ -2947,7 +2982,7 @@ async function getHandler(
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
           // (which usually works) instead of an empty list that reads as "no jobs for you". No second retry inside
           // the route - the page already retries once.
-          if (from >= poolRowCount) {
+          if (from >= poolRowCount && !poolReadHasFailed) {
             // The window starts at or past the ranked pool (the newest RECOMMENDED_POOL_SIZE rows the filters match),
             // so this depth is not something a retry can reach: the same offset costs the same budget on every
             // attempt. A retry prompt here tells a caller something false (main, 17 Dec: "a retry prompt is for
@@ -4715,7 +4750,7 @@ async function getHandler(
     // own eligibility filter AFTER the "we served something" decision was made on the raw query rows. Emptiness is
     // judged here, on the page that is actually going out, so every later stage (tail, continuation, ladder) still
     // gets its chance to fill it first. A healthy empty page (no degraded reason) is untouched.
-    if (formattedJobs.length === 0 && degradedReason && from >= RECOMMENDED_POOL_SIZE) {
+    if (formattedJobs.length === 0 && degradedReason && from >= RECOMMENDED_POOL_SIZE && !poolReadHasFailed) {
       // Same rule as the cheap-read branch above: a window that starts past the ranked pool cannot be reached by
       // retrying, so the answer is the end of the list rather than a retry prompt the caller can never satisfy.
       log.warn("Degraded answer composed to zero rows past the ranked pool; answering the end of the list", { reason: degradedReason, from, page, pageSize });
@@ -4740,6 +4775,7 @@ async function getHandler(
       // an empty state: the last-resort read above is the only thing allowed to rescue this page, and only when it
       // actually brings rows back.
       log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
+      logPoolDegradedAnswer(503, 0);
       serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
       return respond(
         // `degraded` names the RULE (a degraded answer composed to zero rows), and that is what every consumer already
@@ -5157,6 +5193,7 @@ async function getHandler(
     // single-row probe has just confirmed has rows behind it. That probe is one extra read, on the last dated page of
     // a walk, paid to stop the route promising pages it cannot fill.
     payload.hasNextPage = handedNullHead ? true : payload.hasNextPage === true;
+    if (degradedReason) logPoolDegradedAnswer(200, formattedJobs.length);
     return respond(payload, { headers: {
       // Always set, `none` when nothing relaxed: absence used to mean both "nothing gave way" and "the shared
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
