@@ -1465,22 +1465,30 @@ export function classifyCategory(
 const HR_WORD = /(?<![/\-\d])\bhr\b/i;
 
 /**
- * Category detection reads the title with its parentheticals removed first (26 Dec 2026).
+ * Category detection drops label-like parentheticals before it reads the title (26 Dec 2026).
  *
- * A board appends labels to a title that are not role words: an event it is hiring at, a shift, a location, a work
- * model. "Customer Success Manager (Recruitment Event)" was landing in `hr` because "recruitment" was read out of the
- * suffix, while "Customer Success Manager" on its own lands customer-support - the label was deciding the category.
+ * A board appends labels to a title that are not role words: an event it is hiring at, a shift, a work model, a
+ * contract type. "Customer Success Manager (Recruitment Event)" was landing in `hr` because "recruitment" was read out
+ * of the suffix, while "Customer Success Manager" alone lands customer-support - the label was deciding the category.
  *
- * The rule: the words outside the parentheses decide. The parenthetical is consulted only when the rest of the title
- * names no category at all, so a title whose role lives inside it - "Engineer (Backend)" - keeps its reading, and a
- * label like "(Remote)", "(Contract)" or "(Recruitment Event)" cannot move the row.
+ * Only labels are dropped. A parenthetical that carries domain or discipline is the reason the row is in its category,
+ * and removing it moves the row: "(Silicon Engineering)" is what makes a Technical Project Lead an engineering row and
+ * "(Welding)" is what makes a Quality Inspector a construction-trades row. Those keep the full title's reading. If
+ * dropping the labels leaves a title that names no category at all, the full title is used, so a role that lives inside
+ * its parentheses cannot be lost either.
  */
+const PARENTHETICAL_LABEL =
+  /\b(remote|hybrid|on-?site|in-?office|wfh|work from home|contract|contractor|contractual|temporary|temp|part-?time|full-?time|permanent|freelance|casual|seasonal|fixed[- ]term|night shift|day shift|evening shift|rotating shift|shift work|weekend|weekends|evenings|nights|mornings|flexible|\bevent\b|job fair|career fair|hiring fair|open house|urgent|immediate start|asap|m\/f\/d|m\/w\/d|all genders)/i;
+
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const full = detectCategoryInner(title, tags);
-  const withoutParentheticals = (title || '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
-  if (withoutParentheticals && withoutParentheticals.toLowerCase() !== (title || '').trim().toLowerCase()) {
-    const stripped = detectCategoryInner(withoutParentheticals, tags);
-    if (stripped !== 'other') return stripped;
+  const withoutLabels = (title || '')
+    .replace(/\(([^)]*)\)/g, (whole, inner: string) => (PARENTHETICAL_LABEL.test(inner) ? ' ' : whole))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (withoutLabels && withoutLabels.toLowerCase() !== (title || '').trim().toLowerCase()) {
+    const fromLabelsDropped = detectCategoryInner(withoutLabels, tags);
+    if (fromLabelsDropped !== 'other') return fromLabelsDropped;
   }
   return full;
 }
