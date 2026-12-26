@@ -34,7 +34,7 @@ jobs:
     # roughly thirty times the slowest of those, so it cannot cut a working deploy and it cannot sit on the group.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # A missing secret is a setup gap, not a broken build. Skipping with a notice keeps the
       # board honest: a red X on every push to this path would train people to ignore red.
@@ -54,7 +54,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.secrets.outputs.present == 'true'
         with:
           node-version: "22"
