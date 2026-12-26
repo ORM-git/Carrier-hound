@@ -90,6 +90,8 @@ function client(): SupabaseClient {
 interface OracleRow {
   id: string;
   source_job_id: string;
+  /** The employer, so the employer-mention gate can fire when the body is read for skills (26 Dec 2026). */
+  company: string | null;
   title: string;
   hasDescriptionRow: boolean;
   /** The stored text exactly as read, so a stub upgrade can match on it instead of overwriting. */
@@ -131,14 +133,16 @@ async function loadEmptyRows(supabase: SupabaseClient, sourceId: string): Promis
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title')
+      .select('id, source_job_id, title, company')
       .eq('source_id', sourceId)
       .eq('is_active', true)
       .order('source_job_id', { ascending: true })
       .range(from, from + pageSize - 1);
     if (error) throw new Error(`jobs read failed for ${sourceId}: ${error.message}`);
-    const batch = (data || []) as Array<{ id: string; source_job_id: string | null; title: string }>;
-    for (const r of batch) if (r.source_job_id) rows.push({ id: r.id, source_job_id: r.source_job_id, title: r.title, hasDescriptionRow: false, stored: null });
+    const batch = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; company: string | null }>;
+    for (const r of batch)
+      if (r.source_job_id)
+        rows.push({ id: r.id, source_job_id: r.source_job_id, title: r.title, hasDescriptionRow: false, stored: null, company: r.company });
     if (batch.length < pageSize) break;
     from += pageSize;
   }
@@ -205,7 +209,7 @@ async function writeOne(supabase: SupabaseClient, row: OracleRow, description: s
       return false;
     }
   }
-  const skills = rowSkillsForIngest({ title: row.title, description });
+  const skills = rowSkillsForIngest({ title: row.title, description, company: row.company });
   const { error: skillErr } = await supabase.from('jobs').update({ skills }).eq('id', row.id);
   if (skillErr) console.error(`   skills update failed for ${row.id}: ${skillErr.message}`);
   return true;

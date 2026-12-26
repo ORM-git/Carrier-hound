@@ -55,9 +55,21 @@ describe("skill extraction: context guards on words that are also ordinary Engli
   it("Spark, Shell and Sketch need their technical context", () => {
     expect(skillsOf("Marketing Lead", "Spark new ideas and shell out rough sketches.")).not.toContain("Spark");
     expect(skillsOf("Data Engineer", "Build Apache Spark jobs.")).toContain("Spark");
+    expect(skillsOf("Designer", "Sketch design files and prototypes.")).toContain("Sketch");
+  });
+
+  /**
+   * The pair that DEFINES the ordinary-word rule (26 Dec 2026).
+   *
+   * A guard that closes "a shell company" by also closing "Shell scripting" is not a fix, it is a recall loss with a
+   * green test. Both directions sit in one cell so neither can collapse silently: the technical sentence must yield
+   * the skill and the ordinary one must not. Shell and Bash were in ORDINARY_WORD_SKILLS and failed the first half.
+   */
+  it("tells a shell script from a shell company, and a bash script from bashing something out", () => {
     expect(skillsOf("Ops", "Shell scripting for deployments.")).toContain("Shell");
     expect(skillsOf("Ops", "A shell company with no trading history.")).not.toContain("Shell");
-    expect(skillsOf("Designer", "Sketch design files and prototypes.")).toContain("Sketch");
+    expect(skillsOf("Ops", "Bash scripting for the release pipeline.")).toContain("Bash");
+    expect(skillsOf("Marketing Lead", "We will bash out a draft and refine it.")).not.toContain("Bash");
   });
 
   it("Security and Onboarding only count in their product sense", () => {

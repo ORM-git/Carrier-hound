@@ -54,6 +54,29 @@ describe("rule 2: a technical skill on a non-technical title", () => {
     });
     expect(out.skills).toContain("SQL");
   });
+
+  it("keeps SQL and Python on a plain Program Manager", () => {
+    // 26 Dec 2026: "program manager" left NON_TECHNICAL_TITLE for the reason "product manager" was never in it. A
+    // programme manager is as likely to query a warehouse as a product manager is, and rule 2 exists for SAP on a
+    // CDL-A driver, not for a title that plausibly uses the tool. A Technical Program Manager already escaped the list
+    // through TECHNICAL_TITLE; the plain title should not be blocked where that one is not.
+    const out = extractJobSkills({
+      title: "Program Manager",
+      company: "Acme",
+      description: "You will write SQL against the delivery warehouse and maintain Python scripts that reconcile vendor feeds.",
+    });
+    expect(out.skills).toContain("SQL");
+    expect(out.skills).toContain("Python");
+  });
+
+  it("still drops SQL from a recruiter, so the gate did not narrow with it", () => {
+    const out = extractJobSkills({
+      title: "Senior Talent Acquisition Partner",
+      company: "Coralogix",
+      description: "You will own full-cycle recruiting for engineering. Our teams write SQL against a warehouse you will never touch.",
+    });
+    expect(out.skills).not.toContain("SQL");
+  });
 });
 
 describe("rule 3: a brand named in a sentence about the employer", () => {
