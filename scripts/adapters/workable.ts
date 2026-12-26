@@ -1,5 +1,5 @@
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { SourceAdapter } from './types';
+import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -44,7 +44,7 @@ interface WorkableResponse {
 export class WorkableAdapter implements SourceAdapter {
   readonly type = 'workable';
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     // `details=true` is what puts the posting body in this same response. Without it the widget
     // endpoint returns the list row only (no description key at all), which is why every Workable
@@ -55,6 +55,20 @@ export class WorkableAdapter implements SourceAdapter {
 
     if (!data || !Array.isArray(data.jobs)) {
       return [];
+    }
+
+    // Row 78, 26 Dec 2026: this endpoint returns the whole board in one unpaginated response, so the number of
+    // postings it returned IS the board's total - the same rule careerspage uses for a single-page listing. Without
+    // it the source reports no total at all, `complete` is false by construction, and a gap inside the board cannot
+    // be read: measured on acclaro 26 Dec 2026, the widget returned 23 postings for 15 distinct jobs (three jobs
+    // repeated across locations under one shortcode) and 18 rows were stored, with nothing in the evidence layer
+    // able to say whether the five were a fetch gap or a write difference. Zero reports null, not zero: an empty
+    // array is as likely a parse surprise as an empty board, and "unknown" is the honest report for it.
+    if (ctx) {
+      ctx.report = {
+        pages: [{ index: 0, status: 'ok', httpStatus: null, jobsReturned: data.jobs.length }],
+        reportedTotal: data.jobs.length > 0 ? data.jobs.length : null,
+      };
     }
 
     const companyName = source.name.replace(/\s*\(Workable\)$/i, '').trim();
