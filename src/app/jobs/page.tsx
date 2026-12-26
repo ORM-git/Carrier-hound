@@ -49,7 +49,7 @@ import { trackFilterChanged } from "@/lib/analytics/filters";
 import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
-import { compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
+import { recommendedRowTier, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
 import { compareByPostedAtDesc } from "@/lib/jobs/pageOrder";
 import { openRowsFirst } from "@/lib/jobs/openRows";
 import { orderByExactCategory, splitByExactCategory } from "@/lib/jobs/exactCategory";
@@ -3289,17 +3289,30 @@ function JobsPageInner() {
     if (!shouldApplyRecommendedRanking(activeTab, sortBy)) {
       result = [...result].sort(compareByPostedAtDesc as any);
     }
+    // The feed is ordered by the match score it prints, highest first, top to bottom (owner, 26 Dec 2026).
+    //
+    // The order used to be compareByRecommendedRanking: tier-first, then a blend of preferred country, remote preference
+    // and recency. That is how a 35% card opened the feed while better matches sat below it.
+    //
+    // The rule now, from the owner's own words: with no filter applied the feed is pure score order on the reader's
+    // resume; with a filter applied the exact matches come first and the relaxed rows after, each block score-descending.
+    // Tier is compared ONLY where the tiers differ, which is the same thing on an unfiltered feed - its pool is one
+    // tier - and is his 13 Dec rule on a filtered one. That rule exists because an 82% relaxed engineering row was once
+    // sitting above five exact design rows at 50.
     if (shouldApplyRecommendedRanking(activeTab, sortBy)) {
-      const now = Date.now(); // one snapshot for the whole sort pass, not per-comparison
-      result = [...result].sort((a, b) =>
-        compareByRecommendedRanking(
-          a,
-          b,
-          candidate,
-          preferences ? { preferredCountryCode: preferences.countryCode, remotePreference: preferences.remotePreference } : null,
-          now
-        )
-      );
+      result = [...result].sort((a, b) => {
+        const tierA = recommendedRowTier(a as any);
+        const tierB = recommendedRowTier(b as any);
+        if (tierA !== tierB) return tierA - tierB;
+        const sa = typeof (a as any).matchScore === "number" ? (a as any).matchScore : -1;
+        const sb = typeof (b as any).matchScore === "number" ? (b as any).matchScore : -1;
+        if (sb !== sa) return sb - sa;
+        // Stable tiebreak: newest first, then id, so identical scores cannot shuffle between two requests.
+        const ta = Date.parse(String((a as any).postedAt || "")) || 0;
+        const tb = Date.parse(String((b as any).postedAt || "")) || 0;
+        if (tb !== ta) return tb - ta;
+        return String((a as any).id ?? "").localeCompare(String((b as any).id ?? ""));
+      });
     }
 
     if (activeTab === "recommended") {
