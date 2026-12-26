@@ -166,15 +166,17 @@ export default function ResumePage() {
         // the same private bucket under <uid>/onboarding/ and is recorded in onboarding_resume_uploads. Read it
         // without holding the page on it: an unreachable or placeholder Supabase URL must never delay the
         // empty state, which is the first thing the user sees.
-        const onboardingRead = fetchOnboardingResumePresence(userId)
+        // Never awaited: the empty state is the first thing this page draws, and a stored file must reach it with its
+        // Replace control whether or not this second read has answered. Blocking on it held the page back in exactly
+        // the state the row exists to fix - a file in storage with no confirmed profile row - and the two cells that
+        // pin that state (resumeStoredFile, addResumeSaysReplace) saw no empty state at all.
+        void fetchOnboardingResumePresence(userId)
           .then((presence) => {
             // A parsed onboarding resume answers for the account, even when an older unsaved file is in the bucket.
             if (presence.storagePath && (presence.usable || !latest)) setStoredResumeFile(presence.storagePath);
             setOnboardingResumeUsable(presence.usable);
           })
           .catch(() => {});
-        // Storage has just answered, so this read cannot hold the page on a dead connection.
-        if (latest) await onboardingRead;
       }
     } catch {
       setCandidate(null);
