@@ -12,6 +12,7 @@ import {
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
 import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage, type ShardSource } from '../src/lib/observability/sourceHealth';
+import { fillMissingCategories, CATEGORY_FILL_DEFAULT_LIMIT } from './utils/categoryFill';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
 import { detailReuseWindowMs } from './utils/ingestWindows';
@@ -5755,6 +5756,23 @@ async function main() {
     // the block was first seen, carried forward from the previous visit when the block persists.
     blocked: classifyBlocked(summary.sources.map(reportSourceRow), previousBlocked).current,
   };
+
+  // Classify the rows that arrived without a category (26 Dec 2026). The Python scraper no longer writes the column,
+  // so its rows land NULL and this is where they get a value; the same pass heals the rows it used to write, oldest
+  // first. Bounded per run on purpose: a repair that sweeps the table during an ingest is how an ingest wave meets a
+  // table rewrite, and this column carries seven indexes, three of them covering the feed and match paths.
+  if (!isDryRun) {
+    try {
+      const categoryFill = await fillMissingCategories(supabase, { limit: CATEGORY_FILL_DEFAULT_LIMIT });
+      if (categoryFill.scanned > 0) {
+        const failedNote = categoryFill.failed > 0 ? `, ${categoryFill.failed} failed` : '';
+        const unchangedNote = categoryFill.unchanged > 0 ? `, ${categoryFill.unchanged} unchanged` : '';
+        console.log(`   category fill: ${categoryFill.filled}/${categoryFill.scanned} rows classified, ${categoryFill.leftNull} left null (no title)${unchangedNote}${failedNote}`);
+      }
+    } catch (err: any) {
+      recordDegradation('category fill', err);
+    }
+  }
 
   // One composed summary for the row and for the printed line below (21 Dec): the two must not be able to tell a
   // reader different stories about why this run is what it is.
