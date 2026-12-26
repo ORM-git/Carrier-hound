@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
-import { DESCRIPTION_STORE_CHARS, cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 
@@ -82,8 +82,8 @@ export function parseCareerPlugPostedAt(html: string): string | null {
       if (!node || typeof node !== 'object') continue;
       if (String(node['@type'] || '').toLowerCase() !== 'jobposting') continue;
       if (typeof node.datePosted !== 'string') continue;
-      const d = new Date(node.datePosted);
-      if (!Number.isNaN(d.getTime())) return d.toISOString();
+      const postedAt = normalizeDate(node.datePosted);
+      if (postedAt) return postedAt;
     }
   }
   return null;
