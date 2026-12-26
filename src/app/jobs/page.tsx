@@ -4132,8 +4132,9 @@ function JobsPageInner() {
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
     // company from the previous state would AND with the preset and return rows that do not fit it. It calls the
-    // session reset directly rather than going through handleResetFilters, which is now only an alias for it: a preset
-    // must not inherit the Clear-all button's meaning if that ever changes again.
+    // session reset directly rather than going through handleResetFilters, which since row 290 also clears the reader's
+    // SAVED salary floor: a preset must not clear a saved value, and it must not inherit whatever the Clear-all button
+    // comes to mean later.
     resetSessionFilters();
     setSearch(preset.search ?? "");
     setSelectedCategory(preset.category ?? "");
@@ -5143,7 +5144,9 @@ function JobsPageInner() {
                              retrying this filter set is the one thing that cannot help. */
                           <button
                             type="button"
-                            onClick={resetSessionFilters}
+                            /* Same label, same meaning: it clears the reader's filters, so the saved floor goes with them
+                               (row 290). Left on the session reset alone it is the third copy of the same lie. */
+                            onClick={handleResetFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -5250,7 +5253,10 @@ function JobsPageInner() {
                             type="button"
                             /* Each label does what it says: resetting the session's filters leaves the saved
                                preferences alone, and only "Clear saved preferences" dismisses them too. */
-                            onClick={savedNarrowingActive && !hasActiveFilters ? handleClearSavedPriorities : resetSessionFilters}
+                            /* Row 290, third button: with active filters this is Clear all in another place, so it takes Clear
+                               all's path and clears the saved floor too. A saved floor is itself an active filter, which
+                               is why a reader who has one lands in this state whenever the list comes back empty. */
+                            onClick={savedNarrowingActive && !hasActiveFilters ? handleClearSavedPriorities : handleResetFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
