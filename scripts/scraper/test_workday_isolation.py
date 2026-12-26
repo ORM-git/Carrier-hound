@@ -133,6 +133,31 @@ class IsolationTests(Base):
         self.assertEqual(report["workday"]["completed"], 2)
         self.assertEqual(report["workday"]["failed"], 1)
 
+    def test_the_run_record_says_what_each_family_fetched_failed_and_left_unread(self):
+        self.seed_state_all_ok()
+
+        def full_page(request):
+            if "/job/" in request.url.path:
+                return httpx.Response(200, json={"jobPostingInfo": {"jobDescription": "<p>Body</p>"}})
+            offset = json.loads(request.content)["offset"]
+            rows = [dict(POSTING, externalPath=f"/job/x/R{offset + i}", bulletFields=[f"R{offset + i}"]) for i in range(20)]
+            return httpx.Response(200, json={"total": 1244, "jobPostings": rows})
+
+        report, _ = self.ingest({"a": full_page, "b": lambda r: httpx.Response(500), "c": ok_page},
+                                env={"WORKDAY_MAX_PAGES_PER_BOARD": "2"})
+        with patch.object(run_ingestion.httpx, "post", return_value=httpx.Response(201)) as post:
+            self.assertTrue(run_ingestion.record_ingest_run((f"https://{FAKE_HOST}", "key"), report))
+        row = post.call_args.kwargs["json"][0]
+        self.assertEqual((row["total_active"], row["total_verified"]), (41, 41), "every Workday row is written verified")
+        summary = row["per_source_counts"]["summary"]
+        self.assertEqual(summary["families"], {"workday": {
+            "boards": 3, "boards_failed": 1, "boards_truncated": 1,
+            "fetched": 41, "inserted": 41, "updated": 0, "verified": 41}})
+        self.assertEqual([(b["source"], b["fetched"], b["source_total"]) for b in summary["truncated_boards"]],
+                         [("workday:a", 40, 1244)])
+        self.assertEqual([b["source"] for b in summary["failed_boards"]], ["workday:b"])
+        self.assertIn("500", summary["failed_boards"][0]["error"])
+
     def test_all_tenants_blocked_each_defer_with_their_own_persisted_cooldown(self):
         self.seed_state_all_ok()
         before = datetime.now(timezone.utc)
