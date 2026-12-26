@@ -80,27 +80,6 @@ describe("the feed's surfaces agree with the filter state", () => {
     expect(p.getByText("Source")).toBeTruthy();
   });
 
-  it("the panel lists the hidden-jobs state for a Pro reader, whose hidden view is the one that opens", async () => {
-    h.isPro = true;
-    await mount("/jobs?hidden=true");
-    const p = panel();
-    expect(p.queryByText(/No filters applied/)).toBeNull();
-    expect(p.getByText("Hidden jobs")).toBeTruthy();
-    expect(p.getByText("Shown")).toBeTruthy();
-  });
-
-  // Owner, 13 Dec: the hidden view is Pro-only, so for a Free reader the URL applies nothing. The panel must then show
-  // no rows and, since the "No filters applied" line is gone, must not claim anything either - a panel that says
-  // "Showing all listings" beside a list narrowed by entitlement is the same lie as a fake number.
-  it("a Free reader at ?hidden=true gets an empty panel, not a claim about their filters", async () => {
-    h.isPro = false;
-    h.proDefinitive = true;
-    await mount("/jobs?hidden=true");
-    const p = panel();
-    expect(p.queryByText("Hidden jobs")).toBeNull();
-    expect(p.queryByText(/No filters applied/)).toBeNull();
-    expect(p.queryByText(/Showing all listings/)).toBeNull();
-  });
 
   it("the Active strip carries a chip for the search keyword", async () => {
     await mount("/jobs?search=engineer");

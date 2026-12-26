@@ -14,7 +14,7 @@ import {
 } from "@/lib/jobs/jobFunctions";
 import { ONBOARDING_CATEGORIES } from "@/data/onboardingCategories";
 
-const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
+const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match" };
 
 const renderBar = (onChange = vi.fn(), over: Partial<JobFilterValues> = {}) => {
   render(
@@ -23,7 +23,6 @@ const renderBar = (onChange = vi.fn(), over: Partial<JobFilterValues> = {}) => {
       onChange={onChange}
       onClearAll={vi.fn()}
       activeCount={0}
-      hiddenCount={0}
       onOpenAllFilters={vi.fn()}
       onOpenMobileFilters={vi.fn()}
       isMobileFiltersOpen={false}

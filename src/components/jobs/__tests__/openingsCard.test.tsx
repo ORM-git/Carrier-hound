@@ -29,7 +29,6 @@ const baseProps = {
   companyPills: [],
   getTagColorClass: () => "",
   formatRelativeTime: () => "",
-  handleHideJob: noop,
   handleToggleApplied: noop,
   handleSaveJob: noop,
   handleSelectJob: noop,

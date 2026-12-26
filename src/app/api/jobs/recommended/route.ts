@@ -359,7 +359,7 @@ async function getHandler(
     // can never be mistaken for a complete one - the same rule every degraded marker follows.
     if (poolArmsPartial) response.headers.set("x-cm-pool-arms", "one");
     response.headers.set("x-cm-resume", resumeHeaderWord);
-    // This answer is per-reader: it carries their scores, their hidden jobs and, with the debug flag on, a
+    // This answer is per-reader: it carries their scores and, with the debug flag on, a
     // breakdown of their profile. It had no Cache-Control at all, so a shared cache was free to keep it.
     response.headers.set("Cache-Control", "private, no-store");
     // A guest answer and an unscored signed-in answer are the same pixels; this is the only witness that says which

@@ -20,7 +20,7 @@
  * 3,200-line function that resolves the reader's entitlement, races a response deadline, reads and writes three
  * caches, and answers per-reader ("Cache-Control: private, no-store"). None of that is a call a public demo can make:
  * there is no exported function to call, the auth it reads is a signed-in reader's, and its response shape carries the
- * reader's own scores and hidden jobs. Reusing the handler would mean either calling it unauthenticated (it answers
+ * reader's own scores. Reusing the handler would mean either calling it unauthenticated (it answers
  * with a sign-in state) or refactoring the paid feed to extract it, which is a change to the surface this patch is
  * least allowed to touch. So the rules are imported and the I/O is this module's own.
  *

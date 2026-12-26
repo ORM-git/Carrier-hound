@@ -31,14 +31,12 @@ import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
 import { getSiteUrl } from "@/lib/siteUrl";
 import CompanyLogo from "@/components/CompanyLogo";
-import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import { useCookieNoticeHeight } from "@/components/CookieNotice";
 import type { CompanyFactKey } from "@/lib/company-profile/types";
 import type { User } from "@supabase/supabase-js";
 import {
   ArrowLeft,
   ArrowUpRight,
-  Ban,
   DollarSign,
   FileText,
   Heart,
@@ -54,7 +52,6 @@ import {
   Flag,
   X,
   RotateCw,
-  EyeOff,
   Laptop,
   TrendingUp,
   Calendar,
@@ -111,7 +108,6 @@ interface JobDetailViewProps {
   onApply: (e?: React.MouseEvent) => void;
   onToggleApplied?: () => void;
   onBack: () => void;
-  onHide?: (e?: React.MouseEvent) => void;
   onRetryUnlock?: () => void;
   isRetryingUnlock?: boolean;
   similarJobs?: LiveJob[];
@@ -343,7 +339,6 @@ export default function JobDetailView({
   onApply,
   onToggleApplied,
   onBack,
-  onHide,
   onRetryUnlock,
   isRetryingUnlock = false,
   similarJobs,
@@ -738,20 +733,8 @@ export default function JobDetailView({
             )}
           </div>
 
-          {/* Right strip: Hide, Heart, Apply */}
+          {/* Right strip: Heart, Apply */}
           <div className="flex items-center gap-2 shrink-0">
-            {onHide && (
-              <button
-                type="button"
-                onClick={onHide}
-                aria-label="Hide position"
-                title="Hide position"
-                className="w-9 h-9 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer"
-              >
-                <EyeOff className="w-4 h-4" />
-              </button>
-            )}
-
             <button
               type="button"
               onClick={onSave}
@@ -842,19 +825,15 @@ export default function JobDetailView({
             </button>
           </div>
 
-          {onHide ? (
-            <JobCardMenu className="-my-1" job={job} locked={planLocked} onRemoveFromList={() => onHide()} onAlreadyApplied={() => onToggleApplied?.()} isApplied={isApplied} />
-          ) : (
-            <button
-              type="button"
-              onClick={handleShare}
-              data-testid="mobile-header-share-button"
-              aria-label="Share position"
-              className="w-9 h-9 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#475569] hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
-            >
-              <Share2 className="w-4 h-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleShare}
+            data-testid="mobile-header-share-button"
+            aria-label="Share position"
+            className="w-9 h-9 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#475569] hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
@@ -962,17 +941,6 @@ export default function JobDetailView({
             className="w-16 h-16 rounded-2xl object-contain p-1.5 border border-[#E2E8F0] bg-white shrink-0"
           />
           <div className="flex-1" />
-          {onHide && (
-            <button
-              type="button"
-              onClick={onHide}
-              aria-label="Hide position"
-              title="Hide position"
-              className="w-10 h-10 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition cursor-pointer shrink-0"
-            >
-              <Ban className="w-[18px] h-[18px]" />
-            </button>
-          )}
           <button
             type="button"
             onClick={onSave}

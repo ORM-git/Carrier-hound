@@ -43,7 +43,6 @@ const renderCard = (job: ReturnType<typeof fixtureJob>, score: number) =>
       companyPills={[]}
       getTagColorClass={() => ""}
       formatRelativeTime={() => "2 days ago"}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

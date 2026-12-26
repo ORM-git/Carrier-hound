@@ -34,7 +34,6 @@ const renderCard = (props: Record<string, unknown>) =>
       companyPills={[]}
       getTagColorClass={() => ""}
       formatRelativeTime={() => "2 days ago"}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

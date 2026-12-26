@@ -14,7 +14,7 @@ const job = (over: Partial<LiveJob> = {}): LiveJob => ({
   applyUrl: "https://careers.fixture.invalid/1", description: "Needs 5-8 years of product design work.", skills: ["Figma"], ...over,
 });
 const show = (j: LiveJob, isPro = true) =>
-  render(<JobDetailView job={j} candidate={null} user={{ id: "u" } as any} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onToggleApplied={() => {}} onBack={() => {}} onHide={() => {}} />);
+  render(<JobDetailView job={j} candidate={null} user={{ id: "u" } as any} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onToggleApplied={() => {}} onBack={() => {}} />);
 afterEach(cleanup);
 
 describe("desktop detail layout (CM data)", () => {
@@ -29,7 +29,8 @@ describe("desktop detail layout (CM data)", () => {
     const strip = screen.getByRole("region", { name: "Job header" });
     expect(within(strip).queryByTestId("share-job-button")).toBeNull();
     expect(within(strip).getByRole("button", { name: "Back to jobs list" })).toBeTruthy();
-    expect(within(strip).getByRole("button", { name: "Hide position" })).toBeTruthy();
+    // 26 Dec 2026: the strip no longer carries a Hide control - the Hidden Jobs concept is gone from the app.
+    expect(within(strip).queryByRole("button", { name: "Hide position" })).toBeNull();
   });
 
   it("the strip shows an Early applicant chip only when the data says so", () => {

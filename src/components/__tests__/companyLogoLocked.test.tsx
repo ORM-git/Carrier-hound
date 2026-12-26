@@ -50,7 +50,8 @@ describe("CompanyLogo locked silhouette (item 14)", () => {
     // that decision, minus the window where the plan is unread (a lock that unlocks is its own wrong claim).
     expect(detail).toMatch(/const planLocked = !isUnlocked && !planUnknown;/);
     expect(detail.match(/<CompanyLogo\b[^>]*locked=\{planLocked\}/g)).toHaveLength(6);
-    expect(detail).toMatch(/<JobCardMenu\b[^>]*locked=\{planLocked\}/);
+    // The detail no longer carries a card menu: it went with the Hidden Jobs concept (owner, 26 Dec 2026), its only
+    // row there being Remove From List. Every logo still takes the lock from planLocked, which the line above keeps.
     expect(detail).not.toMatch(/locked=\{(?:true|false)\}/);
     expect(card).not.toContain('{job.company || "Verified Employer"}');
     expect(detail).not.toMatch(/\{(job|simJob)\.company \|\| "Verified Employer"\}/);
@@ -131,8 +132,7 @@ describe("the demo flag is the only other way out of the lock", () => {
   } as unknown as LiveJob;
   const props = {
     index: 0, isPro: false, isSaved: false, matchScore: null, isRecent: false, postedRelative: null,
-    companyPills: [], getTagColorClass: () => "", formatRelativeTime: () => "",
-    handleHideJob: () => {}, handleToggleApplied: () => {}, handleSaveJob: () => {},
+    companyPills: [], getTagColorClass: () => "", formatRelativeTime: () => "", handleToggleApplied: () => {}, handleSaveJob: () => {},
     handleSelectJob: () => {}, handleLockedAction: () => {},
   };
 

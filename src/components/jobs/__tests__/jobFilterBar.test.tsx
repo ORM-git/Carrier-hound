@@ -12,7 +12,7 @@ describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
     jobType: "",
     workModel: "",
     datePosted: "all",
-    hidden: false,
+
     sort: "match",
   };
 
@@ -28,7 +28,6 @@ describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
         onChange={onChange}
         onClearAll={vi.fn()}
         activeCount={0}
-        hiddenCount={0}
         onOpenAllFilters={vi.fn()}
         onOpenMobileFilters={vi.fn()}
         isMobileFiltersOpen={false}
@@ -215,7 +214,7 @@ describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
 });
 
 describe("JobFilterBar - saved (onboarding) display", () => {
-  const f: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
+  const f: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match" };
   const mk = (filters: Partial<JobFilterValues>, savedDisplay?: Record<string, string>, onChange = vi.fn()) =>
     render(
       <JobFilterBar
@@ -224,7 +223,6 @@ describe("JobFilterBar - saved (onboarding) display", () => {
         onChange={onChange}
         onClearAll={vi.fn()}
         activeCount={0}
-        hiddenCount={0}
         onOpenAllFilters={vi.fn()}
         onOpenMobileFilters={vi.fn()}
         isMobileFiltersOpen={false}
@@ -294,11 +292,10 @@ describe("the Min Salary chip names the floor in the request's currency (rows 19
     render(
       <JobFilterBar
         salaryCurrency="INR"
-        filters={{ location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match", salaryMin: "1200000" }}
+        filters={{ location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match", salaryMin: "1200000" }}
         onChange={vi.fn()}
         onClearAll={vi.fn()}
         activeCount={1}
-        hiddenCount={0}
         onOpenAllFilters={vi.fn()}
         onOpenMobileFilters={vi.fn()}
         isMobileFiltersOpen={false}
@@ -315,11 +312,10 @@ describe("the Min Salary chip names the floor in the request's currency (rows 19
     render(
       <JobFilterBar
         salaryCurrency="USD"
-        filters={{ location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match", salaryMin: "250000" }}
+        filters={{ location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match", salaryMin: "250000" }}
         onChange={vi.fn()}
         onClearAll={vi.fn()}
         activeCount={1}
-        hiddenCount={0}
         onOpenAllFilters={vi.fn()}
         onOpenMobileFilters={vi.fn()}
         isMobileFiltersOpen={false}

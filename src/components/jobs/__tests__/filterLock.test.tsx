@@ -16,7 +16,7 @@ const base: JobFilterValues = {
   jobType: "",
   workModel: "",
   datePosted: "all",
-  hidden: false,
+
   sort: "match",
 };
 
@@ -27,7 +27,6 @@ const renderBar = (extra: Record<string, unknown> = {}) =>
       onChange={vi.fn()}
       onClearAll={vi.fn()}
       activeCount={0}
-      hiddenCount={0}
       onOpenAllFilters={vi.fn()}
       onOpenMobileFilters={vi.fn()}
       isMobileFiltersOpen={false}
@@ -54,7 +53,6 @@ describe("JobFilterBar: locked for a Free reader, silent when no paywall is wire
       ["Min Salary filter: Pro feature", "Min Salary"],
       ["Source filter: Pro feature", "Source"],
       ["Company filter: Pro feature", "Company"],
-      ["Hidden Jobs: Pro feature", "Hidden Jobs"],
       ["All filters: Pro feature", "All Filters"],
     ];
     for (const [name, label] of expected) {
@@ -127,7 +125,6 @@ describe("MobileFilterSheet (640-767px): category stays usable, everything else 
         onApply={vi.fn()}
         onResetAll={vi.fn()}
         activeCount={0}
-        hiddenCount={0}
         triggerRef={{ current: null }}
         {...extra}
       />
@@ -149,7 +146,6 @@ describe("MobileFilterSheet (640-767px): category stays usable, everything else 
       "Minimum Base Salary",
       "Source Type",
       "Company",
-      "View Hidden Positions",
     ];
     for (const label of locked) {
       const row = screen.getByRole("button", { name: `${label}: Pro feature` });

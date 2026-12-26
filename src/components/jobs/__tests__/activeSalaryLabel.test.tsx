@@ -7,12 +7,12 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import JobFilterBar, { JobFilterValues } from "../JobFilterBar";
 
-const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
+const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match" };
 
 function activeRow(over: Partial<JobFilterValues>, salaryCurrency?: string | null) {
   cleanup();
   render(
-    <JobFilterBar filters={{ ...base, ...over }} onChange={vi.fn()} onClearAll={vi.fn()} activeCount={1} hiddenCount={0}
+    <JobFilterBar filters={{ ...base, ...over }} onChange={vi.fn()} onClearAll={vi.fn()} activeCount={1}
       onOpenAllFilters={vi.fn()} onOpenMobileFilters={vi.fn()} isMobileFiltersOpen={false} mobileFiltersTriggerRef={{ current: null }}
       hasConfirmedResume={false} {...(salaryCurrency !== undefined ? { salaryCurrency } : {})} />,
   );

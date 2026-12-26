@@ -34,7 +34,6 @@ const LOCKED_CHIPS = [
   "Min Salary filter: Pro feature",
   "Source filter: Pro feature",
   "Company filter: Pro feature",
-  "Hidden Jobs: Pro feature",
   "All filters: Pro feature",
 ];
 

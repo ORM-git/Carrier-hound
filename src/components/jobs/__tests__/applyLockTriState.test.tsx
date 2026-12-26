@@ -48,7 +48,6 @@ function renderCard(props: { isPro: boolean; planUnknown?: boolean }) {
       companyPills={[]}
       getTagColorClass={() => ""}
       formatRelativeTime={() => ""}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

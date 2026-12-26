@@ -52,7 +52,6 @@ function card(job: LiveJob, props: Partial<React.ComponentProps<typeof JobCardCo
       companyPills={[]}
       getTagColorClass={() => ''}
       formatRelativeTime={() => '1 hour ago'}
-      handleHideJob={() => {}}
       handleToggleApplied={() => {}}
       handleSaveJob={() => {}}
       handleSelectJob={() => {}}

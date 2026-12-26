@@ -3,7 +3,7 @@
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import React from "react";
 import Link from "next/link";
-import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Eye, EyeOff, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
+import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
@@ -84,11 +84,6 @@ export interface JobCardContentProps {
   companyPills: string[];
   getTagColorClass: (text: string) => string;
   formatRelativeTime: (date?: string) => string;
-  handleHideJob: (event: React.MouseEvent, id: string) => void;
-  /** True when this card is rendered inside the Hidden Jobs view; swaps Hide for Unhide. */
-  isHidden?: boolean;
-  /** Hidden Jobs view only: removes the id from the hidden list so the job returns to the feed. */
-  handleUnhideJob?: (event: React.MouseEvent, id: string) => void;
   handleToggleApplied: (job: LiveJob) => void;
   /** The card's job already carries the applied mark (the menu then offers to clear it). */
   isApplied?: boolean;
@@ -129,7 +124,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, resumeMissing = false, demoUnlocked = false, demoScoreVisible = false, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, resumeMissing = false, demoUnlocked = false, demoScoreVisible = false, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -518,43 +513,14 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 {/* Horizontal divider 2: thin 1px light gray line */}
                                 <div className="border-b border-[#E2E8F0]" />
 
-                                {/* Footer with action buttons (Hide/Save/Apply; Unhide in the Hidden Jobs view) */}
+                                {/* Footer with action buttons (Save/Apply) */}
                                 {footerActions || <div className="flex items-center justify-end gap-2">
-                                  {isHidden && handleUnhideJob ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleUnhideJob(e, job.id);
-                                      }}
-                                      aria-label="Unhide position"
-                                      title="Unhide position"
-                                      className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
-                                    >
-                                      <Eye className="w-4 h-4" />
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleHideJob(e, job.id);
-                                      }}
-                                      aria-label="Hide position"
-                                      title="Hide position"
-                                      className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
-                                    >
-                                      <EyeOff className="w-4 h-4" />
-                                    </button>
-                                  )}
-
-                                      <JobCardMenu
-                                        job={job}
-                                        locked={!isPro}
-                                        onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
-                                        onAlreadyApplied={() => handleToggleApplied(job)}
-                                        isApplied={isApplied}
-                                      />
+                                  <JobCardMenu
+                                    job={job}
+                                    locked={!isPro}
+                                    onAlreadyApplied={() => handleToggleApplied(job)}
+                                    isApplied={isApplied}
+                                  />
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -930,12 +896,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   {footerText || (arrivalAt ? formatRelativeTime(arrivalAt) : null)}
                                 </span>
 
-                                {/* Hide lives in the card menu (Remove From List, which unhides in the Hidden Jobs view); no standalone ban icon on mobile */}
                                 {footerActions || <div className="flex items-center gap-1.5">
                                   <JobCardMenu
                                     job={job}
                                     locked={!isPro}
-                                    onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
                                     onAlreadyApplied={() => handleToggleApplied(job)}
                                     isApplied={isApplied}
                                   />

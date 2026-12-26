@@ -26,12 +26,11 @@ import type { UserPreferences } from "@/lib/auth/types";
 import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 import { salaryFloorLabel } from "@/lib/jobs/filterValueLabels";
 
-type SectionId = "basic" | "interests" | "company" | "hidden";
+type SectionId = "basic" | "interests" | "company";
 const SECTIONS: Array<{ id: SectionId; title: string; sub: string }> = [
   { id: "basic", title: "Basic Job Criteria", sub: "Job Function / Job Type / Work Model..." },
   { id: "interests", title: "Areas of Interests", sub: "Industry / Skill / Role(I/C/Manager)..." },
   { id: "company", title: "Company Insights", sub: "Company Search / Job Source..." },
-  { id: "hidden", title: "Preferences & Hidden", sub: "Hidden Positions" },
 ];
 // The drawer's salary chip formats the floor itself, so it had the same hardcoded dollar the chip and the Active row
 // had. It now uses the shared helper with the request's own currency, so all four surfaces print the same reading.
@@ -170,7 +169,7 @@ export default function AllFiltersDrawer({
     if (!isOpen) return;
     const measure = () => {
       const panel = panelRef.current;
-      const last = panel?.querySelector<HTMLElement>('[data-section="hidden"]');
+      const last = panel?.querySelector<HTMLElement>('[data-section="company"]');
       if (!panel || !last) return;
       setTailRoom(Math.max(0, panel.clientHeight - last.offsetHeight - 8));
     };
@@ -474,7 +473,6 @@ export default function AllFiltersDrawer({
       sourceType: "",
       company: "",
       ...(yearsOn ? { requiredYears: { mode: "inherit" } as ExplicitYears } : {}),
-      hidden: false,
       // Same scope as the bar's Clear all: sort goes back to the default ("match") as well.
       sort: "match",
     });
@@ -499,7 +497,6 @@ export default function AllFiltersDrawer({
   }
   if (draft.company) chips.push({ key: "co", label: draft.company, remove: () => setDraft((p) => ({ ...p, company: "" })) });
   if (draft.sourceType) chips.push({ key: "src", label: `Source: ${filterValueLabel(SOURCE_TYPE_FILTER_LABELS, draft.sourceType)}`, remove: () => setDraft((p) => ({ ...p, sourceType: "" })) });
-  if (draft.hidden) chips.push({ key: "hid", label: "Hidden Jobs", remove: () => setDraft((p) => ({ ...p, hidden: false })) });
 
   // Badge rule (one number everywhere): one shared function, so the drawer header and the All Filters button can
   // never disagree (audit, 13 Dec: the button read 1 while this header read 2 for the same state).
@@ -880,7 +877,7 @@ export default function AllFiltersDrawer({
                                 min={0}
                                 max={40}
                                 step={1}
-                                
+
                                 placeholder={k === "min" ? "e.g. 2" : "No limit"}
                                 value={r[k] ?? ""}
                                 onChange={(e) => {
@@ -1094,26 +1091,6 @@ export default function AllFiltersDrawer({
               )}
             </section>
 
-            {/* 5. PREFERENCES & HIDDEN */}
-            <section data-section="hidden" aria-label="Preferences & Hidden" className="space-y-4">
-              {sectionHead("Preferences & Hidden")}
-              <div className={`${CARD} flex items-center justify-between`}>
-                <div className="space-y-0.5">
-                  <p className="text-[13px] font-semibold text-[#0B1437]">View Hidden Positions</p>
-                  <p className="text-xs text-[#8A94AE]">Reveal positions you previously hid from search</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDraft((p) => ({ ...p, hidden: !p.hidden }))}
-                  role="switch"
-                  aria-checked={draft.hidden}
-                  aria-label="View Hidden Positions toggle"
-                  className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer ${draft.hidden ? "bg-[#1C41BA]" : "bg-[#C5CCDA]"}`}
-                >
-                  <span className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform transform ${draft.hidden ? "translate-x-6" : "translate-x-1"}`} />
-                </button>
-              </div>
-            </section>
             <div aria-hidden="true" style={{ height: tailRoom }} />
           </div>
         </div>

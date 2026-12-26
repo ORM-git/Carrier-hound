@@ -36,7 +36,6 @@ const card = (job: Partial<LiveJob>) =>
       companyPills={[]}
       getTagColorClass={() => ""}
       formatRelativeTime={fmt}
-      handleHideJob={noop as any}
       handleToggleApplied={noop}
       handleSaveJob={noop as any}
       handleSelectJob={noop as any}

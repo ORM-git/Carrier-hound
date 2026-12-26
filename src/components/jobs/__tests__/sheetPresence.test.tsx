@@ -33,7 +33,7 @@ import { emptyUserPreferences } from "@/lib/auth/types";
 it("real Preferences and Filters keep the shared lock through a cross-sheet close/open", () => {
  vi.useFakeTimers(); document.body.style.overflow="auto";
  const filters:any={location:"",category:"",level:"",jobType:"",workModel:"",datePosted:"all",hidden:false,sort:"match"};
- const pair=(a:boolean,b:boolean)=><><PreferencesSheet isOpen={a} ownerId="owner" onClose={()=>{}} committed={emptyUserPreferences()} onSave={async()=>{}}/><MobileFilterSheet isOpen={b} onClose={()=>{}} filters={filters} onApply={()=>{}} onResetAll={()=>{}} activeCount={0} hiddenCount={0}/></>;
+ const pair=(a:boolean,b:boolean)=><><PreferencesSheet isOpen={a} ownerId="owner" onClose={()=>{}} committed={emptyUserPreferences()} onSave={async()=>{}}/><MobileFilterSheet isOpen={b} onClose={()=>{}} filters={filters} onApply={()=>{}} onResetAll={()=>{}} activeCount={0}/></>;
  const view=render(pair(true,false));view.rerender(pair(false,true));
  expect(document.querySelector('[data-testid="preferences-sheet"]')?.getAttribute('aria-hidden')).toBe('true');
  expect(screen.getByRole('dialog',{name:'Filter positions'})).toBeTruthy();

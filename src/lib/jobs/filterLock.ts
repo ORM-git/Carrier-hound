@@ -17,7 +17,7 @@ export const FREE_READER_CATEGORY_ONLY = true;
  * True when the filters other than category are locked for this reader.
  *
  * Locked only once the plan is known. While the billing answer is still in flight the controls stay as they are,
- * the same rule the company chip and Hidden Jobs already follow: a lock that unlocks by itself a second later is
+ * the same rule the company chip already follows: a lock that unlocks by itself a second later is
  * its own wrong claim, and it is the kind of thing that gets screenshotted as a bug.
  */
 export function filtersLocked(isPro: boolean, planUnknown = false): boolean {

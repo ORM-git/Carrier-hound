@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import JobFilterBar, { type JobFilterValues } from "../JobFilterBar";
 import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 
-const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
+const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", sort: "match" };
 
 const renderBar = (onChange = vi.fn(), over: Partial<JobFilterValues> = {}) => {
   const filters = { ...base, ...over };
@@ -15,7 +15,6 @@ const renderBar = (onChange = vi.fn(), over: Partial<JobFilterValues> = {}) => {
       onChange={onChange}
       onClearAll={vi.fn()}
       activeCount={activeFilterGroupCount(filters as any)}
-      hiddenCount={0}
       onOpenAllFilters={vi.fn()}
       onOpenMobileFilters={vi.fn()}
       isMobileFiltersOpen={false}
