@@ -44,7 +44,10 @@ async function runTests() {
   // so the bare literal no longer appears. The rule the line was checking is unchanged: the match CTA routes to the
   // sign-up route, not to a placeholder.
   assert.ok(/href="\/signup(\?[^"]*)?"/.test(page), "match CTAs must route to /signup, with or without a next param (current landing behavior)");
-  assert.ok(page.includes("See my Ideal Match"), "bottom CTA 'See my Ideal Match' present");
+  // 26 Dec 2026: the "See my Ideal Match" bottom CTA is gone from the page - removed by the owner, and
+  // landingFounderChanges.test.ts:24-25 asserts it must not come back - so the assertion that required it is deleted
+  // rather than pointed at new copy. The label the count message names and nothing checked is pinned here instead.
+  assert.ok(page.includes("View Job Radar"), "demo CTA label 'View Job Radar' present");
   assert.ok(page.includes("Free preview"), "bottom CTA section 'Free preview' present");
   console.log("  -> [PASS-LOCAL] CTA wiring verified.");
 
