@@ -233,7 +233,10 @@ describe("source visibility under real PostgREST semantics", () => {
     // decoded form because the keys are percent-encoded query strings. Matching the encoded text instead found one of
     // the three and missed two, which is the kind of near-miss this assertion exists to avoid.
     const orphaned = Object.keys(recorded).filter((k) => !used.has(k));
-    expect(orphaned.length, "the three exchanges the dead clause exercised").toBe(3);
+    // A LIVE run answers every request from the server, so nothing is orphaned there; the three belong to the committed
+    // fixture, which only replay reads. The re-record workflow runs both modes, and its live leg is what caught this
+    // asserting 3 in a mode where the answer is 0 by construction.
+    expect(orphaned.length, "the three exchanges the dead clause exercised").toBe(LIVE ? 0 : 3);
     for (const k of orphaned) {
       expect(decodeURIComponent(k), `an unexercised exchange is not the dead clause: ${k.slice(0, 160)}`).toContain("remote_scope.eq.worldwide");
     }
