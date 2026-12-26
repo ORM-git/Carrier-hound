@@ -20,7 +20,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { radarRefreshNeeded, RADAR_INGEST_STATUSES } from "../src/lib/jobs/radarAggregate";
+import { radarRefreshNeeded } from "../src/lib/jobs/radarAggregate";
+import { COMPLETED_INGEST_STATUSES } from "../src/lib/jobs/ingestFreshness";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failures = 0;
@@ -105,16 +106,16 @@ check(
 
 check(
   "the gate and the payload builder read the same status list",
-  scriptSource.includes("RADAR_INGEST_STATUSES") || scriptSource.includes("radarRefreshNeeded"),
+  scriptSource.includes("COMPLETED_INGEST_STATUSES") || scriptSource.includes("radarRefreshNeeded"),
   "the script must not spell its own status list"
 );
 check(
   "the status list is declared once, in the aggregate module",
-  Array.isArray(RADAR_INGEST_STATUSES) &&
-    RADAR_INGEST_STATUSES.length === 2 &&
-    RADAR_INGEST_STATUSES.includes("success") &&
-    RADAR_INGEST_STATUSES.includes("warning"),
-  RADAR_INGEST_STATUSES
+  Array.isArray(COMPLETED_INGEST_STATUSES) &&
+    COMPLETED_INGEST_STATUSES.length === 2 &&
+    COMPLETED_INGEST_STATUSES.includes("success") &&
+    COMPLETED_INGEST_STATUSES.includes("warning"),
+  COMPLETED_INGEST_STATUSES
 );
 const statusSpellings = aggregateSource.match(/\['success',\s*'warning'\]/g) ?? [];
 check(

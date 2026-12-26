@@ -1,3 +1,4 @@
+import { newestCompletedIngest } from "@/lib/jobs/ingestFreshness";
 import { resolveLocation, TRUSTED_CITIES, COUNTRY_CENTROIDS } from '@/lib/geo/cities';
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { radarCompanyName } from "@/lib/jobs/radarCompanies";
@@ -166,48 +167,6 @@ async function fetchLocationGroups(supabase: any): Promise<LocationGroupsOutcome
     })),
     reason: 'ok',
   };
-}
-
-/**
- * The statuses that mean an ingest FINISHED, in one place.
- *
- * Two readers now need the same definition: the payload builder, which stamps `dataAsOf` from the newest such row,
- * and the refresh gate, which skips the rebuild when the cached row already carries that finish. A second spelling
- * of this list is how the two would start disagreeing about what "nothing new has finished" means, so there is one.
- */
-export const RADAR_INGEST_STATUSES = ['success', 'warning'] as const;
-
-/**
- * The newest COMPLETED ingest, which is the only thing that can move `dataAsOf`.
- *
- * Rows are written when a shard finishes (scripts/ingest.ts:1617), so started_at and finished_at diverge whenever a
- * long run starts before a short one and ends after it; ordering by started_at records the older instant and the
- * site claims to be fresher than its data. nullsFirst: false is load-bearing, not style: Postgres sorts NULLs first
- * on DESC, so without it a row still in flight (finished_at null) becomes the "newest completed" ingest.
- *
- * The status filter is the other half of "completed", and it is the half that failed on 14 Dec.
- * close_stale_ingest_runs (scripts/scraper/run_ingestion.py) marks a row a killed process left open as
- * "interrupted" and writes finished_at = now, so a reaper stamp - hours after the last real finish - became the
- * newest finished_at and the site claimed 13:38:43Z of data when the last ingest to complete had finished at
- * 07:58:51Z. Stale data advertising itself as fresh is worse than stale data. This is the same definition the
- * health check already uses for its own "newest completed" (scripts/check-source-health.ts: success or warning),
- * so the two cannot disagree about what a finish is.
- */
-export async function newestCompletedIngest(
-  supabase: any
-): Promise<{ finished_at: string | null; total_active?: number | null; total_verified?: number | null } | null> {
-  // No try/catch on purpose: the payload builder has always let a failed ingest_runs read reject the build, and
-  // the route turns that into its stale-serve path. Swallowing it here would let a build with no readable
-  // ingest_runs write a payload whose `dataAsOf` is null over a row that carried a real stamp - a regression in
-  // what the site says about its own freshness. The gate's caller handles a rejection instead (see the script).
-  const { data } = await supabase
-    .from('ingest_runs')
-    .select('finished_at, total_active, total_verified')
-    .in('status', RADAR_INGEST_STATUSES as unknown as string[])
-    .order('finished_at', { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
-  return data ?? null;
 }
 
 /**

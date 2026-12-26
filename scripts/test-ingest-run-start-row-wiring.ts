@@ -29,6 +29,9 @@ const workflow = read("../.github/workflows/ingest.yml");
 const sourceHealthGate = read("check-source-health.ts");
 const runsWindow = read("../src/lib/observability/sourceHealthRuns.ts");
 const radar = read("../src/lib/jobs/radarAggregate.ts");
+// Since 26 Dec the radar's freshness read lives in the shared module (one definition for the radar gate and the facet
+// snapshot), so the pins below follow the seam rather than the file the query used to sit in.
+const ingestFreshness = read("../src/lib/jobs/ingestFreshness.ts");
 const adminOps = read("../src/lib/admin/adminOps.ts");
 
 let checks = 0;
@@ -69,7 +72,15 @@ check(
   "and the helper cuts the window on finished_at, not on the row existing",
   /\.gte\("finished_at", sinceIso\)/.test(runsWindow)
 );
-check("the radar takes the newest completed row", /nullsFirst: false/.test(radar));
+check(
+  "the radar takes the newest completed row",
+  // The rule is two halves and both still have to hold: the aggregate uses the shared read, and the shared read is the
+  // one that orders with nullsFirst: false so a row still in flight cannot become the newest completed ingest.
+  /import \{ newestCompletedIngest \} from "@\/lib\/jobs\/ingestFreshness"/.test(radar) &&
+    // The order call itself, not the phrase: `nullsFirst: false` also appears in the module's own doc comment, so
+    // matching the bare phrase would pass on a comment with the code removed.
+    /\.order\('finished_at', \{ ascending: false, nullsFirst: false \}\)/.test(ingestFreshness)
+);
 check(
   "the admin page shows the newest completed row",
   /runs\.find\(\(r\) => r && r\.finished_at\)/.test(adminOps)

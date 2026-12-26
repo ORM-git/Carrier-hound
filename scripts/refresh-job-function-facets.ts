@@ -10,7 +10,13 @@
  * snapshot would make the sheet hide every option, so it is never written) or when the row could not be written.
  */
 import { createClient } from "@supabase/supabase-js";
-import { writeFacetSnapshot, usableSnapshotRows } from "../src/lib/cache/jobFunctionFacetSnapshot";
+import {
+  facetSnapshotRefreshNeeded,
+  readFacetSnapshotMeta,
+  writeFacetSnapshot,
+  usableSnapshotRows,
+} from "../src/lib/cache/jobFunctionFacetSnapshot";
+import { newestCompletedIngest } from "../src/lib/jobs/ingestFreshness";
 
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -20,6 +26,32 @@ async function main() {
     process.exit(1);
   }
   const supabase = createClient(url, key, { auth: { persistSession: false } });
+
+  // Nothing to rebuild when the row already says everything the ingest table can tell it, and it is not over age
+  // (26 Dec 2026). Measured live on build 9b4f5c9af45c: the route was serving a snapshot 108-109 minutes old, because
+  // this workflow fires only on `workflow_run` and has no clock of its own. The gate makes the refresh run on a
+  // schedule safely - a tick that finds nothing new costs two small reads instead of a 6.9s GROUP BY.
+  //
+  // A failed gate read refreshes rather than skipping: an unreadable row is not evidence that the counts are current.
+  let gate: { refresh: boolean; reason: string } = { refresh: true, reason: "gate-read-failed" };
+  try {
+    const [meta, newestIngest] = await Promise.all([readFacetSnapshotMeta(supabase), newestCompletedIngest(supabase)]);
+    gate = facetSnapshotRefreshNeeded({
+      hasSnapshot: Boolean(meta),
+      computedAt: meta?.computedAt ?? null,
+      newestIngestFinishedAt: newestIngest?.finished_at ?? null,
+    });
+  } catch (err: any) {
+    console.warn(`job-function facets: gate read failed (${err?.message || String(err)}); refreshing rather than skipping`);
+  }
+  if (!gate.refresh) {
+    console.log(
+      `job-function facets: skipped (${gate.reason}) - the snapshot already carries the newest completed ingest and is inside the freshness bound. Nothing an ingest has written since then can have changed a count.`,
+    );
+    return;
+  }
+  console.log(`job-function facets: refreshing (${gate.reason})`);
+
   const started = Date.now();
   // Null filters on purpose: the sheet's counts are the whole corpus, and the sheet narrows them client-side by the
   // category the reader picked. A filtered count would be a different question and a different snapshot.

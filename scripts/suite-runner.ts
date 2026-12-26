@@ -128,6 +128,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-sitemap-lastmod.ts", command: "npx tsx scripts/test-sitemap-lastmod.ts", classification: "offline" },
   { name: "scripts/test-globe-cleanup.ts", command: "npx tsx scripts/test-globe-cleanup.ts", classification: "offline" },
   { name: "scripts/test-radar-texture-failure.ts", command: "npx tsx scripts/test-radar-texture-failure.ts", classification: "offline" },
+  { name: "scripts/test-facet-snapshot-refresh-gate.ts", command: "npx tsx scripts/test-facet-snapshot-refresh-gate.ts", classification: "offline" },
   { name: "scripts/test-admin-audit-log.ts", command: "npx tsx scripts/test-admin-audit-log.ts", classification: "offline" },
   { name: "scripts/test-xss-csp-ai-uploads.ts", command: "npx tsx scripts/test-xss-csp-ai-uploads.ts", classification: "offline" },
   { name: "scripts/test-design-tokens.ts", command: "npx tsx scripts/test-design-tokens.ts", classification: "offline" },

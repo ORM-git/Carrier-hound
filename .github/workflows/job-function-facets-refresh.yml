@@ -4,10 +4,20 @@ name: Job Function Facet Snapshot Refresh
 # sheet shows beside each section and pill. Same pattern and same reasoning as the Radar aggregate refresh: the numbers
 # come from jobs the ingest wrote, so the moment a rebuild is worth paying for is the moment an ingest completes.
 #
-# The trigger is `workflow_run` on the ingest pipelines and nothing else - no cron trigger in this file at all. GitHub's
-# own scheduler stopped delivering for this repo on 11 Dec 2026 (see workers/ingest-ts-trigger/src/index.ts), so a cron
-# here would be a claim that never fires, and the trigger worker only dispatches what FALLBACK_WORKFLOWS names.
-# Ingest-driven is also the correct cadence on its own terms: between two ingest runs the counts do not move.
+# Two triggers, and both are needed (26 Dec 2026).
+#
+# `workflow_run` is the delivery path: an ingest completing is the moment the counts can move.
+#
+# The `*/30` cron is the BACKSTOP, and it is not decoration: measured live on build 9b4f5c9af45c, the snapshot the route
+# was serving was 108-109 minutes old, because this workflow had no clock of its own and an ingest that stops (or a
+# `workflow_run` that never arrives) leaves the sheet's counts frozen with nothing to say so. GitHub's own scheduler has
+# not delivered this repo's crons since 11 Dec 2026 (see workers/ingest-ts-trigger/src/index.ts), so the cron here is
+# only real because the trigger worker dispatches this file - it is listed in FALLBACK_WORKFLOWS for exactly that
+# reason, and a test asserts every scheduled workflow appears in that registry or the documented exception list.
+#
+# A backstop tick that finds nothing new must be cheap: scripts/refresh-job-function-facets.ts skips when the row
+# already carries the newest completed ingest and is inside FACET_SNAPSHOT_FRESH_MS, so a no-op costs two small reads
+# instead of the 6.9s GROUP BY.
 
 on:
   workflow_run:
@@ -18,6 +28,8 @@ on:
       - completed
     branches:
       - main
+  schedule:
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
