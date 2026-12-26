@@ -29,6 +29,7 @@ import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommendedRanking } from "@/lib/matcher/scoring";
+import { EQUAL_WEIGHT_SCORE } from "@/lib/jobs/equalWeightScore";
 import { getRedis } from "@/lib/cache/redis";
 import { readFeedPrepool, writeFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
@@ -1972,7 +1973,7 @@ async function getHandler(
       try {
         cacheKeyInput = {
           userId: signedInUserId, profileVersion: fnv1aHex(JSON.stringify(answers)), filters, poolVersion: rankingPoolVersion,
-          scoreRevision: `${MATCH_SCORE_VERSION}.${isPro ? "p" : "f"}`, salaryAudience: isPro ? "pro" : "free",
+          scoreRevision: `${MATCH_SCORE_VERSION}${EQUAL_WEIGHT_SCORE ? "e" : ""}.${isPro ? "p" : "f"}`, salaryAudience: isPro ? "pro" : "free",
           ladderConfigVersion: ladderConfigVersion(),
         };
         // Bounded by the request ceiling too: a Redis read with no timeout is the same class of stall as a query

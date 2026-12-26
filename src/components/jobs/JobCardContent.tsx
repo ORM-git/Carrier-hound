@@ -14,6 +14,7 @@ import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
 import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
+import { EQUAL_WEIGHT_SCORE, whyMatchSentence } from "@/lib/jobs/equalWeightScore";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
@@ -275,7 +276,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
       if (typeof job.matchBreakdown.industry === "number") whyBars.push({ label: "Industry", value: job.matchBreakdown.industry });
     }
   }
-  const whySentence = whyBars.length
+  const whySentence = EQUAL_WEIGHT_SCORE && job.matchBreakdown
+    ? whyMatchSentence(job.matchBreakdown)
+    : whyBars.length
     ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${formatWholeNumber(b.value)}%`).join(" and ")}.`
     : null;
   // Live walk, 23 Dec: a floored card showed 35% above a panel whose parts added up to 8, and the panel said so in a

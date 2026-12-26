@@ -99,6 +99,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Rows 12/43: a feed card replaced by a newer detail score revision records the stale revision (scoreRevisionStaleFrom). No screen change." },
   { envVar: "NEXT_PUBLIC_PANEL_SERVER_SCORE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "#1144 decision: the dashboard WhyMatchPanel shows the server matchScore (as the card and detail do), else the fit score. Same layout and labels." },
+  { envVar: "NEXT_PUBLIC_EQUAL_WEIGHT_SCORE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
+    description: "The four score parts weigh 25% each, and the card's why-match line is written from the parts. OFF = 45/25/18/12 and today's line. Build-time, so the server and the browser use one value; flipping it needs a redeploy. Score revisions carry an e while it is on, so no cached number crosses the switch." },
   { envVar: "NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Enables onboarding step 2 profile enrichment (LinkedIn URL and resume upload)." },
   { envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED", rule: "off_by_explicit_false", defaultEnabled: false, scope: "public-build",

@@ -3,6 +3,7 @@ import { SKILLS_TAXONOMY } from "../resume/parser";
 import { recencyPoints } from "../jobs/recommendations";
 import { extractJobExperience } from "../jobs/jobExperience";
 import { skillKey, skillValuePart } from "../jobs/skillKey";
+import { EQUAL_WEIGHT_SCORE } from "../jobs/equalWeightScore";
 
 export interface FitDiagnosticsResult {
   score: number; // 0 to 100
@@ -912,7 +913,7 @@ export function scoreInputRevision(row: Record<string, unknown>, _includePaidInp
   // preference save, a resume confirmation), which is one cache miss and one recompute per row - not per request.
   // The .p./.f. segment stays the audience marker it always was (it tells a reader which lane wrote the row); it is not
   // part of what the digest covers, so a Free row and a Pro row over the same inputs now share the same hash.
-  return `${MATCH_SCORE_VERSION}.${_includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}.a-${scoreAnswersRevision(answers)}`;
+  return `${MATCH_SCORE_VERSION}${EQUAL_WEIGHT_SCORE ? "e" : ""}.${_includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}.a-${scoreAnswersRevision(answers)}`;
 }
 
 /**

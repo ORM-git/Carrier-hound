@@ -26,6 +26,7 @@ import { skillKey, skillValuePart } from "./skillKey";
 import { extractSkillsFromJob, skillMatchKey, MATCH_SCORE_VERSION, PREVIOUS_MATCH_SCORE_VERSION, type StandardJobScoringInput } from "../matcher/scoring";
 import { statedMinExperienceYears } from "./jobFacts";
 import { containsStrictDegree, isNonRoleTerm } from "./titleTerms";
+import { EQUAL_WEIGHT_SCORE } from "./equalWeightScore";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -293,7 +294,9 @@ const SHORTFALL_RAMP_YEARS = 6;
  * resume against this posting's own text rather than a label both sides happen to share. Experience, seniority and
  * industry still move the number, but no row reaches the ceiling on them alone.
  */
-export const SCORE_PART_WEIGHTS = { skills: 0.45, experience: 0.25, seniority: 0.18, industry: 0.12 } as const;
+export const SCORE_PART_WEIGHTS = EQUAL_WEIGHT_SCORE
+  ? { skills: 0.25, experience: 0.25, seniority: 0.25, industry: 0.25 }
+  : { skills: 0.45, experience: 0.25, seniority: 0.18, industry: 0.12 };
 
 /**
  * What a part nobody could measure is worth: the job stayed silent, the resume did not say, or the reader's plan hid the
