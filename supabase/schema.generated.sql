@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-27
--- Migrations Count: 160
+-- Migrations Count: 161
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -19293,6 +19293,192 @@ GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_count(text[], text[]
 
 
 -- ------------------------------------------------------------------------------
+-- Migration: 20261224f_job_function_tags.sql
+-- ------------------------------------------------------------------------------
+-- 20261224c_job_function_tags.sql
+--
+-- One job, more than one job function. The single column public.jobs.job_function_category stays as the
+-- job's PRIMARY function (rank 1); this table is where a second and third function will live once the rule
+-- set that produces them is proven. Nothing reads it differently today: rank 1 is seeded from the column,
+-- so every reader sees exactly what it saw before this migration.
+--
+-- Why a join table and not a text[] column on jobs (measured 24 Dec 2026):
+--   * the feed filter is an ordered walk of a jobs index with a membership test per row; a GIN array match
+--     returns a bitmap and loses that order, so every request would sort the whole matching set (88,868
+--     rows for Software) before paging - the 16-second shape removed on 7 Dec;
+--   * the backfill here is ~554,000 inserts into a new table (24 s measured). The array version is an
+--     UPDATE of every jobs row rewriting the row and every index on it, 12-28 ms a row under ingest load,
+--     roughly a gigabyte of WAL;
+--   * every future ingest insert pays array maintenance on the hot table, and none of it is reversible by
+--     dropping a table.
+--
+-- What it costs: one primary-key probe per returned row in the filter (noise against a 60-120 ms feed
+-- page), and one extra insert per ingested job from the AFTER trigger below.
+--
+-- ROLLBACK (manual, in the SQL editor) - the table is the whole feature; nothing else needs undoing:
+--   DROP TRIGGER IF EXISTS trg_job_function_tag_on_insert ON public.jobs;
+--   DROP FUNCTION IF EXISTS public.job_function_tag_on_insert();
+--   DROP TABLE IF EXISTS public.job_function_tags;
+--   -- then restore the two single-column definitions of job_function_facet_counts and
+--   -- jobs_matching_job_function_filter from migrations 20261220c / the production dump of 24 Dec 2026.
+-- Dropping the table while the functions above still read it makes the filter return nothing and the
+-- facet count return one row; restore the old function bodies in the same transaction as the drop.
+
+-- ============================================================================
+-- 1. The table
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.job_function_tags (
+  job_id     uuid     NOT NULL,
+  rank       smallint NOT NULL DEFAULT 1,
+  category   text,
+  section    text,
+  pill       text,
+  rule       text,
+  source     text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT job_function_tags_pkey PRIMARY KEY (job_id, rank),
+  CONSTRAINT job_function_tags_job_fk FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS job_function_tags_cat_idx     ON public.job_function_tags (category, job_id);
+CREATE INDEX IF NOT EXISTS job_function_tags_cat_sec_idx ON public.job_function_tags (category, section, job_id);
+CREATE INDEX IF NOT EXISTS job_function_tags_pill_idx    ON public.job_function_tags (pill, job_id) WHERE pill IS NOT NULL;
+
+ALTER TABLE public.job_function_tags ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.job_function_tags FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.job_function_tags TO service_role;
+
+COMMENT ON TABLE public.job_function_tags IS
+  'One row per job function a job carries. rank 1 is the function public.jobs.job_function_category holds; ranks 2+ are secondary functions, added only once the rule set that produces them is proven. A reader uses rank 1 today, so the table says exactly what the column says.';
+
+-- ============================================================================
+-- 2. Seed rank 1 from the single column. Idempotent: a re-run changes nothing.
+-- ============================================================================
+
+INSERT INTO public.job_function_tags (job_id, rank, category, section, pill, rule, source)
+SELECT j.id, 1, j.job_function_category, j.job_function_section, p.pill, m.rule, j.job_function_source
+FROM public.jobs j
+LEFT JOIN public.job_function_pill_map p
+  ON p.title_key = lower(btrim(j.title)) AND p.category = j.job_function_category
+LEFT JOIN public.job_function_title_map m
+  ON m.title_key = lower(btrim(j.title))
+WHERE j.job_function_category IS NOT NULL
+ON CONFLICT (job_id, rank) DO NOTHING;
+
+-- ============================================================================
+-- 3. The counts, read from tags
+-- ============================================================================
+-- Counts DISTINCT JOBS per facet, not tag rows. Once a job carries two categories it counts once in each,
+-- so category counts overlap and their sum exceeds the corpus: the sheet shows a per-category count and
+-- nobody adds them up. The uncategorized row keeps the shape the snapshot reader already expects.
+
+CREATE OR REPLACE FUNCTION public.job_function_facet_counts(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[])
+ RETURNS TABLE(category text, section text, pill text, jobs bigint)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  SELECT t.category AS category,
+         t.section  AS section,
+         t.pill     AS pill,
+         count(DISTINCT t.job_id)::bigint AS jobs
+  FROM public.job_function_tags t
+  JOIN public.jobs j ON j.id = t.job_id
+  WHERE j.is_active
+    AND (p_category IS NULL OR t.category = ANY (p_category))
+    AND (p_section  IS NULL OR t.section  = ANY (p_section))
+  GROUP BY 1, 2, 3
+  UNION ALL
+  SELECT NULL::text, NULL::text, NULL::text, count(*)::bigint
+  FROM public.jobs j
+  WHERE j.is_active AND j.job_function_category IS NULL
+    AND p_category IS NULL AND p_section IS NULL;
+$function$;
+
+-- ============================================================================
+-- 4. The feed filter, read from tags
+-- ============================================================================
+-- Same signature and same return as before, so no caller changes. Membership is an EXISTS per row against
+-- the tag primary key, which keeps the caller's ORDER BY and LIMIT walking a jobs index - the shape that
+-- made the single-column filter fast. The all-null guard still returns nothing rather than the corpus.
+
+CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[], p_pill text[] DEFAULT NULL::text[])
+ RETURNS SETOF jobs
+ LANGUAGE sql
+ STABLE
+AS $function$
+  select j.* from public.jobs j
+   where j.is_active
+     and p_pill is not null
+     and exists (select 1 from public.job_function_tags t
+                  where t.job_id = j.id
+                    and t.pill = any (p_pill)
+                    and (p_category is null or t.category = any (p_category))
+                    and (p_section  is null or t.section  = any (p_section)))
+  union all
+  select j.* from public.jobs j
+   where j.is_active
+     and p_pill is null
+     and p_category is not null
+     and exists (select 1 from public.job_function_tags t
+                  where t.job_id = j.id
+                    and t.category = any (p_category)
+                    and (p_section is null or t.section = any (p_section)))
+  union all
+  select j.* from public.jobs j
+   where j.is_active
+     and p_pill is null
+     and p_category is null
+     and p_section is not null
+     and exists (select 1 from public.job_function_tags t
+                  where t.job_id = j.id and t.section = any (p_section))
+  union all
+  select j.* from public.jobs j where false;
+$function$;
+
+-- ============================================================================
+-- 5. A new job arrives with a tag that agrees with its column
+-- ============================================================================
+-- AFTER INSERT, not BEFORE: a tag row must not outlive a job insert that rolls back. The BEFORE trigger
+-- (job_function_stamp_on_insert) still sets the column; this one reads the row's own values.
+
+create or replace function public.job_function_tag_on_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path to 'public'
+as $function$
+begin
+  if new.job_function_category is null then
+    return new;
+  end if;
+  insert into public.job_function_tags(job_id, rank, category, section, pill, source)
+  values (new.id, 1, new.job_function_category, new.job_function_section,
+          (select p.pill from public.job_function_pill_map p
+            where p.title_key = lower(btrim(new.title)) and p.category = new.job_function_category),
+          new.job_function_source)
+  on conflict (job_id, rank) do update
+    set category = excluded.category, section = excluded.section,
+        pill = excluded.pill, source = excluded.source;
+  return new;
+end;
+$function$;
+
+drop trigger if exists trg_job_function_tag_on_insert on public.jobs;
+create trigger trg_job_function_tag_on_insert
+after insert on public.jobs
+for each row execute function public.job_function_tag_on_insert();
+
+-- ============================================================================
+-- 6. Verify: the same 368 facets the column produced, to within ingest drift
+-- ============================================================================
+
+select count(*) as facet_rows, sum(jobs) as total_including_uncategorized
+from public.job_function_facet_counts(null, null);
+
+
+-- ------------------------------------------------------------------------------
 -- Migration: 20261224g_subscription_gateway_period.sql
 -- ------------------------------------------------------------------------------
 -- ============================================================================
@@ -20217,121 +20403,110 @@ DROP FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]);
 
 
 -- ------------------------------------------------------------------------------
--- Migration: 20261227c_jobs_closed_at.sql
+-- Migration: 20261227b_job_function_tag_on_write.sql
 -- ------------------------------------------------------------------------------
--- ============================================================================
--- Migration: 20261227c_jobs_closed_at.sql
--- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261227c_jobs_closed_at
+-- 20261227b_job_function_tag_on_write.sql
 --
--- One column: when a job closed.
+-- The tag row follows the column on every write path, not only on INSERT.
 --
--- WHY. The corpus fell 15,082 active rows between 2026-12-26T23:38Z and 2026-12-27T02:10Z, ten times the
--- rate of the hours before it, and nothing in the schema could say when those rows closed or what closed
--- them. jobs has no updated_at; job_lifecycle_events holds six rows ever, all from 21 Dec; there is no
--- audit trigger; and stamp_job_last_seen_on_close() sets last_seen_at from job_board_seen.seen_at, which
--- is when the board last saw the job, not when we closed it. The transition itself was not stored.
+-- The hole this closes, measured in production on 27 Dec 2026:
 --
--- WHAT THIS IS. closed_at, written by the trigger that already fires on the transition - no second
--- trigger, and nothing else in the close path changes. The trigger's WHEN clause widens from
--- "old true and new false" to "is distinct from", so the same trigger sees a reopen too and clears the
--- stamp: closed_at is not null means closed now, not closed once. A row that reopens and closes again
--- carries the later close, which is the fact a reader asking "what closed in this window" wants.
+--   20261224c created trg_job_function_tag_on_insert, AFTER INSERT only. The card renders the column
+--   (JobCardContent.tsx renders jobFunctionSection || jobFunctionCategory) while the filter sheet and the
+--   facet counts read public.job_function_tags. So a row whose category is written by an UPDATE - every
+--   batch stamp, every rule fix, every manual correction - carries the column and no tag: the card shows a
+--   category the filter cannot see.
 --
--- NO BACKFILL. Rows closed before this migration keep null, and that is the correct value: we do not know
--- when they closed, and a date derived from last_seen_at would be a plausible number that is not the
--- answer. null reads as "closed before we recorded closes", which is true.
+--   The gap was real and not small: 25,787 active rows had a category and no rank-1 tag when this was
+--   written, 23,266 of them with no job_function_source at all. The rows the log names as UPDATE passes
+--   (+fix-2026-12-24, +nullpass-2026-12-24, +fix8, +ambig-null, +fix6) were exactly the ones missing their
+--   tag. Those rows were backfilled separately, once; this file is what stops the next stamp from
+--   recreating them.
 --
--- NOT expired_at. jobs.expired_at (20261225c) is written by the expiry paths and answers a different
--- question: when did this row become ineligible. A board drop, a cleanup sweep and a 404 all close a row
--- without expiring it, and an expiry can be reversed by a re-fetch. This column answers "when did the row
--- stop being active", which is the question the 15,082 rows raised.
+-- One function, both triggers
+-- ---------------------------
+-- job_function_tag_on_write() replaces job_function_tag_on_insert() and is attached to INSERT and to
+-- UPDATE OF job_function_category, job_function_section. The INSERT behaviour is unchanged (same upsert,
+-- same pill lookup by lower(btrim(title)) and category). The UPDATE arm adds one thing INSERT never
+-- needed: when the column is cleared to NULL, the rank-1 tag is deleted, because a tag with no column is
+-- the same disagreement seen from the other side. Ranks 2+ are left alone - they are written by the
+-- multi-function work, not by this path.
 --
--- COST. One timestamptz per closed row, one assignment per close. No index: the query that matters is
--- "what closed in this window", which is a range scan a caller can add an index for when it exists.
+-- The three write paths, and what each does after this file:
+--   1. greenhouse insert that matches the map   -> BEFORE trigger stamps the column, AFTER INSERT writes the tag.
+--   2. non-greenhouse insert that matches the map -> same, as long as jobs.source is in
+--      job_function_stamp_control.source_types (41 source names, enabled since 24 Dec 06:19Z). A source
+--      outside that list is stamped by neither trigger: the column stays NULL and so does the tag, which
+--      is consistent, not drift.
+--   3. UPDATE that sets job_function_category -> this file's AFTER UPDATE trigger writes the tag in the
+--      same statement, so the card and the filter change together.
 --
--- PROVENANCE. Production's body was read back with pg_get_functiondef on 27 Dec 2026 and matches
--- docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql line for line - same declare
--- block, same null-source guard, same select keyed by source_id, same conditional update, same return
--- null; only whitespace and the $function$ quoting differ. So this migration carries production's body,
--- not a proposal's, and the two additions below are the only changes.
+-- Not covered here: a title change alone does not re-derive pill or section. That is the map's business
+-- and a separate piece of work; this file only guarantees that column and tag never disagree.
 --
--- ACL. The body is replaced with create or replace, never dropped and recreated, so the function's ACL
--- survives untouched: production's proacl is postgres=X/postgres | service_role=X/postgres, and
--- has_function_privilege is false for anon and authenticated today. A drop-and-recreate would need the
--- revoke below to come back with it, or it would re-open a function that is currently not callable by
--- anon. The revoke is kept in this file anyway, and the service_role grant production already has is stated
--- explicitly, so the file is correct on a fresh database and a no-op in production.
---
--- return null, not return new, is deliberate and unchanged: this is an AFTER trigger, the return value
--- is ignored, and "fixing" it would make this migration look bigger than it is.
---
--- Rollback (manual):
---   drop trigger if exists jobs_stamp_last_seen_on_close on public.jobs;
---   then restore the previous function body from
---   docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql (the body production runs today);
---   alter table public.jobs drop column if exists closed_at;
--- ============================================================================
+-- ROLLBACK
+-- -------
+--   DROP TRIGGER IF EXISTS trg_job_function_tag_on_update ON public.jobs;
+--   DROP TRIGGER IF EXISTS trg_job_function_tag_on_insert ON public.jobs;
+--   CREATE TRIGGER trg_job_function_tag_on_insert AFTER INSERT ON public.jobs
+--     FOR EACH ROW EXECUTE FUNCTION public.job_function_tag_on_insert();
+--   DROP FUNCTION IF EXISTS public.job_function_tag_on_write();
+--   -- then restore public.job_function_tag_on_insert() from 20261224c if it was dropped here.
+-- Dropping the UPDATE trigger returns the update path to "column only" and does not touch any tag row
+-- that already exists.
 
-alter table public.jobs add column if not exists closed_at timestamptz;
+BEGIN;
 
-comment on column public.jobs.closed_at is
-  'When this row went from active to inactive, stamped by jobs_stamp_last_seen_on_close. Null means the row '
-  'is active, or it closed before 27 Dec 2026 and the transition was not recorded.';
+CREATE OR REPLACE FUNCTION public.job_function_tag_on_write()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $function$
+BEGIN
+  -- Column cleared: the rank-1 tag must not outlive it.
+  IF new.job_function_category IS NULL THEN
+    DELETE FROM public.job_function_tags WHERE job_id = new.id AND rank = 1;
+    RETURN NULL;
+  END IF;
 
-create or replace function public.stamp_job_last_seen_on_close()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_seen timestamptz;
-begin
-  if new.source_id is null then
-    return null;
-  end if;
+  INSERT INTO public.job_function_tags(job_id, rank, category, section, pill, source)
+  VALUES (new.id, 1, new.job_function_category, new.job_function_section,
+          (SELECT p.pill FROM public.job_function_pill_map p
+            WHERE p.title_key = lower(btrim(new.title)) AND p.category = new.job_function_category
+            LIMIT 1),
+          new.job_function_source)
+  ON CONFLICT (job_id, rank) DO UPDATE
+    SET category = excluded.category,
+        section  = excluded.section,
+        pill     = excluded.pill,
+        source   = excluded.source;
+  RETURN NULL;
+END;
+$function$;
 
-  -- A reopen clears the stamp: closed_at is not null must mean closed now. Without this the column would
-  -- answer "closed once", and a reader filtering on it would count live rows as closed.
-  if new.is_active is true then
-    update public.jobs j
-       set closed_at = null
-     where j.id = new.id
-       and j.closed_at is not null;
-    return null;
-  end if;
+REVOKE ALL ON FUNCTION public.job_function_tag_on_write() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.job_function_tag_on_write() TO service_role;
 
-  select b.seen_at into v_seen
-    from public.job_board_seen b
-   where b.source_id = new.source_id;
+-- INSERT: same behaviour as 20261224c, through the one function.
+DROP TRIGGER IF EXISTS trg_job_function_tag_on_insert ON public.jobs;
+CREATE TRIGGER trg_job_function_tag_on_insert
+AFTER INSERT ON public.jobs
+FOR EACH ROW EXECUTE FUNCTION public.job_function_tag_on_write();
 
-  if v_seen is not null and (new.last_seen_at is null or new.last_seen_at < v_seen) then
-    update public.jobs j
-       set last_seen_at = v_seen
-     where j.id = new.id
-       and (j.last_seen_at is null or j.last_seen_at < v_seen);
-  end if;
+-- UPDATE: the path that was missing. Scoped to the two columns that make the tag, and skipped when
+-- neither value actually changed, so the touch_job_last_seen traffic on jobs does not pay for it.
+DROP TRIGGER IF EXISTS trg_job_function_tag_on_update ON public.jobs;
+CREATE TRIGGER trg_job_function_tag_on_update
+AFTER UPDATE OF job_function_category, job_function_section ON public.jobs
+FOR EACH ROW
+WHEN (new.job_function_category IS DISTINCT FROM old.job_function_category
+   OR new.job_function_section  IS DISTINCT FROM old.job_function_section)
+EXECUTE FUNCTION public.job_function_tag_on_write();
 
-  -- The transition this trigger exists for. Unconditional: the row closed, whatever the board's clock says.
-  update public.jobs j
-     set closed_at = now()
-   where j.id = new.id;
+-- The insert-only function has no callers once the trigger above is repointed. Its body lives in
+-- 20261224c, which is applied in production and is not edited; the ROLLBACK block restores the trigger.
+DROP FUNCTION IF EXISTS public.job_function_tag_on_insert();
 
-  return null;
-end;
-$$;
-
-revoke all on function public.stamp_job_last_seen_on_close() from public, anon, authenticated;
--- Production's proacl is postgres=X/postgres | service_role=X/postgres, so service_role can execute it today. The
--- proposed file never granted that explicitly, which means it comes from somewhere this file cannot see; stating it
--- here makes the file correct on a database built from scratch as well as a no-op in production, where the ACL
--- already carries it and create-or-replace preserves it.
-grant execute on function public.stamp_job_last_seen_on_close() to service_role;
-
-create or replace trigger jobs_stamp_last_seen_on_close
-  after update of is_active on public.jobs
-  for each row
-  when (old.is_active is distinct from new.is_active)
-  execute function public.stamp_job_last_seen_on_close();
+COMMIT;
 
