@@ -33,6 +33,15 @@ export interface IngestRunCoverage {
   /** Set on the row a run writes when it STARTS (status "running", finished_at null). Such a row is not evidence
    *  that a shard reported and must never be counted as one; it is skipped by every evaluator below. */
   in_flight?: boolean;
+  /**
+   * The GitHub run that wrote this row (27 Dec 2026). `cycle_id` is the CYCLE's id, which spans about eleven fires,
+   * so before this field nothing on a row named the fire that produced it - a search for a run id found nothing, and
+   * two readers treated the cycle id as a fire id. Null on every row written before this field existed, and on a run
+   * outside GitHub Actions; a reader must fall back to `cycle_id` for those.
+   */
+  github_run_id?: string | null;
+  /** The attempt of that run, so a re-run is distinguishable from the fire it replaced. */
+  github_run_attempt?: string | null;
 }
 
 /** A row a run wrote when it started and has not finished: not a completed shard, not a failed one. */
@@ -85,6 +94,13 @@ export interface RunCoverageInput {
    * id as the cycle id and recomputes "11 remaining", so the counter and the completion estimate never advance.
    */
   previousCoverage?: IngestRunCoverage | null;
+  /**
+   * The GitHub run writing this row (27 Dec 2026). Not the cycle id: the cycle spans about eleven fires, so this is the
+   * only field that says which fire a row belongs to. Absent outside Actions, and never invented.
+   */
+  githubRunId?: string | null;
+  /** The attempt of that run, when the caller knows it. */
+  githubRunAttempt?: string | null;
 }
 
 function coverageTiming(startedAt: string | null | undefined, expected: number, covered: number) {
@@ -101,6 +117,12 @@ function coverageTiming(startedAt: string | null | undefined, expected: number, 
  *  run) declares that subset, so the cycle is judged complete against what it set out to do rather
  *  than against the whole shard count it never claimed. */
 export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
+  // The fire's own identity, carried on every row it writes (27 Dec 2026). Absent outside GitHub Actions, and absent
+  // on rows written before this field - which is why every reader of it falls back rather than trusting it.
+  const fire = {
+    ...(input.githubRunId ? { github_run_id: input.githubRunId } : {}),
+    ...(input.githubRunAttempt ? { github_run_attempt: input.githubRunAttempt } : {}),
+  };
   const total = typeof input.totalShards === "number" && input.totalShards > 0 ? input.totalShards : null;
   const declared = normalizeShardIds(input.coveredShards).filter((id) => total === null || id < total);
   // expected_shards stays this run's own claim (a light run claims its subset); total_shards_in_cycle is the
@@ -122,6 +144,7 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   const accumulated = continuesCycle ? normalizeShardIds([...previousCovered, ...declared]) : declared;
   if (declared.length === 0) {
     return {
+      ...fire,
       cycle_id: cycleId,
       shard_id: input.shardId ?? 0,
       shard_source: input.shardSource ?? null,
@@ -132,6 +155,7 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
     };
   }
   return {
+    ...fire,
     cycle_id: cycleId,
     shard_id: input.shardId ?? declared[0],
     shard_source: input.shardSource ?? null,

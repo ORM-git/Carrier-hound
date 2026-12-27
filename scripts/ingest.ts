@@ -3791,6 +3791,8 @@ export async function insertRunStart(
         isScheduledRun: opts.isScheduledRun,
         coveredShards: COVERED_SHARDS,
         shardStartedAt: opts.startedAt,
+        githubRunId: fireRunId(),
+        githubRunAttempt: fireRunAttempt(),
         previousCoverage: await readPreviousRunCoverage(
           supabase,
           opts.startedAt,
@@ -3885,9 +3887,17 @@ export async function closeStaleRunRows(
  * minutes after its job had ended, and it blocked the 07:45 sample trigger, which waits on "no ingest_runs row
  * running". A later run had to be told by hand that the run was dead.
  *
- * GitHub is the authority on whether a run is alive: the row carries the run id in
- * `per_source_counts.coverage.cycle_id` as `<run_id>-<run_attempt>`, and the API answers `completed` with a
- * conclusion as soon as the job ends. So this asks, and closes only what GitHub says is over.
+ * GitHub is the authority on whether a run is alive. This used to read the run id out of
+ * `per_source_counts.coverage.cycle_id` as `<run_id>-<run_attempt>`, and that was wrong: `buildRunCoverage` keeps
+ * the PREVIOUS fire's cycle id while the rotation still has shards the cycle has not covered (sourceHealth.ts, the
+ * owner's decision of 14 Dec), so a cycle id spans about eleven fires over twenty-one hours. Ten rows in every
+ * eleven therefore carried an id belonging to the fire that OPENED the cycle - one that ended hours earlier and is
+ * completed - and this function closed them with that fire's updated_at and a reason naming a run that had nothing
+ * to do with them. The close was right and the record of when and why it died was another fire's.
+ *
+ * The row now carries its own fire in `coverage.github_run_id` (27 Dec), and that is read first. Rows written before
+ * the field fall back to the cycle id, exactly as this function behaved before the field existed - a fallback that is
+ * tested, not assumed - and a row with neither is left to the 3-hour sweep, as it always was.
  *
  * What it deliberately does NOT do:
  *   - it does not lower STALE_RUN_CLOSE_HOURS. The 3-hour sweep stays exactly as it is, and still closes rows
@@ -3898,6 +3908,33 @@ export async function closeStaleRunRows(
  *     row younger than GITHUB_CLOSE_MIN_AGE_MINUTES: all of those leave the row alone and fall back to the sweep.
  */
 export const GITHUB_CLOSE_MIN_AGE_MINUTES = 10;
+
+/**
+ * The GitHub run that wrote this row, from the field that names it (27 Dec 2026).
+ *
+ * Separate from `runIdFromCycleId` on purpose: that one parses the CYCLE id, which names the fire that opened the
+ * cycle rather than the fire that wrote the row. Null means the row predates the field, and the caller falls back.
+ */
+export function runIdFromRowCoverage(row: { per_source_counts?: unknown } | null | undefined): string | null {
+  const psc = (row?.per_source_counts ?? null) as Record<string, unknown> | null;
+  const coverage = psc && typeof psc === 'object' ? ((psc.coverage ?? null) as Record<string, unknown> | null) : null;
+  const raw = coverage && typeof coverage === 'object' ? coverage.github_run_id : null;
+  if (typeof raw !== 'string') return null;
+  const match = /^(\d{6,})$/.exec(raw.trim());
+  return match ? match[1] : null;
+}
+
+/** This fire's own GitHub run id, when it is running in Actions. Null on a laptop, and never invented. */
+export function fireRunId(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = String(env.GITHUB_RUN_ID ?? '').trim();
+  return /^\d{6,}$/.test(raw) ? raw : null;
+}
+
+/** This fire's attempt number, so a re-run is distinguishable from the fire it replaced. */
+export function fireRunAttempt(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = String(env.GITHUB_RUN_ATTEMPT ?? '').trim();
+  return /^\d+$/.test(raw) ? raw : null;
+}
 
 /** The GitHub run id inside a cycle id, or null when the row does not carry one. Never guesses. */
 export function runIdFromCycleId(cycleId: unknown): string | null {
@@ -3966,7 +4003,10 @@ export async function closeRunsGithubSaysAreOver(
     const rows = Array.isArray(data) ? data : [];
     for (const row of rows) {
       const cycleId = (row as any)?.per_source_counts?.coverage?.cycle_id;
-      const runId = runIdFromCycleId(cycleId);
+      // The row's own fire first (27 Dec): the cycle id names the fire that opened the cycle, which for ten rows in
+      // every eleven is a fire that ended hours ago. The fallback keeps rows written before the field behaving
+      // exactly as they did.
+      const runId = runIdFromRowCoverage(row as any) ?? runIdFromCycleId(cycleId);
       if (!runId) continue; // no run id: the 3-hour sweep stays the judge for this row
       const state = await fetchGithubRunState(runId, opts);
       if (!state || state.status !== 'completed') continue;
@@ -4187,6 +4227,8 @@ export async function recordIngestRun(
       totalShards: TOTAL_SHARDS,
       isScheduledRun: opts.isScheduledRun,
       coveredShards: COVERED_SHARDS,
+      githubRunId: fireRunId(),
+      githubRunAttempt: fireRunAttempt(),
       // The fire's own start, so the cycle's completion estimate is anchored to a time the record can show.
       shardStartedAt: summary.startedAt,
       previousCoverage: await readPreviousRunCoverage(
