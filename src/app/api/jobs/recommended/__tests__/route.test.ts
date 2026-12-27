@@ -4830,6 +4830,42 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
   });
 
+  // Row 393: yearsBands=0-2 was dropped and the unfiltered feed came back as if the band applied. The status and the
+  // named token are asserted beside the reads, because a fix that drops the token and answers fewer rows is still wrong.
+  it.each([["0-2", "0-2"], ["20%2B", "20+"], ["0-1,0-2,99", "0-2"]])("refuses yearsBands=%s and names %s", async (sent, named) => {
+    useRows([bandRow("junior", "2026-03-01T00:00:00Z", { min: 0, max: 1 })]);
+    state.reads = [];
+    const res = await recommendedRoute(
+      req(`http://localhost/api/jobs/recommended?page=1&pageSize=50&country_code=IN&yearsBands=${sent}`, "tok-pro-with-answers")
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: `Unknown years band: ${named}`, code: "UNKNOWN_YEARS_BAND" });
+    expect(state.reads, "no read runs, so the deadline fallback cannot answer it either").toEqual([]);
+  });
+
+  it("answers a list of known bands with the rows of those bands", async () => {
+    const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+    const many = (name: string, years: { min: number | null; max: number | null }) =>
+      Array.from({ length: 30 }, (_, i) => bandRow(`${name}-${i}`, day(i), years));
+    useRows([...many("junior", { min: 0, max: 1 }), ...many("mid", { min: 3, max: 5 }), ...many("senior", { min: 8, max: null })]);
+    state.reads = [];
+    const { ids } = await ask("&yearsBands=0-1,8%2B");
+    expect(ids.length).toBe(50);
+    expect([...new Set(ids.map((id) => id.split("-")[0]))].sort()).toEqual(["junior", "senior"]);
+    expect(state.reads.length, "the reads that the refusal cells deny do get recorded").toBeGreaterThan(0);
+  });
+
+  it("with the flag off, an unknown band is ignored exactly like a known one", async () => {
+    process.env.EXPERIENCE_BANDS_ENABLED = "false";
+    try {
+      useRows([bandRow("junior", "2026-03-01T00:00:00Z", { min: 0, max: 1 }), bandRow("senior", "2026-03-02T00:00:00Z", { min: 8, max: null })]);
+      expect((await ask("&yearsBands=0-2")).ids).toEqual(["junior", "senior"]);
+      expect((await ask("&yearsBands=8%2B")).ids).toEqual(["junior", "senior"]);
+    } finally {
+      delete process.env.EXPERIENCE_BANDS_ENABLED;
+    }
+  });
+
 
 
   it("does not end the list when a rung's read is trimmed by the page", async () => {

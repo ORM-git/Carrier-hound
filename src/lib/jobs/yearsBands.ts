@@ -36,14 +36,21 @@ export const YEARS_BANDS: Record<string, RequiredYearsRange> = {
   "8+": { min: 8, max: null },
 };
 
-export function parseYearsBands(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  const out: string[] = [];
-  for (const p of raw.split(",")) {
+/** The list split into the bands that exist and the tokens that do not, so a route can name what it refuses (row 393). */
+export function splitYearsBands(raw: string | null | undefined): { accepted: string[]; rejected: string[] } {
+  const accepted: string[] = [];
+  const rejected: string[] = [];
+  for (const p of (raw || "").split(",")) {
     const t = p.trim().replace(/\s/g, "");
-    if (Object.prototype.hasOwnProperty.call(YEARS_BANDS, t) && !out.includes(t)) out.push(t);
+    if (!t) continue;
+    const list = Object.prototype.hasOwnProperty.call(YEARS_BANDS, t) ? accepted : rejected;
+    if (!list.includes(t)) list.push(t);
   }
-  return out;
+  return { accepted, rejected };
+}
+
+export function parseYearsBands(raw: string | null | undefined): string[] {
+  return splitYearsBands(raw).accepted;
 }
 
 /**
