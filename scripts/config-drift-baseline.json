@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-26",
+  "generated": "2026-12-27",
   "files": {
     "netlify.toml": "b42bd3338db5ee53b7531363eb910a12e39cd8e870db199506387598ccbfe4fc",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
@@ -13,7 +13,7 @@
     ".github/workflows/demo-warmup.yml": "e599bcf67b907314bf28fc4452eb15d407007dd7e85664332766fd6fe941d17b",
     ".github/workflows/ingest.yml": "9ec1adacd447cd03ec3a55d6bff3ddbb3b993be177e3f47b462b51cce10ad543",
     ".github/workflows/ingest-cleanup-cron.yml": "796400841ea843b92eafa50c32ac2b691a359a737cf7cfa51740cee6aac1e7bc",
-    ".github/workflows/plan-regression.yml": "60e1cde0e388fc46a871fca81138d5c963a730f3fa9e8f08c8e08718ea2b7b69",
+    ".github/workflows/plan-regression.yml": "75cfd1f4a372306e709ac7d7e0daf282344123ce9973de427b01dd96b3079a8a",
     ".github/workflows/quality-advisory.yml": "52d876e98f668e2110e56876ae77e17be4ee3f526ffd5a2ad6ef2900cc71e7ab",
     ".github/workflows/retention-cron.yml": "7683c6e28e98c806693322ff70e4ef34d934cb8ee44bb6ad23964f9603e0a9cb",
     ".github/workflows/security-scan.yml": "b5a97f7a91078f04b8dcebc265ed503416833634f64585c904159719d9354ff4",
