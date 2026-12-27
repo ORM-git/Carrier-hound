@@ -4,11 +4,16 @@
  * Lightweight currency conversion service with static fallback table and non-blocking
  * daily cached refresh (24h TTL) from an upstream public exchange rate API.
  * 
- * Supports: USD, EUR, GBP, INR, CAD, AUD.
+ * Supports: USD, EUR, GBP, INR, CAD, AUD, AED, SAR, KWD, MYR.
  * Rule: Never blocks a client/API request on network fetch. Falls back immediately
  * to static table on any network/parsing failure.
  */
 
+// Approximations, of the same kind as the six that were here first: a static fallback used until the daily refresh
+// answers, never a quote. AED, SAR, KWD and MYR were added 27 Dec 2026 because the feed carries rows priced in them
+// (Keka boards in the Gulf and Malaysia) and the min-salary filter treats a currency with no rate as unmatchable, so
+// those rows would have dropped out of floor-filtered results the moment their real currency was stored. A currency
+// that is still absent from this table still matches nothing - the behaviour is unchanged, the table is bigger.
 export const STATIC_FX_RATES: Record<string, number> = {
   USD: 1.0,
   EUR: 0.92,
@@ -16,6 +21,10 @@ export const STATIC_FX_RATES: Record<string, number> = {
   INR: 84.0,
   CAD: 1.38,
   AUD: 1.52,
+  AED: 3.67,
+  SAR: 3.75,
+  KWD: 0.31,
+  MYR: 4.47,
 };
 
 export const FX_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours

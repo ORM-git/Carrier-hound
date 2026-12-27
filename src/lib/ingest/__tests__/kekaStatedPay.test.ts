@@ -66,7 +66,7 @@ describe("row 221: the numbers serve the filter and the text keeps the display",
     expect(rows.filter((row) => salaryForDisplay(row) !== null)).toEqual([]);
   });
 
-  it("each stored shape prints the same string as before, for every source, and the only exception is a Keka row with numbers", () => {
+  it("each stored shape prints the same string as before, for every source, and the only exception is a Keka row that has numbers and text, whatever its period", () => {
     const differ = new Set<string>();
     let compared = 0;
     for (const source of ["greenhouse", "ashby", "lever", "smartrecruiters", "remotive", "breezy", "KEKA", "", null, undefined, "keka"]) {
@@ -87,7 +87,15 @@ describe("row 221: the numbers serve the filter and the text keeps the display",
       }
     }
     expect(compared).toBe(15840);
-    expect([...differ]).toEqual(["keka|numbers=true|period=null|text=true"]);
+    // A Keka row keeps the board's words whenever it has any, and since 27 Dec 2026 that holds for a known period
+    // too: the period is stored for the salary filter, not to change what the card prints. Every other source and
+    // shape still prints exactly what it printed before.
+    expect([...differ].sort()).toEqual([
+      "keka|numbers=true|period=hourly|text=true",
+      "keka|numbers=true|period=monthly|text=true",
+      "keka|numbers=true|period=null|text=true",
+      "keka|numbers=true|period=yearly|text=true",
+    ]);
   });
 
   it("the posting address alone keeps the text, so a read without the source column prints the same", async () => {
@@ -106,5 +114,80 @@ describe("row 221: the numbers serve the filter and the text keeps the display",
       expect(selects.length, file).toBe(count);
       for (const select of selects) expect(select, file).toMatch(/ (source|apply_url),/);
     }
+  });
+});
+
+// 27 Dec 2026: 4,328 active Keka rows held a salaryRangeFormat with salary_min and salary_max both null, because the
+// adapter parsed the rendered string and threw away salaryRange - the block the string is rendered from, which carries
+// the exact numbers, the currency and Keka's own period code. These cells cover the four shapes that mattered: a real
+// range, Keka's empty placeholder, a lakh-scaled range that must stay null, and a non-INR currency.
+describe("keka salaryRange: the block is the salary, the string is its rendering", () => {
+  const kekaRange = async (salaryRange: any, salaryRangeFormat?: string): Promise<any> => {
+    vi.mocked(politeFetchJson).mockResolvedValueOnce([
+      { id: 2, title: "Support Engineer", salaryRange, salaryRangeFormat, jobLocations: [{ city: "Pune", countryName: "India" }] },
+    ] as any);
+    const [job] = await new KekaAdapter().fetchJobs({ name: "Acme (Keka)", target: "acme", type: "keka" } as any);
+    return job;
+  };
+
+  it("stores the exact numbers and the stated period instead of re-reading the string", async () => {
+    const job = await kekaRange(
+      { minimum: 700000, maximum: 1000000, currency: "INR", salaryPeriod: 4 },
+      "INR 7,00,000.00 - 10,00,000.00"
+    );
+    expect([job.salary_min, job.salary_max, job.currency, job.salary_period]).toEqual([700000, 1000000, "INR", "yearly"]);
+    expect(job.salary_text).toBe("INR 7,00,000.00 - 10,00,000.00");
+    // A known period must not switch the card to formatted numbers: the board's words win, and that is the owner's rule.
+    expect(salaryForDisplay(job)).toBe("INR 7,00,000.00 - 10,00,000.00");
+  });
+
+  it("a monthly Keka range with numbers still prints the board's text", async () => {
+    const job = await kekaRange({ minimum: 30000, maximum: 45000, currency: "INR", salaryPeriod: 3 }, "INR 30,000.00 - 45,000.00");
+    expect([job.salary_min, job.salary_max, job.salary_period]).toEqual([30000, 45000, "monthly"]);
+    expect(salaryForDisplay(job)).toBe("INR 30,000.00 - 45,000.00");
+    expect(salaryForDisplay(job, { displayCurrency: "USD" })).toBe("INR 30,000.00 - 45,000.00");
+  });
+
+  it("maps every period code the column can hold and leaves the two it cannot as null", async () => {
+    const codes: Array<[number, string | null]> = [[1, "hourly"], [3, "monthly"], [4, "yearly"], [0, null], [2, null]];
+    for (const [salaryPeriod, expected] of codes) {
+      const job = await kekaRange({ minimum: 700000, maximum: 1000000, currency: "INR", salaryPeriod });
+      expect(job.salary_period, String(salaryPeriod)).toBe(expected);
+      expect(job.salary_min, String(salaryPeriod)).toBe(700000);
+    }
+  });
+
+  it("Keka's 0.00 - 0.00 placeholder never becomes a salary", async () => {
+    const job = await kekaRange({ minimum: 0, maximum: 0, currency: "INR", salaryPeriod: 0 }, "INR 0.00 - 0.00");
+    expect([job.salary_min, job.salary_max, job.salary_period]).toEqual([null, null, null]);
+    expect(job.salary_text).toBe("INR 0.00 - 0.00");
+    expect(salaryForDisplay(job)).toBe("INR 0.00 - 0.00");
+  });
+
+  it("a lakh-scaled range stays null rather than being read as rupees", async () => {
+    const job = await kekaRange({ minimum: 8, maximum: 10, currency: "INR", salaryPeriod: 4 }, "INR 8.00 - 10.00");
+    expect([job.salary_min, job.salary_max, job.salary_period]).toEqual([null, null, null]);
+    expect(job.salary_text).toBe("INR 8.00 - 10.00");
+    const parsedFallback = await keka("INR 8.00 - 10.00");
+    expect([parsedFallback.salary_min, parsedFallback.salary_max]).toEqual([null, null]);
+  });
+
+  it("a non-INR currency is stored as stated, with its own numbers", async () => {
+    const job = await kekaRange(
+      { minimum: 15000, maximum: 18000, currency: "AED", salaryPeriod: 3 },
+      "AED 15,000.00 - 18,000.00"
+    );
+    expect([job.salary_min, job.salary_max, job.currency, job.salary_period]).toEqual([15000, 18000, "AED", "monthly"]);
+  });
+
+  it("the block wins over the string when a tenant's rendering disagrees", async () => {
+    const job = await kekaRange({ minimum: 800000, maximum: 1000000, currency: "INR", salaryPeriod: 4 }, "INR 8.00 - 10.00");
+    expect([job.salary_min, job.salary_max]).toEqual([800000, 1000000]);
+  });
+
+  it("a tenant that sends no block keeps the old rupee-only parse and stores no period", async () => {
+    const job = await keka("INR 2,40,000.00 - 6,50,000.00");
+    expect([job.salary_min, job.salary_max, job.currency, job.salary_period]).toEqual([240000, 650000, "INR", null]);
+    expect(salaryForDisplay(job)).toBe("INR 2,40,000.00 - 6,50,000.00");
   });
 });
