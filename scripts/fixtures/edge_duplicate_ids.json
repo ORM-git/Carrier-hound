@@ -1,0 +1,32 @@
+{
+  "_note": "SYNTHETIC edge cases (Pack 4 A-2): duplicate ids inside one payload.",
+  "cases": [
+    {"id": "dup20-same-id-different-postings", "evaluator": "row20", "probe": "same row id, different source_job_id; then same source+source_job_id under a new id",
+     "input": {"rows": [
+       {"id": "r1", "source": "greenhouse", "source_job_id": "1", "title": "Analyst", "company": "SynthCo-002", "country_code": "IN", "description": "Own weekly revenue reporting and build forecasting models for the sales team"},
+       {"id": "r1", "source": "greenhouse", "source_job_id": "2", "title": "Analyst", "company": "SynthCo-002", "country_code": "IN", "description": "Own weekly revenue reporting and build forecasting models for the sales team"},
+       {"id": "r3", "source": "greenhouse", "source_job_id": "1", "title": "Analyst", "company": "SynthCo-002", "country_code": "IN", "description": "Different text entirely"}]}},
+    {"id": "dup38-same-id-twice", "evaluator": "row38", "probe": "same id twice with different timestamps",
+     "input": {"rows": [
+       {"id": "same", "is_active": true, "status": "active", "first_seen_at": "2026-12-01T00:00:00Z", "last_seen_at": "2026-12-02T00:00:00Z"},
+       {"id": "same", "is_active": true, "status": "active", "first_seen_at": "2026-11-01T00:00:00Z", "last_seen_at": "2026-11-02T00:00:00Z"}],
+       "params": {"now": "2026-12-03T00:00:00Z", "staleAfterHours": 72, "stampToleranceSeconds": 5}}},
+    {"id": "dup37-same-id-two-leaks", "evaluator": "row37", "probe": "same id twice, both leaking: rowsWithLeak counts ids",
+     "input": {"rows": [{"id": "d", "source": "greenhouse", "board": "acme-2", "title": "Engineer acme-2"}, {"id": "d", "source": "greenhouse", "board": "acme", "description": "see boards.greenhouse.io/acme"}]}},
+    {"id": "dup30-employer-and-provenance", "evaluator": "row30", "probe": "same employerId twice; two provenance records for one fact (first wins?)",
+     "input": {"employers": [
+       {"employerId": "e", "facts": {"website": {"value": "https://e.example"}}, "provenance": [
+         {"factKey": "website", "sourceField": null, "sourceUrl": "https://e.example/", "sourceKind": "official_site", "retrievedAt": "2026-11-22T10:00:00Z"},
+         {"factKey": "website", "sourceField": "wikidata:P856", "sourceUrl": "https://www.wikidata.org/wiki/Q2", "sourceKind": "wikidata", "retrievedAt": "2026-11-22T10:00:00Z"}]},
+       {"employerId": "e", "facts": {"website": {"value": "https://e.example"}}, "provenance": [
+         {"factKey": "website", "sourceField": "wikidata:P856", "sourceUrl": "https://www.wikidata.org/wiki/Q2", "sourceKind": "wikidata", "retrievedAt": "2026-11-22T10:00:00Z"}]}]}},
+    {"id": "dup82-run-and-job-ids", "evaluator": "row82", "probe": "duplicate run_id with different finished_at; duplicate listed job id",
+     "input": {"doc": {"contractVersion": "alerts-sources-input-v1", "runs": [
+       {"run_id": "r", "finished_at": "2026-12-01T00:00:00Z", "sources": [{"source": "greenhouse:acme", "fetched": 100, "duplicate_skipped": 1}]},
+       {"run_id": "r", "finished_at": "2026-12-02T00:00:00Z", "sources": [{"source": "greenhouse:acme", "fetched": 0, "duplicate_skipped": 0}]}],
+       "expected_boards": ["greenhouse:acme", "greenhouse:acme"],
+       "listed_jobs": [{"id": "j", "source": "greenhouse:acme", "last_seen_at": "2026-11-01T00:00:00Z"}, {"id": "j", "source": "greenhouse:acme", "last_seen_at": "2026-11-01T00:00:00Z"}]}, "now": "2026-12-03T06:00:00Z"}},
+    {"id": "dup27-same-skill-three-spellings", "evaluator": "row27", "probe": "Python / python / PYTHON in one structured list",
+     "input": {"job": {"requiredSkills": ["Python", "python", "PYTHON"]}}}
+  ]
+}

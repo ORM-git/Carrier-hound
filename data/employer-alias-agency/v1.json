@@ -1,0 +1,4897 @@
+{
+ "version": "employer-alias-agency-v1",
+ "generatedBy": "scripts/analysis/employer-alias-agency.ts",
+ "sources": [
+  {
+   "file": "scripts/scraper/enrichment.py",
+   "sha256": "c06c73bcc5a7a6fad628962152b0b5f6f77e64367732f462e14b4e2941b5834d"
+  },
+  {
+   "file": "data/ats-company-registry.json",
+   "sha256": "ffb3a4afa67d6b1e52968ffed71e446957a3a3d6f201baf6b5597394ddd1d209"
+  },
+  {
+   "file": "scripts/scraper/company_seeds.json",
+   "sha256": "e153dfefbb1ebd44dd00da8cfd2748729b94f8f0ac80705f9f142f92e8bc76af"
+  },
+  {
+   "file": "data/ats-candidates.json",
+   "sha256": "889d611d9eeb00c73016f0f92f2acd6008b8769552474f7446239c9c09c5e0e7"
+  },
+  {
+   "file": "data/ats-candidates-all.json",
+   "sha256": "3682d2ed9cd4af28ee74fc71d1f9905d851e44d0bd4e232011ef3b643ae69be4"
+  }
+ ],
+ "counts": {
+  "reviewedAliasEntries": 98,
+  "nameClaims": 1157,
+  "distinctNames": 799,
+  "aliasRows": 55,
+  "aliasEntries": 64,
+  "unresolvedTokens": 941,
+  "agencyFlagged": 0,
+  "agencyNotFlaggedByReason": {
+   "single_token_not_read": 587,
+   "no_explicit_agency_term": 212
+  },
+  "nearMissNotFlagged": 0,
+  "tokensNotRead": 129
+ },
+ "aliases": [
+  {
+   "canonical": "Abnormal Security",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[101] (board greenhouse:abnormalsecurity)",
+    "data/ats-candidates-all.json[143] (board greenhouse:abnormalsecurity)"
+   ],
+   "aliases": [
+    {
+     "alias": "Abnormal",
+     "provenance": [
+      "data/ats-candidates.json[210] (board greenhouse:abnormalsecurity)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "AE Studio",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[358] (board greenhouse:aestudio)"
+   ],
+   "aliases": [
+    {
+     "alias": "Aestudio",
+     "provenance": [
+      "data/ats-candidates-all.json[296] (board greenhouse:aestudio)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Amazon",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:712",
+    "scripts/scraper/enrichment.py:713",
+    "scripts/scraper/enrichment.py:714"
+   ],
+   "aliases": [
+    {
+     "alias": "aws",
+     "provenance": [
+      "scripts/scraper/enrichment.py:713"
+     ]
+    },
+    {
+     "alias": "amazonwebservices",
+     "provenance": [
+      "scripts/scraper/enrichment.py:714"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "ArmorCode Inc.",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[424] (board greenhouse:armorcode)"
+   ],
+   "aliases": [
+    {
+     "alias": "ArmorCode",
+     "provenance": [
+      "data/ats-candidates-all.json[461] (board greenhouse:armorcode)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Bosch Group",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:736",
+    "scripts/scraper/enrichment.py:737"
+   ],
+   "aliases": [
+    {
+     "alias": "bosch",
+     "provenance": [
+      "scripts/scraper/enrichment.py:736"
+     ]
+    },
+    {
+     "alias": "boschgroup",
+     "provenance": [
+      "scripts/scraper/enrichment.py:737"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Calm",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[125] (board greenhouse:calm)",
+    "data/ats-candidates-all.json[152] (board greenhouse:calm)"
+   ],
+   "aliases": [
+    {
+     "alias": "Calm.com",
+     "provenance": [
+      "data/ats-candidates.json[227] (board greenhouse:calm)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Careers at Tide",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[389] (board greenhouse:tide)"
+   ],
+   "aliases": [
+    {
+     "alias": "Tide",
+     "provenance": [
+      "data/ats-candidates-all.json[378] (board greenhouse:tide)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Carrot",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[415] (board greenhouse:carrotfertility)"
+   ],
+   "aliases": [
+    {
+     "alias": "Carrot Fertility",
+     "provenance": [
+      "data/ats-candidates-all.json[427] (board greenhouse:carrotfertility)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Chime",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[130] (board greenhouse:chime)",
+    "data/ats-candidates-all.json[46] (board greenhouse:chime)"
+   ],
+   "aliases": [
+    {
+     "alias": "Chime Financial, Inc",
+     "provenance": [
+      "data/ats-candidates.json[76] (board greenhouse:chime)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Cognizant",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:681",
+    "scripts/scraper/enrichment.py:682"
+   ],
+   "aliases": [
+    {
+     "alias": "cognizanttechnologysolutions",
+     "provenance": [
+      "scripts/scraper/enrichment.py:682"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Develocity",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[396] (board greenhouse:gradle)"
+   ],
+   "aliases": [
+    {
+     "alias": "Gradle",
+     "provenance": [
+      "data/ats-candidates-all.json[391] (board greenhouse:gradle)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "DigitalService",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[141] (board greenhouse:digitalservice)",
+    "data/ats-candidates-all.json[199] (board greenhouse:digitalservice)"
+   ],
+   "aliases": [
+    {
+     "alias": "DigitalService GmbH des Bundes",
+     "provenance": [
+      "data/ats-candidates.json[282] (board greenhouse:digitalservice)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "DoorDash",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[144] (board greenhouse:doordashusa)",
+    "data/ats-candidates-all.json[48] (board greenhouse:doordashusa)"
+   ],
+   "aliases": [
+    {
+     "alias": "DoorDash USA",
+     "provenance": [
+      "data/ats-candidates.json[80] (board greenhouse:doordashusa)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "EXL Service",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:702"
+   ],
+   "aliases": [
+    {
+     "alias": "exl",
+     "provenance": [
+      "scripts/scraper/enrichment.py:702"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Form3",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[158] (board greenhouse:form3)",
+    "data/ats-candidates-all.json[205] (board greenhouse:form3)"
+   ],
+   "aliases": [
+    {
+     "alias": "Form3 - External",
+     "provenance": [
+      "data/ats-candidates.json[293] (board greenhouse:form3)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Founders",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[159] (board greenhouse:founders)",
+    "data/ats-candidates-all.json[206] (board greenhouse:founders)"
+   ],
+   "aliases": [
+    {
+     "alias": "Founders Green Animal Hospital",
+     "provenance": [
+      "data/ats-candidates.json[295] (board greenhouse:founders)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Fractal Analytics",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:704"
+   ],
+   "aliases": [
+    {
+     "alias": "fractal",
+     "provenance": [
+      "scripts/scraper/enrichment.py:704"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Ginkgo Bioworks",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[161] (board greenhouse:ginkgobioworks)",
+    "data/ats-candidates-all.json[149] (board greenhouse:ginkgobioworks)"
+   ],
+   "aliases": [
+    {
+     "alias": "Ginkgo Bioworks Inc.",
+     "provenance": [
+      "data/ats-candidates.json[223] (board greenhouse:ginkgobioworks)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Google",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:709",
+    "scripts/scraper/enrichment.py:710"
+   ],
+   "aliases": [
+    {
+     "alias": "alphabet",
+     "provenance": [
+      "scripts/scraper/enrichment.py:710"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Gusto",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:756",
+    "data/ats-company-registry.json[167] (board greenhouse:gusto)",
+    "scripts/scraper/company_seeds.json#layer1_public_ats[18] (board greenhouse:gusto)",
+    "data/ats-candidates-all.json[45] (board greenhouse:gusto)"
+   ],
+   "aliases": [
+    {
+     "alias": "Gusto, Inc.",
+     "provenance": [
+      "data/ats-candidates.json[74] (board greenhouse:gusto)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "HCLTech",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:678",
+    "scripts/scraper/enrichment.py:679",
+    "scripts/scraper/enrichment.py:680"
+   ],
+   "aliases": [
+    {
+     "alias": "hcl",
+     "provenance": [
+      "scripts/scraper/enrichment.py:678"
+     ]
+    },
+    {
+     "alias": "hcltechnologies",
+     "provenance": [
+      "scripts/scraper/enrichment.py:680"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Hexaware Technologies",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:695"
+   ],
+   "aliases": [
+    {
+     "alias": "hexaware",
+     "provenance": [
+      "scripts/scraper/enrichment.py:695"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Honeycomb",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[173] (board greenhouse:honeycomb)",
+    "data/ats-candidates-all.json[71] (board greenhouse:honeycomb)"
+   ],
+   "aliases": [
+    {
+     "alias": "Honeycomb.io",
+     "provenance": [
+      "data/ats-candidates.json[107] (board greenhouse:honeycomb)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Huntress",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[175] (board greenhouse:huntress)",
+    "data/ats-candidates-all.json[144] (board greenhouse:huntress)"
+   ],
+   "aliases": [
+    {
+     "alias": "Huntress Labs",
+     "provenance": [
+      "data/ats-candidates.json[213] (board greenhouse:huntress)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Infosys",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:674",
+    "scripts/scraper/enrichment.py:675"
+   ],
+   "aliases": [
+    {
+     "alias": "infosyslimited",
+     "provenance": [
+      "scripts/scraper/enrichment.py:675"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Intercom",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[181] (board greenhouse:intercom)",
+    "data/ats-candidates-all.json[49] (board greenhouse:intercom)"
+   ],
+   "aliases": [
+    {
+     "alias": "Fin",
+     "provenance": [
+      "data/ats-candidates.json[81] (board greenhouse:intercom)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "KPIT Technologies",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:698"
+   ],
+   "aliases": [
+    {
+     "alias": "kpit",
+     "provenance": [
+      "scripts/scraper/enrichment.py:698"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "L&T Technology Services",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:687"
+   ],
+   "aliases": [
+    {
+     "alias": "ltts",
+     "provenance": [
+      "scripts/scraper/enrichment.py:687"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "LTIMindtree",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:684",
+    "scripts/scraper/enrichment.py:685",
+    "scripts/scraper/enrichment.py:686"
+   ],
+   "aliases": [
+    {
+     "alias": "mindtree",
+     "provenance": [
+      "scripts/scraper/enrichment.py:685"
+     ]
+    },
+    {
+     "alias": "larsentoubroinfotech",
+     "provenance": [
+      "scripts/scraper/enrichment.py:686"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Meta",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:715",
+    "scripts/scraper/enrichment.py:716"
+   ],
+   "aliases": [
+    {
+     "alias": "facebook",
+     "provenance": [
+      "scripts/scraper/enrichment.py:716"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "MetaMask",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[362] (board greenhouse:consensys)"
+   ],
+   "aliases": [
+    {
+     "alias": "Consensys",
+     "provenance": [
+      "data/ats-candidates-all.json[314] (board greenhouse:consensys)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Mistral AI",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:757",
+    "scripts/scraper/enrichment.py:758"
+   ],
+   "aliases": [
+    {
+     "alias": "mistral",
+     "provenance": [
+      "scripts/scraper/enrichment.py:757"
+     ]
+    },
+    {
+     "alias": "mistralai",
+     "provenance": [
+      "scripts/scraper/enrichment.py:758"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Mu Sigma",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:703"
+   ],
+   "aliases": [
+    {
+     "alias": "musigma",
+     "provenance": [
+      "scripts/scraper/enrichment.py:703"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Palantir Technologies",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:734",
+    "scripts/scraper/enrichment.py:735",
+    "scripts/scraper/company_seeds.json#layer1_public_ats[20] (board lever:palantir)"
+   ],
+   "aliases": [
+    {
+     "alias": "palantir",
+     "provenance": [
+      "scripts/scraper/enrichment.py:734",
+      "data/ats-company-registry.json[261] (board lever:palantir)",
+      "data/ats-candidates-all.json[20] (board lever:palantir)"
+     ]
+    },
+    {
+     "alias": "palantirtechnologies",
+     "provenance": [
+      "scripts/scraper/enrichment.py:735"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Perplexity AI",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:751",
+    "scripts/scraper/enrichment.py:752",
+    "scripts/scraper/company_seeds.json#layer1_public_ats[15] (board ashby:perplexity)"
+   ],
+   "aliases": [
+    {
+     "alias": "perplexity",
+     "provenance": [
+      "scripts/scraper/enrichment.py:751",
+      "data/ats-company-registry.json[56] (board ashby:perplexity)",
+      "data/ats-candidates-all.json[27] (board ashby:perplexity)"
+     ]
+    },
+    {
+     "alias": "perplexityai",
+     "provenance": [
+      "scripts/scraper/enrichment.py:752"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Persistent Systems",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:692",
+    "scripts/scraper/enrichment.py:693"
+   ],
+   "aliases": [
+    {
+     "alias": "persistent",
+     "provenance": [
+      "scripts/scraper/enrichment.py:692"
+     ]
+    },
+    {
+     "alias": "persistentsystems",
+     "provenance": [
+      "scripts/scraper/enrichment.py:693"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Porter Works",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[410] (board greenhouse:porter)"
+   ],
+   "aliases": [
+    {
+     "alias": "Porter",
+     "provenance": [
+      "data/ats-candidates-all.json[421] (board greenhouse:porter)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Raft Company Website",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[384] (board greenhouse:raft)"
+   ],
+   "aliases": [
+    {
+     "alias": "Raft",
+     "provenance": [
+      "data/ats-candidates-all.json[367] (board greenhouse:raft)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Remote",
+   "canonicalProvenance": [
+    "data/ats-company-registry.json[215] (board greenhouse:remote)",
+    "data/ats-candidates-all.json[100] (board greenhouse:remote)"
+   ],
+   "aliases": [
+    {
+     "alias": "General Assembly Remote Jobs",
+     "provenance": [
+      "data/ats-candidates.json[140] (board greenhouse:remote)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "saas.group",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[399] (board greenhouse:saasgroup)"
+   ],
+   "aliases": [
+    {
+     "alias": "SaasGroup",
+     "provenance": [
+      "data/ats-candidates-all.json[394] (board greenhouse:saasgroup)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Scale AI",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:750"
+   ],
+   "aliases": [
+    {
+     "alias": "scaleai",
+     "provenance": [
+      "scripts/scraper/enrichment.py:750"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Smartly",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[343] (board greenhouse:smartlyio)"
+   ],
+   "aliases": [
+    {
+     "alias": "Smartly.io",
+     "provenance": [
+      "data/ats-candidates-all.json[268] (board greenhouse:smartlyio)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Tata Consultancy Services",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:672",
+    "scripts/scraper/enrichment.py:673"
+   ],
+   "aliases": [
+    {
+     "alias": "tcs",
+     "provenance": [
+      "scripts/scraper/enrichment.py:672"
+     ]
+    },
+    {
+     "alias": "tataconsultancyservices",
+     "provenance": [
+      "scripts/scraper/enrichment.py:673"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Tata Elxsi",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:699"
+   ],
+   "aliases": [
+    {
+     "alias": "tataelxsi",
+     "provenance": [
+      "scripts/scraper/enrichment.py:699"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Tech Mahindra",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:683"
+   ],
+   "aliases": [
+    {
+     "alias": "techmahindra",
+     "provenance": [
+      "scripts/scraper/enrichment.py:683"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Tiger Analytics",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:705"
+   ],
+   "aliases": [
+    {
+     "alias": "tigeranalytics",
+     "provenance": [
+      "scripts/scraper/enrichment.py:705"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Upsun",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[339] (board greenhouse:platformsh)"
+   ],
+   "aliases": [
+    {
+     "alias": "Platform.sh",
+     "provenance": [
+      "data/ats-candidates-all.json[251] (board greenhouse:platformsh)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Valimail Inc.",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[392] (board greenhouse:valimail)"
+   ],
+   "aliases": [
+    {
+     "alias": "Valimail",
+     "provenance": [
+      "data/ats-candidates-all.json[383] (board greenhouse:valimail)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Walmart",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:720",
+    "scripts/scraper/enrichment.py:721"
+   ],
+   "aliases": [
+    {
+     "alias": "walmartglobaltech",
+     "provenance": [
+      "scripts/scraper/enrichment.py:721"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Watershed Informatics",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[434] (board greenhouse:watershed)"
+   ],
+   "aliases": [
+    {
+     "alias": "Watershed",
+     "provenance": [
+      "data/ats-candidates-all.json[529] (board greenhouse:watershed)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Wikimedia Foundation",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[398] (board greenhouse:wikimedia)"
+   ],
+   "aliases": [
+    {
+     "alias": "Wikimedia",
+     "provenance": [
+      "data/ats-candidates-all.json[393] (board greenhouse:wikimedia)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Wipro",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:676",
+    "scripts/scraper/enrichment.py:677"
+   ],
+   "aliases": [
+    {
+     "alias": "wiprolimited",
+     "provenance": [
+      "scripts/scraper/enrichment.py:677"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Wise",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:760",
+    "data/ats-candidates-all.json[125] (board greenhouse:wise)"
+   ],
+   "aliases": [
+    {
+     "alias": "Wise Worksite Field Sales",
+     "provenance": [
+      "data/ats-candidates.json[185] (board greenhouse:wise)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Wolt - English",
+   "canonicalProvenance": [
+    "data/ats-candidates.json[419] (board greenhouse:wolt)"
+   ],
+   "aliases": [
+    {
+     "alias": "Wolt",
+     "provenance": [
+      "data/ats-candidates-all.json[447] (board greenhouse:wolt)"
+     ]
+    }
+   ]
+  },
+  {
+   "canonical": "Zensar Technologies",
+   "canonicalProvenance": [
+    "scripts/scraper/enrichment.py:696"
+   ],
+   "aliases": [
+    {
+     "alias": "zensar",
+     "provenance": [
+      "scripts/scraper/enrichment.py:696"
+     ]
+    }
+   ]
+  }
+ ],
+ "unresolvedNote": "token -> ATS list: a board token on 2+ ATS with no company name stated in any repo file (e.g. the MAP case, token \"map\"). Not resolvable from repo data; never aliased.",
+ "unresolved": {
+  "0x": [
+   "ashby",
+   "greenhouse"
+  ],
+  "174powerglobal": [
+   "greenhouse",
+   "lever"
+  ],
+  "1910genetics": [
+   "greenhouse",
+   "lever"
+  ],
+  "42dot": [
+   "ashby",
+   "lever"
+  ],
+  "8rivers": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "abovelending": [
+   "greenhouse",
+   "lever"
+  ],
+  "abridge": [
+   "ashby",
+   "lever"
+  ],
+  "accelbyte": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "acclaro": [
+   "bamboohr",
+   "workable"
+  ],
+  "accurx": [
+   "ashby",
+   "greenhouse"
+  ],
+  "acorns": [
+   "ashby",
+   "greenhouse"
+  ],
+  "acvauctions": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "ada": [
+   "bamboohr",
+   "lever"
+  ],
+  "adventus": [
+   "bamboohr",
+   "lever"
+  ],
+  "aero": [
+   "bamboohr",
+   "lever"
+  ],
+  "affinity": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "agreena": [
+   "ashby",
+   "lever"
+  ],
+  "aidaly": [
+   "lever",
+   "workable"
+  ],
+  "aifi": [
+   "bamboohr",
+   "lever"
+  ],
+  "airprotein": [
+   "bamboohr",
+   "lever"
+  ],
+  "airwallex": [
+   "ashby",
+   "lever"
+  ],
+  "aiwyn": [
+   "ashby",
+   "lever"
+  ],
+  "ajax": [
+   "ashby",
+   "lever"
+  ],
+  "alby": [
+   "ashby",
+   "greenhouse"
+  ],
+  "alchemy": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "aleph": [
+   "ashby",
+   "lever"
+  ],
+  "alice-bob": [
+   "lever",
+   "workable"
+  ],
+  "alkymi": [
+   "greenhouse",
+   "lever"
+  ],
+  "allarahealth": [
+   "ashby",
+   "greenhouse"
+  ],
+  "allinbits": [
+   "ashby",
+   "lever"
+  ],
+  "alto": [
+   "greenhouse",
+   "workable"
+  ],
+  "ambiencehealthcare": [
+   "ashby",
+   "greenhouse"
+  ],
+  "ambrook": [
+   "ashby",
+   "lever"
+  ],
+  "americantall": [
+   "bamboohr",
+   "lever"
+  ],
+  "ampersand": [
+   "ashby",
+   "greenhouse"
+  ],
+  "anagram": [
+   "ashby",
+   "lever"
+  ],
+  "anchorage": [
+   "greenhouse",
+   "lever"
+  ],
+  "andromeda": [
+   "ashby",
+   "bamboohr",
+   "workable"
+  ],
+  "anglehealth": [
+   "ashby",
+   "lever"
+  ],
+  "animalz": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "ankorstore": [
+   "ashby",
+   "greenhouse"
+  ],
+  "answersnow": [
+   "ashby",
+   "greenhouse"
+  ],
+  "antares": [
+   "ashby",
+   "bamboohr"
+  ],
+  "antenna": [
+   "greenhouse",
+   "workable"
+  ],
+  "antimetal": [
+   "ashby",
+   "greenhouse"
+  ],
+  "aon3d": [
+   "greenhouse",
+   "lever"
+  ],
+  "apartmentlist": [
+   "greenhouse",
+   "lever"
+  ],
+  "apogeetherapeutics": [
+   "greenhouse",
+   "lever"
+  ],
+  "apollo": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "applovin": [
+   "greenhouse",
+   "lever"
+  ],
+  "appnation": [
+   "lever",
+   "workable"
+  ],
+  "appodeal": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "apr": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "april": [
+   "ashby",
+   "greenhouse"
+  ],
+  "aptible": [
+   "greenhouse",
+   "lever"
+  ],
+  "aquant": [
+   "ashby",
+   "greenhouse"
+  ],
+  "arbor": [
+   "ashby",
+   "lever"
+  ],
+  "arborenergy": [
+   "greenhouse",
+   "lever"
+  ],
+  "arborxr": [
+   "ashby",
+   "workable"
+  ],
+  "arcade": [
+   "ashby",
+   "lever"
+  ],
+  "archive": [
+   "ashby",
+   "lever"
+  ],
+  "arcoeducacao": [
+   "greenhouse",
+   "lever"
+  ],
+  "artbio": [
+   "bamboohr",
+   "lever"
+  ],
+  "artificial": [
+   "lever",
+   "workable"
+  ],
+  "ascertain": [
+   "ashby",
+   "greenhouse"
+  ],
+  "assemblyai": [
+   "greenhouse",
+   "workable"
+  ],
+  "astera": [
+   "ashby",
+   "lever"
+  ],
+  "astra": [
+   "ashby",
+   "lever"
+  ],
+  "astranis": [
+   "greenhouse",
+   "lever"
+  ],
+  "atai": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "atlas": [
+   "ashby",
+   "bamboohr"
+  ],
+  "atob": [
+   "ashby",
+   "lever"
+  ],
+  "atomic": [
+   "ashby",
+   "lever"
+  ],
+  "atomicmachines": [
+   "greenhouse",
+   "lever"
+  ],
+  "attentive": [
+   "greenhouse",
+   "lever"
+  ],
+  "atticus": [
+   "ashby",
+   "greenhouse"
+  ],
+  "attn": [
+   "greenhouse",
+   "lever"
+  ],
+  "auger": [
+   "ashby",
+   "bamboohr"
+  ],
+  "aura": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "aurorasolar": [
+   "ashby",
+   "lever"
+  ],
+  "autograph": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "automox": [
+   "greenhouse",
+   "lever"
+  ],
+  "avalabs": [
+   "greenhouse",
+   "lever"
+  ],
+  "avantstay": [
+   "greenhouse",
+   "lever"
+  ],
+  "away": [
+   "ashby",
+   "greenhouse"
+  ],
+  "axelera": [
+   "ashby",
+   "lever"
+  ],
+  "axionray": [
+   "ashby",
+   "lever"
+  ],
+  "axon": [
+   "greenhouse",
+   "lever"
+  ],
+  "backflip": [
+   "ashby",
+   "lever"
+  ],
+  "backmarket": [
+   "ashby",
+   "lever"
+  ],
+  "barbaricum": [
+   "greenhouse",
+   "lever"
+  ],
+  "barkley": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "basis": [
+   "bamboohr",
+   "lever"
+  ],
+  "baton": [
+   "ashby",
+   "greenhouse"
+  ],
+  "beam": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "beamery": [
+   "ashby",
+   "greenhouse"
+  ],
+  "bedrockocean": [
+   "ashby",
+   "lever"
+  ],
+  "belonghome": [
+   "greenhouse",
+   "lever"
+  ],
+  "benepass": [
+   "ashby",
+   "greenhouse"
+  ],
+  "benevity": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "better": [
+   "greenhouse",
+   "lever"
+  ],
+  "bettercloud": [
+   "ashby",
+   "greenhouse"
+  ],
+  "bhub": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "biconomy": [
+   "ashby",
+   "lever"
+  ],
+  "biggergames": [
+   "ashby",
+   "lever"
+  ],
+  "billie": [
+   "ashby",
+   "greenhouse"
+  ],
+  "binalyze": [
+   "ashby",
+   "bamboohr"
+  ],
+  "binti": [
+   "ashby",
+   "lever"
+  ],
+  "bioptimizers": [
+   "ashby",
+   "greenhouse"
+  ],
+  "biorender": [
+   "ashby",
+   "lever"
+  ],
+  "bird": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "bitly": [
+   "greenhouse",
+   "lever"
+  ],
+  "bitnami": [
+   "bamboohr",
+   "lever"
+  ],
+  "bitrise": [
+   "bamboohr",
+   "lever"
+  ],
+  "bitso": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "blackpanda": [
+   "bamboohr",
+   "lever"
+  ],
+  "blockdaemon": [
+   "ashby",
+   "greenhouse"
+  ],
+  "blockstream": [
+   "ashby",
+   "greenhouse"
+  ],
+  "blocpower": [
+   "greenhouse",
+   "lever"
+  ],
+  "blowfish": [
+   "ashby",
+   "greenhouse"
+  ],
+  "bluelabs": [
+   "bamboohr",
+   "lever"
+  ],
+  "boldbusiness": [
+   "greenhouse",
+   "lever"
+  ],
+  "bolt": [
+   "greenhouse",
+   "lever"
+  ],
+  "bombfell": [
+   "greenhouse",
+   "lever"
+  ],
+  "boomandbucket": [
+   "ashby",
+   "lever"
+  ],
+  "bosta": [
+   "bamboohr",
+   "lever"
+  ],
+  "boulevard": [
+   "greenhouse",
+   "lever"
+  ],
+  "brainly": [
+   "ashby",
+   "greenhouse"
+  ],
+  "braintrust": [
+   "ashby",
+   "greenhouse"
+  ],
+  "bravehealth": [
+   "ashby",
+   "greenhouse"
+  ],
+  "bridge": [
+   "ashby",
+   "lever"
+  ],
+  "bridgebio": [
+   "greenhouse",
+   "lever"
+  ],
+  "brimstone": [
+   "ashby",
+   "lever"
+  ],
+  "brinc": [
+   "ashby",
+   "lever"
+  ],
+  "bubble": [
+   "ashby",
+   "greenhouse"
+  ],
+  "buildarocketboy": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "buildout": [
+   "ashby",
+   "greenhouse"
+  ],
+  "burnt": [
+   "greenhouse",
+   "lever"
+  ],
+  "button": [
+   "bamboohr",
+   "lever"
+  ],
+  "camber": [
+   "ashby",
+   "lever"
+  ],
+  "cambly": [
+   "ashby",
+   "lever"
+  ],
+  "canto": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "capco": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "carbon": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "carbondirect": [
+   "greenhouse",
+   "lever"
+  ],
+  "cardata": [
+   "greenhouse",
+   "lever"
+  ],
+  "cardless": [
+   "ashby",
+   "lever"
+  ],
+  "caribou": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "cartodb": [
+   "greenhouse",
+   "lever"
+  ],
+  "casa": [
+   "ashby",
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "casetext": [
+   "greenhouse",
+   "lever"
+  ],
+  "catchafire": [
+   "ashby",
+   "greenhouse"
+  ],
+  "category-labs": [
+   "ashby",
+   "greenhouse"
+  ],
+  "catenamedia": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "cayabacare": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "centerfield": [
+   "ashby",
+   "lever"
+  ],
+  "centro": [
+   "bamboohr",
+   "lever"
+  ],
+  "cetraruddy": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "chainalysis": [
+   "ashby",
+   "greenhouse"
+  ],
+  "change": [
+   "ashby",
+   "lever"
+  ],
+  "chapter": [
+   "ashby",
+   "greenhouse"
+  ],
+  "charmindustrial": [
+   "greenhouse",
+   "lever"
+  ],
+  "chattermill": [
+   "ashby",
+   "greenhouse"
+  ],
+  "chief": [
+   "ashby",
+   "greenhouse"
+  ],
+  "chilipiper": [
+   "ashby",
+   "greenhouse"
+  ],
+  "cin7": [
+   "bamboohr",
+   "lever"
+  ],
+  "cision": [
+   "greenhouse",
+   "lever"
+  ],
+  "citizen": [
+   "ashby",
+   "greenhouse"
+  ],
+  "clair": [
+   "ashby",
+   "greenhouse"
+  ],
+  "clarity": [
+   "ashby",
+   "bamboohr"
+  ],
+  "clasp": [
+   "ashby",
+   "lever"
+  ],
+  "classdojo": [
+   "ashby",
+   "greenhouse"
+  ],
+  "clear": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "clearcover": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "climateai": [
+   "greenhouse",
+   "lever"
+  ],
+  "climbcredit": [
+   "bamboohr",
+   "lever"
+  ],
+  "clipbook": [
+   "ashby",
+   "lever"
+  ],
+  "closedloop": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "clubhouse": [
+   "ashby",
+   "lever"
+  ],
+  "cmc": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "coactive": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "coast": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "cobot": [
+   "ashby",
+   "bamboohr"
+  ],
+  "cocodelivery": [
+   "ashby",
+   "lever"
+  ],
+  "coda": [
+   "greenhouse",
+   "lever"
+  ],
+  "codapayments": [
+   "bamboohr",
+   "lever"
+  ],
+  "codazen": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "cogentbiosciences": [
+   "greenhouse",
+   "lever"
+  ],
+  "cognite": [
+   "greenhouse",
+   "lever"
+  ],
+  "coinhako": [
+   "ashby",
+   "greenhouse"
+  ],
+  "coinmarketcap": [
+   "bamboohr",
+   "lever"
+  ],
+  "cointracker": [
+   "ashby",
+   "lever"
+  ],
+  "collegevine": [
+   "greenhouse",
+   "lever"
+  ],
+  "common": [
+   "greenhouse",
+   "lever"
+  ],
+  "conduit": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "connectly": [
+   "ashby",
+   "lever"
+  ],
+  "connectngo": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "connectrn": [
+   "greenhouse",
+   "lever"
+  ],
+  "contra": [
+   "ashby",
+   "lever"
+  ],
+  "conversantgroup": [
+   "bamboohr",
+   "lever"
+  ],
+  "cortex": [
+   "ashby",
+   "greenhouse"
+  ],
+  "craftdocs": [
+   "ashby",
+   "greenhouse"
+  ],
+  "creatoriq": [
+   "ashby",
+   "lever"
+  ],
+  "creditbook": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "creditkarma": [
+   "greenhouse",
+   "lever"
+  ],
+  "cresta": [
+   "greenhouse",
+   "lever"
+  ],
+  "crownpeak": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "cruise": [
+   "greenhouse",
+   "lever"
+  ],
+  "crunchbase": [
+   "greenhouse",
+   "lever"
+  ],
+  "cti": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "curology": [
+   "greenhouse",
+   "lever"
+  ],
+  "cybcube": [
+   "ashby",
+   "lever"
+  ],
+  "dagger": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "dandy": [
+   "ashby",
+   "greenhouse"
+  ],
+  "darkslope": [
+   "bamboohr",
+   "lever"
+  ],
+  "dashq": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "dataiku": [
+   "greenhouse",
+   "lever"
+  ],
+  "datastealth": [
+   "ashby",
+   "bamboohr"
+  ],
+  "dealpath": [
+   "greenhouse",
+   "lever"
+  ],
+  "deepjudge": [
+   "ashby",
+   "lever"
+  ],
+  "defenseunicorns": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "degreed": [
+   "greenhouse",
+   "lever"
+  ],
+  "delasport": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "demandbase": [
+   "ashby",
+   "greenhouse"
+  ],
+  "density": [
+   "greenhouse",
+   "lever"
+  ],
+  "designpickle": [
+   "greenhouse",
+   "lever"
+  ],
+  "devsavant": [
+   "ashby",
+   "bamboohr"
+  ],
+  "dga": [
+   "bamboohr",
+   "lever"
+  ],
+  "dispatch": [
+   "ashby",
+   "greenhouse"
+  ],
+  "docebo": [
+   "ashby",
+   "lever"
+  ],
+  "dorahacks": [
+   "ashby",
+   "lever"
+  ],
+  "dovetail": [
+   "ashby",
+   "greenhouse"
+  ],
+  "duffel": [
+   "ashby",
+   "lever"
+  ],
+  "eh2": [
+   "greenhouse",
+   "lever"
+  ],
+  "eleventhhourgames": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "enable": [
+   "bamboohr",
+   "lever"
+  ],
+  "endeavor": [
+   "ashby",
+   "bamboohr"
+  ],
+  "engine": [
+   "greenhouse",
+   "lever"
+  ],
+  "equals": [
+   "ashby",
+   "greenhouse"
+  ],
+  "espresso": [
+   "ashby",
+   "lever"
+  ],
+  "ethos": [
+   "greenhouse",
+   "lever"
+  ],
+  "ethyca": [
+   "ashby",
+   "greenhouse"
+  ],
+  "eudia": [
+   "greenhouse",
+   "lever"
+  ],
+  "everlane": [
+   "greenhouse",
+   "lever"
+  ],
+  "everlaw": [
+   "greenhouse",
+   "lever"
+  ],
+  "everops": [
+   "ashby",
+   "greenhouse"
+  ],
+  "exabeam": [
+   "greenhouse",
+   "lever"
+  ],
+  "exegy": [
+   "ashby",
+   "bamboohr"
+  ],
+  "expa": [
+   "ashby",
+   "greenhouse"
+  ],
+  "fabric": [
+   "greenhouse",
+   "lever"
+  ],
+  "factored": [
+   "greenhouse",
+   "lever"
+  ],
+  "fairwinds": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "fal": [
+   "ashby",
+   "greenhouse"
+  ],
+  "fathom": [
+   "ashby",
+   "greenhouse"
+  ],
+  "federato": [
+   "greenhouse",
+   "lever"
+  ],
+  "fermat": [
+   "ashby",
+   "greenhouse"
+  ],
+  "fermataenergy": [
+   "ashby",
+   "greenhouse"
+  ],
+  "figure": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "finch": [
+   "ashby",
+   "lever"
+  ],
+  "finfit": [
+   "bamboohr",
+   "lever"
+  ],
+  "firsthand": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "firstround": [
+   "ashby",
+   "lever"
+  ],
+  "fizz": [
+   "ashby",
+   "lever"
+  ],
+  "flash": [
+   "greenhouse",
+   "lever"
+  ],
+  "flashfood": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "flatfile": [
+   "ashby",
+   "lever"
+  ],
+  "flex": [
+   "greenhouse",
+   "lever"
+  ],
+  "flexiti": [
+   "bamboohr",
+   "lever"
+  ],
+  "flocksafety": [
+   "ashby",
+   "greenhouse"
+  ],
+  "flowcarbon": [
+   "ashby",
+   "greenhouse"
+  ],
+  "flywheeldigital": [
+   "greenhouse",
+   "lever"
+  ],
+  "flyzipline": [
+   "greenhouse",
+   "lever"
+  ],
+  "fnatic": [
+   "ashby",
+   "lever"
+  ],
+  "focused": [
+   "ashby",
+   "greenhouse"
+  ],
+  "formenergy": [
+   "ashby",
+   "lever"
+  ],
+  "formidable": [
+   "greenhouse",
+   "lever"
+  ],
+  "forto": [
+   "ashby",
+   "lever"
+  ],
+  "found": [
+   "ashby",
+   "greenhouse"
+  ],
+  "foundation": [
+   "ashby",
+   "greenhouse"
+  ],
+  "fractional": [
+   "ashby",
+   "lever"
+  ],
+  "frameplay": [
+   "ashby",
+   "bamboohr"
+  ],
+  "fullstory": [
+   "ashby",
+   "greenhouse"
+  ],
+  "further": [
+   "ashby",
+   "greenhouse"
+  ],
+  "fuse": [
+   "ashby",
+   "lever"
+  ],
+  "g2": [
+   "ashby",
+   "bamboohr"
+  ],
+  "g2i": [
+   "ashby",
+   "lever"
+  ],
+  "gatherai": [
+   "greenhouse",
+   "lever"
+  ],
+  "gelato": [
+   "ashby",
+   "greenhouse"
+  ],
+  "generation": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "genesis": [
+   "bamboohr",
+   "lever"
+  ],
+  "genies": [
+   "ashby",
+   "greenhouse"
+  ],
+  "genomicsplc": [
+   "ashby",
+   "lever"
+  ],
+  "gensyn": [
+   "ashby",
+   "greenhouse"
+  ],
+  "geotab": [
+   "greenhouse",
+   "lever"
+  ],
+  "getbuilt": [
+   "greenhouse",
+   "lever"
+  ],
+  "getground": [
+   "ashby",
+   "greenhouse"
+  ],
+  "getshogun": [
+   "ashby",
+   "greenhouse"
+  ],
+  "gigster": [
+   "greenhouse",
+   "lever"
+  ],
+  "gitpod": [
+   "ashby",
+   "greenhouse"
+  ],
+  "givebutter": [
+   "ashby",
+   "lever"
+  ],
+  "glia": [
+   "ashby",
+   "greenhouse"
+  ],
+  "glide": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "glitch": [
+   "bamboohr",
+   "lever"
+  ],
+  "goldsky": [
+   "ashby",
+   "greenhouse"
+  ],
+  "goody": [
+   "ashby",
+   "greenhouse"
+  ],
+  "gorgias": [
+   "ashby",
+   "lever"
+  ],
+  "gorillalogic": [
+   "bamboohr",
+   "lever"
+  ],
+  "govini": [
+   "greenhouse",
+   "lever"
+  ],
+  "gradient": [
+   "ashby",
+   "bamboohr"
+  ],
+  "grand": [
+   "ashby",
+   "lever"
+  ],
+  "granular": [
+   "greenhouse",
+   "lever"
+  ],
+  "greenlightguru": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "greenpeace": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "greybrook": [
+   "bamboohr",
+   "lever"
+  ],
+  "griffin": [
+   "ashby",
+   "greenhouse"
+  ],
+  "groombuggy": [
+   "ashby",
+   "greenhouse"
+  ],
+  "groq": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "group14": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "growtherapy": [
+   "ashby",
+   "greenhouse"
+  ],
+  "grvt": [
+   "ashby",
+   "bamboohr"
+  ],
+  "guild": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "hackerone": [
+   "ashby",
+   "lever"
+  ],
+  "halter": [
+   "ashby",
+   "lever"
+  ],
+  "happymoney": [
+   "greenhouse",
+   "lever"
+  ],
+  "harmonic": [
+   "ashby",
+   "greenhouse"
+  ],
+  "hatch": [
+   "ashby",
+   "lever"
+  ],
+  "haus": [
+   "ashby",
+   "lever"
+  ],
+  "haven": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "haydenai": [
+   "ashby",
+   "greenhouse"
+  ],
+  "headspace": [
+   "greenhouse",
+   "lever"
+  ],
+  "healthverity": [
+   "greenhouse",
+   "lever"
+  ],
+  "healx": [
+   "greenhouse",
+   "lever"
+  ],
+  "hellosign": [
+   "greenhouse",
+   "lever"
+  ],
+  "helpscout": [
+   "ashby",
+   "lever"
+  ],
+  "helsing": [
+   "greenhouse",
+   "lever"
+  ],
+  "hexa": [
+   "ashby",
+   "lever"
+  ],
+  "high5games": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "higharc": [
+   "ashby",
+   "greenhouse"
+  ],
+  "hint": [
+   "ashby",
+   "lever"
+  ],
+  "hiro": [
+   "greenhouse",
+   "lever"
+  ],
+  "hive": [
+   "greenhouse",
+   "lever"
+  ],
+  "hivemq": [
+   "ashby",
+   "greenhouse"
+  ],
+  "hiya": [
+   "ashby",
+   "greenhouse"
+  ],
+  "homebase": [
+   "ashby",
+   "greenhouse"
+  ],
+  "homebound": [
+   "ashby",
+   "greenhouse"
+  ],
+  "homechef": [
+   "greenhouse",
+   "lever"
+  ],
+  "hone": [
+   "greenhouse",
+   "lever"
+  ],
+  "hook": [
+   "ashby",
+   "greenhouse"
+  ],
+  "horizon": [
+   "ashby",
+   "lever"
+  ],
+  "housebuyersofamerica": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "humane": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "hyperscience": [
+   "ashby",
+   "lever"
+  ],
+  "idt": [
+   "bamboohr",
+   "lever"
+  ],
+  "illumio": [
+   "ashby",
+   "greenhouse"
+  ],
+  "imbue": [
+   "greenhouse",
+   "lever"
+  ],
+  "impossiblefoods": [
+   "greenhouse",
+   "lever"
+  ],
+  "imprint": [
+   "ashby",
+   "greenhouse"
+  ],
+  "improbable": [
+   "ashby",
+   "lever"
+  ],
+  "inato": [
+   "ashby",
+   "lever"
+  ],
+  "incandescent": [
+   "ashby",
+   "lever"
+  ],
+  "inceptive": [
+   "ashby",
+   "greenhouse"
+  ],
+  "industrious": [
+   "ashby",
+   "greenhouse"
+  ],
+  "infinitefield": [
+   "ashby",
+   "greenhouse"
+  ],
+  "infinitus": [
+   "ashby",
+   "lever"
+  ],
+  "ingenious": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "insify": [
+   "greenhouse",
+   "lever"
+  ],
+  "insitro": [
+   "ashby",
+   "greenhouse"
+  ],
+  "instawork": [
+   "greenhouse",
+   "lever"
+  ],
+  "integral": [
+   "ashby",
+   "bamboohr"
+  ],
+  "integrate": [
+   "greenhouse",
+   "lever"
+  ],
+  "interaxon": [
+   "bamboohr",
+   "lever"
+  ],
+  "intrepid": [
+   "bamboohr",
+   "lever"
+  ],
+  "intro": [
+   "ashby",
+   "lever"
+  ],
+  "invert": [
+   "ashby",
+   "bamboohr"
+  ],
+  "ion": [
+   "bamboohr",
+   "lever"
+  ],
+  "ionq": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "italic": [
+   "ashby",
+   "lever"
+  ],
+  "iterative": [
+   "ashby",
+   "lever"
+  ],
+  "jane": [
+   "ashby",
+   "lever"
+  ],
+  "january": [
+   "ashby",
+   "greenhouse"
+  ],
+  "januxrx": [
+   "bamboohr",
+   "lever"
+  ],
+  "jarvis": [
+   "bamboohr",
+   "lever"
+  ],
+  "jasper": [
+   "ashby",
+   "greenhouse"
+  ],
+  "jellyfish": [
+   "ashby",
+   "greenhouse"
+  ],
+  "jobandtalent": [
+   "bamboohr",
+   "lever"
+  ],
+  "jobber": [
+   "ashby",
+   "greenhouse"
+  ],
+  "joinforage": [
+   "ashby",
+   "greenhouse"
+  ],
+  "jrc": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "juno": [
+   "greenhouse",
+   "lever"
+  ],
+  "juro": [
+   "ashby",
+   "lever"
+  ],
+  "kaiahealth": [
+   "greenhouse",
+   "lever"
+  ],
+  "kalshi": [
+   "ashby",
+   "greenhouse"
+  ],
+  "katrisk": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "kava": [
+   "greenhouse",
+   "lever"
+  ],
+  "kayak": [
+   "ashby",
+   "greenhouse"
+  ],
+  "keeptruckin": [
+   "greenhouse",
+   "lever"
+  ],
+  "kickstarter": [
+   "greenhouse",
+   "lever"
+  ],
+  "kikoff": [
+   "ashby",
+   "greenhouse"
+  ],
+  "kinship": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "kintsugi": [
+   "ashby",
+   "greenhouse"
+  ],
+  "kion": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "kit": [
+   "ashby",
+   "greenhouse"
+  ],
+  "klue": [
+   "ashby",
+   "lever"
+  ],
+  "knack": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "knak": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "knoetic": [
+   "ashby",
+   "greenhouse"
+  ],
+  "known": [
+   "ashby",
+   "greenhouse"
+  ],
+  "kobie": [
+   "greenhouse",
+   "lever"
+  ],
+  "kodex": [
+   "ashby",
+   "lever"
+  ],
+  "kodiak": [
+   "greenhouse",
+   "lever"
+  ],
+  "koho": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "kustomer": [
+   "ashby",
+   "greenhouse"
+  ],
+  "kyra": [
+   "ashby",
+   "bamboohr"
+  ],
+  "lambda": [
+   "ashby",
+   "greenhouse"
+  ],
+  "lantern": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "later": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "latitude": [
+   "ashby",
+   "greenhouse"
+  ],
+  "laurel": [
+   "ashby",
+   "greenhouse"
+  ],
+  "leadbank": [
+   "ashby",
+   "lever"
+  ],
+  "leap": [
+   "ashby",
+   "greenhouse"
+  ],
+  "learnlux": [
+   "greenhouse",
+   "lever"
+  ],
+  "ledger": [
+   "ashby",
+   "lever"
+  ],
+  "legacy": [
+   "bamboohr",
+   "lever"
+  ],
+  "lempire": [
+   "ashby",
+   "lever"
+  ],
+  "lendinghome": [
+   "greenhouse",
+   "lever"
+  ],
+  "letote": [
+   "greenhouse",
+   "lever"
+  ],
+  "lexingtonmedical": [
+   "greenhouse",
+   "lever"
+  ],
+  "lighthouse": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "lightship": [
+   "greenhouse",
+   "lever"
+  ],
+  "lightspeedhq": [
+   "ashby",
+   "greenhouse"
+  ],
+  "limbic": [
+   "ashby",
+   "bamboohr"
+  ],
+  "lime": [
+   "ashby",
+   "lever"
+  ],
+  "limitless": [
+   "ashby",
+   "lever"
+  ],
+  "link": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "linkfire": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "linktree": [
+   "ashby",
+   "lever"
+  ],
+  "littleotter": [
+   "greenhouse",
+   "lever"
+  ],
+  "livinghr": [
+   "ashby",
+   "lever"
+  ],
+  "loancrate": [
+   "ashby",
+   "lever"
+  ],
+  "logically": [
+   "bamboohr",
+   "lever"
+  ],
+  "logikcull": [
+   "greenhouse",
+   "lever"
+  ],
+  "logixboard": [
+   "greenhouse",
+   "lever"
+  ],
+  "loopio": [
+   "ashby",
+   "lever"
+  ],
+  "lovable": [
+   "ashby",
+   "greenhouse"
+  ],
+  "lts": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "ltse": [
+   "greenhouse",
+   "lever"
+  ],
+  "lucidlink": [
+   "ashby",
+   "bamboohr"
+  ],
+  "lucidmotors": [
+   "greenhouse",
+   "lever"
+  ],
+  "luminai": [
+   "ashby",
+   "lever"
+  ],
+  "lyric": [
+   "ashby",
+   "bamboohr"
+  ],
+  "m-kopa": [
+   "ashby",
+   "lever"
+  ],
+  "m13": [
+   "ashby",
+   "lever"
+  ],
+  "mabl": [
+   "greenhouse",
+   "lever"
+  ],
+  "madhive": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "magic": [
+   "greenhouse",
+   "lever"
+  ],
+  "magiceden": [
+   "ashby",
+   "greenhouse"
+  ],
+  "magna": [
+   "ashby",
+   "greenhouse"
+  ],
+  "makeship": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "manifest": [
+   "greenhouse",
+   "lever"
+  ],
+  "manufactured": [
+   "ashby",
+   "greenhouse"
+  ],
+  "map": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "maple": [
+   "ashby",
+   "greenhouse"
+  ],
+  "marqvision": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "matterworks": [
+   "ashby",
+   "lever"
+  ],
+  "maxrewards": [
+   "ashby",
+   "greenhouse"
+  ],
+  "mcgovern": [
+   "bamboohr",
+   "lever"
+  ],
+  "medal": [
+   "ashby",
+   "lever"
+  ],
+  "medely": [
+   "ashby",
+   "lever"
+  ],
+  "medialab": [
+   "bamboohr",
+   "lever"
+  ],
+  "medispend": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "mednet": [
+   "ashby",
+   "bamboohr"
+  ],
+  "meetingstreetschools": [
+   "bamboohr",
+   "lever"
+  ],
+  "memphismeats": [
+   "greenhouse",
+   "lever"
+  ],
+  "mendel": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "menlosecurity": [
+   "ashby",
+   "greenhouse"
+  ],
+  "merama": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "meridian": [
+   "ashby",
+   "greenhouse"
+  ],
+  "merit": [
+   "greenhouse",
+   "lever"
+  ],
+  "merkle": [
+   "ashby",
+   "lever"
+  ],
+  "mesh": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "meshcapade": [
+   "ashby",
+   "lever"
+  ],
+  "meshy": [
+   "ashby",
+   "greenhouse"
+  ],
+  "messagelab": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "messari": [
+   "greenhouse",
+   "lever"
+  ],
+  "metalenz": [
+   "ashby",
+   "bamboohr"
+  ],
+  "meter": [
+   "ashby",
+   "greenhouse"
+  ],
+  "method": [
+   "ashby",
+   "greenhouse"
+  ],
+  "mgac": [
+   "greenhouse",
+   "lever"
+  ],
+  "mighty": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "miinto": [
+   "bamboohr",
+   "lever"
+  ],
+  "milliondollarbabyco": [
+   "greenhouse",
+   "lever"
+  ],
+  "mindgrub": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "mindsdb": [
+   "greenhouse",
+   "lever"
+  ],
+  "mindvalley": [
+   "ashby",
+   "greenhouse"
+  ],
+  "mineral": [
+   "greenhouse",
+   "lever"
+  ],
+  "minthouse": [
+   "greenhouse",
+   "lever"
+  ],
+  "mirror": [
+   "greenhouse",
+   "lever"
+  ],
+  "mixtiles": [
+   "greenhouse",
+   "lever"
+  ],
+  "modernanimal": [
+   "greenhouse",
+   "lever"
+  ],
+  "modsy": [
+   "bamboohr",
+   "lever"
+  ],
+  "moego": [
+   "ashby",
+   "lever"
+  ],
+  "molecule": [
+   "ashby",
+   "greenhouse"
+  ],
+  "momentic": [
+   "ashby",
+   "greenhouse"
+  ],
+  "monumental": [
+   "ashby",
+   "lever"
+  ],
+  "moonpay": [
+   "greenhouse",
+   "lever"
+  ],
+  "moovx": [
+   "ashby",
+   "greenhouse"
+  ],
+  "mosaic": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "motional": [
+   "greenhouse",
+   "lever"
+  ],
+  "motorway": [
+   "ashby",
+   "bamboohr"
+  ],
+  "mparticle": [
+   "ashby",
+   "greenhouse"
+  ],
+  "mudflap": [
+   "ashby",
+   "greenhouse"
+  ],
+  "mural": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "mutiny": [
+   "ashby",
+   "greenhouse"
+  ],
+  "mx51": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "nabis": [
+   "greenhouse",
+   "lever"
+  ],
+  "nautical-commerce": [
+   "ashby",
+   "lever"
+  ],
+  "nava": [
+   "greenhouse",
+   "lever"
+  ],
+  "neara": [
+   "ashby",
+   "greenhouse"
+  ],
+  "neptunebio": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "nesto": [
+   "greenhouse",
+   "lever"
+  ],
+  "netdocuments": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "nethermind": [
+   "ashby",
+   "greenhouse"
+  ],
+  "neuralink": [
+   "greenhouse",
+   "lever"
+  ],
+  "neuron": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "nex": [
+   "greenhouse",
+   "lever"
+  ],
+  "nextdata": [
+   "ashby",
+   "lever"
+  ],
+  "nextmatter": [
+   "ashby",
+   "bamboohr"
+  ],
+  "nexxen": [
+   "ashby",
+   "greenhouse"
+  ],
+  "nfx": [
+   "greenhouse",
+   "lever"
+  ],
+  "nightfall": [
+   "greenhouse",
+   "lever"
+  ],
+  "nimbus": [
+   "greenhouse",
+   "lever"
+  ],
+  "ninjatrader": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "nirvana": [
+   "ashby",
+   "greenhouse"
+  ],
+  "nomad": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "nomos": [
+   "ashby",
+   "greenhouse"
+  ],
+  "noodle": [
+   "greenhouse",
+   "lever"
+  ],
+  "nooks": [
+   "ashby",
+   "greenhouse"
+  ],
+  "noorahealth": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "northstar": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "notabene": [
+   "ashby",
+   "lever"
+  ],
+  "notablelabs": [
+   "greenhouse",
+   "lever"
+  ],
+  "novo": [
+   "ashby",
+   "greenhouse"
+  ],
+  "nucleus": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "numeral": [
+   "ashby",
+   "lever"
+  ],
+  "nylas": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "nzxt": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "oasishealthpartners": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "objective": [
+   "greenhouse",
+   "lever"
+  ],
+  "observeai": [
+   "greenhouse",
+   "lever"
+  ],
+  "observeinc": [
+   "ashby",
+   "lever"
+  ],
+  "occam": [
+   "ashby",
+   "bamboohr"
+  ],
+  "omaze": [
+   "ashby",
+   "greenhouse"
+  ],
+  "omnidata": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "ona": [
+   "ashby",
+   "bamboohr"
+  ],
+  "ondeck": [
+   "greenhouse",
+   "lever"
+  ],
+  "onesignal": [
+   "greenhouse",
+   "lever"
+  ],
+  "ontic": [
+   "ashby",
+   "lever"
+  ],
+  "onxmaps": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "opendoor": [
+   "greenhouse",
+   "lever"
+  ],
+  "openfarminc": [
+   "greenhouse",
+   "lever"
+  ],
+  "opengov": [
+   "ashby",
+   "lever"
+  ],
+  "openphone": [
+   "greenhouse",
+   "lever"
+  ],
+  "opensea": [
+   "ashby",
+   "lever"
+  ],
+  "openstore": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "openwork": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "operator": [
+   "ashby",
+   "lever"
+  ],
+  "ophelia": [
+   "greenhouse",
+   "lever"
+  ],
+  "oplabs": [
+   "ashby",
+   "greenhouse"
+  ],
+  "optimism": [
+   "greenhouse",
+   "lever"
+  ],
+  "optimum": [
+   "ashby",
+   "bamboohr"
+  ],
+  "orchard": [
+   "ashby",
+   "greenhouse"
+  ],
+  "orkes": [
+   "greenhouse",
+   "lever"
+  ],
+  "orum": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "osmo": [
+   "ashby",
+   "greenhouse"
+  ],
+  "oso": [
+   "ashby",
+   "lever"
+  ],
+  "outlierventures": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "output": [
+   "ashby",
+   "greenhouse"
+  ],
+  "outrider": [
+   "greenhouse",
+   "lever"
+  ],
+  "outschool": [
+   "greenhouse",
+   "lever"
+  ],
+  "overjet": [
+   "ashby",
+   "greenhouse"
+  ],
+  "overstory": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "owner": [
+   "ashby",
+   "lever"
+  ],
+  "oxio": [
+   "ashby",
+   "bamboohr",
+   "lever"
+  ],
+  "oxman": [
+   "ashby",
+   "lever"
+  ],
+  "pachyderm": [
+   "greenhouse",
+   "lever"
+  ],
+  "pacificfusion": [
+   "ashby",
+   "greenhouse"
+  ],
+  "pactfi": [
+   "ashby",
+   "bamboohr"
+  ],
+  "paddle": [
+   "ashby",
+   "greenhouse"
+  ],
+  "pano": [
+   "greenhouse",
+   "lever"
+  ],
+  "paradigm": [
+   "ashby",
+   "greenhouse"
+  ],
+  "parallel": [
+   "ashby",
+   "greenhouse"
+  ],
+  "parity": [
+   "ashby",
+   "greenhouse"
+  ],
+  "parsleyhealth": [
+   "greenhouse",
+   "lever"
+  ],
+  "parspec": [
+   "ashby",
+   "lever"
+  ],
+  "partiful": [
+   "ashby",
+   "lever"
+  ],
+  "passport": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "path": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "pavilion": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "pax8": [
+   "greenhouse",
+   "lever"
+  ],
+  "paxful": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "payabli": [
+   "ashby",
+   "lever"
+  ],
+  "paybyphone": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "paystack": [
+   "greenhouse",
+   "lever"
+  ],
+  "peakdesign": [
+   "greenhouse",
+   "lever"
+  ],
+  "peakmetrics": [
+   "ashby",
+   "lever"
+  ],
+  "pearlhealth": [
+   "ashby",
+   "greenhouse"
+  ],
+  "peek": [
+   "ashby",
+   "greenhouse"
+  ],
+  "pelago": [
+   "greenhouse",
+   "lever"
+  ],
+  "pennylane": [
+   "ashby",
+   "lever"
+  ],
+  "photoroom": [
+   "ashby",
+   "lever"
+  ],
+  "picsart": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "pieinsurance": [
+   "greenhouse",
+   "lever"
+  ],
+  "pineparkhealth": [
+   "greenhouse",
+   "lever"
+  ],
+  "pingcap": [
+   "greenhouse",
+   "lever"
+  ],
+  "pinnacle": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "pivot": [
+   "ashby",
+   "bamboohr"
+  ],
+  "pivotal": [
+   "bamboohr",
+   "lever"
+  ],
+  "placemeter": [
+   "greenhouse",
+   "lever"
+  ],
+  "planera": [
+   "ashby",
+   "greenhouse"
+  ],
+  "plume": [
+   "greenhouse",
+   "lever"
+  ],
+  "polarsteps": [
+   "ashby",
+   "lever"
+  ],
+  "pollen": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "polymath": [
+   "ashby",
+   "bamboohr"
+  ],
+  "pontosense": [
+   "ashby",
+   "bamboohr"
+  ],
+  "poshmark": [
+   "ashby",
+   "greenhouse"
+  ],
+  "pplwise": [
+   "ashby",
+   "lever"
+  ],
+  "ppmi": [
+   "bamboohr",
+   "lever"
+  ],
+  "practicebetter": [
+   "greenhouse",
+   "lever"
+  ],
+  "prefect": [
+   "ashby",
+   "greenhouse"
+  ],
+  "prelim": [
+   "ashby",
+   "lever"
+  ],
+  "preply": [
+   "ashby",
+   "greenhouse"
+  ],
+  "prevail": [
+   "greenhouse",
+   "lever"
+  ],
+  "privacy": [
+   "greenhouse",
+   "lever"
+  ],
+  "prive": [
+   "ashby",
+   "bamboohr"
+  ],
+  "productiv": [
+   "greenhouse",
+   "lever"
+  ],
+  "productops": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "prominentedge": [
+   "bamboohr",
+   "lever"
+  ],
+  "proof": [
+   "greenhouse",
+   "lever"
+  ],
+  "propel": [
+   "ashby",
+   "greenhouse"
+  ],
+  "protegrity": [
+   "ashby",
+   "lever"
+  ],
+  "provectus": [
+   "bamboohr",
+   "lever"
+  ],
+  "pspdfkit": [
+   "bamboohr",
+   "lever"
+  ],
+  "pulley": [
+   "ashby",
+   "greenhouse"
+  ],
+  "pushsecurity": [
+   "bamboohr",
+   "lever"
+  ],
+  "pythnetwork": [
+   "ashby",
+   "greenhouse"
+  ],
+  "quadbridge": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "qualified": [
+   "ashby",
+   "lever"
+  ],
+  "quandri": [
+   "bamboohr",
+   "lever"
+  ],
+  "quartermaster": [
+   "ashby",
+   "bamboohr"
+  ],
+  "quartethealth": [
+   "greenhouse",
+   "lever"
+  ],
+  "quartzy": [
+   "greenhouse",
+   "lever"
+  ],
+  "quicknode": [
+   "ashby",
+   "lever"
+  ],
+  "quilt": [
+   "greenhouse",
+   "lever"
+  ],
+  "quince": [
+   "greenhouse",
+   "lever"
+  ],
+  "quotewell": [
+   "ashby",
+   "greenhouse"
+  ],
+  "qventus": [
+   "ashby",
+   "greenhouse"
+  ],
+  "radai": [
+   "ashby",
+   "lever"
+  ],
+  "radar": [
+   "ashby",
+   "greenhouse"
+  ],
+  "radicalai": [
+   "greenhouse",
+   "lever"
+  ],
+  "rainforest": [
+   "bamboohr",
+   "lever"
+  ],
+  "range": [
+   "ashby",
+   "greenhouse"
+  ],
+  "rasa": [
+   "ashby",
+   "greenhouse"
+  ],
+  "rattle": [
+   "ashby",
+   "greenhouse"
+  ],
+  "raven": [
+   "greenhouse",
+   "lever"
+  ],
+  "reach": [
+   "ashby",
+   "greenhouse"
+  ],
+  "ready": [
+   "ashby",
+   "greenhouse"
+  ],
+  "real": [
+   "ashby",
+   "greenhouse"
+  ],
+  "rebuy": [
+   "ashby",
+   "bamboohr"
+  ],
+  "recall": [
+   "ashby",
+   "greenhouse"
+  ],
+  "recognisebank": [
+   "bamboohr",
+   "lever"
+  ],
+  "recordpoint": [
+   "bamboohr",
+   "lever"
+  ],
+  "recur": [
+   "greenhouse",
+   "lever"
+  ],
+  "reflex": [
+   "ashby",
+   "greenhouse"
+  ],
+  "relativity": [
+   "greenhouse",
+   "lever"
+  ],
+  "relay": [
+   "ashby",
+   "lever"
+  ],
+  "relayfi": [
+   "ashby",
+   "lever"
+  ],
+  "relayr": [
+   "bamboohr",
+   "lever"
+  ],
+  "remi": [
+   "ashby",
+   "bamboohr"
+  ],
+  "replicant": [
+   "ashby",
+   "lever"
+  ],
+  "replicated": [
+   "ashby",
+   "greenhouse"
+  ],
+  "reprise": [
+   "ashby",
+   "greenhouse"
+  ],
+  "rescale": [
+   "ashby",
+   "lever"
+  ],
+  "residenthome": [
+   "greenhouse",
+   "lever"
+  ],
+  "resilience": [
+   "greenhouse",
+   "lever"
+  ],
+  "resolvetosavelives": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "restream": [
+   "ashby",
+   "lever"
+  ],
+  "retool": [
+   "greenhouse",
+   "lever"
+  ],
+  "retro": [
+   "ashby",
+   "lever"
+  ],
+  "rev": [
+   "ashby",
+   "greenhouse"
+  ],
+  "revero": [
+   "greenhouse",
+   "lever"
+  ],
+  "rewind": [
+   "ashby",
+   "bamboohr"
+  ],
+  "rewst": [
+   "ashby",
+   "bamboohr"
+  ],
+  "rho": [
+   "ashby",
+   "greenhouse"
+  ],
+  "rillet": [
+   "ashby",
+   "lever"
+  ],
+  "risklabs": [
+   "ashby",
+   "lever"
+  ],
+  "ritual": [
+   "greenhouse",
+   "lever"
+  ],
+  "rivaltechnologies": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "riveron": [
+   "ashby",
+   "lever"
+  ],
+  "roboflow": [
+   "ashby",
+   "lever"
+  ],
+  "rockcontent": [
+   "bamboohr",
+   "lever"
+  ],
+  "rocketlawyer": [
+   "greenhouse",
+   "lever"
+  ],
+  "rollstack": [
+   "ashby",
+   "greenhouse"
+  ],
+  "roo": [
+   "greenhouse",
+   "lever"
+  ],
+  "roofr": [
+   "greenhouse",
+   "lever"
+  ],
+  "roofstock": [
+   "greenhouse",
+   "lever"
+  ],
+  "rothys": [
+   "ashby",
+   "greenhouse"
+  ],
+  "rubicon": [
+   "ashby",
+   "bamboohr"
+  ],
+  "saasacademy": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "safe": [
+   "bamboohr",
+   "lever"
+  ],
+  "safebase": [
+   "ashby",
+   "greenhouse"
+  ],
+  "safelease": [
+   "ashby",
+   "lever"
+  ],
+  "sagesure": [
+   "greenhouse",
+   "lever"
+  ],
+  "sambatv": [
+   "greenhouse",
+   "lever"
+  ],
+  "sandboxaq": [
+   "ashby",
+   "greenhouse"
+  ],
+  "sandboxvr": [
+   "bamboohr",
+   "lever"
+  ],
+  "satellogic": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "saturn": [
+   "ashby",
+   "greenhouse"
+  ],
+  "sayari": [
+   "greenhouse",
+   "lever"
+  ],
+  "schoolstatus": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "scribd": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "scribe": [
+   "ashby",
+   "greenhouse"
+  ],
+  "sealed": [
+   "ashby",
+   "greenhouse"
+  ],
+  "searchlight": [
+   "ashby",
+   "bamboohr"
+  ],
+  "searchstax": [
+   "ashby",
+   "bamboohr"
+  ],
+  "seatown": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "seccl": [
+   "ashby",
+   "bamboohr"
+  ],
+  "securitize": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "semaphoresolutions": [
+   "bamboohr",
+   "lever"
+  ],
+  "semgrep": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "sentilink": [
+   "ashby",
+   "greenhouse"
+  ],
+  "seoulrobotics": [
+   "greenhouse",
+   "lever"
+  ],
+  "septerna": [
+   "greenhouse",
+   "lever"
+  ],
+  "sequence": [
+   "ashby",
+   "bamboohr"
+  ],
+  "serotonin": [
+   "greenhouse",
+   "lever"
+  ],
+  "sesame": [
+   "ashby",
+   "lever"
+  ],
+  "sfcg": [
+   "bamboohr",
+   "lever"
+  ],
+  "sfgiants": [
+   "greenhouse",
+   "lever"
+  ],
+  "shadow": [
+   "ashby",
+   "lever"
+  ],
+  "shakepay": [
+   "greenhouse",
+   "lever"
+  ],
+  "shapr3d": [
+   "ashby",
+   "greenhouse"
+  ],
+  "shepherd": [
+   "ashby",
+   "greenhouse"
+  ],
+  "shift": [
+   "ashby",
+   "greenhouse"
+  ],
+  "shiftleft": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "shippit": [
+   "bamboohr",
+   "lever"
+  ],
+  "shortcut": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "shortstory": [
+   "ashby",
+   "greenhouse"
+  ],
+  "siliconranch": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "simondata": [
+   "ashby",
+   "greenhouse"
+  ],
+  "singular": [
+   "ashby",
+   "greenhouse"
+  ],
+  "siro": [
+   "ashby",
+   "bamboohr"
+  ],
+  "siteminder": [
+   "ashby",
+   "lever"
+  ],
+  "sixspeed": [
+   "greenhouse",
+   "lever"
+  ],
+  "sketch": [
+   "ashby",
+   "lever"
+  ],
+  "skilljar": [
+   "greenhouse",
+   "lever"
+  ],
+  "skydio": [
+   "ashby",
+   "greenhouse"
+  ],
+  "skyflow": [
+   "ashby",
+   "greenhouse"
+  ],
+  "slab": [
+   "ashby",
+   "lever"
+  ],
+  "slate": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "smarkets": [
+   "ashby",
+   "greenhouse"
+  ],
+  "smlxl": [
+   "ashby",
+   "greenhouse"
+  ],
+  "snackpass": [
+   "greenhouse",
+   "lever"
+  ],
+  "snapdocs": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "snappy": [
+   "ashby",
+   "greenhouse"
+  ],
+  "snowball": [
+   "ashby",
+   "bamboohr"
+  ],
+  "socket": [
+   "ashby",
+   "greenhouse"
+  ],
+  "sofarocean": [
+   "ashby",
+   "greenhouse"
+  ],
+  "sofarsounds": [
+   "greenhouse",
+   "lever"
+  ],
+  "solace": [
+   "ashby",
+   "bamboohr"
+  ],
+  "solink": [
+   "ashby",
+   "bamboohr"
+  ],
+  "solvd": [
+   "ashby",
+   "lever"
+  ],
+  "sonar": [
+   "bamboohr",
+   "lever"
+  ],
+  "sonatus": [
+   "greenhouse",
+   "lever"
+  ],
+  "sourcegraph": [
+   "greenhouse",
+   "lever"
+  ],
+  "sparkfund": [
+   "greenhouse",
+   "lever"
+  ],
+  "spearbio": [
+   "ashby",
+   "bamboohr"
+  ],
+  "spekit": [
+   "ashby",
+   "lever"
+  ],
+  "sphere": [
+   "ashby",
+   "bamboohr"
+  ],
+  "sphinxdefense": [
+   "greenhouse",
+   "lever"
+  ],
+  "splashfinancial": [
+   "greenhouse",
+   "lever"
+  ],
+  "splitmetrics": [
+   "ashby",
+   "greenhouse"
+  ],
+  "sprig": [
+   "ashby",
+   "greenhouse"
+  ],
+  "springboard": [
+   "greenhouse",
+   "lever"
+  ],
+  "sta": [
+   "bamboohr",
+   "lever"
+  ],
+  "stable": [
+   "ashby",
+   "lever"
+  ],
+  "stackadapt": [
+   "greenhouse",
+   "lever"
+  ],
+  "stackblitz": [
+   "greenhouse",
+   "lever"
+  ],
+  "starrez": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "statflo": [
+   "bamboohr",
+   "lever"
+  ],
+  "stedi": [
+   "ashby",
+   "lever"
+  ],
+  "stellar": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "stellic": [
+   "ashby",
+   "greenhouse"
+  ],
+  "stickermule": [
+   "ashby",
+   "lever"
+  ],
+  "stream": [
+   "ashby",
+   "greenhouse"
+  ],
+  "strongdm": [
+   "ashby",
+   "lever"
+  ],
+  "stronghold": [
+   "ashby",
+   "lever"
+  ],
+  "structionsite": [
+   "ashby",
+   "lever"
+  ],
+  "subsplash": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "sunnova": [
+   "greenhouse",
+   "lever"
+  ],
+  "sunset": [
+   "ashby",
+   "greenhouse"
+  ],
+  "superhuman": [
+   "ashby",
+   "greenhouse"
+  ],
+  "sylvera": [
+   "ashby",
+   "lever"
+  ],
+  "symmetry": [
+   "ashby",
+   "greenhouse"
+  ],
+  "synthetaic": [
+   "greenhouse",
+   "lever"
+  ],
+  "syrup": [
+   "ashby",
+   "greenhouse"
+  ],
+  "tachyus": [
+   "bamboohr",
+   "lever"
+  ],
+  "tact": [
+   "bamboohr",
+   "lever"
+  ],
+  "tactilegames": [
+   "greenhouse",
+   "lever"
+  ],
+  "tala": [
+   "greenhouse",
+   "lever"
+  ],
+  "talkiatry": [
+   "ashby",
+   "lever"
+  ],
+  "talonone": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "tamara": [
+   "greenhouse",
+   "lever"
+  ],
+  "tapcart": [
+   "ashby",
+   "lever"
+  ],
+  "taptapsend": [
+   "ashby",
+   "lever"
+  ],
+  "tari": [
+   "bamboohr",
+   "lever"
+  ],
+  "tdg": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "teachinglab": [
+   "greenhouse",
+   "lever"
+  ],
+  "teamworks": [
+   "ashby",
+   "bamboohr"
+  ],
+  "tellius": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "tempo": [
+   "ashby",
+   "greenhouse"
+  ],
+  "tendermint": [
+   "bamboohr",
+   "lever"
+  ],
+  "tenjin": [
+   "ashby",
+   "bamboohr"
+  ],
+  "tensorwave": [
+   "ashby",
+   "lever"
+  ],
+  "terramera": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "theblacktux": [
+   "greenhouse",
+   "lever"
+  ],
+  "thekey": [
+   "bamboohr",
+   "lever"
+  ],
+  "thelastmile": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "thesis": [
+   "ashby",
+   "greenhouse"
+  ],
+  "thezebra": [
+   "greenhouse",
+   "lever"
+  ],
+  "thirdlove": [
+   "greenhouse",
+   "lever"
+  ],
+  "thoughtful": [
+   "ashby",
+   "greenhouse"
+  ],
+  "thrillworks": [
+   "bamboohr",
+   "lever"
+  ],
+  "thrivemarket": [
+   "greenhouse",
+   "lever"
+  ],
+  "tiff": [
+   "bamboohr",
+   "lever"
+  ],
+  "timescale": [
+   "ashby",
+   "greenhouse"
+  ],
+  "tiplink": [
+   "ashby",
+   "lever"
+  ],
+  "titan": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "tokenmetrics": [
+   "ashby",
+   "lever"
+  ],
+  "toku": [
+   "ashby",
+   "lever"
+  ],
+  "tombras": [
+   "bamboohr",
+   "lever"
+  ],
+  "tomonetworks": [
+   "greenhouse",
+   "lever"
+  ],
+  "tonal": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "tonic": [
+   "greenhouse",
+   "lever"
+  ],
+  "traba": [
+   "ashby",
+   "lever"
+  ],
+  "trace3": [
+   "greenhouse",
+   "lever"
+  ],
+  "tracktik": [
+   "greenhouse",
+   "lever"
+  ],
+  "tractable": [
+   "ashby",
+   "greenhouse"
+  ],
+  "trailofbits": [
+   "greenhouse",
+   "lever"
+  ],
+  "treasuryprime": [
+   "ashby",
+   "greenhouse"
+  ],
+  "trellis": [
+   "greenhouse",
+   "lever"
+  ],
+  "trevipay": [
+   "bamboohr",
+   "lever"
+  ],
+  "trilitech": [
+   "ashby",
+   "greenhouse"
+  ],
+  "triplebyte": [
+   "greenhouse",
+   "lever"
+  ],
+  "triplewhale": [
+   "greenhouse",
+   "lever"
+  ],
+  "truepill": [
+   "greenhouse",
+   "lever"
+  ],
+  "trustana": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "trustedhealth": [
+   "greenhouse",
+   "lever"
+  ],
+  "trustlab": [
+   "ashby",
+   "lever"
+  ],
+  "tula": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "tulip": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "tunein": [
+   "greenhouse",
+   "lever"
+  ],
+  "twelve": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "ubiquitygp": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "uipath": [
+   "ashby",
+   "lever"
+  ],
+  "umt": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "uncountable": [
+   "ashby",
+   "lever"
+  ],
+  "unify": [
+   "ashby",
+   "lever"
+  ],
+  "unknownworlds": [
+   "greenhouse",
+   "lever"
+  ],
+  "upgrade": [
+   "greenhouse",
+   "lever"
+  ],
+  "upside": [
+   "ashby",
+   "lever"
+  ],
+  "urban": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "usaforunhcr": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "userinterviews": [
+   "greenhouse",
+   "lever"
+  ],
+  "ushur": [
+   "greenhouse",
+   "lever"
+  ],
+  "valence": [
+   "ashby",
+   "lever"
+  ],
+  "valinor": [
+   "ashby",
+   "lever"
+  ],
+  "valon": [
+   "ashby",
+   "greenhouse"
+  ],
+  "vana": [
+   "ashby",
+   "lever"
+  ],
+  "varicent": [
+   "greenhouse",
+   "lever"
+  ],
+  "vaxcyte": [
+   "greenhouse",
+   "lever"
+  ],
+  "vectara": [
+   "greenhouse",
+   "lever"
+  ],
+  "veho": [
+   "ashby",
+   "lever"
+  ],
+  "veir": [
+   "greenhouse",
+   "lever"
+  ],
+  "venn": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "verkada": [
+   "greenhouse",
+   "lever"
+  ],
+  "vero": [
+   "bamboohr",
+   "lever"
+  ],
+  "versaterm": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "verse": [
+   "bamboohr",
+   "greenhouse",
+   "lever"
+  ],
+  "verticalscope": [
+   "bamboohr",
+   "lever"
+  ],
+  "verto": [
+   "ashby",
+   "bamboohr"
+  ],
+  "vetcove": [
+   "ashby",
+   "lever"
+  ],
+  "victorious": [
+   "ashby",
+   "greenhouse"
+  ],
+  "vidmob": [
+   "ashby",
+   "greenhouse"
+  ],
+  "virtahealth": [
+   "ashby",
+   "greenhouse"
+  ],
+  "virtuous": [
+   "ashby",
+   "lever"
+  ],
+  "vitalfarms": [
+   "greenhouse",
+   "lever"
+  ],
+  "vivun": [
+   "ashby",
+   "lever"
+  ],
+  "volka": [
+   "ashby",
+   "lever"
+  ],
+  "voltacharging": [
+   "greenhouse",
+   "lever"
+  ],
+  "voodoo": [
+   "ashby",
+   "lever"
+  ],
+  "voro": [
+   "bamboohr",
+   "lever"
+  ],
+  "voxel": [
+   "ashby",
+   "lever"
+  ],
+  "voxy": [
+   "greenhouse",
+   "lever"
+  ],
+  "vts": [
+   "greenhouse",
+   "lever"
+  ],
+  "vultr": [
+   "ashby",
+   "greenhouse"
+  ],
+  "wagmo": [
+   "ashby",
+   "greenhouse"
+  ],
+  "wallapop": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "walnut": [
+   "greenhouse",
+   "lever"
+  ],
+  "wanna": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "wasabi": [
+   "greenhouse",
+   "lever"
+  ],
+  "wayflyer": [
+   "ashby",
+   "lever"
+  ],
+  "weave": [
+   "ashby",
+   "greenhouse"
+  ],
+  "webai": [
+   "ashby",
+   "greenhouse"
+  ],
+  "wellth": [
+   "ashby",
+   "greenhouse"
+  ],
+  "whatnot": [
+   "ashby",
+   "greenhouse"
+  ],
+  "wheel": [
+   "ashby",
+   "greenhouse"
+  ],
+  "wisesystems": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "wishpond": [
+   "bamboohr",
+   "lever"
+  ],
+  "wistia": [
+   "ashby",
+   "greenhouse"
+  ],
+  "withclutch": [
+   "ashby",
+   "lever"
+  ],
+  "withco": [
+   "ashby",
+   "greenhouse"
+  ],
+  "workingfamilies": [
+   "bamboohr",
+   "lever"
+  ],
+  "workshopdigital": [
+   "bamboohr",
+   "greenhouse"
+  ],
+  "worldlabs": [
+   "ashby",
+   "greenhouse"
+  ],
+  "worlds": [
+   "ashby",
+   "greenhouse"
+  ],
+  "wormholelabs": [
+   "ashby",
+   "greenhouse"
+  ],
+  "wrapbook": [
+   "ashby",
+   "greenhouse"
+  ],
+  "wursta": [
+   "ashby",
+   "bamboohr",
+   "greenhouse"
+  ],
+  "xero": [
+   "ashby",
+   "lever"
+  ],
+  "xlabs": [
+   "ashby",
+   "greenhouse"
+  ],
+  "xometry": [
+   "greenhouse",
+   "lever"
+  ],
+  "xsolla": [
+   "bamboohr",
+   "lever"
+  ],
+  "yieldstreet": [
+   "greenhouse",
+   "lever"
+  ],
+  "you": [
+   "bamboohr",
+   "lever"
+  ],
+  "yubo": [
+   "ashby",
+   "lever"
+  ],
+  "zayzoon": [
+   "ashby",
+   "lever"
+  ],
+  "zeplin": [
+   "greenhouse",
+   "lever"
+  ],
+  "zerofox": [
+   "bamboohr",
+   "lever"
+  ],
+  "zesty": [
+   "greenhouse",
+   "lever"
+  ],
+  "zilliz": [
+   "greenhouse",
+   "lever"
+  ],
+  "zip": [
+   "ashby",
+   "greenhouse",
+   "lever"
+  ],
+  "zowie": [
+   "ashby",
+   "lever"
+  ]
+ },
+ "agency": {
+  "rules": [
+   {
+    "id": "staffing",
+    "pattern": "\\bstaffing\\b"
+   },
+   {
+    "id": "recruitment",
+    "pattern": "\\brecruitment\\b"
+   },
+   {
+    "id": "recruiting_firm",
+    "pattern": "\\brecruiting (?:firm|agency|group|partners|solutions)\\b"
+   },
+   {
+    "id": "recruiters",
+    "pattern": "\\brecruiters\\b"
+   },
+   {
+    "id": "headhunting",
+    "pattern": "\\bhead ?hunt(?:ers?|ing)\\b"
+   },
+   {
+    "id": "executive_search",
+    "pattern": "\\bexecutive search\\b"
+   },
+   {
+    "id": "employment_agency",
+    "pattern": "\\b(?:employment|placement|temp|temping) agency\\b"
+   },
+   {
+    "id": "manpower_services",
+    "pattern": "\\bmanpower (?:services|solutions|consultants?)\\b"
+   }
+  ],
+  "controls": {
+   "smartrecruiters": "ats_vendor",
+   "recruitee": "ats_vendor",
+   "greenhouse": "ats_vendor",
+   "lever": "ats_vendor",
+   "workable": "ats_vendor",
+   "jazzhr": "ats_vendor",
+   "breezy hr": "ats_vendor",
+   "zoho recruit": "ats_vendor"
+  },
+  "flagged": [],
+  "nearMissNotFlagged": {},
+  "tokensNotReadNote": "board tokens containing agency-like words; tokens are never classified, so real staffing firms here are MISSED by design and non-agencies are not flagged",
+  "tokensNotRead": [
+   "321theagency",
+   "3tgstaffingsolutions",
+   "acceltalentgroup",
+   "adamsrecruitment",
+   "adepto-technical-recruitment",
+   "agency",
+   "agencyof",
+   "agencyq",
+   "agencywithin",
+   "alex-staff-agency-careers",
+   "anywheretalent",
+   "attaintalent",
+   "avratalent",
+   "axiomtalentplatform",
+   "axontalentcommunity",
+   "banfieldagency",
+   "bbagency",
+   "bee-talents",
+   "beetalents",
+   "beyondidtalentcommunity",
+   "biotalent",
+   "bitcoin-talent-co",
+   "buildkite-talent-community",
+   "bullpen-talent",
+   "buyersedgeplatformrecruiting",
+   "careerstaffing",
+   "caseagency",
+   "completehealthcarestaffing",
+   "conscious-talent",
+   "criminaljusticeagency",
+   "crisprecruit",
+   "dependablestaffingagency",
+   "designworkstalent",
+   "devfuturetalent",
+   "earlytalentcerebras",
+   "emergingtalent",
+   "entangledtalent",
+   "equallytalent",
+   "ezcatertalentcommunity",
+   "fireflyagency",
+   "freeagency",
+   "fscampusrecruitment",
+   "growetalentpool",
+   "growetalents",
+   "headhunters",
+   "hlkagency",
+   "hoffmanagency",
+   "honorroletalentsolution",
+   "horizenlabstalentpool",
+   "hrttalentcommunity",
+   "humanagency",
+   "ianulytalentaccelerators",
+   "idmeuniversityrecruiting",
+   "inbeat-agency",
+   "industrialagency",
+   "internationalrecruitment",
+   "internrecruiting",
+   "invokestaffing",
+   "javelinagency",
+   "jobandtalent",
+   "katesdetectiveagency",
+   "kernagency",
+   "keyfactorinccampusrecruiting",
+   "krollbondratingagency",
+   "ksvagency",
+   "loblawagency",
+   "loudragency",
+   "makorecruiting",
+   "martinagency",
+   "mbarecruitingcra",
+   "missionagency",
+   "moontideagency",
+   "mthreerecruitingportal",
+   "mythictalent",
+   "nimbletalent",
+   "novatalent",
+   "peaksalesrecruiting",
+   "people-culture-talent",
+   "qualitytempstaffing",
+   "randtstaffing",
+   "rapporttalentcommunity",
+   "rcfestaffing",
+   "recruitics",
+   "recruitingprograms",
+   "relicagency",
+   "rhythmagency",
+   "righthandtalent",
+   "scoperecruiting",
+   "scoutmotorstalentcommunity",
+   "spectechtalent",
+   "staffingbystarboard",
+   "stewarttalent",
+   "superiorexecutiveandlegalrecruiting",
+   "superiorstaffingandservices",
+   "sustainabletalent",
+   "t6talentpartners",
+   "talent",
+   "talent2win",
+   "talent_community",
+   "talentatwork",
+   "talentdisruptors",
+   "talentful",
+   "talentgarden",
+   "talentkompass-deutschland",
+   "talentneuron",
+   "talentsafari",
+   "talentscreditas",
+   "talentsystems",
+   "talentus",
+   "tangoagency",
+   "techietalent",
+   "techtalentandstrategy",
+   "thatagency",
+   "the-global-talent-co",
+   "theagencyre",
+   "thebrandagency",
+   "theevokeagency",
+   "thegershagency",
+   "thenealagency",
+   "theraveagency",
+   "tlcstaffingservices",
+   "trinityparktalent",
+   "tucowscampusrecruitment",
+   "united-talent-agency",
+   "whitelabelagency",
+   "wildernessmedicalstaffing",
+   "wileyedgerecruitingportal",
+   "wingedrecruitment",
+   "ziprecruiter"
+  ]
+ }
+}

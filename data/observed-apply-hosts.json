@@ -1,0 +1,108 @@
+{
+  "measured_at": "2026-12-13",
+  "query": "active jobs, apply_url or source_url host, grouped, count(distinct company_id) >= 20",
+  "why": "A host used by this many distinct employers is a platform, not one employer's own site. Every host here must be denied by src/lib/companies/atsImageHosts.ts, so a platform that starts appearing in apply URLs fails a test instead of reaching a card.",
+  "threshold_companies": 20,
+  "hosts": [
+    {
+      "host": "jobs.ashbyhq.com",
+      "companies": 2827,
+      "jobs": 60414
+    },
+    {
+      "host": "job-boards.greenhouse.io",
+      "companies": 2616,
+      "jobs": 120198
+    },
+    {
+      "host": "recruiting.paylocity.com",
+      "companies": 1752,
+      "jobs": 29097
+    },
+    {
+      "host": "jobs.lever.co",
+      "companies": 1324,
+      "jobs": 41382
+    },
+    {
+      "host": "www.arbeitnow.com",
+      "companies": 1163,
+      "jobs": 3462
+    },
+    {
+      "host": "www.arbeitnow.co.uk",
+      "companies": 627,
+      "jobs": 1985
+    },
+    {
+      "host": "ats.rippling.com",
+      "companies": 492,
+      "jobs": 6105
+    },
+    {
+      "host": "in.indeed.com",
+      "companies": 400,
+      "jobs": 505
+    },
+    {
+      "host": "www.careers-page.com",
+      "companies": 400,
+      "jobs": 27205
+    },
+    {
+      "host": "apply.workable.com",
+      "companies": 374,
+      "jobs": 45825
+    },
+    {
+      "host": "www.arbeitnow.fr",
+      "companies": 331,
+      "jobs": 1367
+    },
+    {
+      "host": "www.arbeitnow.nl",
+      "companies": 283,
+      "jobs": 1032
+    },
+    {
+      "host": "www.linkedin.com",
+      "companies": 272,
+      "jobs": 410
+    },
+    {
+      "host": "jobs.gem.com",
+      "companies": 264,
+      "jobs": 3244
+    },
+    {
+      "host": "job-boards.eu.greenhouse.io",
+      "companies": 262,
+      "jobs": 14876
+    },
+    {
+      "host": "www.comeet.com",
+      "companies": 254,
+      "jobs": 5458
+    },
+    {
+      "host": "jobs.smartrecruiters.com",
+      "companies": 234,
+      "jobs": 35511
+    },
+    {
+      "host": "www.arbeitnow.ch",
+      "companies": 227,
+      "jobs": 933
+    },
+    {
+      "host": "boards.greenhouse.io",
+      "companies": 112,
+      "jobs": 14677
+    },
+    {
+      "host": "www.naukri.com",
+      "companies": 66,
+      "jobs": 70
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com https://us-assets.i.posthog.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co; connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com https://us.i.posthog.com https://us-assets.i.posthog.com; frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';
+
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Globe textures (issue #1598). These are 378-658KB each and were served with
+# "max-age=14400, must-revalidate", so every visit revalidated ~1MB against the origin;
+# a cold revalidation measured 18s per asset. Filenames are not content-hashed and there are
+# five hardcoded references to them, and a texture has already been replaced in place once
+# (8acc2728), so a year of immutable would strand a stale texture in browsers with no way to
+# bust it. A week caps the staleness, and a day of stale-while-revalidate keeps the first
+# visit after an update instant: the browser serves the old copy and refreshes behind it.
+# Content-hashed names or ?v= URLs are the correct long-term answer and are a separate change.
+/globe/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400

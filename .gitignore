@@ -1,0 +1,75 @@
+# Next.js
+.next/
+out/
+build/
+dist/
+.svelte-kit/
+
+# Dependencies
+node_modules/
+node_modules
+**/node_modules/
+
+# Local env files
+.env
+.env.*
+!.env.example
+
+# Vercel & Netlify
+.vercel
+.netlify/
+
+# TypeScript & Cache
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+coverage-shard-*/
+
+# Misc
+.DS_Store
+*.pem
+*.key
+
+
+# Separate external projects
+Bhagvatgita-Duolingo-App/
+ambient-design/
+sadhna-apology/
+
+# Knowledge graph & workspace caches
+graphify-out/
+.agents/
+.obsidian/
+
+# Scratch root screenshots
+/*_screenshot.png
+/home_careermonke.png
+/login_reverted.png
+/svg_test.png
+
+# Backups & doc conversions
+.system_backup/
+backups/
+*.docx
+!tests/fixtures/**/*.docx
+*.txt
+!robots.txt
+!scripts/scraper/requirements.txt
+deno.lock
+scripts/read_docs.mjs
+scripts/extract_docx.py
+
+supabase/.temp/
+reports/
+
+# Local agent instructions
+/AGENTS.md
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# ATS verification runtime checkpoint
+data/ats-verify-checkpoint.json
+data/ingest-watermarks.json

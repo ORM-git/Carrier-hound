@@ -1,0 +1,408 @@
+{
+  "contractVersion": "custom-connector-v1",
+  "families": {
+    "empty_broken": {
+      "blocked": 1,
+      "droppedWithoutTitleOrUrl": 1,
+      "extracted": 1,
+      "fieldsAbsent": {
+        "apply_url": 0,
+        "currency": 1,
+        "description": 1,
+        "location": 1,
+        "posted_at": 1,
+        "salary_max": 1,
+        "salary_min": 1,
+        "salary_period": 1,
+        "source_job_id": 0,
+        "title": 0
+      },
+      "fieldsFilled": {
+        "apply_url": 1,
+        "currency": 0,
+        "description": 0,
+        "location": 0,
+        "posted_at": 0,
+        "salary_max": 0,
+        "salary_min": 0,
+        "salary_period": 0,
+        "source_job_id": 1,
+        "title": 1
+      },
+      "jobsFound": 1,
+      "plannedFetches": 2,
+      "sites": 4,
+      "strategyUsed": {
+        "html": 1
+      },
+      "unsupported": 3,
+      "unsupportedReasons": {
+        "no declared strategy matched any fetched page": 2,
+        "no site profile: unknown sites are never scraped": 1
+      }
+    },
+    "generic_html": {
+      "blocked": 0,
+      "droppedWithoutTitleOrUrl": 1,
+      "extracted": 2,
+      "fieldsAbsent": {
+        "apply_url": 0,
+        "currency": 3,
+        "description": 3,
+        "location": 1,
+        "posted_at": 2,
+        "salary_max": 3,
+        "salary_min": 3,
+        "salary_period": 3,
+        "source_job_id": 0,
+        "title": 0
+      },
+      "fieldsFilled": {
+        "apply_url": 3,
+        "currency": 0,
+        "description": 0,
+        "location": 2,
+        "posted_at": 1,
+        "salary_max": 0,
+        "salary_min": 0,
+        "salary_period": 0,
+        "source_job_id": 3,
+        "title": 3
+      },
+      "jobsFound": 3,
+      "plannedFetches": 3,
+      "sites": 3,
+      "strategyUsed": {
+        "html": 2
+      },
+      "unsupported": 1,
+      "unsupportedReasons": {
+        "no declared strategy matched any fetched page": 1
+      }
+    },
+    "hosted_platform": {
+      "blocked": 0,
+      "droppedWithoutTitleOrUrl": 0,
+      "extracted": 1,
+      "fieldsAbsent": {
+        "apply_url": 0,
+        "currency": 1,
+        "description": 1,
+        "location": 0,
+        "posted_at": 1,
+        "salary_max": 1,
+        "salary_min": 1,
+        "salary_period": 1,
+        "source_job_id": 0,
+        "title": 0
+      },
+      "fieldsFilled": {
+        "apply_url": 1,
+        "currency": 0,
+        "description": 0,
+        "location": 1,
+        "posted_at": 0,
+        "salary_max": 0,
+        "salary_min": 0,
+        "salary_period": 0,
+        "source_job_id": 1,
+        "title": 1
+      },
+      "jobsFound": 1,
+      "plannedFetches": 3,
+      "sites": 3,
+      "strategyUsed": {
+        "html": 1
+      },
+      "unsupported": 2,
+      "unsupportedReasons": {
+        "no declared strategy matched any fetched page": 2
+      }
+    },
+    "jsonld": {
+      "blocked": 0,
+      "droppedWithoutTitleOrUrl": 1,
+      "extracted": 3,
+      "fieldsAbsent": {
+        "apply_url": 0,
+        "currency": 3,
+        "description": 4,
+        "location": 2,
+        "posted_at": 3,
+        "salary_max": 3,
+        "salary_min": 3,
+        "salary_period": 3,
+        "source_job_id": 0,
+        "title": 0
+      },
+      "fieldsFilled": {
+        "apply_url": 4,
+        "currency": 1,
+        "description": 0,
+        "location": 2,
+        "posted_at": 1,
+        "salary_max": 1,
+        "salary_min": 1,
+        "salary_period": 1,
+        "source_job_id": 4,
+        "title": 4
+      },
+      "jobsFound": 4,
+      "plannedFetches": 3,
+      "sites": 3,
+      "strategyUsed": {
+        "jsonld": 3
+      },
+      "unsupported": 0,
+      "unsupportedReasons": {}
+    },
+    "wordpress": {
+      "blocked": 0,
+      "droppedWithoutTitleOrUrl": 0,
+      "extracted": 2,
+      "fieldsAbsent": {
+        "apply_url": 0,
+        "currency": 4,
+        "description": 3,
+        "location": 2,
+        "posted_at": 3,
+        "salary_max": 4,
+        "salary_min": 4,
+        "salary_period": 4,
+        "source_job_id": 0,
+        "title": 0
+      },
+      "fieldsFilled": {
+        "apply_url": 4,
+        "currency": 0,
+        "description": 1,
+        "location": 2,
+        "posted_at": 1,
+        "salary_max": 0,
+        "salary_min": 0,
+        "salary_period": 0,
+        "source_job_id": 4,
+        "title": 4
+      },
+      "jobsFound": 4,
+      "plannedFetches": 6,
+      "sites": 2,
+      "strategyUsed": {
+        "html": 1,
+        "sitemap": 1
+      },
+      "unsupported": 0,
+      "unsupportedReasons": {}
+    }
+  },
+  "liveFetch": false,
+  "note": "Counted from connector.extract_site runs over the SYNTHETIC corpus in corpus.py. The family mix is an agent-authored sample, not the population's measured mix; coverage on real sites is what the live run measures.",
+  "sites": [
+    {
+      "board": "alder",
+      "family": "generic_html",
+      "fieldsFilled": [
+        "apply_url",
+        "location",
+        "posted_at",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 2,
+      "knownLimit": null,
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "html"
+    },
+    {
+      "board": "birch",
+      "family": "generic_html",
+      "fieldsFilled": [
+        "apply_url",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 1,
+      "knownLimit": null,
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "html"
+    },
+    {
+      "board": "cedar",
+      "family": "generic_html",
+      "fieldsFilled": [],
+      "jobsFound": 0,
+      "knownLimit": null,
+      "reason": "no declared strategy matched any fetched page",
+      "status": "unsupported",
+      "strategyUsed": null
+    },
+    {
+      "board": "dune",
+      "family": "jsonld",
+      "fieldsFilled": [
+        "apply_url",
+        "currency",
+        "location",
+        "posted_at",
+        "salary_max",
+        "salary_min",
+        "salary_period",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 1,
+      "knownLimit": null,
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "jsonld"
+    },
+    {
+      "board": "elm",
+      "family": "jsonld",
+      "fieldsFilled": [
+        "apply_url",
+        "location",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 2,
+      "knownLimit": null,
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "jsonld"
+    },
+    {
+      "board": "fir",
+      "family": "jsonld",
+      "fieldsFilled": [
+        "apply_url",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 1,
+      "knownLimit": null,
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "jsonld"
+    },
+    {
+      "board": "grove",
+      "family": "hosted_platform",
+      "fieldsFilled": [],
+      "jobsFound": 0,
+      "knownLimit": null,
+      "reason": "no declared strategy matched any fetched page",
+      "status": "unsupported",
+      "strategyUsed": null
+    },
+    {
+      "board": "heath",
+      "family": "hosted_platform",
+      "fieldsFilled": [
+        "apply_url",
+        "location",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 1,
+      "knownLimit": null,
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "html"
+    },
+    {
+      "board": "iris",
+      "family": "hosted_platform",
+      "fieldsFilled": [],
+      "jobsFound": 0,
+      "knownLimit": null,
+      "reason": "no declared strategy matched any fetched page",
+      "status": "unsupported",
+      "strategyUsed": null
+    },
+    {
+      "board": "juniper",
+      "family": "wordpress",
+      "fieldsFilled": [
+        "apply_url",
+        "location",
+        "posted_at",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 2,
+      "knownLimit": null,
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "html"
+    },
+    {
+      "board": "kale",
+      "family": "wordpress",
+      "fieldsFilled": [
+        "apply_url",
+        "description",
+        "location",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 2,
+      "knownLimit": null,
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "sitemap"
+    },
+    {
+      "board": "larch",
+      "family": "empty_broken",
+      "fieldsFilled": [],
+      "jobsFound": 0,
+      "knownLimit": null,
+      "reason": "no declared strategy matched any fetched page",
+      "status": "unsupported",
+      "strategyUsed": null
+    },
+    {
+      "board": "maple",
+      "family": "empty_broken",
+      "fieldsFilled": [
+        "apply_url",
+        "source_job_id",
+        "title"
+      ],
+      "jobsFound": 1,
+      "knownLimit": "unclosed <li>/<a>: next item's text joins the title",
+      "reason": null,
+      "status": "extracted",
+      "strategyUsed": "html"
+    },
+    {
+      "board": "nettle",
+      "family": "empty_broken",
+      "fieldsFilled": [],
+      "jobsFound": 0,
+      "knownLimit": null,
+      "reason": "no declared strategy matched any fetched page",
+      "status": "unsupported",
+      "strategyUsed": null
+    },
+    {
+      "board": "oak",
+      "family": "empty_broken",
+      "fieldsFilled": [],
+      "jobsFound": 0,
+      "knownLimit": null,
+      "reason": "no site profile: unknown sites are never scraped",
+      "status": "unsupported",
+      "strategyUsed": null
+    }
+  ],
+  "synthetic": true,
+  "totals": {
+    "extracted": 9,
+    "jobsFound": 13,
+    "sites": 15
+  }
+}

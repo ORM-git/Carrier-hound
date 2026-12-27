@@ -1,0 +1,23 @@
+{
+  "_note": "SYNTHETIC edge cases (Pack 4 A-2): mixed currencies, number formats, non-English headings, Turkish dotted I, Arabic-Indic digits.",
+  "cases": [
+    {"id": "c20-istanbul-dotted-i", "evaluator": "row20", "probe": "Turkish İ in title/company folds; location differs only by diacritics",
+     "input": {"rows": [
+       {"id": "tr1", "source": "greenhouse", "source_job_id": "1", "title": "YAZILIM MÜHENDİSİ", "company": "İstanbul Yazılım A.Ş.", "country_code": "TR", "location": "İstanbul", "description": "Ödeme altyapımızı ölçeklendirecek yazılım mühendisi arıyoruz, maaş ₺85.000"},
+       {"id": "tr2", "source": "lever", "source_job_id": "2", "title": "yazılım mühendisi", "company": "istanbul yazılım a.ş.", "country_code": "TR", "location": "Istanbul", "description": "Ödeme altyapımızı ölçeklendirecek yazılım mühendisi arıyoruz, maaş ₺85.000"}]}},
+    {"id": "c37-currency-and-vendor", "evaluator": "row37", "probe": "German salary format next to a vendor name; 'Workdays' must not match",
+     "input": {"rows": [{"id": "de1", "source": "workday", "board": "acme", "title": "Entwickler (m/w/d)", "location": "München", "description": "Gehalt: 85.000,00 € brutto. Bewerbung über Workday. Arbeitszeit: 5 Workdays."}]}},
+    {"id": "c24-french-title", "evaluator": "row24", "probe": "French title with a city suffix", "input": {"title": "Développeur Logiciel Senior – Montréal"}},
+    {"id": "c24-turkish-title", "evaluator": "row24", "probe": "Turkish title with İstanbul suffix", "input": {"title": "Yazılım Mühendisi – İstanbul"}},
+    {"id": "c24-german-comma-city", "evaluator": "row24", "probe": "comma city suffix with umlaut", "input": {"title": "Software Engineer, München"}},
+    {"id": "c34-turkish-dotted-staffing", "evaluator": "row34", "probe": "STAFFİNG with a Turkish dotted capital I", "input": {"name": "Acme STAFFİNG Group"}},
+    {"id": "c26-german-headings", "evaluator": "row26", "probe": "German headings (Aufgaben/Anforderungen) are not English heading markers",
+     "input": {"description": "Aufgaben\n- APIs entwickeln\n\nAnforderungen\n- 3 Jahre Go\n\nWir bieten\n- 85.000 € p.a."}},
+    {"id": "c27-locale-numbers-in-skills", "evaluator": "row27", "probe": "salary-like numbers inside a skills list; C# and .NET",
+     "input": {"job": {"description": "Skills\n- C# / .NET (₹12,00,000 budget)\n- ٣+ سنوات SQL"}}},
+    {"id": "c28-indian-degree-forms", "evaluator": "row28", "probe": "B.Tech / M.Tech with lakh-formatted salary",
+     "input": {"description": "Requirements\n- B.Tech or M.Tech in Computer Science, CTC ₹12,00,000\n- Hindi and English communication skills"}},
+    {"id": "c84-structured-currency-value", "evaluator": "row84", "probe": "structured benefits value with currency text",
+     "input": {"job": {"id": "c84", "source": "greenhouse", "structured": [{"name": "Perks", "value": "€1.500 Weiterbildungsbudget"}]}, "mapping": {"Perks": "benefits"}}}
+  ]
+}

@@ -1,0 +1,87 @@
+/**
+ * The category a reader picked in the demo's category step, and the marker that says a /jobs request was served to a
+ * reader who has not paid and has not finished onboarding.
+ *
+ * Owner, 19 Dec 2026: "after sign-in, let them choose the category, and default it to Computer Science" - a signed-in
+ * reader who has paid nothing still gets five open cards of their category on /jobs, the rest masked. Onboarding is
+ * not the precondition for that; the category is.
+ *
+ * Which makes the category load-bearing on a cold load: the gate in src/middleware.ts has to decide whether to serve
+ * /jobs or send the reader to the category step, and /jobs has to know which category to open, both before any account
+ * read has happened. A cookie is the cheapest place that answers both: middleware reads it on the request, and the page
+ * reads it with no server round trip. It is also the first durable record of a picked category anywhere in the product -
+ * signup does not store one, the profile does not, and before this the URL was the only place it lived.
+ *
+ * Per browser, not per account, and that is the accepted cost: a reader on a second device picks once more. The
+ * alternative is a profile write, which is a schema change.
+ */
+
+/** The picked category. Read by the gate and by the page. */
+export const DEMO_CATEGORY_COOKIE = "cm_demo_category";
+
+/**
+ * Set by the gate on the one request it serves to an unpaid, not-yet-onboarded reader. Short-lived on purpose: it
+ * marks a single arrival, so a reader who pays or finishes onboarding stops getting the demo window as soon as the
+ * gate stops setting it. The page clears it after it has read it.
+ */
+export const DEMO_WINDOW_COOKIE = "cm_demo_window";
+
+/** How long the arrival marker may live. Long enough for the reader to land, short enough that a stale one cannot
+ * outlive the state that produced it. */
+export const DEMO_WINDOW_COOKIE_MAX_AGE_SECONDS = 60 * 30;
+
+/**
+ * The picker's default, and the value a reader who just continues gets without touching it.
+ *
+ * Owner, 19 Dec: "default me computer science rakhdo". The category set is frozen to what the phone list shows and new
+ * categories wait, so the default is the catalog's own software/engineering function rather than a new entry -
+ * "Computer Science" is the intent, and this is the closest real value in the frozen set.
+ */
+export const DEMO_DEFAULT_CATEGORY = "engineering";
+
+/** The category to open the window on: the reader's pick when there is one, the default otherwise. */
+export function demoCategoryOrDefault(raw: string | null | undefined): string {
+  const picked = (raw || "").trim();
+  return picked || DEMO_DEFAULT_CATEGORY;
+}
+
+/** Read a cookie from a `Cookie:` header or `document.cookie`. One parser for both sides. */
+export function readCookieValue(cookieHeader: string | null | undefined, name: string): string {
+  const raw = cookieHeader || "";
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() !== name) continue;
+    const value = part.slice(eq + 1).trim();
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+  return "";
+}
+
+/** A year: the pick outlives the demo, because it is the reader's answer, not the demo's state. */
+const CATEGORY_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
+
+/** True when the gate marked this arrival as the demo window. */
+export function hasDemoWindowMarker(cookieHeader: string | null | undefined): boolean {
+  return readCookieValue(cookieHeader, DEMO_WINDOW_COOKIE) === "1";
+}
+
+/** Record the reader's pick. Client-side only: the pick happens in the browser. */
+export function writeDemoCategoryCookie(category: string): void {
+  if (typeof document === "undefined") return;
+  const value = encodeURIComponent(demoCategoryOrDefault(category));
+  document.cookie = `${DEMO_CATEGORY_COOKIE}=${value}; path=/; max-age=${CATEGORY_COOKIE_MAX_AGE_SECONDS}; samesite=lax; secure`;
+}
+
+/**
+ * Drop the arrival marker once the page has read it. The marker is one arrival, not a mode: leaving it set would keep
+ * painting the window for a reader who has since paid or finished onboarding.
+ */
+export function clearDemoWindowMarker(): void {
+  if (typeof document === "undefined") return;
+  document.cookie = `${DEMO_WINDOW_COOKIE}=; path=/; max-age=0; samesite=lax; secure`;
+}

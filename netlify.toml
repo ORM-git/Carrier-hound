@@ -1,0 +1,181 @@
+[build]
+  command = "npm run build"
+  publish = "out"
+  functions = "netlify/functions"
+
+# SEO canonical route cleanup (row 64): the /privacy alias serves the same
+# content as /privacy-policy; collapse it to the canonical URL at the edge
+# so crawlers do not spend budget on the duplicate.
+[[redirects]]
+  from = "/privacy"
+  to = "/privacy-policy"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/api/billing/razorpay/order"
+  to = "/.netlify/functions/billing-razorpay-order"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/billing/razorpay/subscription"
+  to = "/.netlify/functions/billing-razorpay-subscription"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/billing/razorpay/verify"
+  to = "/.netlify/functions/billing-razorpay-verify"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/billing/razorpay/receipt"
+  to = "/.netlify/functions/billing-razorpay-receipt"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai"
+  to = "/.netlify/functions/ai"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/jobs/pro"
+  to = "/.netlify/functions/jobs-pro"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/jobs/top10"
+  to = "/.netlify/functions/jobs-top10"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/jobs/search"
+  to = "/.netlify/functions/jobs-search"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/account/delete"
+  to = "/.netlify/functions/account-delete"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/stats"
+  to = "/.netlify/functions/stats"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ticker"
+  to = "/.netlify/functions/ticker"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/email/unsubscribe"
+  to = "/.netlify/functions/email-unsubscribe"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/job-search"
+  to = "/jobs"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/job-search/all"
+  to = "/jobs"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/paywall"
+  to = "/jobs"
+  status = 301
+  force = true
+
+# Retired Dashboard: legacy links land on Jobs, the signed-in home.
+[[redirects]]
+  from = "/dashboard"
+  to = "/jobs"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/dashboard/*"
+  to = "/jobs"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/applications"
+  to = "/tracker"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/privacy"
+  to = "/privacy-policy"
+  status = 301
+  force = true
+
+# Retired Interview Pack & Skill What-If: legacy URLs land on /jobs.
+[[redirects]]
+  from = "/jobs/:id/interview-pack"
+  to = "/jobs"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/jobs/:id/skill-what-if"
+  to = "/jobs"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/jobs/detail"
+  to = "/jobs/detail.html"
+  status = 200
+  force = false
+
+[[redirects]]
+  from = "/jobs/:id"
+  to = "/jobs/detail.html"
+  status = 200
+  force = false
+
+[[redirects]]
+  from = "/jobs/*"
+  to = "/jobs/detail.html"
+  status = 200
+  force = false
+
+[[redirects]]
+  from = "/*"
+  to = "/404.html"
+  status = 404
+  force = false
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains; preload"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com https://us-assets.i.posthog.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co; connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com https://us.i.posthog.com https://us-assets.i.posthog.com; frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
+    Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com https://us-assets.i.posthog.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co; connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com https://us.i.posthog.com https://us-assets.i.posthog.com; frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
+
+[[headers]]
+  for = "/_next/static/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

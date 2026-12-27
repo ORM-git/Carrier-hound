@@ -1,0 +1,116 @@
+[
+  {
+    "id": "job-every-part-stated",
+    "why": "The full row: skills, a description, salary, seniority and industry all present, so every part of the score has an input on the job's side too.",
+    "row": {
+      "id": "job-every-part-stated",
+      "title": "Senior Backend Engineer",
+      "company": "Acme",
+      "location": "San Francisco, CA",
+      "remote": false,
+      "skills": ["Go", "PostgreSQL", "Kubernetes"],
+      "description": "We build distributed systems in Go on PostgreSQL and Kubernetes.",
+      "salary_min": 180000,
+      "salary_max": 220000,
+      "salary_period": "year",
+      "currency": "USD",
+      "category": "engineering",
+      "job_function_category": "Software/Internet/AI",
+      "posted_at": "2026-12-23T00:00:00.000Z"
+    }
+  },
+  {
+    "id": "job-no-skills-with-description",
+    "why": "No skills list but a description: the skills part must be derived from the description text, which is the case that makes `description` load-bearing on the fallback path.",
+    "row": {
+      "id": "job-no-skills-with-description",
+      "title": "Backend Engineer",
+      "company": "Beta",
+      "location": "Remote",
+      "remote": true,
+      "skills": [],
+      "description": "You will write Go services backed by PostgreSQL and deploy them with Kubernetes.",
+      "category": "engineering",
+      "posted_at": "2026-12-22T00:00:00.000Z"
+    }
+  },
+  {
+    "id": "job-no-skills-no-description",
+    "why": "Neither skills nor description: the skills part is notStated. If this scored 0 instead of null the row would rank below rows that simply state less, which is the bug the null exists to prevent.",
+    "row": {
+      "id": "job-no-skills-no-description",
+      "title": "Backend Engineer",
+      "company": "Gamma",
+      "location": "Austin, TX",
+      "remote": false,
+      "skills": [],
+      "description": "",
+      "category": "engineering",
+      "posted_at": "2026-12-21T00:00:00.000Z"
+    }
+  },
+  {
+    "id": "job-description-only-match",
+    "why": "The reader's skills appear only in the description, never in a skills list: the same derivation as above, reached through text rather than a column.",
+    "row": {
+      "id": "job-description-only-match",
+      "title": "Platform Engineer",
+      "company": "Delta",
+      "location": "Remote",
+      "remote": true,
+      "skills": [],
+      "description": "Our stack is Kubernetes, Terraform and Go. You will own the platform.",
+      "category": "engineering",
+      "posted_at": "2026-12-20T00:00:00.000Z"
+    }
+  },
+  {
+    "id": "job-no-industry",
+    "why": "Industry absent on the JOB's side while the reader states one: the industry part is null on the job side and must not be read as a mismatch.",
+    "row": {
+      "id": "job-no-industry",
+      "title": "Data Engineer",
+      "company": "Epsilon",
+      "location": "Remote",
+      "remote": true,
+      "skills": ["Python", "SQL"],
+      "description": "Build pipelines in Python and SQL.",
+      "posted_at": "2026-12-19T00:00:00.000Z"
+    }
+  },
+  {
+    "id": "job-far-above-level",
+    "why": "A staff-level row against a junior reader: this is the eligibility case, which must be `ineligible` rather than a low score - the ranker may not drop a row for a number it could never earn.",
+    "row": {
+      "id": "job-far-above-level",
+      "title": "Staff Software Engineer",
+      "company": "Zeta",
+      "location": "San Francisco, CA",
+      "remote": false,
+      "skills": ["Go", "Kubernetes"],
+      "description": "Staff-level platform work in Go.",
+      "category": "engineering",
+      "posted_at": "2026-12-18T00:00:00.000Z"
+    }
+  },
+  {
+    "id": "job-old-row",
+    "why": "The same shape as the first row but three weeks older, so the recency part has to separate them and the tie-break has something to break.",
+    "row": {
+      "id": "job-old-row",
+      "title": "Senior Backend Engineer",
+      "company": "Acme",
+      "location": "San Francisco, CA",
+      "remote": false,
+      "skills": ["Go", "PostgreSQL", "Kubernetes"],
+      "description": "We build distributed systems in Go on PostgreSQL and Kubernetes.",
+      "salary_min": 180000,
+      "salary_max": 220000,
+      "salary_period": "year",
+      "currency": "USD",
+      "category": "engineering",
+      "job_function_category": "Software/Internet/AI",
+      "posted_at": "2026-12-02T00:00:00.000Z"
+    }
+  }
+]

@@ -1,0 +1,102 @@
+[
+  {
+    "board_key": "greenhouse:acmerobotics",
+    "source": "greenhouse:acmerobotics",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": 200,
+    "complete_board": true,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": "map-v1"
+  },
+  {
+    "board_key": "greenhouse:boltlabs",
+    "source": "greenhouse:boltlabs",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": 404,
+    "complete_board": true,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": "map-v1"
+  },
+  {
+    "board_key": "greenhouse:cobalt",
+    "source": "greenhouse:cobalt",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": 200,
+    "complete_board": true,
+    "rows_seen": 7,
+    "rows_valid": 7,
+    "schema_mapping_version": "map-v1"
+  },
+  {
+    "board_key": "greenhouse:delta",
+    "source": "greenhouse:delta",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": 200,
+    "complete_board": false,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": "map-v1"
+  },
+  {
+    "board_key": "ashby:echo",
+    "source": "ashby:echo",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": 200,
+    "complete_board": true,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": "map-v1"
+  },
+  {
+    "board_key": "ashby:foxtrot",
+    "source": "ashby:foxtrot",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": "timeout",
+    "complete_board": true,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": "map-v1"
+  },
+  {
+    "board_key": "ashby:golf",
+    "source": "ashby:golf-other",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": 200,
+    "complete_board": true,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": "map-v1"
+  },
+  {
+    "board_key": "ashby:moebel",
+    "source": "ashby:moebel",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": 200,
+    "complete_board": true,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": ""
+  },
+  {
+    "board_key": "lever:hotel",
+    "source": "lever:hotel",
+    "fetch_started_at": "2026-12-02T10:00:00Z",
+    "page_status": 429,
+    "complete_board": true,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": "map-v1"
+  },
+  {
+    "board_key": "greenhouse:acmerobotics",
+    "source": "greenhouse:acmerobotics",
+    "fetch_started_at": "2026-12-03T00:00:00Z",
+    "page_status": 500,
+    "complete_board": true,
+    "rows_seen": 10,
+    "rows_valid": 10,
+    "schema_mapping_version": "map-v1"
+  }
+]

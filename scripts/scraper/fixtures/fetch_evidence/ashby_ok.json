@@ -1,0 +1,23 @@
+{
+  "provider": "ashby",
+  "board": {
+    "token": "acme",
+    "boardUrl": "https://api.ashbyhq.com/posting-api/job-board/acme",
+    "sourceRow": "company_seeds.json#ashby:acme"
+  },
+  "pages": [
+    {
+      "index": 0,
+      "httpStatus": 200,
+      "body": {
+        "jobs": [
+          {
+            "id": "x1",
+            "title": "Role",
+            "jobUrl": "https://example.test/x1"
+          }
+        ]
+      }
+    }
+  ]
+}

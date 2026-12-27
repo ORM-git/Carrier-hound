@@ -1,0 +1,13 @@
+{
+ "_note": "SYNTHETIC edge cases (Pack 4 A-2): 100KB+ descriptions, built with the {$repeat, times} macro the runner expands. Long output strings are pinned as {$len, $sha256}.",
+ "cases": [
+  {"id": "h20-two-huge-identical", "evaluator": "row20", "probe": "two ~130KB identical descriptions under one key: merge, no crash", "input": {"rows": [{"id": "h1", "source": "greenhouse", "source_job_id": "1", "title": "Backend Engineer", "company": "SynthCo-001", "country_code": "DE", "description": {"$repeat": "We build reliable payment systems for merchants across Europe and Asia. ", "times": 1800}}, {"id": "h2", "source": "lever", "source_job_id": "2", "title": "Backend Engineer", "company": "SynthCo-001", "country_code": "DE", "description": {"$repeat": "We build reliable payment systems for merchants across Europe and Asia. ", "times": 1800}}]}},
+  {"id": "h37-vendor-at-the-end", "evaluator": "row37", "probe": "vendor token after 120KB of text", "input": {"rows": [{"id": "h37", "source": "greenhouse", "board": "acme", "title": "Engineer", "description": {"$concat": [{"$repeat": "Plain description text without identifiers. ", "times": 2800}, "Apply via jobs.lever.co/acme or Greenhouse."]}}]}},
+  {"id": "h26-sections-after-120kb", "evaluator": "row26", "probe": "headings after 120KB of prose", "input": {"description": {"$concat": [{"$repeat": "Long prose paragraph about the company and its mission.\n", "times": 2100}, "Requirements\n- Go\n- SQL\n\nBenefits\n- Health insurance\n\nAcme is an Equal Opportunity Employer."]}}},
+  {"id": "h27-requirements-in-huge", "evaluator": "row27", "probe": "a Requirements list after 120KB of prose", "input": {"job": {"description": {"$concat": [{"$repeat": "Paragraph about the team and the product roadmap.\n", "times": 2500}, "Requirements\n- Kubernetes and Go\n\nNice to have\n- GraphQL"]}}}},
+  {"id": "h28-huge-languages-bullet", "evaluator": "row28", "probe": "one 105KB bullet under Languages", "input": {"description": {"$concat": ["Languages\n- ", {"$repeat": "Fluent English ", "times": 7000}]}}},
+  {"id": "h28-4000-identical-bullets", "evaluator": "row28", "probe": "the same Languages bullet 4000 times: one requirement or 4000?", "input": {"description": {"$repeat": "Languages\n- Fluent English\n", "times": 4000}}},
+  {"id": "h84-huge-benefits-list", "evaluator": "row84", "probe": "4000 benefit bullets", "input": {"job": {"id": "h84", "source": "greenhouse", "description": {"$repeat": "Benefits\n- Health insurance with dental cover\n", "times": 2500}}, "mapping": {}}},
+  {"id": "h24-10kb-title", "evaluator": "row24", "probe": "10KB title", "input": {"title": {"$repeat": "Senior Software Engineer ", "times": 420}}}
+ ]
+}

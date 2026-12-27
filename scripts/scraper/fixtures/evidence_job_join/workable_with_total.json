@@ -1,0 +1,27 @@
+{
+  "provider": "workable",
+  "board": {
+    "token": "acme",
+    "boardUrl": "https://apply.workable.com/acme",
+    "sourceRow": "company_seeds.json#workable:acme"
+  },
+  "_note": "SYNTHETIC sample shape, not a real Workable export",
+  "pages": [
+    {
+      "index": 0,
+      "httpStatus": 200,
+      "body": {
+        "total": 2,
+        "results": [
+          {
+            "shortcode": "W1"
+          },
+          {
+            "shortcode": "W2"
+          }
+        ],
+        "nextPage": null
+      }
+    }
+  ]
+}

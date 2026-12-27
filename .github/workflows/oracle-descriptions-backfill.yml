@@ -1,0 +1,89 @@
+name: Oracle description backfill
+
+# Oracle's requisition list carries only a ~129-char ShortDescriptionStr. The full body is one request per
+# requisition at recruitingCEJobRequisitionDetails/{Id}. This workflow fetches those bodies and nothing else.
+#
+# Why it is not part of the hourly ingest: one board (JPMC, 6,152 requisitions) would go from a few seconds
+# to ~1.7 hours of detail requests, and oraclecloud.com is one registrable domain for every tenant, so the
+# 1 req/s politeness floor is global across all of them. The work is inherently serial.
+#
+# Rules:
+#   * TWO PASSES, PASS TWO OPT-IN. pass=empty (the default) selects only rows with no body at all.
+#     pass=stubs also upgrades rows whose stored text is under the shared 400-char DESCRIPTION_STUB_FLOOR -
+#     Oracle's 43,780 teaser rows - and it does so with a compare-and-set on the exact stored text, never a
+#     blind overwrite, and only when the fetched body is longer. A body is never replaced in either pass.
+#   * BOUNDED BY REQUESTS. --max-requests stops the run mid-board and exits cleanly; the next run resumes
+#     where it stopped, because a filled row no longer matches the query. --max-minutes is a second bound.
+#   * LOUD ON BLOCK. The first 429/403/503 stops the whole run with a non-zero exit.
+#   * DRY FIRST. mode=dry reads the rows, prints per-board counts and the estimated wall time, and requests
+#     nothing. This workflow starts with workflow_dispatch only - no cron until a dry run has been read.
+#   * Reverting is deleting this file. No schema change, no new secret.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry = count and estimate, apply = fetch and write'
+        required: true
+        type: choice
+        options:
+          - dry
+          - apply
+        default: dry
+      max_requests:
+        description: 'Request cap for this run (1 request per requisition, 1/s on the shared domain)'
+        required: false
+        type: string
+        default: '3600'
+      max_minutes:
+        description: 'Wall-clock cap for this run'
+        required: false
+        type: string
+        default: '90'
+      pass:
+        description: 'empty = rows with no body at all, stubs = also upgrade teaser rows under 400 chars'
+        required: true
+        type: choice
+        options:
+          - empty
+          - stubs
+        default: empty
+
+concurrency:
+  group: oracle-description-backfill
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Fetch oracle bodies
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          MODE: ${{ github.event.inputs.mode }}
+          MAX_REQUESTS: ${{ github.event.inputs.max_requests }}
+          MAX_MINUTES: ${{ github.event.inputs.max_minutes }}
+          PASS_KIND: ${{ github.event.inputs.pass }}
+        run: |
+          set -euo pipefail
+          ARGS="--max-requests=${MAX_REQUESTS:-3600} --max-minutes=${MAX_MINUTES:-90} --pass=${PASS_KIND:-empty}"
+          if [ "${MODE:-dry}" != "apply" ]; then
+            ARGS="${ARGS} --dry"
+          fi
+          echo "mode=${MODE:-dry} pass=${PASS_KIND:-empty} args=${ARGS}"
+          npx tsx scripts/backfill-oracle-descriptions.ts ${ARGS}

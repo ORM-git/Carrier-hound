@@ -1,0 +1,343 @@
+{
+ "row": "38",
+ "evaluator": "scripts/analysis/timestamp-freshness-evaluator.ts",
+ "capturedFrom": {
+  "pr": 1067,
+  "branch": "cm/row38-timestamp-freshness-evaluator",
+  "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+ },
+ "note": "Pinned TS evaluator inputs + output. Regenerate: python scripts/analysis/parity_check.py --capture 38 --ts-root <checkout> --pr 1067",
+ "inputs": {
+  "rows": [
+   {
+    "id": "clean-1",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": []
+   },
+   {
+    "id": "clean-no-posted",
+    "is_active": true,
+    "status": "active",
+    "posted_at": null,
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": []
+   },
+   {
+    "id": "clean-expired-delisted",
+    "is_active": false,
+    "status": "expired",
+    "posted_at": "2026-11-09T00:00:00Z",
+    "created_at": "2026-11-10T00:00:00Z",
+    "first_seen_at": "2026-11-10T00:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-11-20T00:00:00Z",
+    "expires_at": "2026-11-25T00:00:00Z",
+    "fixture_expect": []
+   },
+   {
+    "id": "clean-future-expiry",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": "2027-01-01T00:00:00Z",
+    "fixture_expect": []
+   },
+   {
+    "id": "v-unparseable",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "last Tuesday",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "unparseable_timestamp"
+    ]
+   },
+   {
+    "id": "v-future",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-12-05T00:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "future_timestamp"
+    ]
+   },
+   {
+    "id": "v-missing-first-seen",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": null,
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "missing_first_seen"
+    ]
+   },
+   {
+    "id": "v-last-before-first",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-11-29T09:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "last_seen_before_first_seen",
+     "created_after_last_seen",
+     "stale_but_listed"
+    ]
+   },
+   {
+    "id": "v-posted-after-first",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-30T12:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "posted_after_first_seen"
+    ]
+   },
+   {
+    "id": "v-created-after-last",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-12-02T21:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "created_after_last_seen"
+    ]
+   },
+   {
+    "id": "v-stamped",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-29T10:00:03Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "suspected_stamped_posted_at"
+    ]
+   },
+   {
+    "id": "v-missing-last-seen",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": null,
+    "expires_at": null,
+    "fixture_expect": [
+     "missing_last_seen_while_listed"
+    ]
+   },
+   {
+    "id": "v-stale",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-11-29T12:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "stale_but_listed"
+    ]
+   },
+   {
+    "id": "v-expired-listed",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": "2026-12-01T00:00:00Z",
+    "fixture_expect": [
+     "expired_but_listed"
+    ]
+   }
+  ],
+  "params": {
+   "now": "2026-12-03T00:00:00Z",
+   "staleAfterHours": 72,
+   "stampToleranceSeconds": 5
+  }
+ },
+ "expected": {
+  "synthetic": {
+   "status": "ok",
+   "rows": [
+    {
+     "id": "clean-1",
+     "violations": []
+    },
+    {
+     "id": "clean-no-posted",
+     "violations": []
+    },
+    {
+     "id": "clean-expired-delisted",
+     "violations": []
+    },
+    {
+     "id": "clean-future-expiry",
+     "violations": []
+    },
+    {
+     "id": "v-unparseable",
+     "violations": [
+      {
+       "kind": "unparseable_timestamp",
+       "detail": "posted_at=\"last Tuesday\""
+      }
+     ]
+    },
+    {
+     "id": "v-future",
+     "violations": [
+      {
+       "kind": "future_timestamp",
+       "detail": "discovered_at=2026-12-05T00:00:00Z is after now"
+      }
+     ]
+    },
+    {
+     "id": "v-missing-first-seen",
+     "violations": [
+      {
+       "kind": "missing_first_seen",
+       "detail": "first_seen_at not stated"
+      }
+     ]
+    },
+    {
+     "id": "v-last-before-first",
+     "violations": [
+      {
+       "kind": "last_seen_before_first_seen",
+       "detail": "2026-11-29T09:00:00Z < 2026-11-29T10:00:00Z"
+      },
+      {
+       "kind": "created_after_last_seen",
+       "detail": "2026-11-29T10:00:00Z > 2026-11-29T09:00:00Z"
+      },
+      {
+       "kind": "stale_but_listed",
+       "detail": "not seen for 87h > 72h"
+      }
+     ]
+    },
+    {
+     "id": "v-posted-after-first",
+     "violations": [
+      {
+       "kind": "posted_after_first_seen",
+       "detail": "posted_at is 93600s after first_seen_at"
+      }
+     ]
+    },
+    {
+     "id": "v-created-after-last",
+     "violations": [
+      {
+       "kind": "created_after_last_seen",
+       "detail": "2026-12-02T21:00:00Z > 2026-12-02T20:00:00Z"
+      }
+     ]
+    },
+    {
+     "id": "v-stamped",
+     "violations": [
+      {
+       "kind": "suspected_stamped_posted_at",
+       "detail": "posted_at within 5s of first_seen_at"
+      }
+     ]
+    },
+    {
+     "id": "v-missing-last-seen",
+     "violations": [
+      {
+       "kind": "missing_last_seen_while_listed",
+       "detail": "active row with no last_seen_at"
+      }
+     ]
+    },
+    {
+     "id": "v-stale",
+     "violations": [
+      {
+       "kind": "stale_but_listed",
+       "detail": "not seen for 84h > 72h"
+      }
+     ]
+    },
+    {
+     "id": "v-expired-listed",
+     "violations": [
+      {
+       "kind": "expired_but_listed",
+       "detail": "expires_at 2026-12-01T00:00:00Z <= now"
+      }
+     ]
+    }
+   ],
+   "counts": {
+    "unparseable_timestamp": 1,
+    "future_timestamp": 1,
+    "missing_first_seen": 1,
+    "last_seen_before_first_seen": 1,
+    "posted_after_first_seen": 1,
+    "created_after_last_seen": 2,
+    "suspected_stamped_posted_at": 1,
+    "missing_last_seen_while_listed": 1,
+    "stale_but_listed": 2,
+    "expired_but_listed": 1
+   },
+   "clean": 4
+  }
+ }
+}

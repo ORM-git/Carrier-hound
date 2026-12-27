@@ -1,0 +1,51 @@
+name: Deploy Drift Check
+
+# Is what production serves the same commit main is on?
+#
+# On 22 Dec the canonical production deployment sat on 6297405c while main was 7ee5b2ca, and nothing anywhere said
+# so: a deploy that failed silently and a deploy that never started look identical from outside. This compares the
+# two commits and fails when they diverge beyond the time a build needs.
+#
+# Being behind is not drift on its own. Every merge makes production behind main for a few minutes, so the check
+# stays quiet for 20 minutes after main's head landed; the failure it exists for is production still serving the
+# old commit long after the build should have finished. Production serving a commit main does not have is always a
+# failure and is reported as the worse of the two.
+#
+# Its failures are alerted by "Cron Failure Visibility Alert", which files an issue and a Sentry event. That is why
+# this name is also listed in .github/workflows/workflow-failure-alert.yml - a scheduled workflow that is not on
+# that list fails silently, which is the exact failure mode this check exists to end.
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-drift
+  cancel-in-progress: true
+
+jobs:
+  drift:
+    name: Compare production to main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      # No secret: the repo is public, so main's head comes from git and the site's commit from its own public
+      # version endpoint.
+      - name: Compare production commit to main
+        run: npx tsx scripts/check-deploy-drift.ts

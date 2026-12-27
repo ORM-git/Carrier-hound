@@ -1,0 +1,13 @@
+{
+  "note": "SYNTHETIC fixture authored for the connector tests; not a real company site.",
+  "robots": {
+    "status": 200,
+    "file": "robots.txt"
+  },
+  "pages": {
+    "https://careers.acme.example/jobs": "pages/jobs.html"
+  },
+  "validators": {
+    "https://careers.acme.example/jobs": "\"etag-acme-1\""
+  }
+}

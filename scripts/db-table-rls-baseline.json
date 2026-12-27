@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "note": "Public tables with RLS off that are deliberate. Each entry says why it is allowed to stay that way. Anything NOT in this list must have RLS enabled, or the grants removed, before it ships. Regenerate with --update, then check that every new entry carries a reason: an entry with no reason is a hole with a receipt.",
+  "generated": "2026-12-23",
+  "source": "supabase/schema.generated.sql",
+  "names": {
+    "canonical_dedupe_hash_backfill_progress": "RLS is off in production and stays off deliberately: it is closed by grants instead. Verified 23 Dec 2026 - anon holds select/insert/update/delete = false and authenticated holds select = false, so there is no client path to it. Estimated 1 row. It is a backfill progress marker, not a data table.",
+    "repair_645_backfill_progress": "RLS is ON in production (verified 23 Dec 2026). It appears here only because the enable came from the DO block in 20261202d_lockdown_backup_and_progress_tables.sql, which a text scan of the dump cannot see. Remove this entry if that migration is ever rewritten as a literal ALTER TABLE."
+  }
+}

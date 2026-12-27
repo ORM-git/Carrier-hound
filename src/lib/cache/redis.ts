@@ -1,0 +1,198 @@
+/**
+ * Managed Redis adapter (env-gated, zero-dependency, edge-safe).
+ *
+ * Speaks the Upstash Redis REST API over fetch, so it works in both the
+ * Node and edge runtimes with no npm dependency. When the env vars are
+ * absent (local dev, CI, previews) a NoopRedis is returned: every read is
+ * a miss and every write is a no-op, so callers must already treat the
+ * cache as an optimization, never a source of truth.
+ *
+ * Fail-open contract: network/HTTP/parse errors are swallowed into a
+ * miss/no-op and reported through the optional onError hook. A cache
+ * outage must never take a request path down.
+ *
+ * Env:
+ *   UPSTASH_REDIS_REST_URL    e.g. https://<name>.upstash.io
+ *   UPSTASH_REDIS_REST_TOKEN  bearer token (secret - vault only)
+ *
+ * See docs/managed-redis.md for the owner activation checklist.
+ */
+
+import { recordCacheOutcome } from "./cacheStats";
+
+export interface RedisAdapter {
+  /** Returns null on miss, on disabled adapter, or on any failure. */
+  get(key: string): Promise<string | null>;
+  /** set with optional TTL seconds. Resolves false when disabled/failed. */
+  set(key: string, value: string, opts?: { exSeconds?: number }): Promise<boolean>;
+  del(key: string): Promise<boolean>;
+  /** Atomic increment; returns the new value, or null when disabled/failed. */
+  incr(key: string): Promise<number | null>;
+  /**
+   * Run a Lua script atomically over `keys` with `args` (the Redis EVAL command), and return its reply.
+   *
+   * Added for the demo mint's rate limit (src/lib/api/redisRateLimit.ts): the increment and the expiry that bounds it
+   * have to be one round trip, because a counter written without its TTL blocks that key for ever. Null when the
+   * adapter is disabled or the call fails, the same fail-open contract as every other method here.
+   *
+   * Named runScript rather than after the command itself: scripts/test-xss-csp-ai-uploads.ts fails the build on any
+   * occurrence of the client-side sink names in src/, and the command's name is one of them. The audit is right to be
+   * blunt, so the fix is a name rather than a weaker guard.
+   */
+  runScript(script: string, keys: string[], args: Array<string | number>): Promise<unknown>;
+  /** True when a real backend is configured (not when it is merely reachable). */
+  isEnabled(): boolean;
+}
+
+/** Observability is best-effort too: a failing hook must not break fail-open reads. */
+function notifyError(hook: ((err: unknown) => void) | undefined, err: unknown): void {
+  try {
+    // A void callback can still be async. Observe its rejection without waiting
+    // for telemetry, which must never delay the cache miss/no-op response.
+    void Promise.resolve(hook?.(err)).catch(() => {});
+  } catch { /* Preserve the adapter's miss/no-op contract. */ }
+}
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+export interface RedisOptions {
+  url?: string;
+  token?: string;
+  fetchImpl?: FetchLike;
+  onError?: (err: unknown) => void;
+}
+
+class NoopRedis implements RedisAdapter {
+  async get(): Promise<string | null> { recordCacheOutcome("redis", "noop"); return null; }
+  async set(): Promise<boolean> { return false; }
+  async del(): Promise<boolean> { return false; }
+  async incr(): Promise<number | null> { return null; }
+  async runScript(): Promise<unknown> { return null; }
+  isEnabled(): boolean { return false; }
+}
+
+class UpstashRestRedis implements RedisAdapter {
+  private readonly base: string;
+  private readonly token: string;
+  private readonly fetchImpl: FetchLike;
+  private readonly onError?: (err: unknown) => void;
+
+  constructor(opts: Required<Pick<RedisOptions, "url" | "token">> & RedisOptions) {
+    this.base = opts.url.replace(/\/+$/, "");
+    this.token = opts.token;
+    this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.onError = opts.onError;
+  }
+
+  isEnabled(): boolean { return true; }
+
+  // Per-call outcome (no shared instance state): concurrent calls on one adapter cannot see each other's failure.
+  private async callOutcome(args: Array<string | number>): Promise<{ result: unknown; failed: boolean }> {
+    try {
+      const path = args.map((a) => encodeURIComponent(String(a))).join("/");
+      const res = await this.fetchImpl(`${this.base}/${path}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+      if (!res.ok) throw new Error(`redis HTTP ${res.status}`);
+      const body = (await res.json()) as { result?: unknown; error?: string };
+      if (body.error) throw new Error(`redis error: ${body.error}`);
+      return { result: body.result ?? null, failed: false };
+    } catch (err) {
+      notifyError(this.onError, err);
+      return { result: null, failed: true };
+    }
+  }
+
+  private async call(args: Array<string | number>): Promise<unknown> {
+    return (await this.callOutcome(args)).result;
+  }
+
+  async get(key: string): Promise<string | null> {
+    const { result: r, failed } = await this.callOutcome(["GET", key]);
+    // A failed call and a plain miss both return null; the error hook already counted the failure.
+    if (typeof r === "string") { recordCacheOutcome("redis", "hit"); return r; }
+    recordCacheOutcome("redis", failed ? "error" : "miss");
+    return null;
+  }
+
+  async set(key: string, value: string, opts?: { exSeconds?: number }): Promise<boolean> {
+    const args: Array<string | number> = ["SET", key, value];
+    if (opts?.exSeconds && Number.isSafeInteger(opts.exSeconds) && opts.exSeconds > 0) {
+      args.push("EX", opts.exSeconds);
+    }
+    return (await this.call(args)) === "OK";
+  }
+
+  async del(key: string): Promise<boolean> {
+    const r = await this.call(["DEL", key]);
+    return typeof r === "number" && r >= 0;
+  }
+
+  async incr(key: string): Promise<number | null> {
+    const r = await this.call(["INCR", key]);
+    // REST proxies may encode integers as strings. Reject coercible non-integer
+    // syntax and values JS cannot represent exactly rather than invent a count.
+    if (typeof r === "string" && !/^-?\d+$/.test(r)) return null;
+    const n = typeof r === "string" ? Number(r) : r;
+    return typeof n === "number" && Number.isSafeInteger(n) ? n : null;
+  }
+
+  async runScript(script: string, keys: string[], args: Array<string | number>): Promise<unknown> {
+    // Upstash's REST shape: the EVAL command, then <script> <numkeys> <key...> <arg...>, one path segment each. A script is a few
+    // hundred characters, well inside the URL bound, and the adapter's own encoder handles the quotes and newlines.
+    return this.call(["EVAL", script, keys.length, ...keys, ...args]);
+  }
+}
+
+/**
+ * Resolve the process-wide adapter. Noop unless BOTH env vars are set;
+ * the result is memoized per env configuration (tests construct their own).
+ */
+let memo: { url: string; token: string; adapter: RedisAdapter } | null = null;
+
+/**
+ * The Noop fallback is silent by design (a missing cache must never break a request), and that silence has cost real
+ * time: measured live 17 Dec, five cold flag reads at 245-369ms inside 26 seconds while a 300s shared TTL was
+ * deployed, because nothing anywhere said the shared cache was off. One line per process is enough to stop that
+ * happening again without turning an optional dependency into an error.
+ */
+let warnedNoop = false;
+
+function warnNoopOnce(): void {
+  if (warnedNoop) return;
+  warnedNoop = true;
+  try {
+    console.warn(
+      "[cache] UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN are not both set: the shared caches "
+      + "(flag overrides, stats, ranking pool, shared responses) are OFF and every read takes its miss path.",
+    );
+  } catch {
+    /* a log must never break a cache lookup */
+  }
+}
+
+/** Test helper: allow the one-time warning to fire again in the next case. */
+export function _resetRedisNoopWarningForTests(): void {
+  warnedNoop = false;
+}
+
+export function getRedis(opts: RedisOptions = {}): RedisAdapter {
+  const url = opts.url ?? process.env.UPSTASH_REDIS_REST_URL;
+  const token = opts.token ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) {
+    warnNoopOnce();
+    return new NoopRedis();
+  }
+  if (!opts.fetchImpl && !opts.onError && memo && memo.url === url && memo.token === token) {
+    return memo.adapter;
+  }
+  const adapter = new UpstashRestRedis({ ...opts, url, token });
+  if (!opts.fetchImpl && !opts.onError) memo = { url, token, adapter };
+  return adapter;
+}
+
+/** Test helper: drop the memoized adapter. */
+export function resetRedisForTests(): void {
+  memo = null;
+}

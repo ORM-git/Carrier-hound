@@ -1,0 +1,58 @@
+{
+  "scoreVersion": 19,
+  "captured_at": "2026-11-25T00:00:00Z",
+  "dists": {
+    "fe-senior-remote": {
+      "n": 16,
+      "mean": 25.42,
+      "p10": 0,
+      "p50": 20.790000000000003,
+      "p90": 73.63125000000002,
+      "labels": {
+        "high": 1,
+        "good": 2,
+        "moderate": 1,
+        "low": 12
+      }
+    },
+    "data-mid-berlin": {
+      "n": 16,
+      "mean": 22.32,
+      "p10": 0,
+      "p50": 26.334000000000003,
+      "p90": 43.659000000000006,
+      "labels": {
+        "high": 0,
+        "good": 1,
+        "moderate": 3,
+        "low": 12
+      }
+    },
+    "entry-any": {
+      "n": 16,
+      "mean": 25.82,
+      "p10": 0,
+      "p50": 24.4035,
+      "p90": 51.975,
+      "labels": {
+        "high": 0,
+        "good": 1,
+        "moderate": 2,
+        "low": 13
+      }
+    },
+    "empty-profile": {
+      "n": 16,
+      "mean": 0,
+      "p10": 0,
+      "p50": 0,
+      "p90": 0,
+      "labels": {
+        "high": 0,
+        "good": 0,
+        "moderate": 0,
+        "low": 16
+      }
+    }
+  }
+}

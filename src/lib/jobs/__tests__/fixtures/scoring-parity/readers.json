@@ -1,0 +1,57 @@
+[
+  {
+    "id": "no-resume",
+    "why": "The scorer must return null, not a number. A reader with no resume has no score at all - this is the shape a guest and a brand-new signup both have, and it is the case that decides whether the feed is ranked or recency-ordered.",
+    "answers": { "resumeProfile": null, "preferredSkills": [] }
+  },
+  {
+    "id": "resume-no-skills",
+    "why": "A resume that lists no skills: the skills part must come back null (notStated), not 0. If it came back 0 the reader would be ranked below every row they could actually match.",
+    "answers": {
+      "resumeProfile": { "title": "Senior Backend Engineer", "yearsExperience": 8, "skills": [], "industries": ["Software"] },
+      "preferredSkills": []
+    }
+  },
+  {
+    "id": "resume-every-part-stated",
+    "why": "The control: skills, experience, seniority and industry all stated on both sides, so every part contributes and the total is the sum of the parts.",
+    "answers": {
+      "resumeProfile": {
+        "title": "Senior Backend Engineer",
+        "yearsExperience": 8,
+        "skills": ["Go", "PostgreSQL", "Kubernetes"],
+        "industries": ["Software"]
+      },
+      "preferredSkills": ["Go"]
+    }
+  },
+  {
+    "id": "resume-no-industry",
+    "why": "Industry absent on the READER's side while the job states one: the industry part is null and must not count against the row.",
+    "answers": {
+      "resumeProfile": { "title": "Data Engineer", "yearsExperience": 5, "skills": ["Python", "SQL"], "industries": [] },
+      "preferredSkills": []
+    }
+  },
+  {
+    "id": "resume-junior",
+    "why": "A junior reader against the same corpus: the seniority part has to move the order, and a row far above the reader's level is the eligibility case rather than a low score.",
+    "answers": {
+      "resumeProfile": { "title": "Backend Engineer", "yearsExperience": 1, "skills": ["Go", "Python"], "industries": ["Software"] },
+      "preferredSkills": []
+    }
+  },
+  {
+    "id": "resume-preferred-skills",
+    "why": "Preferred skills are a separate band from resume skills, so a row carrying one must beat an otherwise identical row that does not.",
+    "answers": {
+      "resumeProfile": {
+        "title": "Backend Engineer",
+        "yearsExperience": 5,
+        "skills": ["Go"],
+        "industries": ["Software"]
+      },
+      "preferredSkills": ["Kubernetes", "Terraform"]
+    }
+  }
+]

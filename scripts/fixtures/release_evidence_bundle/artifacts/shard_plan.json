@@ -1,0 +1,200 @@
+{
+  "contract_version": "ingest-scale-plan-v1",
+  "proposal_contract_version": "verified-board-pipeline-v1",
+  "policy": {
+    "shard_size": 50,
+    "stale_after_hours": 72,
+    "freshness_lag_hours": 48,
+    "duplicate_rate_threshold": 0.3,
+    "expected_countries": [],
+    "expected_occupations": [],
+    "completed_shards": [],
+    "retry": {
+      "max_attempts": 3,
+      "retry_on": [
+        "429",
+        "5xx",
+        "transport_error"
+      ],
+      "never_retry_on": [
+        "404"
+      ],
+      "backoff": "exponential",
+      "base_delay_seconds": 2.0,
+      "cooldown_seconds_after_429": 300,
+      "honor_retry_after": true
+    },
+    "reference_time": "2026-11-30T12:00:00Z"
+  },
+  "requests_made": 0,
+  "alerts_sent": false,
+  "enabled": false,
+  "note": "Plan only: no board is enabled, no request made, no alert sent, no registry or workflow change.",
+  "shards": [
+    {
+      "shard_id": "ashby-001-0c6be205bb",
+      "provider": "ashby",
+      "size": 1,
+      "board_keys": [
+        "ashby:societedemo"
+      ]
+    },
+    {
+      "shard_id": "greenhouse-001-b5818514ef",
+      "provider": "greenhouse",
+      "size": 1,
+      "board_keys": [
+        "greenhouse:acmerobotics"
+      ]
+    }
+  ],
+  "remaining_shards": [
+    "ashby-001-0c6be205bb",
+    "greenhouse-001-b5818514ef"
+  ],
+  "entries": [
+    {
+      "board_key": "ashby:societedemo",
+      "board_id": "ashby:societedemo",
+      "provider": "ashby",
+      "token": "societedemo",
+      "shard_id": "ashby-001-0c6be205bb",
+      "order": 0,
+      "reason": "verified_proposal",
+      "health_state": "never_seen",
+      "conditional_get": {
+        "enabled": false,
+        "reason": "provider_policy_not_supported"
+      },
+      "cadence": "unchanged",
+      "provenance": {
+        "source_row": 5,
+        "source_version": "sheet-fixture-v1",
+        "company_name": "Société Démo",
+        "evidence_hash": "b152f75cdea99861baccbd9c868e3ca7bd5c11daac493d5ae248db1d60397b1d",
+        "proposal_contract_version": "verified-board-pipeline-v1",
+        "wave": 1,
+        "checked_at": "2026-11-30T00:00:00Z"
+      }
+    },
+    {
+      "board_key": "greenhouse:acmerobotics",
+      "board_id": "greenhouse:acmerobotics",
+      "provider": "greenhouse",
+      "token": "acmerobotics",
+      "shard_id": "greenhouse-001-b5818514ef",
+      "order": 1,
+      "reason": "verified_proposal",
+      "health_state": "never_seen",
+      "conditional_get": {
+        "enabled": true,
+        "evidence": "fetch_greenhouse captures ETag/Last-Modified via conditional_state (fetchers.py)"
+      },
+      "cadence": "unchanged",
+      "provenance": {
+        "source_row": 2,
+        "source_version": "sheet-fixture-v1",
+        "company_name": "Acme Robotics",
+        "evidence_hash": "9add78200b20868382e739d51fcad09725814bf0d390b189c484377c5fcba180",
+        "proposal_contract_version": "verified-board-pipeline-v1",
+        "wave": 1,
+        "checked_at": "2026-11-30T00:00:00Z"
+      }
+    }
+  ],
+  "unplanned": [],
+  "board_outcomes": [
+    {
+      "board_key": "ashby:societedemo",
+      "provider": "ashby",
+      "source": "ashby:societedemo",
+      "complete_board": false,
+      "rows_seen": 1,
+      "rows_valid": 1,
+      "schema_mapping_version": "ashby-map-v2",
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "outcome": "incomplete",
+      "state": "incomplete",
+      "reason": "partial_board",
+      "cleanup_authorized": false,
+      "cleanup_reason": "partial_board"
+    },
+    {
+      "board_key": "greenhouse:acmerobotics",
+      "provider": "greenhouse",
+      "source": "greenhouse:acmerobotics",
+      "complete_board": true,
+      "rows_seen": 14,
+      "rows_valid": 14,
+      "schema_mapping_version": "greenhouse-map-v3",
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "outcome": "complete",
+      "state": "completed",
+      "reason": null,
+      "cleanup_authorized": true,
+      "cleanup_reason": "complete_board_full_coverage"
+    },
+    {
+      "board_key": "greenhouse:thoughtworks",
+      "provider": "greenhouse",
+      "source": "greenhouse:thoughtworks",
+      "complete_board": null,
+      "rows_seen": null,
+      "rows_valid": null,
+      "schema_mapping_version": null,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "outcome": "not_found_warning",
+      "state": "warning",
+      "reason": "not_found_warning",
+      "cleanup_authorized": false,
+      "cleanup_reason": "not_found_warning"
+    }
+  ],
+  "fetch_metrics": {
+    "boards_with_events": 3,
+    "boards_complete": 1,
+    "rows_seen": 15,
+    "rows_valid": 15
+  },
+  "arrival_metrics": {
+    "boards_with_arrivals": 1,
+    "new_jobs": 9,
+    "reposts": 4,
+    "duplicates": 1
+  },
+  "alerts": [
+    {
+      "kind": "board_not_found",
+      "subject": "greenhouse:thoughtworks",
+      "severity": "warning",
+      "value": 404,
+      "threshold": null,
+      "evidence": {
+        "reason": "404 from the board; warning only"
+      },
+      "sent": false
+    },
+    {
+      "kind": "duplicate_repost_rate",
+      "subject": "greenhouse:acmerobotics",
+      "severity": "warning",
+      "value": 0.3571,
+      "threshold": 0.3,
+      "evidence": {
+        "new_jobs": 9,
+        "reposts": 4,
+        "duplicates": 1
+      },
+      "sent": false
+    }
+  ]
+}

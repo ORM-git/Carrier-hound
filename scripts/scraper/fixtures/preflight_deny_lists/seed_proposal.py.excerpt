@@ -1,0 +1,9 @@
+"""Excerpt of scripts/scraper/seed_proposal.py at #883 head fa2e7aed (lines 45-47 and 73), for offline gate tests."""
+
+# Hosts that are profiles or platforms, never a company's own domain.
+_THIRD_PARTY = ("linkedin.com", "facebook.com", "twitter.com", "x.com", "instagram.com", "github.com", "google.com",
+                "wellfound.com", "angel.co", "notion.site", "crunchbase.com", "glassdoor.com", "indeed.com")
+
+
+def _third_party(host: str) -> bool:
+    return any(_on(host, b) for b in _THIRD_PARTY)

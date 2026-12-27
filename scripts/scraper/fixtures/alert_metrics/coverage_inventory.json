@@ -1,0 +1,31 @@
+{
+  "cells": [
+    {
+      "country": "US",
+      "jobs": 40,
+      "occupation": "engineering"
+    },
+    {
+      "country": "US",
+      "jobs": 3,
+      "occupation": "design"
+    },
+    {
+      "country": "IN",
+      "jobs": 0,
+      "occupation": "engineering"
+    },
+    {
+      "country": "IN",
+      "jobs": null,
+      "occupation": "design"
+    },
+    {
+      "country": "DE",
+      "jobs": 5,
+      "occupation": "sales"
+    }
+  ],
+  "contractVersion": "alert-metrics-coverage-inventory-v1",
+  "note": "SYNTHETIC country x occupation inventory; jobs null = unknown cell."
+}

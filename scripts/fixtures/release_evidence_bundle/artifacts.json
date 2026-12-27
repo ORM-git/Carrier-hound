@@ -1,0 +1,87 @@
+{
+  "contract_version": "release-artifact-manifest-v1",
+  "generated_at": "2026-12-02T00:00:00Z",
+  "artifacts": [
+    {
+      "type": "verified_board_proposals",
+      "path": "artifacts/verified_board_proposals.wave_001.json",
+      "producing_pr": 933,
+      "branch": "cm/scraper-verified-board-pipeline",
+      "contract_version": "verified-board-pipeline-v1",
+      "sha256": "a8c38f5069301eb8ad97698d192fa460b2219380033d9b5576745148c2cbe6dd",
+      "status": "PROPOSAL"
+    },
+    {
+      "type": "shard_plan",
+      "path": "artifacts/shard_plan.json",
+      "producing_pr": 937,
+      "branch": "cm/scraper-ingest-scale-plan",
+      "contract_version": "ingest-scale-plan-v1",
+      "sha256": "44dda027512bf17f97e95fefcfe29d7e1593551018ecd7e1279e5998168b816e",
+      "status": "PROPOSAL"
+    },
+    {
+      "type": "coverage_matrix",
+      "path": "artifacts/coverage_matrix.json",
+      "producing_pr": 939,
+      "branch": "cm/scraper-ats-coverage-matrix",
+      "contract_version": "ats-coverage-matrix-v1",
+      "sha256": "2365e29f005d85842e74aacaf2111aa7feaaa6d1b40b39646e06550ff969cf3a",
+      "status": "OFFLINE_EVIDENCE"
+    },
+    {
+      "type": "policy_preflight",
+      "path": "artifacts/policy_preflight.json",
+      "producing_pr": 943,
+      "branch": "cm/scraper-activation-preflight",
+      "contract_version": "scraper-activation-preflight-v1",
+      "sha256": "5f11e590d17719363bbca68e9ff06e6e1df242984e9fb8f7c52aa6b37a8fc3fd",
+      "status": "OFFLINE_EVIDENCE"
+    },
+    {
+      "type": "career_discovery",
+      "path": "artifacts/career_discovery.json",
+      "producing_pr": 944,
+      "branch": "cm/scraper-career-page-discovery",
+      "contract_version": "career-page-discovery-v1",
+      "sha256": "9a9a2628635b7b7a9e057aab8b328f2992e86a02e84767dddb92069f46f29a95",
+      "status": "OFFLINE_EVIDENCE"
+    },
+    {
+      "type": "registry_dry_run",
+      "path": "artifacts/registry_dry_run.plan.json",
+      "producing_pr": 945,
+      "branch": "cm/scraper-registry-dry-run",
+      "contract_version": "registry-dry-run-v1",
+      "sha256": "1cfcd12e10435ff5652c855c2edaf53fdda37a3a9fb86291cf54f984078cdb88",
+      "status": "DRY_RUN_ONLY"
+    },
+    {
+      "type": "rollout_simulation",
+      "path": "artifacts/rollout_simulation.json",
+      "producing_pr": 946,
+      "branch": "cm/scraper-ingest-rollout-simulator",
+      "contract_version": "ingest-rollout-simulation-v1",
+      "sha256": "9b4564fba7e3a8fe66b11e6130028f02ad38de94286ad9d9576d928efcd71bab",
+      "status": "DRY_RUN_ONLY"
+    },
+    {
+      "type": "rollout_alerts",
+      "path": "artifacts/rollout_alerts.json",
+      "producing_pr": 946,
+      "branch": "cm/scraper-ingest-rollout-simulator",
+      "contract_version": "ingest-rollout-simulation-v1",
+      "sha256": "73e9c153634caa66d1aec1df1840952a1fcd3e70c02122ca3a9ddd6815cffcde",
+      "status": "DRY_RUN_ONLY"
+    },
+    {
+      "type": "alert_routing_dry_run",
+      "path": "artifacts/alert_routing.json",
+      "producing_pr": 947,
+      "branch": "cm/scraper-alert-routing-dry-run",
+      "contract_version": "alert-routing-dry-run-v1",
+      "sha256": "8f2738a6751fe037a2c0860887bcf408697e1baa9d11f794e263fe38375a033b",
+      "status": "DRY_RUN_ONLY"
+    }
+  ]
+}

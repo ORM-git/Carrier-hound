@@ -1,0 +1,30 @@
+{
+  "provider": "smartrecruiters",
+  "board": {
+    "token": "acme",
+    "boardUrl": "https://api.smartrecruiters.com/v1/companies/acme/postings",
+    "sourceRow": "company_seeds.json#smartrecruiters:acme"
+  },
+  "expectedPageCount": 2,
+  "pages": [
+    {
+      "index": 0,
+      "httpStatus": 200,
+      "body": {
+        "totalFound": 3,
+        "offset": 0,
+        "limit": 2,
+        "content": [
+          {
+            "id": "a1",
+            "name": "Role a1"
+          },
+          {
+            "id": "a2",
+            "name": "Role a2"
+          }
+        ]
+      }
+    }
+  ]
+}

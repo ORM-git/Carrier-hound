@@ -1,0 +1,64 @@
+name: Daily Candidate Matching & Digest Cron
+
+on:
+  schedule:
+    # Runs daily at 03:00 AM IST (21:30 UTC)
+    - cron: '30 21 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run in dry-run mode (no writes to Supabase)'
+        required: false
+        type: boolean
+        default: false
+      min_score:
+        description: 'Minimum match percentage threshold (e.g. 60)'
+        required: false
+        type: string
+        default: '60'
+      window_days:
+        description: 'Scanned window in days for active jobs (default: 14)'
+        required: false
+        type: string
+        default: '14'
+
+permissions:
+  contents: read
+
+jobs:
+  daily-digest:
+    name: Compute Match Scores & Queue Daily Digests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Execute Daily Digest Cron
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: |
+          ARGS=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry"
+          fi
+          if [ -n "${{ github.event.inputs.min_score }}" ]; then
+            ARGS="$ARGS --min-score=${{ github.event.inputs.min_score }}"
+          fi
+          if [ -n "${{ github.event.inputs.window_days }}" ]; then
+            ARGS="$ARGS --window-days=${{ github.event.inputs.window_days }}"
+          fi
+          echo "Executing: npx tsx scripts/daily-digest-cron.ts $ARGS"
+          npx tsx scripts/daily-digest-cron.ts $ARGS

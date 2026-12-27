@@ -1,0 +1,78 @@
+name: AI job enrichment (manual, dry-run by default)
+
+# Fills missing job fields from the description, stated values only.
+# No schema change, no new secret: it reuses the Supabase service key and GROQ_API_KEY the
+# scheduled workflows already have. GROQ_API_KEYS is optional, for more than one key.
+#
+# Default is a dry run of 300 rows: it reads, calls the model, validates the evidence and reports,
+# but writes nothing. Turn write on only when the fill rate on a sample has been read.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Country code to enrich (IN first)'
+        required: false
+        default: 'IN'
+      field:
+        description: 'salary or seniority'
+        required: false
+        default: 'salary'
+      limit:
+        description: 'Rows this run'
+        required: false
+        default: '300'
+      write:
+        description: 'Write to the database (true/false)'
+        required: false
+        default: 'false'
+
+concurrency:
+  group: enrich-jobs
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  enrich:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # No npm install: the script uses node builtins and global fetch only.
+      - name: Self test
+        run: node scripts/enrich-jobs.mjs --self-test
+
+      - name: Enrich
+        env:
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          set -euo pipefail
+          FLAG=""
+          if [ "${{ inputs.write }}" = "true" ]; then FLAG="--write"; fi
+          node scripts/enrich-jobs.mjs \
+            --scope="${{ inputs.scope }}" \
+            --field="${{ inputs.field }}" \
+            --limit="${{ inputs.limit }}" \
+            --report=/tmp/enrich-report.json \
+            --ledger=/tmp/enrich-ledger.jsonl \
+            $FLAG
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enrich-report-${{ github.run_id }}
+          path: |
+            /tmp/enrich-report.json
+            /tmp/enrich-ledger.jsonl
+          if-no-files-found: warn

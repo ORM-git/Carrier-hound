@@ -1,0 +1,113 @@
+name: Category backfill (manual, dry-run by default)
+
+# Re-derives jobs.category with the classifier ingest actually calls (scripts/backfill-job-category.ts), so a rule
+# fix can reach the rows that were stored before it. Two things this job exists to prevent:
+#
+# - A pass with no record. The script writes its CSV BEFORE the update it describes, and the run itself is recorded
+#   in public.category_rewrite_runs (script + commit, mode, rows considered, rows changed, counts before and after).
+#   On 13 Dec a 28,600-row drop in 'other' could not be attributed because nothing wrote such a record.
+# - A wave nobody measured. Default is a dry run; write mode needs confirm = WRITE, a row limit, and a CSV artifact
+#   this job uploads so the rows can be read afterwards. Run waves small and read the counts between them.
+#
+# --from names the stored category to re-derive. Default 'other'. A split (program-management on 12 Dec) leaves rows
+# behind in the category they used to belong to, and those rows are not in 'other' at all.
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'Stored category to re-derive (other, product, devops, ...)'
+        required: true
+        default: 'other'
+        type: string
+      mode:
+        description: 'dry-run reads and counts only; write updates rows'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - write
+      confirm:
+        description: 'Type WRITE to allow write mode'
+        required: false
+        default: ''
+        type: string
+      limit:
+        description: 'Rows to process this wave (1-100000)'
+        required: true
+        default: '2000'
+        type: string
+      to:
+        description: 'Optional: the only destination this wave may write (for a split, e.g. program-management)'
+        required: false
+        default: ''
+        type: string
+      start_after:
+        description: 'Resume after this id (from the previous wave output)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: category-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    name: Category backfill (${{ inputs.from }}, ${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Validate inputs
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          LIMIT: ${{ inputs.limit }}
+          FROM: ${{ inputs.from }}
+        run: |
+          if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || (( LIMIT < 1 || LIMIT > 100000 )); then echo "::error::limit must be 1..100000"; exit 2; fi
+          if ! [[ "$FROM" =~ ^[a-z0-9-]+$ ]]; then echo "::error::from must be a category slug"; exit 2; fi
+          if [[ "$MODE" == "write" && "$CONFIRM" != "WRITE" ]]; then echo "::error::write mode needs confirm = WRITE"; exit 2; fi
+
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run category backfill
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          MODE: ${{ inputs.mode }}
+          FROM: ${{ inputs.from }}
+          LIMIT: ${{ inputs.limit }}
+          START_AFTER: ${{ inputs.start_after }}
+          TO: ${{ inputs.to }}
+        run: |
+          args=(--from "$FROM" --limit "$LIMIT" --csv "category-backfill-${FROM}-${MODE}.csv")
+          if [[ -n "$START_AFTER" ]]; then args+=(--start-after "$START_AFTER"); fi
+          if [[ -n "$TO" ]]; then args+=(--to "$TO"); fi
+          if [[ "$MODE" == "write" ]]; then args+=(--apply); fi
+          npx tsx scripts/backfill-job-category.ts "${args[@]}"
+
+      - name: Upload the audit CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: category-backfill-${{ inputs.from }}-${{ inputs.mode }}
+          path: category-backfill-*.csv
+          if-no-files-found: warn
+          retention-days: 30

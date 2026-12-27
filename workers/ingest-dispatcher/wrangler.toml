@@ -1,0 +1,31 @@
+name = "carrier-hound-ingest-dispatcher"
+main = "src/index.ts"
+compatibility_date = "2024-01-01"
+
+[triggers]
+# Ticks exactly on the minutes the workflows declare: :17 (ingest light), :20 (python-ingest),
+# :30 (source health at 04:30 and 12:30).
+# 20 Dec 2026: :20 was missing while DECLARED_FIRES carried a minute-20 python fire, so that fire could
+# never run - a declared fire nobody ticked. This file only takes effect on redeploy.
+# 20 Dec 2026, row 201: :0 and :47 were also listed. Neither matches any declared fire, so both were
+# no-op wakes - and a no-op wake cannot catch up a missed dispatch either, because firesAt() matches the
+# tick's own minute and hour exactly. The drift test in test/index.test.ts now requires this list and
+# DECLARED_FIRES to agree in both directions, so a minute that serves nothing fails it.
+crons = ["17,20,30 * * * *"]
+
+[vars]
+REPO_OWNER = "ORM-git"
+REPO_NAME = "Carrier-hound"
+TARGET_BRANCH = "main"
+# A fire is considered already served when any run of that workflow was created this many minutes
+# before it. Wide enough to absorb GitHub's own delayed delivery, narrow enough that the next fire
+# is still a separate decision.
+IDEMPOTENCY_MINUTES = "20"
+# Off until ingest.yml's guard reads the fire input. See README: a dispatch without it runs the full
+# 12-shard profile and skips the DB-connection pre-flight, so light fires must not be dispatched yet.
+LIGHT_FIRES_ENABLED = "false"
+
+# Secrets (npx wrangler secret put <NAME>):
+# - GITHUB_TOKEN: fine-grained PAT, only ORM-git/Carrier-hound, permission "Actions: Read and write".
+# - DISPATCH_WEBHOOK_URL (optional): receives one JSON line per due fire, for a visible record.
+# - SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY (optional): writes a row to public.error_events per due fire.

@@ -1,0 +1,371 @@
+name: Python Job Ingestion (every 6 hours)
+
+# Runs the Python master ingestion (scripts/scraper/run_ingestion.py) as two independent cohorts:
+# non-workday (every other source) and workday. Each cohort is its own run with its own report and its own
+# failed-source write guard, so a throttled Workday tenant no longer blocks healthy non-Workday writes, and
+# a failed non-Workday board never blocks Workday. The run is green only when every cohort is green.
+#
+# The TypeScript pipeline (ingest.yml, :17 light fires and a 20:00 UTC full run) is a separate ingester; this one sits
+# at :20 on the 6-hour marks so it does not collide with it, and
+# has its own concurrency group (python-ingest-pipeline), so it never blocks the hourly ingest.yml. The cohorts run
+# one after the other (max-parallel: 1) and a failure in one never cancels the other (fail-fast: false).
+#
+# Safety: inside each cohort the runner's guard is untouched. If any of that cohort's sources fails, the
+# runner withholds every database write (company sync included) and all expiry for that cohort and exits 1.
+# Workday is partial coverage and never expires jobs. Workday is isolated per board instead: a 429/timeout/
+# malformed board writes nothing while completed boards still write; per-board cooldowns (Retry-After honoured
+# across runs) and fair rotation live in a JSON state file carried between runs by actions/cache (no DB table).
+# Only write-production-expire runs save that state; dry runs restore it read-only. A Workday write run in which
+# every board was deferred (nothing written) exits 3, so the job is not green and does not count as fresh.
+on:
+  schedule:
+    # 00:20, 06:20, 12:20, 18:20 UTC: both cohorts, write + production + expire (unchanged authority).
+    # Owner 11 Dec 2026: was every 4 hours at :47 (02:47, 06:47, 10:47, 14:47, 18:47, 22:47 UTC). Cut to every 6 hours
+    # and moved off the :47 slot so it stops landing near the TypeScript ingest's :17 light fires, because the box that
+    # serves the app was at 2.69 GB committed memory (SEVERE) with high system CPU and iowait and the two ingesters
+    # share its database. Authority, cohorts and guards are unchanged: only when it runs.
+    - cron: '20 0-23/6 * * *'
+  workflow_dispatch:
+    inputs:
+      cohort:
+        description: 'Which cohort(s) to run'
+        type: choice
+        options: [both, non-workday, workday]
+        default: both
+      mode:
+        description: 'dry-run fetches and reports only. write-production-expire writes to the production DB and may expire jobs.'
+        type: choice
+        options: [dry-run, write-production-expire]
+        default: dry-run
+      confirm:
+        description: 'Only for write-production-expire: type exactly WRITE PRODUCTION AND EXPIRE'
+        type: string
+        default: ''
+      watchdog:
+        description: 'Set to true if dispatched by scheduled watchdog catch-up'
+        type: boolean
+        default: false
+
+concurrency:
+  # Own group (owner 5 Dec 2026: ingest.yml runs hourly and must not wait behind this 4-hourly run). Python runs
+  # never overlap each other; in-progress runs are never cancelled.
+  #
+  # The 5 Dec decision also let ingest.yml (the TypeScript ingester) run AT THE SAME TIME, and that part stands:
+  # the TypeScript fire occupies about 100 minutes of every 120, so a global cross-lane fire guard would skip 6 of 6
+  # Python fires and 3 of 8 TypeScript fires in a day (measured 24 Dec over the previous 24 hours). The lanes are
+  # supposed to overlap in time.
+  #
+  # What that decision's reasons did NOT cover, corrected 24 Dec 2026: it argued safety on three grounds - expiry
+  # here is per board and only after 72h without being seen, rows are keyed per source with a unique
+  # (source, source_job_id), and a same-row write only waits on the row lock - and all three are about expiry,
+  # identity and locking. None of them is about two lanes writing DIFFERENT CONTENT to the same row, which is what
+  # happens: on 24 Dec this lane fetched greenhouse:airbnb (198 rows) and greenhouse:figma (152) minutes after the
+  # TypeScript run had written them, found every one of the 350 rows different, and rewrote them - while its own two
+  # earlier runs that day updated 0 rows on both boards. Whichever lane finishes last decides what a job says, so the
+  # row a reader sees depends on scheduling.
+  #
+  # So boards are now claimed across lanes before they are fetched: table public.ingest_source_claims, functions
+  # ingest_claim_sources / ingest_release_sources, migration 20261224d, both lanes' halves behind
+  # INGEST_SOURCE_CLAIMS. That removes the concurrent write; the alternating rewrite on successive visits still needs
+  # a cadence rule, and the table already carries last_visited_at / last_visited_lane for it.
+  group: python-ingest-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    name: Validate run plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cohorts: ${{ steps.plan.outputs.cohorts }}
+      expect: ${{ steps.plan.outputs.expect }}
+      mode: ${{ steps.plan.outputs.mode }}
+      skip: ${{ steps.gate.outputs.skip }}
+      skip_reason: ${{ steps.gate.outputs.skip_reason }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Watchdog admission gate
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          IS_WATCHDOG: ${{ inputs.watchdog }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          TARGET_COHORT: ${{ inputs.cohort }}
+          CADENCE_MINUTES: "240"
+          OVERDUE_GRACE_MINUTES: "45"
+          ATTEMPT_COOLDOWN_MINUTES: "45"
+        run: python -m scripts.scraper.watchdog_gate
+
+      - name: Validate inputs
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          IS_WATCHDOG: ${{ inputs.watchdog }}
+          SKIP: ${{ steps.gate.outputs.skip }}
+          SKIP_REASON: ${{ steps.gate.outputs.skip_reason }}
+          ADMITTED_COHORTS: ${{ steps.gate.outputs.admitted_cohorts }}
+          IN_COHORT: ${{ inputs.cohort }}
+          IN_MODE: ${{ inputs.mode }}
+          IN_CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if [ "${SKIP:-false}" = "true" ]; then
+            echo "cohorts=[]" >> "$GITHUB_OUTPUT"
+            echo "expect=" >> "$GITHUB_OUTPUT"
+            echo "mode=skipped" >> "$GITHUB_OUTPUT"
+            echo "Watchdog run skipped: ${SKIP_REASON:-redundant catch-up within cooldown}"
+            exit 0
+          fi
+          if [ "$EVENT" = "schedule" ]; then
+            cohort=both
+            mode=write-production-expire
+          else
+            cohort="$IN_COHORT"
+            mode="$IN_MODE"
+          fi
+          if [ "$IS_WATCHDOG" = "true" ] && [ -n "${ADMITTED_COHORTS:-}" ] && [ "$ADMITTED_COHORTS" != "[]" ]; then
+            cohorts="$ADMITTED_COHORTS"
+            if [ "$cohorts" = '["non-workday","workday"]' ] || [ "$cohorts" = '["workday","non-workday"]' ]; then
+              expect='non-workday,workday'
+            elif [ "$cohorts" = '["non-workday"]' ]; then
+              expect='non-workday'
+            elif [ "$cohorts" = '["workday"]' ]; then
+              expect='workday'
+            else
+              expect='non-workday,workday'
+            fi
+          else
+            case "$cohort" in
+              both) cohorts='["non-workday","workday"]'; expect='non-workday,workday' ;;
+              non-workday|workday) cohorts="[\"$cohort\"]"; expect="$cohort" ;;
+              *) echo "::error title=Invalid input::cohort must be both, non-workday or workday"; exit 2 ;;
+            esac
+          fi
+          case "$mode" in
+            dry-run) ;;
+            write-production-expire)
+              if [ "$EVENT" != "schedule" ] && [ "$IN_CONFIRM" != "WRITE PRODUCTION AND EXPIRE" ]; then
+                echo "::error title=Write not confirmed::type exactly WRITE PRODUCTION AND EXPIRE in the confirm input to write"
+                exit 2
+              fi ;;
+            *) echo "::error title=Invalid input::mode must be dry-run or write-production-expire"; exit 2 ;;
+          esac
+          {
+            echo "cohorts=$cohorts"
+            echo "expect=$expect"
+            echo "mode=$mode"
+          } >> "$GITHUB_OUTPUT"
+          echo "Plan: event=$EVENT cohort=$cohort mode=$mode watchdog=$IS_WATCHDOG"
+
+  ingest:
+    name: Python ingestion [${{ matrix.cohort }}] (${{ needs.plan.outputs.mode }})
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        cohort: ${{ fromJSON(needs.plan.outputs.cohorts) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: scripts/scraper/requirements.txt
+
+      - name: Install scraper requirements
+        run: pip install -r scripts/scraper/requirements.txt
+
+      - name: Restore Workday cooldown state
+        if: matrix.cohort == 'workday'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ingest-state/workday-sources.json
+          key: workday-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: workday-state-
+
+      - name: Workday profile for this fire
+        id: workday_profile
+        # Owner rule: big at night, small by day, and skip when the database is busy. The night profile belongs to the
+        # night fire only, and a manual dispatch must never inherit it - so the gate is the event plus the hour, never
+        # the cohort, and never a flag someone can pass.
+        #
+        # Why the hour window is 00-03Z and not exactly 00: fires in this repository arrive late. The 12:20Z slot on
+        # 23 Dec ran at 14:07Z, and source-health's own notes record slots arriving 6-17 hours late. An exact-hour gate
+        # would miss the night fire whenever it slipped, which is most nights. The cost of the window is that an
+        # evening fire delayed by five hours could inherit the night profile - and it would then be running at night
+        # against an idle database, which is the case the profile exists for.
+        #
+        # What the numbers are: the cron is '20 0-23/6', so four fires a day at 00:20, 06:20, 12:20 and 18:20Z. The
+        # 00:20Z fire is the night one (hour 00 of the 00-03 window, 20 boards / 9000s); the other three are day fires
+        # at 12 boards / 2400s each. That is 56 boards attempted a day against 74, so a full rotation takes ~1.3 days.
+        # It is a projection and it is conditional: it holds only if a refused board stops spending its whole budget in
+        # backoff, which is what the no-header path is for. The 120s tenant spacing, not the run budget, is what bounds
+        # board starts - 12 starts is 1,440s of the 2,400s day budget, and 20 a night is 2,400s of 9,000s.
+        run: |
+          max_boards=12
+          run_budget=2400
+          hour=""
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            hour=$(date -u +%H)
+            case "$hour" in
+              00|01|02|03) max_boards=20; run_budget=9000 ;;
+            esac
+          fi
+          echo "max_boards=$max_boards" >> "$GITHUB_OUTPUT"
+          echo "run_budget=$run_budget" >> "$GITHUB_OUTPUT"
+          echo "Workday profile: max_boards=$max_boards run_budget=${run_budget}s (event=${{ github.event_name }} hour=${hour:-n/a}Z)"
+
+      - name: Run ingestion
+        id: run
+        env:
+          COHORT: ${{ matrix.cohort }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          # Owner order 11 Dec: the python writer sends only the columns whose stored value changed, so an
+          # update that touches no indexed column is a HOT update. Read from a repository variable, not
+          # hardcoded, so turning it off is a variable change and needs no deploy.
+          INGEST_DIFF_WRITES: ${{ vars.INGEST_DIFF_WRITES }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).
+          WORKDAY_STATE_PATH: .ingest-state/workday-sources.json
+          # Workday answered 429 to 59 of 68 requests on 10 Dec, and 9 of 10 boards spent their whole page
+          # budget on it. A 429 is the service asking for a lower rate, so the run asks for less per board: two
+          # pages each and the widest tenant spacing the runner allows, spread over twelve boards a fire. This is a
+          # load decision, not a way past a block: a real per-IP bot block answers 403, and no amount of spacing
+          # gets through one. The cohort still exits 1 when it fails and still raises the cron alert.
+          # The page cap is a coverage cut, not a rate-limit note, and it is not free. WORKDAY_PAGE_SIZE is 20,
+          # so two pages cap a board at 40 postings where five pages reached 100. fetch_workday_cxs returns those
+          # 40 with pagination_complete false and does not raise, so the board still counts as completed, writes
+          # its 40 jobs, and is not revisited until its rotation comes round again: postings 41 and beyond
+          # silently stop being ingested. Raising max_pages is the only thing that brings them back.
+          # Cost, stated plainly: 74 Workday boards at 12 a day fire and 20 at the night fire is 56 boards a day
+          # against a four-fire cron ('20 0-23/6'), so a full rotation takes about 1.3 days instead of 6.
+          # Cap and budget come from the profile step above: 12 boards / 2400s by day, 20 / 9000s for the night
+          # fire. The day cap moved from 3 to 12 on 25 Dec (owner, via main): the lane was being refused at 93.5%
+          # (29 of 31 requests answered 429 on the reference run), a refused board spent its whole 180s budget in
+          # backoff and yielded nothing, and 71 of 74 boards never got an attempt. Raising the cap lowers the load
+          # rather than raising it, because one attempt per board once the no-header path lands takes requests per
+          # run from 31 to about 12-14.
+          WORKDAY_MAX_BOARDS_PER_RUN: ${{ steps.workday_profile.outputs.max_boards }}
+          WORKDAY_MAX_PAGES_PER_BOARD: '2'
+          WORKDAY_TENANT_SPACING_SECONDS: '120'
+          WORKDAY_RUN_BUDGET_SECONDS: ${{ steps.workday_profile.outputs.run_budget }}
+        run: |
+          mkdir -p reports
+          case "$COHORT" in non-workday|workday) ;; *) echo "::error::invalid cohort"; exit 2 ;; esac
+          args=(-m scripts.scraper.run_ingestion --cohort "$COHORT")
+          if [ "$MODE" = "write-production-expire" ]; then
+            # Presence check only; secret values are never echoed.
+            missing=()
+            [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] || missing+=("NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL)")
+            [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] || missing+=("SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY)")
+            if [ "${#missing[@]}" -gt 0 ]; then
+              echo "::error title=Missing secrets::Set in repository Actions secrets: ${missing[*]}"
+              echo "exit_code=2" >> "$GITHUB_OUTPUT"
+              exit 2
+            fi
+            args+=(--write-to-database --production --expire)
+          fi
+          set +e
+          python "${args[@]}" > "reports/python-ingest-$COHORT.json" 2> "reports/python-ingest-$COHORT-stderr.log"
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          # stderr carries only the runner's own (redacted) messages / tracebacks
+          tail -n 40 "reports/python-ingest-$COHORT-stderr.log"
+          exit $code
+
+      - name: Workday rate-limit report (reporting only)
+        # Classifies the run report and writes it to the step summary. It never changes the cohort's exit code,
+        # and no later step reads a status from it: a run that failed stays failed and still raises the cron
+        # alert, which is the mechanism that tells us the pipeline is broken.
+        if: always() && matrix.cohort == 'workday'
+        continue-on-error: true
+        run: |
+          report="reports/python-ingest-workday.json"
+          if [ ! -f "$report" ]; then
+            echo "No report written; nothing to classify."
+            exit 0
+          fi
+          set +e
+          reason=$(python -m scripts.scraper.rate_limit_only "$report" 2>&1)
+          only_rate_limited=$?
+          set -e
+          echo "rate-limit report: ${reason}"
+          if [ "$only_rate_limited" -eq 0 ]; then
+            echo "::warning title=Workday rate limited::${reason}. Reported, not excused: the cohort keeps its own exit code."
+          fi
+          {
+            echo "### Workday rate-limit report"
+            echo ""
+            echo "${reason}"
+            echo ""
+            echo "_Reporting only. This line does not change the cohort's exit code, and no later step reads it._"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save Workday cooldown state
+        if: always() && matrix.cohort == 'workday' && needs.plan.outputs.mode == 'write-production-expire'
+        uses: actions/cache/save@v4
+        with:
+          path: .ingest-state/workday-sources.json
+          key: workday-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Cohort summary
+        if: always()
+        env:
+          COHORT: ${{ matrix.cohort }}
+          EXIT_CODE: ${{ steps.run.outputs.exit_code }}
+        run: |
+          mkdir -p reports
+          python -m scripts.scraper.ingest_report cohort --cohort "$COHORT" --exit-code "$EXIT_CODE" \
+            --report "reports/python-ingest-$COHORT.json" --out "reports/python-ingest-summary-$COHORT.json"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-ingest-${{ matrix.cohort }}-${{ github.run_id }}
+          path: reports/python-ingest-*
+          if-no-files-found: ignore
+          retention-days: 14
+
+  aggregate:
+    name: Python ingestion overall
+    needs: [plan, ingest]
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download cohort reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: python-ingest-*-${{ github.run_id }}
+          path: reports
+
+      - name: Aggregate (green only when every cohort is green)
+        env:
+          EXPECT: ${{ needs.plan.outputs.expect }}
+        run: python -m scripts.scraper.ingest_report aggregate --dir reports --expect "$EXPECT"

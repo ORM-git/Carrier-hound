@@ -1,0 +1,84 @@
+name: Work Authorization Backfill (manual)
+
+# One-off backfill of jobs.work_authorization_requirements with the same extractor ingest uses
+# (scripts/backfill-work-authorization.ts). Manual only: no schedule, no push trigger.
+# - Default mode is dry-run: reads and counts, writes nothing.
+# - write mode needs confirm = WRITE, updates only rows where the column is still NULL, and stops itself on a high
+#   error rate or a slow database. Safe to re-run: finished rows are never picked up again.
+# - Own concurrency group, so it never holds the ingest-pipeline group. Do not start it while a full ingest is running.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run reads and counts only; write updates the column'
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - write
+      confirm:
+        description: 'Type WRITE to allow write mode'
+        required: false
+        default: ''
+        type: string
+      max_rows:
+        description: 'Rows to process this run (1-2000000); start small, e.g. 2000'
+        required: true
+        default: '2000'
+        type: string
+      concurrency:
+        description: 'Parallel updates (1-8)'
+        required: true
+        default: '4'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: work-auth-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    name: Backfill work authorization requirements
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - name: Validate inputs
+        env:
+          MODE: ${{ github.event.inputs.mode }}
+          CONFIRM: ${{ github.event.inputs.confirm }}
+          MAX_ROWS: ${{ github.event.inputs.max_rows }}
+          CONC: ${{ github.event.inputs.concurrency }}
+        run: |
+          if ! [[ "$MAX_ROWS" =~ ^[0-9]+$ ]] || (( MAX_ROWS < 1 || MAX_ROWS > 2000000 )); then echo "::error::max_rows must be 1..2000000"; exit 2; fi
+          if ! [[ "$CONC" =~ ^[0-9]+$ ]] || (( CONC < 1 || CONC > 8 )); then echo "::error::concurrency must be 1..8"; exit 2; fi
+          if [[ "$MODE" == "write" && "$CONFIRM" != "WRITE" ]]; then echo "::error::write mode needs confirm = WRITE"; exit 2; fi
+
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run backfill
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          MODE: ${{ github.event.inputs.mode }}
+          MAX_ROWS: ${{ github.event.inputs.max_rows }}
+          CONC: ${{ github.event.inputs.concurrency }}
+        run: |
+          args=(--max-rows "$MAX_ROWS" --concurrency "$CONC")
+          if [[ "$MODE" == "write" ]]; then args+=(--write); fi
+          npx tsx scripts/backfill-work-authorization.ts "${args[@]}"

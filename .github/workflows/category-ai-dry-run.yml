@@ -1,0 +1,87 @@
+name: AI category dry run (manual, writes nothing)
+
+# Measures what the AI pass would do on the 'other' bucket before anything writes: fill rate, token cost, and the
+# rows the rules already settle (those are never sent to the model).
+#
+# Why this exists as a job rather than a laptop run: the fixture has to be built from the database with the service
+# key, and the model call needs GROQ_API_KEY - both live in this repository's secrets, not in a person's shell. The
+# script it runs (scripts/ai-enrichment-dry-run.ts) never opens the database and never writes.
+#
+# Read the wrong answers by hand before turning any of this into a write. A fill rate without the wrong examples is
+# a number nobody can act on.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Rows in the sample (1-1000)'
+        required: true
+        default: '300'
+        type: string
+      model:
+        description: 'Model id (blank uses INGEST_AI_MODEL or the script default)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: category-ai-dry-run
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    name: AI category dry run
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate inputs
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || (( LIMIT < 1 || LIMIT > 1000 )); then echo "::error::limit must be 1..1000"; exit 2; fi
+
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build the fixture
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          LIMIT: ${{ inputs.limit }}
+        run: npx tsx scripts/build-ai-category-fixture.ts --limit "$LIMIT" --out /tmp/sample.json
+
+      - name: Run the dry run
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          INGEST_AI_MODEL: ${{ inputs.model }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          args=(--fixture=/tmp/sample.json --limit="$LIMIT")
+          if [[ -n "$INGEST_AI_MODEL" ]]; then args+=(--model="$INGEST_AI_MODEL"); fi
+          npx tsx scripts/ai-enrichment-dry-run.ts "${args[@]}" | tee ai-category-dry-run.txt
+
+      - name: Upload the report and the sample
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-category-dry-run
+          path: |
+            ai-category-dry-run.txt
+            /tmp/sample.json
+          if-no-files-found: warn
+          retention-days: 30

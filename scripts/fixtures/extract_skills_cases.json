@@ -1,0 +1,37 @@
+{
+  "_note": "SYNTHETIC cases for scripts/analysis/extract_skills.py (86-list row 27). Not real postings. 'expect' is a test label; the evaluator never reads it.",
+  "cases": [
+    {
+      "id": "structured-fields",
+      "requiredSkills": ["Python", "postgres"],
+      "preferredSkills": ["k8s", "Terraform"],
+      "description": "We build data tools. Experience with Java helps.",
+      "expect": { "status": "extracted", "required": ["Python", "PostgreSQL"], "preferred": ["Kubernetes"], "unspecified": null, "unrecognizedStructured": ["preferredSkills: Terraform"] }
+    },
+    {
+      "id": "sections-separated",
+      "description": "<h3>Requirements</h3><ul><li>3+ years of TypeScript and React</li><li>SQL</li></ul><h3>Nice to have</h3><ul><li>GraphQL</li></ul><p>Our team also uses Rust and Kafka.</p>",
+      "expect": { "status": "extracted", "required": ["TypeScript", "React", "SQL"], "preferred": ["GraphQL"], "unspecified": null }
+    },
+    {
+      "id": "alias-normalization",
+      "description": "Skills\n- K8s, nodejs and Postgres\n- Amazon Web Services\n- CI/CD pipelines\n- go-getter attitude",
+      "expect": { "status": "extracted", "required": null, "preferred": null, "unspecified": ["Kubernetes", "Node.js", "PostgreSQL", "AWS", "CI/CD"] }
+    },
+    {
+      "id": "single-list-with-cues",
+      "description": "Requirements\n- Python is required\n- Docker is a plus\n- Java required, Kotlin preferred\n- Go or Rust\n- AWS not required",
+      "expect": { "status": "extracted", "required": ["Python"], "preferred": ["Docker"], "unspecified": null, "ambiguousReasons": ["mixed required/preferred cues", "alternatives (any one of)", "negated"] }
+    },
+    {
+      "id": "absent",
+      "description": "<p>Join a friendly team building Python and Kubernetes tooling. Must have Kafka experience.</p>",
+      "expect": { "status": "not_stated", "reason": "no skills field or skills/requirements section in source" }
+    },
+    {
+      "id": "section-no-known-skill",
+      "description": "Requirements\n- Strong written communication\n- Rust",
+      "expect": { "status": "not_stated", "reason": "skill sources present but no skill in row27-skill-alias-table-v1" }
+    }
+  ]
+}

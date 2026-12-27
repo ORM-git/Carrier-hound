@@ -1,0 +1,9 @@
+[
+  {"source_row": 2, "provider": "greenhouse", "token": "acmerobotics", "board_url": "https://boards.greenhouse.io/acmerobotics",
+   "http_status": 200, "sample_job_count": 14, "evidence_kind": "fixture", "note": "synthetic fixture, not a real board"},
+  {"source_row": 3, "provider": "lever", "token": "boltlabs", "board_url": "https://jobs.lever.co/boltlabs",
+   "http_status": 429, "evidence_kind": "fixture", "note": "synthetic rate-limit fixture"},
+  {"source_row": 5, "provider": "ashby", "token": "societedemo", "board_url": "https://jobs.ashbyhq.com/societedemo",
+   "http_status": 200, "evidence_kind": "cached_response", "note": "synthetic cached body",
+   "cached_body": "{\"jobs\": [{\"id\": \"a1\", \"title\": \"Data Engineer\", \"jobUrl\": \"https://jobs.ashbyhq.com/societedemo/a1\"}]}"}
+]

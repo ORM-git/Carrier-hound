@@ -1,0 +1,50 @@
+name: Resume re-parse parity
+
+# Read-path proof for the bracketed-skill repair (normalizeSkillItems).
+#
+# Downloads one user's stored resume, extracts its text with the same extractor the upload route uses, parses it with
+# the rules parser, and compares the result to the stored skills array. Exit 1 on any difference, so a red run means
+# the stored profile and a fresh parse of the same document disagree.
+#
+# READ ONLY. It reads the profile row and the file and prints. It never writes the profile, and it needs no dispatch
+# confirm because nothing can be changed by it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_id:
+        description: 'Profile to check (defaults to the 20 Dec profile that carried the broken bracket)'
+        required: false
+        type: string
+        default: '5371092c-1ecf-441b-863e-5e286611d302'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resume-reparse-parity
+  cancel-in-progress: false
+
+jobs:
+  parity:
+    name: Compare stored skills to a fresh parse
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Compare
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/check-resume-reparse-parity.ts --user "${{ github.event.inputs.user_id }}"

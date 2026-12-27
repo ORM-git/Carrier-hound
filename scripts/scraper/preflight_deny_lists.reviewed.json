@@ -1,0 +1,191 @@
+{
+  "contract_version": "preflight-deny-list-review-v1",
+  "note": "Reviewed deny-list entries for the row 51 preflight. Each entry is a host the code REJECTS; review means a reason and a source reference were recorded. It is not owner approval and changes nothing in code.",
+  "lists": {
+    "_SKIP_HOSTS": {
+      "path": "scripts/scraper/ats_discovery.py",
+      "entries": [
+        {
+          "entry": "angel.co",
+          "reason": "former AngelList job board domain; never a company careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "crunchbase.com",
+          "reason": "company database profile; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "docs.google.com",
+          "reason": "hosted document or form; not an ATS board",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "facebook.com",
+          "reason": "social profile link; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "forms.gle",
+          "reason": "form link; not an ATS board",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "github.com",
+          "reason": "code hosting profile; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "glassdoor.com",
+          "reason": "job board and review site; never a company careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "indeed.com",
+          "reason": "job board aggregator; never a company careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "instagram.com",
+          "reason": "social profile link; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "linkedin.com",
+          "reason": "job board / professional profiles; never a company careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "medium.com",
+          "reason": "blog platform; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "naukri.com",
+          "reason": "job board; never a company careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "notion.site",
+          "reason": "hosted document; not an ATS board",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "sites.google.com",
+          "reason": "generic hosted site; not an ATS board",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "t.me",
+          "reason": "messaging link; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "twitter.com",
+          "reason": "social profile link; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "wa.me",
+          "reason": "messaging link; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "wellfound.com",
+          "reason": "startup job board; never a company careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "whatsapp.com",
+          "reason": "messaging link; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "x.com",
+          "reason": "social profile link; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "ycombinator.com",
+          "reason": "accelerator job board (Work at a Startup); never a company careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        },
+        {
+          "entry": "youtube.com",
+          "reason": "video platform link; not a careers page",
+          "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"
+        }
+      ]
+    },
+    "_THIRD_PARTY": {
+      "path": "scripts/scraper/seed_proposal.py",
+      "entries": [
+        {
+          "entry": "angel.co",
+          "reason": "job board; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "crunchbase.com",
+          "reason": "company database; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "facebook.com",
+          "reason": "social platform; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "github.com",
+          "reason": "code hosting platform; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "glassdoor.com",
+          "reason": "job board and review site; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "google.com",
+          "reason": "platform host (docs/sites/forms); never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "indeed.com",
+          "reason": "job board aggregator; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "instagram.com",
+          "reason": "social platform; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "linkedin.com",
+          "reason": "profile platform; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "notion.site",
+          "reason": "hosted document platform; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "twitter.com",
+          "reason": "social platform; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "wellfound.com",
+          "reason": "job board; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        },
+        {
+          "entry": "x.com",
+          "reason": "social platform; never a company's own domain",
+          "source_ref": "#883 feat/board-verify-seed-proposal@fa2e7aed scripts/scraper/seed_proposal.py:46"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,1061 @@
+# CareerMonke HTTP API surface.
+# Generated from the actual route files under src/app/api (28 routes).
+# Coverage is enforced in CI by scripts/test-openapi-spec.ts: any route added
+# or removed without updating this file fails the suite.
+openapi: 3.0.3
+info:
+  title: CareerMonke API
+  version: "0.1.0"
+  description: >-
+    Next.js App Router route handlers under /api. Routes run on the edge
+    runtime and delegate to handler libraries under src/lib. Admin routes
+    require an admin session (verified via verifyAdminSession in code);
+    other authentication requirements are enforced per-route inside their
+    handler libraries and are intentionally not restated here.
+servers:
+  - url: https://careermonke.com
+tags:
+  - name: account
+  - name: admin
+  - name: ai
+  - name: billing
+  - name: jobs
+  - name: public
+  - name: analytics
+paths:
+  /api/auth/security-event:
+    post:
+      tags: [analytics]
+      summary: Receive untrusted client auth telemetry
+      description: >-
+        Accepts otp_request hints, not proof of a Supabase auth event.
+        Size-capped and rate-limited. Always responds with no content to avoid
+        revealing account state, detection thresholds, or alert outcomes.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event]
+              properties:
+                event: { type: string, enum: [otp_request] }
+                email: { type: string, maxLength: 320 }
+      responses:
+        "204": { description: Telemetry accepted or silently discarded }
+  /api/auth/accept-terms:
+    post:
+      tags: [analytics]
+      summary: Record Terms acceptance for the signed-in user
+      description: >-
+        Used after a Google or other non-email signup. Refuses with 400 terms_not_accepted unless termsAccepted is
+        true. The user is identified only by their own bearer token and only their own metadata is written
+        (terms_accepted_at, terms_version). An existing acceptance time is kept. Size-capped (1 KB). Responses are
+        private, no-store.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [termsAccepted]
+              properties:
+                termsAccepted: { type: boolean }
+      responses:
+        "200": { description: Acceptance recorded (or already on file) }
+        "400": { description: Invalid request or terms_not_accepted }
+        "401": { description: Missing or invalid bearer token }
+        "413": { description: Payload too large }
+  /api/auth/signup:
+    post:
+      tags: [analytics]
+      summary: Email and password signup with server-enforced Terms consent
+      description: >-
+        Refuses with 400 terms_not_accepted unless termsAccepted is true, then signs the user up and records the
+        accepted Terms version and time in the user's metadata. Size-capped (4 KB). Responses are private, no-store.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, termsAccepted]
+              properties:
+                email: { type: string, maxLength: 320 }
+                password: { type: string }
+                termsAccepted: { type: boolean }
+      responses:
+        "200": { description: Signup accepted (same shape as the Supabase signUp response) }
+        "400": { description: Invalid request or terms_not_accepted }
+        "413": { description: Payload too large }
+  /api/auth/account-exists:
+    post:
+      tags: [auth]
+      summary: Whether an email address already has an account
+      description: >-
+        Answers { exists: true | false | null } for the address in the request body. null is the fail-closed answer
+        when the lookup cannot be made, and the caller must treat it as "cannot say" rather than "no account".
+        Rate limited per client and per address (429 with Retry-After); responses are private, no-store.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, maxLength: 320 }
+      responses:
+        "200": { description: "{ exists: true | false | null }" }
+        "400": { description: Invalid request body }
+        "429": { description: Rate limited; Retry-After gives the seconds to wait }
+  /api/account/delete:
+    post:
+      tags: [account]
+      summary: Request account deletion
+      description: Delegates to handleAccountDeleteRequest (src/lib/account/deleteHandler).
+      responses:
+        "200": { description: Deletion processed }
+  /api/account/export:
+    post:
+      tags: [account]
+      summary: Export account data
+      description: Delegates to handleAccountExportRequest.
+      responses:
+        "200": { description: Export generated }
+  /api/account/signout-all:
+    post:
+      tags: [account]
+      summary: Log out everywhere (revoke all sessions)
+      description: >-
+        Delegates to handleSignoutAllRequest. Authenticates with the caller's
+        Bearer access token and revokes every session for that user via the
+        admin API with scope "global" (Backend rank 74 - Session Revocation).
+        Rate limited per user.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: All sessions revoked }
+        "401": { description: Missing, invalid, or expired session }
+        "429": { description: Rate limited }
+  /api/account/status:
+    get:
+      tags: [account]
+      summary: Check account status and pending deletion tombstones
+      description: Returns onboarding completion and pending deletion status under service authority.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Account status returned }
+        "401": { description: Missing, invalid, or expired session }
+  /api/admin/early-access:
+    get:
+      tags: [admin]
+      summary: List early-access requests
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Request list }
+        "403": { description: Not an admin }
+    post:
+      tags: [admin]
+      summary: Manage early-access requests
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Action processed }
+        "403": { description: Not an admin }
+  /api/admin/early-access/approve:
+    post:
+      tags: [admin]
+      summary: Approve an early-access request
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Approved }
+        "403": { description: Not an admin }
+  /api/admin/early-access/reject:
+    post:
+      tags: [admin]
+      summary: Reject an early-access request
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Rejected }
+        "403": { description: Not an admin }
+  /api/admin/ai-usage:
+    get:
+      tags: [admin]
+      summary: AI usage counters and runtime limits
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Usage and limits payload }
+        "403": { description: Not an admin }
+  /api/admin/audit-log:
+    get:
+      tags: [admin]
+      summary: Admin audit log entries
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Audit log payload }
+        "403": { description: Not an admin }
+  /api/admin/billing:
+    get:
+      tags: [admin]
+      summary: Billing overview for admins (audited)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Billing overview payload }
+        "403": { description: Not an admin }
+  /api/admin/scrapers:
+    get:
+      tags: [admin]
+      summary: Scraper source health overview
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Scraper health payload }
+        "403": { description: Not an admin }
+  /api/admin/users/delete:
+    post:
+      tags: [admin]
+      summary: Delete a user (destructive, audited)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Deletion result }
+        "403": { description: Not an admin }
+  /api/admin/users/export:
+    get:
+      tags: [admin]
+      summary: Privacy export of one user's record (audited)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: User record JSON download }
+        "403": { description: Not an admin }
+  /api/admin/users/force-logout:
+    post:
+      tags: [admin]
+      summary: Revoke all sessions for a user (audited)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Sessions revoked }
+        "403": { description: Not an admin }
+  /api/admin/companies:
+    get:
+      tags: [admin]
+      summary: Read-only company lookup for moderation review
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Company lookup payload }
+        "403": { description: Not an admin }
+  /api/admin/jobs:
+    get:
+      tags: [admin]
+      summary: Read-only job lookup for moderation review
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Job lookup payload }
+        "403": { description: Not an admin }
+  /api/admin/flags:
+    get:
+      tags: [admin]
+      summary: Registered feature flags, their environment state, and any admin overrides
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Flag list payload }
+        "403": { description: Not an admin }
+    put:
+      tags: [admin]
+      summary: Set or clear an admin override for an allowlisted platform switch (audit-first, reason required to switch on)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Override saved }
+        "400": { description: Flag not runtime-editable, or a bad value or missing reason }
+        "403": { description: Not an admin }
+  /api/admin/runtime-controls:
+    get:
+      tags: [admin]
+      summary: AI runtime controls (env values and DB overrides)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Runtime controls payload }
+        "403": { description: Not an admin }
+    put:
+      tags: [admin]
+      summary: Set or clear an AI runtime control override (audit-first)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Override saved }
+        "403": { description: Not an admin }
+  /api/admin/sources:
+    get:
+      tags: [admin]
+      summary: Job sources (ATS types) with board counts, failures and pause state
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Source list }
+        "403": { description: Not an admin }
+    put:
+      tags: [admin]
+      summary: Pause or resume a source type (audit-first, reason required to pause)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Source control saved }
+        "403": { description: Not an admin }
+  /api/admin/promo-codes:
+    get:
+      tags: [admin]
+      summary: Promo codes with open and paid order counts
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Promo code list }
+        "403": { description: Not an admin }
+    post:
+      tags: [admin]
+      summary: Create a promo code (own text or generated; audit-first)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Code created }
+        "400": { description: Invalid code, percent or limit }
+        "403": { description: Not an admin }
+        "409": { description: Code already exists }
+        "503": { description: Audit log or table unavailable }
+    patch:
+      tags: [admin]
+      summary: Rename, regenerate, enable or disable a promo code (audit-first)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Code updated }
+        "400": { description: Invalid change }
+        "403": { description: Not an admin }
+        "404": { description: Code not found }
+        "409": { description: Code already exists }
+        "503": { description: Audit log or table unavailable }
+  /api/admin/replay:
+    get:
+      tags: [admin]
+      summary: Inspect dead-letter queue for replay
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Dead-letter entries }
+        "403": { description: Not an admin }
+    post:
+      tags: [admin]
+      summary: Replay dead-letter events
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Replay processed }
+        "403": { description: Not an admin }
+  /api/admin/errors:
+    get:
+      tags: [admin]
+      summary: Request errors in the last 7 days, grouped by route and stack hash
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Grouped error events }
+        "403": { description: Not an admin }
+  /api/admin/me:
+    get:
+      tags: [admin]
+      summary: Current caller's admin verdict (isAdmin + the caller's own email; never the allow-list)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "{ isAdmin: true, email: string | null }" }
+        "403": { description: Not an admin }
+  /api/admin/mfa:
+    get:
+      tags: [admin]
+      summary: The caller's own TOTP factors, assurance level and whether the enforcement flag can enforce
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "{ factors: [], verifiedFactors: number, assuranceLevel: string, readiness: object }" }
+        "403": { description: Not an admin }
+  /api/admin/mfa/recover:
+    post:
+      tags: [admin]
+      summary: Redeem a recovery code, which deletes every second factor so a fresh enrolment is required
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Factors removed; sign in again and enrol }"
+        "403": { description: Not an admin }
+        "409": { description: Second factor is not enforced, so there is nothing to recover }
+  /api/admin/stats:
+    get:
+      tags: [admin]
+      summary: Admin analytics stats
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Stats payload }
+        "403": { description: Not an admin }
+  /api/admin/usage-abuse:
+    get:
+      tags: [admin]
+      summary: Usage and abuse overview (traffic, heavy visitors, rate-limit buckets, blocked users; no raw IPs or emails)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Usage and abuse payload }
+        "403": { description: Not an admin }
+  /api/admin/users:
+    get:
+      tags: [admin]
+      summary: List users
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: User list }
+        "403": { description: Not an admin }
+  /api/admin/users/activity:
+    get:
+      tags: [admin]
+      summary: User activity view
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Activity payload }
+        "403": { description: Not an admin }
+  /api/admin/users/detail:
+    get:
+      tags: [admin]
+      summary: Full record of one user (profile, billing, activity, journey)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: User record }
+        "403": { description: Not an admin }
+  /api/admin/users/block:
+    post:
+      tags: [admin]
+      summary: Block a user
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: User blocked }
+        "403": { description: Not an admin }
+  /api/ai:
+    post:
+      tags: [ai]
+      summary: AI assistant request
+      description: >-
+        Delegates to handleAiRequest (src/lib/ai/serviceHandler); Groq-backed
+        with timeout and circuit breaker. Wrapped in the per-route response
+        time budget (measureRouteBudget).
+      responses:
+        "200": { description: AI response }
+  /api/ai/stream:
+    post:
+      tags: [ai]
+      summary: AI assistant request delivered as Server-Sent Events
+      description: >-
+        SSE variant of /api/ai (transport scaffold). Feature-gated: the route
+        answers 404 unless AI_STREAMING_ENABLED is set ("1" or "true"). Same
+        guarded path as /api/ai (auth, rate limits, quotas, budget, circuit
+        breaker); non-200 outcomes return the same JSON error body as /api/ai,
+        not an SSE stream.
+      responses:
+        "200": { description: "text/event-stream: meta, chunk, done frames" }
+  /api/billing/razorpay/order:
+    post:
+      tags: [billing]
+      summary: Create a Razorpay order
+      description: Payments are disabled pre-launch (owner decision).
+      responses:
+        "200": { description: Order created }
+  /api/billing/orders/cancel:
+    post:
+      tags: [billing]
+      summary: Retire one of the caller's own unconfirmed orders
+      description: >-
+        Body { orderId }. Moves the caller's OWN payment_orders row from status=created to status=expired, so a reader
+        who started a checkout and walked away can clear it instead of carrying it on the pricing page. `expired` is
+        the value the table's CHECK allows for a retired, never-charged order; `cancelled` is not in that constraint.
+        A paid order is not cancellable here (that is a refund). A row that is not the caller's, is already retired, or
+        is paid answers 404 with the same body, so the endpoint never says whose order an id is. Every response sends
+        Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId]
+              properties:
+                orderId: { type: string }
+      responses:
+        "200": { description: "{ cancelled: true }" }
+        "400": { description: No orderId in the body }
+        "401": { description: Missing or invalid session }
+        "404": { description: Nothing to cancel (not this reader's, already closed, or paid) }
+        "503": { description: Billing not configured, or the update failed }
+  /api/billing/plan-eligibility:
+    get:
+      tags: [billing]
+      summary: The caller's current paid plan and which plans they may buy
+      description: >-
+        Returns { currentPlan, plans }. currentPlan is null for a free user, else
+        { code, expiresAt }. plans maps weekly, monthly and quarterly to { purchasable, reason, upgrade } where reason is
+        null, PLAN_ALREADY_OWNED or PLAN_DOWNGRADE. The order route enforces the same rule (409). Every response sends
+        Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Eligibility }
+        "401": { description: Missing or invalid session }
+        "429": { description: Rate limited }
+        "503": { description: Billing off or plan lookup unavailable }
+  /api/billing/promo/check:
+    post:
+      tags: [billing]
+      summary: Preview a typed promo code for a plan (display only)
+      description: >-
+        Body { code, planCode }. Returns { ok, percent, plan, regularPaise, discountedPaise }. The charge is decided
+        by the order route. Unknown, disabled and malformed codes answer the same. Rate limited per user. Every
+        response sends Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Code applies }
+        "401": { description: Missing or invalid session }
+        "409": { description: First payment only, or another promo order in progress }
+        "422": { description: Code cannot be applied }
+        "429": { description: Rate limited }
+        "503": { description: Billing off or promo codes unavailable }
+  /api/billing/promo/redeem:
+    post:
+      tags: [billing]
+      summary: Redeem a 100% promo code and grant Pro with no payment
+      description: >-
+        Body { code, planCode }. No gateway call: writes the payment_orders row a paid checkout writes (provider
+        promo, amount_paise 0, the code attached, the mode stamped) and fulfils it through fulfil_payment_order,
+        the same RPC a paid order goes through. Refuses any code that is not a full grant, because a discounted
+        code is still redeemed at checkout. Every response sends Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Pro granted; returns granted, plan and percent }
+        "400": { description: Invalid plan }
+        "401": { description: Missing or invalid session }
+        "409": { description: Not a full grant, plan mismatch, first payment only, or the code is exhausted }
+        "429": { description: Rate limited }
+        "500": { description: Order write failed }
+        "502": { description: Grant failed }
+        "503": { description: Billing off or rate limiter unavailable }
+  /api/billing/offer:
+    get:
+      tags: [billing]
+      summary: The caller's pricing offer state (never issues)
+      description: >-
+        Returns { offer } or { offer: null }. Amounts are server-computed from the catalog price
+        (regularPaise, discountedPaise). Every response sends Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Offer state }
+        "401": { description: Missing or invalid session }
+        "429": { description: Rate limited }
+        "503": { description: Billing off or offers not available yet }
+    post:
+      tags: [billing]
+      summary: Issue the caller's one pricing offer (idempotent)
+      description: >-
+        The server fixes the percent and the 10 minute expiry; the body is ignored. A second call
+        returns the existing offer and never reissues. Status is active, expired or used (the
+        user already has a paid order: the offer is for the first payment only).
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Offer state }
+        "401": { description: Missing or invalid session }
+        "429": { description: Rate limited }
+        "503": { description: Billing off or offers not available yet }
+  /api/billing/razorpay/receipt:
+    get:
+      tags: [billing]
+      summary: Payment receipt for one of the caller's own paid orders
+      description: >-
+        Read-only. Confirms the order's single captured payment with Razorpay server-side
+        (amount and currency must match the order) before returning it. Never creates an
+        order, charges, refunds or writes. A payment receipt, not a GST or tax invoice.
+        Every response sends Cache-Control: no-store; errors are { error, code }.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Internal payment_orders.id (at most 64 characters).
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: Receipt for a paid, provider-confirmed order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipt]
+                properties:
+                  receipt:
+                    type: object
+                    required: [title, order_reference, provider_payment_id, item, amount_paise, currency, paid_at, mode, status]
+                    properties:
+                      title: { type: string, enum: [Payment receipt] }
+                      order_reference: { type: string, description: Razorpay order id }
+                      provider_payment_id: { type: string, description: Captured Razorpay payment id }
+                      item:
+                        type: object
+                        required: [type, code]
+                        properties:
+                          type: { type: string, enum: [plan, addon] }
+                          code: { type: string }
+                      amount_paise: { type: integer }
+                      currency: { type: string }
+                      paid_at: { type: string, format: date-time, nullable: true }
+                      mode: { type: string, enum: [test, live] }
+                      status: { type: string, enum: [paid] }
+        "400": { description: "INVALID_ORDER_ID, INVALID_PROVIDER or MODE_MISMATCH" }
+        "401": { description: "UNAUTHORIZED: missing, invalid or expired session" }
+        "404": { description: "ORDER_NOT_FOUND: no such order for this caller (including another user's order)" }
+        "409": { description: "ORDER_NOT_PAID, INVALID_ORDER_STATE, PAYMENT_NOT_CONFIRMED or PAYMENT_MISMATCH" }
+        "500": { description: "INTERNAL_ERROR" }
+        "502": { description: "PROVIDER_VERIFICATION_FAILED: Razorpay could not confirm the payment" }
+        "503": { description: "BILLING_DISABLED, BILLING_CONFIG_MISSING or RAZORPAY_NOT_CONFIGURED" }
+  /api/billing/razorpay/subscription:
+    post:
+      tags: [billing]
+      summary: Create a Razorpay subscription
+      description: Creates a recurring subscription via Razorpay /v1/subscriptions.
+      responses:
+        "200": { description: Subscription created }
+    delete:
+      tags: [billing]
+      summary: Cancel subscription auto-renewal
+      description: Cancels recurring auto-renewal at period end.
+      responses:
+        "200": { description: Subscription scheduled to cancel at period end }
+  /api/billing/razorpay/verify:
+    post:
+      tags: [billing]
+      summary: Verify a Razorpay payment signature
+      description: Payments are disabled pre-launch (owner decision).
+      responses:
+        "200": { description: Verification result }
+  /api/billing/razorpay/webhook:
+    post:
+      tags: [billing]
+      summary: Handle Razorpay webhook events
+      description: Ingests signed Razorpay webhook payloads for payment fulfillment.
+      responses:
+        "200": { description: Webhook processed successfully }
+  /api/email/unsubscribe:
+    get:
+      tags: [public]
+      summary: One-click unsubscribe (signed token)
+      responses:
+        "200": { description: Unsubscribe confirmation page }
+    post:
+      tags: [public]
+      summary: Confirm unsubscribe
+      responses:
+        "200": { description: Unsubscribed }
+  /api/health:
+    get:
+      tags: [public]
+      summary: Health check
+      responses:
+        "200": { description: Service healthy }
+  /api/health/ready:
+    get:
+      tags: [public]
+      summary: Readiness check
+      description: Checks that the Supabase env names are present and one read-only query succeeds. Returns check names and states only.
+      responses:
+        "200": { description: Ready }
+        "503": { description: Not ready }
+  /api/version:
+    get:
+      tags: [public]
+      summary: Build identity
+      description: >
+        Returns the commit this deployment was built from, its build time, and buildId (the first 12 hex
+        of sha256(commit)). The commit stays public on purpose: it is what lets a deploy check answer "is
+        this live" without a credential, and the repository is public, so it is not a secret. buildId is the
+        same fact in twelve characters, so a check can compare `sha256(commit) first 12 == buildId`, or hash
+        `git rev-parse origin/main` and compare that. Edge route, no-store, never cached. All three are null
+        when the build carried no identity.
+      responses:
+        "200": { description: Build identity; commit, buildId and builtAt are null when the build carried none }
+  /api/jobs/capabilities:
+    get:
+      tags: [jobs]
+      summary: Which saved-filter features the server applies right now
+      description: Returns booleans only (no env values, no account data). Edge route, no-store, never cached.
+      responses:
+        "200": { description: Capability flags }
+  /api/jobs/categories:
+    get:
+      tags: [jobs]
+      summary: The category list as the data holds it, with live counts
+      description: >
+        Slugs and labels come from the jobs table rather than a hand-kept list, and each count is the
+        number of active jobs behind that category under the same visibility rules the feed applies.
+        Optional country_code and job_type narrow the counts the way the feed narrows rows, so an
+        option's count matches what selecting it would show. Public, cacheable for a short window;
+        no per-reader input.
+      parameters:
+        - name: country_code
+          in: query
+          required: false
+          schema: { type: string }
+        - name: job_type
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Category rows (slug, label, count) }
+  /api/jobs/countries:
+    get:
+      tags: [jobs]
+      summary: The country list as the data holds it, with live job counts
+      description: >
+        Every country that has active jobs, most jobs first, read from the cached radar aggregate rather
+        than a hand-kept list (the picker used to offer ~45 countries against 192 codes in the corpus).
+        The XX sentinel - the ingest marker for "no country" - is never offered, and a code with no active
+        jobs is not offered either. Takes no input. When the cache is cold the route answers the static
+        SUPPORTED_COUNTRIES list with null counts, so the filter keeps working rather than going empty.
+        Public, cacheable for five minutes.
+      responses:
+        "200":
+          description: >
+            countries[] of { code (ISO 3166-1 alpha-2), name, count (integer, or null on the static
+            fallback) }, plus source ("aggregate" or "static") and, on the aggregate path, computedAt.
+  /api/jobs/pro:
+    get:
+      tags: [jobs]
+      summary: Pro job details
+      responses:
+        "200": { description: Job details }
+    post:
+      tags: [jobs]
+      summary: Unlock Pro job details
+      responses:
+        "200": { description: Unlocked details }
+  /api/jobs/recommended:
+    get:
+      tags: [jobs]
+      summary: Personalized recommended jobs from onboarding answers
+      responses:
+        "200": { description: Recommended jobs result }
+        "503": { description: Service unavailable }
+  /api/jobs/job-functions:
+    get:
+      tags: [jobs]
+      summary: Sections and pills for the job function sheet, counted from live jobs
+      description: |
+        One list for the PC sheet and the phone sheet, built from the same join the feed filters with, so no option is
+        a dead end: a section or pill with nothing behind it is not returned. The shape is
+        `{ ok, categories: [{ category, jobs, sections: [{ section, jobs, pills: [{ pill, jobs }] }] }] }`.
+
+        The counts come from one stored row that is rebuilt after an ingest. No request counts the jobs table. When the
+        row cannot be read, the answer is the full taxonomy with no counts, and `counts` is `none`.
+
+        Answers 404 while JOB_FUNCTION_PILL_FILTER_ENABLED is not the exact string "true". Every 200 is Cache-Control public, s-maxage=600, stale-while-revalidate=300.
+      parameters:
+        - name: jobFunctionCategory
+          in: query
+          required: false
+          schema: { type: string }
+        - name: jobFunctionSection
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Category, section and pill counts }
+        "404": { description: Flag off }
+        "422": { description: A category or section name that the taxonomy does not know }
+  /api/jobs/job-functions/count:
+    get:
+      tags: [jobs]
+      summary: The one count the job function flyout's Confirm button shows
+      description: |
+        Counted through the same relation the feed reads (`jobs_matching_job_function_count`), so the number on the
+        confirm button and the list the feed returns cannot disagree. The shape is `{ ok, count, reason? }`.
+
+        Answers `{ ok: true, count: null, reason: "no-filter" }` when no job-function parameter is present, and
+        `{ ok: false, error: "unavailable" }` when the count cannot answer inside the RPC's 900ms statement timeout -
+        the control then shows no number at all rather than a partial or stale one. Answers 404 while
+        JOB_FUNCTION_PILL_FILTER_ENABLED is not the exact string "true", and 404 `not deployed` when the function is
+        not in the database yet. A number that answered is Cache-Control public, s-maxage=120,
+        stale-while-revalidate=60; every other answer is no-store.
+      parameters:
+        - name: jobFunctionCategory
+          in: query
+          required: false
+          schema: { type: string }
+        - name: jobFunctionSection
+          in: query
+          required: false
+          schema: { type: string }
+        - name: jobFunctionPill
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: A count, or an explicit no-filter / unavailable answer }
+        "404": { description: Flag off, or the count function is not deployed }
+  /api/jobs/search:
+    get:
+      tags: [jobs]
+      summary: Search jobs
+      responses:
+        "200": { description: Search results }
+  /api/jobs/skill-suggestions:
+    get:
+      tags: [jobs]
+      summary: Most common skills that jobs list, for the skills fields in preferences
+      responses:
+        "200": { description: Skill name list (empty until the skill_suggestions table exists) }
+  /api/jobs/suggest:
+    get:
+      tags: [jobs]
+      summary: Autocomplete prefix suggestions for job titles
+      responses:
+        "200": { description: Suggestion list }
+  /api/jobs/suggested-searches:
+    get:
+      tags: [jobs]
+      summary: Live Suggested Searches for the jobs sidebar (saved roles for signed-in users, otherwise biggest live categories); every suggestion is count-verified non-empty
+      responses:
+        "200": { description: Suggestion list }
+  /api/demo/post-onboarding:
+    post:
+      tags: [jobs]
+      summary: Record that this account finished the post-onboarding demo
+      description: |
+        The ONLY writer of the marker the feed's one-open-card state is keyed to. Requires a session; the marker is
+        stored in the account's auth user_metadata as `post_onboarding_demo_at`, merged into the existing object rather
+        than replacing it.
+
+        It is written once and never cleared: a second call answers `alreadyDone` and does not move the timestamp. That
+        is what makes the return state durable - a reader who has had their one open card keeps it - and what stops a
+        browser from asking for an unmasked row: no query parameter, header or client flag produces it, only this
+        stored timestamp, and only for a signed-in, non-Pro reader.
+
+        Every answer is Cache-Control no-store.
+      responses:
+        "200": { description: "Recorded, or already recorded. Body: recorded, alreadyDone" }
+        "401": { description: Missing or invalid session }
+        "503": { description: Service unavailable (no admin client) }
+  /api/jobs/demo:
+    get:
+      tags: [jobs]
+      summary: The twelve rows a guest demo session names, unmasked
+      description: |
+        Serves only the job ids the signed demo session token names, in the token's order, and only for the token's
+        fifteen minutes. With `id`, serves that one row if the token named it, and 404 otherwise. Answers 404
+        while NEXT_PUBLIC_GUEST_DEMO_ENABLED is not the exact string "1". Every answer is Cache-Control no-store.
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+        - name: id
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: The rows the session named }
+        "401": { description: Missing, forged or expired token }
+        "404": { description: Flag off, or an id the session did not name }
+  /api/jobs/demo/session:
+    post:
+      tags: [jobs]
+      summary: Mint the guest demo session
+      description: |
+        Names twelve active, visible-source rows for one category and signs them into a token that lasts fifteen
+        minutes. A reader with a session gets 401 rather than a demo session. Answers 404 while
+        NEXT_PUBLIC_GUEST_DEMO_ENABLED is not the exact string "1". Every answer is Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category]
+              properties:
+                category: { type: string }
+      responses:
+        "200": { description: The session token and the twelve ids it names }
+        "400": { description: A category this route will not query with }
+        "401": { description: A signed-in reader }
+        "404": { description: Flag off, or the category has nothing active behind it }
+  /api/jobs/top10:
+    post:
+      tags: [jobs]
+      summary: Top-10 job matches for the candidate
+      responses:
+        "200": { description: Ranked matches }
+  /api/me/quota:
+    get:
+      tags: [account]
+      summary: Current user quota status
+      responses:
+        "200": { description: Quota payload }
+  /api/onboarding:
+    post:
+      tags: [account]
+      summary: Save onboarding preferences
+      description: Validates and saves onboarding preferences for authenticated users.
+      responses:
+        "200": { description: Onboarding preferences saved }
+        "400": { description: Invalid parameters }
+        "401": { description: Unauthorized }
+  /api/onboarding/linkedin:
+    get:
+      tags: [account]
+      summary: Read back the saved LinkedIn profile URL
+      description: Returns the value the POST saved. Answers null when nothing is stored or when the stored value is not a linkedin.com /in/<handle> URL, so a surface cannot render a broken one. no-store.
+      responses:
+        "200": { description: "Stored LinkedIn URL, or null. Body: ok, linkedinUrl" }
+        "401": { description: Unauthorized }
+        "503": { description: Feature coming soon or service unavailable }
+    post:
+      tags: [account]
+      summary: Validate and save LinkedIn profile URL
+      description: Accepts only https linkedin.com or www.linkedin.com /in/<handle> URLs, normalizes to https://www.linkedin.com/in/<handle>, and saves it to auth user_metadata.linkedin_url. Never fetches or scrapes LinkedIn. Responses are private, no-store.
+      responses:
+        "200": { description: LinkedIn URL saved }
+        "400": { description: Invalid URL format }
+        "401": { description: Unauthorized }
+        "429": { description: Rate limit exceeded (per user and per IP) }
+        "500": { description: Save failed }
+        "503": { description: Feature coming soon or service unavailable }
+  /api/onboarding/resume:
+    post:
+      tags: [account]
+      summary: Store a resume or LinkedIn PDF privately and parse it for ranking
+      description: multipart/form-data with field "file". PDF or DOCX up to 5 MB (a LinkedIn "Save to PDF" export is a normal PDF); declared MIME, extension and magic bytes must agree. Stored in the private resumes bucket under <user_id>/onboarding/. After the upload commits, text is extracted server-side and parsed (rules, plus the existing resume_extraction AI operation with its rate limits and entitlement) into public.onboarding_resume_profiles for the owner only. Parse failures (scanned PDF, no text, parse error) never fail the upload. No LinkedIn scraping or API calls. Responses are private, no-store.
+      responses:
+        "200": { description: "Resume stored. Body: ok, fileName, sizeBytes, kind, parse {status: parsed|failed|unavailable, reason?, source?, jobTitle?, skillsCount?, topSkills?, yearsOfExperience?}" }
+        "400": { description: Missing, empty, or invalid file }
+        "401": { description: Unauthorized }
+        "413": { description: Upload larger than 5 MB }
+        "415": { description: Not multipart/form-data }
+        "429": { description: Rate limit exceeded (per user and per IP) }
+        "500": { description: Storage or database failure }
+        "503": { description: Feature coming soon or service unavailable }
+    delete:
+      tags: [account]
+      summary: Delete the caller's resume from both stores
+      description: >-
+        The reader pressed "Delete resume". Removes the stored document from the private bucket by the path in the
+        pointer row, then the pointer row (onboarding_resume_uploads) and the parsed facts
+        (onboarding_resume_profiles). The session comes from the Bearer token, so only the caller's own resume can be
+        deleted. Preferences are untouched. Every failure is returned with its own code rather than a partial delete
+        answering 200. Responses are private, no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "Resume deleted. Body: deleted, document (whether a stored document was removed)" }
+        "401": { description: Unauthorized }
+        "500": { description: "Delete failed. Body: error, code (RESUME_READ_FAILED | RESUME_DOCUMENT_DELETE_FAILED | RESUME_UPLOAD_ROW_DELETE_FAILED | RESUME_PARSE_DELETE_FAILED)" }
+        "503": { description: Service unavailable }
+  /api/resume/profile:
+    post:
+      tags: [account]
+      summary: Write the caller's confirmed resume profile with the service role
+      description: >-
+        The write path of last resort for a confirmed profile. Re-reads the session from the Bearer token, so the
+        row owner is always the verified user and never a client-supplied id, then writes with the service role,
+        so a policy or a column the deployed schema does not carry cannot turn a save into silence. Only the
+        columns the profile owns are written (allowlisted; a body field outside that list is ignored). A deployed
+        schema without the location column drops it and retries once. Responses are private, no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Profile written }
+        "400": { description: Missing profile payload }
+        "401": { description: Missing, invalid or expired session }
+        "500": { description: The row could not be written; the message is shown to the user }
+  /api/radar:
+    get:
+      tags: [public]
+      summary: Live job-radar telemetry
+      responses:
+        "200": { description: Telemetry payload }
+        "503": { description: First aggregate still being built; retry after the Retry-After seconds }
+  /api/radar/jobs:
+    get:
+      tags: [public]
+      summary: The jobs behind one radar city
+      description: >-
+        Reads the base jobs table with the service key so the city filter can run on the location
+        column, then applies the jobs_public view's masking on the way out: company, salary and the
+        apply link are withheld from a reader who is not a paying subscriber, and the location falls
+        back to the city that was asked for. The city predicate is the same bucket /api/radar counts,
+        so a pin's number is the set this route pages through. No total is counted; hasNextPage comes
+        from one extra row.
+      parameters:
+        - name: city
+          in: query
+          required: true
+          schema: { type: string }
+          description: A trusted city id or display name, or worldwide-remote.
+        - name: country
+          in: query
+          schema: { type: string }
+          description: ISO 3166-1 alpha-2 country code.
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: remote
+          in: query
+          schema: { type: string, enum: ["true"] }
+        - name: internship
+          in: query
+          schema: { type: string, enum: ["true"] }
+        - name: verified
+          in: query
+          schema: { type: string, enum: ["true"] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 25 }
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Masked job rows for the city, with hasNextPage }
+        "400": { description: "Unknown city: { error, code: UNKNOWN_CITY }" }
+        "503": { description: "The city's jobs could not be read: { error }" }
+  /api/stats:
+    get:
+      tags: [public]
+      summary: Public product stats
+      responses:
+        "200": { description: Stats payload }
+  /api/ticker:
+    get:
+      tags: [public]
+      summary: Ticker data
+      responses:
+        "200": { description: Ticker payload }
+  /api/track:
+    post:
+      tags: [analytics]
+      summary: Client analytics events (incl. Web Vitals)
+      responses:
+        "200": { description: Event recorded }
+  /api/events:
+    post:
+      tags: [analytics]
+      summary: Signed-in user behaviour events (impressions, logins, filters, searches, job clicks)
+      description: >-
+        Requires a Bearer session token; anonymous requests are dropped with 204.
+        The user id comes only from the token. Batches are capped and validated.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Events stored }
+        "204": { description: Nothing stored }
+        "429": { description: Rate limited }
+  /api/analytics/internal-user:
+    get:
+      tags: [analytics]
+      summary: Whether the caller's own session is an internal account
+      description: >-
+        Feeds the PostHog internal-traffic marker. Requires a Bearer session token
+        or the Supabase auth cookie; an anonymous or invalid session gets false.
+        Returns a boolean only, never an address, and every response is no-store.
+        Rate limited per address.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "internal: true or false for the caller's own session" }
+        "429": { description: Rate limited }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        Admin session token (src/lib/admin/auth.ts extractToken): send
+        Authorization: Bearer <token>. The Supabase auth cookie
+        (sb-<project-ref>-auth-token) is also accepted as a fallback; the
+        token is then verified by verifyAdminSession.

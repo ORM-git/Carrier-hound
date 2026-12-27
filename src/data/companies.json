@@ -1,0 +1,464 @@
+[
+  {
+    "id": "comp-openai",
+    "name": "OpenAI",
+    "jobCount": 332,
+    "slug": "openai"
+  },
+  {
+    "id": "comp-harvey",
+    "name": "Harvey",
+    "jobCount": 225,
+    "slug": "harvey"
+  },
+  {
+    "id": "comp-plaid",
+    "name": "Plaid",
+    "jobCount": 107,
+    "slug": "plaid"
+  },
+  {
+    "id": "comp-cohere",
+    "name": "Cohere",
+    "jobCount": 72,
+    "slug": "cohere"
+  },
+  {
+    "id": "comp-notion",
+    "name": "Notion",
+    "jobCount": 69,
+    "slug": "notion"
+  },
+  {
+    "id": "comp-supabase",
+    "name": "Supabase",
+    "jobCount": 67,
+    "slug": "supabase"
+  },
+  {
+    "id": "comp-cloudflare",
+    "name": "Cloudflare",
+    "jobCount": 66,
+    "slug": "cloudflare"
+  },
+  {
+    "id": "comp-databricks",
+    "name": "Databricks",
+    "jobCount": 64,
+    "slug": "databricks"
+  },
+  {
+    "id": "comp-vanta",
+    "name": "Vanta",
+    "jobCount": 50,
+    "slug": "vanta"
+  },
+  {
+    "id": "comp-baseten",
+    "name": "Baseten",
+    "jobCount": 44,
+    "slug": "baseten"
+  },
+  {
+    "id": "comp-perplexity",
+    "name": "Perplexity",
+    "jobCount": 41,
+    "slug": "perplexity"
+  },
+  {
+    "id": "comp-samsara",
+    "name": "Samsara",
+    "jobCount": 31,
+    "slug": "samsara"
+  },
+  {
+    "id": "comp-cursor",
+    "name": "Cursor",
+    "jobCount": 30,
+    "slug": "cursor"
+  },
+  {
+    "id": "comp-synthesia",
+    "name": "Synthesia",
+    "jobCount": 28,
+    "slug": "synthesia"
+  },
+  {
+    "id": "comp-temporal",
+    "name": "Temporal",
+    "jobCount": 27,
+    "slug": "temporal"
+  },
+  {
+    "id": "comp-sentry",
+    "name": "Sentry",
+    "jobCount": 25,
+    "slug": "sentry"
+  },
+  {
+    "id": "comp-elevenlabs",
+    "name": "ElevenLabs",
+    "jobCount": 24,
+    "slug": "elevenlabs"
+  },
+  {
+    "id": "comp-stripe",
+    "name": "Stripe",
+    "jobCount": 19,
+    "slug": "stripe"
+  },
+  {
+    "id": "comp-twilio",
+    "name": "Twilio",
+    "jobCount": 19,
+    "slug": "twilio"
+  },
+  {
+    "id": "comp-drata",
+    "name": "Drata",
+    "jobCount": 17,
+    "slug": "drata"
+  },
+  {
+    "id": "comp-gitlab",
+    "name": "GitLab",
+    "jobCount": 15,
+    "slug": "gitlab"
+  },
+  {
+    "id": "comp-clickhouse",
+    "name": "ClickHouse",
+    "jobCount": 14,
+    "slug": "clickhouse"
+  },
+  {
+    "id": "comp-snowflake",
+    "name": "Snowflake",
+    "jobCount": 13,
+    "slug": "snowflake"
+  },
+  {
+    "id": "comp-webflow",
+    "name": "Webflow",
+    "jobCount": 12,
+    "slug": "webflow"
+  },
+  {
+    "id": "comp-bitwarden",
+    "name": "Bitwarden",
+    "jobCount": 11,
+    "slug": "bitwarden"
+  },
+  {
+    "id": "comp-zapier",
+    "name": "Zapier",
+    "jobCount": 9,
+    "slug": "zapier"
+  },
+  {
+    "id": "comp-roblox",
+    "name": "Roblox",
+    "jobCount": 9,
+    "slug": "roblox"
+  },
+  {
+    "id": "comp-discord",
+    "name": "Discord",
+    "jobCount": 9,
+    "slug": "discord"
+  },
+  {
+    "id": "comp-midjourney",
+    "name": "Midjourney",
+    "jobCount": 8,
+    "slug": "midjourney"
+  },
+  {
+    "id": "comp-anyscale",
+    "name": "Anyscale",
+    "jobCount": 8,
+    "slug": "anyscale"
+  },
+  {
+    "id": "comp-llamaindex",
+    "name": "LlamaIndex",
+    "jobCount": 8,
+    "slug": "llamaindex"
+  },
+  {
+    "id": "comp-replit",
+    "name": "Replit",
+    "jobCount": 7,
+    "slug": "replit"
+  },
+  {
+    "id": "comp-deepgram",
+    "name": "Deepgram",
+    "jobCount": 7,
+    "slug": "deepgram"
+  },
+  {
+    "id": "comp-hopper",
+    "name": "Hopper",
+    "jobCount": 7,
+    "slug": "hopper"
+  },
+  {
+    "id": "comp-amplitude",
+    "name": "Amplitude",
+    "jobCount": 6,
+    "slug": "amplitude"
+  },
+  {
+    "id": "comp-coinbase",
+    "name": "Coinbase",
+    "jobCount": 6,
+    "slug": "coinbase"
+  },
+  {
+    "id": "comp-chainguard",
+    "name": "Chainguard",
+    "jobCount": 6,
+    "slug": "chainguard"
+  },
+  {
+    "id": "comp-zscaler",
+    "name": "Zscaler",
+    "jobCount": 6,
+    "slug": "zscaler"
+  },
+  {
+    "id": "comp-toast",
+    "name": "Toast",
+    "jobCount": 5,
+    "slug": "toast"
+  },
+  {
+    "id": "comp-sierra",
+    "name": "Sierra",
+    "jobCount": 5,
+    "slug": "sierra"
+  },
+  {
+    "id": "comp-langchain",
+    "name": "LangChain",
+    "jobCount": 5,
+    "slug": "langchain"
+  },
+  {
+    "id": "comp-posthog",
+    "name": "PostHog",
+    "jobCount": 5,
+    "slug": "posthog"
+  },
+  {
+    "id": "comp-planetscale",
+    "name": "PlanetScale",
+    "jobCount": 5,
+    "slug": "planetscale"
+  },
+  {
+    "id": "comp-airbnb",
+    "name": "Airbnb",
+    "jobCount": 4,
+    "slug": "airbnb"
+  },
+  {
+    "id": "comp-elastic",
+    "name": "Elastic",
+    "jobCount": 4,
+    "slug": "elastic"
+  },
+  {
+    "id": "comp-linear",
+    "name": "Linear",
+    "jobCount": 4,
+    "slug": "linear"
+  },
+  {
+    "id": "comp-watershed",
+    "name": "Watershed",
+    "jobCount": 4,
+    "slug": "watershed"
+  },
+  {
+    "id": "comp-runway",
+    "name": "Runway",
+    "jobCount": 4,
+    "slug": "runway"
+  },
+  {
+    "id": "comp-confluent",
+    "name": "Confluent",
+    "jobCount": 4,
+    "slug": "confluent"
+  },
+  {
+    "id": "comp-1password",
+    "name": "1Password",
+    "jobCount": 3,
+    "slug": "1password"
+  },
+  {
+    "id": "comp-klaviyo",
+    "name": "Klaviyo",
+    "jobCount": 3,
+    "slug": "klaviyo"
+  },
+  {
+    "id": "comp-lyft",
+    "name": "Lyft",
+    "jobCount": 3,
+    "slug": "lyft"
+  },
+  {
+    "id": "comp-duolingo",
+    "name": "Duolingo",
+    "jobCount": 2,
+    "slug": "duolingo"
+  },
+  {
+    "id": "comp-docker",
+    "name": "Docker",
+    "jobCount": 2,
+    "slug": "docker"
+  },
+  {
+    "id": "comp-coalition-technologies",
+    "name": "Coalition Technologies",
+    "jobCount": 2,
+    "slug": "coalition-technologies"
+  },
+  {
+    "id": "comp-datadog",
+    "name": "Datadog",
+    "jobCount": 2,
+    "slug": "datadog"
+  },
+  {
+    "id": "comp-modal",
+    "name": "Modal",
+    "jobCount": 2,
+    "slug": "modal"
+  },
+  {
+    "id": "comp-pinecone",
+    "name": "Pinecone",
+    "jobCount": 2,
+    "slug": "pinecone"
+  },
+  {
+    "id": "comp-intercom",
+    "name": "Intercom",
+    "jobCount": 2,
+    "slug": "intercom"
+  },
+  {
+    "id": "comp-clickup",
+    "name": "ClickUp",
+    "jobCount": 2,
+    "slug": "clickup"
+  },
+  {
+    "id": "comp-character-ai",
+    "name": "Character.ai",
+    "jobCount": 1,
+    "slug": "character-ai"
+  },
+  {
+    "id": "comp-infisical",
+    "name": "Infisical",
+    "jobCount": 1,
+    "slug": "infisical"
+  },
+  {
+    "id": "comp-deliveroo",
+    "name": "Deliveroo",
+    "jobCount": 1,
+    "slug": "deliveroo"
+  },
+  {
+    "id": "comp-unio-digital",
+    "name": "Unio Digital",
+    "jobCount": 1,
+    "slug": "unio-digital"
+  },
+  {
+    "id": "comp-credit-wellness-llc",
+    "name": "Credit Wellness, LLC",
+    "jobCount": 1,
+    "slug": "credit-wellness-llc"
+  },
+  {
+    "id": "comp-instacart",
+    "name": "Instacart",
+    "jobCount": 1,
+    "slug": "instacart"
+  },
+  {
+    "id": "comp-secureframe",
+    "name": "Secureframe",
+    "jobCount": 1,
+    "slug": "secureframe"
+  },
+  {
+    "id": "comp-snyk",
+    "name": "Snyk",
+    "jobCount": 1,
+    "slug": "snyk"
+  },
+  {
+    "id": "comp-warp",
+    "name": "Warp",
+    "jobCount": 1,
+    "slug": "warp"
+  },
+  {
+    "id": "comp-flexport",
+    "name": "Flexport",
+    "jobCount": 1,
+    "slug": "flexport"
+  },
+  {
+    "id": "comp-neon",
+    "name": "Neon",
+    "jobCount": 1,
+    "slug": "neon"
+  },
+  {
+    "id": "comp-anthropic",
+    "name": "Anthropic",
+    "jobCount": 1,
+    "slug": "anthropic"
+  },
+  {
+    "id": "comp-launchdarkly",
+    "name": "LaunchDarkly",
+    "jobCount": 1,
+    "slug": "launchdarkly"
+  },
+  {
+    "id": "comp-faire",
+    "name": "Faire",
+    "jobCount": 1,
+    "slug": "faire"
+  },
+  {
+    "id": "comp-sanctuary-computer-inc",
+    "name": "Sanctuary Computer Inc",
+    "jobCount": 1,
+    "slug": "sanctuary-computer-inc"
+  },
+  {
+    "id": "comp-iapwe",
+    "name": "IAPWE",
+    "jobCount": 1,
+    "slug": "iapwe"
+  },
+  {
+    "id": "comp-ramp",
+    "name": "Ramp",
+    "jobCount": 1,
+    "slug": "ramp"
+  }
+]

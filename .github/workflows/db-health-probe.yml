@@ -1,0 +1,42 @@
+name: Read-only DB Health Probe
+
+on:
+  schedule:
+    - cron: '13 2 * * 1' # Weekly, Monday 02:13 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-health-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    # Intentionally inert until an owner applies the migration, configures
+    # secrets and explicitly enables this repository variable. No live setup
+    # or notification subscriptions are claimed by the repository change.
+    if: ${{ vars.DB_HEALTH_PROBE_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Read database health metrics
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/probe-db-health.ts
+      # The job_pool drift canary (25 Dec 2026). Runs beside the health metrics and fails the job on drift, so a
+      # copy that stops tracking a column is visible as a red run rather than a number in a log nobody opens.
+      # Inert until 20261225d/e/f are applied: the step exits 2 and says so.
+      - name: job_pool drift canary
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/job-pool-canary.ts

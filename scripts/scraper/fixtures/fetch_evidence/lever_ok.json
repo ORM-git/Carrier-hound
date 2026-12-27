@@ -1,0 +1,21 @@
+{
+  "provider": "lever",
+  "board": {
+    "token": "acme",
+    "boardUrl": "https://api.lever.co/v0/postings/acme?mode=json",
+    "sourceRow": "company_seeds.json#lever:acme"
+  },
+  "pages": [
+    {
+      "index": 0,
+      "httpStatus": 200,
+      "body": [
+        {
+          "id": "l1",
+          "text": "Role",
+          "hostedUrl": "https://example.test/l1"
+        }
+      ]
+    }
+  ]
+}

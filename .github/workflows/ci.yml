@@ -1,0 +1,503 @@
+name: Continuous Integration (Build, Lint & Test)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Queue discipline, 12 Dec 2026. Of 44 queued runs on this repo, 41 were
+# pull_request runs: every push to a pull request branch started a full matrix,
+# and nothing ever cancelled the superseded one. Those dead heads sat in the
+# queue competing with the runs that would actually be merged, and with the
+# scheduled pipelines behind them.
+#
+# pull_request runs now share one group per pull request, and a new push cancels
+# the previous run of that same pull request. Nothing else changes. A push to
+# main, or a manual dispatch, gets a group of its own for that run alone, which
+# is the behaviour it had before this block existed: a merge run must never
+# cancel another merge run, and two branches must never cancel each other.
+#
+# This does not create capacity. A queued production run still waits behind
+# whatever is already running; cancellation only stops superseded pull-request
+# work from holding a place in the queue.
+# 22 Dec 2026: a merge run now cancels the merge run before it. Until today every push to main got a group of its
+# own, so nothing ever cancelled one - and 26 of them stacked up in one afternoon, the oldest queued three hours and
+# thirteen minutes, behind a production worker that could not start. The reasoning that a merge run must never cancel
+# another merge run was right about correctness and wrong about cost: the merge commit's tree was already read back
+# equal to the composed tree, and its cells were green on the identical head, so the superseded run re-tests code that
+# is already merged. A pull request still cancels only itself, and a manual dispatch still gets a group of its own.
+# 26 Dec 2026: REVERSED for main only, below. The queue this saved was real; the evidence it destroyed was worth
+# more. A cancelled merge run cannot be read, and tonight that meant three deploys we could not explain.
+concurrency:
+  group: "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || (github.ref == 'refs/heads/main' && 'main') || format('run-{0}', github.run_id) }}"
+  # A push to main queues behind the running build instead of cancelling it (26 Dec). Three merges in three
+  # minutes started three runs, each cancelling the one before, and production moved once - the commit that
+  # closed a live leak was one of the cancelled ones. A pull request still cancels its superseded run, where
+  # cancelling is correct: a newer push to the same PR makes the older run worthless.
+  # This stops CI destroying its own evidence; it does not make a burst of merges deploy in order.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# One job used to run every check one after another, so the whole gate waited
+# on the sum of them (20+ minutes, almost all of it the script suites). The work
+# is now split into jobs that run at the same time, and the script suites are
+# sharded across a matrix. The last job, "Build, Lint & Test Suite", runs no
+# checks of its own: it passes only when every job above it passed, so the
+# single check branch protection knows keeps its meaning.
+#
+# The unit tests are sharded as well, because the single vitest job was the
+# longest job left after the split (7m01s while everything else finished inside
+# 4m13s). Three shards run the same tests in parallel, and a coverage job merges
+# their reports and applies the whole-suite thresholds, so sharding does not
+# weaken the coverage gate.
+env:
+  NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
+  SUPABASE_URL: 'https://placeholder.supabase.co'
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+  SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+  SUPABASE_SERVICE_ROLE_KEY: ''
+  SUPABASE_SERVICE_KEY: ''
+  GROQ_API_KEY: ''
+
+jobs:
+  # 26 Dec 2026: the type check is the fourth step of static-checks, so its verdict arrives with that job - and the
+  # aggregate gate only reports once the sharded suites finish, twenty minutes later. Two heads in one evening were
+  # merged with the cells green and a type error invisible to every box that could not run tsc. This job runs the type
+  # check alone, with nothing after it, so a null check reds in about two minutes instead of twenty. It is deliberately
+  # NOT in the aggregate gate's needs: nothing that passes today starts failing, and no required check changes meaning.
+  typecheck-fast:
+    name: Type Check (fast)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Type Check
+        run: npm run type-check
+
+  static-checks:
+    name: Static, Type & Policy Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Type Check
+        run: npm run type-check
+
+      # tsconfig.json excludes scripts/, so `npm run type-check` never reads the ingest, scraper or bookkeeping code:
+      # on 12 Dec two heads were reported "tsc clean" that had never been type-checked at all. This runs the wider
+      # config (npm run typecheck:scripts) against a committed baseline and fails only on errors that are not in it.
+      # The baseline is generated by a person and committed; CI never writes it.
+      - name: Scripts Type Check (baseline ratchet)
+        run: node scripts/typecheck-baseline.mjs --check
+
+      - name: Run Linter
+        run: npm run lint
+
+      - name: Error Budget Policy Check
+        run: npx tsx scripts/test-error-budget-policy.ts
+
+      - name: Account Deletion Anonymize Checks
+        run: npx tsx scripts/test-account-deletion-anonymize.ts
+
+      - name: Sub-processor Inventory Check
+        run: npx tsx scripts/test-subprocessor-inventory.ts
+
+      - name: API Versioning Policy Check
+        run: npx tsx scripts/test-api-versioning-policy.ts
+
+      - name: Release Versioning Policy Check
+        run: npx tsx scripts/test-release-versioning-policy.ts
+
+      - name: Schema Dump Freshness Check
+        run: npx tsx scripts/check-schema-dump-freshness.ts
+
+      - name: SQL Function Grant Policy Check
+        # Grep-level and offline: every function a SQL file creates must revoke the default grant in the same file,
+        # because PostgREST exposes what the requesting role can execute and Postgres grants EXECUTE to PUBLIC by
+        # default. A ratchet against a committed baseline, about a second.
+        run: npx tsx scripts/test-sql-function-grant-policy.ts
+
+      - name: SQL Table RLS Policy Check
+        # Grep-level and offline: every table a SQL file creates in public must enable row level security in the same
+        # file, because the default ACL grants anon and authenticated SELECT/INSERT/UPDATE/DELETE on new public tables
+        # and RLS is the only gate on them. A ratchet against a committed baseline, about a second.
+        run: npx tsx scripts/test-sql-table-rls-policy.ts
+
+      - name: Database Table RLS Check
+        # The catalog-side counterpart: reads the committed schema dump, so it sees tables that no migration ever
+        # created - the class that caused the 23 Dec exposure. Offline and about a second. The live mode
+        # (--live with DATABASE_URL) reports row estimates and anon grants, and is for an audit, not for CI.
+        run: npx tsx scripts/test-db-table-rls.ts
+
+      - name: Config Drift Check
+        run: npx tsx scripts/check-config-drift.ts
+
+      - name: Admin Errors Contract Check
+        # Reads the migration, the schema dump, the admin route and page, and exercises
+        # src/lib/monitoring/errorEvents.ts through tsx. Offline, about two seconds.
+        run: node scripts/check-admin-errors.cjs
+
+      - name: Suite-runner Integrity
+        run: npx tsx scripts/test-suite-runner-integrity.ts
+
+      - name: Shard Assignment Integrity
+        run: npx tsx scripts/test-suite-shards.ts
+
+  python-scraper:
+    name: Python Scraper Suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        # One pytest case executes scripts/test-postgres-migration-rollback-fixture.ts through npx tsx, and that
+        # fixture imports @electric-sql/pglite from node_modules. The old single job had already run npm ci here.
+        run: npm ci
+
+      - name: Install pytest and scraper requirements
+        # The scraper's pinned runtime deps (incl. python-jobspy) must install cleanly from requirements.txt.
+        run: pip install pytest -r scripts/scraper/requirements.txt
+
+      - name: Python scraper suites
+        # Every scripts/scraper/test_*.py (engine, CLI safety, source fixes); test:all only runs the identity contract.
+        run: python -m pytest -q scripts/scraper/ scripts/analysis/
+
+  build:
+    name: Build & Budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Application
+        run: npm run build
+
+      - name: Admin Identity Not In the Client Bundle
+        # The admin allow-list address must never reach a browser. On 2026-12-11 it was inside the
+        # /admin client chunk, because a "use client" layout imported it. This step reads the build
+        # output, not the source, and fails on any form of the address it can decode (literal,
+        # escaped, percent-encoded, split across literals, base64). The self-test runs first so a
+        # green result cannot come from a detector that stopped detecting.
+        run: npm run check:admin-bundle -- --self-test
+
+      - name: Upload the static export for the script suites
+        # Two registered suites read the static export (test-zoom-reflow.ts,
+        # test-url-state-assertions.ts) and hard-fail without out/. The old
+        # single job built before it ran the suites; the sharded job does not,
+        # so the export travels as an artifact instead of being built six times.
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-export
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Performance Budget (Lighthouse)
+        # Measures the static export in out/ against budgets/performance.json
+        # (owner-measured mobile baseline 82, documented flake tolerance).
+        # Non-blocking until a CI-runner median is measured; then tighten the
+        # budget to (CI median - tolerance) and remove continue-on-error.
+        continue-on-error: true
+        run: npm run check:perf
+
+      - name: Tail Latency Gate Check
+        run: npx tsx scripts/test-tail-latency-gate.ts
+        env:
+          # Build the Cloudflare (next-on-pages) variant: production ships on
+          # Cloudflare Pages; the edge-runtime /jobs/detail page cannot go
+          # through the Node prerender step of `output: "export"` builds.
+          CF_PAGES: '1'
+
+      - name: Verify Public Sourcemap Guard
+        run: node scripts/test-public-sourcemaps.mjs && node scripts/check-public-sourcemaps.mjs
+
+      - name: Bundle Size Budget
+        run: npm run check:budget
+
+  script-suites:
+    name: Script Test Suites (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Shards 1 and 2 run no suite that reads the static export, so they no longer wait for the build job: the two
+    # registered suites that read `out/` - test-url-state-assertions.ts and test-zoom-reflow.ts - both land in shard 3,
+    # which is the job below and still waits for the artifact. Nothing else here depended on the build. The suite split
+    # itself is unchanged: three shards, same membership, scripts/test-suite-shards.ts still proves the coverage.
+
+    strategy:
+      # Report every shard's result even when one fails: a red shard should not
+      # hide whether the other two were green.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Setup Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pytest
+        # scripts/test-python-identity-contract.ts is a pytest wrapper: it runs scripts/scraper/test_identity_contract.py
+        # through `python3 -m pytest`. The old single job had pytest installed before it reached the suites.
+        run: pip install pytest
+
+      - name: Run Test Suite shard (test:suite)
+        # Every registered suite still runs exactly once per run; the shard only
+        # decides which job runs it. scripts/test-suite-shards.ts proves the
+        # split covers the list with no gap and no duplicate.
+        run: npm run test:suite -- --shard ${{ matrix.shard }}/3
+
+  script-suites-export:
+    name: Script Test Suites (shard 3/3, static export)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Shard 3 holds the only two registered suites that read the built export: scripts/test-url-state-assertions.ts
+    # serves pages out of `out/`, and scripts/test-zoom-reflow.ts fails outright when `out/` is missing. It is a
+    # separate job so shards 1 and 2 above do not wait for the build to finish before they start.
+    needs: build
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Setup Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pytest
+        run: pip install pytest
+
+      - name: Download the static export
+        uses: actions/download-artifact@v4
+        with:
+          name: static-export
+          path: out/
+
+      - name: Run Test Suite shard 3 (test:suite)
+        run: npm run test:suite -- --shard 3/3
+
+  unit-tests:
+    name: Unit Tests (vitest, shard ${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # vitest splits the collected test files across the shards, so every test
+    # still runs once per pull request: same files, same setup file, same
+    # config, nothing skipped and nothing excluded.
+    strategy:
+      # A red shard must not cancel the other one: the coverage job needs both
+      # reports, and a cancelled shard would hide whether its tests pass.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Unit Tests (test:unit, shard ${{ matrix.shard }}/2)
+        # vitest.shard.config.ts is vitest.config.ts with the whole-suite
+        # thresholds switched off and the json reporter on: a third of the suite
+        # cannot meet the whole-suite numbers on its own, and the merged report
+        # in the coverage job below is where those numbers are checked.
+        run: >-
+          npm run test:unit --
+          --config vitest.shard.config.ts
+          --shard ${{ matrix.shard }}/2
+          --coverage
+          --coverage.reportsDirectory=coverage-shard-${{ matrix.shard }}
+
+      - name: Upload the shard's coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: coverage-shard-${{ matrix.shard }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  deadlock-retry-postgres:
+    name: Deadlock Retry (real PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      # The suite needs the PostgreSQL SERVER binaries (initdb, pg_ctl, postgres), not a connection URL: it creates
+      # its own disposable cluster on 127.0.0.1 and refuses any database it did not create. The runner image carries
+      # the server but not always on PATH, so locate it and install the package only when it is absent.
+      - name: Locate the PostgreSQL server binaries
+        run: |
+          set -euo pipefail
+          bin="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "${bin}" ] || [ ! -x "${bin}/initdb" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql
+            bin="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)"
+          fi
+          test -x "${bin}/initdb"
+          test -x "${bin}/postgres"
+          echo "PG_BIN=${bin}" >> "$GITHUB_ENV"
+          "${bin}/initdb" --version
+
+      - name: Install the postgres client
+        run: npm install --no-save --no-audit --no-fund pg@8
+
+      # A unit cell that hands the wrapper a { code: '40P01' } object proves the branch and nothing about the
+      # ordering. This runs the ordering: two sessions, each holding one row and reaching for the other's, on a
+      # disposable cluster. The script exits 2 when the environment is refused, so a missing prerequisite is a red
+      # here rather than a green that never ran.
+      - name: Real deadlock, two sessions on a disposable cluster
+        run: npx tsx scripts/test-deadlock-retry-postgres.ts
+
+  coverage-gate:
+    name: Coverage Gate (merged from 2 shards)
+    # Needs the shards' reports. A failed shard leaves this job skipped, which
+    # fails the gate below instead of checking two thirds of the suite quietly.
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        # scripts/merge-coverage.ts merges through istanbul-lib-coverage, which
+        # npm ci brings in with @vitest/coverage-v8.
+        run: npm ci
+
+      - name: Download the shard coverage
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-shard-*
+          path: coverage-shards
+
+      - name: Merge the shards and apply the coverage thresholds
+        # One report for the whole suite, compared against the same thresholds
+        # the unsharded run used: the gate keeps its meaning, not a third of it.
+        run: npx tsx scripts/merge-coverage.ts
+
+  ci-gate:
+    name: Build, Lint & Test Suite
+    # Runs when an upstream job failed, so the gate itself is what turns red instead
+    # of being skipped and leaving the PR waiting - but not when the run was cancelled.
+    # With cancel-in-progress on pull requests, a superseded push cancels its own
+    # run, and `always()` made that cancelled run report a red gate on a commit
+    # nobody is merging. `!cancelled()` keeps the gate honest for real failures and
+    # quiet for deliberate cancellations.
+    if: ${{ !cancelled() }}
+    needs: [static-checks, python-scraper, build, script-suites, script-suites-export, unit-tests, coverage-gate, deadlock-retry-postgres]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Fail unless every upstream job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          not_green=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success")] | length')
+          if [ "$not_green" -ne 0 ]; then
+            echo "::error::$not_green upstream job(s) did not succeed"
+            exit 1
+          fi

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC fixture authored for the connector tests; not a real company site. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://jobs.globex.example/careers/positions/eng-1</loc></url>
+  <url><loc>https://jobs.globex.example/careers/positions/internal/ops-9</loc></url>
+  <url><loc>https://jobs.globex.example/careers/positions/internal/public-qa-3</loc></url>
+  <url><loc>https://jobs.globex.example/blog/hello</loc></url>
+  <url><loc>https://other.example/careers/positions/x</loc></url>
+  <url><loc>https://jobs.globex.example/careers/positions/sales-2</loc></url>
+</urlset>

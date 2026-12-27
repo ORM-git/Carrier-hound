@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://careerhound.app/schemas/job-extraction-v1.json",
+  "title": "job-extraction-v1",
+  "description": "The only shape a model may return for one posting. Mirrors src/lib/jobs/extraction/contract.ts, which is the authority: the schema constrains decoding, the validator decides what may be written. An unsupported section is an empty array, a silent field is confidence unknown with a null value, and nothing is written without a quote that appears in the posting.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "sections", "keywords", "summary", "facts"],
+  "properties": {
+    "contract_version": { "const": "job-extraction-v1" },
+    "sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["responsibilities", "required", "preferred", "benefits"],
+      "properties": {
+        "responsibilities": { "$ref": "#/$defs/section" },
+        "required": { "$ref": "#/$defs/section" },
+        "preferred": { "$ref": "#/$defs/section" },
+        "benefits": { "$ref": "#/$defs/section" }
+      }
+    },
+    "keywords": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 11,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["term", "evidence"],
+        "properties": {
+          "term": { "type": "string", "minLength": 2, "maxLength": 48, "description": "1-4 words, Title Case, singular, assigned from the requirements text - never copied from the employer's own keyword line." },
+          "evidence": { "$ref": "#/$defs/evidenceList" }
+        }
+      }
+    },
+    "summary": { "type": "string", "minLength": 217, "maxLength": 315 },
+    "facts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["location", "employment_type", "work_model", "seniority_band", "salary", "years_experience", "travel_percent"],
+      "properties": {
+        "location": { "$ref": "#/$defs/factString" },
+        "employment_type": { "$ref": "#/$defs/factEmploymentType" },
+        "work_model": { "$ref": "#/$defs/factWorkModel" },
+        "seniority_band": { "$ref": "#/$defs/factSeniority" },
+        "salary": { "$ref": "#/$defs/factSalary" },
+        "years_experience": { "$ref": "#/$defs/factYears" },
+        "travel_percent": { "$ref": "#/$defs/factTravel" }
+      }
+    }
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["line", "quote"],
+      "properties": {
+        "line": { "type": "integer", "minimum": 1, "description": "1-based line in the posting text." },
+        "quote": { "type": "string", "minLength": 3, "maxLength": 400, "description": "Verbatim from that line. Not found in the posting means the item is rejected." }
+      }
+    },
+    "evidenceList": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/evidence" } },
+    "sectionItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "evidence"],
+      "properties": {
+        "text": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "evidence": { "$ref": "#/$defs/evidenceList" }
+      }
+    },
+    "section": { "type": "array", "maxItems": 40, "items": { "$ref": "#/$defs/sectionItem" } },
+    "confidence": { "type": "string", "enum": ["stated", "inferred", "unknown"] },
+    "factBase": {
+      "type": "object",
+      "required": ["value", "confidence"],
+      "properties": {
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": { "$ref": "#/$defs/evidenceList" },
+        "basis": { "type": "string", "maxLength": 160, "description": "Required when confidence is inferred: what the inference was drawn from." }
+      }
+    },
+    "factString": {
+      "allOf": [{ "$ref": "#/$defs/factBase" }],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "confidence"],
+      "properties": {
+        "value": { "type": ["string", "null"] },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": { "$ref": "#/$defs/evidenceList" },
+        "basis": { "type": "string", "maxLength": 160 }
+      }
+    },
+    "factEmploymentType": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "confidence"],
+      "properties": {
+        "value": { "enum": ["full_time", "part_time", "contract", "temporary", "internship", "volunteer", "other", null] },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": { "$ref": "#/$defs/evidenceList" },
+        "basis": { "type": "string", "maxLength": 160 }
+      }
+    },
+    "factWorkModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "confidence"],
+      "properties": {
+        "value": { "enum": ["onsite", "hybrid", "remote", null] },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": { "$ref": "#/$defs/evidenceList" },
+        "basis": { "type": "string", "maxLength": 160 }
+      }
+    },
+    "factSeniority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "confidence"],
+      "properties": {
+        "value": { "enum": ["intern", "entry", "associate", "mid", "senior", "lead", "manager", "director", "executive", null] },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": { "$ref": "#/$defs/evidenceList" },
+        "basis": { "type": "string", "maxLength": 160 }
+      }
+    },
+    "factSalary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "confidence"],
+      "properties": {
+        "value": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["min", "max", "currency", "period"],
+          "properties": {
+            "min": { "type": ["number", "null"], "minimum": 0 },
+            "max": { "type": ["number", "null"], "minimum": 0 },
+            "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+            "period": { "enum": ["year", "month", "day", "hour"] }
+          }
+        },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": { "$ref": "#/$defs/evidenceList" },
+        "basis": { "type": "string", "maxLength": 160 }
+      }
+    },
+    "factYears": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "confidence"],
+      "properties": {
+        "value": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "type": ["number", "null"], "minimum": 0, "maximum": 60 },
+            "max": { "type": ["number", "null"], "minimum": 0, "maximum": 60 }
+          }
+        },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": { "$ref": "#/$defs/evidenceList" },
+        "basis": { "type": "string", "maxLength": 160 }
+      }
+    },
+    "factTravel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "confidence"],
+      "properties": {
+        "value": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": { "$ref": "#/$defs/evidenceList" },
+        "basis": { "type": "string", "maxLength": 160 }
+      }
+    }
+  }
+}

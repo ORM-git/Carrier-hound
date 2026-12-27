@@ -1,0 +1,38 @@
+name: Scheduler probe (throwaway)
+
+# Throwaway experiment, 23 Dec 2026. It answers one question: does a `41 21 * * *` cron slot fire at all in this
+# repository when it sits in a workflow other than the one that has never fired?
+#
+# `ingest-cleanup-cron.yml` has carried `41 21 * * *` since 12 Dec (`251c8fab2`, moved by `411273d1d`) and has produced
+# zero scheduled runs, while every other scheduled workflow in the tree gets them: ingest.yml 138, inbound-poll-cron 110,
+# daily-digest-cron 75, source-health-cron 41. The file parses, the workflow reports `active`, and its concurrency group
+# cannot suppress a run record. So either the slot or that workflow's registered state is at fault, and this tells the
+# two apart in one day.
+#
+# Nothing here can change anything: no checkout, no secrets, no repository write, no database. It echoes and writes a
+# step summary. Delete this file once the answer is in.
+
+on:
+  schedule:
+    - cron: '41 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Scheduler probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Report that a fire reached this workflow
+        run: |
+          stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "scheduler probe reached: event=$GITHUB_EVENT_NAME at $stamp"
+          {
+            echo "### Scheduler probe"
+            echo ""
+            echo "- event: \`$GITHUB_EVENT_NAME\`"
+            echo "- fired at: \`$stamp\`"
+          } >> "$GITHUB_STEP_SUMMARY"

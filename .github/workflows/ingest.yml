@@ -1,0 +1,472 @@
+name: Scaled Job Ingestion & Cleanup Pipeline
+
+on:
+  schedule:
+    # One wave per fire: every fire runs exactly one shard, and the rotation covers all twelve across a day.
+    # 12 Dec 2026: the full fires are gone. A full fire meant twelve shard jobs, and no version of a full fire fits
+    # inside the 120-minute job timeout. The 4-shard split that replaced it was worse: 4,861 sources per job is
+    # 211 minutes against that same timeout, which is why no 4-of-4 fire ever completed.
+    # Two concurrent shards also took the database to 99 percent CPU while readers were live, and one shard alone
+    # measured 0.07-0.15 of a core against 1.38 for two, so concurrency is the expensive dimension: one shard per
+    # fire, every 2 hours, 12 fires a day.
+    #
+    # 13 Dec 2026: "12 fires a day" is NOT "every source visited once a day", which this comment claimed until now.
+    # One visit covers its whole slice only when the slice fits the 100-minute in-code deadline. The pace measured over
+    # the five shard runs of 12-13 Dec is 2.83 to 4.13 s per source: shard 3 took 4,734 s for 1,672 sources (4,734 /
+    # 1,672 = 2.83) and shard 6 hit the 6,000 s deadline after 1,452 (6,000 / 1,452 = 4.13). A slice is 1,716 sources
+    # (20,593 wired / 12; the 12 Dec runs saw 1,714 because the config was 20,568 then). So:
+    #   1,716 x 2.83 s = 4,856 s = 81 minutes, fast end
+    #   1,716 x 4.13 s = 7,087 s = 118 minutes, slow end
+    # and the slowest shards reach the deadline and stop early: on 12 Dec shard 6 attempted 1,452 of 1,714 and left
+    # 262, shard 7 attempted 1,648 and left 66. A cut shard's next visit resumed at its tail, so a source's real cadence
+    # was about two days, and a board appended to the config sat at the tail of every slice, which is exactly where the
+    # deadline cuts, so it could wait days while looking wired.
+    # Since 13 Dec each slice is ordered never-attempted first, then longest wait, with the never-visited block capped
+    # at 30 minutes of detail work (scripts/ingest.ts, INGEST_VISIT_ORDER), so the order no longer starves the tail and
+    # a newly wired source is fetched at its shard's next fire. The cadence is now one cycle per source, and the
+    # deadline, not the order, is what bounds it. A 100-minute visit is 6,000 s, which at the same pace covers:
+    #   6,000 / 4.13 = 1,453 sources, slow end
+    #   6,000 / 2.83 = 2,120 sources, fast end
+    # so twelve shards hold about 1,453 x 12 = 17,436 to 2,120 x 12 = 25,440 wired sources. The 20,593 wired today sit
+    # inside that range, which is why the fast shards finish and the slow ones die. Past the top of that range the fix is
+    # capacity (more runners or higher concurrency, both of which trade against database pressure), not another deadline
+    # change.
+    - cron: '17 0-23/2 * * *'
+  workflow_dispatch:
+    inputs:
+      fire:
+        description: 'Cron expression this dispatch replaces, e.g. "17 5 * * *". Set it and the run behaves exactly like that scheduled fire: same profile, same DB pre-flight, same recency window. Leave it empty and the dispatch behaves as a manual dispatch always has.'
+        required: false
+        type: string
+        default: ''
+      shard:
+        description: 'Force one shard (0-11) instead of the run-number rotation. Leave it empty and this run behaves exactly like a scheduled fire. It exists to recover a specific shard after a fire was lost: the rotation cannot be steered, so without this the only way back to a missed shard is to wait for the rotation to come round, up to a day. Out of range or non-numeric fails the run rather than falling back to the rotation.'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Run in dry-run mode (no writes to Supabase)'
+        required: false
+        type: boolean
+        default: false
+      cap:
+        description: 'Maximum jobs to ingest in this run'
+        required: false
+        type: string
+        default: '15000'
+      mode:
+        description: 'Ingestion mode: scheduled (438 validated boards sharded) or seed (52 tech companies)'
+        required: false
+        type: choice
+        options:
+          - scheduled
+          - seed
+        default: scheduled
+      source:
+        description: 'Specific source ID to run (leave blank for all)'
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: ingest-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Skip if a recent run exists
+    runs-on: ubuntu-latest
+    # 140, not 120: the guard sits in the same fire as the ingest job, so it must not be killed at the moment the
+    # watchdog would act. The in-code deadline is 110 minutes and the watchdog adds a 10-minute grace - 120 exactly -
+    # and a job killed at its timeout leaves nothing behind. 140 clears that boundary instead of sitting on it.
+    timeout-minutes: 140
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      profile: ${{ steps.profile.outputs.profile }}
+      light_shards: ${{ steps.profile.outputs.light_shards }}
+      shard: ${{ steps.profile.outputs.shard }}
+      shard_source: ${{ steps.profile.outputs.shard_source }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Shard carry (which shard this fire covers)
+        id: carry
+        env:
+          SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SHARDS: '12'
+        run: |
+          set -uo pipefail
+          # The rotation cannot see a fire that never ran. A skipped fire (the guard, the DB pre-flight) or a replaced
+          # one still consumes a run number, so that shard's turn passes without a visit and nothing records it - and
+          # every fire that does run ends on the deadline, so "finished" is the rare case. This reads the last 40
+          # fires' own rows and picks the shard that has waited longest since it was ATTEMPTED. A skipped fire writes
+          # no row, so a missing row is exactly "not attempted"; per_source_counts.coverage.shard_progress.complete
+          # is whether the fire finished, used only as the tie-break.
+          #
+          # Fail open: no secrets, no table or a bad response leaves this empty and the fire uses the rotation, which
+          # is today's behaviour. A first fire after deploy therefore behaves exactly as it does now.
+          RECORDS='[]'
+          if [ -n "${SB_URL:-}" ] && [ -n "${SB_KEY:-}" ]; then
+            RESP=$(curl -sS --max-time 15 \
+              "${SB_URL}/rest/v1/ingest_runs?select=started_at,per_source_counts&order=started_at.desc&limit=40" \
+              -H "apikey: ${SB_KEY}" -H "Authorization: Bearer ${SB_KEY}" || true)
+            if echo "${RESP:-}" | jq -e 'type == "array"' >/dev/null 2>&1; then
+              # One lane, one set of records. The Python pipeline writes its own cycle scheme (`<run_id>-python`,
+              # two cohorts) into the same table, and its shard 0/1 rows are not this lane's attempts. Counting
+              # them made shard 1 look freshly attempted every six hours, so the carry never chose it: on 25 Dec
+              # there were 20 TypeScript fires over 38.85 h with zero TypeScript attempts at shard 1, while shard 5
+              # was taken three times. This is the same rule `isSameCycleScheme` in src/lib/observability/sourceHealth.ts
+              # already applies to the predecessor read; the carry was the one reader of this table that did not
+              # apply it.
+              RECORDS=$(echo "${RESP}" | jq -c '[.[] | select(((((.per_source_counts.coverage.cycle_id // "") | tostring) | test("-python$"; "i")) | not)) | {shard: (.per_source_counts.coverage.shard_id // empty), startedAt: .started_at, complete: ((.per_source_counts.coverage.shard_progress.complete // false) == true)}]')
+              EXCLUDED=$(( $(echo "${RESP}" | jq 'length') - $(echo "${RECORDS}" | jq 'length') ))
+              if [ "${EXCLUDED}" -gt 0 ]; then
+                echo "Shard carry: ${EXCLUDED} of $(echo "${RESP}" | jq 'length') row(s) excluded - another lane's cycle scheme."
+              fi
+            else
+              echo "::notice::ingest_runs unreadable for shard carry: this fire uses the rotation."
+            fi
+          fi
+          CARRIED=$(node scripts/ingest-shard-carry.mjs "${RUN_NUMBER}" "${SHARDS}" "${RECORDS}")
+          if [ -z "${CARRIED:-}" ]; then
+            echo "::notice::shard carry produced no shard: this fire uses the rotation."
+            echo "carried_shard=" >> "$GITHUB_OUTPUT"
+          else
+            echo "carried_shard=${CARRIED}" >> "$GITHUB_OUTPUT"
+            echo "Shard carry: ${CARRIED} of ${SHARDS} from $(echo "${RECORDS}" | jq 'length') recorded fire(s)"
+          fi
+
+      - name: Pick run profile (one shard per fire)
+        id: profile
+        env:
+          # A dispatch that names the fire it replaces is that fire: same profile, same pre-flight, same
+          # recency window. The Cloudflare dispatcher sends it because GitHub drops most of its own fires.
+          EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
+          CRON: ${{ github.event.inputs.fire || github.event.schedule }}
+          # Empty on every scheduled fire and on every dispatch that does not ask: shard carry decides.
+          # Passed through the environment rather than into the script text, so a value can never become code.
+          REQUESTED_SHARD: ${{ github.event.inputs.shard }}
+          # The shard carry chose from what actually ran. Empty when it could not read the run records, and then the
+          # run-number rotation decides, exactly as before.
+          CARRIED_SHARD: ${{ steps.carry.outputs.carried_shard }}
+        run: |
+          set -euo pipefail
+          # Every fire is one wave, scheduled or dispatched: a fire that runs all twelve shards is fourteen
+          # hours of work and cannot finish, so there is no "full" profile left to choose.
+          PROFILE=light
+          # One shard per fire. A dispatch that names one gets it; otherwise shard carry decides, and only when it
+          # could not read the run records does the run-number rotation decide - the old behaviour, kept as the
+          # fallback so a database that cannot be read cannot stop the crawl.
+          A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12 "${REQUESTED_SHARD:-${CARRIED_SHARD:-}}")
+          # Why this fire covers the shard it does. Recorded on the ingest_runs row, because on 25 Dec two fires
+          # took shards the carry rule cannot explain - 05:22Z took shard 5 while shard 6 was 36 hours older and
+          # inside the window, and 03:40Z took 0 - and nothing in the row said whether a dispatch named it or the
+          # carry failed and the rotation decided. A pick that cannot be explained afterwards is the same defect
+          # as a rate with no window.
+          if [ -n "${REQUESTED_SHARD:-}" ]; then
+            echo "Shard: ${A} of 12, requested by the dispatch input"
+            SHARD_SOURCE='dispatch'
+          elif [ -n "${CARRIED_SHARD:-}" ]; then
+            echo "Shard: ${A} of 12, carried from what actually ran"
+            SHARD_SOURCE='carry'
+          else
+            echo "Shard: ${A} of 12, from the run-number rotation (carry had no records)"
+            SHARD_SOURCE='rotation-fallback'
+          fi
+          echo "shard_source=${SHARD_SOURCE}" >> "$GITHUB_OUTPUT"
+          LIGHT=",${A},"
+          echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
+          echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
+          echo "shard=${A}" >> "$GITHUB_OUTPUT"
+          echo "Profile: ${PROFILE} ${LIGHT}"
+
+      - name: DB connection pre-flight (read-only, scheduled fires only)
+        id: dbcheck
+        env:
+          EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
+          SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          # Skip a scheduled fire when connections in use are at or above this percent of max_connections.
+          # Owner 11 Dec 2026: 70 -> 45, so the ingest yields to the app well before the database is saturated.
+          MAX_CONN_PCT: '45'
+        run: |
+          set -uo pipefail
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" != "schedule" ]; then echo "Not a schedule fire: no pre-flight."; exit 0; fi
+          if [ -z "${SB_URL:-}" ] || [ -z "${SB_KEY:-}" ]; then echo "No Supabase secrets: pre-flight cannot run, proceeding."; exit 0; fi
+          # Calls the read-only RPC public.ingest_db_connection_usage() (see supabase/migrations/20261207e_ingest_db_connection_usage.sql).
+          # Fail open: if the RPC is missing or errors, the run proceeds (the next fire is not made worse by a broken check).
+          RESP=$(curl -sS --max-time 20 -X POST "${SB_URL}/rest/v1/rpc/ingest_db_connection_usage" \
+            -H "apikey: ${SB_KEY}" -H "Authorization: Bearer ${SB_KEY}" -H "Content-Type: application/json" -d '{}' ) || RESP=""
+          IN_USE=$(echo "$RESP" | jq -r '.in_use // empty' 2>/dev/null || true)
+          MAXC=$(echo "$RESP" | jq -r '.max_connections // empty' 2>/dev/null || true)
+          if [ -z "$IN_USE" ] || [ -z "$MAXC" ] || [ "$MAXC" -le 0 ] 2>/dev/null; then
+            echo "::warning::DB connection pre-flight unavailable (RPC missing or error). Proceeding."
+            exit 0
+          fi
+          PCT=$(( IN_USE * 100 / MAXC ))
+          echo "DB connections in use: ${IN_USE}/${MAXC} (${PCT}%), skip at >= ${MAX_CONN_PCT}%"
+          if [ "$PCT" -ge "$MAX_CONN_PCT" ]; then
+            echo "::notice::Skipping this scheduled fire: DB connections high (${PCT}%). The next fire retries."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check for a recent real run (scheduled fires only)
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
+          RECENT_MINUTES: ${{ (github.event.inputs.fire || github.event.schedule) == '0 22 * * *' && '150' || '50' }}
+          DB_SKIP: ${{ steps.dbcheck.outputs.skip }}
+          # Row 47: the run's own record is the liveness signal. Without these the guard decides on age alone,
+          # which is the behaviour it had before.
+          SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ "$DB_SKIP" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" != "schedule" ]; then
+            echo "Not a schedule fire ($EVENT): always run."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The decision itself lives in scripts/ingest-fire-guard.mjs, where a cell can be run against it: this
+          # step only gathers the facts. It used to be inline here, and it kept a creation-time window for months
+          # because nothing could fail a test against a shell block - run 48523234284 was created at 10:16Z and
+          # was still working at 21:44Z, so the next fire started on top of it.
+          #
+          # The facts:
+          #   - runs the Actions API reports as in progress, other than this one, with how many "Ingest Jobs" jobs
+          #     of theirs have not completed (a run whose own guard skipped the ingest jobs has none, and did no
+          #     work);
+          #   - each of those runs' own heartbeat, read from ingest_runs. A run that is working keeps its row's
+          #     coverage.heartbeat_at fresh however long it has been going; a row that stopped moving is a stuck
+          #     record, whatever its age.
+          STALE_MINUTES=180
+          HEARTBEAT_FRESH_MINUTES=15
+          SKIP=false
+
+          # The heartbeat rows. A missing secret, a missing table or a bad response leaves this empty, and the
+          # guard then falls back to age - fail open, the same rule as the DB pre-flight above.
+          HB_ROWS='[]'
+          if [ -n "${SB_URL:-}" ] && [ -n "${SB_KEY:-}" ]; then
+            HB_RESP=$(curl -sS --max-time 15 \
+              "${SB_URL}/rest/v1/ingest_runs?status=eq.running&select=coverage,per_source_counts,started_at&order=started_at.desc&limit=10" \
+              -H "apikey: ${SB_KEY}" -H "Authorization: Bearer ${SB_KEY}" || true)
+            if echo "${HB_RESP:-}" | jq -e 'type == "array"' >/dev/null 2>&1; then
+              HB_ROWS="${HB_RESP}"
+            else
+              echo "::warning::ingest_runs heartbeat read unavailable; the guard decides on age alone this fire."
+            fi
+          else
+            echo "::notice::No Supabase secrets on the guard step: the guard decides on age alone this fire."
+          fi
+
+          IN_PROGRESS='[]'
+          INFLIGHT=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=30&status=in_progress" \
+            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | \"\(.id) \(.run_started_at // .created_at)\"")
+
+          while read -r id started; do
+            if [ -z "$id" ]; then
+              continue
+            fi
+            N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
+              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.status != "completed")] | length')
+            if [ "${N}" -eq 0 ]; then
+              continue
+            fi
+            # This run's own heartbeat: coverage.cycle_id is "<run_id>-<attempt>", so the row is matched by prefix.
+            HB=$(echo "${HB_ROWS}" | jq -r --arg id "${id}" \
+              '[.[] | select((((.coverage.cycle_id // .per_source_counts.coverage.cycle_id) // "") | tostring) | startswith($id + "-")) | (.coverage.heartbeat_at // .per_source_counts.coverage.heartbeat_at // empty)] | max // empty')
+            IN_PROGRESS=$(echo "${IN_PROGRESS}" | jq -c \
+              --arg id "${id}" --arg started "${started}" --arg hb "${HB:-}" --argjson n "${N}" \
+              '. + [{id: $id, started_at: $started, ingest_jobs: $n, heartbeat_at: (if $hb == "" then null else $hb end)}]')
+          done <<< "${INFLIGHT}"
+
+          # A run that finished successfully inside the recency window still means this fire is a duplicate.
+          COMPLETED='[]'
+          SINCE=$(date -u -d "${RECENT_MINUTES} minutes ago" +%Y-%m-%dT%H:%M:%SZ)
+          FINISHED=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20&created=>=${SINCE}" \
+            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status == \"completed\" and .conclusion == \"success\") | \"\(.id) \(.run_started_at // .created_at)\"")
+          while read -r id started; do
+            if [ -z "$id" ]; then
+              continue
+            fi
+            # A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
+            N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
+              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.conclusion == "success")] | length')
+            if [ "${N}" -eq 0 ]; then
+              continue
+            fi
+            COMPLETED=$(echo "${COMPLETED}" | jq -c \
+              --arg id "${id}" --arg started "${started}" --argjson n "${N}" \
+              '. + [{id: $id, started_at: $started, ingest_jobs_succeeded: $n}]')
+          done <<< "${FINISHED}"
+
+          jq -n \
+            --arg run_id "${RUN_ID}" \
+            --argjson recent_minutes "${RECENT_MINUTES}" \
+            --argjson stale_minutes "${STALE_MINUTES}" \
+            --argjson heartbeat_fresh_minutes "${HEARTBEAT_FRESH_MINUTES}" \
+            --argjson in_progress "${IN_PROGRESS}" \
+            --argjson completed "${COMPLETED}" \
+            '{run_id: $run_id, recent_minutes: $recent_minutes, stale_minutes: $stale_minutes, heartbeat_fresh_minutes: $heartbeat_fresh_minutes, in_progress: $in_progress, completed: $completed}' \
+            > "${RUNNER_TEMP}/ingest-fire-guard-input.json"
+
+          DECISION=$(node scripts/ingest-fire-guard.mjs "${RUNNER_TEMP}/ingest-fire-guard-input.json")
+          echo "${DECISION}" | jq -r '.reason'
+          echo "${DECISION}" | jq -r '.warnings[]?' | while read -r w; do echo "::warning::${w}"; done
+          SKIP=$(echo "${DECISION}" | jq -r '.skip')
+
+          echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
+
+
+  # The ingestion runs in its own job again. While it shared the guard's job, the guard's in-flight test
+  # (which counts jobs named "Ingest Jobs") could never see a running ingest, so a stalled or killed run
+  # had no watchdog - which is how the 14 Dec outage ran for four hours unnoticed. It also silently broke
+  # every needs.guard.outputs reference in the ingest steps, because a job cannot read its own needs.
+  ingest:
+    name: Ingest Jobs (one shard per fire)
+    needs: guard
+    if: ${{ needs.guard.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    # 140, not 120: the in-code deadline below is 110 minutes, and the run still has to write what it fetched, record
+    # coverage and clean up. The job timeout has to stay above the deadline plus the 10-minute watchdog grace (120),
+    # and a job killed at its timeout writes no row at all.
+    timeout-minutes: 140
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Job Ingestion Shard
+        env:
+          # 110, not the code's 100-minute default. A shard's slice is about 1,900 sources and today's pace is about
+          # 5.3 seconds a source, so 100 minutes stops at roughly 1,130 and leaves 40% of the slice unvisited on
+          # every fire. 110 still fits inside the 120-minute fire interval, so no fire is queued behind another and
+          # no shard is lost to a replaced pending run.
+          INGEST_RUN_DEADLINE_MINUTES: '110'
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          # Row 29 (20261204e): the ingest writes jobs.work_authorization_requirements only when this is exactly
+          # 'true'. It has never been set here, so every job written since #1150 shipped leaves the column null
+          # and the clearance/citizen exclusions have nothing to read. The extractor is deterministic and the
+          # column rides on the row payload, so turning it on costs one regex pass per job, no extra round trip.
+          WORK_AUTH_REQUIREMENTS_ENABLED: 'true'
+          # Board-seen and bulk updates (22 Dec 2026). Both are off unless the repository variable says 'true', and
+          # both are read by the code as exactly 'true' - so merging this changes nothing until the variable is set,
+          # which is the rollout order the spec asks for: code in, flags off, then one flag at a time.
+          #   vars.INGEST_BOARD_SEEN     one "seen" row per board instead of a stamp per unchanged job
+          #   vars.INGEST_BULK_UPDATES   changed jobs written 25 to a call through jobs_apply_updates
+          # Set them in Settings -> Secrets and variables -> Actions -> Variables. No Cloudflare change is involved.
+          INGEST_BOARD_SEEN: ${{ vars.INGEST_BOARD_SEEN || 'false' }}
+          INGEST_BULK_UPDATES: ${{ vars.INGEST_BULK_UPDATES || 'false' }}
+          # AI enrichment (Groq). One secret holds the keys, comma-separated: src/lib/ai/groqKeyPool.ts splits it,
+          # trims, dedupes, and falls back to the single GROQ_API_KEY when the list is empty. The pool never logs a
+          # key, only its index, because GitHub masks the whole secret value and not each key inside the list.
+          # Nothing reads these yet: the enrichment that uses the pool lands as its own change.
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
+          # 11 Dec 2026: --concurrency 2 (was the code default of 4) so sources inside a shard stop competing, and a
+          # per-run cap of 15000 (was the code default of 50000) so one run cannot rewrite the whole corpus while the
+          # database is under pressure. Both are scheduling values, not app behaviour.
+          ARGS="--skip-cleanup --cycle-id $CYCLE_ID --concurrency 2"
+          # The shards this run set out to cover. A light fire runs one rotating shard, and without this the
+          # run declares the full shard count instead: ingest_runs then says 1 of 4 shards reported and the
+          # source-health gate reads a light cycle as incomplete when it did exactly what it intended.
+          COVERED="${{ needs.guard.outputs.light_shards }}"
+          if [ -n "$COVERED" ]; then
+            COVERED=$(echo "$COVERED" | tr -d ' ' | sed 's/^,//; s/,$//')
+            ARGS="$ARGS --covered-shards $COVERED"
+          fi
+          # Why this fire has the shard it has: carry, a dispatch input, or the rotation fallback. Goes on the row.
+          SHARD_SOURCE="${{ needs.guard.outputs.shard_source }}"
+          if [ -n "$SHARD_SOURCE" ]; then
+            ARGS="$ARGS --shard-source $SHARD_SOURCE"
+          fi
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
+            ARGS="$ARGS --scheduled --shard ${{ needs.guard.outputs.shard }} --total-shards 12"
+          elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
+            ARGS="$ARGS --seed --shard ${{ needs.guard.outputs.shard }} --total-shards 12"
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry"
+          fi
+          if [ -n "${{ github.event.inputs.cap }}" ]; then
+            ARGS="$ARGS --cap ${{ github.event.inputs.cap }}"
+          else
+            # Scheduled fires have no dispatch input: they take the reduced cap rather than the code default of 50000.
+            ARGS="$ARGS --cap 15000"
+          fi
+          if [ -n "${{ github.event.inputs.source }}" ]; then
+            ARGS="$ARGS --source ${{ github.event.inputs.source }}"
+          fi
+
+          # Safe pre-flight credential presence check (never prints secrets)
+          HAS_URL=0
+          HAS_KEY=0
+          if [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -n "$SUPABASE_URL" ]; then HAS_URL=1; fi
+          if [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] || [ -n "$SUPABASE_SERVICE_KEY" ]; then HAS_KEY=1; fi
+
+          if [ "$HAS_URL" -eq 0 ] || [ "$HAS_KEY" -eq 0 ]; then
+            if [[ "$ARGS" == *"--dry"* ]]; then
+              echo "⚠️ [CI Notice] Supabase secrets not configured. Proceeding in offline DRY-RUN mode."
+            else
+              echo "::error title=Missing GitHub Repository Secrets::Live job ingestion requires Supabase credentials. Missing: $([ $HAS_URL -eq 0 ] && echo 'NEXT_PUBLIC_SUPABASE_URL ') $([ $HAS_KEY -eq 0 ] && echo 'SUPABASE_SERVICE_ROLE_KEY'). Please configure them in Repository Settings -> Secrets and variables -> Actions."
+            fi
+          fi
+
+          npx tsx scripts/ingest.ts $ARGS
+
+      - name: Ingest report to step summary
+        if: always()
+        run: |
+          # The per-board table rides the artifact, and an artifact needs a token to download - so "did the new boards
+          # actually write" could not be answered from outside the runner. The step summary is readable through the
+          # API without one. This prints the report the run already wrote (it never re-derives a number), capped to
+          # the totals, every failing board, and the biggest boards; the artifact stays the full list.
+          node scripts/ingest-summary.mjs reports/ingest-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Ingestion Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ingest-report-shard-${{ needs.guard.outputs.shard }}
+          path: |
+            reports/ingest-report.json
+            reports/ingest-report.md
+            reports/ingest-report-*.json
+            reports/ingest-report-*.md
+          if-no-files-found: ignore
+          retention-days: 14
+

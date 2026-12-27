@@ -1,0 +1,81 @@
+name: Job Function Facet Snapshot Refresh
+
+# Rebuilds the single-row job-function facet snapshot (public.job_function_facet_snapshot), the counts the job function
+# sheet shows beside each section and pill. Same pattern and same reasoning as the Radar aggregate refresh: the numbers
+# come from jobs the ingest wrote, so the moment a rebuild is worth paying for is the moment an ingest completes.
+#
+# Two triggers, and both are needed (26 Dec 2026).
+#
+# `workflow_run` is the delivery path: an ingest completing is the moment the counts can move.
+#
+# The `*/30` cron is the BACKSTOP, and it is not decoration: measured live on build 9b4f5c9af45c, the snapshot the route
+# was serving was 108-109 minutes old, because this workflow had no clock of its own and an ingest that stops (or a
+# `workflow_run` that never arrives) leaves the sheet's counts frozen with nothing to say so. GitHub's own scheduler has
+# not delivered this repo's crons since 11 Dec 2026 (see workers/ingest-ts-trigger/src/index.ts), so the cron here is
+# only real because the trigger worker dispatches this file - it is listed in FALLBACK_WORKFLOWS for exactly that
+# reason, and a test asserts every scheduled workflow appears in that registry or the documented exception list.
+#
+# A backstop tick that finds nothing new must be cheap: scripts/refresh-job-function-facets.ts skips when the row
+# already carries the newest completed ingest and is inside FACET_SNAPSHOT_FRESH_MS, so a no-op costs two small reads
+# instead of the 6.9s GROUP BY.
+
+on:
+  workflow_run:
+    workflows:
+      - "Scaled Job Ingestion & Cleanup Pipeline"
+      - "Python Job Ingestion (every 6 hours)"
+    types:
+      - completed
+    branches:
+      - main
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: job-function-facets-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-facets:
+    name: Refresh Job Function Facet Snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Rebuild Facet Snapshot Row
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/refresh-job-function-facets.ts
+
+      # A warning, never a gate (owner decision, 23 Dec): a deny introduced by a corpus change cannot be fixed at
+      # this moment, and blocking the write would only leave a stale snapshot. The pull-request check is where a deny
+      # gets fixed; this step exists so the same number turns up in the run log without costing anyone a red pipeline.
+      #
+      # It reads the snapshot the step above just wrote and does not call job_function_facet_counts again (owner
+      # decision, 26 Dec): both steps were running the same whole-corpus aggregate seconds apart, so every ingest cycle
+      # paid for it twice. The fallback is the snapshot's own computed_at - older than the bound below means this run's
+      # refresh did not write, so the check runs the function rather than reporting on another day's numbers.
+      - name: Report taxonomy denies (does not block the write)
+        if: always()
+        continue-on-error: true
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FACETS_SNAPSHOT_MAX_AGE_SECONDS: "900"
+        run: npx tsx scripts/check-job-function-taxonomy-coverage.ts

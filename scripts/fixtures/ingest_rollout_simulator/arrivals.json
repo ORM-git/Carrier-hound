@@ -1,0 +1,41 @@
+[
+  {
+    "board_key": "greenhouse:acmerobotics",
+    "new_jobs": 6,
+    "reposts": 3,
+    "duplicates": 1,
+    "latest_posted_at": "2026-12-02T08:00:00Z",
+    "countries": [
+      "IN"
+    ],
+    "occupations": [
+      "software"
+    ]
+  },
+  {
+    "board_key": "greenhouse:cobalt",
+    "new_jobs": 7,
+    "reposts": 0,
+    "duplicates": 0,
+    "latest_posted_at": "2026-11-28T00:00:00Z",
+    "countries": [
+      "DE"
+    ],
+    "occupations": [
+      "software"
+    ]
+  },
+  {
+    "board_key": "ashby:echo",
+    "new_jobs": 10,
+    "reposts": 0,
+    "duplicates": 0,
+    "latest_posted_at": "2026-12-02T09:00:00Z",
+    "countries": [
+      "GB"
+    ],
+    "occupations": [
+      "data"
+    ]
+  }
+]
