@@ -16,6 +16,12 @@ vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resu
 vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
 vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
 vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
+// Do not remove: this mock is what makes the "no scorable resume" cell a cell. The harness's client fails every read, and a
+// failed read used to look the same as no resume, so the cell passed without testing the reader it names (row 409).
+vi.mock("@/lib/resume/presence", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/resume/presence")>("@/lib/resume/presence");
+  return { ...actual, fetchOnboardingResumePresence: async () => actual.NO_ONBOARDING_RESUME };
+});
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
 import JobsPage from "@/app/jobs/page";

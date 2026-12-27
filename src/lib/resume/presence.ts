@@ -20,11 +20,13 @@ export type { OnboardingResumePresence, ResumePresenceState } from "@/lib/resume
 /**
  * Reads the onboarding store for the signed-in user (or `userId`). Never throws; a missing table, a policy
  * denial or a timeout all read as "no onboarding resume", which is the same answer this had before the two
- * doors were joined.
+ * doors were joined. `onReadFailed` is called when that answer rests on a read that did not finish, so a caller that
+ * talks to the reader can tell it from a real "nothing there" (row 409).
  */
 export async function fetchOnboardingResumePresence(
   userId?: string,
-  clientOverride?: any
+  clientOverride?: any,
+  onReadFailed?: () => void
 ): Promise<OnboardingResumePresence> {
   try {
     const supabase = clientOverride || createClient();
@@ -50,12 +52,15 @@ export async function fetchOnboardingResumePresence(
         .maybeSingle(),
     ]);
 
+    // A parsed profile row is trusted on its own (presenceFromRows), so a lost pointer matters only without one.
+    if (profileRes?.error || (uploadRes?.error && !profileRes?.data)) onReadFailed?.();
     return presenceFromRows(
       uploadRes?.error ? null : uploadRes?.data,
       !uploadRes?.error,
       profileRes?.error ? null : profileRes?.data
     );
   } catch {
+    onReadFailed?.();
     return NO_ONBOARDING_RESUME;
   }
 }

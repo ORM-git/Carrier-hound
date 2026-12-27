@@ -143,7 +143,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // The resume prompt. Only a signed-in reader with no resume, on a row the scorer never saw: a row that was scored
   // (a real 0 included) is an answer, and an unknown plan is a different state that a resume cannot change. The ring
   // keeps its short state; this line is the sentence, at a width that holds it without an ellipsis.
-  const showResumePrompt = Boolean(signedIn && resumeMissing && !scoreUnavailable && !scoreIsComputed(matchScore, job.scoreBasis));
+  // Row 409: a row whose resume read failed says nothing about a resume, whatever the page knows about the reader.
+  const resumeReadFailed = job.scoreBasis === "read-failed";
+  const showResumePrompt = Boolean(signedIn && resumeMissing && !resumeReadFailed && !scoreUnavailable && !scoreIsComputed(matchScore, job.scoreBasis));
   /* Owner report, 20 Dec: on a Free account one card showed 86% under a PREVIEW band while the two below it said
      "Not scored yet" and "Upload your resume to get the score", so the list read as a scorer that had failed on two
      rows. The 86 is the demo's example number, printed only on the rows the demo window has opened; the rows below it
@@ -151,7 +153,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
      this card's own number comes with the resume - instead of reporting a failure. A reader past the demo, with no
      example on the page, keeps the original sentence, because for them it is accurate. */
   const exampleScoreFraming = Boolean(scoreDescription);
-  const unscoredLabel = scoreUnavailable ? "Plan unconfirmed" : exampleScoreFraming ? "Score needs your resume" : "Not scored yet";
+  const unscoredLabel = scoreUnavailable ? "Plan unconfirmed" : exampleScoreFraming && !resumeReadFailed ? "Score needs your resume" : "Not scored yet";
   const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to get the score.";
   // The phone chip holds 115px of text at 360; "Ahmedabad, Gujarat, India" needs 183px and was cut to "Ahmedabad, G...".
   // The chip prints the city and the detail keeps the full place (Main, 14 Dec). Never blank: the city, then the

@@ -34,6 +34,7 @@ import { getSiteUrl } from "@/lib/siteUrl";
 import CompanyLogo from "@/components/CompanyLogo";
 import { useCookieNoticeHeight } from "@/components/CookieNotice";
 import type { CompanyFactKey } from "@/lib/company-profile/types";
+import type { ResumePresenceState } from "@/lib/resume/presenceRules";
 import type { User } from "@supabase/supabase-js";
 import {
   ArrowLeft,
@@ -128,7 +129,7 @@ interface JobDetailViewProps {
   preferredCompanyTypes?: string[];
 }
 
-export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
+export type ResumeState = "loading" | ResumePresenceState;
 
 type ScoreTile = { label: string; value: number | null; overall?: boolean };
 
@@ -491,6 +492,7 @@ export default function JobDetailView({
     : hasComputedScore && !hasConfirmedResume ? "ready"
     // A read that has overstayed the window settles on the unavailable sentence rather than checking forever.
     : resumeState === "loading" ? (loadingSettled ? "unavailable" : "loading")
+    : resumeState === "failed" ? "unavailable"
     : resumeState === "unconfirmed" ? "unconfirmed"
     : !hasConfirmedResume ? "none"
     : diagnostics && hasComputedScore ? "ready"
@@ -584,7 +586,7 @@ export default function JobDetailView({
   // floor cannot turn a row with nothing measured into one that draws bars.
   const floorPart = prefParts ? floorPartValue(matchScore, job.matchBreakdown) : null;
   if (prefParts && floorPart !== null) prefParts.push({ label: FLOOR_PART_LABEL, value: floorPart, unknownLabel: "—", note: "", credited: false });
-  const showResumeNudge = scoreState === "ready" && !resumeFeedsScore;
+  const showResumeNudge = scoreState === "ready" && !resumeFeedsScore && resumeState !== "failed";
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).
