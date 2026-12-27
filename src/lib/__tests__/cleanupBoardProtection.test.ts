@@ -85,11 +85,46 @@ describe("open-board protection survives a dispatch-shaped run", () => {
     expect(decision.reason).toContain("expires_at");
   });
 
-  it("still expires a non-ATS row on expires_at, board seen or not", () => {
-    const nonAts = { ...liveBoardJob, source: "rss", source_type: "rss", expires_at: "2026-12-01T00:00:00.000Z" };
+  it("preserves a non-ATS row past expires_at when its board listed it inside the window", () => {
+    // 27 Dec 2026: the freshness branch used to require an ATS source, so a feed row past `expires_at` fell straight
+    // to the expire below however recently its board listed it. 4,069 rows were due to close on 29-31 Dec for that
+    // reason alone, every one non-ATS, and none of them missing a shield row. Posted recently, so the 45-day rule
+    // cannot fire and this isolates the expires_at branch.
+    const nonAts = {
+      ...liveBoardJob,
+      source: "rss",
+      source_type: "rss",
+      posted_at: "2026-12-15T08:00:00.000Z",
+      expires_at: "2026-12-01T00:00:00.000Z",
+    };
+    const decision = decideExpiry(nonAts, { ...ctx(true), readAcceptance: () => "complete" as any });
+    expect(decision.expire, "a row a board listed two days ago must not close on a date").toBe(false);
+    expect(decision.preserved).toBe(true);
+    expect(decision.reason).toContain("Active open board job");
+  });
+
+  it("still closes a non-ATS row past expires_at once its board has stopped listing it", () => {
+    // The exemption delays the expiry, it does not prevent it - the same bound the ATS cell pins. Without this a
+    // non-ATS row whose board was read once would never close.
+    const nonAts = {
+      ...liveBoardJob,
+      source: "rss",
+      source_type: "rss",
+      posted_at: "2026-12-15T08:00:00.000Z",
+      expires_at: "2026-12-01T00:00:00.000Z",
+      last_seen_at: "2026-11-20T08:00:00.000Z",
+    };
     const decision = decideExpiry(nonAts, { ...ctx(true), readAcceptance: () => "complete" as any });
     expect(decision.expire).toBe(true);
     expect(decision.reason).toContain("expires_at");
+  });
+
+  it("still expires a non-ATS row past the 45-day maximum, board seen or not", () => {
+    // Rule 3 is unchanged by the 27 Dec widening: being seen does not extend the retention maximum on a feed source.
+    const nonAts = { ...liveBoardJob, source: "rss", source_type: "rss", expires_at: "2026-12-01T00:00:00.000Z" };
+    const decision = decideExpiry(nonAts, { ...ctx(true), readAcceptance: () => "complete" as any });
+    expect(decision.expire).toBe(true);
+    expect(decision.reason).toContain("45d max age");
   });
 
   it("does not expire a row that matches no rule", () => {
