@@ -19162,9 +19162,10 @@ create table if not exists public.ingest_source_claims (
   run_id             text        not null,
   lane               text        not null check (lane in ('ts', 'python')),
   claimed_at         timestamptz not null default now(),
-  -- A claim is live until this instant. The claimer sets it to now() + the run's own maximum lifetime (120 minutes,
-  -- the ingest job timeout), so a killed runner blocks a board for at most one cycle and no reaper is needed: an
-  -- expired claim is simply claimable again.
+  -- A claim is live until this instant. The claimer sets it to now() + the run's own maximum lifetime (150 minutes:
+  -- the 140-minute ingest job timeout plus ten), so a killed runner blocks a board for at most one cycle and no reaper
+  -- is needed: an expired claim is simply claimable again. Both lanes pass this explicitly; the function's default is
+  -- the same number so a caller that omits it cannot get a claim shorter than the job that holds it.
   expires_at         timestamptz not null,
   -- Written on release. Nothing reads them yet; they exist so the cadence rule that stops the alternating rewrite is
   -- a rule over columns that already hold history, not a migration on a table both lanes are writing to.
@@ -19182,7 +19183,7 @@ create or replace function public.ingest_claim_sources(
   p_sources     text[],
   p_run         text,
   p_lane        text,
-  p_ttl_seconds integer default 7200
+  p_ttl_seconds integer default 9000
 )
 returns setof text
 language sql
@@ -19190,7 +19191,7 @@ security definer
 set search_path = public
 as $$
   insert into public.ingest_source_claims as c (source_id, run_id, lane, claimed_at, expires_at)
-  select s, p_run, p_lane, now(), now() + make_interval(secs => greatest(coalesce(p_ttl_seconds, 7200), 60))
+  select s, p_run, p_lane, now(), now() + make_interval(secs => greatest(coalesce(p_ttl_seconds, 9000), 60))
     from unnest(p_sources) as s
    where s is not null and btrim(s) <> ''
   on conflict (source_id) do update
