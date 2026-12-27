@@ -3586,6 +3586,13 @@ async function getHandler(
     // The ladder runs against what is left of this request's budget rather than a fixed slice of it, so a slow strict
     // pool shortens the rungs instead of cancelling them (tierDeadline above is that deadline).
     const tierStart = Date.now();
+    // Row 279: the budget was spent before a rung was asked. That is not the end of the list, so the next request asks again.
+    if (tierContinuationOn && tierBudgetLeftMs <= 0) {
+      // A page that walks a rung has no rows here: the same answer as a rung read that failed, and the client keeps its cursor.
+      if (rungWalk) rungReadFailed = cursorPageServed = true;
+      // A short strict page keeps its rows, and its cursor is the last row served.
+      else if (!dbPaging && !poolReadHasFailed && (feedCursor ? cursorPageServed : cappedJobs.length <= to)) strictWalkContinues = strictContinuationHasNext = true;
+    }
     if (tierContinuationOn && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
       // filter stays strict, and the feed steps down one filter at a time. Explicit filter-bar choices relax the
