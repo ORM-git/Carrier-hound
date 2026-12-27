@@ -749,13 +749,21 @@ export function decideExpiry(
       // unjudged, so the one date rule that IS retention policy never ran on exactly the rows most likely to need it -
       // a board that stopped being read keeps its rows forever. Set the shield and fall through, the way rule 2 does.
       shieldedByRead = `expires_at (${job.expires_at}) < now, but the source read is not accepted (${expiryVerdict}): a date is not proof without a complete recent read of the board`;
-    } else if (isAtsJob(job) && freshSighting(job, ctx)) {
+    } else if (freshSighting(job, ctx)) {
       // The same exemption rule 3 carries, for the same reason. `expires_at` is not proof of death: on 18 Dec 2026,
       // 4,490 of the 4,535 active rows past it had been seen on their board inside seven days (3,427 inside one day),
       // and five of five sampled were postings the board was still listing. Expiring them would have deactivated live
       // openings to close a handful that were genuinely finished. A job the board has dropped stops updating
       // last_seen_at, so it becomes eligible here once the window passes - the exemption delays that, it does not
       // prevent it.
+      //
+      // 27 Dec 2026: this branch used to require `isAtsJob(job)` as well, so a feed or aggregator row past its
+      // `expires_at` fell straight to the expire below however recently its board had listed it. Measured that day:
+      // 365,037 active rows carry an `expires_at` in 29-31 Dec, 357,879 of them are shielded by a board read inside
+      // the window, and 4,069 were due to close - every one of them non-ATS, and every one closed by this branch and
+      // not by a missing shield. Being seen is the evidence; whether the source is an ATS board is not. The shield
+      // rule, the read-acceptance verdict and the age rules are unchanged, and rule 3 still judges a row past the
+      // 45-day maximum on its own terms.
       preservedByBoard = true;
     } else {
       return { expire: true, reason: `expires_at (${job.expires_at}) < now`, preserved: false };
