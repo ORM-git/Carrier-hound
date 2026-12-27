@@ -248,9 +248,54 @@ export function demoReturnHref(category: string): string {
   return `${base}${separator}${DEMO_PHASE_PARAM}=${DEMO_POST_PRICING_PHASE}`;
 }
 
-/** The pricing tab, carrying the demo marker and the return state. */
+/**
+ * The reader's own destination, carried into the demo and consumed only by the routes that leave it.
+ *
+ * A reader who signs in from a deep link and then picks View demo has chosen to look around, so the demo's own ending
+ * stays exactly as it is - this is not a second return funnel, and it never redirects anyone out of the demo. It exists
+ * for the one case the fork used to lose: the returnTo that arrived at /start died at the hardcoded "/demo" push, so a
+ * reader who then left the demo by its own exit landed on a generic feed instead of the page they signed in for.
+ *
+ * Stored rather than threaded through the demo's URL, because the demo page rewrites its own address as the reader
+ * moves through the tour and would drop a fourth parameter at the first rewrite.
+ */
+export const DEMO_RETURN_KEY = "cm_demo_return_to";
+
+/**
+ * Only a same-site absolute path is ever carried, and it is validated here on the way OUT as well as at /start on the
+ * way in: a value that reached storage by another route ("//evil.example", a full URL, a backslash path) is refused at
+ * the point it would be navigated to, not only where it was accepted.
+ */
+function safeCarriedReturn(raw: string | null | undefined): string | null {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return null;
+  return value;
+}
+
+/** Remember where this reader was going when they chose the demo. A non-returnable value clears it. */
+export function rememberDemoReturn(raw: string | null | undefined): void {
+  try {
+    const safe = safeCarriedReturn(raw);
+    if (safe) window.sessionStorage.setItem(DEMO_RETURN_KEY, safe);
+    else window.sessionStorage.removeItem(DEMO_RETURN_KEY);
+  } catch {
+    // Storage refused (private mode, quota): the reader simply gets the demo's own ending, which is the old behaviour.
+  }
+}
+
+/** Where the demo hands the reader when they leave it by its own exit: their page if one was carried, else the demo. */
+export function carriedDemoReturn(): string | null {
+  try {
+    return safeCarriedReturn(window.sessionStorage.getItem(DEMO_RETURN_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/** The pricing tab, carrying the demo marker and the return state - or the reader's own destination when one was carried. */
 export function demoPricingHref(category: string): string {
-  return `/pricing?next=${encodeURIComponent(demoReturnHref(category))}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`;
+  const after = carriedDemoReturn() ?? demoReturnHref(category);
+  return `/pricing?next=${encodeURIComponent(after)}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`;
 }
 
 /**

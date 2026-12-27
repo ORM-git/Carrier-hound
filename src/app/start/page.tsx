@@ -32,6 +32,7 @@ import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import { markOnboardingReplaced } from "@/lib/auth/onboardingReplaced";
 import { isDemoEntryTarget } from "@/lib/demo/demoFunnel";
 import { signupFunnelHref, withOnboardingStep } from "@/lib/navigation/nextChain";
+import { rememberDemoReturn } from "@/lib/demo/demoFunnel";
 
 type Phase = "checking" | "choose" | "complete";
 
@@ -405,7 +406,13 @@ export default function StartPage() {
           <button
             type="button"
             data-testid="start-demo"
-            onClick={() => router.push("/demo")}
+            onClick={() => {
+              // The returnTo the reader arrived with survives the fork here: the demo keeps its own ending, and the
+              // routes that leave the demo hand them back to the page they signed in for. A reader who arrived with
+              // no destination carries "/jobs", which is the demo's ordinary ending, so nothing changes for them.
+              rememberDemoReturn(nextPath);
+              router.push("/demo");
+            }}
             className="min-h-[44px] px-5 rounded-full text-sm font-semibold text-zinc-600 hover:text-zinc-900 transition"
           >
             View demo
