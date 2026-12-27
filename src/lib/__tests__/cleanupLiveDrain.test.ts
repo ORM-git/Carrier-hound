@@ -117,6 +117,10 @@ describe("the live expiry pass", () => {
 
     expect(result.markedExpired).toBe(2_500);
     expect(calls.map(([from]) => from)).toEqual([0, 1000, 2000]);
+    // The same fact from the read's own count rather than the fake's call log (26 Dec 2026): three pages, and the
+    // third came back short, so the run stopped because the set ended rather than because the bound did.
+    expect(result.expiryPagesRead, "three pages for 2,500 rows").toBe(3);
+    expect(result.expiryReachedEnd).toBe(true);
     const written = updated.flat();
     expect(written).toHaveLength(2_500);
     expect(new Set(written).size).toBe(2_500);

@@ -127,6 +127,8 @@ describe("the purge skips jobs a reader holds", () => {
     expect(deleted, "only the row no reader holds may be deleted").toEqual(["unsaved-2"]);
     expect(result.permanentlyDeleted).toBe(1);
     expect(result.purgeSkippedReaderHeld).toBe(1);
+    // One expiry read: the fixture's first page is short, and a short page is the end of the set (26 Dec 2026).
+    expect(result.expiryPagesRead, "a short first page is one read").toBe(1);
   });
 
   it("a job the reader applied to survives too, which is the row a SET NULL only half saves", async () => {
