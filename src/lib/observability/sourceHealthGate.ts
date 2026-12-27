@@ -161,6 +161,26 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
   }
 
+  // A cron row older than its own job's cadence, whatever its status (23 Dec). Not a failure - the failure branch above
+  // has already had its chance, and a failure inside its cadence still degrades - and not a pass: a daily job whose
+  // newest row is six days old reads `ok` today, which is the silent direction and the reason this state exists.
+  if (input.cronRuns?.status === "stale") {
+    const c = input.cronRuns;
+    const named = c.staleJobTypes
+      .map((s) => `${s.jobType} (newest ${s.newestAt}, ${s.status}, expected every ${Math.round(s.cadenceMinutes / 60)}h)`)
+      .join(", ");
+    const reason =
+      `cron job(s) not run inside their cadence: ${named}` +
+      (c.unknownCadenceJobTypes.length
+        ? `; cadence unknown for ${c.unknownCadenceJobTypes.join(", ")}, judged by the window instead`
+        : "");
+    return {
+      exitCode: 2,
+      error: `[SOURCE-HEALTH-UNAVAILABLE] ${reason}`,
+      alert: { kind: "unavailable", summary: reason },
+    };
+  }
+
   // A window that holds only runs still in flight (status "running", finished_at null) is not "no data" and it is
   // certainly not healthy: the run is happening and the freshness question has not been judged yet. It goes ahead of the
   // freshness verdict because with no completed run there is nothing for freshness to be measured from, and a stale
