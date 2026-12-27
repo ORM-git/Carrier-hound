@@ -118,6 +118,13 @@ describe("recommended path: one retry for a degraded answer that cannot fill a p
     return fn;
   };
 
+  it("carries the empty search deadline as a named Retry state without another request", async () => {
+    const fetchMock = queue([{ jobs: [], totalCount: null, degraded: "deadline-search-unavailable" }]);
+    const result = await getLiveJobs({ baseUrl: "http://t", sortBy: "match", search: "oncology" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ jobs: [], totalCount: null, isDegraded: true, degradedReason: "deadline-search-unavailable", failureReason: "search-deadline", error: "degraded" });
+  });
+
   it("a pool-timeout 200 with no rows is not retried: it is a state, and one request is enough", async () => {
     // Reversed on the owner's word, 15 Dec, via main: the press must not be spent on a second request that a slow pool
     // cannot make succeed either. The reader keeps their rows, the cursor and the way forward; the answer names the state.

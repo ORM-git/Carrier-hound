@@ -15,7 +15,7 @@ import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParam
 import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
-import { feedFailureReasonFromServerError, type FeedFailureReason } from "./feedFailureReason";
+import { feedFailureReasonFromServerError, SEARCH_DEADLINE_REASON, type FeedFailureReason } from "./feedFailureReason";
 import type { ScoreBasis } from "./scoreBasis";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
@@ -1150,6 +1150,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
             ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           } as GetJobsResult;
+          if (rows.length === 0 && degradedReasonName === SEARCH_DEADLINE_REASON) {
+            // This request found no page, not zero matches. Return the named Retry state without another request.
+            return { retryable: false, result: { ...result, isDegraded: true, error: "degraded", failureReason: "search-deadline" } };
+          }
           if (degraded && rows.length === 0) return { retryable: true, degradedEmpty: result };
           // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
           // a degraded full page is a plain-pool fallback and renders as a normal list.

@@ -16,7 +16,7 @@
  * answered. An unnamed failure keeps the generic copy: naming a cause we were not given is worse than saying
  * nothing specific.
  */
-export type FeedFailureReason = "company-preferences" | "experience-years" | "rate-limited" | "job-function-filter";
+export type FeedFailureReason = "company-preferences" | "experience-years" | "rate-limited" | "job-function-filter" | "search-deadline";
 
 /**
  * The one degraded answer whose card cannot be honest with a Retry (17 Dec).
@@ -51,6 +51,9 @@ export const isDeadlineEmpty = (reason: string | null | undefined): boolean => r
 /** What that card says: the wait it was, and the control that makes the next attempt cheaper. */
 export const DEADLINE_EMPTY_SENTENCE =
   "This filter set is taking too long to search right now. Try again, or clear a filter to make it faster.";
+
+export const SEARCH_DEADLINE_REASON = "deadline-search-unavailable";
+export const SEARCH_DEADLINE_SENTENCE = "This search took too long to return matching jobs. Try again.";
 
 /** The route's error string, mapped to the read it names. Null when the route did not name one. */
 export function feedFailureReasonFromServerError(error: unknown): FeedFailureReason | null {
@@ -92,6 +95,11 @@ export function feedFailureSentence(
     return context === "continuation"
       ? `You've loaded a lot of pages in a short time, so the next page did not load. ${waitClause(options.retryInSeconds)}`
       : `You've loaded a lot of pages in a short time, so the feed is paused for a moment. ${waitClause(options.retryInSeconds)}`;
+  }
+  if (reason === "search-deadline") {
+    return context === "continuation"
+      ? "This search took too long to load the next page. Try again."
+      : SEARCH_DEADLINE_SENTENCE;
   }
   if (reason === "job-function-filter") {
     // The one failure the reader can fix themselves, and only by undoing one of their own two picks. Measured live on

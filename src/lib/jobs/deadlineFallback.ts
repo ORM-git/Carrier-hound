@@ -116,6 +116,7 @@ async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | nu
 }
 
 import { jobFunctionFilterArgs } from "@/lib/jobs/jobFunctionFilterV3";
+import { SEARCH_DEADLINE_REASON, SEARCH_DEADLINE_SENTENCE } from "@/lib/jobs/feedFailureReason";
 
 /**
  * How long this path will wait for the posting text, in milliseconds.
@@ -247,6 +248,17 @@ export async function cheapDegradedResponse(
     response.headers.set("x-cm-viewer", viewerTierOf({ signedIn, isPro: resolved.isPro }));
     return response;
   };
+  const params = new URL(req.url).searchParams;
+  // The normal read binds q/search before it takes a page. This cheap read cannot promise that same slice.
+  // Say so and let Retry run the real query; do not spend the fallback allowance on unrelated newest rows.
+  if ((params.get("q") || params.get("search") || "").trim()) {
+    return answer({
+      error: SEARCH_DEADLINE_SENTENCE,
+      jobs: [],
+      totalCount: null,
+      degraded: SEARCH_DEADLINE_REASON,
+    }, 200, SEARCH_DEADLINE_REASON);
+  }
   // The same rule on this path (decided 16 Dec): for a signed-in reader this answer must know the plan before it
   // serves rows, because the masked shape is fabricated content for a reader who has a plan (it invents an employer
   // name and, with no answers behind the page, one identical score for every card). The handler died before it
@@ -290,7 +302,6 @@ export async function cheapDegradedResponse(
     );
   }
   try {
-    const params = new URL(req.url).searchParams;
     const rawPageSize = Number(params.get("pageSize"));
     const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
     const admin = getSupabaseAdminClient(cfEnv, true);
