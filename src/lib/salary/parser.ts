@@ -366,8 +366,11 @@ export function formatSalaryUnlessUnknown(
 
 /**
  * A Keka job: by its source, or by the posting address that the Keka adapter writes, because not every read carries the
- * source. Its pay text names no period and its numbers are stored for the salary filter only (row 221), so the card keeps
- * the text. Keka only, on purpose: rows of other sources with no period print numbers today, and that must not change.
+ * source. Its numbers are stored for the salary filter only (row 221), so the card keeps the board's own words - and it
+ * keeps them whether or not a period is stored. Since 27 Dec 2026 the adapter reads the period from Keka's salaryRange
+ * block, and a known period used to be enough to switch this row to formatted numbers: a data fix would have changed
+ * what the card prints, which is a UI change the owner has to ask for. Keka only, on purpose: rows of other sources
+ * print numbers today, and that must not change.
  */
 const KEKA_JOB_URL = /^https:\/\/[^/]+\.keka\.com\/careers\/jobdetails\//;
 
@@ -376,7 +379,7 @@ export function salaryForDisplay(
   row: { source?: string | null; apply_url?: string | null; salary_text?: string | null; salary_min?: number | null; salary_max?: number | null; currency?: string | null; salary_period?: SalaryPeriod | string | null },
   options?: { displayCurrency?: string }
 ): string | null {
-  if (!row.salary_period && row.salary_text && (row.source === 'keka' || KEKA_JOB_URL.test(row.apply_url ?? ''))) return row.salary_text;
+  if (row.salary_text && (row.source === 'keka' || KEKA_JOB_URL.test(row.apply_url ?? ''))) return row.salary_text;
   return formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency as string, row.salary_period as SalaryPeriod, options) || row.salary_text || null;
 }
 

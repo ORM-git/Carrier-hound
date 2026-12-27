@@ -320,6 +320,71 @@ def _lever_salary_period(interval: Any) -> str | None:
     return None
 
 
+def _ashby_salary(comp: Any) -> dict[str, Any]:
+    """Ashby's pay, read from the components the board states and never from the summary text.
+
+    Ashby publishes `compensation.compensationTiers[].components[]` with compensationType "Salary", exact
+    minValue/maxValue, currencyCode and interval; `compensationTierSummary` and
+    `scrapeableCompensationSalarySummary` are human renderings of those same components. Until 27 Dec 2026 this
+    fetcher stored only the rendering as salary_text and read no component at all, so 1,289 active rows carried
+    "$180K - $230K with Offers Equity and Offers Commission" with salary_min and salary_max both null.
+
+    Mirrors scripts/adapters/ashby.ts, which both writers share the rows with: the first Salary component with a
+    positive bound wins (the first tier's currency is the posting's primary one), the interval field gives the
+    period, and the summary string stays as display text. No text parse: the numbers are in the payload.
+    """
+    empty = {
+        "salary_text": None, "salary_min": None, "salary_max": None,
+        "currency": None, "salary_period": None, "salary_period_stated": False,
+    }
+    if not isinstance(comp, dict):
+        return empty
+    summary = comp.get("scrapeableCompensationSalarySummary") or comp.get("compensationTierSummary")
+    out = {**empty, "salary_text": summary.strip() if isinstance(summary, str) and summary.strip() else None}
+
+    components: list[Any] = []
+    for tier in comp.get("compensationTiers") or []:
+        if isinstance(tier, dict):
+            components.extend(tier.get("components") or [])
+    components.extend(comp.get("summaryComponents") or [])
+
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        if str(component.get("compensationType") or "").strip().lower() != "salary":
+            continue
+        salary_min = _positive_number(component.get("minValue"))
+        salary_max = _positive_number(component.get("maxValue"))
+        if salary_min is None and salary_max is None:
+            continue
+        if salary_min is not None and salary_max is not None and salary_min > salary_max:
+            salary_min, salary_max = salary_max, salary_min
+        # A single stated figure is both bounds, the same rule _greenhouse_salary and the TS orderSalaryRange apply.
+        if salary_min is None:
+            salary_min = salary_max
+        elif salary_max is None:
+            salary_max = salary_min
+
+        currency_raw = component.get("currencyCode")
+        currency = currency_raw.strip().upper() if isinstance(currency_raw, str) and currency_raw.strip() else None
+        period = _lever_salary_period(component.get("interval"))
+        out.update(
+            salary_min=int(math.floor(salary_min + 0.5)),
+            salary_max=int(math.floor(salary_max + 0.5)),
+            currency=currency,
+            salary_period=period,
+            # The interval field is the source's own statement; an interval we cannot map states no period.
+            salary_period_stated=period is not None,
+        )
+        if period is None and currency == "USD":
+            # Same narrow fallback as the TS adapter: an hour word in the summary, for a USD figure only.
+            context = f"{comp.get('compensationTierSummary') or ''} {comp.get('summary') or ''}"
+            if re.search(r"\b(hour|hourly|/hr)\b", context, re.I):
+                out["salary_period"] = "hourly"
+        return out
+    return out
+
+
 def _detect_remote(title: str, location: str, explicit_remote: bool | None = None) -> bool:
     if isinstance(explicit_remote, bool):
         return explicit_remote
@@ -726,7 +791,7 @@ async def fetch_ashby(
             continue
         loc = item.get("location") or "Remote"
         comp = item.get("compensation") or {}
-        salary_text = comp.get("compensationTierSummary") or comp.get("scrapeableCompensationSalarySummary")
+        salary = _ashby_salary(comp)
         is_remote = item.get("isRemote") if isinstance(item.get("isRemote"), bool) else None
         address = ((item.get("address") or {}).get("postalAddress") or {})
         country_hint = address.get("addressCountry")
@@ -746,7 +811,13 @@ async def fetch_ashby(
                 employment_type=item.get("employmentType"),
                 posted_at=item.get("publishedAt"),
                 explicit_remote=is_remote,
-                salary_text=salary_text,
+                salary_text=salary["salary_text"],
+                salary_min=salary["salary_min"],
+                salary_max=salary["salary_max"],
+                # The posting's own currency when it states one; the writer's USD default otherwise, as before.
+                currency=salary["currency"] or "USD",
+                salary_period=salary["salary_period"],
+                salary_period_stated=salary["salary_period_stated"],
                 country_code_hint=country_hint if isinstance(country_hint, str) and len(country_hint) == 2 else None,
                 source_layer="layer1",
                 source_priority=1,
