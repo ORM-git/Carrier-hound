@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, beforeEach, vi } from "vitest";
 import {
   executeAiCore,
+  handleAiRequest,
   _resetAiRateLimitStore,
   GroqCircuitBreaker,
   AiServiceDeps,
@@ -394,6 +395,98 @@ describe("Provider Abstraction Layer (AiTextCompletionProviderAdapter)", () => {
     // the cell reds if the adapter's error kind stops reaching the catch.
     expect(response.body).toEqual({ error: "AI service generation failed. Please try again." });
     expect(harness.getRefundedSets()).toBe(1);
+  });
+
+  /* Row 467. Every refund above is an inner one: the failure is caught where it happens and answers 502. These cells
+     drive the outer catch of executeAiCore, the one place that gives the reader's set or quota back when something
+     throws past all of that. The throw is the breaker's own bookkeeping, after the provider has answered and after the
+     request was paid for, where nothing inner catches it. */
+  describe("a request that throws past the inner handling", () => {
+    const THROWN = "breaker bookkeeping failed";
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const run = async (operation: "resume_tailor" | "job_fit", overrides: Partial<AiServiceDeps> = {}) => {
+      const breaker = new GroqCircuitBreaker({ failureThreshold: 2, cooldownMs: 5000 });
+      vi.spyOn(breaker, "recordSuccess").mockImplementation(() => {
+        throw new Error(THROWN);
+      });
+      const calls = { count: 0 };
+      const consumedSets: unknown[][] = [];
+      const harness = createHarness({
+        providerAdapter: meteredAdapter(calls),
+        circuitBreaker: breaker,
+        consumeSet: async (...args) => {
+          consumedSets.push(args);
+          return { success: true, alreadyConsumed: false, remaining: 9 };
+        },
+        ...overrides,
+      });
+      const params = operation === "job_fit" ? VALID_JOB_FIT_PARAMS : { candidate: METERED_CANDIDATE, job: METERED_JOB };
+      const response = await handleAiRequest(
+        new Request("https://example.invalid/api/ai", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer valid-jwt" },
+          body: JSON.stringify({ operation, params }),
+        }),
+        harness.deps
+      );
+      // The provider answered, so nothing before the throw refused the request or refunded it.
+      expect(calls.count).toBe(1);
+      expect(breaker.recordSuccess).toHaveBeenCalledTimes(1);
+      return { harness, consumedSets, status: response.status, body: await response.json() };
+    };
+
+    it("answers 500 and refunds the set it consumed", async () => {
+      const refundedSets: unknown[][] = [];
+      const { harness, consumedSets, status, body } = await run("resume_tailor", {
+        refundSet: async (...args) => {
+          refundedSets.push(args);
+          return { success: true, refunded: true };
+        },
+      });
+
+      expect(status).toBe(500);
+      expect(body).toEqual({ error: THROWN });
+      expect(consumedSets).toHaveLength(1);
+      const [userId, kind, key] = consumedSets[0];
+      expect(refundedSets, "the reader paid a set for a failed request and did not get it back").not.toHaveLength(0);
+      expect(refundedSets[0], "the refund names another reader, key or kind than the charge").toEqual([userId, key, expect.any(Date), kind]);
+      expect(harness.getRefundedQuotas(), "a set request gave back a daily quota").toBe(0);
+    });
+
+    it("refunds the daily quota, and no set, when the operation is metered by quota", async () => {
+      const { harness, consumedSets, status, body } = await run("job_fit");
+
+      expect(status).toBe(500);
+      expect(body).toEqual({ error: THROWN });
+      expect(consumedSets).toHaveLength(0);
+      expect(harness.getRefundedQuotas(), "the reader's daily quota was not given back").not.toBe(0);
+      expect(harness.getRefundedSets(), "a quota request gave back a set").toBe(0);
+    });
+
+    it("logs a refund that throws, and answers the caller the same as before", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { status, body } = await run("resume_tailor", {
+        refundSet: async () => {
+          throw new Error("refund store is down");
+        },
+      });
+
+      expect(status).toBe(500);
+      expect(body, "the refund's own error reached the caller").toEqual({ error: THROWN });
+      const logged = warn.mock.calls.flat().map(String).filter((line) => line.includes("Error refunding consumed set on unhandled error"));
+      expect(logged, "a refund that failed left no trace in the log").toHaveLength(1);
+      expect(logged[0]).toContain("refund store is down");
+    });
+
+    it("refunds once, not twice, for a set and for a quota", async () => {
+      const set = await run("resume_tailor");
+      expect(set.harness.getRefundedSets(), "refunds for one consumed set").toBe(1);
+      const quota = await run("job_fit");
+      expect(quota.harness.getRefundedQuotas(), "refunds for one consumed quota").toBe(1);
+    });
   });
 
   it("enforces timeout on a hanging providerAdapter, trips failure accounting, settles 0 tokens, and refunds quota", async () => {
