@@ -45,10 +45,7 @@ describe("the resume page's parser applies the same place rule as the onboarding
   });
 
   it("still reads a real city", () => {
-    // The resume-page regex stops at two segments, so it keeps "Bengaluru, Karnataka" where the onboarding parser
-    // keeps the whole line. Both name the city, which is what the check is for; the trailing-country difference is
-    // recorded in the PR body rather than normalised away here.
-    expect(resumePageLocation(WITH_CITY)).toBe("Bengaluru, Karnataka");
+    expect(resumePageLocation(WITH_CITY)).toBe("Bengaluru, Karnataka, India");
   });
 
   it("agrees with the onboarding parse on a resume that names no place", () => {
@@ -59,11 +56,28 @@ describe("the resume page's parser applies the same place rule as the onboarding
 
   it("agrees with the onboarding parse on a resume that names one", () => {
     const onboarding = parseResumeProfileRules(WITH_CITY, NOW).location;
-    const resumePage = resumePageLocation(WITH_CITY);
     expect(onboarding).toBe("Bengaluru, Karnataka, India");
-    // Agreement on the city: the resume page's regex stops at two segments, so the trailing country differs by
-    // construction. If either parser ever stops naming a city, this reds.
-    const city = (v: string | null) => (v || "").split(",")[0].trim().toLowerCase();
-    expect(city(resumePage)).toBe(city(onboarding));
+    expect(resumePageLocation(WITH_CITY)).toBe(onboarding);
+  });
+});
+
+// Row 212: one document, one stored location, whichever door read it.
+describe("the resume page and onboarding store the same location", () => {
+  const resume = (...header: string[]) =>
+    ["RAVI KUMAR", "ravi.kumar@example.invalid", ...header, "+91 98765 43210", "EXPERIENCE", "Software Engineer, Acme Systems, 2022 - Present"].join("\n");
+  const cases: Array<[string, string, string | null]> = [
+    ["a skills line where a place would be", resume("SQL, MS Excel"), null],
+    ["a city, a region and a country", resume("Bengaluru, Karnataka, India"), "Bengaluru, Karnataka, India"],
+    ["no location line", resume(), null],
+    ["a skills line above the real place", resume("SQL, MS Excel", "Pune, Maharashtra, India"), "Pune, Maharashtra, India"],
+    ["a city alone on its line", resume("Mumbai"), "Mumbai"],
+    ["a place inside the contact line", resume("ravi@x.invalid | Pune, Maharashtra"), "Pune, Maharashtra"],
+    ["a labelled place", resume("Location: Chennai, Tamil Nadu"), "Chennai, Tamil Nadu"],
+    ["a place in bold, in a markdown resume", resume("**Bengaluru, Karnataka, India**"), "Bengaluru, Karnataka, India"],
+    ["a place in a markdown list", resume("- Pune, Maharashtra, India"), "Pune, Maharashtra, India"],
+  ];
+  it.each(cases)("%s", (_name, text, expected) => {
+    expect(parseResumeProfileRules(text, NOW).location).toBe(expected);
+    expect(parseResumeText(text).profile.location || null).toBe(expected);
   });
 });
