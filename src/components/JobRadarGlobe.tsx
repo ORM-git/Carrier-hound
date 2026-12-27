@@ -48,6 +48,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { searchRadarCities, radarMarkerSize } from "@/lib/jobs/radarView";
 import "./radar-reference.css";
 import RadarFlatMap from "./RadarFlatMap";
+import { seniorityChipText } from "@/components/jobs/seniorityChip";
 
 // Convert latitude and longitude to 3D Cartesian coordinates on sphere
 function latLngToVector3(lat: number, lng: number, radius: number = 5) {
@@ -2475,12 +2476,11 @@ export default function JobRadarGlobe({
                         </button>
                       )}
 
-                      {/* The ingest stored the literal string 'unknown' for rows whose title states no level, so the
-                          chip must not draw it: a chip reading "Unknown" tells the reader the posting said something
-                          it never said. Null and 'unknown' are both "no level stated", and neither draws. */}
-                      {job.seniority && job.seniority.toLowerCase() !== "unknown" && (
+                      {/* A chip is a statement about the posting, so it draws only when the row names a level:
+                          seniorityChipText returns null for absent and for the stored string "unknown". */}
+                      {seniorityChipText(job.seniority) && (
                         <span className="px-2 py-0.5 rounded-md bg-slate-800/80 border border-slate-700/60 text-[10px] font-medium text-slate-300 capitalize">
-                          {job.seniority}
+                          {seniorityChipText(job.seniority)}
                         </span>
                       )}
                     </div>
