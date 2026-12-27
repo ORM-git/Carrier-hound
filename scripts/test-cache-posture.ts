@@ -619,11 +619,11 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     // Cache-Control header, and the same pair the job-functions route above carries.
     usesWorkerCacheApi: true,
     needsRemediation: false,
-    // 24 Dec: the one number the flyout's Confirm button shows, counted through the same relation the feed reads
-    // (jobs_matching_job_function_count) rather than the sheet's facet snapshot. The count is the same for every
-    // reader, so a shared two-minute cache is safe; the RPC carries a 900ms statement timeout and a count that
-    // cannot answer inside it answers ok:false with no-store, which is why the no-store answers are the degraded
-    // ones and the cacheable answer is the one that actually carries a number.
+    // 24 Dec: the one number the flyout's Confirm button shows, counted route-side over jobs with the feed's own
+    // predicate set rather than the sheet's facet snapshot. The count is the same for every reader, so a shared
+    // two-minute cache is safe; COUNT_BUDGET_MS = 900 races the read and a count that cannot answer inside it answers
+    // ok:false with no-store, which is why the no-store answers are the degraded ones and the cacheable answer is the
+    // one that actually carries a number. (The old count function's own 900ms SET never armed - see 20261227a.)
   },
   "src/app/api/jobs/job-functions/route.ts": {
     filePath: "src/app/api/jobs/job-functions/route.ts",
