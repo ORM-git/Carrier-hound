@@ -229,6 +229,18 @@ describe("session: neither skipped nor repeated", () => {
     expect(p2.json.jobs.map((j: any) => j.id)).toEqual([uid(4), uid(5), uid(6)]);
   });
 
+  it("past the page bound, a good session page is served and a bad one is refused (row 512)", async () => {
+    ON();
+    const token = (await call(NEWEST)).json.session.continuation[0];
+    const deep = `${NEWEST}&page=101&cursor=not-a-cursor`;
+    const served = await call(deep, { [SESSION_HEADER]: token });
+    expect(served.status).toBe(200);
+    expect(served.json.jobs.map((j: any) => j.id)).toEqual([uid(4), uid(5), uid(6)]);
+    const refused = await call(deep, { [SESSION_HEADER]: `${token.slice(0, -2)}${token.endsWith("AA") ? "BB" : "AA"}` });
+    expect(refused.status).toBe(400);
+    expect(refused.json).toEqual((await call(`${NEWEST}&page=101`)).json);
+  });
+
   for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
   it(`a session page reports {page} and keeps totalCount 0 (the client keeps page 1's total) (${label})`, async () => {
     __setFeedNoCountForTests(flag);

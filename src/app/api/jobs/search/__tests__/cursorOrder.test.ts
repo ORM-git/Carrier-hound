@@ -257,15 +257,36 @@ describe("a cursor that was sent and cannot be read", () => {
     expect(ids).toEqual(all().slice(5));
   });
 
-  it("past the page bound it is still not an error", async () => {
+  // Row 512: 200 until then. The page number would be a deep offset read, so the bound holds here as for a bare page.
+  it("past the page bound it is refused like a bare page number", async () => {
     const { status, body } = await ask("page=101&cursor=not-a-cursor");
-    expect(status).toBe(200);
-    expect(body.code).toBeUndefined();
+    expect(status).toBe(400);
+    expect(body.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
   });
 
   it("with no page number there is no position to go on from, so it is page one", async () => {
     expect((await ask("cursor=not-a-cursor")).ids).toEqual(all().slice(0, 5));
   });
+});
+
+describe("a reader's walk past page 100 (row 512)", () => {
+  it.each(["", "&sortBy=newest"])("serves every row once, one page number and one cursor at a time (%j)", async (sort) => {
+    state.tables.jobs = Array.from({ length: 330 }, (_, n) => mk(n + 1, [true, false, null][n % 3], n));
+    const seen: string[] = [];
+    let cursor = "";
+    let page = 0;
+    do {
+      page += 1;
+      const res = await search(req(`pageSize=3&page=${page}${sort}${cursor}`));
+      expect(res.status, `page ${page}`).toBe(200);
+      const body: any = await res.json();
+      seen.push(...body.jobs.map((r: any) => r.id));
+      cursor = body.hasNextPage && body.nextCursor ? `&cursor=${encodeURIComponent(body.nextCursor)}` : "";
+    } while (cursor && page < 130);
+    expect(page).toBeGreaterThan(105);
+    expect(seen).toHaveLength(330);
+    expect(new Set(seen).size).toBe(330);
+  }, 60000);
 });
 
 describe("what row 420 does not change", () => {

@@ -297,8 +297,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A bare page number past the bound is refused, not served (22 Dec). Before this, page=2500 answered 503 after
     // 4.3s with nothing in hand - no rows, no cursor, no way forward - which is the worst of both: the reader waited and
     // then had nothing. A 400 that names the bound and the way forward is honest, and it costs no database read at all.
-    if (!sentCursor && page > MAX_OFFSET_PAGE) {
-      return NextResponse.json(
+    // The page number is an offset unless a cursor that can be read, or a session page, holds the position (row 512).
+    const offsetPastBound = !cursorParam && page > MAX_OFFSET_PAGE;
+    const refuseOffsetPastBound = () =>
+      NextResponse.json(
         {
           error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
           code: "OFFSET_PAGE_OUT_OF_RANGE",
@@ -312,7 +314,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         },
         { status: 400 }
       );
-    }
+    // A session's token can only be checked once the reader is known, so that request is asked again below.
+    if (offsetPastBound && !(sentCursor && req.headers.get(SESSION_HEADER))) return refuseOffsetPastBound();
     // `limit` is the parameter the public API and docs/privacy-smoke-checklist.md use (`?limit=5`); `pageSize` is the
     // internal one. Reading only `pageSize` meant every `?limit=N` was silently ignored and every caller got 25 rows -
     // measured live: `?limit=1` and `?limit=25` returned byte-identical 19,793-byte bodies. An explicit `pageSize` still
@@ -1690,6 +1693,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         sessionServed = sessionRead.page;
       }
     }
+    if (offsetPastBound && sessionServed === null) return refuseOffsetPastBound();
 
     // Task 10: signed-in shared cache of the user-independent ranked rows (SIGNED_IN_SHARED_CACHE_ENABLED, OFF).
     // Every per-user field (matchScore, currency, masking) is computed below from these rows, hit or miss.

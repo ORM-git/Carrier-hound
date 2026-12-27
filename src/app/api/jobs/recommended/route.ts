@@ -438,11 +438,32 @@ async function getHandler(
     const { searchParams } = new URL(req.url);
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
-    // The same bound and the same no-cursor condition as /api/jobs/search (MAX_OFFSET_PAGE): a bare page number past it
-    // is refused before any read. A request that carries a cursor is unaffected however deep it goes. A refused caller
-    // still gets its 429 first, as on every other early 400 in this route.
-    const cursorParam = searchParams.get("cursor") || "";
-    if (!cursorParam && page > MAX_OFFSET_PAGE) {
+    let cfEnv: Record<string, any> | undefined;
+    try {
+      const ctx = getRequestContext();
+      if (ctx?.env) {
+        cfEnv = ctx.env as Record<string, any>;
+      }
+    } catch {}
+
+    // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
+    // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
+    // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
+    const dbPaging = feedDbPaging(
+      getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1",
+      hasExplicitFilterParams(searchParams),
+      searchParams.get("sort"),
+    );
+    const cursorSecret = feedCursorSecret(cfEnv);
+    // The same bound as /api/jobs/search (MAX_OFFSET_PAGE): a page past it that an offset would serve is refused before
+    // any read. That is a page with no cursor this request can use: text that is not a signed cursor holds no position,
+    // and neither does a ranked cursor on the database-paged feed. A refused caller still gets its 429 first, as on
+    // every other early 400 in this route.
+    if (
+      page > MAX_OFFSET_PAGE &&
+      !(await readFeedTailCursor(searchParams.get("cursor"), cursorSecret)) &&
+      !(!dbPaging && (await readRankedFeedCursor(searchParams.get("cursor"), cursorSecret)))
+    ) {
       return rateLimitedInstead(() => respond(
         {
           error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
@@ -461,14 +482,6 @@ async function getHandler(
 
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
     const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
-
-    let cfEnv: Record<string, any> | undefined;
-    try {
-      const ctx = getRequestContext();
-      if (ctx?.env) {
-        cfEnv = ctx.env as Record<string, any>;
-      }
-    } catch {}
 
     // Row 393: a token that is no band was dropped, and with none left the unfiltered feed came back as if it applied.
     // Here and not beside the clause: past the deadline the fallback answers instead, and it drops the token too.
@@ -1277,14 +1290,6 @@ async function getHandler(
     // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
     // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
     const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
-    // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
-    // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
-    // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
-    const dbPaging = feedDbPaging(
-      getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1",
-      hasExplicitFilterParams(searchParams),
-      searchParams.get("sort"),
-    );
     // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
     const feedNoCount = feedNoCountEnabled();
     const pageFrom = (page - 1) * pageSize;
@@ -1293,8 +1298,7 @@ async function getHandler(
     // cost stops growing with depth. The page param stays for a first request and for any caller without a cursor.
     // The cursor is signed (owner, 15 Dec, via main): an edited rung, an edited anchor, a truncated signature and a cursor
     // minted before this change all read as "no cursor", which is the strict batch. Nothing in the response says which of
-    // them it was. The secret is read once, here, before any of the three cursors is read.
-    const cursorSecret = feedCursorSecret(cfEnv);
+    // them it was. The secret is read once, above, before any of the cursors is read.
     // The ranked walk's own cursor (22 Dec). Read before the tail cursors because it decides what this request IS: the
     // next window of the ranked pool, not a position in the corpus.
     const rankedCursor = !dbPaging ? await readRankedFeedCursor(searchParams.get("cursor"), cursorSecret) : null;
