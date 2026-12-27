@@ -29,7 +29,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .source_claims import claim_boards, claims_enabled, release_boards
+from .source_claims import claim_boards, claims_enabled, record_degraded, release_boards
 from .engine import (
     DEFAULT_SEEDS_PATH,
     SupabaseSetDiffWriter,
@@ -587,6 +587,20 @@ async def run_master_ingestion(
             async with httpx.AsyncClient(timeout=30) as claim_client:
                 claimed, claim_degraded = await claim_boards(
                     claim_client, credentials[0], credentials[1], wanted, claim_run_id
+                )
+            if claim_degraded and credentials is not None:
+                async with httpx.AsyncClient(timeout=30) as degraded_client:
+                    recorded = await record_degraded(
+                        degraded_client,
+                        credentials[0],
+                        credentials[1],
+                        claim_run_id,
+                        len(wanted),
+                        "claim function unavailable or answered unusably",
+                    )
+                print(
+                    f"   \U0001F512 [Source Claims] degraded; "
+                    f"{'cron_run_logs row written' if recorded else 'cron_run_logs row NOT written'}"
                 )
             held = 0 if claim_degraded else len(wanted) - len(claimed)
             if held or claim_degraded:

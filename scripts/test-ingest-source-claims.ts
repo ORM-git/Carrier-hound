@@ -15,7 +15,7 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { claimSources, releaseSources, sourceClaimsEnabled } from "./ingest/sourceClaims";
+import { claimSources, releaseSources, sourceClaimsEnabled, recordClaimsDegraded, CLAIMS_DEGRADED_JOB_TYPE } from "./ingest/sourceClaims";
 
 const sql = readFileSync("supabase/migrations/20261224d_ingest_source_claims.sql", "utf8");
 
@@ -131,6 +131,42 @@ async function main() {
 
   assert.strictEqual(sourceClaimsEnabled({}), false, "off by default");
   assert.strictEqual(sourceClaimsEnabled({ INGEST_SOURCE_CLAIMS: "true" }), true);
+
+  // The degradation record: a degraded claim looks like a healthy run from the outside, so it has to leave something
+  // durable. The row is what the health read counts by job_type; the run-row note is the second surface.
+  let inserted: Record<string, unknown> | null = null;
+  const captured = await recordClaimsDegraded(
+    {
+      from: (table: string) => ({
+        insert: async (row: Record<string, unknown>) => {
+          assert.strictEqual(table, "cron_run_logs", "the degradation goes where the health read looks");
+          inserted = row;
+          return { error: null };
+        },
+      }),
+    },
+    { runId: "ts-run-degraded", boards: 1400, reason: "connection reset" }
+  );
+  assert.strictEqual(captured, true, "a landed row is reported as landed");
+  assert.strictEqual((inserted as any)?.job_type, CLAIMS_DEGRADED_JOB_TYPE);
+  assert.strictEqual((inserted as any)?.status, "failed", "a degradation is a failed row, not a success with a note");
+  assert.ok(String((inserted as any)?.error_message).includes("1400 board(s) fetched unclaimed"));
+  assert.deepStrictEqual((inserted as any)?.metadata, { lane: "ts", run_id: "ts-run-degraded", boards: 1400 });
+
+  const writeFailed = await recordClaimsDegraded(
+    { from: () => ({ insert: async () => ({ error: { message: "permission denied" } }) }) },
+    { runId: "ts-run-2", boards: 3, reason: "boom" }
+  );
+  assert.strictEqual(writeFailed, false, "a rejected insert is reported, not thrown");
+
+  const noClient = await recordClaimsDegraded(null, { runId: "ts-run-3", boards: 1, reason: "no client" });
+  assert.strictEqual(noClient, false, "no client is not an exception");
+
+  const threw = await recordClaimsDegraded(
+    { from: () => ({ insert: async () => { throw new Error("network down"); } }) },
+    { runId: "ts-run-4", boards: 1, reason: "boom" }
+  );
+  assert.strictEqual(threw, false, "recording a degradation must never become one");
 
   console.log("ingest source claims test: all passed");
 }
