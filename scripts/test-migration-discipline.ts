@@ -30,8 +30,10 @@ check("migrations directory is non-empty", files.length >= 56);
 // Date-only prefixes are deliberately not checked: several same-day batches share a date (20261008 has four) and
 // sort by name, which is a total order with nothing to contradict. Only a letter can be wrong.
 //
-// The four groups below were applied before this check existed. Renaming an applied migration changes the key its
-// record row uses, so they stay as they are and the list is the record of them.
+// The four groups below were applied before this check existed, and every file in them already has a record row keyed
+// by its full name: renaming one would orphan that record, so they stay and this list is the record of them. The list
+// is exact on purpose - adding a fifth name is a decision, not a fix. The answer to a new collision is to rename the
+// file that has not been applied yet, which is why nothing on this list should ever grow.
 const GRANDFATHERED_PREFIX_COLLISIONS: Record<string, string[]> = {
   "20261105b": ["20261105b_email_suppressions.sql", "20261105b_web_vitals.sql"],
   "20261116d": ["20261116d_repair_642_identity_and_similarity_safety.sql", "20261116d_resumes_block_direct_writes.sql"],
