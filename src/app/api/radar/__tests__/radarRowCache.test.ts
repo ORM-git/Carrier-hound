@@ -9,10 +9,13 @@ const h = vi.hoisted(() => ({
   ingest: (async () => ({ data: null, error: null })) as () => Promise<any>,
   ingestReads: 0,
   waitUntil: 0,
+  clients: [] as string[],
 }));
 
 vi.mock("@supabase/supabase-js", () => ({
-  createClient: () => ({
+  createClient: (_url: string, key: string) => {
+    h.clients.push(key);
+    return ({
     from: (table: string) => {
       const q: any = {};
       for (const m of ["select", "or", "eq", "in", "order", "limit", "range"]) q[m] = () => q;
@@ -31,7 +34,8 @@ vi.mock("@supabase/supabase-js", () => ({
       };
       return q;
     },
-  }),
+    });
+  },
 }));
 vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ ctx: { waitUntil: () => { h.waitUntil++; } } }) }));
@@ -46,7 +50,7 @@ async function get() {
 
 beforeEach(() => {
   h.row = null; h.jobsReads = 0; h.upserts = []; h.jobsDelayMs = 0; h.jobsFail = false;
-  h.ingest = async () => ({ data: null, error: null }); h.waitUntil = 0;
+  h.ingest = async () => ({ data: null, error: null }); h.waitUntil = 0; h.clients = [];
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fixture.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture-service-key";
 });
@@ -104,12 +108,18 @@ describe("/api/radar stored aggregate row", () => {
     await vi.waitFor(() => expect(h.upserts.length).toBe(1));
   });
 
-  it("without the service role key the row is not read or written", async () => {
+  // 27 Dec 2026: this cell used to assert that a request without the service key still answered "MISS" - which it
+  // could only do by falling back to the anon key and failing closed deeper in, as "permission denied for function
+  // radar_location_groups". The contract now is that the route refuses before it builds a client and says which
+  // variable is missing; the fallback cells below pin that.
+  it("without the service role key the route refuses and names the variable", async () => {
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
     h.row = { payload: goodPayload, computed_at: new Date().toISOString() };
     const res = await get();
-    expect(res.headers.get("X-Cache")).toBe("MISS");
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toContain("SUPABASE_SERVICE_ROLE_KEY");
+    expect(h.clients, "no client is built").toEqual([]);
     expect(h.upserts).toHaveLength(0);
   });
 
@@ -240,5 +250,30 @@ describe("/api/radar cold-miss cooldown (RADAR_MISS_BUILD_COOLDOWN_ENABLED)", ()
     expect(res.status).toBe(503);
     expect(h.jobsReads).toBe(first);
     delete process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED;
+  });
+});
+
+// The service key is required, not preferred (27 Dec). The old fallback built a client from the anon key, and every
+// read then failed closed with "permission denied for function radar_location_groups" - so a missing env var looked
+// like a grants problem. These cells pin the check to the variable itself, before any client exists.
+describe("the service key is required, not preferred", () => {
+  it("fails with the variable named, builds no client and attempts no rebuild", async () => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "fixture-anon-key";
+    const res = await get();
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.error, "the error names the variable").toContain("SUPABASE_SERVICE_ROLE_KEY");
+    expect(h.clients, "no client is built without the service key").toEqual([]);
+    expect(h.jobsReads, "no rebuild is attempted").toBe(0);
+    expect(h.upserts.length, "nothing is written").toBe(0);
+  });
+
+  it("does not fall back to the anon key when both are present", async () => {
+    h.row = { payload: goodPayload, computed_at: new Date().toISOString() };
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "fixture-anon-key";
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(h.clients).toEqual(["fixture-service-key"]);
   });
 });

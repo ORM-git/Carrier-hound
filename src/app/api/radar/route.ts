@@ -92,32 +92,40 @@ export async function GET(req: Request) {
   }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  // The service key is required, not preferred (27 Dec 2026). The fallback to NEXT_PUBLIC_SUPABASE_ANON_KEY did not
+  // downgrade the route to a different role in any useful sense - it failed closed, because radar_location_groups is
+  // executable by service_role only (migration 20261223f names this fallback in its comment). What it did do was
+  // disguise an outage: a missing env var surfaced as "permission denied for function radar_location_groups" from
+  // PostgREST, which sends the next person to the grants. The check happens here, before a client is built, and the
+  // error names the variable, so the outage says what it is.
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
-    return NextResponse.json({ error: 'Supabase credentials not configured' }, { status: 500 });
+    const missing = [!supabaseUrl && "NEXT_PUBLIC_SUPABASE_URL", !serviceKey && "SUPABASE_SERVICE_ROLE_KEY"].filter(Boolean);
+    log.error({ event: "radar.credentials_missing", missing }, "radar route cannot build its client: a required variable is unset");
+    return NextResponse.json(
+      { error: `Supabase credentials not configured: ${missing.join(", ")} is not set` },
+      { status: 500 }
+    );
   }
 
   const supabase = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false },
   });
 
-  const hasServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
   const publicHeaders = { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' };
 
   // Rebuild the aggregate and refresh the stored row. Used inline on a miss and in the background on a stale row.
   const rebuild = () =>
     singleFlight("radar:aggregate", async () => {
       const fresh = await computeRadarPayload(supabase, Date.now());
-      if (hasServiceRole) await writeRadarCacheRow(supabase, fresh);
+      await writeRadarCacheRow(supabase, fresh);
       return fresh;
     });
 
   try {
     // Stored aggregate (one small row). Fresh: serve it. Stale: serve it now and rebuild after the response.
-    const [row, ingestFinish] = hasServiceRole
-      ? await Promise.all([readRadarCacheRow(supabase), newestIngestFinish(supabase)])
-      : [null, NaN];
+    const [row, ingestFinish] = await Promise.all([readRadarCacheRow(supabase), newestIngestFinish(supabase)]);
     if (row) {
       memoryCache = { payload: row.payload, cachedAt: row.computedAt };
       // A finished ingest is what moves the counts, so its finish decides. The clock decides when either stamp is unreadable.
