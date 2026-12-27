@@ -23,6 +23,10 @@
  *   tsx scripts/repair-stub-scoring-inputs.ts --write --limit 500
  *   Each takes --record <file>: one JSON line per row, with the value before and after. Default: ./scoring-repair-<time>.jsonl
  *
+ * The run order is: report, read the `onlyAStubStored` count, and only then write. It must read zero, and the script
+ * will not stop you if it does not - the count is printed, not enforced. A control that prints and does not stop is a
+ * control that depends on someone reading it.
+ *
  * It has to read the stored body of each row that it looks at, because no column holds a length that is always there.
  *
  * Env: NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL), SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY).
