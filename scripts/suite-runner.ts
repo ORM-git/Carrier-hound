@@ -102,6 +102,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-ingest-board-seen-bulk-updates.ts", command: "npx tsx scripts/test-ingest-board-seen-bulk-updates.ts", classification: "offline" },
   { name: "scripts/test-ingest-apply-updates-function.ts", command: "npx tsx scripts/test-ingest-apply-updates-function.ts", classification: "offline" },
   { name: "scripts/test-ingest-expiry-refresh.ts", command: "npx tsx scripts/test-ingest-expiry-refresh.ts", classification: "offline" },
+  { name: "scripts/test-jobs-closed-at.ts", command: "npx tsx scripts/test-jobs-closed-at.ts", classification: "offline" },
   { name: "scripts/test-ingest-visit-order-wiring.ts", command: "npx tsx scripts/test-ingest-visit-order-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-run-start-row-wiring.ts", command: "npx tsx scripts/test-ingest-run-start-row-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-cancelled-run-close.ts", command: "npx tsx scripts/test-ingest-cancelled-run-close.ts", classification: "offline" },
