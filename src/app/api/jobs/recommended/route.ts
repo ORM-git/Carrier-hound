@@ -655,6 +655,11 @@ async function getHandler(
     // `marks.on` still turns on only when the identity is CONFIRMED, below. An unconfirmed or still-in-flight auth is
     // a guest for this purpose: publishing on "presented a token" would be the hole with extra steps.
     marks.requested = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
+    // The colo that served this request (27 Dec 2026). A hop cost with no colo next to it is not a number anyone can
+    // act on: a probe from Portland measured 200-670ms per PostgREST hop where a reader in India sees hops an order of
+    // magnitude shorter, and the marks alone could not tell the two apart - a night's analysis was nearly designed
+    // around the probe's own distance. One field, so the next measurement says where it was taken from.
+    const servedColo = String((req as any)?.cf?.colo || "").trim();
     const marksRequested = marks.requested;
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.replace("Bearer ", "").trim() : "";
@@ -2292,9 +2297,9 @@ async function getHandler(
         // with them - never reached the path they were built to measure: a signed-in request that asked for
         // `x-cm-timing: full` was answered without a `poolshape` mark. The marks stay opt-in (header and flag, the same
         // gate as everywhere else), and a reader that does not send the header sees exactly what it saw before.
-        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...timingReasons].join(", ")
+        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...(stageMarksOn && servedColo ? [`colo;desc="${servedColo}"`] : []), ...timingReasons].join(", ")
         : stageMarksOn
-          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...timingReasons].join(", ")
+          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...(servedColo ? [`colo;desc="${servedColo}"`] : []), ...timingReasons].join(", ")
           : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
     // Every site below reads this one value, so no site can disagree with another about how big the pool is.
     const poolRowCount = poolRowsFromEnv(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv));
@@ -3033,7 +3038,11 @@ async function getHandler(
             ? cheapOutcome.result.data
             : [];
         }
-        serverTiming.push(`cheap;dur=${Date.now() - cheapStart}`);
+        // The cheap read's outcome, in the same shape `markPoolShape` gives the pool read (27 Dec 2026): `kind` and
+        // `rows`. Without them `cheap;dur=273` is the same mark whether the query was cut off at 273 ms or answered
+        // with zero rows in 273 ms, and those are two different facts - one is a read that never looked, the other is a
+        // read that looked and found nothing. A night was spent on a mechanism that mark could not confirm.
+        serverTiming.push(`cheap;dur=${Date.now() - cheapStart};desc="kind=${cheapOutcome.kind},rows=${cheap.length}"`);
         if (cheap.length > 0 && cheapOutcome.kind === "ok") {
           poolOutcome = cheapOutcome;
           degradedReason = "pool-timeout-fallback";
