@@ -281,6 +281,8 @@ export function expiryCursorFilter(cursor: ExpiryCursor): string {
 
 export const EXPIRY_PAGE_SIZE = 1000;
 
+const NO_ROWS_ANSWER = 'the expiry candidate read answered with no error and no rows array';
+
 /**
  * Read the expiry candidates a page at a time, each page continuing after the last row the previous one examined.
  *
@@ -318,8 +320,11 @@ export async function readExpiryCandidates(
     }
     const requested = Math.min(pageSize, maxRows - rows.length);
     const { data, error } = await query.limit(requested);
-    if (error) return { rows, error, pagesRead, reachedEnd: false, truncated: false };
-    const page = (data ?? []) as any[];
+    // No error and no rows array is an answer nobody gave, not an empty set (row 327).
+    if (error || !Array.isArray(data)) {
+      return { rows, error: error ?? { message: NO_ROWS_ANSWER }, pagesRead, reachedEnd: false, truncated: false };
+    }
+    const page = data as any[];
     rows.push(...page);
     pagesRead += 1;
     // A short page is the end of the set, whatever the bound says.
@@ -1041,6 +1046,7 @@ export async function runJobCleanup(
   let expiryReadSource: 'function' | 'query' = plan.source;
   let expiryDrain: Awaited<ReturnType<typeof readExpiryCandidates>>;
   let res: { data: any[]; error: any };
+  let functionReadFailed = false;
   if (plan.source === 'function') {
     const rpc = await supabase.rpc('job_expiry_candidates', {
       p_now: nowIso,
@@ -1050,8 +1056,8 @@ export async function runJobCleanup(
       p_skip_unseen: skipUnseenCheck,
       p_limit: plan.limit,
     });
-    if (!rpc.error) {
-      const rows = (rpc.data ?? []) as any[];
+    if (!rpc.error && Array.isArray(rpc.data)) {
+      const rows = rpc.data as any[];
       res = { data: rows, error: null };
       expiryDrain = {
         rows,
@@ -1064,7 +1070,7 @@ export async function runJobCleanup(
         truncated: rows.length >= readCeiling,
       };
       console.log('   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded).');
-    } else if (isFunctionMissingError(rpc.error)) {
+    } else if (rpc.error && isFunctionMissingError(rpc.error)) {
       // Not applied, and that is only safe while the shield is not needed. With board-seen on the shield IS the read,
       // so a missing function is a failed run, not a fallback (24 Dec 2026).
       if (boardSeenOn) {
@@ -1081,8 +1087,10 @@ export async function runJobCleanup(
     } else {
       // Any other failure is not "not applied". Report the stage and expire nothing: a candidate set nobody read is
       // not evidence about any job.
-      console.error(`\u274c [Cleanup] job_expiry_candidates failed:`, rpc.error.message);
-      failures.push({ stage: "select-expired", message: rpc.error.message });
+      const why = rpc.error?.message ?? NO_ROWS_ANSWER;
+      console.error(`\u274c [Cleanup] job_expiry_candidates failed:`, why);
+      failures.push({ stage: "select-expired", message: why });
+      functionReadFailed = true;
       res = { data: [], error: null };
       expiryDrain = { rows: [], error: null, pagesRead: 0, reachedEnd: false, truncated: false };
     }
@@ -1104,11 +1112,14 @@ export async function runJobCleanup(
           : '')
     );
   }
+  // Row 327: a failed read has no count, and "0 candidate row(s) over 0 page(s)" was read as one.
   console.log(
-    `   - [Cleanup] Expiry read: ${res.data.length} candidate row(s) over ${expiryDrain.pagesRead} page(s)` +
-      (expiryDrain.reachedEnd
-        ? ', reached the end of the set'
-        : `, read ${res.data.length} of at most ${readCeiling.toLocaleString()} and did NOT reach the end of the set`)
+    functionReadFailed || res.error
+      ? '   - [Cleanup] Expiry read: FAILED, so this read has no candidate count.'
+      : `   - [Cleanup] Expiry read: ${res.data.length} candidate row(s) over ${expiryDrain.pagesRead} page(s)` +
+        (expiryDrain.reachedEnd
+          ? ', reached the end of the set'
+          : `, read ${res.data.length} of at most ${readCeiling.toLocaleString()} and did NOT reach the end of the set`)
   );
 
   // The backlog, counted rather than drained. Same predicate as the read above; the database does the counting and
@@ -1125,16 +1136,14 @@ export async function runJobCleanup(
       p_usable_floor: usablePostedFloor,
       p_skip_unseen: skipUnseenCheck,
     });
-    // NaN rather than null when the call failed: the failure branch below runs first, and a number type is what lets
-    // the isFinite check narrow instead of a null the compiler cannot rule out.
-    const value = counted.error ? Number.NaN : Number(counted.data);
+    // The function returns bigint, which arrives as a number. Number() is not used on it, because it turns null, "",
+    // false and [] into a finite 0, and that 0 printed as a measurement (row 327).
+    const value = typeof counted.data === 'number' ? counted.data : Number.NaN;
     if (counted.error) {
       console.error(`\u274c [Cleanup] Failed to count the expiry backlog:`, counted.error.message);
       failures.push({ stage: "count-backlog", message: counted.error.message });
-    } else if (counted.data == null || !Number.isFinite(value)) {
-      // Not a number is not a zero, and null is the case that matters: Number(null) is 0, which is finite, so a count
-      // that came back as JSON null would have passed a finite check and printed the confident zero this exists to
-      // remove. Absent-returned-as-null is the likeliest shape of a broken count, not the least likely.
+    } else if (!Number.isFinite(value)) {
+      // Not a number is not a zero. Absent-returned-as-null is the likeliest shape of a broken count.
       const why = `job_expiry_candidate_count returned ${JSON.stringify(counted.data ?? null)}, which is not a count`;
       console.error(`\u274c [Cleanup] ${why}`);
       failures.push({ stage: "count-backlog", message: why });
@@ -1427,7 +1436,7 @@ export async function runJobCleanup(
     } else {
       console.log(`   ✨ No active jobs found matching expiration criteria.`);
     }
-  } else {
+  } else if (!functionReadFailed) {
     console.log(`   ✨ No active jobs found matching expiration criteria.`);
   }
 
