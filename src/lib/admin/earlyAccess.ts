@@ -8,6 +8,7 @@ import {
   setApprovalCache,
   invalidateApprovalCache,
 } from "@/lib/auth/approval";
+import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 
 export interface EarlyAccessRequestItem {
   email: string;
@@ -48,7 +49,19 @@ export interface ApproveEarlyAccessResult {
   approved_at: string | null;
   approved_by: string | null;
   already_approved?: boolean;
+  /**
+   * Whether the send was never attempted at all - a missing notify address or a missing script URL. It says nothing
+   * about delivery: an approval whose dispatch was refused by the script still reports notify_skipped: false. Read
+   * `notify` for what happened; this field is kept because the admin UI keys on it.
+   */
   notify_skipped: boolean;
+  /**
+   * What actually happened to the approval notification: "sent" when the Apps Script answered ok, "failed" when it
+   * answered anything else or the dispatch threw, "skipped" when it was never attempted. The approval succeeds in all
+   * three cases - the mail failing must not undo the approval - but the response no longer reports a clean approval
+   * for a mail that never landed.
+   */
+  notify: "sent" | "failed" | "skipped";
   error?: string;
 }
 
@@ -199,6 +212,7 @@ export async function approveEarlyAccessRequest(
       approved_at: null,
       approved_by: null,
       notify_skipped: true,
+      notify: "skipped",
       error: "A valid email address is required for approval.",
     };
   }
@@ -212,6 +226,7 @@ export async function approveEarlyAccessRequest(
       approved_at: null,
       approved_by: null,
       notify_skipped: true,
+      notify: "skipped",
       error: "Authenticated admin identifier is required.",
     };
   }
@@ -225,6 +240,7 @@ export async function approveEarlyAccessRequest(
       approved_at: null,
       approved_by: null,
       notify_skipped: true,
+      notify: "skipped",
       error: "Database client unavailable",
     };
   }
@@ -246,6 +262,8 @@ export async function approveEarlyAccessRequest(
         approved_by: existingApproved.approved_by || adminEmail,
         already_approved: true,
         notify_skipped: true,
+        notify: "skipped",
+      notify: "skipped",
       };
     }
 
@@ -273,6 +291,8 @@ export async function approveEarlyAccessRequest(
         approved_at: null,
         approved_by: null,
         notify_skipped: true,
+        notify: "skipped",
+      notify: "skipped",
         error: approvedError.message || "Failed to update early_access_approved",
       };
     }
@@ -303,11 +323,13 @@ export async function approveEarlyAccessRequest(
     const appsScriptConfig = readAppsScriptConfig(options.cfEnv);
 
     let notifySkipped = false;
+    let notify: "sent" | "failed" | "skipped" = "skipped";
     if (!notifyEmail || !appsScriptConfig.url) {
       notifySkipped = true;
     } else {
+      notify = "failed";
       try {
-        await dispatchAppsScriptMail({
+        const dispatch = await dispatchAppsScriptMail({
           url: appsScriptConfig.url,
           secret: appsScriptConfig.secret,
           payload: {
@@ -323,8 +345,22 @@ export async function approveEarlyAccessRequest(
             htmlBody: `<p>Early access request for <strong>${normalizedEmail}</strong> was approved by <strong>${adminEmail}</strong> at ${nowIso}.</p>`,
           },
         });
-      } catch (_err) {
+        // The dispatcher never throws: a forbidden reply, a timeout and a network error all come back as
+        // { ok: false, reply }. Until now the result was dropped, so a refused secret and a working one produced the
+        // same clean approval. The approval still succeeds either way; what changes is that the response says so and
+        // the failure reaches Sentry instead of a sanitized "UNKNOWN" line in the Pages log that nothing reads.
+        if (dispatch.ok) {
+          notify = "sent";
+        } else {
+          notify = "failed";
+          reportErrorToSentry(
+            new Error(`early access approval notification was not delivered: ${dispatch.reply || "no reply"}`)
+          );
+        }
+      } catch (err) {
         // Must never crash; approve still succeeds
+        notify = "failed";
+        reportErrorToSentry(err);
       }
     }
 
@@ -335,6 +371,7 @@ export async function approveEarlyAccessRequest(
       approved_at: nowIso,
       approved_by: adminEmail,
       notify_skipped: notifySkipped,
+      notify,
     };
   } catch (err: any) {
     return {
@@ -344,6 +381,7 @@ export async function approveEarlyAccessRequest(
       approved_at: null,
       approved_by: null,
       notify_skipped: true,
+      notify: "skipped",
       error: err?.message || "Internal error approving request",
     };
   }
