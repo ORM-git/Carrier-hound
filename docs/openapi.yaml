@@ -735,9 +735,10 @@ paths:
         a dead end: a section or pill with nothing behind it is not returned. The shape is
         `{ ok, categories: [{ category, jobs, sections: [{ section, jobs, pills: [{ pill, jobs }] }] }] }`.
 
-        Answers 404 while JOB_FUNCTION_PILL_FILTER_ENABLED is not the exact string "true", and 404 with
-        `not deployed` when the counts function is not in the database yet, so a caller cannot read an empty list as
-        "this taxonomy has nothing in it". Every answer is Cache-Control public, s-maxage=600, stale-while-revalidate=300.
+        The counts come from one stored row that is rebuilt after an ingest. No request counts the jobs table. When the
+        row cannot be read, the answer is the full taxonomy with no counts, and `counts` is `none`.
+
+        Answers 404 while JOB_FUNCTION_PILL_FILTER_ENABLED is not the exact string "true". Every 200 is Cache-Control public, s-maxage=600, stale-while-revalidate=300.
       parameters:
         - name: jobFunctionCategory
           in: query
@@ -749,8 +750,8 @@ paths:
           schema: { type: string }
       responses:
         "200": { description: Category, section and pill counts }
-        "404": { description: Flag off, or the counts function is not deployed }
-        "503": { description: Service unavailable (no admin client) }
+        "404": { description: Flag off }
+        "422": { description: A category or section name that the taxonomy does not know }
   /api/jobs/job-functions/count:
     get:
       tags: [jobs]

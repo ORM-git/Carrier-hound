@@ -7,13 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   env: {} as Record<string, string | undefined>,
   client: null as null | { url: string; key: string },
-  rows: [] as any[],
-  rpcError: null as any,
-  rpcName: "",
-  rpcArgs: null as any,
-  rpcHangs: false,
   rpcCalls: 0,
-  filterArgs: false,
   // The counts snapshot (23 Dec): the static path reads one row and never scans.
   snapshotRows: null as null | any[],
   snapshotComputedAt: null as null | string,
@@ -38,35 +32,16 @@ vi.mock("@supabase/supabase-js", () => ({
           }),
         }),
       }),
-      rpc: async (name: string, args: any) => {
+      // The whole-corpus count. No reader request may call it (row 321), so it only records that it was asked.
+      rpc: async () => {
         h.rpcCalls += 1;
-        h.rpcName = name;
-        h.rpcArgs = args;
-        if (h.rpcHangs) return new Promise(() => {});
-        if (h.rpcError) return { data: null, error: h.rpcError };
-        // The reference implementation for the parity cell: the filter the function applies to its own rows. Off by
-        // default so the cells written before the tree path keep the harness they were written against.
-        if (!h.filterArgs) return { data: h.rows, error: null };
-        const cats: string[] = args?.p_category ?? [];
-        const secs: string[] = args?.p_section ?? [];
-        const data = h.rows.filter(
-          (r: any) => (!cats.length || cats.includes(r.category)) && (!secs.length || secs.includes(r.section)),
-        );
-        return { data, error: null };
+        return { data: [], error: null };
       },
     };
   },
 }));
 
 import { GET } from "../route";
-import { FACETS_DEADLINE_MS } from "@/lib/jobs/jobFunctionFacetsDeadline";
-
-const rows = [
-  { category: "Software", section: "Backend", pill: "Node.js", jobs: 120 },
-  { category: "Software", section: "Backend", pill: null, jobs: 300 },
-  { category: "Software", section: "Frontend", pill: "React", jobs: 90 },
-  { category: "Software", section: "Frontend", pill: null, jobs: 150 },
-];
 
 const call = (qs = "") => GET(new Request(`https://careermonke.com/api/jobs/job-functions${qs}`));
 
@@ -76,13 +51,7 @@ const KEYS = ["SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY", "NEXT_PUBLIC_
 beforeEach(() => {
   h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true" };
   h.client = null;
-  h.rows = rows;
-  h.rpcError = null;
-  h.rpcName = "";
-  h.rpcArgs = null;
-  h.rpcHangs = false;
   h.rpcCalls = 0;
-  h.filterArgs = false;
   h.snapshotRows = null;
   h.snapshotError = null;
   h.snapshotReads = 0;
@@ -116,7 +85,6 @@ describe("GET /api/jobs/job-functions", () => {
     expect(body.ok).toBe(true);
     // The client was built from the request's own env: the key the edge runtime actually has.
     expect(h.client).toEqual({ url: "https://project.supabase.co", key: "service-key-from-request-context" });
-    expect(h.rpcName).toBe("job_function_facet_counts");
   });
 
   it("answers 404 when the flag is off, so a caller cannot read an empty taxonomy as real", async () => {
@@ -126,35 +94,9 @@ describe("GET /api/jobs/job-functions", () => {
     expect(h.client).toBeNull();
   });
 
-  it("reports a broken RPC as 503, not as a crash", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.rpcError = { code: "XX000", message: "boom" };
-    const res = await call();
-    expect(res.status).toBe(503);
-    expect((await res.json()).error).toBe("unavailable");
-  });
-
-  it("passes the requested category and section through, and returns sections with their pills", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    const res = await call("?jobFunctionCategory=Software&jobFunctionSection=Backend");
-    const body = await res.json();
-
-    expect(h.rpcArgs).toEqual({ p_category: ["Software"], p_section: ["Backend"] });
-    expect(res.status).toBe(200);
-    expect(body.categories).toHaveLength(1);
-    const software = body.categories[0];
-    expect(software.category).toBe("Software");
-    // A section's jobs is its no-pill count PLUS its pills: the rows partition the section, so 300 with no pill and
-    // 120 under Node.js is 420. Reading the null-pill row as the total answered 300 and understated it. The category is
-    // the sum of its sections: Backend 420 + Frontend (150 + 90) 240 = 660.
-    expect(software.jobs).toBe(660);
-    const backend = software.sections.find((s: any) => s.section === "Backend");
-    expect(backend.jobs).toBe(420);
-    expect(backend.pills).toEqual([{ pill: "Node.js", jobs: 120 }]);
-  });
 });
 
-describe("the facets answer is cached, bounded, and honest about a filter that matches nothing", () => {
+describe("the facets answer is cached and bounded", () => {
   const makeCache = () => {
     const store = new Map<string, Response>();
     return {
@@ -174,26 +116,6 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
-  });
-
-  it("serves the next reader from the cache instead of paying the scan again", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-
-    const first = await call();
-    expect(first.status).toBe(200);
-    expect(cache.put).toHaveBeenCalledTimes(1);
-
-    // If the route read again, this empty answer would come back instead of the payload it already had.
-    h.rows = [];
-    const second = await call();
-    const body = await second.json();
-
-    expect(cache.match).toHaveBeenCalledTimes(2);
-    expect(second.status).toBe(200);
-    expect(body.categories).toHaveLength(1);
-    expect(body.categories[0].category).toBe("Software");
-    // One scan for two readers: the second answer came out of the store.
-    expect(cache.put).toHaveBeenCalledTimes(1);
   });
 
   it("does not answer until the store has landed when nothing else will wait on it", async () => {
@@ -216,6 +138,7 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
         }),
     );
     h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.snapshotRows = [{ category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 40 }];
 
     let answered = false;
     const pending = call().then((res) => {
@@ -234,53 +157,6 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
     expect(landed, "and the write it waited for actually landed").toBe(true);
   });
 
-  it("stores a copy the Workers cache can honour, while the client keeps the route's own header", async () => {
-    // `stale-while-revalidate` is documented as unsupported by `cache.put`/`cache.match`, and a Cache-Control the cache
-    // reads as "do not store" turns the write into a silent 413. The stored copy carries `max-age`; the client still gets
-    // the route's header. Remove the swap and the stored header assertion fails.
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-
-    const res = await call();
-
-    const stored = cache.store.get("https://careermonke.com/api/jobs/job-functions");
-    expect(stored, "the answer was stored").toBeTruthy();
-    expect(stored!.headers.get("Cache-Control")).toBe("public, max-age=600");
-    expect(res.headers.get("Cache-Control")).toBe("public, s-maxage=600, stale-while-revalidate=300");
-  });
-
-  it("says so when the cache refuses the write, instead of looking like it stored", async () => {
-    // The defect that cost a night: `cache.put` resolves to undefined whether or not it stored, and the rejection was
-    // caught and dropped, so a cache that never stored anything read as healthy. Remove the catch-and-report and this
-    // cell reads `stored` on a refused write.
-    cache.put = vi.fn(async () => {
-      const err: any = new Error("response too large");
-      err.status = 413;
-      throw err;
-    });
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    try {
-      const res = await call();
-
-      expect(res.status).toBe(200);
-      expect(res.headers.get("x-cm-cache-store")).toBe("refused:413:response too large");
-      expect(res.headers.get("Server-Timing") || "").toContain("cachestore;dur=");
-      expect(logged).toHaveBeenCalled();
-    } finally {
-      logged.mockRestore();
-    }
-  });
-
-  it("marks a served answer as a hit", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    const first = await call();
-    expect(first.headers.get("x-cm-cache-store")).toBe("stored");
-
-    const second = await call();
-
-    expect(second.headers.get("x-cm-cache-store")).toBe("hit");
-  });
-
   it("leaves no deadline timer behind when the read answers first", async () => {
     // Rule 9: this fails when the clear is missing, and nothing else can move it. With the timer paired, a fast read
     // leaves nothing armed; remove the `clearTimeout` and this reads 1. Before 22 Dec the clear sat inside each settle
@@ -294,137 +170,10 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
     expect(vi.getTimerCount(), "the deadline timer must not outlive the read it was guarding").toBe(0);
   });
 
-  it("rejects an unknown filter name from the cached tree instead of paying the scan to find out", async () => {
-    // Production, 23 Dec: a mistyped `jobFunctionCategory=Software` cost 10.0s to answer 422, because the name was only
-    // checked after the whole taxonomy had been scanned. With the tree already in this colo's cache, the check costs
-    // nothing. Rule 9: the RPC call count is what moves - remove the fast check and the second call scans again.
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    const warm = await call();
-    expect(warm.status).toBe(200);
-    expect(h.rpcCalls).toBe(1);
-
-    const res = await call("?jobFunctionCategory=NotARealCategory");
-
-    // The scan count first: it is the defect this cell is named for. The status would pass on the old code too, ten
-    // seconds and one wasted scan later.
-    expect(h.rpcCalls, "no second scan for a name the cached tree already rules out").toBe(1);
-    expect(res.status).toBe(422);
-    expect((await res.json()).error).toBe("unknown-job-function");
-  });
-
-  it("still reads for a known name when the tree is not cached in this colo", async () => {
-    // The tree path only answers where the tree is already held. On a cold colo the filter still costs the read, which is
-    // the honest bound of this change rather than something the change hides.
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-
-    const res = await call("?jobFunctionCategory=Software");
-
-    expect(res.status).toBe(200);
-    expect(h.rpcCalls, "a cold colo still reads for a filtered request").toBe(1);
-  });
-
-  it("the filtered answer matches the filtered read, case by case", async () => {
-    // The worker now answers a filtered request from the cached tree, and the RPC is the reference. Two implementations
-    // of one rule drift silently - the section filter diverged between preview and production tonight and nobody could
-    // tell which was right - so every case is compared as a whole body, not a count (gate rule 10).
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.filterArgs = true; // the mocked read filters like the function it stands in for
-    const cases = [
-      "?jobFunctionCategory=Software",
-      "?jobFunctionSection=Backend",
-      "?jobFunctionCategory=Software&jobFunctionSection=Backend",
-      "?jobFunctionCategory=Software&jobFunctionSection=Frontend",
-      "?jobFunctionCategory=Software&jobFunctionSection=Nope",
-      "?jobFunctionCategory=Nope",
-    ];
-
-    for (const qs of cases) {
-      cache.store.clear(); // cold: the request takes the read, and the read is the reference
-      const viaRead = await call(qs);
-      const expected = await viaRead.json();
-
-      // The cold read stored its own filtered answer under the filtered URL, so a plain hit would answer the second
-      // call and the tree path would never run. Drop that entry: what is being compared is the tree path, not the cache.
-      cache.store.delete(`https://careermonke.com/api/jobs/job-functions${qs}`);
-      await call(); // warm the tree, so the same request is answered from it
-      const viaTree = await call(qs);
-      const actual = await viaTree.json();
-
-      expect(actual, `filtered answer must match the filtered read for ${qs || "(no filter)"}`).toEqual(expected);
-      expect(viaTree.status, `status must match for ${qs}`).toBe(viaRead.status);
-    }
-  });
-
-  it("never stores a failed read: a blip must not become the answer for the whole TTL", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.rpcError = { code: "XX000", message: "boom" };
-
-    const res = await call();
-
-    expect(res.status).toBe(503);
-    expect(cache.put).not.toHaveBeenCalled();
-  });
-
-  it("answers on its own deadline instead of sitting on the platform ceiling", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.rpcHangs = true;
-    vi.useFakeTimers();
-
-    const pending = call();
-    await vi.advanceTimersByTimeAsync(FACETS_DEADLINE_MS + 10);
-    const res = await pending;
-
-    expect(res.status).toBe(503);
-    expect((await res.json()).error).toBe("timeout");
-    expect(res.headers.get("retry-after")).toBe("2");
-    expect(cache.put).not.toHaveBeenCalled();
-  });
-
-  it("fails honestly when a filter matches nothing, instead of ok:true with an empty tree", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.rows = [];
-
-    // The corpus's own names are "Healthcare", "Software/Internet/AI"; a display label is not one of them.
-    const res = await call("?jobFunctionCategory=Engineering%20%26%20Software");
-    const body = await res.json();
-
-    expect(res.status).toBe(422);
-    expect(body.ok).toBe(false);
-    expect(body.error).toBe("unknown-job-function");
-    expect(cache.put).not.toHaveBeenCalled();
-  });
-
-  it("still returns the filtered tree when the filter does match", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-
-    const res = await call("?jobFunctionCategory=Software");
-    const body = await res.json();
-
-    expect(res.status).toBe(200);
-    expect(body.ok).toBe(true);
-    expect(body.categories).toHaveLength(1);
-  });
-
-  // The cold read's stages (23 Dec). A cold call costs 9.2-9.8s from a US colo and the only mark it carried was
-  // `cachestore;dur=5` - the cheapest step. These cells pin that the RPC and the mapping now say what they cost, that
-  // the total is reported, and that a timeout says so instead of leaving a reader to infer it from the wall time.
-  it("reports where a cold read's time went: the RPC, the mapping and the total", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    const res = await GET(new Request("http://localhost/api/jobs/job-functions"));
-    expect(res.status).toBe(200);
-    const timing = res.headers.get("Server-Timing") ?? "";
-    expect(timing).toMatch(/facetsrpc;dur=\d+;desc="ok"/);
-    expect(timing).toMatch(/facetsmap;dur=\d+;desc="rows=\d+"/);
-    expect(timing).toMatch(/app;dur=\d+/);
-    // The marks describe the read; they must not change the answer.
-    const body = await res.json();
-    expect(body.ok).toBe(true);
-    expect(Array.isArray(body.categories)).toBe(true);
-  }, 30000);
 });
 
 describe("the static taxonomy path (23 Dec)", () => {
-  const staticEnv = () => ({ JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" });
+  const staticEnv = () => ({ JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" });
 
   // The whole point of the change: a cold colo stops running a GROUP BY over the jobs table for a 19-category payload
   // that is the same for every reader. Measured live 23 Dec: 9.2-9.8s per cold colo, and most colos are cold.
@@ -442,6 +191,18 @@ describe("the static taxonomy path (23 Dec)", () => {
     expect(software.sections.length).toBeGreaterThan(0);
     expect(software.sections[0].pills.length).toBeGreaterThan(0);
   }, 30000);
+
+  // Row 321: the count takes nine to eleven seconds, and one deploy setting decided whether a reader paid for it.
+  it.each([undefined, "", "false", "true"])("never runs the whole-corpus count, whatever the deploy sets (%s)", async (setting) => {
+    h.env = { ...staticEnv(), JOB_FUNCTION_TAXONOMY_STATIC: setting };
+    h.snapshotRows = [{ category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 40 }];
+    const res = await call();
+    expect(h.rpcCalls).toBe(0);
+    expect(h.snapshotReads).toBe(1);
+    const body = await res.json();
+    expect(body.counts).toBe("snapshot");
+    expect(body.categories.map((c: any) => [c.category, c.jobs])).toEqual([["Healthcare", 40]]);
+  });
 
   it("decorates the definition with the counts snapshot and drops what has nothing behind it", async () => {
     h.env = staticEnv();
@@ -465,54 +226,11 @@ describe("the static taxonomy path (23 Dec)", () => {
     expect(h.rpcCalls).toBe(0);
   }, 30000);
 
-  // The parity cell (23 Dec). The snapshot path and the live path are two aggregations over the same rows, and until
-  // this existed nothing compared them: one set of cells pinned the writer's rows, another pinned the static path's
-  // shape from a fixture, and neither asked whether the two answers agree. The discard is the same predicate on both
-  // sides, so the ROW SETS match - but the fold after it is different code (the route's map loop against mergeCounts),
-  // and agreement there is an assumption until something checks it. A snapshot that is fast and quietly wrong is worse
-  // than an eleven-second page, because nobody looks again.
-  it("answers the same tree as the live read for the same rows, field by field", async () => {
-    const payload = [
-      // The row the RPC returns for every active job the classifier has not placed: present in both, dropped by both.
-      { category: null, section: null, pill: null, jobs: 40 },
-      { category: "Software/Internet/AI", section: "Backend Engineering", pill: null, jobs: 500 },
-      // Deliberately NOT in curated order by count, so an ordering difference cannot hide.
-      { category: "Software/Internet/AI", section: "Backend Engineering", pill: "Python Engineer", jobs: 300 },
-      { category: "Software/Internet/AI", section: "Backend Engineering", pill: "Backend Engineer", jobs: 100 },
-      { category: "Software/Internet/AI", section: "Machine Learning & AI", pill: null, jobs: 200 },
-      { category: "Software/Internet/AI", section: "Machine Learning & AI", pill: "AI Engineer", jobs: 200 },
-      { category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 50 },
-      // A second null-pill row for the same section. The RPC never emits one, and that is exactly why it is here: a
-      // section total is the MAX of its null-pill rows, not their sum, and with a single row per section the two rules
-      // are indistinguishable - so a fold that summed them would pass a comparison that could not see the difference.
-      { category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 50 },
-    ];
-
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.rows = payload;
-    const liveRes = await GET(new Request("http://localhost/api/jobs/job-functions?parity=live"));
-    expect(liveRes.status).toBe(200);
-    expect(h.rpcCalls).toBe(1);
-    const live = (await liveRes.json()).categories;
-
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.rows = [];
-    h.snapshotRows = payload;
-    const snapshotRes = await GET(new Request("http://localhost/api/jobs/job-functions?parity=snapshot"));
-    expect(snapshotRes.status).toBe(200);
-    expect(h.rpcCalls).toBe(1); // unchanged: the static path ran no RPC of its own
-    const snapshot = (await snapshotRes.json()).categories;
-
-    // Field by field, in the order the reader receives them: a category, section or pill in a different place is a
-    // different sheet even when the numbers agree.
-    expect(snapshot).toEqual(live);
-  }, 30000);
-
   // The gate has to be checkable from outside (23 Dec): a row that is present but stale looks identical to a fresh one
   // in the body, and the refresh that should have replaced it is the thing that fails silently. The mark says both the
   // size and the age, so one live read answers "is the snapshot real and current" without a database session.
   it("says in the header how many rows the snapshot carries and how old it is", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
     h.snapshotRows = [
       { category: "Software/Internet/AI", section: "Backend Engineering", pill: null, jobs: 300 },
       { category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 40 },
@@ -567,7 +285,7 @@ describe("a section's total is its no-pill count plus its pills (23 Dec)", () =>
     body.categories.find((c: any) => c.category === category)?.sections.find((s: any) => s.section === section);
 
   it("the snapshot path sums a section with no null-pill row (Product Marketing 439)", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
     h.snapshotRows = productMarketing;
     const res = await GET(new Request("http://localhost/api/jobs/job-functions?sectiontotal=snapshot-pm"));
     expect(res.status).toBe(200);
@@ -577,7 +295,7 @@ describe("a section's total is its no-pill count plus its pills (23 Dec)", () =>
   }, 30000);
 
   it("the snapshot path sums both halves when the section has them (Academic Teaching 10,651)", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
     h.snapshotRows = academicTeaching;
     const res = await GET(new Request("http://localhost/api/jobs/job-functions?sectiontotal=snapshot-at"));
     expect(res.status).toBe(200);
@@ -586,21 +304,6 @@ describe("a section's total is its no-pill count plus its pills (23 Dec)", () =>
     expect(body.categories.find((c: any) => c.category === "Education and Training")?.jobs).toBe(10651);
   }, 30000);
 
-  it("the RPC path sums a section with no null-pill row (Product Marketing 439)", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.rows = productMarketing;
-    const res = await GET(new Request("http://localhost/api/jobs/job-functions?sectiontotal=rpc-pm"));
-    expect(res.status).toBe(200);
-    expect(sectionOf(await res.json(), "Marketing", "Product Marketing")?.jobs).toBe(439);
-  }, 30000);
-
-  it("the RPC path sums both halves when the section has them (Academic Teaching 10,651)", async () => {
-    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
-    h.rows = academicTeaching;
-    const res = await GET(new Request("http://localhost/api/jobs/job-functions?sectiontotal=rpc-at"));
-    expect(res.status).toBe(200);
-    expect(sectionOf(await res.json(), "Education and Training", "Academic Teaching")?.jobs).toBe(10651);
-  }, 30000);
 });
 
 // The per-colo cache on the static path (23 Dec). The static answer returned before the route's own cache, so every
@@ -609,7 +312,7 @@ describe("a section's total is its no-pill count plus its pills (23 Dec)", () =>
 // read the row again, a hit is the same shape as a fresh answer, and an entry whose snapshot has moved does not live out
 // its 600s.
 describe("the static answer is cached per colo (23 Dec)", () => {
-  const staticEnv = () => ({ JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" });
+  const staticEnv = () => ({ JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" });
   const snapshotRows = () => [
     { category: "Software/Internet/AI", section: "Backend Engineering", pill: null, jobs: 300 },
     { category: "Software/Internet/AI", section: "Backend Engineering", pill: "Backend Engineer", jobs: 120 },
@@ -719,10 +422,8 @@ describe("the static answer is cached per colo (23 Dec)", () => {
     expect(cache.store.has(key)).toBe(true);
   }, 30000);
 
-  // The static answer carries `taxonomy` and `counts`; the RPC path's entry at the same URL is a bare tree. One key for
-  // both would let either path serve a body the other never wrote, which is the kind of mixed cache that only shows up
-  // as a wrong field months later.
-  it("stores under its own key, so the RPC path can never serve a static body", async () => {
+  // An entry of an older build at the plain URL is a bare tree, with no `taxonomy` and no `counts`.
+  it("stores under its own key, so an entry of an older build is never served", async () => {
     h.env = staticEnv();
     h.snapshotRows = snapshotRows();
     h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
