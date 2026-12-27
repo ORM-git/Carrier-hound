@@ -19,8 +19,15 @@ vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).sup
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
 import JobsPage from "@/app/jobs/page";
+import type { LiveJob } from "@/lib/jobs/service";
 
-const JOBS = [{ id: "j1", title: "Warehouse Associate", company: "Acme", location: "Bengaluru, India", type: "part-time", remote: false }];
+// A full LiveJob: the harness types the transport as LiveJob[], and a four-field row only compiles with a cast - which
+// is how a fixture stops resembling what the route returns.
+const JOBS: LiveJob[] = [{
+  id: "j1", title: "Warehouse Associate", company: "Acme", location: "Bengaluru, India",
+  type: "part-time", remote: false, date: "2026-12-22", salary: "Not disclosed",
+  category: "Logistics", country: "India", directSource: false, applyUrl: "https://example.com/apply",
+}];
 
 async function mount(url: string) {
   window.history.replaceState(null, "", url);

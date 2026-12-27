@@ -4968,7 +4968,9 @@ function JobsPageInner() {
                   // reader could not tell a filtered list from an unfiltered one without opening the sheet. The badge was
                   // counting SAVED PREFERENCES on a phone, not the filters the button opens (owner, 15 Dec: the phone's
                   // Filters tap opens the filter sheet for everyone). One number, the one the button's own sheet applies.
-                  activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
+                  // `filterValues`, not `badgeFilterValues`: the latter seeds the resolved feed country, so a reader who
+                  // has set nothing would be told they have one filter (24 Dec: the badge and the sheet must agree).
+                  activeCount={activeFilterGroupCount(filterValues, { yearsOn: yearsFilterReady === true })}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
                   // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not.
                   //
