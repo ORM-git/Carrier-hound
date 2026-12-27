@@ -191,7 +191,8 @@ The table guard above reads `CREATE TABLE` only, and it compares files with file
 the tree disagreed about views in both directions (row 401, 27 Dec 2026). This list is the tree's side, and
 `schemaDriftBaseline.test.ts` keeps it equal to the migrations. No test can read production:
 `supabase/scripts/view-reconciliation.sql` does that. Run it after a migration that touches a view, and after any view
-is made by hand. `live` means that the file was applied to production.
+is made by hand. `live` means that the file was applied to production. A view that exists only in production cannot be
+listed in this block - the test keeps it equal to the migrations - so the table below carries those.
 
 ```views
 job_enrichment_queue | v | live | 20261227j_job_enrichment_capture.sql
@@ -208,7 +209,7 @@ How each difference of 27 Dec is resolved:
 | View | Was in | Resolved in | Why |
 | --- | --- | --- | --- |
 | `job_enrichment_queue` | production only | the tree | `scripts/enrich-worker.ts` reads it. Its file was on a branch that never merged (PR 1906). It reads three columns of `jobs` that no migration creates, so a database that is built from the tree gets it only after those are captured too (PR 3609 holds two) |
-| `jobs_feed_public` | production only | production, undecided | No code on main reads it. Its file was on a branch that never merged (PR 1670). It stays out of this list, so the query reports it until the owner decides |
+| `jobs_feed_public` | production only | production, undecided | No code on main reads it. Its file was on a branch that never merged (PR 1670). Measured 27 Dec 2026: 732,627 rows, `SELECT` granted to `anon` and `authenticated`, no `security_invoker`, defined over every active job - the one view in production a signed-out reader can query that no file in this tree owns. Whether it is a live exposure or a leftover is not settled: the anon-key reachability, whether anything reads it, and what it hands out that `jobs_public` withholds are being checked, and the answer belongs in this row. It stays out of the list above, so the query reports it until the owner decides |
 | `job_pool_canary`, `job_pool_top_places` | the tree only | production, later | Their file goes with `20261225d` and `20261225e`, and none of the three is applied. The two scripts that read them say so and stop |
 | `job_postings_public` | the tree only | nowhere yet | It selects from `job_postings`, which its own file makes, and that file is marked NOT APPLIED. Only tests read it |
 
