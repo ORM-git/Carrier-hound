@@ -14,10 +14,10 @@
  * text the scorer is fed - never jobs.description, which is null on 95.8% of active rows and would derive an empty
  * value for nineteen rows in twenty.
  *
- * A row whose body is missing or under 60 characters is LEFT NULL, never written. A stored value wins over the row's
- * text by design, so an empty derivation written today would freeze that row at "no requirement stated" and keep
- * winning after its body arrived. Null means "not derived yet", which is what the reader falls back on today, so the
- * population that cannot be derived is counted in the dry run rather than stored.
+ * A row whose body is missing or under SCORING_INPUTS_MIN_BODY characters is LEFT NULL, never written. A stored value
+ * wins over the row's text by design, so an empty derivation written today would freeze that row at "no requirement
+ * stated" and keep winning after its body arrived. Null means "not derived yet", which is what the reader falls back
+ * on today, so the population that cannot be derived is counted in the dry run rather than stored.
  *
  * Usage:
  *   tsx scripts/backfill-scoring-inputs.ts --dry-run --limit 500
@@ -29,7 +29,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import * as dotenv from "dotenv";
-import { deriveScoringInputs, saysNothing, SCORING_INPUTS_VERSION } from "../src/lib/jobs/scoringInputs";
+import { SCORING_INPUTS_MIN_BODY, SCORING_INPUTS_VERSION, scoringInputsForIngestRow, type ScoringInputs } from "../src/lib/jobs/scoringInputs";
 
 dotenv.config({ path: ".env.local" });
 dotenv.config();
@@ -108,30 +108,24 @@ async function main() {
       }
     }
 
-    const payload: { id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }[] = [];
+    const payload: { id: string; scoring_inputs: ScoringInputs }[] = [];
     for (const row of rows) {
       const text = (bodyById.get(row.id) || "").trim();
+      const tooShort = text.length < SCORING_INPUTS_MIN_BODY;
       if (text.length === 0) buckets.noDescription += 1;
-      else if (text.length < 60) buckets.shortDescription += 1;
+      else if (tooShort) buckets.shortDescription += 1;
       else buckets.fullDescription += 1;
-      if (text.length < 60) {
-        // Not derivable: leave the column null so the reader keeps falling back to the row's own text.
-        buckets.leftNull += 1;
+      // The ingest's own gate, so the floor and the "says nothing" rule are one decision for both. Either way the column
+      // stays null and the reader keeps falling back to the row's own text; the counts only say which rule held it.
+      const { scoring_inputs: inputs } = scoringInputsForIngestRow(
+        { title: row.title, description: text, skills: row.skills },
+        row.category ?? ""
+      );
+      if (!inputs) {
+        buckets[tooShort ? "leftNull" : "saidNothing"] += 1;
         continue;
       }
-      const inputs = deriveScoringInputs({
-        title: row.title ?? "",
-        description: text,
-        skills: row.skills ?? [],
-        category: row.category ?? "",
-      });
       if (inputs.requiredYearsMin !== null) buckets.withYears += 1;
-      // A derivation that states nothing is a claim, and a stored value wins over the row's text - writing it here
-      // would freeze the row against the body that arrives later. Same rule the ingest gate applies.
-      if (saysNothing(inputs)) {
-        buckets.saidNothing += 1;
-        continue;
-      }
       payload.push({ id: row.id, scoring_inputs: inputs });
     }
     if (payload.length === 0) continue;
@@ -168,7 +162,7 @@ async function main() {
       `\n  substantive text:    ${buckets.fullDescription}` +
       `\n  stated years found:  ${buckets.withYears}` +
       `\n  left null (body states no requirement): ${buckets.saidNothing}` +
-      `\n  left null (body missing or under 60 chars): ${buckets.leftNull}`
+      `\n  left null (body missing or under ${SCORING_INPUTS_MIN_BODY} chars): ${buckets.leftNull}`
   );
 }
 
