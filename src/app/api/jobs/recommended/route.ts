@@ -4137,8 +4137,12 @@ async function getHandler(
       if (rankedCursor && rankedCursor.id) rankedHandoverAnchor = { at: rankedCursor.at ?? null, id: String(rankedCursor.id) };
       orderNextWord = "recency";
       orderDepth = "past-ranked-pool";
-      from = 0;
-      to = pageSize - 1;
+      // Keep the reader's place in the composed list (#3860, 27 Dec 2026). This used to reset to the first page
+      // (from 0), and the composition below then sliced the composed pool from zero - so a reader past the pool was
+      // served page 1 again, with no anchored read ever issued. `from` is an offset into pool+tail, so the reader's
+      // place is the pool's length: the slice is empty and the page is the tail rows the branch below fetches.
+      from = rankedOrder.length;
+      to = from + pageSize - 1;
     }
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
@@ -4158,7 +4162,11 @@ async function getHandler(
     // page came up short, and a reader whose filters match six jobs still had recent inventory under them.
     const tailPoolReady = poolRaw.length >= poolRowCount;
     const composeStart = Date.now();
-    if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
+    // The gate tests the ROW, not its date (#3860). It used to end in `lastPoolRow?.posted_at`, which is falsy exactly
+    // when the handover happens - the pool's last rows are the ones with no posted_at - so the tail branch was never
+    // entered on the one path that needed it, and the composition answered with page 1. Same trap as the continuation
+    // checks further down: a check on the value of posted_at standing in for a check on the row.
+    if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && (rankedHandoverAnchor || lastPoolRow)) {
       tailActive = true;
       const matched = cappedJobs.length;
       // Fetch the tail whenever this page reaches the end of the pool, plus one probe row, so hasNextPage is exact
@@ -4172,7 +4180,7 @@ async function getHandler(
         ? { at: rankedHandoverAnchor.at, id: rankedHandoverAnchor.id }
         : tailPageByCursor
         ? { at: tailCursor!.at, id: tailCursor!.id }
-        : { at: lastPoolRow.posted_at as string, id: String(lastPoolRow.id) };
+        : { at: (lastPoolRow.posted_at as string | null) ?? null, id: String(lastPoolRow.id) };
       if (to + 1 >= matched || tailPageByCursor) {
         const tailFrom = tailPageByCursor ? 0 : Math.max(0, from - matched);
         // Rows this page needs from the tail. No session budget any more: the page itself is the bound.
