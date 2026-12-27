@@ -8,7 +8,13 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
-from scripts.scraper.source_claims import claim_boards, claims_enabled, release_boards
+from scripts.scraper.source_claims import (
+    CLAIMS_DEGRADED_JOB_TYPE,
+    claim_boards,
+    claims_enabled,
+    record_degraded,
+    release_boards,
+)
 
 BASE = "https://unit-test-project.supabase.co"
 KEY = "fake-key"
@@ -81,6 +87,32 @@ class Flag(unittest.TestCase):
             self.assertTrue(claims_enabled({"INGEST_SOURCE_CLAIMS": on}), on)
         for off in ("0", "false", "", "no"):
             self.assertFalse(claims_enabled({"INGEST_SOURCE_CLAIMS": off}), off)
+
+
+class RecordDegraded(unittest.TestCase):
+    """The degradation record: a degraded claim looks like a healthy run from outside, so it has to leave a row."""
+
+    def test_a_successful_post_writes_the_row_the_health_read_counts(self) -> None:
+        client = _client(status=201, body=None)
+        recorded = asyncio.run(record_degraded(client, BASE, KEY, "python-1", 105, "claim function unavailable"))
+        self.assertTrue(recorded, "a landed row is reported as landed")
+        url = client.post.call_args.args[0]
+        self.assertTrue(url.endswith("/rest/v1/cron_run_logs"), url)
+        body = client.post.call_args.kwargs["json"]
+        self.assertEqual(body["job_type"], CLAIMS_DEGRADED_JOB_TYPE)
+        self.assertEqual(body["status"], "failed", "a degradation is a failed row, not a success with a note")
+        self.assertIn("105 board(s) fetched unclaimed", body["error_message"])
+        self.assertEqual(body["metadata"], {"lane": "python", "run_id": "python-1", "boards": 105})
+
+    def test_a_rejected_post_is_reported_not_raised(self) -> None:
+        client = _client(status=403, body=None)
+        recorded = asyncio.run(record_degraded(client, BASE, KEY, "python-1", 3, "boom"))
+        self.assertFalse(recorded)
+
+    def test_a_throwing_client_is_reported_not_raised(self) -> None:
+        client = _client(raises=RuntimeError("network down"))
+        recorded = asyncio.run(record_degraded(client, BASE, KEY, "python-1", 1, "boom"))
+        self.assertFalse(recorded, "recording a degradation must never become one")
 
 
 if __name__ == "__main__":
