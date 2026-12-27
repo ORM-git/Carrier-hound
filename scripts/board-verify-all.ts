@@ -101,6 +101,15 @@ export interface VerifyMetrics {
  * Loads checkpoint file or initializes an empty one.
  * Stores per-candidate completed and failure keys only (no offset counter).
  */
+/**
+ * The India rule the teamtailor and personio counters apply to free text (title plus description).
+ *
+ * It lives here, once, because it used to live twice - as an inline literal inside each loop - and a rule written
+ * twice is a rule that drifts. The counters below use this object, and scripts/test-board-verify-india.ts imports it,
+ * so the cell asserts the rule the script actually runs rather than a copy of it.
+ */
+export const INDIA_TEXT = /\b(india|bengaluru|bangalore)\b/i;
+
 export function loadCheckpoint(checkpointFilePath: string): CheckpointRecord {
   if (fs.existsSync(checkpointFilePath)) {
     try {
@@ -304,7 +313,7 @@ export async function verifyAtsTokenWithMetrics(
       jobCount = items.length;
       for (const it of items) {
         if (/remote/i.test(it)) remoteCount++;
-        if (/\b(india|bengaluru|bangalore)\b/i.test(it)) indiaCount++;
+        if (INDIA_TEXT.test(it)) indiaCount++;
       }
     } else if (ats === 'personio') {
       const xmlStr = typeof data === 'string' ? data : '';
@@ -312,7 +321,7 @@ export async function verifyAtsTokenWithMetrics(
       jobCount = positions.length;
       for (const pos of positions) {
         if (/remote|home[\s_-]?office/i.test(pos)) remoteCount++;
-        if (/\b(india|bengaluru|bangalore)\b/i.test(pos)) indiaCount++;
+        if (INDIA_TEXT.test(pos)) indiaCount++;
       }
     } else if (ats === 'bamboohr') {
       const rawJobs = Array.isArray(data.result) ? data.result : Array.isArray(data.jobs) ? data.jobs : Array.isArray(data) ? data : [];
