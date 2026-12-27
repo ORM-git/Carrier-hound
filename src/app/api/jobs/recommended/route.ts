@@ -2004,6 +2004,14 @@ async function getHandler(
     let rankedWalk = Boolean(rankedCursor);
     /** Set when a ranked cursor found no window left: this answer is the tail's, filled from the pool's own edge. */
     let rankedHandover = false;
+    /**
+     * Where the reader actually stands when the ranked pool runs out (#3860, 27 Dec 2026). The handover used to
+     * re-anchor the tail on the pool's oldest row, so a reader past the pool was shown the top of the tail - the same
+     * class of defect as the empty `at` in the mint, one level up: a positionless anchor read as "no position" rather
+     * than as a place in the list. When the ranked cursor carries no `at` (its anchor row had no posted_at), the null
+     * segment is named by the id alone, which the tail's own clause now understands.
+     */
+    let rankedHandoverAnchor: { at: string | null; id: string } | null = null;
 
     let paginatedJobs: any[] = [];
     /** The reader's ranked pool in the reader's order, when this request serves from it. */
@@ -4055,7 +4063,7 @@ async function getHandler(
       // deep page re-deriving its boundary from the top of the set - which is the read that ran out of budget at 142
       // cards (keeper, 15 Dec: page 7, 200, ~4.7s, 0 rows, degraded tail-unavailable). Without a cursor the anchor is
       // the composed pool's oldest row, as before.
-      const oldest = feedCursor ? { id: feedCursor.id, posted_at: feedCursor.at } : cappedJobs.reduce((acc: any, j: any) => {
+      const oldest = rankedHandoverAnchor ? { id: rankedHandoverAnchor.id, posted_at: rankedHandoverAnchor.at } : feedCursor ? { id: feedCursor.id, posted_at: feedCursor.at } : cappedJobs.reduce((acc: any, j: any) => {
         if (!acc) return j;
         const at = (j as any).posted_at as string | null;
         const accAt = (acc as any).posted_at as string | null;
@@ -4126,6 +4134,7 @@ async function getHandler(
     if (rankedWalk && rankedOrder && from >= rankedOrder.length) {
       rankedWalk = false;
       rankedHandover = true;
+      if (rankedCursor && rankedCursor.id) rankedHandoverAnchor = { at: rankedCursor.at ?? null, id: String(rankedCursor.id) };
       orderNextWord = "recency";
       orderDepth = "past-ranked-pool";
       from = 0;
@@ -4159,7 +4168,9 @@ async function getHandler(
       // The tail advances by OFFSET within itself (tailFrom), anchored at the pool's last row. It deliberately does
       // NOT take a cursor yet: advancing the anchor and the offset together would skip a page of rows. The keyset
       // version is parked in /downloads/keyset-paging-state.md.
-      const tailAnchor = tailPageByCursor
+      const tailAnchor = rankedHandoverAnchor
+        ? { at: rankedHandoverAnchor.at, id: rankedHandoverAnchor.id }
+        : tailPageByCursor
         ? { at: tailCursor!.at, id: tailCursor!.id }
         : { at: lastPoolRow.posted_at as string, id: String(lastPoolRow.id) };
       if (to + 1 >= matched || tailPageByCursor) {
