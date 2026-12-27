@@ -21,9 +21,10 @@ check("migration file exists", fs.existsSync(migrationPath));
 const sql = fs.readFileSync(migrationPath, "utf8");
 
 check(
-  "migration marked NOT APPLIED with record command",
-  sql.includes("STATUS: NOT APPLIED") &&
-    sql.includes("record-migration.cjs 20261106m_reindex_maintenance")
+  "header states the file is applied but not with this body, and that a hand re-apply is required",
+  sql.includes("STATUS: APPLIED IN PRODUCTION, BUT NOT WITH THIS BODY") &&
+    sql.includes("re-applied by hand") &&
+    !sql.includes("STATUS: NOT APPLIED")
 );
 check(
   "function is a candidate selector that keeps the signature and ignores dry_run",
