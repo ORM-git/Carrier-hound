@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
-import { JOB_FUNCTION_LIST_SEPARATOR, parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_LIST_SEPARATOR, MAX_JOB_FUNCTION_VALUES, parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
 import { useCategoryCatalog } from "./useCategoryCatalog";
 import { useJobFunctionCatalog } from "./useJobFunctionCatalog";
 import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
@@ -400,7 +400,14 @@ function JobFunctionFlyout({
 
   const toggle = useCallback((pill: string) => {
     setTouched(true);
-    setDraft((prev) => (prev.includes(pill) ? prev.filter((p) => p !== pill) : [...prev, pill]));
+    setDraft((prev) => {
+      if (prev.includes(pill)) return prev.filter((p) => p !== pill);
+      // The parser keeps twelve names and drops the rest silently (jobFunctionFilterV3.ts MAX_VALUES). A control that
+      // accepted a thirteenth showed a pick the request never carried - silent truncation, one surface later. The cap
+      // is the parser's own number, and the field says so when it is reached.
+      if (prev.length >= MAX_JOB_FUNCTION_VALUES) return prev;
+      return [...prev, pill];
+    });
   }, []);
 
   // The coarse count, asked for on every change to the pick list. No filter chosen means no number; a count that
@@ -467,6 +474,11 @@ function JobFunctionFlyout({
         className="w-full min-h-[46px] flex items-center gap-1.5 flex-wrap rounded-lg border border-[#E2E6EE] bg-white px-3 py-2 text-left cursor-pointer hover:border-[#BFCBF3] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
       >
         {draft.length === 0 && <span className="text-[13px] text-[#8A94AE]">Select job functions</span>}
+        {draft.length >= MAX_JOB_FUNCTION_VALUES && (
+          <span data-testid={`${idPrefix}-cap-note`} className="text-[12px] text-[#8A94AE]">
+            {MAX_JOB_FUNCTION_VALUES} job functions at most. Remove one to add another.
+          </span>
+        )}
         {draft.map((pill) => (
           <span
             key={pill}

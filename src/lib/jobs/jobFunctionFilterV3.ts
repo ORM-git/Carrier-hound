@@ -31,6 +31,14 @@ export function jobFunctionPillFilterEnabled(value: string | undefined | null): 
 }
 
 const MAX_VALUES = 12;
+/**
+ * The same twelve, exported for the control that builds the list this parser reads (27 Dec 2026).
+ *
+ * `parseJobFunctionNames` stops at twelve and drops the rest without a word, while the pill picker accepted any number:
+ * a reader who selected thirteen watched the thirteenth chip sit in the field and never reach the request. One number,
+ * two readers - the parser here and the picker's own cap - so the control and the request cannot disagree.
+ */
+export const MAX_JOB_FUNCTION_VALUES = MAX_VALUES;
 const MAX_VALUE_LENGTH = 120;
 
 /**
