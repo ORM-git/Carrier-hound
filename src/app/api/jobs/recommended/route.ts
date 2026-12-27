@@ -5158,8 +5158,12 @@ async function getHandler(
               // the rung's anchor included.
               // A saved country admits worldwide-remote rows, and the other-countries rung has no complement for them: it
               // reads them again from its own top. So only those rows are named, and an explicit country names none.
-              const namesRows = !rungPage && !countryCodeParam && poolIntent.savedCountryCodes.length > 0;
-              let served = servedNames(feedCursor?.served, namesRows ? paginatedJobs.filter((j: any) => j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")) : []);
+              // The place rung serves them too, and a place that names no country leaves the other-countries rung with no
+              // complement (row 389). Any other rung's row is outside a filter that rung keeps, so it is not named.
+              const namesRows = !countryCodeParam && Boolean(answers.country || answers.countryCode || answers.locations?.length);
+              const gaveWay = (j: any) => tierProvenance?.get(String(j.id))?.relaxations ?? [];
+              const meetsAgain = (j: any) => gaveWay(j).length === 0 || gaveWay(j).includes("place");
+              let served = servedNames(feedCursor?.served, namesRows ? paginatedJobs.filter((j: any) => meetsAgain(j) && j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")) : []);
               // A held page keeps it too: its rows are above the anchor, and the names say which of them are left.
               let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
               let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);
