@@ -6,7 +6,12 @@ and **narrowing the vocabulary made precision worse**. The remaining gap needs b
 extractor, not a word list. The score reads `jobs.skills`, so a wrong skill is worse than a blank one.
 
 Nothing was written to the database. `skills_source = 'vocab-2026-12-27.v1'` was reserved for the pass and is
-deliberately left unused: its absence is the record that no rows were written.
+deliberately left unused. Measured on the production table at 18:33 on 27 Dec 2026:
+
+```sql
+SELECT count(*) FROM jobs WHERE is_active AND skills_source = 'vocab-2026-12-27.v1';
+-- 0
+```
 
 ## The gap, measured correctly
 
@@ -74,18 +79,36 @@ corpus, and it is a preprocessing fix, not a vocabulary one.
 
 ## What this means for the gap
 
-65-94% of active jobs still have no skills after the most favourable estimate, and no vocabulary size closes that.
+The most favourable vocabulary covers 36.8% of the 574,532 no-skills rows, leaving 63.2% of that population - **49.6% of active jobs**. The narrow one leaves 94.8% of it - **74.4% of active jobs**. So 65-94% is the share of no-skills rows; against active jobs the range is 50-74%. No vocabulary size closes that.
 The remaining work is (a) bodies - 14% of no-skills rows have no usable description at all - and (b) a
 context-aware extractor that can tell a requirement sentence from an about-us paragraph and a product from an
 employer's name. The paused model arm was built for (b); the description backfill is (a).
 
 ## Evidence
 
-Everything below is re-runnable, in `/workspace/skills-pass/` in the working sandbox:
+The scripts, term sets and hand-read samples are in this directory, so every figure above can be re-derived rather
+than trusted:
 
-- `match6.py` - the matcher (boundaries, guards, HTML strip, employer-name guard)
-- `term_sets.json` - the 130-term broad set and the 83 excluded terms
+- `match6.py` - the matcher: word boundaries, the guard table, the HTML strip, the employer-name guard
+- `term_sets.json` - the 130-term broad set, and the 83 excluded terms with the exclusions carried in the doc above
 - `term_sets_narrow.json` - the 101-term narrow set
-- `bulk.py` - the keyset batch writer, with the corrected `coalesce` predicate. **Never run.**
-- `samples*.json` - the five hand-read samples with the judged errors
-- `pilot*.json` - the draws, so any figure above can be recomputed
+- `bulk.py` - the keyset batch writer, with the corrected `coalesce(array_length(skills,1),0)` predicate.
+  **Prepared and never executed** - see the zero-count above.
+- `samples*.json` - the hand-read samples, each row carrying the term, the sentence it matched, and the row it came
+  from, so the judged errors can be re-judged.
+
+The draws themselves are not committed - they carry full description bodies. Each was taken with the same query
+shape, and any figure can be reproduced by re-running it:
+
+```sql
+WITH s AS (
+  SELECT id FROM jobs
+  WHERE is_active AND coalesce(array_length(skills,1),0) = 0
+  ORDER BY md5(id::text || '<salt>') LIMIT 1000
+)
+SELECT s.id, j.title, j.category, j.company, left(d.description_text, 6000) AS body
+FROM s JOIN jobs j ON j.id = s.id
+LEFT JOIN job_descriptions d ON d.job_id = s.id;
+```
+
+The salts used were `draw2`, `pilot3`, `truepop1`, `poststrip1`, `guard2`, `narrow1` and `narrow2`.
