@@ -87,3 +87,30 @@ Owner sequence, each step separately approved:
    active delta can be real: never force writes to move a number.
 7. If one cohort keeps failing (for example Workday 429 on the runner IP), the other cohort still writes;
    escalate the failing one through the owner checklist instead of loosening the guard or retrying faster.
+
+## 8. A lane needs a preview deployment and its URL 404s
+
+Symptom: a preview deployment for your branch sits at `queued / idle`, and both
+`<hash>.carrier-hound.pages.dev` and `<branch>.carrier-hound.pages.dev` return 404.
+
+Cause: `preview_deployment_setting` is `custom`, so the project builds previews only for the branches in
+`source.config.preview_branch_includes`, and the account has one build slot. The list is kept short on
+purpose: every listed branch builds on every push, and a long list starves production builds (10 Dec: 37
+deploys in 44 minutes, production starved).
+
+1. Push your branch. Cloudflare creates a deployment row for every push even when the branch is not listed;
+   it sits idle and its URL 404s.
+2. Retry that deployment. A retry builds the branch even when it is not in the include list:
+   `POST https://api.cloudflare.com/client/v4/accounts/<account_id>/pages/projects/carrier-hound/deployments/<deployment_id>/retry`
+   with `Authorization: Bearer <Cloudflare Pages API token from the vault>`. Find `<deployment_id>` with
+   `GET .../pages/projects/carrier-hound/deployments?per_page=25` and match `deployment_trigger.metadata.branch`.
+3. Expect a wait before it starts: the retried row can sit idle for about five minutes while the single build
+   slot is busy. Build takes 4-10 minutes, then deploy. The preview environment carries `nodejs_compat`, so
+   next-on-pages works.
+4. Use the hash URL from the deployment record (`<hash>.carrier-hound.pages.dev`). The branch alias is
+   published too, but it is not always the full branch name: `row463-unknown-job-function-category` was
+   aliased as `row463-unknown-job-function.carrier-hound.pages.dev`, while `cm/post-onboarding-demo` kept its
+   full name. Read the deployment's `aliases` field instead of building the hostname yourself, and do not read
+   a 404 on a guessed alias as a failed build.
+5. Do not edit the include list to unblock one branch. Ask for a branch to be added only when it pushes
+   repeatedly; one-off previews go through the retry in step 2.
