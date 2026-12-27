@@ -13,14 +13,19 @@
  *                replaced or its title changes. B is mostly postings that were edited a little shorter, so its values are
  *                mostly right. Known limit: a long snippet on a body under twice its size stays in B, not repaired.
  *
- * It writes nothing unless it is told to. The report comes first, and `--limit` is the count that a person reviewed:
- * when more rows than that can be repaired, nothing is written.
+ * It writes nothing unless it is told to. The report comes first, and `--limit` is the count that a person read in it:
+ * when the count of rows that can be repaired differs from that number in either direction - more, or fewer - nothing
+ * is written. It is not a ceiling.
  *
  * Usage:
  *   tsx scripts/repair-stub-scoring-inputs.ts                      # report only, every active row
  *   tsx scripts/repair-stub-scoring-inputs.ts --source oracle,icims
  *   tsx scripts/repair-stub-scoring-inputs.ts --write --limit 500
  *   Each takes --record <file>: one JSON line per row, with the value before and after. Default: ./scoring-repair-<time>.jsonl
+ *
+ * The run order is: report, read the `onlyAStubStored` count, and only then write. It must read zero, and the script
+ * will not stop you if it does not - the count is printed, not enforced. A control that prints and does not stop is a
+ * control that depends on someone reading it.
  *
  * It has to read the stored body of each row that it looks at, because no column holds a length that is always there.
  *
