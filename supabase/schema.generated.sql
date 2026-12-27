@@ -19190,7 +19190,8 @@ security definer
 set search_path = public
 as $$
   insert into public.ingest_source_claims as c (source_id, run_id, lane, claimed_at, expires_at)
-  select s, p_run, p_lane, now(), now() + make_interval(secs => greatest(coalesce(p_ttl_seconds, 7200), 60))
+  select s, p_run, p_lane, statement_timestamp(),
+         statement_timestamp() + make_interval(secs => greatest(coalesce(p_ttl_seconds, 7200), 60))
     from unnest(p_sources) as s
    where s is not null and btrim(s) <> ''
   on conflict (source_id) do update
@@ -19198,8 +19199,13 @@ as $$
          lane       = excluded.lane,
          claimed_at = excluded.claimed_at,
          expires_at = excluded.expires_at
-   where c.expires_at < now()          -- only an expired claim may be taken
-      or c.run_id = excluded.run_id    -- re-claiming your own is a refresh, not a steal
+   where c.expires_at <= statement_timestamp()  -- an expired claim may be taken. Statement time, not transaction
+                                               -- time: now() is frozen at BEGIN, so two statements in one transaction
+                                               -- compare equal and a claim released by the first is not takeable by
+                                               -- the second. The boundary is inclusive because release stamps
+                                               -- expires_at with the same clock, and a claim is expired at its own
+                                               -- instant.
+      or c.run_id = excluded.run_id            -- re-claiming your own is a refresh, not a steal
   returning c.source_id;
 $$;
 
@@ -19218,8 +19224,8 @@ declare
   v_released integer;
 begin
   update public.ingest_source_claims c
-     set expires_at        = now(),
-         last_visited_at   = now(),
+     set expires_at        = statement_timestamp(),
+         last_visited_at   = statement_timestamp(),
          last_visited_lane = c.lane
    where c.source_id = any (p_sources)
      and c.run_id = p_run;
