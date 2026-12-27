@@ -16,7 +16,7 @@ import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { clearedDateWindowPatch, effectiveDateWindow } from "@/lib/jobs/dateWindowSave";
 import { createClient } from "@/lib/supabase/client";
-import { getCandidateProfile } from "@/lib/resume/storage";
+import { candidateProfileReadFailed, getCandidateProfile } from "@/lib/resume/storage";
 import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
 import { CandidateProfile } from "@/lib/resume/types";
 import { UserPreferences } from "@/lib/auth/types";
@@ -563,7 +563,9 @@ function JobsPageInner() {
   const [feedGateOpen, setFeedGateOpen] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
-  const [resumeState, setResumeState] = useState<ResumeState>("loading");
+  const [resumeRead, setResumeState] = useState<ResumeState>("loading");
+  // Row 409: only a signed-in reader has a resume to read, so "failed" never changes what a signed-out one is told.
+  const resumeState: ResumeState = resumeRead === "failed" && !user ? "none" : resumeRead;
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
 
   /* The currency the salary floor is read in: what the request said, then the profile, then the profile's country,
@@ -736,7 +738,8 @@ function JobsPageInner() {
   const [scoresUnavailableKey, setScoresUnavailableKey] = useState<string | null>(null);
   // "loading" is not-yet-known and says nothing, so a reader without a resume never sees this line appear and then
   // vanish while the presence read lands. The card prompt is unchanged and still waits for the settled "none".
-  const resumeSettled = resumeState !== "loading";
+  // Row 409: "failed" is not known either. It gets what "loading" gets: no prompt, no retry, and the neutral line.
+  const resumeSettled = resumeState !== "loading" && resumeState !== "failed";
   // The readers a retry cannot help, and the ones the card already speaks to. "none" is no resume at all;
   // "unconfirmed" is a resume that exists but has nothing a score can be built from - his own account on 16 Dec was
   // exactly this, an onboarding profile whose parse failed and no candidate profile behind it. A retry asks the
@@ -1784,6 +1787,7 @@ function JobsPageInner() {
         const candidateResult = await Promise.allSettled([candidatePromise]);
         if (cancelled) return;
         const cp = candidateResult[0].status === "fulfilled" ? candidateResult[0].value : null;
+        let resumeReadFailed = candidateResult[0].status === "rejected" || candidateProfileReadFailed();
 
         // Billing and the tracker are what the page DRAWS (the Pro badge, the saved/applied counts), not what it asks
         // the server for: both job routes resolve entitlement from the session themselves and gate the Pro fields on
@@ -1831,7 +1835,8 @@ function JobsPageInner() {
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         hasResumeRowRef.current = Boolean(cp);
-        setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+        // With no profile the other door decides, and it is read below: until it answers, "none" would be a guess.
+        setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "loading");
         if (tierSettled.done) applyTier(tierSettled.answer);
         else
           proRead
@@ -1844,12 +1849,14 @@ function JobsPageInner() {
           // The other door: a resume uploaded at onboarding Step 2 ranks the feed but leaves no
           // candidate_profiles row, so the detail used to tell that user they had no resume. Read beside the
           // rest of the context, never in front of the feed gate: the state above is already drawn.
-          fetchOnboardingResumePresence(u.id)
+          fetchOnboardingResumePresence(u.id, undefined, () => { resumeReadFailed = true; })
             .then((presence) => {
               if (presence?.hasUpload) hasResumeRowRef.current = true;
-              if (!cancelled) setResumeState(resumeStateFrom(Boolean(cp?.confirmedAt), presence));
+              if (!cancelled) setResumeState(resumeStateFrom(Boolean(cp?.confirmedAt), presence, resumeReadFailed));
             })
-            .catch(() => {});
+            .catch(() => {
+              if (!cancelled) setResumeState(resumeStateFrom(Boolean(cp?.confirmedAt), null, true));
+            });
         }
 
         const trackerResult = await trackerRead;
@@ -1867,7 +1874,7 @@ function JobsPageInner() {
         setAppliedCount(appliedApps.length);
       } catch (err) {
         console.warn("Failed to load initial context on jobs page:", err);
-        if (!cancelled) setResumeState("none");
+        if (!cancelled) setResumeState("failed");
         // The feed gate waits on accessContextReady: a partial context failure must never
         // strand the feed on skeletons, so the context counts as settled even here.
         if (!cancelled) setAccessContextReady(true);
@@ -1921,9 +1928,11 @@ function JobsPageInner() {
         } else {
           setCandidate(null);
         }
-        const presence = await fetchOnboardingResumePresence().catch(() => null);
+        let resumeReadFailed = candidateProfileReadFailed();
+        const markFailed = () => { resumeReadFailed = true; };
+        const presence = await fetchOnboardingResumePresence(undefined, undefined, markFailed).catch(() => { markFailed(); return null; });
         if (cancelled) return;
-        setResumeState(resumeStateFrom(Boolean(cp && cp.confirmedAt), presence));
+        setResumeState(resumeStateFrom(Boolean(cp && cp.confirmedAt), presence, resumeReadFailed));
       });
     };
 

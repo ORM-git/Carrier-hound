@@ -66,6 +66,12 @@ export function getCandidateProfileStorageKey(userId?: string | null): string {
 let memoizedProfile: CandidateProfile | null = null;
 let memoizedUserId: string | null = null;
 let profileInFlightPromise: Promise<CandidateProfile | null> | null = null;
+let profileReadFailed = false;
+
+/** Whether the newest profile read ended with no answer. A null profile means "no resume" only when this is false (row 409). */
+export function candidateProfileReadFailed(): boolean {
+  return profileReadFailed;
+}
 
 type ProfileListener = (profile: CandidateProfile | null) => void;
 const profileListeners = new Set<ProfileListener>();
@@ -130,8 +136,11 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
           userEmail = user?.email;
         }
       }
+      // A signed-out reader has nothing to read, so a failure from before the sign-out must not outlive it.
+      profileReadFailed = false;
     } catch {
       // Unauthenticated or test context
+      profileReadFailed = true;
     }
 
     // 3. Check in-memory memoized profile for the resolved user
@@ -166,6 +175,7 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
 
       const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
 
+      profileReadFailed = Boolean(error);
       if (!error && !data) serverAnsweredWithoutRow = true;
 
       if (!error && data && data.confirmed_at) {
@@ -199,6 +209,7 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
         return remoteProfile;
       }
     } catch (err) {
+      profileReadFailed = true;
       log.warn("Could not fetch remote candidate profile from Supabase:", { error: err });
     }
 
