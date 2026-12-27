@@ -1,15 +1,15 @@
 {
-  "GET /job_descriptions?select=job_id%2Cdescription_text&job_id=in.%2800000000-0000-4000-8000-000000000101%2C00000000-0000-4000-8000-000000000102%2C00000000-0000-4000-8000-000000000104%2C00000000-0000-4000-8000-000000000106%2C00000000-0000-4000-8000-000000000303%29 | prefer= | accept= | role=service_role": {
+  "GET /job_descriptions?select=job_id%2Cdescription_chars&job_id=in.%2800000000-0000-4000-8000-000000000101%2C00000000-0000-4000-8000-000000000102%2C00000000-0000-4000-8000-000000000104%2C00000000-0000-4000-8000-000000000106%2C00000000-0000-4000-8000-000000000303%29 | prefer= | accept= | role=service_role": {
     "status": 200,
     "contentRange": "*/*",
     "body": "[]"
   },
-  "GET /job_descriptions?select=job_id%2Cdescription_text&job_id=in.%2800000000-0000-4000-8000-000000000102%2C00000000-0000-4000-8000-000000000103%2C00000000-0000-4000-8000-000000000108%29 | prefer= | accept= | role=service_role": {
+  "GET /job_descriptions?select=job_id%2Cdescription_chars&job_id=in.%2800000000-0000-4000-8000-000000000102%2C00000000-0000-4000-8000-000000000103%2C00000000-0000-4000-8000-000000000108%29 | prefer= | accept= | role=service_role": {
     "status": 200,
     "contentRange": "*/*",
     "body": "[]"
   },
-  "GET /job_descriptions?select=job_id%2Cdescription_text&job_id=in.%2800000000-0000-4000-8000-000000000301%29 | prefer= | accept= | role=anon": {
+  "GET /job_descriptions?select=job_id%2Cdescription_chars&job_id=in.%2800000000-0000-4000-8000-000000000301%29 | prefer= | accept= | role=anon": {
     "status": 200,
     "contentRange": "*/*",
     "body": "[]"
