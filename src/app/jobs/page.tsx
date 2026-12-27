@@ -112,6 +112,7 @@ import {
   feedFailureSentence,
   isJobFunctionFilterConflict,
   isDeadlineEmpty,
+  isDeadlineReadTimeout,
   isPoolTimeoutEmpty,
   POOL_TIMEOUT_EMPTY_SENTENCE,
   type FeedFailureReason,
@@ -5239,7 +5240,7 @@ function JobsPageInner() {
                             control that changes the answer. Every other failure keeps its sentence and its Retry. */}
                         {poolTimeoutNoRetry
                           ? POOL_TIMEOUT_EMPTY_SENTENCE
-                          : isDeadlineEmpty(feedDegradedReason)
+                          : isDeadlineEmpty(feedDegradedReason) || isDeadlineReadTimeout(feedDegradedReason)
                           ? DEADLINE_EMPTY_SENTENCE
                           : feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
                             "We encountered a temporary issue querying the jobs directory. Please try again."}

@@ -3251,7 +3251,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
         );
         expect(res.status).toBe(503);
-        expect(res.headers.get("x-cm-degraded")).toBe("deadline-empty");
+        // The degraded header was an incidental shape check here, not the subject: this cell is about the 503 and the
+        // empty body, both of which still hold. The read in this fixture hangs, so the answer is now the timed-out one
+        // (27 Dec 2026) - `deadline-empty` claimed the data was empty, which is the thing this path must never say when
+        // it has not looked. See LOCATION_RELAXED_READ_FLOOR_MS for the rule in the route's own words.
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-read-timeout");
         const body = await res.json();
         expect(body.jobs).toEqual([]);
         expect(body.error).toBeTruthy();

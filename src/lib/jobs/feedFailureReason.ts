@@ -48,6 +48,17 @@ export const POOL_TIMEOUT_EMPTY_SENTENCE =
  */
 export const isDeadlineEmpty = (reason: string | null | undefined): boolean => reason === "deadline-empty";
 
+/**
+ * The same wait, named for what actually happened (27 Dec 2026).
+ *
+ * `deadline-empty` was the answer for two different facts: the deadline answer's read came back with nothing, and the
+ * deadline answer's read never came back at all. The second one is not a statement about the data, so it gets its own
+ * name - and the same advice, because the reader's next move is the same: wait, or make the search cheaper. A reader
+ * who is told the first when it was the second has been told the city has no jobs by an agent that never looked.
+ */
+export const isDeadlineReadTimeout = (reason: string | null | undefined): boolean =>
+  reason === "deadline-read-timeout";
+
 /** What that card says: the wait it was, and the control that makes the next attempt cheaper. */
 export const DEADLINE_EMPTY_SENTENCE =
   "This filter set is taking too long to search right now. Try again, or clear a filter to make it faster.";
