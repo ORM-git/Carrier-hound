@@ -53,6 +53,28 @@ async function main() {
   assert.strictEqual(released.last_visited_lane, "ts", "and by which lane");
   assert.deepStrictEqual(await claim(["greenhouse:airbnb"], "run-py", "python"), ["greenhouse:airbnb"], "a released board is claimable");
 
+  // The case the boundary exists for: release and claim in ONE statement, so both read the same statement timestamp
+  // and the only thing that can make the board takeable is the inclusive boundary. Two separate statements cannot
+  // produce this - statement time moves between them, so both < and <= would pass - which is why it is written as a
+  // CTE: the release runs first because the claim selects from it.
+  const sameStatement = await db.query(
+    "with released as (select public.ingest_release_sources($1::text[], $2) as n) " +
+      "select public.ingest_claim_sources($3::text[], $4, $5, $6) as claimed from released",
+    [["greenhouse:figma"], "run-ts", ["greenhouse:figma"], "run-py-same-instant", "python", 7200]
+  );
+  const sameInstantClaim = (sameStatement.rows[0] as { claimed: string | null }).claimed;
+  assert.strictEqual(
+    sameInstantClaim,
+    "greenhouse:figma",
+    "a board released in the same statement is takeable: release stamps expires_at with statement time and the claim rule is inclusive"
+  );
+
+  // The same thing with the clock moved explicitly rather than left to the ordering of two statements: a released
+  // board whose expires_at is a second old is claimable. Both cells exist because the immediate one is the case that
+  // used to depend on transaction time, and this one does not depend on any clock at all.
+  await db.query("update public.ingest_source_claims set expires_at = statement_timestamp() - interval '1 second' where source_id = 'greenhouse:airbnb'");
+  assert.deepStrictEqual(await claim(["greenhouse:airbnb"], "run-py-later", "python"), ["greenhouse:airbnb"], "a released board is claimable after the clock moves");
+
   // 2. An expired claim can be taken - a killed runner blocks one cycle, not for ever.
   await db.query("update public.ingest_source_claims set expires_at = now() - interval '1 minute' where source_id = 'greenhouse:figma'");
   assert.deepStrictEqual(await claim(["greenhouse:figma"], "run-py-2", "python"), ["greenhouse:figma"], "an expired claim is claimable");
