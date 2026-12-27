@@ -20,8 +20,8 @@ describe("advanced capabilities (server truth)", () => {
   it("reads the exclusion the same way the route does, for every value of the one variable", () => {
     // The cell that fails if a second implementation reappears: the sheet's answer and the route's answer must agree
     // value for value, including the unset case.
-    // Unrecognised values matter most: "yes" and "on" are ON under off_by_explicit_false, and that is exactly where a
-    // second implementation (a `=== "1"`, a truthy check, a lower-cased list) would survive the other cases.
+    // Unrecognised values matter most: "yes" and "on" are OFF under strict_one, and that is exactly where a second
+    // implementation that treated them as ON (a truthy check, a lower-cased list) would part company with the routes.
     for (const value of [undefined, "", "1", "true", "yes", "on", "0", "false", "off", "no", "FALSE", " 0 "] as const) {
       const fromSheet = computeAdvancedCapabilities({ ...base, excludedSkillsRpcFlag: value }).excludedSkillsFilter;
       expect(fromSheet, String(value)).toBe(excludedSkillsKeysEnabled(value));
