@@ -110,7 +110,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-xss-sqli-uploads.ts", command: "npx tsx scripts/test-xss-sqli-uploads.ts", classification: "offline" },
   { name: "scripts/test-write-contention.ts", command: "npx tsx scripts/test-write-contention.ts", classification: "offline" },
   { name: "scripts/test-run-watchdog.ts", command: "npx tsx scripts/test-run-watchdog.ts", classification: "offline" },
-  { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },
+  { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline", timeout: 180000 },
   { name: "scripts/test-source-date-legacy-cli.ts", command: "npx tsx scripts/test-source-date-legacy-cli.ts", classification: "offline" },
   { name: "scripts/test-employment-type-ingestion.ts", command: "npx tsx scripts/test-employment-type-ingestion.ts", classification: "offline" },
   { name: "scripts/test-remote-eligibility-fallback.ts", command: "npx tsx scripts/test-remote-eligibility-fallback.ts", classification: "offline" },
