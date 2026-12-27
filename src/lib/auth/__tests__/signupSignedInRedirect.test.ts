@@ -131,8 +131,9 @@ const run = async (request: NextRequest) => {
 describe("an unfinished signup asking for the feed lands on the feed, not the chooser", () => {
   // Founder's flow, 19 Dec: signed-in unfinished signup goes to Jobs, limited view if unpaid, no chooser on arrival.
   // The chooser was this rewrite, not a decision - so the unpaid branch leaves a feed destination alone and block 4b
-  // serves the limited feed. These cases are the pair that keeps the change from becoming a skipped gate: the feed is
-  // exempted, and everything else still gets the rewrite.
+  // serves the limited feed. Since 27 Dec it also leaves an explicit setup or plans destination alone: each of those
+  // pages asks the setup question itself, and the plans page hands a Free reader on to setup. Everything else still
+  // gets the rewrite, which is what these cases are the pair for.
   beforeEach(() => {
     account.onboardingCompleted = false;
     account.paidGate = "unpaid";
@@ -152,11 +153,15 @@ describe("an unfinished signup asking for the feed lands on the feed, not the ch
     expect(location).toContain("/jobs?id=abc");
   });
 
-  it("keeps the rewrite for pricing", async () => {
+  it("leaves an explicit plans destination to the plans page, which asks the setup question itself", async () => {
+    // Owner, 27 Dec 2026: "Matches setup pehele". This used to be rewritten to /start, the chooser. It is not any
+    // more: the plans page is where the two questions live now (has setup happened, has this reader paid), and it
+    // sends a Free, unfinished reader to setup carrying itself as setup's own `next`. A /start hop here would put the
+    // chooser in front of a reader who has already answered it.
     const res = await run(withSession("/login?returnTo=%2Fpricing"));
-    const location = decodeURIComponent(res.headers.get("location") || "");
-    expect(location).toContain("/start?next=");
-    expect(location).toContain("/pricing");
+    const target = new URL(res.headers.get("location") || "");
+    expect(target.pathname).toBe("/pricing");
+    expect(target.search).toBe("");
   });
 
   it("still sends an unfinished PAID reader to onboarding, feed destination included", async () => {
