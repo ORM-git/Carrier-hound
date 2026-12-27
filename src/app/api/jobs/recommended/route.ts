@@ -249,6 +249,10 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 // How long the deadline path may reuse the answers the main path resolved. A reader's answers change when they edit
 // their profile, not between two page loads - which is why this is hours and not the one minute it started as: a minute
 // meant a slow spell longer than a minute emptied the cache, and the degraded page then had nothing to score with.
+// How long the answers write may hold the response (27 Dec 2026). It is a cache put the page does not read back, so
+// the response waits only long enough that a fast write still reports its own cost in `answerswrite`; anything slower
+// runs detached and reports `pending`, and its outcome is logged when it lands.
+const ANSWERS_WRITE_HEAD_MS = 25;
 const ANSWERS_CACHE_TTL_SECONDS = FEED_ANSWERS_CACHE_TTL_SECONDS;
 /**
  * What the answers cache write may spend when the handler lost the deadline race (20 Dec).
@@ -900,11 +904,35 @@ async function getHandler(
             // scored 25 of 25 on a read whose entry was warm.
             // `retryRoom()` is spent by the time a late handler arrives here, so a late write gets its own ceiling.
             const writeBudgetMs = abandoned.value ? ANSWERS_LATE_WRITE_MS : retryRoom();
-            await settleWithin(
-              writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS),
-              writeBudgetMs,
-              null
-            );
+            // 27 Dec 2026: awaited, this write was ~500ms of every signed-in feed load. Measured warm on the live feed:
+            // prepool 974 = auth 232 + the cached reads 236 + this block 506, with `prepooldisplay` at 0, so the write
+            // was the only I/O left in that block and the whole of its cost. This request never reads it back - it
+            // exists so the NEXT request's deadline fallback can score without a read - so it is started here, given a
+            // short head so a fast write still reports its true cost, and the rest runs detached.
+            const answersWriteStart = Date.now();
+            let answersWriteDesc = "pending";
+            const answersWrite = writeEdgePayload(
+              edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS,
+            ).then((ok) => {
+              // The write returns false instead of throwing, so a dropped write has no other witness. A silently
+              // dropped write is a deadline fallback that quietly stops scoring - the failure shape this route has
+              // already been burned by twice - so it is logged with how long it took to fail.
+              // `false` also means "no edge cache in this runtime" (tests, Node), which is not a dropped write and must
+              // not be logged as one - only a cache that was there and refused the put is a failure worth a warning. The
+              // check is inline rather than a new export so nothing that already mocks this module has to change.
+              const edgeCachePresent = Boolean((globalThis as { caches?: { default?: { put?: unknown } } }).caches?.default?.put);
+              if (!ok && edgeCachePresent) log.warn("[feed-answers] answers write did not land; the deadline fallback will re-read for this reader", { ms: Date.now() - answersWriteStart });
+              return ok;
+            }).catch((error) => {
+              log.warn("[feed-answers] answers write threw; the deadline fallback will re-read for this reader", { ms: Date.now() - answersWriteStart, error: (error as any)?.message || String(error) });
+              return false;
+            });
+            const trackedWrite = answersWrite.then((ok) => { answersWriteDesc = ok ? "ok" : "failed"; });
+            await Promise.race([
+              trackedWrite,
+              new Promise<void>((resolve) => { setTimeout(resolve, Math.max(0, Math.min(ANSWERS_WRITE_HEAD_MS, writeBudgetMs))); }),
+            ]);
+            serverTiming.push(`answerswrite;dur=${Date.now() - answersWriteStart};desc="${answersWriteDesc}"`);
           }
           // What the answers cost: from the block's start to the last read that builds them. `prepoolreads` covers the
           // group above; nothing covered the retries and the display answers, which is the span the 20 Dec budget work
