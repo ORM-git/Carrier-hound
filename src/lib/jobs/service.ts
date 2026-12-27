@@ -1394,6 +1394,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             invalidCategory: String(badBody.category || category || ""),
           };
         }
+        // Row 463: only an old or typed link carries a job-function name that the taxonomy does not have. That page keeps
+        // the empty card it had. "bad-request" would show "a temporary issue" and a retry that cannot succeed.
+        if (badBody?.code === "UNKNOWN_JOB_FUNCTION_CATEGORY") {
+          return { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false };
+        }
         // A 400 that is not an unknown category is a caller error too: the request the page built is malformed (an
         // invalid industry or excluded-skills param). The public-preview query below would answer it with a
         // different, unranked list and no notice, which reads as success and hands the reader rows they did not ask
