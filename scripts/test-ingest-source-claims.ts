@@ -1,7 +1,8 @@
 /**
  * scripts/test-ingest-source-claims.ts
  *
- * The claim functions, run for real: supabase/migrations/20261224d_ingest_source_claims.sql in an in-process Postgres
+ * The claim functions, run for real: supabase/migrations/20261224d_ingest_source_claims.sql followed by
+ * supabase/migrations/20261227q_ingest_claims_ttl9000_statement_time.sql in an in-process Postgres
  * (PGlite). The properties that matter are all about who wins, so reading the SQL could not settle them:
  *
  *   1. two runs claiming the same board at the same time: the first gets it, the second does not;
@@ -17,7 +18,10 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { claimSources, releaseSources, sourceClaimsEnabled, recordClaimsDegraded, CLAIMS_DEGRADED_JOB_TYPE } from "./ingest/sourceClaims";
 
-const sql = readFileSync("supabase/migrations/20261224d_ingest_source_claims.sql", "utf8");
+const sql = [
+  readFileSync("supabase/migrations/20261224d_ingest_source_claims.sql", "utf8"),
+  readFileSync("supabase/migrations/20261227q_ingest_claims_ttl9000_statement_time.sql", "utf8"),
+].join("\n");
 
 async function main() {
   const db = new PGlite();
@@ -32,6 +36,8 @@ async function main() {
     Number(((await db.query("select public.ingest_release_sources($1::text[], $2) as n", [ids, run])).rows[0] as { n: number }).n);
   const row = async (id: string) =>
     (await db.query("select * from public.ingest_source_claims where source_id = $1", [id])).rows[0] as any;
+
+  await db.exec("begin");
 
   // 1. The first claimer wins; the second gets nothing.
   assert.deepStrictEqual(await claim(["greenhouse:airbnb", "greenhouse:figma"], "run-ts", "ts"), ["greenhouse:airbnb", "greenhouse:figma"]);
@@ -63,8 +69,17 @@ async function main() {
   const short = await row("greenhouse:vercel");
   assert.ok(new Date(short.expires_at).getTime() - new Date(short.claimed_at).getTime() >= 59_000, "ttl is floored at 60 s");
 
+  // A null ttl falls back to the migration's 9000 s default (20261227q).
+  await release(["greenhouse:vercel"], "run-short");
+  await db.query("select * from public.ingest_claim_sources(array['greenhouse:vercel'], 'run-default', 'ts', null)");
+  const def = await row("greenhouse:vercel");
+  const defaultTtlS = (new Date(def.expires_at).getTime() - new Date(def.claimed_at).getTime()) / 1000;
+  assert.ok(Math.abs(defaultTtlS - 9000) <= 1, `default ttl is 9000 s (got ${defaultTtlS} s)`);
+
   // Blank ids are refused rather than stored.
   assert.deepStrictEqual(await claim(["", "   "], "run-blank", "ts"), []);
+
+  await db.exec("commit");
 
   await db.close();
 
