@@ -131,7 +131,7 @@ import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/
 import { filtersLocked } from "@/lib/jobs/filterLock";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
-import { savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
+import { salaryFloorAfterSave, savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -600,6 +600,9 @@ function JobsPageInner() {
     const seed = savedSalaryFloorSeed(requestSearch, preferences.minSalary);
     if (seed) setSelectedSalaryMin(seed);
   }, [preferences, requestSearch]);
+  // For the re-read below, which is bound once, at mount: the row the page holds now.
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
 
   // Clear all/presets reset the session, not the account. Keep the empty sentinel when
   // there is no preference to restore. A direct chip removal still explicitly overrides it.
@@ -1901,7 +1904,11 @@ function JobsPageInner() {
       getAuthUser().then(async (currentUser) => {
         if (!currentUser) return;
         const nextPreferences = await getUserPreferences(currentUser.id);
-        if (!cancelled) setPreferences(nextPreferences);
+        if (cancelled) return;
+        // Row 120: the seed ran on the first read only, so a floor saved in this visit filtered the feed unseen.
+        const before = preferencesRef.current?.minSalary;
+        setSelectedSalaryMin((current) => salaryFloorAfterSave(current, before, nextPreferences?.minSalary));
+        setPreferences(nextPreferences);
       }).catch((error) => console.warn("Failed to refresh job preferences:", error));
     };
 
@@ -4236,6 +4243,8 @@ function JobsPageInner() {
     // SAVED salary floor: a preset must not clear a saved value, and it must not inherit whatever the Clear-all button
     // comes to mean later.
     resetSessionFilters();
+    // Row 120: the saved floor still filters the preset's rows, so its control keeps showing it.
+    setSelectedSalaryMin(savedSalaryFloorSeed("", preferences?.minSalary));
     setSearch(preset.search ?? "");
     setSelectedCategory(preset.category ?? "");
     setRemoteOnly(preset.remoteOnly ?? false);

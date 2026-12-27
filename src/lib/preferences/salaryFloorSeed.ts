@@ -30,3 +30,10 @@ export function savedSalaryFloorSeed(requestSearch: string, savedMinSalary: unkn
   const saved = Number(savedMinSalary ?? 0);
   return Number.isFinite(saved) && saved > 0 ? String(saved) : "";
 }
+
+/** What the control holds after the saved floor was read again: a changed one, unless the reader's own floor is there. */
+export function salaryFloorAfterSave(current: string, savedBefore: unknown, savedNow: unknown): string {
+  const before = savedSalaryFloorSeed("", savedBefore);
+  const now = savedSalaryFloorSeed("", savedNow);
+  return before !== now && (!(Number(current) > 0) || current === before) ? now : current;
+}
