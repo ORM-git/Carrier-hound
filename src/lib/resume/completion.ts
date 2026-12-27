@@ -1,3 +1,4 @@
+import { resumeStateFrom, type OnboardingResumePresence } from "./presenceRules";
 import type { CandidateProfile } from "./types";
 
 export interface ProfileCompletionPreferences {
@@ -7,6 +8,8 @@ export interface ProfileCompletionPreferences {
 
 export interface ProfileCompletionInput {
   candidate?: CandidateProfile | null;
+  /** The other resume store: what fetchOnboardingResumePresence answered for this account. */
+  onboardingResume?: OnboardingResumePresence | null;
   preferences?: ProfileCompletionPreferences | null;
   savedJobIds?: string[] | null;
 }
@@ -22,7 +25,7 @@ export interface ProfileCompletionResult {
 
 /**
  * Derives candidate profile and onboarding completion strictly from verified user data.
- * - Step 1 (Resume): Requires candidate.confirmedAt AND non-empty skills, experience, or rawText.
+ * - Step 1 (Resume): resumeStateFrom answers "confirmed", the rule the jobs page asks about the same account.
  * - Step 2 (Preferences): Requires preferences.onboardingCompleted OR non-empty roles.
  * - Step 3 (Tracked Jobs): Requires at least one saved/tracked job ID.
  *
@@ -34,12 +37,7 @@ export function calculateProfileCompletion(input: ProfileCompletionInput): Profi
   const preferences = input.preferences;
   const savedJobIds = input.savedJobIds;
 
-  const hasResume = Boolean(
-    candidate?.confirmedAt &&
-      ((candidate.skills && candidate.skills.length > 0) ||
-        (candidate.experience && candidate.experience.length > 0) ||
-        (candidate.rawText && candidate.rawText.trim().length > 0))
-  );
+  const hasResume = resumeStateFrom(Boolean(candidate?.confirmedAt), input.onboardingResume) === "confirmed";
 
   const hasPreferences = Boolean(
     preferences?.onboardingCompleted ||
