@@ -31,7 +31,13 @@ fi
 
 # ...and it has to cover something: a fire that stopped before it started has no per-source line, and its "{}" is not
 # a record of work.
-if ! grep -qE '^--- [a-z_]+: [0-9]+ boards visited' "$log"; then
+#
+# The line, as the producer actually prints it: `--- <type>: <n> of <total> boards visited, ...`. The `of <total>` half
+# arrived in #3470 and this pattern kept the old shape, so from that merge every exit-6 fire that printed a complete
+# record was rejected as "no per-source line in the log" and went red - careerplug on 26 Dec 17:49Z (run 51985149373)
+# printed `--- careerplug: 78 of 297 boards visited` and `Done. {"careerplug":...}` and still failed. Both shapes are
+# accepted so a producer that has not moved yet still passes; the cells pin the current one.
+if ! grep -qE '^--- [a-z_]+: [0-9]+( of [0-9]+)? boards visited' "$log"; then
   echo "no per-source line in the log" >&2
   exit 1
 fi
