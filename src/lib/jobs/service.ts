@@ -508,7 +508,7 @@ export const PUBLIC_SELECT_COLUMNS =
   "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, experience_years_min, experience_years_max";
 
 import { capJobsPerCompany } from "./capping";
-import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
+import { jobTypeOrClause, sendableWorkModel, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
 import { readForbiddenSurface, type ForbiddenSurface } from "./forbiddenSurface";
@@ -1215,7 +1215,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (normLevel) params.set("level", normLevel);
       }
       if (jobType && jobType !== "all") params.set("jobType", jobType);
-      if (workModel && workModel !== "all") params.set("workModel", workModel);
+      const sentWorkModel = sendableWorkModel(workModel);
+      if (sentWorkModel && sentWorkModel !== "all") params.set("workModel", sentWorkModel);
       if (effectiveDatePosted) params.set("datePosted", effectiveDatePosted);
       appendFeedConstraintParams(params, feedConstraints);
       appendRequiredYearsParams(params, requiredYears);
@@ -2215,7 +2216,8 @@ export function openRowsRequestParams(input: {
   if (input.remoteOnly) params.set("remoteOnly", "true");
   if (input.location && input.location !== "all") params.set("location", input.location);
   if (input.jobType && input.jobType !== "all") params.set("jobType", input.jobType);
-  if (input.workModel && input.workModel !== "all") params.set("workModel", input.workModel);
+  const sentWorkModel = sendableWorkModel(input.workModel);
+  if (sentWorkModel && sentWorkModel !== "all") params.set("workModel", sentWorkModel);
   if (input.datePosted) params.set("datePosted", input.datePosted);
   if (input.countryCode && input.countryCode !== "all") params.set("country_code", input.countryCode);
   if (input.salaryMin) params.set("salaryMin", String(input.salaryMin));
