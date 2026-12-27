@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Functions that existed before the grant rule. Each was created without a revoke and predates the policy; they are listed rather than fixed in bulk because some are load-bearing for the site. Anything NOT in this list must carry its revoke in the file that creates it. 24 Dec 2026: job_function_stamp_on_insert is listed because 20261224a is applied in production and its body is not edited; the revoke ships in 20261224b, the file that recreates the function.",
+  "note": "Functions that existed before the grant rule. Each was created without a revoke and predates the policy; they are listed rather than fixed in bulk because some are load-bearing for the site. Anything NOT in this list must carry its revoke in the file that creates it. 24 Dec 2026: job_function_stamp_on_insert is listed because 20261224a is applied in production and its body is not edited; the revoke ships in 20261224b, the file that recreates the function. 27 Dec 2026: job_function_tag_on_insert is listed because 20261224f is the file production applied, byte for byte, and its body is not edited; it is an INSERT trigger function with no RPC call path, and 20261227u leaves it in place, adding a separate update-path function that carries its own revoke.",
   "generated": "2026-12-22",
   "names": {
     "ai_concurrency_acquire": "supabase/migrations/20261104a_global_ai_budget.sql",
@@ -71,6 +71,7 @@
     "set_company_logo_review": "supabase/migrations/20261123_company_logo_review_state.sql",
     "touch_job_last_seen": "supabase/migrations/20261116d_repair_642_identity_and_similarity_safety.sql",
     "touch_updated_at": "supabase/migrations/20261107g_touch_updated_at_triggers.sql",
-    "trg_email_suppressions_lowercase": "supabase/migrations/20261105b_email_suppressions.sql"
+    "trg_email_suppressions_lowercase": "supabase/migrations/20261105b_email_suppressions.sql",
+    "job_function_tag_on_insert": "supabase/migrations/20261224f_job_function_tags.sql"
   }
 }
