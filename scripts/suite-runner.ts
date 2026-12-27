@@ -78,6 +78,9 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-eightfold-adapter.ts", command: "npx tsx scripts/test-eightfold-adapter.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
   { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
+  // Registered 23 Dec 2026: the file existed and no shard ran it, so its cell was red on main and nobody saw it.
+  // A guard that is not executed is the same shape as a cancelled check. It passes 16 of 16 on this tree.
+  { name: "scripts/test-ingest-fetch-instant-guard.ts", command: "npx tsx scripts/test-ingest-fetch-instant-guard.ts", classification: "offline" },
   // Registered with the change that added it (24 Dec 2026): the evidence half of the visit index.
   { name: "scripts/test-ingest-evidence-visit-index.ts", command: "npx tsx scripts/test-ingest-evidence-visit-index.ts", classification: "offline" },
   { name: "scripts/test-write-contention.ts", command: "npx tsx scripts/test-write-contention.ts", classification: "offline" },
