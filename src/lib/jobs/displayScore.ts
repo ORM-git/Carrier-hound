@@ -165,8 +165,10 @@ export interface MatchBreakdown {
    * How many of the four factors this row actually stated, 0-4 (27 Dec 2026). The card prints it beside the number, the
    * detail prints it beside the same number, and the feed's tie-break reads it, so all three come from this one field
    * rather than from three readings of `credited`. Computed by shareKeys.statedFactorCount, the naming module.
+   * Optional like `shares` and `unstated`: absent on a row served before this shape, and the surfaces print nothing
+   * rather than a count they invented.
    */
-  statedFactors: number;
+  statedFactors?: number;
   /**
    * True when the printed number is the display minimum (ZERO_MATCH_DISPLAY) and the parts add up to less than it - the
    * scorer measured nothing, or measured a little. The surface printing it must mark the number as a minimum, so a
