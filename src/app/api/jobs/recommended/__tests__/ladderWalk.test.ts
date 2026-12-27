@@ -506,6 +506,50 @@ describe("a rung keeps its walk until its own read runs dry", () => {
     } finally { state.failRead = null; }
   }, 60000);
 
+  // Row 270: the first read of the pool fails, so the plain read answers "pool-timeout". No resume, so no job has a score.
+  describe("a slow page is ranked by the saved role", () => {
+    const rows = Array.from({ length: 60 }, (_, i) =>
+      job(UID(500 + i), { title: i % 2 ? "Content Writer" : "Account Executive", category: "marketing", ...india, company: `s${i}`, company_id: `s${i}`, posted_at: at(i) }));
+    const newest = rows.map((r) => r.id);
+    const writers = rows.filter((r: any) => r.title === "Content Writer").map((r) => r.id);
+    const saved = { roles: ["Content Writer"] };
+    let slow = 0;
+    const slowPage = () => { slow = 0; state.failRead = (size) => (size >= 200 && slow < 2 && ++slow ? "error" : false); };
+    afterEach(() => { state.failRead = null; });
+
+    it("puts the jobs that match it first, then the other jobs, each newest first", async () => {
+      serve(rows, saved);
+      slowPage();
+      const page = await onePage("&location=India", null, 50);
+      expect([page.degraded, new Set(page.body.jobs.map((j: any) => j.matchScore))]).toEqual(["pool-timeout", new Set([null])]);
+      expect(page.ids).toEqual([...writers, ...newest.filter((id) => !writers.includes(id))].slice(0, 50));
+    });
+
+    it("serves the jobs that a healthy first page serves", async () => {
+      serve(rows, saved);
+      const healthy = await onePage("&location=India", null, 25);
+      slowPage();
+      const page = await onePage("&location=India", null, 25);
+      expect([healthy.degraded, page.degraded]).toEqual([null, "pool-timeout"]);
+      expect(page.ids).toEqual(healthy.ids);
+    });
+
+    it("stays newest first for a reader with no saved role, as the healthy page does", async () => {
+      serve(rows);
+      slowPage();
+      const page = await onePage("&location=India", null, 25);
+      expect([page.degraded, page.ids]).toEqual(["pool-timeout", newest.slice(0, 25)]);
+    });
+
+    it("loses and repeats no job on the pages after it", async () => {
+      serve(rows, saved);
+      slowPage();
+      const pages = await walk("&location=India", { pageSize: 25, max: 12 });
+      expect(pages[0].degraded).toBe("pool-timeout");
+      expect(pages.flatMap((p) => p.ids).sort(), render(pages)).toEqual([...newest].sort());
+    });
+  });
+
   // Row 279: 40 strict jobs, then 60 that only a rung serves. On one page the pool read spends the whole budget.
   describe("a page that the ladder budget cut short is not the end of the list", () => {
     const rows = [...writers(40, () => null), ...Array.from({ length: 60 }, (_, i) =>
