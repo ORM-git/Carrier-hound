@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-27
--- Migrations Count: 161
+-- Migrations Count: 163
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -20495,4 +20495,206 @@ WHEN (new.job_function_category IS DISTINCT FROM old.job_function_category
 EXECUTE FUNCTION public.job_function_tag_on_update();
 
 COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227c_job_function_tag_parity.sql
+-- ------------------------------------------------------------------------------
+-- 20261227c_job_function_tag_parity.sql
+--
+-- The invariant behind the category filter, in one call, so drift is a red check instead of a difference a reader
+-- notices.
+--
+-- The decision this serves (27 Dec 2026): public.job_function_tags is the source of truth for a job's taxonomy and
+-- public.jobs.job_function_category is a derived rank-1 mirror. Search reads the column because a tag EXISTS costs
+-- 76-283 ms against the column's 0.9 ms on the same query, and the feed reads the tags. Two records, one meaning -
+-- so the mirror is only trustworthy if something fails loudly when the two disagree. That something did not exist,
+-- which is how 25,787 active rows came to carry a category with no tag: the card showed a category the filter could
+-- not see, and every surface was individually working.
+--
+-- The three directions, and what a reader sees when each is non-zero:
+--   active_category_without_tag  a job shows a category on its card and is invisible to a category filter.
+--   tag_without_category         the filter counts a job whose card shows no category at all.
+--   tag_disagrees_with_column    the card and the filter name different categories for the same job.
+--
+-- Cost and why only the first runs by default: measured 27 Dec on a clean corpus, the first direction is an
+-- anti-join on the tag primary key and answers in about 4 s; the other two drive from ~598,000 tag rows and cost tens
+-- of seconds. The scheduled pass runs the fast one every cycle and the caller passes p_full => true for the
+-- exhaustive pass. A check too expensive to run is a check that stops running, so the cheap direction is the default
+-- and the expensive ones are opt-in rather than absent.
+--
+-- NULL mismatches in the result means that direction was not run on this pass; the caller must not read NULL as zero.
+--
+-- ROLLBACK
+-- -------
+--   DROP FUNCTION IF EXISTS public.job_function_tag_parity(boolean);
+-- Nothing else refers to it; the tables it reads are unchanged.
+
+BEGIN;
+
+CREATE OR REPLACE FUNCTION public.job_function_tag_parity(p_full boolean DEFAULT false)
+RETURNS TABLE(check_name text, mismatches bigint)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path TO ''
+AS $function$
+DECLARE
+  v_invisible bigint;
+  v_orphan    bigint;
+  v_disagree  bigint;
+BEGIN
+  SELECT count(*) INTO v_invisible
+  FROM public.jobs j
+  WHERE j.is_active
+    AND j.job_function_category IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM public.job_function_tags t WHERE t.job_id = j.id AND t.rank = 1);
+
+  IF p_full THEN
+    SELECT count(*) INTO v_orphan
+    FROM public.job_function_tags t
+    JOIN public.jobs j ON j.id = t.job_id
+    WHERE t.rank = 1 AND j.job_function_category IS NULL;
+
+    SELECT count(*) INTO v_disagree
+    FROM public.job_function_tags t
+    JOIN public.jobs j ON j.id = t.job_id
+    WHERE t.rank = 1
+      AND (t.category IS DISTINCT FROM j.job_function_category
+        OR t.section  IS DISTINCT FROM j.job_function_section);
+  ELSE
+    v_orphan   := NULL;
+    v_disagree := NULL;
+  END IF;
+
+  check_name := 'active_category_without_tag'; mismatches := v_invisible; RETURN NEXT;
+  check_name := 'tag_without_category';        mismatches := v_orphan;    RETURN NEXT;
+  check_name := 'tag_disagrees_with_column';   mismatches := v_disagree;  RETURN NEXT;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.job_function_tag_parity(boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.job_function_tag_parity(boolean) TO service_role;
+
+COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227c_jobs_closed_at.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261227c_jobs_closed_at.sql
+-- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+--   node scripts/record-migration.cjs 20261227c_jobs_closed_at
+--
+-- One column: when a job closed.
+--
+-- WHY. The corpus fell 15,082 active rows between 2026-12-26T23:38Z and 2026-12-27T02:10Z, ten times the
+-- rate of the hours before it, and nothing in the schema could say when those rows closed or what closed
+-- them. jobs has no updated_at; job_lifecycle_events holds six rows ever, all from 21 Dec; there is no
+-- audit trigger; and stamp_job_last_seen_on_close() sets last_seen_at from job_board_seen.seen_at, which
+-- is when the board last saw the job, not when we closed it. The transition itself was not stored.
+--
+-- WHAT THIS IS. closed_at, written by the trigger that already fires on the transition - no second
+-- trigger, and nothing else in the close path changes. The trigger's WHEN clause widens from
+-- "old true and new false" to "is distinct from", so the same trigger sees a reopen too and clears the
+-- stamp: closed_at is not null means closed now, not closed once. A row that reopens and closes again
+-- carries the later close, which is the fact a reader asking "what closed in this window" wants.
+--
+-- NO BACKFILL. Rows closed before this migration keep null, and that is the correct value: we do not know
+-- when they closed, and a date derived from last_seen_at would be a plausible number that is not the
+-- answer. null reads as "closed before we recorded closes", which is true.
+--
+-- NOT expired_at. jobs.expired_at (20261225c) is written by the expiry paths and answers a different
+-- question: when did this row become ineligible. A board drop, a cleanup sweep and a 404 all close a row
+-- without expiring it, and an expiry can be reversed by a re-fetch. This column answers "when did the row
+-- stop being active", which is the question the 15,082 rows raised.
+--
+-- COST. One timestamptz per closed row, one assignment per close. No index: the query that matters is
+-- "what closed in this window", which is a range scan a caller can add an index for when it exists.
+--
+-- PROVENANCE. Production's body was read back with pg_get_functiondef on 27 Dec 2026 and matches
+-- docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql line for line - same declare
+-- block, same null-source guard, same select keyed by source_id, same conditional update, same return
+-- null; only whitespace and the $function$ quoting differ. So this migration carries production's body,
+-- not a proposal's, and the two additions below are the only changes.
+--
+-- ACL. The body is replaced with create or replace, never dropped and recreated, so the function's ACL
+-- survives untouched: production's proacl is postgres=X/postgres | service_role=X/postgres, and
+-- has_function_privilege is false for anon and authenticated today. A drop-and-recreate would need the
+-- revoke below to come back with it, or it would re-open a function that is currently not callable by
+-- anon. The revoke is kept in this file anyway, and the service_role grant production already has is stated
+-- explicitly, so the file is correct on a fresh database and a no-op in production.
+--
+-- return null, not return new, is deliberate and unchanged: this is an AFTER trigger, the return value
+-- is ignored, and "fixing" it would make this migration look bigger than it is.
+--
+-- Rollback (manual):
+--   drop trigger if exists jobs_stamp_last_seen_on_close on public.jobs;
+--   then restore the previous function body from
+--   docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql (the body production runs today);
+--   alter table public.jobs drop column if exists closed_at;
+-- ============================================================================
+
+alter table public.jobs add column if not exists closed_at timestamptz;
+
+comment on column public.jobs.closed_at is
+  'When this row went from active to inactive, stamped by jobs_stamp_last_seen_on_close. Null means the row '
+  'is active, or it closed before 27 Dec 2026 and the transition was not recorded.';
+
+create or replace function public.stamp_job_last_seen_on_close()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_seen timestamptz;
+begin
+  if new.source_id is null then
+    return null;
+  end if;
+
+  -- A reopen clears the stamp: closed_at is not null must mean closed now. Without this the column would
+  -- answer "closed once", and a reader filtering on it would count live rows as closed.
+  if new.is_active is true then
+    update public.jobs j
+       set closed_at = null
+     where j.id = new.id
+       and j.closed_at is not null;
+    return null;
+  end if;
+
+  select b.seen_at into v_seen
+    from public.job_board_seen b
+   where b.source_id = new.source_id;
+
+  if v_seen is not null and (new.last_seen_at is null or new.last_seen_at < v_seen) then
+    update public.jobs j
+       set last_seen_at = v_seen
+     where j.id = new.id
+       and (j.last_seen_at is null or j.last_seen_at < v_seen);
+  end if;
+
+  -- The transition this trigger exists for. Unconditional: the row closed, whatever the board's clock says.
+  update public.jobs j
+     set closed_at = now()
+   where j.id = new.id;
+
+  return null;
+end;
+$$;
+
+revoke all on function public.stamp_job_last_seen_on_close() from public, anon, authenticated;
+-- Production's proacl is postgres=X/postgres | service_role=X/postgres, so service_role can execute it today. The
+-- proposed file never granted that explicitly, which means it comes from somewhere this file cannot see; stating it
+-- here makes the file correct on a database built from scratch as well as a no-op in production, where the ACL
+-- already carries it and create-or-replace preserves it.
+grant execute on function public.stamp_job_last_seen_on_close() to service_role;
+
+create or replace trigger jobs_stamp_last_seen_on_close
+  after update of is_active on public.jobs
+  for each row
+  when (old.is_active is distinct from new.is_active)
+  execute function public.stamp_job_last_seen_on_close();
 

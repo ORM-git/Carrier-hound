@@ -29,6 +29,7 @@ import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { compareTaxonomyCoverage, type CoverageCountRow } from "../src/lib/jobs/jobFunctionTaxonomyCoverage";
 import { readFacetSnapshot } from "../src/lib/cache/jobFunctionFacetSnapshot";
+import { compareTagParity } from "../src/lib/jobs/jobFunctionTagParity";
 
 const CURATED = path.resolve(__dirname, "../data/jobright-job-function-taxonomy.json");
 const PUBLIC_FACETS_URL = process.env.FACETS_URL || "https://careermonke.com/api/jobs/job-functions";
@@ -76,6 +77,39 @@ async function liveRows(): Promise<CoverageCountRow[]> {
   return rows;
 }
 
+/**
+ * The tag/column invariant, checked in the same scheduled pass as the coverage report (27 Dec 2026).
+ *
+ * public.job_function_tags is the source of truth for a job's taxonomy and jobs.job_function_category is the rank-1
+ * mirror search reads, so a disagreement is a reader seeing one category on a card and the filter counting another.
+ * The fast direction (an active row with a category and no rank-1 tag - the rows a category filter cannot see) runs
+ * every pass; the two directions that drive from the whole tag table run only when JOB_FUNCTION_TAG_PARITY_FULL=1,
+ * because a check too expensive to run is a check that stops running. The verdict is never read as clean when a
+ * direction was skipped: compareTagParity reports those as not run and this prints them.
+ */
+async function checkTagParity(): Promise<void> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+  if (!url || !key) {
+    console.log("tag parity: skipped, no service key in this environment (the check needs the table, not the public API)");
+    return;
+  }
+  const full = process.env.JOB_FUNCTION_TAG_PARITY_FULL === "1";
+  const supabase = createClient(url, key, { auth: { persistSession: false } });
+  const { data, error } = await supabase.rpc("job_function_tag_parity", { p_full: full });
+  if (error) throw new Error(`job_function_tag_parity failed: ${error.message || error}`);
+  const verdict = compareTagParity((data as Array<{ check_name: string; mismatches: number | string | null }>) ?? []);
+  if (verdict.notRun.length) {
+    console.log(`tag parity: not run on this pass (${verdict.notRun.join(", ")}); set JOB_FUNCTION_TAG_PARITY_FULL=1 for the exhaustive pass`);
+  }
+  if (!verdict.ok) {
+    for (const failure of verdict.failures) console.error(`FAIL: tag parity - ${failure}`);
+    console.error("FAIL: the category column and the tag table disagree, so a card and a filter can show different categories for the same job");
+    process.exit(1);
+  }
+  console.log("OK: tag parity - no active category is missing its rank-1 tag and no tag disagrees with its column");
+}
+
 async function main() {
   const curated = JSON.parse(readFileSync(CURATED, "utf8")).taxonomy || {};
   const report = compareTaxonomyCoverage(curated, await liveRows());
@@ -94,6 +128,7 @@ async function main() {
     process.exit(1);
   }
   console.log("OK: every live function is named by the curated vocabulary");
+  await checkTagParity();
 }
 
 main().catch((err) => {
