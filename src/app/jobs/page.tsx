@@ -5374,6 +5374,16 @@ function JobsPageInner() {
                           resumeUnknown={!resumeSettled}
                           scored={deadlineAnswerScored}
                           onRetry={() => {
+                            // A press inside the short-fallback window used to leave the automatic re-ask armed: the
+                            // press issued one request, the timer fired a moment later and issued a second one. The
+                            // timer was only ever cleared on unmount or on a re-arm for the same key, and this button
+                            // has no cooldown, so the only thing standing between the two was the reader's timing.
+                            // The key is already in fallbackRefillKeysRef from the arm, so the press's own answer
+                            // cannot arm a new one; clearing the pending timer is what closes the window (main, 27 Dec).
+                            if (fallbackRefillTimerRef.current !== null) {
+                              clearTimeout(fallbackRefillTimerRef.current);
+                              fallbackRefillTimerRef.current = null;
+                            }
                             setIsDegraded(false);
                             setLoadingJobs(true);
                             setRetryNonce((n) => n + 1);
