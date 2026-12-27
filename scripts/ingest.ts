@@ -76,6 +76,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 }
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
+import { deriveJobCity, JOB_CITY_COLUMNS, JOB_CITY_FLAG } from '@/lib/jobs/jobCity';
 import { expiresAtForFetch } from '@/lib/ingest/jobExpiry';
 import { deriveScoringInputs, needsScoringInputsDerivation, readScoringInputs, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
 import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
@@ -1041,6 +1042,7 @@ let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only 
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 let hasApplicantCountColumns = false; // 20261206o (row 86), applied in prod 6 Dec; probed so older DBs still write everything else
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
+let hasJobCityColumns = false; // 20261216b (row 296), probed only when INGEST_JOB_CITY is on
 /** public.job_board_seen (22 Dec 2026 SQL). Probed, not assumed: a database without it stamps jobs as it always has. */
 let hasBoardSeenTable = false;
 /** public.jobs_apply_updates(jsonb) (22 Dec 2026 SQL). Probed with an empty call, which writes nothing. */
@@ -1200,6 +1202,11 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       const { error: waErr } = await supabase.from('jobs').select('work_authorization_requirements').limit(1);
       hasWorkAuthColumn = !waErr;
       if (waErr) console.warn('[WorkAuth] flag is on but the 20261204e column is missing; nothing extra is written.');
+    }
+    if (process.env[JOB_CITY_FLAG] === 'true') {
+      const { error: cityErr } = await supabase.from('jobs').select(JOB_CITY_COLUMNS.join(', ')).limit(1);
+      hasJobCityColumns = !cityErr;
+      if (cityErr) console.warn('[Job City] flag is on but the 20261216b columns are missing; no city is written.');
     }
   } catch (err: any) {
     // Loud and recorded, not a console line: this catch disables every capability flag at once.
@@ -5640,6 +5647,7 @@ async function main() {
               if (hasOccupationColumns) Object.assign(row, occupationIngestColumns(j, process.env[OCCUPATION_FLAG]));
               if (hasApplicantCountColumns) Object.assign(row, applicantCountIngestColumns(j as never, String((row as any).source ?? 'unknown')));
               if (hasWorkAuthColumn) Object.assign(row, workAuthorizationIngestColumns(j, process.env[WORK_AUTH_REQUIREMENTS_FLAG]));
+              if (hasJobCityColumns) Object.assign(row, deriveJobCity({ ...j, description: j.descriptionFull ?? j.description }));
 
               return row;
             });

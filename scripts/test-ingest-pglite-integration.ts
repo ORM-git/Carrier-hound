@@ -51,7 +51,16 @@ type Variant = 'legacy' | 'legacy-no-verified' | 'canonical';
 type Scenario = { name: string; variant: Variant; jobs: number; existing: number; datedEvery: 1 | 2; lookupFail?: boolean;
   /** Title and body of the i-th posting, and the scoring_inputs its existing row already holds. */
   postings?: Array<{ text: string; descriptionPlain?: string; stored?: unknown; skills?: string[]; top_keywords?: string[]; title?: string; body?: string }>;
-  bulk?: boolean; bodyReadFail?: boolean };
+  bulk?: boolean; bodyReadFail?: boolean; city?: boolean };
+
+/** What P6's postings carry, by index, and the city columns each one must store (row 296). */
+const CITY_CASES: Array<{ location?: string; title: string; want: [string | null, string | null, string] }> = [
+  { location: 'Bengaluru, Karnataka, India', title: 'Engineer', want: ['Bengaluru', 'location', 'resolved'] },
+  { title: 'Engineer, Pune', want: ['Pune', 'title', 'resolved'] },
+  { location: 'Remote', title: 'Engineer', want: [null, null, 'remote'] },
+  { location: 'London; Paris', title: 'Engineer', want: [null, null, 'multi'] },
+  { location: 'Hamburg, Germany', title: 'Engineer, Pune', want: [null, null, 'unresolved'] },
+];
 
 const TARGET = 'example-co';
 const OLD_DISCOVERED = '2026-01-01T00:00:00.000Z';
@@ -248,6 +257,7 @@ async function child() {
     if (url.hostname === 'api.lever.co' && url.pathname === `/v0/postings/${TARGET}`) {
       return new Response(JSON.stringify(Array.from({ length: sc.jobs }, (_, i) => ({
         id: `j${String(i).padStart(2, '0')}`, text: `Engineer ${i}`, hostedUrl: applyUrl(i),
+        ...(sc.city ? { text: CITY_CASES[i % 5].title, categories: { location: CITY_CASES[i % 5].location } } : {}),
         ...(i % sc.datedEvery === 0 ? { createdAt: DATED_MS } : {}),
         ...(sc.postings ? { text: sc.postings[i].text, descriptionPlain: sc.postings[i].descriptionPlain } : {}) }))), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
@@ -265,6 +275,7 @@ async function child() {
   process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.SUPABASE_URL = 'http://db.example';
   process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_KEY = 'synthetic-not-a-key';
   if (sc.bulk) process.env.INGEST_BULK_UPDATES = 'true';
+  if (sc.city) process.env.INGEST_JOB_CITY = 'true';
   process.argv = [process.execPath, path.join(here, 'ingest.ts'), '--config', path.join(root, 'sources.json'), '--skip-cleanup', '--per-source', String(sc.jobs)];
 
   // ingest.ts runs main() on import and may call process.exit; read the database back before the process ends.
@@ -372,6 +383,16 @@ function parent() {
     check(`${sc.name}: NULL-source_id legacy rows were matched (updated, now carry this board's source_id)`,
       existing.every((x) => x.source_id === r.out.sourceId), existing.map((x) => x.source_id));
     check(`${sc.name}: new rows carry this board's source_id`, fresh.every((x) => x.source_id === r.out.sourceId));
+
+    check(`${sc.name}: with INGEST_JOB_CITY off, no row gets a city or a city status`, r.out.after.every((x: any) => x.city === null && x.city_source === null && x.city_status === null));
+
+    sc = { name: 'P6 canonical schema, INGEST_JOB_CITY on, 5 existing + 5 new', variant: 'canonical', jobs: 10, existing: 5, datedEvery: 1, city: true };
+    r = run(sc);
+    check(`${sc.name}: exit 0`, r.out.code === 0, r.log);
+    const stored = Array.from({ length: 10 }, (_, i) => r.find(r.out.after, 'lever', sjid(i))[0]);
+    check(`${sc.name}: each new and each changed row stores its city, source and status`,
+      stored.every((x, i) => JSON.stringify([x?.city, x?.city_source, x?.city_status]) === JSON.stringify(CITY_CASES[i % 5].want)), stored.map((x) => [x?.location, x?.city, x?.city_source, x?.city_status]));
+    otherIdentitiesUntouched(sc.name, r);
 
     sc = { name: 'P5 legacy schema + verified, identity lookup fails', variant: 'legacy', jobs: 40, existing: 20, datedEvery: 2, lookupFail: true };
     r = run(sc);
