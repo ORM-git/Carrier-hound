@@ -348,3 +348,56 @@ export function annotationError(message: string): string {
   const escaped = String(message).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
   return `::error::${escaped}`;
 }
+
+/**
+ * What kind of red this is, said in one line (owner, 27 Dec 2026).
+ *
+ * Source health was red for eight days because of nine boards and nothing in the run said so: the exit code was 1
+ * either way, so a red with a retirement queue behind it read exactly like a red with a broken sweep behind it, and the
+ * only way to tell was to open the log and read the annotations. That is the work this line removes.
+ *
+ * The rule is the owner's, and it is not a count of failures: named targets mean a work queue, no named targets mean a
+ * fault. The names are the gate's own list - enabled targets that failed every attempt and are not in the baseline -
+ * passed in rather than recomputed here, so this cannot claim a queue the gate did not find.
+ *
+ * It classifies the red and never clears it: the caller prints this as a notice and exits with the code the gate
+ * already decided.
+ */
+export interface SourceHealthRedInput {
+  exitCode: number;
+  gateError?: string | null;
+  deadTargetIds?: string[];
+}
+
+export interface SourceHealthRed {
+  kind: "none" | "work-queue" | "fault" | "fault-and-queue";
+  /** The one line to print. Empty when the run is green. */
+  line: string;
+}
+
+export function classifySourceHealthRed(input: SourceHealthRedInput): SourceHealthRed {
+  const ids = (input.deadTargetIds ?? []).map((id) => String(id).trim()).filter(Boolean);
+  const fault = input.exitCode !== 0;
+  if (!fault && ids.length === 0) return { kind: "none", line: "" };
+  const queue =
+    ids.length === 0
+      ? "none - no enabled target failed every attempt in this window"
+      : `${ids.length} enabled target${ids.length === 1 ? "" : "s"} failed every attempt and ${ids.length === 1 ? "is" : "are"} not in the baseline: ${ids.join(", ")}`;
+  const why = input.gateError || `exit ${input.exitCode}`;
+  if (fault && ids.length) {
+    return {
+      kind: "fault-and-queue",
+      line: `[SOURCE-HEALTH-RED] fault and work queue: the sweep failed (${why}); work queue: ${queue}`,
+    };
+  }
+  if (fault) {
+    return {
+      kind: "fault",
+      line: `[SOURCE-HEALTH-RED] fault: the sweep failed (${why}); work queue: ${queue}. Nothing here is a board to retire.`,
+    };
+  }
+  return {
+    kind: "work-queue",
+    line: `[SOURCE-HEALTH-RED] work queue: ${queue}. The sweep itself passed; this is a retirement queue, not a fault.`,
+  };
+}

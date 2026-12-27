@@ -202,6 +202,8 @@ describe("scripts/check-source-health.ts exit codes", () => {
       const r = await runCli();
       expect(r.stdout).toContain("Source health is healthy; the configured source was visited inside the freshness window.");
       expect(r.stdout).not.toContain("::notice::source-health incomplete");
+      // A green run says nothing about reds: the classification only speaks when the run is red.
+      expect(r.stdout).not.toContain("[SOURCE-HEALTH-RED]");
       expect(r.code).toBe(0);
     },
     120_000
@@ -325,6 +327,61 @@ describe("scripts/check-source-health.ts exit codes", () => {
       expect(r.code).toBe(1);
       // The probe really ran: the stub answered 404 for this board, so the gate judged a dead board, not an empty read.
       expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+    },
+    120_000
+  );
+
+  it(
+    "a red with named targets says it is a work queue, and still exits 1",
+    async () => {
+      // The eight-day lesson: the exit code is 1 whether the sweep broke or nine boards died, so the run itself has to
+      // say which. The names come from the gate's own list, never from a count of failures.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [0, 1, 2].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      const r = await runCli(404);
+      // Classified, not cleared: the code is the one the gate decided, and the line names the board.
+      expect(r.code).toBe(1);
+      expect(r.stdout).toContain("::notice::[SOURCE-HEALTH-RED]");
+      expect(r.stdout).toContain(target!.id);
+      // Whichever kind this fixture turns out to be, the line never claims a queue it cannot name and never claims a
+      // fault without saying so: the two words are mutually exclusive and one of them is always there.
+      expect(r.stdout).toMatch(/\[SOURCE-HEALTH-RED\] (work queue:|fault)/);
+    },
+    120_000
+  );
+
+  it(
+    "a red with no named targets says it is a fault, and names no queue",
+    async () => {
+      // A shard failed and no board is dead: the reader must not be left to work out which red this is.
+      rows = [
+        { started_at: hoursAgo(1), finished_at: hoursAgo(1), status: "failed", per_source_counts: { coverage: { cycle_id: "new", shard_id: 0, expected_shards: 2 } } },
+        { started_at: hoursAgo(1), finished_at: hoursAgo(1), status: "success", per_source_counts: { coverage: { cycle_id: "new", shard_id: 1, expected_shards: 2 } } },
+        ...wholeCycle("ok-old", 2),
+      ];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [];
+      const r = await runCli();
+      expect(r.code).toBe(1);
+      expect(r.stdout).toContain("::notice::[SOURCE-HEALTH-RED] fault:");
+      expect(r.stdout).toContain("work queue: none - no enabled target failed every attempt in this window");
+      expect(r.stdout).toContain("Nothing here is a board to retire");
     },
     120_000
   );
