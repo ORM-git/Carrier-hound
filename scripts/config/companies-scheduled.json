@@ -89096,13 +89096,6 @@
     "enabled": true
   },
   {
-    "id": "rippling-duku-ai",
-    "name": "Duku AI",
-    "type": "rippling",
-    "target": "duku-ai",
-    "enabled": true
-  },
-  {
     "id": "rippling-mainline",
     "name": "Mainline",
     "type": "rippling",
@@ -110394,13 +110387,6 @@
     "name": "Halcyon",
     "type": "greenhouse",
     "target": "halcyon",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-interwell-health",
-    "name": "Interwell Health",
-    "type": "greenhouse",
-    "target": "interwellhealth",
     "enabled": true
   },
   {
@@ -145341,38 +145327,10 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-exadel",
-    "name": "Exadel",
-    "type": "greenhouse",
-    "target": "externaljobboards",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-speechmatics",
-    "name": "Speechmatics",
-    "type": "greenhouse",
-    "target": "speechmatics",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-ocrolus",
-    "name": "Ocrolus",
-    "type": "greenhouse",
-    "target": "ocrolusinc",
-    "enabled": true
-  },
-  {
     "id": "jazzhr-bankabc",
     "name": "Bank ABC",
     "type": "jazzhr",
     "target": "bankabc",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-whitespace",
-    "name": "Whitespace",
-    "type": "greenhouse",
-    "target": "whitespace",
     "enabled": true
   },
   {
@@ -148246,13 +148204,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-cargado",
-    "name": "Cargado",
-    "type": "ashby",
-    "target": "cargado",
-    "enabled": true
-  },
-  {
     "id": "ashby-category-labs",
     "name": "Category Labs",
     "type": "ashby",
@@ -148516,13 +148467,6 @@
     "name": "Guild.ai",
     "type": "ashby",
     "target": "guild",
-    "enabled": true
-  },
-  {
-    "id": "ashby-healthaxis",
-    "name": "HealthAxis Group, LLC",
-    "type": "ashby",
-    "target": "healthaxis",
     "enabled": true
   },
   {
@@ -154165,13 +154109,6 @@
     "name": "Breakwater Accounting + Advisory",
     "type": "greenhouse",
     "target": "breakwatercorp",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-breezecash",
-    "name": "Breeze",
-    "type": "greenhouse",
-    "target": "breezecash",
     "enabled": true
   },
   {
