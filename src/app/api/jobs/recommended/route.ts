@@ -1560,7 +1560,7 @@ async function getHandler(
       return query.or(negated);
     };
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote" | "countryCodes" | "countrySentinel", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
@@ -1639,7 +1639,10 @@ async function getHandler(
     // on the pool rows afterwards either way - it is the authority, this is only a prefilter. What the omission does
     // cost is rows per read: the query now returns rows the JS filter will drop, so the caller asks for a wider
     // window to keep the page full (overfetchRows). locationEligibilityOmission.test.ts pins both halves.
-    if (isEligibilityActive && eligibilityCodes.length > 0 && !omitEligibility) {
+    // The codes arm of the split country read carries no prefilter: on that subset the OR is a tautology (see the
+    // country-arm branch above), so asking for it would only re-add the unindexable disjunction to a read that does
+    // not need it.
+    if (isEligibilityActive && eligibilityCodes.length > 0 && !omitEligibility && countryArm !== "countryCodes") {
       query = query.or(eligibilitySubset
         ? eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)
         : eligibilityOrFilter(eligibilityCodes, eligibilityNames));
@@ -1683,9 +1686,22 @@ async function getHandler(
       // keeps the single or(), which the planner answers with a seq scan.
       const splitArms = countryArm ? savedCountriesSplitArms(savedCodes, equalityOnly) : null;
       if (splitArms) {
-        query = countryArm === "country"
-          ? query.in("country_code", splitArms.countryCodes)
-          : query.or(splitArms.remoteClause);
+        // 27 Dec 2026: the country arm is read as two disjoint equality arms when the eligibility prefilter is on.
+        // `eligibilityOrFilter` contains `country_code.eq.<c>` for every eligibility code, so on the codes half of
+        // this in-list the prefilter is a TAUTOLOGY - dropping it there cannot change a row by construction, not by
+        // sample - and only the sentinel half (XX, UNKNOWN, ALL, WW) still needs it. The two in-lists partition the
+        // one in-list, so their union is the same row set the single read returned, while the codes half is served
+        // by the country index in list order instead of being walked because of an OR no index can serve.
+        const codeMembership = (code: string) => eligibilityCodes.includes(code);
+        if (countryArm === "countryCodes") {
+          query = query.in("country_code", splitArms.countryCodes.filter(codeMembership));
+        } else if (countryArm === "countrySentinel") {
+          query = query.in("country_code", splitArms.countryCodes.filter((c) => !codeMembership(c)));
+        } else {
+          query = countryArm === "country"
+            ? query.in("country_code", splitArms.countryCodes)
+            : query.or(splitArms.remoteClause);
+        }
       } else {
         const savedClause = savedCountriesOrClause(savedCodes, equalityOnly);
         if (savedClause) query = query.or(savedClause);
@@ -2564,7 +2580,42 @@ async function getHandler(
       // full pool the remote arm can only contribute rows NEWER than the country arm's oldest row. Reading that bounded arm
       // returns every row that can still enter the pool, and the reader stops paying 1.5s for an unbounded arm whose rows
       // would be cut anyway. Measured cost of the wait: the hedge fires at 1,500ms and the page still spends 2.6-3.3s.
-      const countryPromise = readArm("country");
+      // 27 Dec 2026, the split country read. Measured live on the production corpus: the country arm with the
+      // eligibility prefilter answers in 586ms but the same shape unbounded answered HTTP 500 after 15.3s, because
+      // `remote_eligibility.eq.worldwide` (and the country/location ILIKEs beside it) have no index, so the planner
+      // cannot drive the read from the country index and walks the table. The prefilter cannot simply be dropped -
+      // it is a filter BEFORE the limit, so dropping it fills the window with ineligible rows and evicts eligible
+      // ones (measured: 1000 eligible in a 1000-row window with it, 808 without, 192 ids each way). It can be split:
+      // on the saved codes the prefilter is a tautology, so those rows are read with no prefilter at all, and only
+      // the sentinel codes keep it. Same rows, by construction, and the big half is index-served.
+      const countrySplitCodes = strictPoolArms && !eligibilityOmitted && isEligibilityActive && eligibilityCodes.length > 0
+        ? {
+            codes: strictPoolArms.countryCodes.filter((c) => eligibilityCodes.includes(c)),
+            sentinels: strictPoolArms.countryCodes.filter((c) => !eligibilityCodes.includes(c)),
+          }
+        : null;
+      // A split with an empty half is not a partition: fall back to the single arm rather than send an empty in-list.
+      const countrySplit = countrySplitCodes && countrySplitCodes.codes.length > 0 && countrySplitCodes.sentinels.length > 0 ? countrySplitCodes : null;
+      const readCountryArm = (postedAfter?: string) => {
+        if (!countrySplit) return readArm("country", postedAfter);
+        const armStart = Date.now();
+        serverTiming.push(`countryArmStart;dur=${armStart - strictStart}`);
+        serverTiming.push(`countrySplit;desc="codes=${countrySplit.codes.join("+")},sentinels=${countrySplit.sentinels.join("+")}"`);
+        const readHalf = (arm: "countryCodes" | "countrySentinel") =>
+          Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, postedAfter, arm, poolIntent, false, undefined, false, false, 0))
+            .catch((err: any) => ({ data: null, error: err }));
+        // Both halves are needed: a half that fails would silently drop its rows, which is the one thing this change
+        // must not do. The error travels out and the route degrades the way it already does for a failed arm.
+        return Promise.all([readHalf("countryCodes"), readHalf("countrySentinel")]).then(([a, b]: any[]) => {
+          serverTiming.push(`countryArm;dur=${Date.now() - armStart}`);
+          if (a?.error) return { data: null, error: a.error };
+          if (b?.error) return { data: null, error: b.error };
+          // mergePoolArms restores the list's own order (posted_at DESC NULLS LAST, id DESC) and dedupes, so the
+          // merged half-pool is the same ordered list the single read produced, cut to the same bound.
+          return { data: mergePoolArms([a?.data || [], b?.data || []], poolRowCount), error: null };
+        });
+      };
+      const countryPromise = readCountryArm();
       // The eager remote read is not awaited on the bounded path, so its rejection has to be observed HERE. Before this
       // change `Promise.all` observed both rejections; without the catch an unhandled rejection throws in Node 22 by
       // default, on the route that 503'd tonight (23 Dec, keeper). The catch turns it into the error object the thin path
