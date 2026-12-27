@@ -34,6 +34,8 @@ function isBuiltEvidence(value: SourceRunEvidenceInput | FetchEvidence): value i
 
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
 let fetchEvidenceDisabled = false;
+/** Set when the cross-lane claim call degraded, so the run's own row cannot read as clean. */
+let claimsDegradedNote: string | null = null;
 const FETCH_EVIDENCE_RPC_TIMEOUT_MS = 10_000;
 /**
  * Accepts the evidence object already built (26 Dec 2026): the disappearance guard reads the SAME object's
@@ -113,7 +115,7 @@ import {
 import { extendedExpiresAt } from './utils/expiresAt';
 import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
 import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../src/lib/jobs/highVolumeEnrichment';
-import { claimSources, releaseSources, sourceClaimsEnabled } from './ingest/sourceClaims';
+import { claimSources, releaseSources, sourceClaimsEnabled, recordClaimsDegraded } from './ingest/sourceClaims';
 import {
   boardCompanySlug,
   isEmployerAtsSourceType,
@@ -4294,6 +4296,7 @@ export async function recordIngestRun(
       runRecord.blocked_boards = blockedForRow;
     }
     const degradedNotes: string[] = [];
+    if (claimsDegradedNote) degradedNotes.push(claimsDegradedNote);
     if (schemaDetectionError) degradedNotes.push(`schema detection failed: ${schemaDetectionError}`);
     for (const [feature, reason] of degradedFeatures) degradedNotes.push(`${feature}: ${reason}`);
     if (degradedNotes.length > 0) {
@@ -5775,6 +5778,20 @@ async function main() {
     const requested = sources.map((src) => buildSourceId(src.type, src.target));
     const claim = await claimSources(supabase, requested, claimRunId);
     claimedIds = Array.from(claim.claimed);
+    if (claim.degraded) {
+      // Two surfaces, because a degraded claim looks exactly like a healthy run from the outside: a durable row the
+      // health read counts by job_type, and a note on this run's own row so the run cannot claim to be clean.
+      const recorded = await recordClaimsDegraded(supabase, {
+        runId: claimRunId,
+        boards: requested.length,
+        reason: 'claim function unavailable or answered unusably',
+        startedAt: new Date(startTime).toISOString(),
+      });
+      claimsDegradedNote =
+        `source claims degraded: ${requested.length} board(s) fetched unclaimed` +
+        (recorded ? '' : ' (degraded row not written)');
+      console.log(`   \u{1F512} [Source Claims] degraded; ${recorded ? 'cron_run_logs row written' : 'cron_run_logs row NOT written'}`);
+    }
     if (claim.heldByOtherLane > 0 || claim.degraded) {
       console.log(
         `   \u{1F512} [Source Claims] ${claim.claimed.size}/${requested.length} board(s) claimed, ` +

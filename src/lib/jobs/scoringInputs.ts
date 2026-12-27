@@ -15,11 +15,12 @@
  * this file is the gate.
  */
 
-import { extractJobExperience } from "@/lib/jobs/jobExperience";
+import { statedMinExperienceYears } from "@/lib/jobs/jobFacts";
 import { extractSkillsFromJob, type StandardJobScoringInput } from "@/lib/matcher/scoring";
 
-/** Bumped when the derivation changes. A stored object with another version is re-derived, never read as-is. */
-export const SCORING_INPUTS_VERSION = 1;
+/** Version for new writes. Reads and ordinary ingest still accept v1; this is not a backfill. */
+export const SCORING_INPUTS_VERSION = 2;
+const LEGACY_SCORING_INPUTS_VERSION = 1;
 
 /** A body shorter than this cannot state a requirement, and a row that cannot be derived stays null. */
 export const SCORING_INPUTS_MIN_BODY = 60;
@@ -42,14 +43,14 @@ export interface ScoringInputs {
    * The trimmed body length this value was derived from, when the writer knew it.
    *
    * Absent on every value written before 18 Dec, and absent is not zero: without it there is no way to tell a body
-   * from a snippet, so a value carrying no `from` is never derived again. The version is NOT bumped for it, because
-   * the derivation itself has not changed - bumping would throw away 500k correct values and put every scored row back
-   * on its text for a field only the writer reads.
+   * from a snippet, so a value carrying no `from` is never derived again. The field was added without a version change.
    */
   from?: number;
 }
 
-export type ScoringInputSource = Pick<StandardJobScoringInput, "title" | "description" | "skills" | "category">;
+export type ScoringInputSource = Pick<StandardJobScoringInput, "title" | "description" | "skills" | "category">
+  & Partial<Pick<NonNullable<Parameters<typeof statedMinExperienceYears>[0]>,
+    "experience_years_min" | "experience_years_max" | "min_experience_years" | "max_experience_years">>;
 
 /**
  * Derive both inputs from a row's text, exactly as the scorer would read them.
@@ -65,11 +66,18 @@ export function deriveScoringInputs(row: ScoringInputSource): ScoringInputs {
     skills: row.skills,
     category: row.category,
   } as StandardJobScoringInput);
-  const years = extractJobExperience({ title: row.title, description: row.description ?? "" });
+  // The facts the feed's own row carries, nothing more. The years pair is forwarded because the pool selects it; the
+  // display string `experience` is not, because the pool never carries it, so a value derived from one would disagree
+  // with the score the same row gets in the feed. A previously derived requiredYearsMin is deliberately not a source.
+  const requiredYearsMin = statedMinExperienceYears({
+    title: row.title, description: row.description,
+    experience_years_min: row.experience_years_min, experience_years_max: row.experience_years_max,
+    min_experience_years: row.min_experience_years, max_experience_years: row.max_experience_years,
+  });
   return {
     v: SCORING_INPUTS_VERSION,
     skills,
-    requiredYearsMin: years.requiredYearsMin,
+    requiredYearsMin,
     from: (row.description ?? "").trim().length,
   };
 }
@@ -98,7 +106,7 @@ export function bodyGrewMaterially(fromChars: number, nextChars: number): boolea
  * Whether a stored value may be derived again, given the length of the body in hand now.
  *
  * A value with no `from` cannot be judged, so it is never derived again - the pre-18-Dec values keep exactly the
- * behaviour they have today, which is the point of not bumping the version.
+ * behaviour they have today even after the write version changes.
  */
 export function shouldRederiveScoringInputs(stored: ScoringInputs, bodyChars: number): boolean {
   if (stored.from === undefined) return false;
@@ -150,20 +158,20 @@ export function scoringInputsForLateBody(
 /**
  * Read a stored value, or null when it cannot be trusted.
  *
- * Anything that is not this version, or not the shape, reads as absent and the row falls back to its text. That is
- * what makes a derivation change safe: bump the version and every stored row is ignored until it is re-derived.
+ * Accept v1 and v2 so the years parser change neither discards a stored value on read nor schedules a rewrite on ingest.
+ * An unknown version or invalid shape still reads as absent. Existing values are not silently retagged.
  */
 export function readScoringInputs(value: unknown): ScoringInputs | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<ScoringInputs>;
-  if (candidate.v !== SCORING_INPUTS_VERSION) return null;
+  if (candidate.v !== SCORING_INPUTS_VERSION && candidate.v !== LEGACY_SCORING_INPUTS_VERSION) return null;
   if (!Array.isArray(candidate.skills) || candidate.skills.some((s) => typeof s !== "string")) return null;
   const years = candidate.requiredYearsMin;
   if (!(years === null || (typeof years === "number" && Number.isFinite(years)))) return null;
   const from = candidate.from;
   const carriedFrom = typeof from === "number" && Number.isFinite(from) && from >= 0 ? Math.floor(from) : undefined;
   return {
-    v: SCORING_INPUTS_VERSION,
+    v: candidate.v,
     skills: candidate.skills.slice(),
     requiredYearsMin: years,
     ...(carriedFrom === undefined ? {} : { from: carriedFrom }),
