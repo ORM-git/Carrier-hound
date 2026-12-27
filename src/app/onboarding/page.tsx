@@ -163,21 +163,24 @@ function OnboardingPageInner() {
     let isMounted = true;
     // A read that never answers does not throw, so only a timer can end the load screen for it.
     const deadline = setTimeout(() => setCheckFailed(true), CHECK_DEADLINE_MS);
+    let refused = false;
+    // A new document, not a route change. When the server still accepts the session it sends /login back to this
+    // address, and a route change to the page that is already open does nothing: the load screen stayed for ever.
+    const goToSignIn = () => {
+      if (window.sessionStorage.getItem(SIGN_IN_SENT_KEY)) {
+        setCheckFailed(true);
+        return;
+      }
+      window.sessionStorage.setItem(SIGN_IN_SENT_KEY, "1");
+      hardNavigate(signInHref);
+    };
     getAuthUser().then(async (user) => {
       if (!isMounted) return;
       if (!user) {
-        // A new document, not a route change. When the server still accepts the session it sends /login back to this
-        // address, and a route change to the page that is already open does nothing: the load screen stayed for ever.
-        if (window.sessionStorage.getItem(SIGN_IN_SENT_KEY)) {
-          setCheckFailed(true);
-          return;
-        }
-        window.sessionStorage.setItem(SIGN_IN_SENT_KEY, "1");
-        hardNavigate(signInHref);
+        goToSignIn();
         return;
       }
 
-      window.sessionStorage.removeItem(SIGN_IN_SENT_KEY);
       setUserId(user.id);
 
       try {
@@ -185,6 +188,15 @@ function OnboardingPageInner() {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.access_token) {
           setAuthToken(session.access_token);
+          // Row 417: the user above can come from this device alone, so a session that the server had ended opened the
+          // questions and Finish refused them. The token is passed in, so this takes no lock and holds no read below;
+          // a slow or failed answer changes nothing, only a refusal does.
+          void (async () => {
+            const { error } = await supabase.auth.getUser(session.access_token);
+            if (!isMounted || !(error?.status === 401 || error?.status === 403 || error?.name === "AuthSessionMissingError")) return;
+            refused = true;
+            goToSignIn();
+          })().catch(() => {});
         }
 
         const isCompleted = await checkAccountOnboardingCompleted(supabase, user.id, { readTombstones: false });
@@ -197,6 +209,7 @@ function OnboardingPageInner() {
           getCandidateProfile(user.id).catch(() => null),
           fetchOnboardingResumePresence(user.id).catch(() => null),
         ]);
+        if (refused) return;
         // Whether to bounce and whether to open on the stored file are one decision, exported so it can be tested
         // without mounting this page (row 405; see decideStoredResumeStep).
         const storedResume = decideStoredResumeStep({
@@ -258,7 +271,8 @@ function OnboardingPageInner() {
       } catch (err) {
         console.warn("Could not load initial onboarding preferences:", err);
       } finally {
-        if (isMounted) {
+        if (isMounted && !refused) {
+          window.sessionStorage.removeItem(SIGN_IN_SENT_KEY);
           setCheckingAuth(false);
         }
       }
