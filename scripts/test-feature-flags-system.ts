@@ -33,7 +33,8 @@ check("snapshot returns an entry for every registered flag", Object.keys(default
 // The invariant is the same one scripts/test-flags-registry.ts asserts; keep the two in step.
 check("all default flag values evaluate to false except the named ship-on flags",
   FLAGS.every((f) => defaultSnapshot[f.envVar] === SHIP_ON_FLAGS.some((s) => s.envVar === f.envVar)));
-// Four, not three, since 26 Dec 2026 (CM_EXCLUDED_SKILLS_KEYS). Kept in step with scripts/test-flags-registry.ts.
+// Three. It was four from 26 to 27 Dec 2026, while CM_EXCLUDED_SKILLS_KEYS was on the list; that entry put an
+// undecided filter in front of every reader and was reverted. Kept in step with scripts/test-flags-registry.ts.
 check("the ship-on list is named, small and reasoned",
   SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 4 && SHIP_ON_FLAGS.every((f) => f.reason.trim().length >= 20));
 

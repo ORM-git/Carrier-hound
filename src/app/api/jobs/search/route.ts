@@ -832,10 +832,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // The keys are gated on their own variable (25 Dec 2026), not on the RPC's: this route never calls that RPC - it
     // filters the rows it already fetched - so gating the keys on it made a shipped filter inert while protecting
     // nothing.
-    // 26 Dec 2026: ON by default now. The shipped-OFF default is what left the control in the drawer doing nothing in
-    // production. And the second half of the old sentence was wrong: `CM_EXCLUDED_SKILLS_RPC` gates nothing at
-    // runtime - its only reader in the tree was the flag registry's own test - so it is gone from the registry and
-    // `CM_EXCLUDED_SKILLS_KEYS` is the one variable, and only an explicit 0/false turns the filter off.
+    // 27 Dec 2026: OFF unless `CM_EXCLUDED_SKILLS_KEYS` is exactly "1". It shipped ON when unset for one day, and that
+    // put the filter in front of every reader without anyone deciding it. `CM_EXCLUDED_SKILLS_RPC` gates nothing at
+    // runtime - no runtime code ever read it - and is gone from the registry, so this is the one variable.
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsKeysEnabled(getRuntimeEnv(EXCLUDED_SKILLS_KEYS_FLAG, cfEnv)) ? excludedParse.keys : [];
     // The throw that made this route answer 500 for any excludedSkills value on 14 Dec (ef04af16) was never
