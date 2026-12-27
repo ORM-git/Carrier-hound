@@ -8479,6 +8479,11 @@ describe("the ranked pool hands the walk to the tail without restarting it", () 
     // early" - which is how its first version went green on a blank page.
     const previousPoolRows = process.env.RECOMMENDED_POOL_ROWS;
     process.env.RECOMMENDED_POOL_ROWS = "20";
+    // The tail lives behind this flag: tailOn = dbTail = RECOMMENDED_FILTERED_DB_PAGING === "1" (route.ts:1298). Every
+    // other cell that exercises this path sets it; this one did not, which is why four cuts could change code the
+    // request never reached and the walk always ended at the pool.
+    const previousDbTail = process.env.RECOMMENDED_FILTERED_DB_PAGING;
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     try {
     const corpus = generateTestCorpus(45);
     corpus.forEach((j: any, i: number) => {
@@ -8518,6 +8523,8 @@ describe("the ranked pool hands the walk to the tail without restarting it", () 
     } finally {
       if (previousPoolRows === undefined) delete process.env.RECOMMENDED_POOL_ROWS;
       else process.env.RECOMMENDED_POOL_ROWS = previousPoolRows;
+      if (previousDbTail === undefined) delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
+      else process.env.RECOMMENDED_FILTERED_DB_PAGING = previousDbTail;
     }
   }, 40000);
 });
