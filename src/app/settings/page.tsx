@@ -80,9 +80,11 @@ function SettingsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const isPendingQuery = searchParams.get("state") === "deletion_pending";
-  const initialTab = searchParams.get("tab") || (isPendingQuery ? "privacy" : "preferences");
+  // A link to the removed Notifications tab (?tab=notifications) lands on preferences rather than nowhere.
+  const requestedTab = searchParams.get("tab");
+  const initialTab = requestedTab && requestedTab !== "notifications" ? requestedTab : (isPendingQuery ? "privacy" : "preferences");
 
-  const [activeTab, setActiveTab] = useState<"preferences" | "notifications" | "billing" | "privacy">(
+  const [activeTab, setActiveTab] = useState<"preferences" | "billing" | "privacy">(
     initialTab as any
   );
   const [isDeletionPending, setIsDeletionPending] = useState(isPendingQuery);
@@ -462,7 +464,7 @@ function SettingsPageInner() {
             Settings
           </h1>
           <p className="text-[15.5px] text-[#636E93] mt-1.5">
-            Manage your target preferences, notifications, billing, and privacy controls.
+            Manage your target preferences, billing, and privacy controls.
           </p>
         </div>
 
@@ -518,7 +520,6 @@ function SettingsPageInner() {
         <div className="mt-4 flex gap-1 p-1 rounded-full bg-[#F2F5FD] w-full overflow-x-auto" role="tablist" aria-label="Settings sections">
           {[
             { id: "preferences", label: "Profile & Preferences" },
-            { id: "notifications", label: "Notifications" },
             { id: "billing", label: "Billing & Plans" },
             { id: "privacy", label: "Privacy & Data" },
           ].map((t) => {
@@ -734,19 +735,6 @@ function SettingsPageInner() {
         {/* ========================================================================= */}
         {/* TAB 2: NOTIFICATIONS                                                      */}
         {/* ========================================================================= */}
-        {activeTab === "notifications" && (
-          <div className="mt-3.5 bg-white rounded-[24px] p-6 sm:p-7 border border-[#E1E7F3] space-y-6">
-            <h2 className="text-[20px] font-bold tracking-[-0.03em] text-[#0B1437]">
-              Notification Preferences
-            </h2>
-
-            {/* The AI matching digest opt-in is intentionally not offered; stored choices are kept as-is. */}
-            <div className="rounded-2xl bg-[#F5F6F9] p-[18px] text-center">
-              <p className="text-sm font-semibold text-[#414D73]">There are no notification settings to manage right now.</p>
-            </div>
-          </div>
-        )}
-
         {/* ========================================================================= */}
         {/* TAB 3: BILLING                                                            */}
         {/* ========================================================================= */}
