@@ -332,7 +332,9 @@ describe("blocked boards: the count on the row the gate never read", () => {
     expect(freshAlone.status).toBe("no_data");
   });
 
-  it("blocked boards fail the gate and alert, naming what was lost", () => {
+  // Owner, 28 Dec 2026: a bot challenge is a condition of the world, not a failure of our sweep. It is named and
+  // reported - and it does not fail the run on its own, because an always-red gate carries no information.
+  it("blocked boards are named in a notice and do not fail the gate", () => {
     const reading = evaluateBlockedBoards([
       run({
         per_source_counts: {
@@ -342,10 +344,10 @@ describe("blocked boards: the count on the row the gate never read", () => {
       }),
     ]);
     const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), blockedBoards: reading });
-    expect(d.exitCode).toBe(1);
-    expect(d.alert?.kind).toBe("degraded");
-    expect(d.alert?.summary).toContain("32 board(s) were turned away");
-    expect(d.alert?.summary).toContain("TrustLayer");
+    expect(d.exitCode).toBe(0);
+    expect(d.alert).toBeUndefined();
+    expect(d.warnings?.join(" ")).toContain("32 board(s) were turned away");
+    expect(d.warnings?.join(" ")).toContain("TrustLayer");
   });
 
   // Observed 21 Dec: the newest completed row was a python shard cycle (50788454007-python) whose rows carry no
@@ -378,11 +380,12 @@ describe("blocked boards: the count on the row the gate never read", () => {
       skippedCycles: 1,
     });
     const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), blockedBoards: reading });
-    expect(d.exitCode).toBe(1);
-    expect(d.alert?.summary).toContain("27 board(s) were turned away");
+    expect(d.exitCode).toBe(0);
+    expect(d.alert).toBeUndefined();
+    expect(d.warnings?.join(" ")).toContain("27 board(s) were turned away");
     // The count must never read as a fact about the last fire.
-    expect(d.alert?.summary).toContain("50788454007-python");
-    expect(d.alert?.summary).toContain("not the last fire's");
+    expect(d.warnings?.join(" ")).toContain("50788454007-python");
+    expect(d.warnings?.join(" ")).toContain("not the last fire's");
   });
 
   it("a newer cycle that can answer is read with no fallback note", () => {

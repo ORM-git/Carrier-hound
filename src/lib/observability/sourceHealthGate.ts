@@ -55,6 +55,14 @@ export interface SourceHealthGateDecision {
   exitCode: 0 | 1 | 2;
   /** Amber record, printed with ::notice::. Never a failure on its own. */
   notice?: string;
+  /**
+   * Visible, non-failing lines, printed with ::warning:: (agent decision, 28 Dec 2026).
+   *
+   * A refusal belongs here rather than in `notice` because a notice is easy to filter out: a reader looking at the
+   * run's annotations and summary has to see that boards were turned away, or we stop counting them. A warning shows
+   * in both and fails nothing, which is exactly the level - visible to a person, invisible to a gate.
+   */
+  warnings?: string[];
   /** The line the log shows when the gate fails. */
   error?: string;
   /** The alert to attempt. Absent means no alert is attempted at all. */
@@ -72,6 +80,19 @@ function fallbackNote(b: BlockedBoardsReading): string {
     `${fb.cycleId ?? "standalone"}, finished ${fb.asOf}), so this count is that older cycle's, not the last fire's`
   );
 }
+
+export const blockedBoardsNotice = (b: BlockedBoardsReading): string => {
+    const named = b.boards.slice(0, 8).map((board) => `${board.name} (${board.type}${board.reason ? `: ${board.reason}` : ""})`);
+    const more = b.boards.length > named.length ? ` and ${b.boards.length - named.length} more` : "";
+    // "the newest completed cycle" is only true when it is the one that answered. When the newest could not, the line
+    // names the cycle it did read and how old that is, so the count is never read as a fact about the last fire.
+    return (
+      `${b.count} board(s) were turned away by a bot challenge in the newest completed cycle` +
+      (named.length ? `: ${named.join(", ")}${more}` : "") +
+      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})` +
+      fallbackNote(b)
+    );
+  };
 
 function freshnessParts(freshness: SourceFreshnessResult): string {
   return [
@@ -132,14 +153,28 @@ export function splitMaintenanceFailures(reading: CronRunReading | undefined): {
 export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHealthGateDecision {
   const { pruned, maintenance } = splitMaintenanceFailures(input.cronRuns);
   const decision = decideSourceHealthGateCore({ ...input, cronRuns: pruned });
-  if (maintenance.length === 0) return decision;
-  const note =
-    "maintenance sub-step failed, not a verdict: " +
-    maintenance
-      .map((m) => `${m.jobType} (started ${m.startedAt}${m.error ? `: ${m.error}` : ""})`)
-      .join(", ") +
-    " - the cron treats it as non-fatal, and the board judgement below still ran";
-  return { ...decision, notice: [note, decision.notice].filter(Boolean).join("; ") };
+  const notes: string[] = [];
+  if (maintenance.length > 0) {
+    notes.push(
+      "maintenance sub-step failed, not a verdict: " +
+        maintenance
+          .map((m) => `${m.jobType} (started ${m.startedAt}${m.error ? `: ${m.error}` : ""})`)
+          .join(", ") +
+        " - the cron treats it as non-fatal, and the board judgement below still ran"
+    );
+  }
+  // A bot challenge is a condition of the world, not a failure of our sweep (agent decision, 28 Dec 2026). A host that turns us
+  // away is named, counted and reported - and it no longer fails the run on its own: a gate that is red for something
+  // nobody on this side controls is always red, and an always-red gate carries no information. A real fault beside it
+  // keeps its exit code; this only stops the challenge from being one.
+  const warnings: string[] = [];
+  if (input.blockedBoards?.status === "blocked") warnings.push(blockedBoardsNotice(input.blockedBoards));
+  if (notes.length === 0 && warnings.length === 0) return decision;
+  return {
+    ...decision,
+    notice: [...notes, decision.notice].filter(Boolean).join("; ") || undefined,
+    warnings: warnings.length ? [...(decision.warnings ?? []), ...warnings] : decision.warnings,
+  };
 }
 
 function decideSourceHealthGateCore(input: SourceHealthGateInput): SourceHealthGateDecision {
@@ -184,18 +219,6 @@ function decideSourceHealthGateCore(input: SourceHealthGateInput): SourceHealthG
   // Two independent red signals, assembled rather than ranked: a cron job that failed and an ingest cycle that lost
   // boards are different problems, and the person reading the alert should not have to guess which one fired. Each
   // part is labelled with its source only when both are present, so a single signal reads exactly as it did before.
-  const blockedSummary = (b: BlockedBoardsReading): string => {
-    const named = b.boards.slice(0, 8).map((board) => `${board.name} (${board.type}${board.reason ? `: ${board.reason}` : ""})`);
-    const more = b.boards.length > named.length ? ` and ${b.boards.length - named.length} more` : "";
-    // "the newest completed cycle" is only true when it is the one that answered. When the newest could not, the line
-    // names the cycle it did read and how old that is, so the count is never read as a fact about the last fire.
-    return (
-      `${b.count} board(s) were turned away by a bot challenge in the newest completed cycle` +
-      (named.length ? `: ${named.join(", ")}${more}` : "") +
-      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})` +
-      fallbackNote(b)
-    );
-  };
   const cronSummary = (c: CronRunReading): string =>
     `cron job(s) failed: ` +
     c.failures
@@ -227,7 +250,6 @@ function decideSourceHealthGateCore(input: SourceHealthGateInput): SourceHealthG
 
   const degradedParts: string[] = [];
   if (input.watchdog?.status === "fired") degradedParts.push(watchdogSummary(input.watchdog));
-  if (input.blockedBoards?.status === "blocked") degradedParts.push(blockedSummary(input.blockedBoards));
   if (input.cronRuns?.status === "failed") degradedParts.push(cronSummary(input.cronRuns));
   if (degradedParts.length > 0) {
     const summary =
@@ -370,7 +392,7 @@ export interface SourceHealthRedInput {
 }
 
 export interface SourceHealthRed {
-  kind: "none" | "work-queue" | "fault" | "fault-and-queue";
+  kind: "none" | "queue-only" | "fault" | "fault-and-queue";
   /** The one line to print. Empty when the run is green. */
   line: string;
 }
@@ -397,7 +419,7 @@ export function classifySourceHealthRed(input: SourceHealthRedInput): SourceHeal
     };
   }
   return {
-    kind: "work-queue",
-    line: `[SOURCE-HEALTH-RED] work queue: ${queue}. The sweep itself passed; this is a retirement queue, not a fault.`,
+    kind: "queue-only",
+    line: `[SOURCE-HEALTH-QUEUE] ${queue}. The sweep itself passed; this is a retirement queue, not a fault.`,
   };
 }
