@@ -449,7 +449,19 @@ export default function JobsProductTour({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isActive, handleKeyDown]);
 
-  if (!isActive || !activeStep || (!targetRect && !unanchoredStep)) return null;
+  const onScreen = isActive && Boolean(activeStep) && Boolean(targetRect || unanchoredStep);
+  // The filter bar stays usable while the tour is up: it goes above the tour's click layer (45) and stays under the dim,
+  // the ring and the card (50), so nothing looks different. The bar is the only reader of this token.
+  useEffect(() => {
+    if (!onScreen) return;
+    const root = document.documentElement.style;
+    root.setProperty("--cm-z-sticky", "46");
+    return () => {
+      root.removeProperty("--cm-z-sticky");
+    };
+  }, [onScreen]);
+
+  if (!onScreen || !activeStep) return null;
 
   const isLastStep = currentStepIndex >= availableSteps.length - 1;
   const padding = 6;
@@ -568,6 +580,9 @@ export default function JobsProductTour({
   })();
 
   return (
+    <>
+    {/* Takes the clicks on the page behind the tour. A layer of its own, so the filter bar can sit between it and the card. */}
+    <div data-tour-click-layer="true" aria-hidden="true" className="fixed inset-x-0 bottom-0 top-14 z-[45]" />
     <div
       role="dialog"
       aria-label="Guided Product Tour"
@@ -576,7 +591,7 @@ export default function JobsProductTour({
       // pointer and the page read as an empty, dimmed feed. The header is 56px (top-14): the overlay now starts below
       // it, so the nav stays tappable throughout the tour. aria-modal follows that - it is no longer a trap.
       aria-modal="false"
-      className="fixed inset-x-0 bottom-0 top-14 z-50 pointer-events-auto"
+      className="fixed inset-x-0 bottom-0 top-14 z-50 pointer-events-none"
     >
       {/* Target spotlight cutout - none when the tour had nothing to anchor on. */}
       {spotlight && (
@@ -599,7 +614,7 @@ export default function JobsProductTour({
         ref={cardRef}
         role="region"
         aria-live="polite"
-        className="fixed z-50 bg-white rounded-2xl shadow-2xl border border-slate-200/90 p-5 w-full flex flex-col transition-all duration-300 ease-out"
+        className="pointer-events-auto fixed z-50 bg-white rounded-2xl shadow-2xl border border-slate-200/90 p-5 w-full flex flex-col transition-all duration-300 ease-out"
         style={{
           width: `${cardWidth}px`,
           top: `${cardTop}px`,
@@ -681,5 +696,6 @@ export default function JobsProductTour({
         </div>
       </div>
     </div>
+    </>
   );
 }
