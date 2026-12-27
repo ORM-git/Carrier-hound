@@ -154,8 +154,16 @@ export interface AdvancedCapabilities {
    */
   /**
    * Title-based exclusions (IC/manager via the title rule, staffing agencies via the curated company list) are
-   * applied: owner gate + service key. Measured live on 12 Dec - roleTrack=manager returns only manager-titled
-   * rows, roleTrack=ic returns none - so this one is true when its gate is.
+   * applied: owner gate + service key + PREFERENCE_EXCLUSIONS_ENABLED=true. What decides the behaviour is the rule
+   * itself - MANAGER_TITLE_ILIKE and IC_TITLE_ILIKE in jobs/preferenceExclusions.ts - not a measurement of live rows.
+   *
+   * The line here used to read "measured live on 12 Dec - roleTrack=manager returns only manager-titled rows,
+   * roleTrack=ic returns none". That claim was false, and it was false by the same afternoon: run against twelve real
+   * sales-heavy titles, five classify as ic (Sales Development Representative, Enterprise Account Executive,
+   * NA Enterprise Expansion Account Executive, Enterprise Advertising Sales, Partnership Assistant) and five as
+   * manager. The IC list gained its go-to-market, retail, healthcare and service families at 56b27e672 (13 Dec 15:07),
+   * so an empty result from before that says nothing about the rule now. This flag is true when its gate is true; the
+   * predicate is what keeps the behaviour correct, and a live sample cannot stand in for it.
    */
   titleExclusions: boolean;
   /**
