@@ -2796,6 +2796,10 @@ function JobsPageInner() {
             // rather than "couldn't load more". The throw stays because it is the loader's only way to say "pause
             // here and offer Retry at this cursor" - it is control flow, and the error reporter no longer sees it.
             setLoadMoreFailureReason(res.failureReason ?? null);
+            if (res.error === "degraded" && res.failureReason === "search-deadline") {
+              // No new page was served. Keep the current rows and cursor, and show the named Retry state below them.
+              throw new Error("degraded");
+            }
             if (res.error === "degraded" && !res.failureReason) {
               // No named read: the answer is the read running out of budget. The notice above the list says which
               // fallback it was, and this is not a client error, so the throw carries the bare name and the reporter
