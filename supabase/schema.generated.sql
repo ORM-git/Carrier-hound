@@ -20258,3 +20258,9 @@ create index if not exists ingest_runs_finished_completed_idx
 comment on index public.ingest_runs_finished_completed_idx is
   'Newest completed ingest for the radar freshness gate (src/lib/jobs/ingestFreshness.ts). Partial on the same predicate the query uses, so the ordering is an index walk with no sort. Measured before: seq scan + top-N heapsort, 1.452 ms, 166 buffers at 1,613 rows on 27 Dec 2026.';
 
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone). The index is additive: dropping it
+-- returns the planner to the seq scan measured above, and nothing else changes.
+--   drop index if exists public.ingest_runs_finished_completed_idx;
+-- ============================================================================
+
