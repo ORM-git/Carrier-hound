@@ -1,5 +1,6 @@
 import { LruCache } from "../src/lib/cache/lru";
 import { deadlockRetryDelayMs, isDeadlockError } from '../src/lib/jobs/deadlock';
+import { INGEST_SWEEP_BUCKET } from '../src/lib/jobs/expiryReason';
 import {
   BOARD_SELF_HEAL_FLAG,
   carryForward,
@@ -905,6 +906,12 @@ let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 /** True when ingest_runs carries total_failed/total_warnings/blocked_boards (migration 20261221a). */
 let hasRunSummaryColumns = false;
+/**
+ * True when jobs carries expired_at and expiry_reason (migration 20261225c, 27 Dec 2026). Probed, not assumed: the
+ * stamp rides in the same update that expires a row, so a database without the columns would reject the whole PATCH
+ * and the board sweep would stop expiring anything at all - the opposite of what a stamp is for.
+ */
+let hasExpiryStampColumns = false;
 // jobs.category_source / category_model_version: present in production since 14 Dec, probed like every other optional
 // column so a deployment without them keeps writing.
 let hasCategoryProvenanceColumns = false;
@@ -1081,6 +1088,10 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       const { error: secErr } = await supabase.from('job_descriptions').select('sections').limit(1);
       hasDescriptionSectionsColumn = !secErr;
     }
+
+    // Migration 20261225c. Read beside the others so the stamp is written only where it can be.
+    const { error: expiryStampErr } = await supabase.from('jobs').select('expired_at, expiry_reason').limit(1);
+    hasExpiryStampColumns = !expiryStampErr;
 
     const { error: runsErr } = await supabase.from('ingest_runs').select('id').limit(1);
     hasIngestRunsTable = !runsErr;
@@ -1615,7 +1626,7 @@ export async function expireDisappeared(
     const chunk = toExpire.slice(i, i + INGEST_DB_CHUNK);
     const { error } = await supabase
       .from('jobs')
-      .update({ is_active: false, status: 'expired', expires_at: now })
+      .update({ is_active: false, status: 'expired', expires_at: now, ...expiryStamp(now) })
       .in('id', chunk);
     if (!error) expired += chunk.length;
   }
@@ -1686,10 +1697,31 @@ export async function readActiveBoardRows(
 }
 
 /**
+ * The stamp that rides in the same update that expires a row (27 Dec 2026).
+ *
+ * `expired_at` and `expiry_reason` are the only record of why a row went, and cleanup has written both since 25 Dec.
+ * The ingest's own board sweep - which takes most of the cohort, because a row a complete read did not list never
+ * reaches cleanup at all - wrote neither, so the largest group of expired rows was the one group with no reason on it.
+ * Same shape, same vocabulary (src/lib/jobs/expiryReason), one statement.
+ *
+ * The bucket is `unseen` by definition here: a row leaves through this sweep because a complete read of its board did
+ * not list it. It is not the posted_at ceiling and not the expires_at stamp, and writing `expires_at` for it would
+ * have said the row died of a date it never reached.
+ */
+export function expiryStamp(
+  nowIso: string,
+  supported: boolean = hasExpiryStampColumns
+): { expired_at: string; expiry_reason: string } | Record<string, never> {
+  if (!supported) return {};
+  return { expired_at: nowIso, expiry_reason: INGEST_SWEEP_BUCKET };
+}
+
+/**
  * Close the jobs a board no longer lists.
  *
  * Same statement expireDisappeared issues, kept as one function so the two paths cannot write a different shape:
- * is_active = false, status = 'expired', expires_at = now. The caller has already applied the destructive guard.
+ * is_active = false, status = 'expired', expires_at = now, plus the stamp above. The caller has already applied the
+ * destructive guard.
  */
 export async function expireJobIds(supabase: any, ids: string[]): Promise<{ expired: number; error: string | null }> {
   if (ids.length === 0) return { expired: 0, error: null };
@@ -1699,7 +1731,7 @@ export async function expireJobIds(supabase: any, ids: string[]): Promise<{ expi
     const chunk = ids.slice(i, i + INGEST_DB_CHUNK);
     const { error } = await supabase
       .from('jobs')
-      .update({ is_active: false, status: 'expired', expires_at: now })
+      .update({ is_active: false, status: 'expired', expires_at: now, ...expiryStamp(now) })
       .in('id', chunk);
     if (error) return { expired, error: error.message || String(error) };
     expired += chunk.length;
@@ -1918,9 +1950,10 @@ export async function expireDisappearedLegacy(
         .filter((job) => !check.returned.has(job.source_job_id || ''))
         .map((job) => job.id);
       if (disappeared.length === 0) continue;
+      const expiredAt = new Date().toISOString();
       const { error } = await supabase
         .from('jobs')
-        .update({ is_active: false, status: 'expired', expires_at: new Date().toISOString() })
+        .update({ is_active: false, status: 'expired', expires_at: expiredAt, ...expiryStamp(expiredAt) })
         .in('id', disappeared);
       if (!error) expired += disappeared.length;
     } catch (err: any) {
@@ -3626,6 +3659,12 @@ export interface IngestRunRecordOptions {
   boardRecordsOut?: Record<string, unknown>;
   /** Whether board self-healing was on for this run; decides if board_health rides along in coverage. */
   selfHealOn?: boolean;
+  /**
+   * What the deadline watchdog recorded, when it fired (27 Dec 2026). Carried in coverage so the hang is a fact on the
+   * ledger rather than a sentence in a log - the source health gate reads it, and a run that needed the watchdog is
+   * not a clean visit.
+   */
+  watchdog?: WatchdogCoverage | null;
   /** Set when the row is being written because the run threw: the row says failed, not success. */
   forcedStatus?: 'failed';
   /** What this visit to its shard covered. Recorded in coverage so the next visit can resume, and so a cut run
@@ -3752,6 +3791,8 @@ export async function insertRunStart(
         isScheduledRun: opts.isScheduledRun,
         coveredShards: COVERED_SHARDS,
         shardStartedAt: opts.startedAt,
+        githubRunId: fireRunId(),
+        githubRunAttempt: fireRunAttempt(),
         previousCoverage: await readPreviousRunCoverage(
           supabase,
           opts.startedAt,
@@ -3846,9 +3887,17 @@ export async function closeStaleRunRows(
  * minutes after its job had ended, and it blocked the 07:45 sample trigger, which waits on "no ingest_runs row
  * running". A later run had to be told by hand that the run was dead.
  *
- * GitHub is the authority on whether a run is alive: the row carries the run id in
- * `per_source_counts.coverage.cycle_id` as `<run_id>-<run_attempt>`, and the API answers `completed` with a
- * conclusion as soon as the job ends. So this asks, and closes only what GitHub says is over.
+ * GitHub is the authority on whether a run is alive. This used to read the run id out of
+ * `per_source_counts.coverage.cycle_id` as `<run_id>-<run_attempt>`, and that was wrong: `buildRunCoverage` keeps
+ * the PREVIOUS fire's cycle id while the rotation still has shards the cycle has not covered (sourceHealth.ts, the
+ * owner's decision of 14 Dec), so a cycle id spans about eleven fires over twenty-one hours. Ten rows in every
+ * eleven therefore carried an id belonging to the fire that OPENED the cycle - one that ended hours earlier and is
+ * completed - and this function closed them with that fire's updated_at and a reason naming a run that had nothing
+ * to do with them. The close was right and the record of when and why it died was another fire's.
+ *
+ * The row now carries its own fire in `coverage.github_run_id` (27 Dec), and that is read first. Rows written before
+ * the field fall back to the cycle id, exactly as this function behaved before the field existed - a fallback that is
+ * tested, not assumed - and a row with neither is left to the 3-hour sweep, as it always was.
  *
  * What it deliberately does NOT do:
  *   - it does not lower STALE_RUN_CLOSE_HOURS. The 3-hour sweep stays exactly as it is, and still closes rows
@@ -3859,6 +3908,33 @@ export async function closeStaleRunRows(
  *     row younger than GITHUB_CLOSE_MIN_AGE_MINUTES: all of those leave the row alone and fall back to the sweep.
  */
 export const GITHUB_CLOSE_MIN_AGE_MINUTES = 10;
+
+/**
+ * The GitHub run that wrote this row, from the field that names it (27 Dec 2026).
+ *
+ * Separate from `runIdFromCycleId` on purpose: that one parses the CYCLE id, which names the fire that opened the
+ * cycle rather than the fire that wrote the row. Null means the row predates the field, and the caller falls back.
+ */
+export function runIdFromRowCoverage(row: { per_source_counts?: unknown } | null | undefined): string | null {
+  const psc = (row?.per_source_counts ?? null) as Record<string, unknown> | null;
+  const coverage = psc && typeof psc === 'object' ? ((psc.coverage ?? null) as Record<string, unknown> | null) : null;
+  const raw = coverage && typeof coverage === 'object' ? coverage.github_run_id : null;
+  if (typeof raw !== 'string') return null;
+  const match = /^(\d{6,})$/.exec(raw.trim());
+  return match ? match[1] : null;
+}
+
+/** This fire's own GitHub run id, when it is running in Actions. Null on a laptop, and never invented. */
+export function fireRunId(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = String(env.GITHUB_RUN_ID ?? '').trim();
+  return /^\d{6,}$/.test(raw) ? raw : null;
+}
+
+/** This fire's attempt number, so a re-run is distinguishable from the fire it replaced. */
+export function fireRunAttempt(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = String(env.GITHUB_RUN_ATTEMPT ?? '').trim();
+  return /^\d+$/.test(raw) ? raw : null;
+}
 
 /** The GitHub run id inside a cycle id, or null when the row does not carry one. Never guesses. */
 export function runIdFromCycleId(cycleId: unknown): string | null {
@@ -3927,7 +4003,10 @@ export async function closeRunsGithubSaysAreOver(
     const rows = Array.isArray(data) ? data : [];
     for (const row of rows) {
       const cycleId = (row as any)?.per_source_counts?.coverage?.cycle_id;
-      const runId = runIdFromCycleId(cycleId);
+      // The row's own fire first (27 Dec): the cycle id names the fire that opened the cycle, which for ten rows in
+      // every eleven is a fire that ended hours ago. The fallback keeps rows written before the field behaving
+      // exactly as they did.
+      const runId = runIdFromRowCoverage(row as any) ?? runIdFromCycleId(cycleId);
       if (!runId) continue; // no run id: the 3-hour sweep stays the judge for this row
       const state = await fetchGithubRunState(runId, opts);
       if (!state || state.status !== 'completed') continue;
@@ -4018,11 +4097,19 @@ export async function heartbeatIngestRun(
  * from the shard's own memory when it has one and from the run's source rows when it does not - no flag, no path,
  * nothing to be off.
  */
+export interface WatchdogCoverage {
+  fired_at: string;
+  source_id: string | null;
+  grace_minutes: number;
+  deadline_minutes: number;
+}
+
 export function runCoverageRecord(input: {
   coverage: Record<string, any>;
   shardProgress?: ShardProgress | null;
   sources: readonly SourceStats[];
   expirySkipped?: readonly ExpirySkippedBoard[];
+  watchdog?: WatchdogCoverage | null;
 }): Record<string, any> {
   const fromShard = input.shardProgress?.blocked ?? [];
   const blockedEntries = fromShard.length > 0
@@ -4036,6 +4123,9 @@ export function runCoverageRecord(input: {
     // log line. Absent means the run had nothing to decline; an empty array would be indistinguishable from a run
     // that could not say, which is the trap `blocked_boards` already documents.
     ...(input.expirySkipped && input.expirySkipped.length > 0 ? { expiry_skipped: input.expirySkipped } : {}),
+    // Present only when the watchdog fired: a clean run carries no key at all, so "absent" never has to be read as
+    // "did not fire" against a value that means something else.
+    ...(input.watchdog ? { watchdog: input.watchdog } : {}),
   };
 }
 
@@ -4137,6 +4227,8 @@ export async function recordIngestRun(
       totalShards: TOTAL_SHARDS,
       isScheduledRun: opts.isScheduledRun,
       coveredShards: COVERED_SHARDS,
+      githubRunId: fireRunId(),
+      githubRunAttempt: fireRunAttempt(),
       // The fire's own start, so the cycle's completion estimate is anchored to a time the record can show.
       shardStartedAt: summary.startedAt,
       previousCoverage: await readPreviousRunCoverage(
@@ -4150,6 +4242,7 @@ export async function recordIngestRun(
       shardProgress: opts.shardProgress,
       sources: summary.sources,
       expirySkipped: summary.expirySkipped,
+      watchdog: opts.watchdog ?? null,
     });
     // One composed summary, used for the printed line and for the row. The blocked payload is the same array the
     // coverage carries, so a reader of either cannot be told a different story from the other.
@@ -4714,6 +4807,16 @@ async function main() {
    * nullable `let` reads as `null` - and every field off it as `never` - at the point the run records itself.
    */
   const runWatchdogFire: { firedAt: string | null; sourceId: string | null } = { firedAt: null, sourceId: null };
+  /** The same firing, in the shape the row carries. Absent until the watchdog fires, and absent on a clean run. */
+  const watchdogCoverage = (): WatchdogCoverage | null =>
+    runWatchdogFire.firedAt
+      ? {
+          fired_at: runWatchdogFire.firedAt,
+          source_id: runWatchdogFire.sourceId,
+          grace_minutes: RUN_WATCHDOG_GRACE_MINUTES,
+          deadline_minutes: RUN_DEADLINE_MINUTES,
+        }
+      : null;
 
   // Admin-paused source types (source_controls). Fail open: any read problem means nothing is paused.
   try {
@@ -4890,6 +4993,7 @@ async function main() {
       forcedStatus: 'failed',
       runId: runRowId,
       errorNote: override?.errorNote,
+      watchdog: watchdogCoverage(),
     });
   };
 
@@ -5857,6 +5961,7 @@ async function main() {
     runId: runRowId,
     runSummary,
     errorNote: watchdogCorrection,
+    watchdog: watchdogCoverage(),
   });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the

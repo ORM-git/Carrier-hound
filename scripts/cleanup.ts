@@ -554,11 +554,12 @@ export async function countPurgeCandidates(
 }
 
 /** Which of the three expiry rules a reason string belongs to. */
-export function expiryReasonBucket(reason: string): 'unseen' | 'max-age' | 'expires_at' {
-  if (reason.startsWith('last_seen_at')) return 'unseen';
-  if (reason.startsWith('posted_at')) return 'max-age';
-  return 'expires_at';
-}
+// The bucket vocabulary lives in one module so cleanup, the ingest's own board sweep and the python lane cannot drift
+// into three dialects of the same audit column (27 Dec 2026). Re-exported here because this file's callers and tests
+// import it from here.
+import { expiryReasonBucket } from '../src/lib/jobs/expiryReason';
+export { expiryReasonBucket };
+export type { ExpiryReasonBucket } from '../src/lib/jobs/expiryReason';
 
 /** Per-source, per-reason counts for a dry run: a table the owner can read instead of 11,073 lines. */
 export function summariseExpiry(jobs: ReadonlyArray<{ source?: string | null; source_type?: string | null; expiration_reason?: string }>) {
