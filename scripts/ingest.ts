@@ -1,5 +1,6 @@
 import { LruCache } from "../src/lib/cache/lru";
 import { deadlockRetryDelayMs, isDeadlockError } from '../src/lib/jobs/deadlock';
+import { INGEST_SWEEP_BUCKET } from '../src/lib/jobs/expiryReason';
 import {
   BOARD_SELF_HEAL_FLAG,
   carryForward,
@@ -905,6 +906,12 @@ let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 /** True when ingest_runs carries total_failed/total_warnings/blocked_boards (migration 20261221a). */
 let hasRunSummaryColumns = false;
+/**
+ * True when jobs carries expired_at and expiry_reason (migration 20261225c, 27 Dec 2026). Probed, not assumed: the
+ * stamp rides in the same update that expires a row, so a database without the columns would reject the whole PATCH
+ * and the board sweep would stop expiring anything at all - the opposite of what a stamp is for.
+ */
+let hasExpiryStampColumns = false;
 // jobs.category_source / category_model_version: present in production since 14 Dec, probed like every other optional
 // column so a deployment without them keeps writing.
 let hasCategoryProvenanceColumns = false;
@@ -1081,6 +1088,10 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       const { error: secErr } = await supabase.from('job_descriptions').select('sections').limit(1);
       hasDescriptionSectionsColumn = !secErr;
     }
+
+    // Migration 20261225c. Read beside the others so the stamp is written only where it can be.
+    const { error: expiryStampErr } = await supabase.from('jobs').select('expired_at, expiry_reason').limit(1);
+    hasExpiryStampColumns = !expiryStampErr;
 
     const { error: runsErr } = await supabase.from('ingest_runs').select('id').limit(1);
     hasIngestRunsTable = !runsErr;
@@ -1615,7 +1626,7 @@ export async function expireDisappeared(
     const chunk = toExpire.slice(i, i + INGEST_DB_CHUNK);
     const { error } = await supabase
       .from('jobs')
-      .update({ is_active: false, status: 'expired', expires_at: now })
+      .update({ is_active: false, status: 'expired', expires_at: now, ...expiryStamp(now) })
       .in('id', chunk);
     if (!error) expired += chunk.length;
   }
@@ -1686,10 +1697,31 @@ export async function readActiveBoardRows(
 }
 
 /**
+ * The stamp that rides in the same update that expires a row (27 Dec 2026).
+ *
+ * `expired_at` and `expiry_reason` are the only record of why a row went, and cleanup has written both since 25 Dec.
+ * The ingest's own board sweep - which takes most of the cohort, because a row a complete read did not list never
+ * reaches cleanup at all - wrote neither, so the largest group of expired rows was the one group with no reason on it.
+ * Same shape, same vocabulary (src/lib/jobs/expiryReason), one statement.
+ *
+ * The bucket is `unseen` by definition here: a row leaves through this sweep because a complete read of its board did
+ * not list it. It is not the posted_at ceiling and not the expires_at stamp, and writing `expires_at` for it would
+ * have said the row died of a date it never reached.
+ */
+export function expiryStamp(
+  nowIso: string,
+  supported: boolean = hasExpiryStampColumns
+): { expired_at: string; expiry_reason: string } | Record<string, never> {
+  if (!supported) return {};
+  return { expired_at: nowIso, expiry_reason: INGEST_SWEEP_BUCKET };
+}
+
+/**
  * Close the jobs a board no longer lists.
  *
  * Same statement expireDisappeared issues, kept as one function so the two paths cannot write a different shape:
- * is_active = false, status = 'expired', expires_at = now. The caller has already applied the destructive guard.
+ * is_active = false, status = 'expired', expires_at = now, plus the stamp above. The caller has already applied the
+ * destructive guard.
  */
 export async function expireJobIds(supabase: any, ids: string[]): Promise<{ expired: number; error: string | null }> {
   if (ids.length === 0) return { expired: 0, error: null };
@@ -1699,7 +1731,7 @@ export async function expireJobIds(supabase: any, ids: string[]): Promise<{ expi
     const chunk = ids.slice(i, i + INGEST_DB_CHUNK);
     const { error } = await supabase
       .from('jobs')
-      .update({ is_active: false, status: 'expired', expires_at: now })
+      .update({ is_active: false, status: 'expired', expires_at: now, ...expiryStamp(now) })
       .in('id', chunk);
     if (error) return { expired, error: error.message || String(error) };
     expired += chunk.length;
@@ -1918,9 +1950,10 @@ export async function expireDisappearedLegacy(
         .filter((job) => !check.returned.has(job.source_job_id || ''))
         .map((job) => job.id);
       if (disappeared.length === 0) continue;
+      const expiredAt = new Date().toISOString();
       const { error } = await supabase
         .from('jobs')
-        .update({ is_active: false, status: 'expired', expires_at: new Date().toISOString() })
+        .update({ is_active: false, status: 'expired', expires_at: expiredAt, ...expiryStamp(expiredAt) })
         .in('id', disappeared);
       if (!error) expired += disappeared.length;
     } catch (err: any) {

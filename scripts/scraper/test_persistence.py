@@ -534,6 +534,11 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(self.patches), 1)
         body = json.loads(self.patch_bodies[0])
         self.assertEqual(body["expiry_reason"], "python_expire:all_pages_ok_total_matches")
+        # And when, beside why (27 Dec): a cohort audit needs the instant from every path that expires a row, and this
+        # lane wrote the reason without it.
+        self.assertIn("expired_at", body, "the expiry PATCH carries no expired_at")
+        from datetime import datetime as _dt
+        self.assertIsNotNone(_dt.fromisoformat(body["expired_at"]).tzinfo)
         self.assertFalse(engine.ingestion_has_errors(report))
 
     def test_dry_run_reports_rejections_without_writing(self):
