@@ -1,0 +1,31 @@
+-- ============================================================================
+-- Drop the superseded covering index on public.jobs
+--
+-- Do not run this in the same step as 20261227a. It exists only for after that
+-- migration is applied and verified:
+--   1. public.jobs_active_match_covering_remote_eligibility_idx has indisvalid = true;
+--   2. the radar aggregate plan reads
+--        "Index Only Scan using jobs_active_match_covering_remote_eligibility_idx";
+--   3. the radar refresh mean and its IO/DataFileRead count have been measured
+--      against the before-figures on comparable load.
+--
+-- Why drop at all: the new index has the same key columns and the same predicate,
+-- with one more included column, so it serves every query the old one serves. Two
+-- indexes over the same 598k-row predicate is double the write cost during ingest
+-- for no read benefit.
+--
+-- Build cost: DROP INDEX CONCURRENTLY does not take an ACCESS EXCLUSIVE lock, but it
+-- cannot run inside a transaction block and it can leave an invalid index behind if
+-- it fails. This file contains one executable statement. Do not combine it with other
+-- migrations in one SQL-editor batch, and do not use psql --single-transaction/-1.
+--
+-- Check first that nothing else depends on the old name:
+--   select count(*) from pg_index where indexrelid =
+--     'public.jobs_active_match_covering_idx'::regclass;
+-- and that the new index exists and is valid before running this.
+--
+-- Rollback: recreate the old index with the definition recorded in
+-- supabase/migrations that first created it, as a standalone CONCURRENTLY build.
+-- ============================================================================
+
+DROP INDEX CONCURRENTLY IF EXISTS public.jobs_active_match_covering_idx;
