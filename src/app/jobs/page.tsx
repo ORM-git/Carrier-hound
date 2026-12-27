@@ -1272,6 +1272,8 @@ function JobsPageInner() {
   }, [demo, demoResolved, demoFeed.status, demoFeed.retryAfterSeconds, router]);
   const [apiSimilarJobs, setApiSimilarJobs] = useState<LiveJob[]>([]);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
+  /** The tapped job whose full record is still being read: the list row is on the page, with no description. */
+  const [readingJobId, setReadingJobId] = useState<string | null>(null);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
   const lastQueryKeyRef = useRef<string>("");
   // The exact question the last successful page-1 request asked: the fields that go on the wire, without the two
@@ -4080,8 +4082,9 @@ function JobsPageInner() {
     }
     // Fetch full job record with description if missing, short, or has unlock error
     if (job.lean || !job.description || job.description.length < 50 || job.proUnlockError) {
+      setReadingJobId(job.id);
       try {
-        const result = await readLiveJobById(job.id, isPro);
+        const result = await readLiveJobById(job.id, isPro).catch(() => ({ status: "missing" as const }));
         if (!jobSelectionGateRef.current!.isCurrent(selectionToken)) return;
         if (result.status === "found") {
           const fullJob = result.job;
@@ -4089,13 +4092,18 @@ function JobsPageInner() {
             fullJob.matchScore = job.matchScore;
           }
           setSelectedJob(keepSameJobLogoIdentity({ ...fullJob, lean: false, experienceBuckets: undefined }, job));
-        } else if (result.status === "masked") {
-          // Withheld, not absent: keep the row the reader tapped and let the locked banner the detail already owns
-          // explain why the description is not here. A lean row with no explanation reads as a broken page.
-          setSelectedJob((current) => (current?.id === job.id ? { ...current, proUnlockError: current.proUnlockError ?? {} } : current));
+        } else {
+          // The row stays as the list had it, and says that its description did not load. Withheld, not absent: it also
+          // keeps the locked banner that the detail already owns. A lean row with no explanation reads as a broken page.
+          setSelectedJob((current) => (current?.id === job.id ? {
+            ...current,
+            descriptionState: "unavailable",
+            ...(result.status === "masked" ? { proUnlockError: current.proUnlockError ?? {} } : {}),
+          } : current));
         }
-        // missing: the row stays as the list had it; only a definitive answer may change what the reader sees.
-      } catch {}
+      } catch {} finally {
+        setReadingJobId((id) => (id === job.id ? null : id));
+      }
     }
   };
 
@@ -4949,6 +4957,7 @@ function JobsPageInner() {
                 onBack={handleBackToList}
                 onRetryUnlock={proUnlockFailed ? undefined : () => handleRetryUnlock(selectedJob.id)}
                 isRetryingUnlock={isRetryingUnlock}
+                descriptionLoading={readingJobId === selectedJob.id}
                 similarJobs={similarJobs}
                 onSelectJob={(job) => {
                   void handleSelectJob(job);

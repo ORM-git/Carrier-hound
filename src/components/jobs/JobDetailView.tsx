@@ -90,7 +90,7 @@ export function getReportJobMailto(job: { id: string; title: string; company?: s
 
 export function formatRelativeTime(dateStr?: string | null): string {
   // One renderer, and the future clamp with it: a posted_at in the future used to render as
-  // "Just now" here too (owner report 9 Dec). The detail page still shows the employer's posted date.
+  // "Just now" here too (owner report 9 Dec).
   return postedAgeLabel(dateStr);
 }
 
@@ -111,6 +111,8 @@ interface JobDetailViewProps {
   onBack: () => void;
   onRetryUnlock?: () => void;
   isRetryingUnlock?: boolean;
+  /** The read of the full job is still running, so an empty description means nothing yet. */
+  descriptionLoading?: boolean;
   similarJobs?: LiveJob[];
   onSelectJob?: (job: LiveJob) => void;
   /** Row 44 rollout: a Similar card whose logo has no source left to render reports its job id so the
@@ -342,6 +344,7 @@ export default function JobDetailView({
   onBack,
   onRetryUnlock,
   isRetryingUnlock = false,
+  descriptionLoading = false,
   similarJobs,
   onSelectJob,
   onSimilarLogoUnresolved,
@@ -355,7 +358,13 @@ export default function JobDetailView({
   // Row 334: what the server said about its own read of the body, so the absence below is worded for what it is.
   // Absent on any payload built before the state existed; those keep the older sentence rather than guessing.
   const descriptionState = descriptionStateOf(job);
-  const descriptionUnavailable = descriptionState === "unavailable";
+  // A read that never answers must not say "loading" for ever.
+  const descriptionSettled = useSettlesAfter(descriptionLoading, SETTLE_BOUND_MS);
+  // With no text on the page, only "empty" says that none is stored. Any other state, a failed read or a read that never
+  // answered says that it did not reach us.
+  const descriptionUnavailable = descriptionSettled || (descriptionState ? descriptionState !== "empty" : Boolean(job.proUnlockError));
+  // A failed read is not a plan: only a 403 is the server saying that this reader has no Pro.
+  const readsDescriptions = isPro && job.proUnlockError?.status !== 403;
   // Unknown plan: the plan-gated facts render neither a value nor a lock, so nothing in that slot until the answer.
   const hidePlanSlots = planUnknown === true;
   // While the plan is unread the lock chrome is not rendered either: a lock that unlocks is the same wrong claim
@@ -584,7 +593,8 @@ export default function JobDetailView({
 
   // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
   // from a feed) renders nothing at all: no dangling "· " in the header and no empty pill on mobile.
-  const postedAge = formatRelativeTime(job.postedAt || job.date);
+  // postedAt only. A tracked job has none on purpose, and its `date` is the day the reader applied.
+  const postedAge = formatRelativeTime(job.postedAt);
 
   const sections = useMemo(() => {
     const derived = extendedDescriptionSections(job.description);
@@ -1369,7 +1379,13 @@ export default function JobDetailView({
               <div className="text-[15px] leading-[24px] text-[#0F172A] max-w-[720px] whitespace-pre-wrap break-words">
                 {jobDescriptionText(job.description)}
               </div>
-            ) : isUnlocked ? (
+            ) : readsDescriptions && descriptionLoading && !descriptionSettled ? (
+              <div data-testid="detail-description-loading" role="status" aria-label="Loading job description" className="space-y-3 max-w-[720px] animate-pulse">
+                <div className="w-full h-4 bg-slate-100 rounded" />
+                <div className="w-5/6 h-4 bg-slate-100 rounded" />
+                <div className="w-4/6 h-4 bg-slate-100 rounded" />
+              </div>
+            ) : readsDescriptions ? (
               // Row 256, then row 334. This block used to print "This posting didn't include a description" for every
               // Pro row without a body, which is a claim about the source made on evidence that was only ever about us:
               // a failed read and a posting that genuinely carries no text arrived here identically. The server now
@@ -1386,7 +1402,7 @@ export default function JobDetailView({
                       ? "No description is stored for this posting."
                       : "This posting didn't include a description."}
                 </p>
-                {job.applyUrl ? (
+                {isUnlocked && job.applyUrl ? (
                   <p>
                     The complete details and application instructions are on{" "}
                     <a
