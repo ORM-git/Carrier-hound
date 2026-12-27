@@ -8395,7 +8395,8 @@ describe("row 187: a slow pool read serves the healthy page, not another one", (
     // Inside the request's own 6.5s deadline, so the wait never turns this page into the deadline page.
     expect(Date.now() - started).toBeLessThan(6200);
   }, 20000);
-// What a guest may see in Server-Timing (23 Dec).
+});
+
 // Where a guest's phase marks go (23 Dec).
 // ---------------------------------------------------------------------------------------------------
 // A guest response carried `total;dur` and nothing else, so a slow page on a named location could not be attributed to
