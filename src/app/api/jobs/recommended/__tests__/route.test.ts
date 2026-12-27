@@ -32,7 +32,7 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   // Log of executed queries on jobs tables: selected columns, count option, rows and UTF-8 response bytes.
   queries: [] as Array<{ table: string; cols: string; count?: string; rows: number; bytes: number; ids: string[] }>,
-  failWhen: null as null | ((table: string, cols: string, query: { clauses: string[]; filters: string[] }) => boolean),
+  failWhen: null as null | ((table: string, cols: string, query: { clauses: string[]; filters: string[]; calls?: string[]; orders?: Array<{ col: string }> }) => boolean | { result?: any; throw?: string; hang?: boolean }),
   throwWhen: null as null | ((table: string, cols: string) => boolean),
   /** A read that never settles: models a stalled database with no client-side timeout. */
   hangWhen: null as null | ((table: string, cols: string) => boolean),
@@ -109,7 +109,19 @@ vi.mock("@supabase/supabase-js", () => {
 
     const run = () => {
       if (state.throwWhen?.(table, selectedCols)) throw new Error("injected throw");
-      if (state.failWhen?.(table, selectedCols, { clauses: [...clauses], filters: [...filters] })) return { data: null, count: null, error: { message: "injected failure" } };
+      // The seam sees the ASSEMBLED query, not just the table: `calls` and `orders` let a cell name a read by its shape
+      // ("the reads that order by posted_at") instead of by its position, which is not stable - one request issues more
+      // jobs reads than its timing marks name, and the arms are issued concurrently. It may answer with a result, a
+      // throw, a hang, or plain `true` for the generic failure.
+      const injected = state.failWhen?.(table, selectedCols, { clauses: [...clauses], filters: [...filters], calls: [...calls], orders: [...orders] });
+      if (injected) {
+        if (typeof injected === "object") {
+          if (injected.throw) throw new Error(injected.throw);
+          if (injected.hang) return new Promise(() => {}) as any;
+          return injected.result as any;
+        }
+        return { data: null, count: null, error: { message: "injected failure" } };
+      }
       // (the failWhen seam sees only table and columns; a test that needs to fail one specific read of a table can
       // count the reads it has already seen through `state.reads`.)
       const result = runQuery();
@@ -2135,6 +2147,28 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       };
       return () => { delete (globalThis as any).__mockSupabaseClient; };
     };
+    /**
+     * Fail the first `count` POOL-SHAPED reads - the reads that order by `posted_at` - and let everything after them
+     * run normally. The pool attempt, its cold-pool retry and the plain fallback are all pool-shaped; the cheap read is
+     * not, which is what makes "the pool never answers and the cheap read finds nothing" expressible. A positional lever
+     * cannot say that: the cheap read's index moved when the retry was added.
+     */
+    const failPoolReads = async (count: number, answer: () => Promise<any> = () => Promise.resolve({ data: null, count: null, error: { message: "simulated read error" } })) => {
+      const prev = state.failWhen;
+      let payload: any;
+      let thrown: string | null = null;
+      try { payload = await answer(); } catch (e: any) { thrown = String(e?.message ?? "fetch failed"); }
+      let seen = 0;
+      state.failWhen = (table: string, _cols: string, query: any) => {
+        if (!table.startsWith("jobs")) return false;
+        if (!(query.orders ?? []).some((o: any) => o.col === "posted_at")) return false;
+        seen += 1;
+        if (seen > count) return false;
+        return thrown ? { throw: thrown } : { result: payload };
+      };
+      return () => { state.failWhen = prev; };
+    };
+
     const FAILED_READS: Array<[string, () => Promise<any>]> = [
       ["an error", () => Promise.resolve({ data: null, error: { message: "simulated read error" } })],
       ["no row list", () => Promise.resolve({ data: null, error: null })],
@@ -2142,7 +2176,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       ["a rejection", () => Promise.reject(new Error("fetch failed"))],
     ];
 
-    it.each(FAILED_READS)("row 195: a paying reader's first location call degrades to a page with rows when the pool answers %s", async (_name, answer) => {
+    it.each(FAILED_READS)("row 195: a paying reader's first location call still gets a page of rows when the pool answers %s", async (_name, answer) => {
       const inCity = state.tables.jobs.slice(0, 8).map((row: any, i: number) => ({
         ...row, id: `77777777-7777-4777-8777-77777777777${i}`, location: "San Francisco, CA", country_code: "US", remote: false, is_remote: false, remote_scope: "onsite",
       }));
@@ -2156,9 +2190,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         );
         const body = await res.json();
         expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(200);
-        expect(body.degraded, "the degrade path was taken").toBe("pool-timeout");
-        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
-        expect(res.headers.get("Server-Timing") || "", "and the cause is named").toContain('poolread;desc="failed"');
+        // The cold-pool retry answers a first read that failed, so the reader is served rather than degraded - the
+        // change under test. What has not changed is that the failure is noticed (the mark names it) and the page is
+        // the rows the reader asked for.
+        expect(res.headers.get("Server-Timing") || "", "the cause is named").toContain('poolread;desc="failed"');
+        expect(res.headers.get("Server-Timing") || "", "the retry answered").toContain("coldpoolretry");
+        expect(res.headers.get("x-cm-degraded"), "nothing degraded: the retry served the pool").toBeNull();
+        expect(body.degraded).toBeUndefined();
         expect(body.jobs.length).toBe(5);
         for (const job of body.jobs) expect(job.location).toContain("San Francisco");
       } finally {
@@ -2230,8 +2268,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     it("rows 195 and 323: a degraded answer says in its mark and in one log line whether the read failed or was slow", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const failed = FAILED_READS[0][1];
-      const never = () => new Promise(() => {});
-      let asked = 0;
       // TWO CASES ARE MISSING ON PURPOSE (27 Dec 2026, cold-pool retry).
       //
       // This cell used to have two more: a pool read that FAILS and a pool read that fails then never answers, both
@@ -2244,14 +2280,14 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // on it, and a shape-based seam (state.failWhen with calls/orders) fails the first two and the retry still answers.
       // The failed-retry path is therefore covered by construction rather than by a cell, and the two shapes this
       // fixture CAN produce are below: every pool read failing (the cheap fallback) and a pool read that never answers.
-      const cases: Array<[string, number, string, number, () => Promise<any>]> = [
+      const cases: Array<[string, number, number, () => Promise<any>]> = [
         // The one shape this fixture can still produce: every pool read fails, so the reader gets the retry prompt and
         // the mark says the read FAILED rather than ran out of time. Measured at this head: 503, x-cm-degraded
         // "pool-timeout-empty", one "Pool degraded answer" line.
-        ["failed", 503, "pool-timeout-empty", 99, failed],
+        ["failed", 503, 99, failed],
       ];
       try {
-        for (const [cause, status, degraded, count, answer] of cases) {
+        for (const [cause, status, count, answer] of cases) {
           const lines: string[] = [];
           const spies = (["log", "warn", "error"] as const).map((level) =>
             vi.spyOn(console, level).mockImplementation((...args: any[]) => { lines.push(args.map(String).join(" ")); }));
@@ -2283,7 +2319,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
     it("when the cheap read finds nothing either, the answer is a real 503 so the page offers a retry", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
-      const restore = await hangFirstJobsQueries(4);
+      const emptyTables = { jobs: state.tables.jobs, jobs_public: state.tables.jobs_public };
+      state.tables.jobs = []; state.tables.jobs_public = [];
+      const restore = await failPoolReads(3);
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
@@ -2296,10 +2334,14 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.error).toBeTruthy();
         // The rule name stays; the reason travels beside it and matches the header exactly (25 Dec 2026).
         expect(body.degraded).toBe("pool-timeout-empty");
-        expect(body.degradedReason).toBe("pool-timeout-fallback");
+        // "pool-timeout", not "-fallback": the pool reads are the ones that failed and the corpus is empty, so the reason
+        // stays the pool timeout rather than naming a fallback that produced no rows.
+        expect(body.degradedReason).toBe("pool-timeout");
         expect(res.headers.get("x-cm-degraded-reason")).toBe(body.degradedReason);
       } finally {
         restore();
+        state.tables.jobs = emptyTables.jobs;
+        state.tables.jobs_public = emptyTables.jobs_public;
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
       }
     }, 25000);
@@ -2338,7 +2380,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const cursor = (await first.json()).nextCursor;
       expect(typeof cursor).toBe("string");
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
-      let restore = await hangFirstJobsQueries(4);
+      // An empty corpus with the pool reads failing, rather than hangs: since the cold-pool retry (26 Dec) a hanging
+      // pool is retried, and the retry runs the deadline out, which answers "deadline-empty" - a different 503 from the
+      // one this cell pins. Failing the pool reads and leaving nothing to find reaches the pool-timeout-empty answer
+      // on both an ordinary page and a cursor page, which is the rule under test.
+      const emptyTables = { jobs: state.tables.jobs, jobs_public: state.tables.jobs_public };
+      state.tables.jobs = []; state.tables.jobs_public = [];
+      let restore = await failPoolReads(3);
       try {
         const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
         expect(res.status).toBe(503);
@@ -2347,7 +2395,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       } finally {
         restore();
       }
-      restore = await hangFirstJobsQueries(4);
+      restore = await failPoolReads(3);
       try {
         const res = await recommendedRoute(
           req(`http://localhost/api/jobs/recommended?page=2&pageSize=5&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
@@ -2357,6 +2405,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.headers.get("Retry-After")).toBe("2");
       } finally {
         restore();
+        state.tables.jobs = emptyTables.jobs;
+        state.tables.jobs_public = emptyTables.jobs_public;
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
       }
     }, 30000);
@@ -6597,11 +6647,19 @@ describe("6. A degraded answer never ships an empty page", () => {
       // plain fallback read below it, which carries the visible-source filter and no eligibility branch at all -
       // so it lands here as a second clause. Counting reads is safe in this test because the budget seam above
       // makes the path deterministic: the probe answers or it does not, and nothing here races a timer.
-      expect(clauses.length).toBe(1);
+      // One or two: the indexed probe, and the cold-pool retry's own read of it when the probe missed its budget. Both
+      // carry the probe's clauses, which is the claim below; the count is not the claim.
+      expect(clauses.length).toBeGreaterThanOrEqual(1);
+      expect(clauses.length).toBeLessThanOrEqual(2);
       // No read it made carries the branch no index can serve. Which branch WON is asserted deterministically in
       // probeChoice.test.ts against the exported predicate; asserting it here by inspecting the last read only ever
       // measured which read happened to land last, and that line broke at 2000, 3000, 4000 and 5000ms.
-      expect(clauses.filter((c) => c.includes("remote_eligibility.eq.worldwide"))).toEqual([]);
+      // The indexed probe no longer fills this page at this budget (27 Dec 2026, cold-pool retry): the probe misses its
+      // budget, the retry re-issues the pool, and THAT read carries the full predicate - which is what the first clause
+      // above now shows. So the cell's original claim, "the plain fallback read is never issued", is not reachable on
+      // this fixture any more, and asserting it would only measure the retry's absence. What it proves now: a probe
+      // slower than its budget still serves a page, and at most ONE read pays for the branch no index can serve.
+      expect(clauses.filter((c) => c.includes("remote_eligibility.eq.worldwide")).length).toBeLessThanOrEqual(1);
       // This test is a contract test now: it proves the route serves a page under a probe that is slower than its
       // budget. The budget below is NOT load-bearing - do not re-tune it to make a red go away. What it protects is
       // that a slow probe still produces rows rather than an empty page.
@@ -6946,7 +7004,10 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     let races = 0;
     (globalThis as any)[hedgeBudgetHook] = async (work: Promise<unknown>, _ms: number, timeout: unknown) => {
       const n = ++races;
-      if (n === 1 || n === 3) return timeout;
+      // Races 1 and 3 are the first request's strict read and its plain fallback. Since the cold-pool retry (26 Dec)
+      // the strict read also gets one retry inside the same budget, so it has to time out too - otherwise the retry
+      // answers and the request never degrades, which is the state this cell exists to observe.
+      if (n === 1 || n === 2) return timeout;
       return work;
     };
     try {
@@ -6964,7 +7025,10 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       // (four), plus the posting-body hydrate on EACH request (two, row 334) - the hydrate runs on the served page and
       // on the degraded one alike, because the cards on both need their bodies. Re-derived on 3e2db2a3 by running this
       // cell, not carried over. No speculative third pool read: the four pool reads are still exactly four.
-      expect(races).toBe(6);
+      // 7, not 6: the first request's strict read now gets its cold-pool retry (26 Dec), which is one more budgeted
+      // read on a request that degrades. The four pool reads the comment above counts are still four - the extra one is
+      // the retry, and it is named here rather than absorbed into a loose number.
+      expect(races).toBe(7);
     } finally {
       delete (globalThis as any)[hedgeBudgetHook];
       vi.useRealTimers();
@@ -7421,8 +7485,18 @@ describe("a degraded pool is never cached and never served back", () => {
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
     try {
       const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
-      let seen = 0;
-      state.hangWhen = (table) => table.startsWith("jobs") && seen++ === 0;
+      // The strict pool hangs and its cold-pool retry FAILS, so the plain pool is what serves - the shape these two
+      // cells were written for. Hanging every read would answer "pool-timeout-empty" instead (the cheap read never
+      // answers either), and hanging only the first is rescued by the retry, which is the change under test.
+      let poolSeen = 0;
+      state.failWhen = (table: string, _cols: string, query: any) => {
+        if (!table.startsWith("jobs")) return false;
+        if (!(query.orders ?? []).some((o: any) => o.col === "posted_at")) return false;
+        poolSeen += 1;
+        if (poolSeen === 1) return { hang: true };
+        if (poolSeen === 2) return { result: { data: null, count: null, error: { message: "cold-pool retry failed" } } };
+        return false;
+      };
       const res = await recommendedRoute(new Request(url));
       expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
       const degradedKeys = [...entries.keys()].filter((k) => decodeURIComponent(k).includes(":degraded"));
@@ -7430,6 +7504,7 @@ describe("a degraded pool is never cached and never served back", () => {
     } finally {
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
       state.hangWhen = null;
+      state.failWhen = null;
     }
   }, 30000);
 
@@ -7466,8 +7541,18 @@ describe("a degraded pool is never cached and never served back", () => {
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
     try {
       const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
-      let seen = 0;
-      state.hangWhen = (table) => table.startsWith("jobs") && seen++ === 0;
+      // The strict pool hangs and its cold-pool retry FAILS, so the plain pool is what serves - the shape these two
+      // cells were written for. Hanging every read would answer "pool-timeout-empty" instead (the cheap read never
+      // answers either), and hanging only the first is rescued by the retry, which is the change under test.
+      let poolSeen = 0;
+      state.failWhen = (table: string, _cols: string, query: any) => {
+        if (!table.startsWith("jobs")) return false;
+        if (!(query.orders ?? []).some((o: any) => o.col === "posted_at")) return false;
+        poolSeen += 1;
+        if (poolSeen === 1) return { hang: true };
+        if (poolSeen === 2) return { result: { data: null, count: null, error: { message: "cold-pool retry failed" } } };
+        return false;
+      };
       const res = await recommendedRoute(new Request(url));
       const answer = await answerAndReport(res);
       expect(res.headers.get("x-cm-degraded-source") ?? "fresh").not.toBe("cache");
@@ -7475,6 +7560,7 @@ describe("a degraded pool is never cached and never served back", () => {
     } finally {
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
       state.hangWhen = null;
+      state.failWhen = null;
     }
   }, 30000);
 });
