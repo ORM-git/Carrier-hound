@@ -71,7 +71,7 @@ import {
 } from "@/lib/jobs/highVolumeEnrichment";
 import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
-import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { jobTypeOrClause, unknownWorkModelToken, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { rankByCompany } from "@/lib/jobs/companyOrder";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
@@ -272,6 +272,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const jobTypeParam = searchParams.get("jobType") || "";
     const dateParam = searchParams.get("datePosted") || searchParams.get("date") || "";
     const workModelParam = searchParams.get("workModel") || "";
+    // Row 464: workModelOrClause drops a token it does not know, and with no token left the route applied no clause and
+    // answered the whole feed. Refused by name, like an unknown category above.
+    const unknownWorkModel = unknownWorkModelToken(workModelParam);
+    if (unknownWorkModel) {
+      return NextResponse.json({ error: `Unknown work model: ${unknownWorkModel}`, code: "UNKNOWN_WORK_MODEL" }, { status: 400 });
+    }
     const experienceParam = searchParams.get("experience") || searchParams.get("exp") || "";
     const salaryMinParam = searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
