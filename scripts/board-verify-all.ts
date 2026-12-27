@@ -304,7 +304,7 @@ export async function verifyAtsTokenWithMetrics(
       jobCount = items.length;
       for (const it of items) {
         if (/remote/i.test(it)) remoteCount++;
-        if (/india|bengaluru|bangalore/i.test(it)) indiaCount++;
+        if (/\b(india|bengaluru|bangalore)\b/i.test(it)) indiaCount++;
       }
     } else if (ats === 'personio') {
       const xmlStr = typeof data === 'string' ? data : '';
@@ -312,7 +312,7 @@ export async function verifyAtsTokenWithMetrics(
       jobCount = positions.length;
       for (const pos of positions) {
         if (/remote|home[\s_-]?office/i.test(pos)) remoteCount++;
-        if (/india|bengaluru|bangalore/i.test(pos)) indiaCount++;
+        if (/\b(india|bengaluru|bangalore)\b/i.test(pos)) indiaCount++;
       }
     } else if (ats === 'bamboohr') {
       const rawJobs = Array.isArray(data.result) ? data.result : Array.isArray(data.jobs) ? data.jobs : Array.isArray(data) ? data : [];
