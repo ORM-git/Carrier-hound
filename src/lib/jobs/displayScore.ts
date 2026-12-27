@@ -225,7 +225,7 @@ function wholeShares(raw: Partial<Record<(typeof SHARE_KEYS)[number], number>>, 
 export function sharedScoreAndStatedFactors(
   row: any,
   answers: OnboardingAnswers | null,
-  includePaidInputs = true,
+  _includePaidInputs = true,
   now: number = Date.now(),
   shadow?: { shadow: ScoreShadow; index: number },
 ): { score: number | null; statedFactors: number | null } {
