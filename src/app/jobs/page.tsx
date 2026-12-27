@@ -20,7 +20,7 @@ import { candidateProfileReadFailed, getCandidateProfile } from "@/lib/resume/st
 import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
 import { CandidateProfile } from "@/lib/resume/types";
 import { UserPreferences } from "@/lib/auth/types";
-import { TrackedApplication } from "@/lib/tracker/types";
+import { trackedTitle, TrackedApplication } from "@/lib/tracker/types";
 import {
   addApplicationToTracker,
   deleteApplicationFromTracker,
@@ -206,7 +206,7 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
   if (fullJob) {
     return {
       ...fullJob,
-      title: app.title || fullJob.title,
+      title: trackedTitle(app) || fullJob.title,
       company: app.company || fullJob.company,
       location: app.location || fullJob.location,
       salary: app.salaryText || fullJob.salary,
@@ -220,7 +220,7 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
   const appDate = app.appliedAt || app.createdAt || "";
   return {
     id: app.jobId || app.id,
-    title: app.title || "Position Title Unavailable",
+    title: trackedTitle(app) || "Position Title Unavailable",
     company: app.company || "Employer not specified",
     location: app.location || "Location not specified",
     salary: app.salaryText || "Pay not disclosed",
