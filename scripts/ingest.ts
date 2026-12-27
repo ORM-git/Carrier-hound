@@ -121,7 +121,7 @@ import {
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
 import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
-import { clampPostingDate, POSTING_DATE_LOOKUP_COLUMNS } from './utils/postingDate';
+import { clampPostingDate, postingDateNotAfter, POSTING_DATE_LOOKUP_COLUMNS } from './utils/postingDate';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
@@ -2828,7 +2828,7 @@ export function planExistingWrites(
     const originalJob = batchChunk[i];
     const hit = existing[i];
     if (!hit) {
-      plan.toInsert.push(item);
+      plan.toInsert.push({ ...item, posted_at: postingDateNotAfter(item.posted_at, item.last_seen_at) });
       continue;
     }
     // Keep the existing row's source so the legacy (source, source_job_id) key never collides.

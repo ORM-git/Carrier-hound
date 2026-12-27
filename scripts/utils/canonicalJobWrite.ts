@@ -11,6 +11,7 @@
 
 import { assertCanonicalSourceIds } from "../../src/lib/jobs/highVolumeEnrichment";
 import { CATEGORY_MODEL_VERSION, detectCategory } from "./sanitizer";
+import { clampPostingDate, POSTING_DATE_LOOKUP_COLUMNS } from "./postingDate";
 
 /** True only for "column does not exist" (Postgres 42703 / PostgREST PGRST204), not for transient errors. */
 export function isMissingColumnError(err: any): boolean {
@@ -180,13 +181,18 @@ export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Re
 ): Promise<{ inserted: number; updated: number; skippedExisting: number }> {
   assertCanonicalSourceIds(rows);
   stampCategoryProvenance(rows as unknown as Array<Record<string, any>>);
-  const existing = await findExistingJobs(supabase, rows, { canonical: true });
+  const existing = await findExistingJobs(supabase, rows, { canonical: true, compareColumns: POSTING_DATE_LOOKUP_COLUMNS });
 
   const updates: Array<Record<string, any>> = [];
   const inserts: T[] = [];
   rows.forEach((r, i) => {
     const hit = existing[i];
-    if (hit) updates.push({ ...r, id: hit.id, source: hit.source });
+    if (hit) {
+      // The caller's own lookup can miss a row that this one finds, so the posting-date rule is applied here (row 281).
+      // An upsert needs one set of keys, so a kept date is written back and not omitted.
+      const posted_at = clampPostingDate(r, hit.row).posted_at ?? hit.row?.posted_at ?? null;
+      updates.push({ ...r, posted_at, id: hit.id, source: hit.source });
+    }
     else inserts.push(r);
   });
 

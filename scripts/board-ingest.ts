@@ -62,6 +62,7 @@ import {
 } from '../src/lib/jobs/highVolumeEnrichment';
 
 import { writeJobsByCanonicalIdentity } from './utils/canonicalJobWrite';
+import { postingDateNotAfter } from './utils/postingDate';
 import { politeFetchJson, politeFetchText, isForbiddenDomain } from './utils/polite-fetch';
 import {
   loadBoardWatermarks,
@@ -1542,7 +1543,7 @@ export async function runBoardIngestion(options: IngestionOptions = {}): Promise
         salary_max: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).max,
         currency: resolveCurrency(j),
         category: j.category,
-        posted_at: j.posted_at || null,
+        posted_at: postingDateNotAfter(j.posted_at || null, nowIso),
         last_seen_at: nowIso,
         is_active: true,
         status: 'active',
