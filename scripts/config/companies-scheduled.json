@@ -86156,13 +86156,6 @@
     "enabled": true
   },
   {
-    "id": "lever-jobgether",
-    "name": "Jobgether",
-    "type": "lever",
-    "target": "jobgether",
-    "enabled": true
-  },
-  {
     "id": "lever-kpmg-new-zealand",
     "name": "KPMG New Zealand",
     "type": "lever",
