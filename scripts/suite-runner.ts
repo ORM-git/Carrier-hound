@@ -110,6 +110,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-xss-sqli-uploads.ts", command: "npx tsx scripts/test-xss-sqli-uploads.ts", classification: "offline" },
   { name: "scripts/test-write-contention.ts", command: "npx tsx scripts/test-write-contention.ts", classification: "offline" },
   { name: "scripts/test-run-watchdog.ts", command: "npx tsx scripts/test-run-watchdog.ts", classification: "offline" },
+  { name: "scripts/test-suite-timeout-declarations.ts", command: "npx tsx scripts/test-suite-timeout-declarations.ts", classification: "offline" },
   { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline", timeout: 180000 },
   { name: "scripts/test-a11y-opening-tag-comments.ts", command: "npx tsx scripts/test-a11y-opening-tag-comments.ts", classification: "offline" },
   { name: "scripts/test-ingest-source-claims.ts", command: "npx tsx scripts/test-ingest-source-claims.ts", classification: "offline" },
@@ -208,7 +209,12 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-skill-what-if.ts", command: "npx tsx scripts/test-skill-what-if.ts", classification: "offline" },
   { name: "scripts/test-board-ingestion.ts", command: "npx tsx scripts/test-board-ingestion.ts", classification: "offline" },
   { name: "scripts/test-board-discovery.ts", command: "npx tsx scripts/test-board-discovery.ts", classification: "offline" },
-  { name: "scripts/test-ats-adapters.ts", command: "npx tsx scripts/test-ats-adapters.ts", classification: "offline" },
+  // Row 483, 27 Dec 2026: 240 s, and the number is a policy choice rather than a derivation. The registry weight is
+  // 74.39 s, measured in CI on 18 Dec, which is a shard-balancing figure and not a budget - doubling it would invent a
+  // cap nobody chose. What the cap is sized against is a local run on 27 Dec: 88 s, one run, 232 checks passed, this
+  // box. 240 s is 2.7x that and matches the pglite suite's declaration, so the two heaviest suites are capped the same
+  // way for the same reason. A fresh CI measurement may replace both numbers; it will not change the rule.
+  { name: "scripts/test-ats-adapters.ts", command: "npx tsx scripts/test-ats-adapters.ts", classification: "offline", timeout: 240000 },
   { name: "scripts/test-known-jobs-preload.ts", command: "npx tsx scripts/test-known-jobs-preload.ts", classification: "offline" },
   { name: "scripts/test-ingest-windows.ts", command: "npx tsx scripts/test-ingest-windows.ts", classification: "offline" },
   { name: "scripts/test-detail-fetch-order.ts", command: "npx tsx scripts/test-detail-fetch-order.ts", classification: "offline" },
@@ -590,6 +596,66 @@ export const EXPORT_READING_SUITES: ReadonlySet<string> = new Set([
   "scripts/test-prompt5-base.cjs",
 ]);
 
+/**
+ * The cap a suite runs under when its SUITES entry declares no `timeout`.
+ *
+ * It is `scripts/lib/test-guard.cjs:436`, `timeout: suite.timeout || 120000`, and it is the only timeout source in the
+ * gate. Restated here as a constant rather than imported because the runner and the guard are different module systems
+ * (TypeScript against CommonJS); `scripts/test-suite-timeout-declarations.ts` asserts the two still agree.
+ */
+export const DEFAULT_SUITE_TIMEOUT_MS = 120000;
+
+/**
+ * A suite is heavy when its declared weight is at least this share of the cap it will actually run under.
+ *
+ * Half is a policy, not a measurement: a suite that spends half its cap on an ordinary day has no room left for the
+ * slow day the cap exists for. And an undeclared cap is the one nobody chose - it is a default that happens to be
+ * large enough today.
+ */
+export const HEAVY_WEIGHT_SHARE = 0.5;
+
+export interface TimeoutDeclarationProblem {
+  name: string;
+  seconds: number;
+  effectiveMs: number;
+  share: number;
+}
+
+/**
+ * Suites that are heavy and declare no `timeout` (row 483, 27 Dec 2026).
+ *
+ * The case this exists for was live on main until tonight: `test-ingest-pglite-integration.ts` is the heaviest suite in
+ * the set, and it ran against the 120 s default with nothing in the tree saying the cap was a default. #3889 gave it
+ * 180000 and #475 takes it to 240000, so the immediate instance is closed - this is the guard that stops the next one
+ * arriving the same way, by a suite growing rather than by anyone deciding.
+ *
+ * The weight is the registry's, and the registry carries the date it was measured. The message prints that date, so a
+ * reader sees "HEAVY_SUITES, measured 2026-12-18" rather than a bare percentage with no basis. Keeping the weights
+ * fresh is `test-suite-shards.ts`'s job (`WEIGHTS_STALE_AFTER_DAYS`), not this check's: two staleness rules would
+ * disagree eventually, and the one that already exists is the one the shard maths depends on.
+ *
+ * The check fails on "undeclared and heavy", never on "slow": a suite that declares a timeout is a decision, whatever
+ * the number, and this function has nothing to say about it.
+ */
+export function timeoutDeclarationProblems(
+  suites: ReadonlyArray<{ name: string; timeout?: number }>,
+  weights: ReadonlyArray<{ name: string; seconds: number }> = HEAVY_SUITES,
+  measuredAt: string = HEAVY_SUITES_MEASURED_AT
+): { problems: TimeoutDeclarationProblem[]; basis: string } {
+  const problems: TimeoutDeclarationProblem[] = [];
+  for (const suite of suites) {
+    if (suite.timeout) continue;
+    const declared = weights.find((weight) => weight.name === suite.name);
+    if (!declared) continue;
+    const effectiveMs = suite.timeout || DEFAULT_SUITE_TIMEOUT_MS;
+    const share = (declared.seconds * 1000) / effectiveMs;
+    if (share >= HEAVY_WEIGHT_SHARE) {
+      problems.push({ name: suite.name, seconds: declared.seconds, effectiveMs, share });
+    }
+  }
+  return { problems, basis: `HEAVY_SUITES, measured ${measuredAt}` };
+}
+
 /** Seconds a suite is expected to take, from the declared weights. */
 export function suiteWeightSeconds(name: string): number {
   const declared = HEAVY_SUITES.find((heavy) => heavy.name === name);
@@ -664,6 +730,24 @@ function main() {
       console.error(`[suite-runner] shard ${shard.index}/${shard.total} selected no suites; refusing to pass`);
       process.exit(2);
     }
+  }
+
+  // Row 483: a heavy suite with no declared timeout runs against a default nobody chose. Fail before spending the
+  // shard, so the message is the first thing in the log rather than the last.
+  const timeoutCheck = timeoutDeclarationProblems(SUITES);
+  if (timeoutCheck.problems.length > 0) {
+    for (const problem of timeoutCheck.problems) {
+      console.error(
+        `[suite-runner] ${problem.name}: ${problem.seconds} s measured (${timeoutCheck.basis}) is ` +
+          `${Math.round(problem.share * 100)}% of its ${problem.effectiveMs} ms effective cap, and its SUITES entry ` +
+          `declares no timeout`
+      );
+    }
+    console.error(
+      `[suite-runner] ${timeoutCheck.problems.length} suite(s) are heavy and undeclared: declare a timeout, or the ` +
+        `slow CI day times them out with nothing in the tree saying why`
+    );
+    process.exit(1);
   }
 
   const summary: RunSummary = executeSuiteList(selected, {
