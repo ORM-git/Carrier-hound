@@ -739,7 +739,11 @@ function JobsPageInner() {
   // offering to try again.
   const resumeNotScorable = resumeState === "none" || resumeState === "unconfirmed";
   const showScoresNotice = Boolean(scoresUnavailableKey) && resumeSettled && !resumeNotScorable && !feedDegradedReason;
-  const noticeWiderSet = feedWiderSet || showScoresNotice;
+  // Row 387: a continuation whose read did not answer is marked by the route (degraded "tail-unavailable" plus a
+  // retryRead) and the page showed NOTHING for it - the answer carried rows: 0, so the service never raised widerSet,
+  // and the reason is not one of the notice's own. The reader's list simply stopped. The notice it mounts is the one
+  // that already exists for a list that stopped short; no new sentence, and the same notice a cut page shows.
+  const noticeWiderSet = feedWiderSet || showScoresNotice || feedDegradedReason === "tail-unavailable";
   const noticeReason = feedDegradedReason ?? (showScoresNotice ? "scores-unavailable" : null);
   // Owner walk, 19 Dec: a deadline-fallback page told a reader with a failed resume parse two stories at once - the
   // line above the list said the ranking timed out, the cards said "Upload your resume to get the score", and a retry
