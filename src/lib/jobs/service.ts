@@ -11,6 +11,7 @@ import { CANDIDATE_MATCH_TERM_CAP, extractTitleTerms } from "@/lib/jobs/titleTer
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { proUnlockJobTitle } from "@/lib/jobs/proUnlockJobTitle";
+import { descriptionStateOf } from "@/lib/jobs/descriptionRead";
 import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParams, normalizeCompanyTypes, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
 import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
@@ -2693,6 +2694,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
                 scoreBasis: job.scoreBasis ?? null,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
+                // Why there is no body, when there is none. The page words the absence from it.
+                descriptionState: descriptionStateOf(job),
               },
               };
             }
