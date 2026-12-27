@@ -674,6 +674,8 @@ function JobsPageInner() {
   // leave until the bootstrap gate opens, so a clock started at mount fires before the request has spent any budget
   // (measured 14 Dec: a 6s page 1 showed "Still loading the list. Try again" over skeletons for its last 3s).
   const [feedRequestStartedAt, setFeedRequestStartedAt] = useState<number | null>(null);
+  // The start stamp of the last page-1 request whose answer landed.
+  const [feedAnsweredFor, setFeedAnsweredFor] = useState<number | null>(null);
   const [bootstrapSlow, setBootstrapSlow] = useState(false);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
   // Owner, 24 Dec 2026 (the category chip that showed skeletons for eleven seconds and read as "nothing happens"):
@@ -1276,9 +1278,6 @@ function JobsPageInner() {
   // Set when preferences or the profile were refreshed because the reader changed them (a save event), so a re-key
   // caused by that always goes to the server even if the request it produces is identical to the last one.
   const prefsTouchedRef = useRef(false);
-  // The query the reader can see, without the version markers that re-key the feed when preferences or the
-  // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
-  const lastVisibleKeyRef = useRef<string>("");
   // The filter values the rows on screen were fetched with, read by the response handler to fill the Active strip
   // while a newer filter is loading. A ref because the feed effect is declared above the memo that builds it.
   const filterValuesRef = useRef<JobFilterValues | null>(null);
@@ -2355,8 +2354,7 @@ function JobsPageInner() {
     // happens at all" he reported. The rows stay, dimmed and inert (see feedListStale), and the answer replaces
     // them when it lands. `sameVisibleQuery` is what separates "the same list, re-read" (keep it, say nothing)
     // from "a different list, asked for" (keep it, say the strip is updating, and never let a card open).
-    const sameVisibleQuery = visibleKey === lastVisibleKeyRef.current;
-    lastVisibleKeyRef.current = visibleKey;
+    const sameVisibleQuery = visibleKey === feedKeyOnScreen;
     const keepRowsOnScreen = liveJobsRef.current.length > 0 && rowsOwnerRef.current === (user?.id ?? null);
     // Rows kept for the SAME question are still this question's answer, so a failure leaves them and paints no
     // block over them (the 11 Dec rule). Rows kept for a DIFFERENT question are not, so a failure takes the error
@@ -2369,6 +2367,22 @@ function JobsPageInner() {
     setFeedFailureReason(null);
     setFeedRetryAtMs(null);
     setLoadingJobs(!keepRowsOnScreen);
+    // Where the list on screen can go on from. If this attempt fails, its rows stay and so does the way past them.
+    const held = {
+      page: loadedPageRef.current, cursor: cursorRef.current, lastGood: lastGoodCursorRef.current,
+      tail: tailCursorRef.current, hasNext: hasNextPageRef.current,
+    };
+    const settleFailedAttempt = () => {
+      setIsDegraded(!keptRowsAnswerThisQuestion);
+      setLoadingJobs(false);
+      if (!keptRowsAnswerThisQuestion) return;
+      setPage(held.page);
+      loadedPageRef.current = held.page;
+      cursorRef.current = held.cursor;
+      lastGoodCursorRef.current = held.lastGood;
+      tailCursorRef.current = held.tail;
+      hasNextPageRef.current = held.hasNext;
+    };
     setPage(1);
     loadedPageRef.current = 1;
     cursorRef.current = null;
@@ -2377,7 +2391,8 @@ function JobsPageInner() {
     tailCursorRef.current = null;
     hasNextPageRef.current = false;
 
-    setFeedRequestStartedAt(Date.now());
+    const startedAt = Date.now();
+    setFeedRequestStartedAt(startedAt);
     getLiveJobs({
       page: 1,
       pageSize: FEED_PAGE_SIZE,
@@ -2413,7 +2428,12 @@ function JobsPageInner() {
       signal: firstPage.signal,
     })
       .then((res) => {
-        if (isCurrentAttempt()) {
+        // Row 250: a press on Try again that fails must not take the list away. "No positions" is not its answer.
+        const failed = res.jobs.length === 0 && Boolean(res.isDegraded || (res.error && res.error !== "unknown-category" && res.error !== "forbidden"));
+        if (isCurrentAttempt() && failed && keptRowsAnswerThisQuestion) {
+          settleFailedAttempt();
+        } else if (isCurrentAttempt()) {
+          setFeedAnsweredFor(startedAt);
           lastWireRef.current = { key: wireKey, at: Date.now() };
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
@@ -2598,6 +2618,7 @@ function JobsPageInner() {
           })
             .then((res) => {
               if (isCurrentAttempt() && !res.error && !(res.isDegraded && res.jobs.length === 0)) {
+                setFeedAnsweredFor(startedAt);
                 liveJobsRef.current = res.jobs;
                 setLiveJobs(res.jobs);
                 rowsOwnerRef.current = user?.id ?? null;
@@ -2620,21 +2641,16 @@ function JobsPageInner() {
                 setIsDegraded(false);
                 setLoadingJobs(false);
               } else if (isCurrentAttempt()) {
-                setIsDegraded(!keptRowsAnswerThisQuestion);
-                setLoadingJobs(false);
+                settleFailedAttempt();
               }
             })
             .catch(() => {
-              if (isCurrentAttempt()) {
-                setIsDegraded(!keptRowsAnswerThisQuestion);
-                setLoadingJobs(false);
-              }
+              if (isCurrentAttempt()) settleFailedAttempt();
             });
           return;
         }
         if (!isCurrentAttempt()) return;
-        setIsDegraded(!keptRowsAnswerThisQuestion);
-        setLoadingJobs(false);
+        settleFailedAttempt();
       });
     // loadAhead is this render's closure over the same query; queryKey above owns re-running.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3482,17 +3498,18 @@ function JobsPageInner() {
   // PostHog, 15 Dec: the two numbers every later question about this feed needs, and the only place they exist
   // together. card_count and first_card_ms are measured to the commit that painted the first card, not to the response
   // arriving, so the number is what the reader waited for; the request start is the same stamp the slow notice uses.
-  // Once per page-1 request, keyed by that stamp, so re-renders and extra pages do not multiply it.
+  // Once per page-1 request, keyed by that stamp, so re-renders and extra pages do not multiply it. Keyed by the request
+  // that was ANSWERED (row 250): rows kept on screen while a new request is out are not that request's impression.
   const feedImpressionForRef = useRef<number | null>(null);
   useEffect(() => {
-    if (displayedJobs.length === 0 || feedRequestStartedAt === null) return;
-    if (feedImpressionForRef.current === feedRequestStartedAt) return;
-    feedImpressionForRef.current = feedRequestStartedAt;
+    if (displayedJobs.length === 0 || feedAnsweredFor === null) return;
+    if (feedImpressionForRef.current === feedAnsweredFor) return;
+    feedImpressionForRef.current = feedAnsweredFor;
     phCapture("feed_impression", {
       card_count: displayedJobs.length,
-      first_card_ms: Math.max(0, Date.now() - feedRequestStartedAt),
+      first_card_ms: Math.max(0, Date.now() - feedAnsweredFor),
     });
-  }, [displayedJobs.length, feedRequestStartedAt]);
+  }, [displayedJobs.length, feedAnsweredFor]);
   // The failure surface, captured when it is actually shown: without this, "the feed broke" is only ever a screenshot.
   const feedErrorForRef = useRef<number | null>(null);
   useEffect(() => {
