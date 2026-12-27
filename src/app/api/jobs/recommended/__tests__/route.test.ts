@@ -8474,6 +8474,12 @@ describe("row 187: a slow pool read serves the healthy page, not another one", (
 describe("the ranked pool hands the walk to the tail without restarting it", () => {
   const HANDOFF_NOW = Date.now();
   it("serves no row twice across the handoff, and reaches the rows with no posted_at", async () => {
+    // The pool is capped BELOW the corpus, so there really are rows past it. Without this the corpus IS the pool, the
+    // handover page is legitimately empty, and the cell cannot tell "the tail was served" from "the walk stopped
+    // early" - which is how its first version went green on a blank page.
+    const previousPoolRows = process.env.RECOMMENDED_POOL_ROWS;
+    process.env.RECOMMENDED_POOL_ROWS = "20";
+    try {
     const corpus = generateTestCorpus(45);
     corpus.forEach((j: any, i: number) => {
       // Every fifth row has no employer date. Under the list's own order those rows sort last, which is exactly where
@@ -8506,6 +8512,12 @@ describe("the ranked pool hands the walk to the tail without restarting it", () 
       seen.some((id) => !corpus.find((r: any) => String(r.id) === id)?.posted_at),
       "the walk never served a row with no posted_at, so it never crossed the seam this cell exists for",
     ).toBe(true);
-    expect(seen.length, "the walk ended before it crossed the pool boundary").toBeGreaterThan(5);
+    // Past the pool, not merely past one page: the pool is 20 rows, so a walk that stops at the pool boundary serves
+    // at most 20 and this fails. That is the assertion the first version lacked.
+    expect(seen.length, "the walk never served a row past the pool boundary, so it never crossed the handoff").toBeGreaterThan(20);
+    } finally {
+      if (previousPoolRows === undefined) delete process.env.RECOMMENDED_POOL_ROWS;
+      else process.env.RECOMMENDED_POOL_ROWS = previousPoolRows;
+    }
   }, 40000);
 });
