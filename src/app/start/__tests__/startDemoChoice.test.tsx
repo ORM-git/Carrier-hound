@@ -33,7 +33,7 @@ import StartPage from "@/app/start/page";
 
 // The project compiles JSX with the classic runtime in tests, so React must stay in scope.
 void React;
-import { DEMO_SEEN_KEY } from "@/lib/demo/demoFunnel";
+import { DEMO_SEEN_KEY, carriedDemoReturn } from "@/lib/demo/demoFunnel";
 import { JUST_SIGNED_UP_KEY } from "@/lib/auth/justSignedUp";
 
 // Owner, 27 Dec 2026: "Matches setup pehele". The chooser's plan option opens matches setup, and the plans page
@@ -232,3 +232,17 @@ describe("the sign-in branch after the demo", () => {
   });
 });
 
+// The fork used to lose the reader's destination at this button: the address bar said /start?next=%2Fprofile, See plans
+// carried it through pricing, and View demo pushed a hardcoded "/demo" and dropped it. The demo keeps its own ending -
+// that is a designed acquisition flow - but the destination now survives the choice, so leaving the demo by its own
+// exit lands the reader on the page they signed in for instead of a generic feed.
+describe("View demo carries the destination the reader signed in for", () => {
+  it("remembers a deep-link destination without changing the demo's own address", async () => {
+    window.history.replaceState({}, "", "/start?next=%2Fprofile");
+    render(<StartPage />);
+    const demo = await screen.findByTestId("start-demo");
+    fireEvent.click(demo);
+    expect(nav.push).toHaveBeenCalledWith("/demo");
+    expect(carriedDemoReturn(), "the destination survives the choice").toBe("/profile");
+  });
+});
