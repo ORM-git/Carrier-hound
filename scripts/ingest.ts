@@ -76,6 +76,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
 import { expiresAtForFetch } from '@/lib/ingest/jobExpiry';
 import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
+import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
@@ -3096,11 +3097,12 @@ export async function insertNewJobs(
                   return {
                     job_id: r.id,
                     description_text: original.description,
+                    ...descriptionCharsField(original.description),
                     updated_at: new Date().toISOString(),
                     ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
                   };
                 })
-                .filter((x: any): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
+                .filter((x: any): x is ({ job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown>) => x !== null);
 
               if (descBatch.length > 0) {
                 const descWrite = await jobsWrite(
@@ -3150,6 +3152,7 @@ export async function insertNewJobs(
                       () => supabase.from('job_descriptions').upsert({
                         job_id: singleRow.id,
                         description_text: singleBody,
+                        ...descriptionCharsField(singleBody),
                         updated_at: new Date().toISOString(),
                         ...descriptionSectionsFields(singleBody, original.source, original.source_job_id, original.descriptionFull),
                       }),
@@ -3388,7 +3391,7 @@ export function workForRow(args: {
   hasJobDescriptionsTable: boolean;
   storedBodies: Map<string, string> | null;
 }): {
-  desc?: { job_id: string; description_text: string; updated_at: string } & Record<string, unknown>;
+  desc?: { job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown>;
   rescore?: { id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> };
 } {
   const { id, original, hasJobDescriptionsTable, storedBodies } = args;
@@ -3405,6 +3408,7 @@ export function workForRow(args: {
   const desc = {
     job_id: id,
     description_text: original.description,
+    ...descriptionCharsField(original.description),
     updated_at: new Date().toISOString(),
     ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
   };
@@ -3438,7 +3442,7 @@ function recordAppliedUpdate(args: {
   stats: SourceStats;
   hasJobDescriptionsTable: boolean;
   storedBodies: Map<string, string> | null;
-  descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>>;
+  descRows: Array<{ job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown>>;
   rescoreRows: Array<{ id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }>;
   /**
    * True when the call that applied this row already wrote its body and its re-derived value, because they rode in the
@@ -3484,7 +3488,7 @@ export async function updateExistingJobs(
     : null;
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
-    const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
+    const descRows: Array<{ job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown>> = [];
     const rescoreRows: Array<{ id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }> = [];
     // Bulk path first (22 Dec 2026). One call for the chunk; if it cannot answer, the per-row loop below runs the same
     // chunk exactly as it always has, so the flag can only change how many round trips a run makes, never what a row
@@ -5441,11 +5445,12 @@ async function main() {
                     return {
                       job_id: r.id,
                       description_text: original.description,
+                      ...descriptionCharsField(original.description),
                       updated_at: new Date().toISOString(),
                       ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
                     };
                   })
-                  .filter((item): item is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => item !== null);
+                  .filter((item): item is ({ job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown>) => item !== null);
 
                 if (descPayload.length > 0) {
                   await supabase.from('job_descriptions').upsert(descPayload, { onConflict: 'job_id' });
@@ -5524,7 +5529,7 @@ async function main() {
                         ...descriptionSectionsFields(desc, row.original.source, row.original.source_job_id, row.original.descriptionFull),
                       };
                     })
-                    .filter((x): x is { job_id: string; description_text: string; updated_at: string } & Record<string, unknown> => x !== null);
+                    .filter((x): x is { job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown> => x !== null);
                   if (descFill.length > 0) {
                     const fillWrite = await jobsWrite(
                       () => supabase
