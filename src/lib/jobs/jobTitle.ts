@@ -11,6 +11,8 @@
  *    where it is; guessing that an interior word is noise is how a role loses its meaning.
  *  - A dropped token must look like a code: all upper case (or digits), two characters or more, and not a real acronym
  *    a role uses ("SAP", "SQL", "AWS"). "BGSW", "RBIC", "VDS", "EAL1", "ECT2" go; "SAP" stays.
+ *  - Capitals mark a code only when they stand out: another part of the title must read as a word or a phrase. In
+ *    "SENIOR_DATA_ENGINEER" none does, so nothing tells a word from a code and only a part with a digit is dropped.
  *  - Underscores become spaces. A hyphen inside a word stays, because "Co-ordinator" is spelled that way.
  *  - A camel-case run is split where a lower-case letter is followed by a capital and then a lower-case letter, so
  *    "TestEngineer" becomes "Test Engineer" and "DevOps" is untouched.
@@ -35,6 +37,9 @@ function isRequisitionToken(token: string): boolean {
   return true;
 }
 
+/** "Consultant", "采购工程师" or "DATA ENGINEER": a part that capitals stand out from. "of" and "(m/w/d)" are not. */
+const READS_AS_WORDS = /\p{Ll}{3}|\p{Lo}{2}|\s/u;
+
 /** Split a camel-case run without touching acronyms or existing words. */
 function splitCamel(run: string): string {
   // The trailing run must be a word of at least four letters: "TestEngineer" splits, "DevOps" ("Ops") does not.
@@ -51,9 +56,11 @@ export function cleanJobTitle(raw: string): string {
   if (!source.includes("_")) return splitCamel(source).replace(/\s+/g, " ").trim();
 
   const parts = source.split("_").map((p) => p.trim()).filter(Boolean);
+  const capitalsStandOut = parts.some((part) => READS_AS_WORDS.test(part));
+  const isCode = (part: string) => isRequisitionToken(part) && (capitalsStandOut || /\d/.test(part));
   // Strip codes from the ends only.
-  while (parts.length > 1 && isRequisitionToken(parts[0])) parts.shift();
-  while (parts.length > 1 && isRequisitionToken(parts[parts.length - 1])) parts.pop();
+  while (parts.length > 1 && isCode(parts[0])) parts.shift();
+  while (parts.length > 1 && isCode(parts[parts.length - 1])) parts.pop();
 
   const joined = parts.join(" ");
   return splitCamel(joined).replace(/\s+/g, " ").trim();

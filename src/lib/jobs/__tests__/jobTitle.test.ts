@@ -48,3 +48,48 @@ describe("a scraped requisition string becomes the role a reader can read", () =
     expect(cleanJobTitle(undefined as unknown as string)).toBe("");
   });
 });
+
+/**
+ * Capitals mark a code only when they stand out. A title that is all capitals gives no such sign, and stripping by
+ * capitals there left "SENIOR_DATA_ENGINEER" as "ENGINEER".
+ */
+describe("a title in all capitals keeps its words", () => {
+  it.each([
+    ["SENIOR_DATA_ENGINEER", "SENIOR DATA ENGINEER"],
+    ["SW_ENGINEER", "SW ENGINEER"],
+    ["SAP_CONSULTANT", "SAP CONSULTANT"],
+    ["TÉCNICO_DE_CALIDAD", "TÉCNICO DE CALIDAD"],
+    ["DATA_ENGINEER_(m/w/d)", "DATA ENGINEER (m/w/d)"],
+    ["HEAD_of_SALES", "HEAD of SALES"],
+  ])("%s", (raw, shown) => {
+    expect(cleanJobTitle(raw)).toBe(shown);
+  });
+
+  it("still drops a part with a digit from the ends", () => {
+    expect(cleanJobTitle("ECT2_TEST_ENGINEER_EAL1")).toBe("TEST ENGINEER");
+  });
+
+  it("keeps a code of letters alone, because nothing tells it from a word", () => {
+    expect(cleanJobTitle("SENIOR_DATA_ENGINEER_VM")).toBe("SENIOR DATA ENGINEER VM");
+  });
+
+  it("changes nothing when there is no underscore", () => {
+    expect(cleanJobTitle("SENIOR DATA ENGINEER")).toBe("SENIOR DATA ENGINEER");
+    expect(cleanJobTitle("ENGINEER")).toBe("ENGINEER");
+  });
+});
+
+describe("a title that is not all capitals still loses the codes at its ends", () => {
+  it.each([
+    ["Process Quality Technician_VM", "Process Quality Technician"],
+    ["采购工程师_VM", "采购工程师"],
+    ["SENIOR DATA ENGINEER_VM", "SENIOR DATA ENGINEER"],
+  ])("%s", (raw, shown) => {
+    expect(cleanJobTitle(raw)).toBe(shown);
+  });
+
+  it("takes one word in capitals at an end for a code, and keeps it inside the title", () => {
+    expect(cleanJobTitle("SENIOR_Data_Engineer")).toBe("Data Engineer");
+    expect(cleanJobTitle("Data_SENIOR_Engineer")).toBe("Data SENIOR Engineer");
+  });
+});
