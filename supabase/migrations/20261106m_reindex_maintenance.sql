@@ -54,8 +54,11 @@
 -- Rollback: see the commented block at the bottom.
 -- ============================================================================
 
--- The signature is unchanged, dry_run included: the statement-timeout pin in 20261112b and both callers name it, and
--- renaming arguments is how a pin quietly stops applying. dry_run is accepted and has no effect, because the function
+-- The signature is unchanged, dry_run included: the statement-timeout ALTER in 20261112b names (integer, boolean) and
+-- so do both callers, and renaming arguments is how a pin quietly stops applying. That migration is NOT applied - its
+-- header says so, and docs/statement-timeouts.md records this function's proconfig as search_path only - so what a
+-- rename would strand today is the repo's text and the guard test's exact-signature assertion, not a live setting.
+-- dry_run is accepted and has no effect, because the function
 -- no longer acts - a caller that passes false gets the same candidate list as one that passes true.
 create or replace function public.reindex_bloated_indexes(
   min_size_mb integer default 50,
