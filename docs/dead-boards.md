@@ -175,11 +175,38 @@ adapter itself uses, with the target token exactly as configured:
 **One of the 31 is left in the config on purpose: `rippling-duku-ai`.** Rippling threw 403 challenges in the same
 run, the v2 board endpoint answers 403 to a direct request today and the v1 endpoint answers 404 - which is a vendor
 that is unreliable today, not a verified dead board. It stays enabled and is named here rather than removed to make a
-list tidy.
+list tidy. (On 2026-12-27 commit `7d01b0c15` removed it with eight boards that do answer 404; the re-probe that day
+found the same shape - 403 on the adapter URL, 404 only on the deprecated v1 endpoint - so the next commit restores
+it, which is what this paragraph already asked for.)
 
 The same caution applies to any id whose slug and token differ (`ashby-puzzle-tech` / `puzzle-consulting-services`,
 `ashby-multibank-group` / `mexdigital`): a 404 proves the token is gone, not that the company is. Those were removed
 in the first wave of this round and the register records the token that was checked.
+
+## Removed 2026-12-27 (re-probed before recording)
+
+Commit `7d01b0c15` removed nine boards from `scripts/config/companies-scheduled.json` with an empty message and no
+rows here. The eight below were re-probed on 2026-12-27 with the URL each adapter itself uses, with the target token
+exactly as configured, and each answers 404. Recorded now, so a removal that has already happened has a record and a
+re-add has its history in front of it.
+
+| Slug | Id it had | Config it was removed from | Type | Status seen 2026-12-27 |
+| --- | --- | --- | --- | --- |
+| `whitespace` | `greenhouse-whitespace` | `companies-scheduled.json` | greenhouse | 404 on `boards-api.greenhouse.io/v1/boards/whitespace/jobs` |
+| `speechmatics` | `greenhouse-speechmatics` | `companies-scheduled.json` | greenhouse | 404 on `boards-api.greenhouse.io/v1/boards/speechmatics/jobs` |
+| `ocrolusinc` | `greenhouse-ocrolus` | `companies-scheduled.json` | greenhouse | 404 on `boards-api.greenhouse.io/v1/boards/ocrolusinc/jobs` |
+| `interwellhealth` | `greenhouse-interwell-health` | `companies-scheduled.json` | greenhouse | 404 on `boards-api.greenhouse.io/v1/boards/interwellhealth/jobs` |
+| `externaljobboards` | `greenhouse-exadel` | `companies-scheduled.json` | greenhouse | 404 on `boards-api.greenhouse.io/v1/boards/externaljobboards/jobs` |
+| `breezecash` | `greenhouse-breezecash` | `companies-scheduled.json` | greenhouse | 404 on `boards-api.greenhouse.io/v1/boards/breezecash/jobs` |
+| `healthaxis` | `ashby-healthaxis` | `companies-scheduled.json` | ashby | 404 on `api.ashbyhq.com/posting-api/job-board/healthaxis` |
+| `cargado` | `ashby-cargado` | `companies-scheduled.json` | ashby | 404 on `api.ashbyhq.com/posting-api/job-board/cargado` |
+
+**The ninth board in that commit is `rippling-duku-ai`, and it is not recorded above because it is not a 404.** The
+adapter's own URL, `ats.rippling.com/api/v2/board/duku-ai/jobs`, answers 403 to a direct request on 2026-12-27; only
+the deprecated `api.rippling.com/.../v1/` endpoint answers 404. That is the same shape the 2026-12-26 paragraph above
+recorded when it decided the board stays enabled, and it is why the removal over-reached there: a 403 is a vendor
+refusing the client, and this file's rule is that a 404 proves the token is gone while a refusal proves nothing about
+the company. The restore is its own commit so the two decisions can be read apart.
 
 ## If one comes back
 
