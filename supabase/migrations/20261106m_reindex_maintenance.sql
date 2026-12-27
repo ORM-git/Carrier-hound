@@ -85,7 +85,7 @@ as $$
    where i.relkind = 'i'
      and n.nspname = 'public'
      and t.relkind in ('r', 'm')
-     and pg_relation_size(i.oid) >= min_size_mb * 1024 * 1024
+     and pg_relation_size(i.oid) >= min_size_mb::bigint * 1024 * 1024
    order by pg_relation_size(i.oid) desc;
 $$;
 

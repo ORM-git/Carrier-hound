@@ -31,8 +31,8 @@ check(
     /dry_run is accepted and has no effect/i.test(sql)
 );
 check(
-  "size threshold compares bytes against min_size_mb",
-  /pg_relation_size\(i\.oid\) >= min_size_mb \* 1024 \* 1024/.test(sql)
+  "size threshold compares bytes against min_size_mb, widened to bigint",
+  /pg_relation_size\(i\.oid\) >= min_size_mb::bigint \* 1024 \* 1024/.test(sql)
 );
 check(
   "scoped to public schema user tables and matviews only",
@@ -120,11 +120,51 @@ check(
   /14\. Index maintenance/.test(health) && health.includes("pg_stat_user_indexes")
 );
 
+// The migration, run for real: a static test cannot tell a valid function from a plausible one. Two indexes in a
+// scratch schema, a threshold above the int4 boundary, and the quiet case. The boundary matters: min_size_mb * 1024 *
+// 1024 overflows int4 above 2047, which used to raise "integer out of range" instead of returning a list.
+async function liveChecks() {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite();
+  try {
+    await db.exec("create role anon; create role authenticated; create role service_role;");
+    await db.exec(sql);
+    await db.exec("create table if not exists t (id int primary key); create index if not exists t_id_idx on t (id);");
+    const atZero = await db.query("select * from public.reindex_bloated_indexes(0)");
+    check("live: a scratch index is a candidate at 0 MB", atZero.rows.length >= 1);
+    check(
+      "live: the candidate columns are the selector's, with no action column",
+      atZero.fields.map((f) => f.name).join(",") === "schema_name,table_name,index_name,size_bytes,size_pretty"
+    );
+    const quiet = await db.query("select * from public.reindex_bloated_indexes(250)");
+    check("live: nothing bloated reports zero rows and no error", quiet.rows.length === 0);
+    let overflowed = false;
+    let at4096 = 0;
+    try {
+      at4096 = (await db.query("select * from public.reindex_bloated_indexes(4096)")).rows.length;
+    } catch {
+      overflowed = true;
+    }
+    check("live: a threshold above the int4 boundary returns a list, not an overflow", !overflowed && at4096 === 0);
+    const twoArg = await db.query("select * from public.reindex_bloated_indexes(0, false)");
+    check("live: dry_run is accepted and changes nothing", twoArg.rows.length === atZero.rows.length);
+  } finally {
+    await db.close();
+  }
+}
+
 const runner = fs.readFileSync("scripts/suite-runner.ts", "utf8");
 check(
   "suite runner registers the policy test",
   runner.includes("scripts/test-reindex-maintenance-policy.ts")
 );
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed === 0 ? 0 : 1);
+liveChecks()
+  .then(() => {
+    console.log(`\n${passed} passed, ${failed} failed`);
+    process.exit(failed === 0 ? 0 : 1);
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
