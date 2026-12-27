@@ -1200,7 +1200,7 @@ export default function JobDetailView({
                     {formatWholeNumber(matchScore)}<span className="text-[18px] font-normal text-[#334155]">%</span>
                   </div>
                   {/* 27 Dec 2026: the same count the card prints, beside the same number, from the same field. */}
-                  {typeof job.matchBreakdown?.statedFactors === "number" && matchScore > 0 ? (
+                  {typeof job.matchBreakdown?.statedFactors === "number" && typeof matchScore === "number" && matchScore > 0 ? (
                     <div data-testid="detail-stated-factors" className="px-3.5 -mt-1 pb-1 text-[11px] font-medium text-[#475569]">
                       {statedFactorsPhrase(job.matchBreakdown.statedFactors)}
                     </div>
@@ -1297,7 +1297,7 @@ export default function JobDetailView({
               <div className="flex items-baseline gap-1 text-[#0F172A]">
                 <span className="font-black text-[26px] tabular-nums">{formatWholeNumber(matchScore)}</span>
                 <span className="text-[12px] font-semibold text-[#475569]">%</span>
-                {typeof job.matchBreakdown?.statedFactors === "number" && matchScore > 0 ? (
+                {typeof job.matchBreakdown?.statedFactors === "number" && typeof matchScore === "number" && matchScore > 0 ? (
                   <span data-testid="mobile-detail-stated-factors" className="ml-1 text-[11px] font-medium text-[#475569]">
                     {statedFactorsPhrase(job.matchBreakdown.statedFactors)}
                   </span>
