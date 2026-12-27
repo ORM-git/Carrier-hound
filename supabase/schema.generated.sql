@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-27
--- Migrations Count: 160
+-- Migrations Count: 162
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -20214,6 +20214,107 @@ END
 $do$;
 
 DROP FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]);
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227a_jobs_active_match_covering_remote_eligibility.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Add remote_eligibility to the covering index behind public.radar_location_groups()
+--
+-- Why: radar_location_groups() groups active jobs by
+--   (country_code, location, remote_scope, remote_eligibility).
+-- The existing partial covering index
+--   jobs_active_match_covering_idx (verified DESC, posted_at DESC NULLS LAST, id DESC)
+--   INCLUDE (source_type, country_code, location, job_type, remote, remote_scope,
+--            title, category, salary_min)
+--   WHERE (is_active = true AND status = 'active')
+-- carries three of those four columns and not the fourth, so the planner cannot
+-- answer the aggregate from the index. Measured 27 Dec 2026, EXPLAIN without
+-- ANALYZE: "Index Scan using jobs_active_match_covering_idx on jobs (rows=598,573)",
+-- i.e. a heap fetch per matching row from a 2.2 GB table to read one column, on a
+-- query with a mean of 18,645.6 ms over 163 calls (5.68% of all database execution
+-- time in the 3.08 days since stats_reset 2026-12-24T00:40:38.79969Z).
+--
+-- Scope: the index is rebuilt under a new name, not redefined in place. The
+-- predicate, the key order and every existing included column are unchanged, and
+-- remote_eligibility is appended to the INCLUDE list. The old index keeps serving
+-- every query it serves today until it is dropped, in a separate migration, after
+-- this one is valid and the radar plan has been confirmed on it.
+--
+-- Build cost: CONCURRENTLY avoids the plain CREATE INDEX write-blocking lock, but
+-- needs two scans and can wait for existing transactions. It is not lock-free. This
+-- file contains one executable statement. Do not combine it with other migrations in
+-- one SQL-editor batch, and do not use psql --single-transaction/-1.
+-- A cancelled or failed concurrent build leaves an INVALID index under this name.
+-- IF NOT EXISTS does not repair that state: inspect pg_index.indisvalid first, then
+-- DROP INDEX CONCURRENTLY and retry as separate statements.
+--
+-- Verification after apply (all three must hold before the drop migration is used):
+--   1. select indisvalid from pg_index where indexrelid =
+--        'public.jobs_active_match_covering_remote_eligibility_idx'::regclass;   -- t
+--   2. explain (no analyze) the radar aggregate and confirm the plan line reads
+--        "Index Only Scan using jobs_active_match_covering_remote_eligibility_idx";
+--   3. radar refresh mean and IO/DataFileRead count on queryid -7024060434389469473
+--      compared against the before-figures (mean 18,645.6 ms over 163 calls) on
+--      comparable load.
+--
+-- Rollback: DROP INDEX CONCURRENTLY IF EXISTS
+--   public.jobs_active_match_covering_remote_eligibility_idx;
+-- References: https://www.postgresql.org/docs/current/sql-createindex.html
+-- ============================================================================
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_match_covering_remote_eligibility_idx
+  ON public.jobs USING btree (verified DESC, posted_at DESC NULLS LAST, id DESC)
+  INCLUDE (
+    source_type,
+    country_code,
+    location,
+    job_type,
+    remote,
+    remote_scope,
+    title,
+    category,
+    salary_min,
+    remote_eligibility
+  )
+  WHERE ((is_active = true) AND (status = 'active'::text));
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227b_drop_superseded_jobs_active_match_covering_idx.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Drop the superseded covering index on public.jobs
+--
+-- Do not run this in the same step as 20261227a. It exists only for after that
+-- migration is applied and verified:
+--   1. public.jobs_active_match_covering_remote_eligibility_idx has indisvalid = true;
+--   2. the radar aggregate plan reads
+--        "Index Only Scan using jobs_active_match_covering_remote_eligibility_idx";
+--   3. the radar refresh mean and its IO/DataFileRead count have been measured
+--      against the before-figures on comparable load.
+--
+-- Why drop at all: the new index has the same key columns and the same predicate,
+-- with one more included column, so it serves every query the old one serves. Two
+-- indexes over the same 598k-row predicate is double the write cost during ingest
+-- for no read benefit.
+--
+-- Build cost: DROP INDEX CONCURRENTLY does not take an ACCESS EXCLUSIVE lock, but it
+-- cannot run inside a transaction block and it can leave an invalid index behind if
+-- it fails. This file contains one executable statement. Do not combine it with other
+-- migrations in one SQL-editor batch, and do not use psql --single-transaction/-1.
+--
+-- Check first that nothing else depends on the old name:
+--   select count(*) from pg_index where indexrelid =
+--     'public.jobs_active_match_covering_idx'::regclass;
+-- and that the new index exists and is valid before running this.
+--
+-- Rollback: recreate the old index with the definition recorded in
+-- supabase/migrations that first created it, as a standalone CONCURRENTLY build.
+-- ============================================================================
+
+DROP INDEX CONCURRENTLY IF EXISTS public.jobs_active_match_covering_idx;
 
 
 -- ------------------------------------------------------------------------------
