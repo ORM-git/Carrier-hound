@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -347,6 +348,7 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
               .upsert({
                 job_id: dj.id,
                 description_text: matchedDesc,
+                ...descriptionCharsField(matchedDesc),
                 updated_at: new Date().toISOString(),
               }, { onConflict: 'job_id' });
           }
@@ -429,6 +431,7 @@ async function markRemainingStubsClearly(supabase: SupabaseClient): Promise<numb
             .upsert({
               job_id: j.id,
               description_text: CLEAR_MARKER,
+              ...descriptionCharsField(CLEAR_MARKER),
               updated_at: new Date().toISOString(),
             }, { onConflict: 'job_id' });
         }
