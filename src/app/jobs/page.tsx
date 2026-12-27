@@ -25,6 +25,7 @@ import {
   addApplicationToTracker,
   deleteApplicationFromTracker,
   getTrackedApplications,
+  readTrackedApplications,
   removeApplicationFromTracker,
   updateApplicationStage,
   quickTrackJob,
@@ -42,7 +43,6 @@ import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
 import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
-import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
 import FeedRowBoundary from "@/components/jobs/FeedRowBoundary";
 import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
@@ -92,7 +92,7 @@ import {
 import { floorCurrencyFromRequest } from "@/lib/salary/floorCurrency";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
-import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillEscapeAllowed, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { passesFilter } from "@/lib/jobs/relaxedRow";
 import { locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
@@ -613,10 +613,11 @@ function JobsPageInner() {
   // never a stale hardcoded list).
   const [suggestedSearches, setSuggestedSearches] = useState<SavedFilterPreset[] | null>(null);
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
-  // A tracker read that failed is not an empty tracker. The read already reports this (`{ apps, degraded }` at the
-  // call site), and the page dropped the flag, so a failed read filled the list with [] and the Saved/Applied tabs
-  // printed "No tracked applications yet" - a false claim about the reader's own data. Owner criterion 3, 24 Dec:
-  // an empty state is reachable only on success.
+  // A tracker read that failed is not an empty tracker. Owner criterion 3, 24 Dec: an empty state is reachable only
+  // on success. The read has reported this since 18 Dec (`TrackedApplicationsRead.readFailed`, storage.ts:50-53) and the
+  // tracker page has acted on it since the same day (TrackerPageInner.tsx:141); this page read `getTrackedApplications`,
+  // which returns `apps` alone, so the flag was dropped and a failed read filled the list with [] - and the Saved and
+  // Applied tabs then printed "No tracked applications yet", a false claim about the reader's own data.
   const [trackerReadFailed, setTrackerReadFailed] = useState(false);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
@@ -739,7 +740,11 @@ function JobsPageInner() {
   // offering to try again.
   const resumeNotScorable = resumeState === "none" || resumeState === "unconfirmed";
   const showScoresNotice = Boolean(scoresUnavailableKey) && resumeSettled && !resumeNotScorable && !feedDegradedReason;
-  const noticeWiderSet = feedWiderSet || showScoresNotice;
+  // Row 387: a continuation whose read did not answer is marked by the route (degraded "tail-unavailable" plus a
+  // retryRead) and the page showed NOTHING for it - the answer carried rows: 0, so the service never raised widerSet,
+  // and the reason is not one of the notice's own. The reader's list simply stopped. The notice it mounts is the one
+  // that already exists for a list that stopped short; no new sentence, and the same notice a cut page shows.
+  const noticeWiderSet = feedWiderSet || showScoresNotice || feedDegradedReason === "tail-unavailable";
   const noticeReason = feedDegradedReason ?? (showScoresNotice ? "scores-unavailable" : null);
   // Owner walk, 19 Dec: a deadline-fallback page told a reader with a failed resume parse two stories at once - the
   // line above the list said the ranking timed out, the cards said "Upload your resume to get the score", and a retry
@@ -1761,11 +1766,11 @@ function JobsPageInner() {
         // (billing, then tracker+prefs) on the first page's path. The tier is awaited below only because it is already
         // in flight by then - see the note there.
         const proRead = getProAccessStatus(u?.id).catch(() => null);
-        const trackerRead: Promise<{ apps: TrackedApplication[]; degraded: boolean }> = u
-          ? getTrackedApplications(u.id)
-              .then((apps) => ({ apps, degraded: false }))
-              .catch(() => ({ apps: [] as TrackedApplication[], degraded: true }))
-          : Promise.resolve({ apps: [] as TrackedApplication[], degraded: false });
+        const trackerRead: Promise<{ apps: TrackedApplication[]; readFailed: boolean }> = u
+          ? readTrackedApplications(u.id)
+              .then((read) => ({ apps: read.apps, readFailed: read.readFailed }))
+              .catch(() => ({ apps: [] as TrackedApplication[], readFailed: true }))
+          : Promise.resolve({ apps: [] as TrackedApplication[], readFailed: false });
         // Preferences are part of the request itself (salary currency, saved filters), so they do gate it - they were
         // just already in flight while the profile read was awaited.
         const prefs: UserPreferences | null = u ? await prefsPromise : null;
@@ -1825,7 +1830,9 @@ function JobsPageInner() {
         const trackerResult = await trackerRead;
         if (cancelled) return;
         const apps = trackerResult.apps;
-        setTrackerReadFailed(trackerResult.degraded);
+        // Empty AND unreadable is the one case the page must not describe as "nothing yet": rows in hand are shown
+        // either way, so the flag only decides which sentence the empty list gets.
+        setTrackerReadFailed(trackerResult.readFailed && apps.length === 0);
         setTrackedApplications(apps);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -1892,10 +1899,11 @@ function JobsPageInner() {
     };
 
     const handleTrackerUpdate = () => {
-      getTrackedApplications(user?.id).then((apps) => {
+      readTrackedApplications(user?.id).then((read) => {
+        const apps = read.apps;
         if (!cancelled) {
-          setTrackerReadFailed(false);
           setTrackedApplications(apps);
+          setTrackerReadFailed(read.readFailed && apps.length === 0);
           const savedApps = apps.filter((a) => a.stage === "saved");
           setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
           const appliedApps = apps.filter((a) => a.stage === "applied");
@@ -2062,6 +2070,8 @@ function JobsPageInner() {
   const cardlessDecisionsRef = useRef(0);
   const seenAtDecisionRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  /** Whether the tail sentinel is on screen: the reader is at the end of what is rendered (row 48). */
+  const sentinelVisibleRef = useRef(false);
   /** The demo's own tail sentinel: the tour's list asks for its next corpus page from here (owner, 19 Dec). */
   const demoCorpusSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
@@ -2929,7 +2939,14 @@ function JobsPageInner() {
       // True only for a decision a real gesture produced (wheel, key, touch). Owner, 16 Dec, via main: this used to be
       // the literal `true`, so the gesture check inside nextRefillTarget was a no-op and the reader's own scroll was
       // refused by the cardless gate. The automatic paths pass nothing and keep the yield rule.
-      gestureEscapeAllowed: opts?.gesture === true,
+      // Row 48: a real gesture still buys the escape, and so does a reader who has scrolled to a sentinel they can see.
+      // `readerScrolledRef` is the page's own "the reader moved this, not us" signal, so a stationary reader and our
+      // own anchor correction still cannot take it.
+      gestureEscapeAllowed: refillEscapeAllowed({
+        gesture: opts?.gesture === true,
+        sentinelVisible: sentinelVisibleRef.current,
+        readerScrolled: readerScrolledRef.current,
+      }),
     });
     if (normal === null) return;
     // Count a page taken on the yield escape, so one gesture cannot pull the whole feed.
@@ -3044,6 +3061,7 @@ function JobsPageInner() {
     if (!automaticPaused) {
       observer = new IntersectionObserver(
         (entries) => {
+          sentinelVisibleRef.current = entries.some((e) => e.isIntersecting);
           if (autoLoadArmedRef.current && entries.some((e) => e.isIntersecting)) {
             autoLoadArmedRef.current = false;
             reachPage(loadedPageRef.current);
@@ -3088,11 +3106,13 @@ function JobsPageInner() {
     let frame = 0;
     let touchY: number | null = null;
     // A gesture near the tail during a running chain is not lost: reachPage keeps ONE pending refill.
-    const armFromInput = () => {
+    const armFromInput = (opts?: { keepAllowance?: boolean }) => {
       autoLoadArmedRef.current = true;
       // A fresh gesture gets a fresh allowance: the reader is asking for more, and the last gesture's budget says
-      // nothing about this one.
-      gesturePagesRef.current = 0;
+      // nothing about this one. A scroll-derived arm keeps the allowance it has (row 48): a drag emits a scroll event
+      // per frame, and a fresh allowance on each of them would make PAGE_GESTURE_CEILING unreachable for exactly the
+      // reader the ceiling exists to bound.
+      if (opts?.keepAllowance !== true) gesturePagesRef.current = 0;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const rect = el.getBoundingClientRect();
@@ -3125,8 +3145,25 @@ function JobsPageInner() {
     let readerInputTimer = 0;
     // A scroll we did not cause (scrollbar drag, programmatic jump, End key) also counts; our own anchor
     // correction is instant (never smooth) and flagged, so it cannot arm this.
-    const onScroll = () => { if (!programmaticScrollRef.current) onReaderInput(); };
+    // Row 48: a reader who DRAGS the scrollbar produces scroll events and no wheel, key or touch, so the jump credit
+    // was never armed for them and the list could stop at the tail while the server still had rows - the one reader
+    // path the wheel-only arming left uncovered (measured shape: five cards, ten gestures, Load More still offered).
+    // The button being held is what tells a drag from a scroll nobody asked for: Chrome's own scroll anchoring and a
+    // programmatic jump both move the page with no pointer down, and arming on those is how a feed pulls itself.
+    let pointerHeld = false;
+    const onPointerHeld = () => { pointerHeld = true; };
+    const onPointerFree = () => { pointerHeld = false; };
+    const onScroll = () => {
+      if (programmaticScrollRef.current) return;
+      onReaderInput();
+      if (pointerHeld) armFromInput({ keepAllowance: true });
+    };
     window.addEventListener("scroll", onScroll, { passive: true });
+    const pointerHeldEvents = ["pointerdown", "mousedown"] as const;
+    const pointerFreeEvents = ["pointerup", "mouseup", "pointercancel"] as const;
+    pointerHeldEvents.forEach((n) => window.addEventListener(n, onPointerHeld, { passive: true, capture: true }));
+    pointerFreeEvents.forEach((n) => window.addEventListener(n, onPointerFree, { passive: true, capture: true }));
+    window.addEventListener("blur", onPointerFree);
     const inputEvents = ["wheel", "touchmove", "pointerdown", "mousedown", "keydown"] as const;
     inputEvents.forEach((n) => window.addEventListener(n, onReaderInput, { passive: true, capture: true }));
     window.addEventListener("wheel", onWheel, { passive: true });
@@ -3141,6 +3178,9 @@ function JobsPageInner() {
       cancelAnimationFrame(frame);
       inputEvents.forEach((n) => window.removeEventListener(n, onReaderInput, { capture: true }));
       window.removeEventListener("scroll", onScroll);
+      pointerHeldEvents.forEach((n) => window.removeEventListener(n, onPointerHeld, { capture: true }));
+      pointerFreeEvents.forEach((n) => window.removeEventListener(n, onPointerFree, { capture: true }));
+      window.removeEventListener("blur", onPointerFree);
       window.clearTimeout(readerInputTimer);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKey);
@@ -3282,6 +3322,7 @@ function JobsPageInner() {
     // server already applied what it could, and every row it served in a fallback says so.
     const applyReaderFilters = !fallbackRows;
     let result = sourceJobs;
+
 
     // Each of these filters is one the server's ladder can step down. A row the server relaxed to bring in is shown
     // here too - otherwise the page drops exactly the rows that carry the "Broader match" pill, and a filter the
@@ -3939,8 +3980,11 @@ function JobsPageInner() {
   const reloadTracker = async () => {
     if (!user?.id) return;
     try {
-      const apps = await getTrackedApplications(user.id);
-      setTrackerReadFailed(false);
+      // The retry re-reads through the same door the page draws from: a retry that cannot answer must leave the panel
+      // standing, not clear it because the call did not throw.
+      const read = await readTrackedApplications(user.id);
+      const apps = read.apps;
+      setTrackerReadFailed(read.readFailed && apps.length === 0);
       setTrackedApplications(apps);
       const savedApps = apps.filter((a) => a.stage === "saved");
       setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -4319,11 +4363,11 @@ function JobsPageInner() {
     (selectedExcludedCompanies.length ? 1 : 0) +
     (effectiveYears.mode !== "inherit" ? 1 : 0);
   const hasActiveFilters = activeFiltersCount > 0;
-  // Phone + saved preferences: Filters is the saved-preferences sheet (as in the reference video); its badge counts them.
+  // Phone + saved preferences. Since the owner's 15 Dec decision the Filters tap opens the filter sheet for everyone, so
+  // the badge on it counts the filter groups that sheet applies (see the `activeCount` below). This flag now only picks
+  // the element focus returns to; the old comment here ("Filters is the saved-preferences sheet; its badge counts them")
+  // described a tap that no longer goes there, and the badge it described was the defect fixed below.
   const phoneSavedFilters = Boolean(isPhone && user && preferences);
-  const savedPreferenceCount = preferences
-    ? activePreferenceCount(draftFromPreferences(preferences), preferences.feedConstraintsAvailable !== false && savedFeedConstraintsEnforced())
-    : 0;
 
   // Onboarding choices shown as pre-selected on the existing controls: display only (never sent as filters, not
   // counted, no pills). A control with its own value (URL or manual) or one cleared by the user shows that instead.
@@ -4759,7 +4803,7 @@ function JobsPageInner() {
       {/* Left Icon Rail (fixed 72px wide narrow / 240px expanded on desktop, bottom tab bar on mobile) */}
       {/* Nav prefetches are warmed on intent or idle here, not on mount: six of them plus the chunks behind them
           were landing inside the window between the route commit and the first tour step (measured 15 Dec). */}
-      <AppIconRail prefetchMode="intent" />
+      <AppIconRail prefetchMode="intent" isPro={isPro} planUnknown={planUnknown} />
       <NavPrefetchOnIdle hrefs={["/", "/resume", "/tracker", "/profile", "/radar", "/settings"]} />
 
       {/* Main Content Area (offset by 72px or 240px on desktop) */}
@@ -4931,7 +4975,13 @@ function JobsPageInner() {
                   onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
-                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
+                  // Live walk, 23 Dec, mobile: with a Part-time filter applied the Filters button carried no count, and the
+                  // reader could not tell a filtered list from an unfiltered one without opening the sheet. The badge was
+                  // counting SAVED PREFERENCES on a phone, not the filters the button opens (owner, 15 Dec: the phone's
+                  // Filters tap opens the filter sheet for everyone). One number, the one the button's own sheet applies.
+                  // `filterValues`, not `badgeFilterValues`: the latter seeds the resolved feed country, so a reader who
+                  // has set nothing would be told they have one filter (24 Dec: the badge and the sheet must agree).
+                  activeCount={activeFilterGroupCount(filterValues, { yearsOn: yearsFilterReady === true })}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
                   // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not.
                   //
@@ -5256,7 +5306,13 @@ function JobsPageInner() {
                             : "Try clearing or broadening your filters to view all your saved roles."
                           : activeTab === "applied"
                           ? appliedCount === 0
-                            ? "Mark jobs as applied to track interview stages, application dates, and notes in one place."
+                            ? /* Live walk, 23 Dec: a Free reader was told "Mark jobs as applied to track interview stages,
+                                 application dates, and notes in one place" while that one place - the tracker - is the
+                                 paywall they were not told about. The gate is named where the reader meets it, in the
+                                 shape of "Job descriptions are part of Pro." */
+                              (isPro || planUnknown
+                                ? "Mark jobs as applied to track interview stages, application dates, and notes in one place."
+                                : "Tracking applications is part of Pro.")
                             : "Try clearing or broadening your filters to view all your applied positions."
                           : hasActiveFilters
                           ? emptyStateAdviceText

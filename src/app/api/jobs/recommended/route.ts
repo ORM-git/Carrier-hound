@@ -27,7 +27,7 @@ import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
-import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
+import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
@@ -4652,9 +4652,6 @@ async function getHandler(
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Derived from the FULL row BEFORE the lean strip (the client used to compute these from the row's own skills/description).
           role_category: row.role_category || detectRoleCategory(row.title || "Untitled Position", row.category || "engineering", row.skills),
-          top_keywords: Array.isArray(row.top_keywords) && row.top_keywords.length > 0
-            ? row.top_keywords.slice(0, 8)
-            : extractTopKeywords(row.title || "Untitled Position", row.description, row.skills, 8),
           // Lean list row: the description and raw skills stay server-side (scoring above already read them); detail is fetched on open.
           // The state the body read came to, carried on the row the reader gets (25 Dec 2026). Both routes hydrated the
           // row and then built the payload field by field, so the state was written and dropped on the way out: a card
@@ -5244,6 +5241,15 @@ async function getHandler(
       // "no more rows" to every consumer, including one that never reads the marker. So the marked answer carries true,
       // and the cursor the client holds stays a way to ask (owner, 15 Dec).
       ...(degradedReason === "continuation-timeout" ? { hasNextPage: true } : {}),
+      // Row 444 (27 Dec): the pool-timeout fallback is the same "we do not know", on a continuation only - the read that
+      // would have answered this page did not answer, so a short page from it is not evidence that the list ended.
+      // Measured live on buildId 6b27029c5bda: country_code=IN with jobType=full-time, level=senior and
+      // workModel=remote answered 200 in 4.75s with x-cm-degraded: pool-timeout-fallback and ONE row, no hasNextPage,
+      // and the identical URL seventeen seconds later served 25. Gated on a cursor because that is what makes true a
+      // promise the client can act on: it holds the cursor it sent. On a first page there is nothing to hand back - the
+      // marker and the page's own notice (26 Dec) are the notice there, and minting a cursor from a fallback read is a
+      // separate question this row does not answer.
+      ...(degradedReason === "pool-timeout-fallback" && searchParams.get("cursor") ? { hasNextPage: true } : {}),
       // Last word on the flag, and it belongs to the reads that did not answer: a tail, terminal or rung read that
       // failed is not evidence that the list ended, so nothing below may dress it as one (owner, 15 Dec). The answer is
       // still marked degraded; the client keeps its cursor and asks again.

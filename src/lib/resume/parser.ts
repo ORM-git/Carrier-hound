@@ -568,8 +568,37 @@ export function extractPhone(text: string): string {
   return "";
 }
 
+/**
+ * Strip markdown structure, keeping the words.
+ *
+ * The upload accepts .md and the copy names it as supported, so a reader who keeps their resume as markdown is not
+ * doing anything wrong. The parser then read the syntax as content: the name came out `# Priya Sharma` and the
+ * headline `## Summary`, the resume row was titled `# # Priya Sharma - Resume`, and the broken name followed the
+ * reader into the app shell (live walk, 23 Dec 2026). Structure is removed here, once, before any field is read, so
+ * the same document as markdown and as plain text produces the same profile.
+ *
+ * Only structure goes: heading markers at line start (never a `#` inside a line, so "C# Developer" survives), list
+ * and blockquote markers, emphasis, inline-code fences, link and image syntax (the text stays), and horizontal rules.
+ * A line's words are never reordered or dropped.
+ */
+export function stripMarkdownForParsing(input: string): string {
+  return (input || "")
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
+    .replace(/[ \t]+#{1,6}[ \t]*$/gm, "")
+    .replace(/^[ \t]{0,3}(?:[-*+]|\d{1,2}[.)])[ \t]+/gm, "")
+    .replace(/^[ \t]{0,3}>[ \t]?/gm, "")
+    .replace(/^[ \t]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/gm, "")
+    .replace(/`+([^`]+)`+/g, "$1")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/(^|\s)\*(\S(?:.*?\S)?)\*(?=\s|$)/g, "$1$2")
+    .replace(/(^|\s)_(\S(?:.*?\S)?)_(?=\s|$)/g, "$1$2");
+}
+
 export function parseResumeText(inputRawText: string): ParsedResumeResult {
-  const rawText = stripHtmlAndExecutableMarkup(inputRawText || "");
+  // Markdown structure is stripped before anything is read, so a .md resume parses like the same text as plain text.
+  const rawText = stripMarkdownForParsing(stripHtmlAndExecutableMarkup(inputRawText || ""));
   if (!rawText || rawText.trim().length < 15) {
     throw new Error("Resume content is empty or unreadable. Please paste your resume text or upload a valid PDF/Word file.");
   }

@@ -109,7 +109,12 @@ export default function AuthCallbackPage() {
           .then((gate) =>
             gate ?? resolvePostAuthDestination(supabase, userId, next).catch(() => startRedirectFor(next))
           )
-          .then(navigate);
+          .then(navigate)
+          // Terminal catch: this is the only promise chain in this file without one. A rejection from
+          // termsGateDestination, or a throw inside navigate itself, used to surface as an unhandledrejection -
+          // reported, but never routed anywhere, so the reader stayed on the spinner. onUnexpected ends it the way
+          // every other failure on this page ends: back to /login with the retry copy (owner walk, 23 Dec 2026).
+          .catch(onUnexpected);
       };
       if (defer) deferTimeoutId = setTimeout(run, 0);
       else run();

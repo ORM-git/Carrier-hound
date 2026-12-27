@@ -79,6 +79,20 @@ export function jobFunctionColumnsFor(
   };
 }
 
+/** What the title map can do for a live row that has no section. Only "fill" is a write. */
+export type SectionVerdict = "fill" | "category-differs" | "title-has-no-section" | "title-not-in-map";
+
+/**
+ * The section backfill's rule (scripts/backfill-job-function-section.ts). It reads the same map as the ingest stamp and
+ * decides nothing itself. A row that has a category gets a section only when the map gives that same category, because a
+ * section under another category is a pair that no filter can match.
+ */
+export function sectionVerdict(category: string | null | undefined, hit: JobFunctionEntry | undefined): SectionVerdict {
+  if (!hit) return "title-not-in-map";
+  if (!hit.category || !hit.section) return "title-has-no-section";
+  return category && category !== hit.category ? "category-differs" : "fill";
+}
+
 /** Unique, non-empty map keys for a batch of titles, so one request can serve 500 rows. */
 export function titleKeysFor(titles: Array<string | null | undefined>): string[] {
   const seen = new Set<string>();

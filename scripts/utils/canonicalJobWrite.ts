@@ -11,6 +11,7 @@
 
 import { assertCanonicalSourceIds } from "../../src/lib/jobs/highVolumeEnrichment";
 import { CATEGORY_MODEL_VERSION, detectCategory } from "./sanitizer";
+import { clampPostingDate, POSTING_DATE_LOOKUP_COLUMNS } from "./postingDate";
 
 /** True only for "column does not exist" (Postgres 42703 / PostgREST PGRST204), not for transient errors. */
 export function isMissingColumnError(err: any): boolean {
@@ -130,8 +131,15 @@ export async function findExistingJobs<T extends JobIdentityRow>(
       }
     }
   }
+  // One read instead of two (23 Dec 2026). The canonical pass has already answered for every row it matched, so the
+  // legacy pass only has to look at the rest: a row written before source_id existed is by definition a row the
+  // canonical pass could not find. On a board where every row is canonical - the steady state, and every unchanged
+  // board - this removes a whole round trip per board, which the trace measured at about 250 ms.
   const legacyCols = opts.canonical ? "id, source, source_id, source_job_id" : "id, source, source_job_id";
-  for (const [source, ids] of groupIds(rows, (r) => r.source)) {
+  const legacyRows = opts.canonical
+    ? rows.filter((r) => !byCanonical.has(`${r.source_id}\u0000${r.source_job_id}`))
+    : rows;
+  for (const [source, ids] of groupIds(legacyRows, (r) => r.source)) {
     for (const row of await selectIn(supabase, legacyCols, "source", source, ids, rowCols)) {
       byLegacy.set(`${row.source}\u0000${row.source_job_id}`, { ...row, row: pickRow(row) });
     }
@@ -180,13 +188,18 @@ export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Re
 ): Promise<{ inserted: number; updated: number; skippedExisting: number }> {
   assertCanonicalSourceIds(rows);
   stampCategoryProvenance(rows as unknown as Array<Record<string, any>>);
-  const existing = await findExistingJobs(supabase, rows, { canonical: true });
+  const existing = await findExistingJobs(supabase, rows, { canonical: true, compareColumns: POSTING_DATE_LOOKUP_COLUMNS });
 
   const updates: Array<Record<string, any>> = [];
   const inserts: T[] = [];
   rows.forEach((r, i) => {
     const hit = existing[i];
-    if (hit) updates.push({ ...r, id: hit.id, source: hit.source });
+    if (hit) {
+      // The caller's own lookup can miss a row that this one finds, so the posting-date rule is applied here (row 281).
+      // An upsert needs one set of keys, so a kept date is written back and not omitted.
+      const posted_at = clampPostingDate(r, hit.row).posted_at ?? hit.row?.posted_at ?? null;
+      updates.push({ ...r, posted_at, id: hit.id, source: hit.source });
+    }
     else inserts.push(r);
   });
 

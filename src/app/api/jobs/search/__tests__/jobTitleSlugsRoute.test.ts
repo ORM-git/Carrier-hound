@@ -90,6 +90,18 @@ describe("the search shape shows the role, not the requisition string", () => {
     expect(titles).not.toContain(SLUG);
   });
 
+  // The single-id read is a DIFFERENT row builder on the same route (search/route.ts:609), and it is the one the page
+  // swaps the tapped feed card with (service.ts:2713 -> page.tsx:3892-3901). It had no cleaner, so the title visibly
+  // changed from clean to raw as the detail loaded; the owner's screenshot of "Head of Global Marketing_MPIN" is that
+  // swap. The list cell above was green while this path was not, which is why this is its own cell.
+  it("cleans the scraped title on the single-id read, the one the tapped card is replaced with", async () => {
+    rows.data = [row()];
+    const res = await search(new Request(`https://x.test/api/jobs/search?id=${row().id}`));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect((body.jobs || []).map((j: any) => j.title)).toEqual([SLUG_CLEANED]);
+  });
+
   it("leaves a title that was never a slug alone", async () => {
     const titles = await titlesFor([row({ id: "00000000-0000-4000-8000-000000000002", title: PLAIN })]);
     expect(titles).toContain(PLAIN);

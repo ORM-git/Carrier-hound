@@ -19,6 +19,25 @@ import Manual from '@/app/resume/manual/page';
 const empty={name:'',email:'',phone:'',headline:'',skills:[],experience:[],education:[],certifications:[],updatedAt:'2026-11-25'};
 beforeEach(()=>{h.profile=null;h.pro=true;h.user={id:'u'};h.push.mockReset();h.replace.mockReset();h.extract.mockReset();h.parse.mockReset();h.save.mockReset();HTMLElement.prototype.scrollIntoView=vi.fn();});
 afterEach(cleanup);
+describe('an unconfirmed upload cannot be lost without a word',()=>{
+ const leave=()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;};
+ it('asks before leaving the review screen while the parse is unconfirmed',async()=>{
+  h.extract.mockResolvedValue('Resume text with enough content for a real extraction to proceed successfully');
+  h.parse.mockReturnValue({profile:{...empty,name:'Real Test'}});
+  render(<Upload selectedFile={new File(['resume'],'resume.txt',{type:'text/plain'})} reviewOnly isPro/>);
+  await screen.findByText('Review resume details');
+  expect(leave()).toBe(true);
+ });
+ it('does not ask once the reader has saved',async()=>{
+  h.extract.mockResolvedValue('Resume text with enough content for a real extraction to proceed successfully');
+  h.parse.mockReturnValue({profile:{...empty,name:'Real Test'}});
+  render(<Upload selectedFile={new File(['resume'],'resume.txt',{type:'text/plain'})} reviewOnly isPro/>);
+  await screen.findByText('Review resume details');
+  fireEvent.click(screen.getByRole('button',{name:/Confirm & save/}));
+  await waitFor(()=>expect(h.save).toHaveBeenCalled());
+  expect(leave()).toBe(false);
+ });
+});
 describe('direct resume flow',()=>{
  it('offers exactly upload and manual; first upload click opens native input without a dialog',async()=>{render(<ResumePage/>);const btn=await screen.findByRole('button',{name:'Upload resume'});const input=screen.getByLabelText('Choose resume file') as HTMLInputElement;const click=vi.spyOn(input,'click');fireEvent.click(btn);expect(click).toHaveBeenCalledTimes(1);expect(screen.queryByRole('dialog')).toBeNull();expect(screen.queryByText(/Sample Resume/)).toBeNull();fireEvent.click(screen.getByRole('button',{name:'Fill manually'}));expect(h.push).toHaveBeenCalledWith('/resume/manual');});
  it('does not parse or create confirmation when chooser is cancelled',async()=>{render(<ResumePage/>);await screen.findByRole('button',{name:'Upload resume'});fireEvent.change(screen.getByLabelText('Choose resume file'),{target:{files:[]}});expect(h.extract).not.toHaveBeenCalled();expect(screen.queryByRole('region',{name:'Review uploaded resume'})).toBeNull();});

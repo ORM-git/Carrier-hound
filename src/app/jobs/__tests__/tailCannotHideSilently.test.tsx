@@ -92,3 +92,35 @@ describe("the tail cannot be hidden silently while rows remain", () => {
     expect(loadMore(), "a stuck loader must not hide the way forward forever").not.toBeNull();
   });
 });
+
+// Row 387, measured 24 Dec on build b79e28578c99: a filtered walk ended on a 200 with zero rows while hasNextPage was
+// still true. The route is honest about it - degraded "tail-unavailable" and a retryRead naming the read that failed -
+// but the page showed nothing at all, because the answer carried no rows for the service to raise its notice on. The
+// reader's list just stopped. The fix is that the notice the page already has for a list that stopped short is the one
+// that mounts here, with the sentence it already has: nothing new is written, and the negative below is the half that
+// keeps the notice off every answer that was not degraded.
+describe("a continuation whose read did not answer says so (row 387)", () => {
+  const drive = async (continuation: any) => {
+    h.desktop = true;
+    h.transport = async ({ cursor }: any) => (cursor ? continuation : { ...page(jobs(range(1, 10)), true), nextCursor: "c1" });
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await idle();
+    await act(async () => { window.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 })); });
+    await flush(20);
+    await idle();
+  };
+
+  it("mounts the existing short-list notice when the answer was a failed read with no rows", async () => {
+    await drive({ ...page([], true), nextCursor: "c1", isDegraded: true, degradedReason: "tail-unavailable" } as any);
+    expect(screen.queryByTestId("feed-degraded-short"), "a tail that did not answer is not a silent end").not.toBeNull();
+    expect(screen.getByText(/stopped short of the jobs it should show/)).toBeTruthy();
+  });
+
+  it("mounts nothing when the same continuation was not degraded", async () => {
+    await drive({ ...page([], true), nextCursor: "c1" } as any);
+    expect(screen.queryByTestId("feed-degraded-short"), "a clean answer mounts no notice").toBeNull();
+    expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
+  });
+});

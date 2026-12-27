@@ -193,8 +193,13 @@ export default function FeedDegradedNotice({
     );
   }
   // A fallback that served less than a page is a short list, whatever its pool was. See servedCount above.
+  // Row 387: a tail that did not answer is the same fact to a reader as a page that came up short - the list stopped
+  // before the jobs it should show - and it is the one reason that reaches this component with no rows of its own.
+  // So it takes the existing sentence rather than falling through to "wider than your filters", which would be false
+  // about a list that is shorter than the reader's filters asked for.
   const shortFallback =
-    typeof servedCount === "number" && typeof pageSize === "number" && servedCount > 0 && servedCount < pageSize;
+    reason === "tail-unavailable" ||
+    (typeof servedCount === "number" && typeof pageSize === "number" && servedCount > 0 && servedCount < pageSize);
   if (shortFallback) {
     return (
       <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">

@@ -121,7 +121,7 @@ import {
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
 import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
-import { clampPostingDate, POSTING_DATE_LOOKUP_COLUMNS } from './utils/postingDate';
+import { clampPostingDate, postingDateNotAfter, POSTING_DATE_LOOKUP_COLUMNS } from './utils/postingDate';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
@@ -2828,7 +2828,7 @@ export function planExistingWrites(
     const originalJob = batchChunk[i];
     const hit = existing[i];
     if (!hit) {
-      plan.toInsert.push(item);
+      plan.toInsert.push({ ...item, posted_at: postingDateNotAfter(item.posted_at, item.last_seen_at) });
       continue;
     }
     // Keep the existing row's source so the legacy (source, source_job_id) key never collides.
@@ -5116,7 +5116,16 @@ async function main() {
           source: source.type, board: source.target, startedAt: sourceStartedAt,
           finishedAt: new Date().toISOString(),
           // mapped = what the adapter itself returned from its response (ingest-level dedupe/validation is not a fetch gap).
-          outcome: { ok: true, fetched: rawJobs.length, mapped: rawJobs.length },
+          // fetched = what the response LISTED, from the adapter's own page report. Passing rawJobs.length in both slots made
+          // "every job mapped" true by construction, so an adapter that dropped a listed posting for a missing title or
+          // link still recorded a complete read (23 Dec, Ashby). With the two numbers separate, that drop is a gap.
+          outcome: {
+            ok: true,
+            fetched: fetchCtx.report?.pages?.length
+              ? fetchCtx.report.pages.reduce((n, p) => n + (p.jobsReturned || 0), 0)
+              : rawJobs.length,
+            mapped: rawJobs.length,
+          },
           report: fetchCtx.report,
           capped: Boolean(MAX_PER_SOURCE),
         });

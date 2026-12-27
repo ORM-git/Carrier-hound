@@ -1,11 +1,23 @@
 /**
  * Self-serve "log out everywhere" (Backend sheet rank 74 - Session
- * Revocation). signOut() only ever ended the CURRENT session; a user who
- * lost a device or suspects token theft had no way to revoke every other
- * session. This handler revokes all of the caller's sessions via the
+ * Revocation). This handler revokes all of the caller's sessions via the
  * admin API with scope "global" (GoTrue invalidates every refresh token
  * belonging to the JWT's owner; live access tokens expire within their
  * normal TTL).
+ *
+ * WHAT PLAIN `signOut()` ACTUALLY DOES - this block used to say it "only ever
+ * ended the CURRENT session", and that is not what the SDK does. Its default
+ * scope is global, so a client-side sign-out ends every session for the
+ * account, not just the one in front of you. Seen twice on 27 Dec 2026: one
+ * sign-out in one browser ended the same account's session in another - the
+ * sign-out taken in config-h ended the Pro verify account's session on
+ * config-b, and the lane had to sign back in to take its next read. The global
+ * effect is intended here (it is what "log out everywhere" means); what this
+ * handler adds is doing it from a session that may itself be suspect, through
+ * the admin API, with the caller's own token binding the revocation to their
+ * account, plus rate limiting. Anything that ever needs a current-session-only
+ * sign-out has to pass scope "local" explicitly - and any lane freeing a
+ * browser config should assume the account's other sessions go with it.
  *
  * Auth: the caller's own Bearer access token - the same JWT is passed to
  * admin.signOut, which is what binds revocation to the caller's account.

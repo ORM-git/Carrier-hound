@@ -17,9 +17,10 @@ const WORKFLOW_DIR = path.resolve(__dirname, "../../../.github/workflows");
  * A constant typed beside a cron is a second description of the first, and second descriptions drift. So the
  * registry is checked against the workflows themselves.
  *
- * Deliberately narrow: only the shapes below are claimed. A cron this guard cannot read is skipped by name and
- * counted, never guessed at. A parser that tries to cover every shape this repo might grow is a second source
- * of wrong answers, which is the problem it is meant to solve.
+ * Deliberately narrow: only the shapes below are claimed. A cron this guard cannot read fails the guard, and is never
+ * guessed at (row 328: it used to be skipped, so a minute list of `7,38` beside a cadence of 30 stayed green). A parser that
+ * tries to cover every shape this repo might grow is a second source of wrong answers, which is the problem it is
+ * meant to solve.
  */
 export function intervalMinutesFromCron(cron: string): number | null {
   const fields = cron.trim().split(/\s+/);
@@ -64,13 +65,29 @@ function uniformMinuteGap(minute: string): number | null {
   return null;
 }
 
-/** The single `cron:` a workflow declares, or null when it declares none or more than one. */
-function cronOf(workflow: string): string | null {
-  const file = path.join(WORKFLOW_DIR, workflow);
-  if (!fs.existsSync(file)) return null;
-  const crons = [...fs.readFileSync(file, "utf8").matchAll(/^\s*-\s*cron:\s*['"]?([^'"\n#]+?)['"]?\s*(?:#.*)?$/gm)].map((m) => m[1].trim());
-  return crons.length === 1 ? crons[0] : null;
+/** Every `cron:` a workflow declares. A commented-out one is not declared. */
+function cronsOf(workflow: string): string[] {
+  const text = fs.readFileSync(path.join(WORKFLOW_DIR, workflow), "utf8");
+  return [...text.matchAll(/^\s*-\s*cron:\s*['"]?([^'"\n#]+?)['"]?\s*(?:#.*)?$/gm)].map((m) => m[1].trim());
 }
+
+/** The interval a schedule gives. Several daily slots give their average, which is what source-health declares. */
+function intervalMinutesFromCrons(crons: string[]): number | null {
+  if (crons.length === 1) return intervalMinutesFromCron(crons[0]);
+  const daily = crons.length > 1 && crons.every((c) => intervalMinutesFromCron(c) === 1440);
+  return daily ? 1440 / crons.length : null;
+}
+
+/** What is wrong with a pair, naming both values, or null when they agree. */
+function cadenceDrift(rule: { workflow: string; cadenceMinutes: number }, crons: string[]): string | null {
+  const implied = intervalMinutesFromCrons(crons);
+  if (implied === rule.cadenceMinutes) return null;
+  const schedule = crons.map((c) => `"${c}"`).join(" and ") || "no cron";
+  return `${rule.workflow}: cadenceMinutes ${rule.cadenceMinutes}, but the file has ${schedule}, which gives ${implied ?? "no even interval"}`;
+}
+
+/** Entries that are not a pair: the workflow declares no cron, so the cadence is the only number. */
+const NO_CRON = ["enrich-worker.yml"];
 
 describe("the cron parser itself", () => {
   it("reads the shapes it claims", () => {
@@ -92,28 +109,28 @@ describe("the cron parser itself", () => {
 });
 
 describe("a fallback cadence matches the workflow's own cron", () => {
-  const checked = FALLBACK_WORKFLOWS.map((rule) => {
-    const cron = cronOf(rule.workflow);
-    return { workflow: rule.workflow, declared: rule.cadenceMinutes, cron, implied: cron ? intervalMinutesFromCron(cron) : null };
-  });
-  const parsed = checked.filter((c) => c.implied !== null);
-  const skipped = checked.filter((c) => c.implied === null).map((c) => `${c.workflow} (${c.cron ?? "no single cron"})`);
+  const pairs = FALLBACK_WORKFLOWS.filter((rule) => !NO_CRON.includes(rule.workflow));
 
-  it("parses enough of the registry that the check is not passing on nothing", () => {
-    expect(parsed.length).toBeGreaterThanOrEqual(9);
+  it("every pair agrees", () => {
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs.map((rule) => cadenceDrift(rule, cronsOf(rule.workflow))).filter(Boolean)).toEqual([]);
   });
 
-  it("has no entry whose declared cadence disagrees with its cron", () => {
-    const wrong = parsed
-      .filter((c) => c.declared !== c.implied)
-      .map((c) => `${c.workflow}: cadenceMinutes ${c.declared}, cron "${c.cron}" implies ${c.implied}`);
-    expect(wrong).toEqual([]);
+  it("an entry left out really has no cron, so a schedule added later is checked", () => {
+    for (const workflow of NO_CRON) expect(cronsOf(workflow), workflow).toEqual([]);
   });
 
-  it("names what it skipped, so a silent skip cannot hide a drift", () => {
-    // Not an assertion about which workflows those are - that is the point of skipping. This prints them so a
-    // reader of a green run can see the guard's own coverage, and the count keeps it honest over time.
-    console.log(`[cadence guard] ${parsed.length} of ${checked.length} rules checked against their cron; skipped: ${skipped.join(", ") || "none"}`);
-    expect(skipped.length + parsed.length).toBe(checked.length);
+  it("a constant one minute away from the file fails, and the message names both values", () => {
+    for (const rule of pairs) {
+      const crons = cronsOf(rule.workflow);
+      const drift = cadenceDrift({ ...rule, cadenceMinutes: rule.cadenceMinutes + 1 }, crons);
+      expect(drift).toContain(`cadenceMinutes ${rule.cadenceMinutes + 1}`);
+      for (const cron of crons) expect(drift).toContain(`"${cron}"`);
+    }
+  });
+
+  it("a cron one minute away from an even interval fails, and is not skipped", () => {
+    expect(cadenceDrift({ workflow: "a.yml", cadenceMinutes: 30 }, ["*/31 * * * *"])).toContain('"*/31 * * * *"');
+    expect(cadenceDrift({ workflow: "a.yml", cadenceMinutes: 30 }, ["7,38 * * * *"])).toContain('"7,38 * * * *"');
   });
 });
