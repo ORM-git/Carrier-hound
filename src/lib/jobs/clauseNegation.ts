@@ -33,20 +33,26 @@ export function splitClause(clause: string): string[] {
 }
 
 /** `col.op.value` -> `col.not.op.value` (and back). Null when the item is a tree, not a leaf. */
-export function negateLeaf(item: string): string | null {
+export function negateLeaf(item: string, nullableColumn?: (column: string) => boolean): string | null {
   const m = item.match(/^([A-Za-z_][A-Za-z0-9_]*)\.(not\.)?([A-Za-z]+)\.([\s\S]*)$/);
   if (!m) return null;
   const [, column, negated, operator, value] = m;
-  return `${column}.${negated ? "" : "not."}${operator}.${value}`;
+  const negatedLeaf = `${column}.${negated ? "" : "not."}${operator}.${value}`;
+  // A NULL column never satisfies `col.op.value`: SQL three-valued logic makes it UNKNOWN, so the strict read drops the
+  // row. A complement written as a bare `not` makes it UNKNOWN again and drops the row a second time, which is how a
+  // row with no location, job type or category sat in neither the strict set nor the rung that relaxes that dimension
+  // and was never served at all. The date dimension already states this by hand (route.ts: the older arm ORs
+  // posted_at.is.null in); this is the same rule for every leaf, and the caller says which columns can be NULL.
+  return nullableColumn && nullableColumn(column) ? `or(${negatedLeaf},${column}.is.null)` : negatedLeaf;
 }
 
 /** NOT(or(a,b)) = and(NOT a, NOT b), and the mirror for an and-node. Recursive, so nesting is preserved. */
-export function negateTree(item: string): string | null {
-  const leaf = negateLeaf(item);
+export function negateTree(item: string, nullableColumn?: (column: string) => boolean): string | null {
+  const leaf = negateLeaf(item, nullableColumn);
   if (leaf) return leaf;
   const m = item.match(/^(and|or)\(([\s\S]*)\)$/);
   if (!m) return null;
-  const kids = splitClause(m[2]).map(negateTree);
+  const kids = splitClause(m[2]).map((kid) => negateTree(kid, nullableColumn));
   if (kids.some((k) => k === null)) return null;
   const flipped = m[1] === "and" ? "or" : "and";
   const body = (kids as string[]).join(",");
@@ -54,9 +60,17 @@ export function negateTree(item: string): string | null {
 }
 
 /** The complement of an or-list clause (what `.or()` takes), as the argument for one more `.or()`. */
-export function negateClause(clause: string): string | null {
-  const negated = splitClause(clause).map(negateTree);
+export function negateClause(clause: string, nullableColumn?: (column: string) => boolean): string | null {
+  const negated = splitClause(clause).map((item) => negateTree(item, nullableColumn));
   if (negated.length === 0 || negated.some((k) => k === null)) return null;
   const items = negated as string[];
-  return items.length === 1 ? items[0] : `and(${items.join(",")})`;
+  if (items.length > 1) return `and(${items.join(",")})`;
+  const only = items[0];
+  // One item that is itself an or-node (a positive and-clause, or a leaf wrapped for its NULL arm) goes back to the
+  // caller as its own list: `.or("or(a,b)")` and `.or("a,b")` mean the same thing, and the flatter form is the one
+  // every other clause in this route is written in.
+  // Only when a NULL arm was requested: without one this function's output must stay byte-identical to what every
+  // existing caller already gets (countries.ts, jobFilters.ts and the demo corpus all compose it into their own reads).
+  const unwrapped = nullableColumn ? only.match(/^or\(([\s\S]*)\)$/) : null;
+  return unwrapped ? unwrapped[1] : only;
 }
