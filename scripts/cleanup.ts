@@ -681,6 +681,18 @@ export interface CleanupResult {
   truncated?: boolean;
   /** The bound that was reached, when truncated. */
   truncationBound?: number;
+  /**
+   * How many pages the expiry candidate read asked for (26 Dec 2026).
+   *
+   * The number was measured on every run and then thrown away: `readExpiryCandidates` computes `pagesRead` and the run
+   * only used it in a log line, so no cell anywhere could assert that the read stopped when the set did. A fixture
+   * cannot supply the number either - the fakes serve their expiry rows on one call and their purge rows on the next,
+   * on the same chain, so a runaway expiry loop is handed the purge rows and looks like an ordinary second stage.
+   * Carried here, beside the truncation facts it belongs with, so the count comes from the function that pages.
+   */
+  expiryPagesRead?: number;
+  /** True when that read reached the end of the set rather than stopping at the run's bound. */
+  expiryReachedEnd?: boolean;
   /** Dry run only: how many active rows match the expiry rules right now, counted by the database. Null when the
    *  count failed or was not run. This is a candidate total, not an expiry total. */
   backlogCandidates?: number | null;
@@ -1602,6 +1614,9 @@ export async function runJobCleanup(
     ...(purgeSkippedReaderHeld > 0 ? { purgeSkippedReaderHeld } : {}),
     failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: readCeiling } : {}),
+    // Additive and always present on a run that got as far as reading: the paging the read actually did, so a cell can
+    // tell a stop-on-short-page from a stop-at-one-page and from a loop that kept asking.
+    ...(expiryDrain ? { expiryPagesRead: expiryDrain.pagesRead, expiryReachedEnd: expiryDrain.reachedEnd } : {}),
     ...(dryRun ? { backlogCandidates, purgeBacklogCandidates: purgeBacklog } : {}),
     expiryReadSource,
     // A dry run's answer to "what would one run do", in the order a run would act on it. The acceptance test compares

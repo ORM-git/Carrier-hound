@@ -109,6 +109,9 @@ describe("a deadlocked expiry chunk is sent once more", () => {
     const result = await runJobCleanup(supabase, { dryRun: false, skipUnseenCheck: true });
     expect(result.markedExpired).toBe(50);
     expect(result.deadlockRetried).toBe(1);
+    // One expiry read: fifty rows is a short page, and a short page is the end of the set (26 Dec 2026). The retry
+    // re-sends the same statement, so it is not a second page.
+    expect(result.expiryPagesRead, "a short first page is one read").toBe(1);
     // Two statements for one chunk: the aborted one and the retry, both carrying the stamp.
     expect(updates).toHaveLength(2);
     for (const u of updates) expect(u.payload.expiry_reason).toBe("max-age");
