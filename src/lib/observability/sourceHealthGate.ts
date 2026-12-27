@@ -87,7 +87,56 @@ function freshnessUnavailableError(freshness: SourceFreshnessResult): string {
   );
 }
 
+/**
+ * Cron job types whose failure is maintenance, not judgement (27 Dec 2026).
+ *
+ * The retention cron rebuilds one bloated index a week and logs the outcome to `cron_run_logs` as
+ * `reindex_maintenance`. Its own code treats a failure there as non-fatal - it writes the row and carries on, and the
+ * workflow still concludes success. This gate read that row as a degradation and failed the verdict before it judged a
+ * single board, so a weekly index rebuild turned the source-health check red every day from 20 Dec while the boards
+ * the check exists to watch went unreported. A step the cron will not fail its own run for must not fail the
+ * judgement: it is a notice, and the boards still speak.
+ */
+export const MAINTENANCE_JOB_TYPES: ReadonlySet<string> = new Set(["reindex_maintenance"]);
+
+/**
+ * Split a cron reading into the failures that judge the corpus and the ones that are housekeeping.
+ *
+ * Kept out of `evaluateCronRuns` on purpose: that reader reports what the table says, and this is a policy about what
+ * the gate does with it. A reader that silently dropped rows would hide the fact from every other consumer.
+ */
+export function splitMaintenanceFailures(reading: CronRunReading | undefined): {
+  pruned: CronRunReading | undefined;
+  maintenance: { jobType: string; startedAt: string; error?: string }[];
+} {
+  if (!reading || reading.status !== "failed" || reading.failures.length === 0) return { pruned: reading, maintenance: [] };
+  const maintenance = reading.failures.filter((f) => MAINTENANCE_JOB_TYPES.has(String(f.jobType)));
+  if (maintenance.length === 0) return { pruned: reading, maintenance: [] };
+  const rest = reading.failures.filter((f) => !MAINTENANCE_JOB_TYPES.has(String(f.jobType)));
+  return { pruned: { ...reading, failures: rest, status: rest.length > 0 ? "failed" : "ok" }, maintenance };
+}
+
+/**
+ * The gate's decision, with maintenance failures demoted to a notice.
+ *
+ * Everything else is unchanged: the same inputs, the same order of signals, the same alert. The only difference is
+ * that a housekeeping failure can no longer stop the board judgement from running, and its notice is carried beside
+ * whatever verdict the boards produced rather than instead of it.
+ */
 export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHealthGateDecision {
+  const { pruned, maintenance } = splitMaintenanceFailures(input.cronRuns);
+  const decision = decideSourceHealthGateCore({ ...input, cronRuns: pruned });
+  if (maintenance.length === 0) return decision;
+  const note =
+    "maintenance sub-step failed, not a verdict: " +
+    maintenance
+      .map((m) => `${m.jobType} (started ${m.startedAt}${m.error ? `: ${m.error}` : ""})`)
+      .join(", ") +
+    " - the cron treats it as non-fatal, and the board judgement below still ran";
+  return { ...decision, notice: [note, decision.notice].filter(Boolean).join("; ") };
+}
+
+function decideSourceHealthGateCore(input: SourceHealthGateInput): SourceHealthGateDecision {
   const { health, freshness } = input;
   const expected = input.expectedSourceCount ?? 0;
 
