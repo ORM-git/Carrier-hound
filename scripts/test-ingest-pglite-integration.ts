@@ -50,7 +50,8 @@ const STUBS = `
 type Variant = 'legacy' | 'legacy-no-verified' | 'canonical';
 type Scenario = { name: string; variant: Variant; jobs: number; existing: number; datedEvery: 1 | 2; lookupFail?: boolean;
   /** Title and body of the i-th posting, and the scoring_inputs its existing row already holds. */
-  postings?: Array<{ text: string; descriptionPlain?: string; stored?: unknown }> };
+  postings?: Array<{ text: string; descriptionPlain?: string; stored?: unknown; skills?: string[]; top_keywords?: string[]; title?: string; body?: string }>;
+  bulk?: boolean; bodyReadFail?: boolean };
 
 const TARGET = 'example-co';
 const OLD_DISCOVERED = '2026-01-01T00:00:00.000Z';
@@ -154,6 +155,10 @@ function postgrestShim(db: any, sc: Scenario, log: ShimEntry[]) {
         const fn = table.slice(4);
         const exists = (await db.query(`SELECT 1 FROM pg_proc WHERE proname = $1`, [fn])).rows.length > 0;
         if (!exists) return send({ code: 'PGRST202', message: `Could not find the function public.${fn}` }, 404, { code: 'PGRST202' });
+        if (body && 'p_updates' in body) {
+          const out = await db.query(`SELECT * FROM public.${ident(fn)}($1::jsonb)`, [JSON.stringify(body.p_updates)]);
+          return send(out.rows, 200, { rows: out.rows.length });
+        }
         await db.query(`SELECT public.${ident(fn)}()`);
         return send(null, 200);
       }
@@ -164,6 +169,7 @@ function postgrestShim(db: any, sc: Scenario, log: ShimEntry[]) {
       let sql: string;
       if (method === 'GET' || method === 'HEAD') {
         if (sc.lookupFail && table === 'jobs' && !p.has('limit')) return send({ code: 'XX000', message: 'fixture: identity lookup unavailable' }, 503, { code: 'FIXTURE' });
+        if (sc.bodyReadFail && p.has('job_id')) return send({ code: 'XX000', message: 'fixture: stored body read unavailable' }, 503, { code: 'FIXTURE' });
         sql = `SELECT ${cols} FROM ${t}${where(p, args)}${p.has('limit') ? ` LIMIT ${Number(p.get('limit'))}` : ''}`;
       } else if (method === 'POST') {
         const rows = Array.isArray(body) ? body : [body];
@@ -214,9 +220,12 @@ async function child() {
   const base = { company: 'Example Co', title: 'Old title', location: 'Example City', posted_at: KNOWN_POSTED,
     discovered_at: OLD_DISCOVERED, first_seen_at: OLD_DISCOVERED, last_seen_at: OLD_SEEN, is_active: true, status: 'active' };
   for (let i = 0; i < sc.existing; i++) {
+    const p = sc.postings?.[i];
     await seed({ ...base, source: 'lever', source_job_id: sjid(i), apply_url: applyUrl(i),
       ...(canonical ? { source_id: i % 2 ? SOURCE_ID : null } : {}),
-      ...(sc.postings?.[i].stored ? { scoring_inputs: JSON.stringify(sc.postings[i].stored) } : {}) });
+      ...(p?.title ? { title: p.title } : {}), ...(p?.skills ? { skills: p.skills } : {}), ...(p?.top_keywords ? { top_keywords: p.top_keywords } : {}),
+      ...(p?.stored ? { scoring_inputs: JSON.stringify(p.stored) } : {}) });
+    if (p?.body) await db.query(`INSERT INTO public.job_descriptions (job_id, description_text) SELECT id, $1 FROM public.jobs WHERE source = 'lever' AND source_job_id = $2`, [p.body, sjid(i)]);
   }
   // Same source_job_id text as one of our postings, but another vendor: legacy lookup is keyed on source.
   await seed({ ...base, title: 'Other vendor', source: 'greenhouse', source_job_id: sjid(1), apply_url: 'https://jobs.example/other-vendor/1' });
@@ -228,6 +237,8 @@ async function child() {
   const shimLog: ShimEntry[] = [];
   // Every jobs write that names scoring_inputs, by posting for an insert and by row id for an update.
   const scoringWrites: Array<{ method: string; key: string; value: unknown }> = [];
+  // Every write to an existing row, one by one or in the bulk call: the row id and the columns it names.
+  const namedWrites: Array<{ id: string; columns: string[] }> = [];
   const shim = postgrestShim(db, sc, shimLog);
   const runStart = new Date().toISOString();
   globalThis.fetch = async (input: any, init?: RequestInit) => {
@@ -245,12 +256,15 @@ async function child() {
     if (url.pathname === '/rest/v1/jobs' && body) for (const row of Array.isArray(body) ? body : [body]) {
       if ('scoring_inputs' in row) scoringWrites.push({ method, key: row.source_job_id ?? url.searchParams.get('id'), value: row.scoring_inputs });
     }
+    if (url.pathname === '/rest/v1/jobs' && method === 'PATCH') namedWrites.push({ id: (url.searchParams.get('id') ?? '').replace('eq.', ''), columns: Object.keys(body) });
+    if (url.pathname === '/rest/v1/rpc/jobs_apply_updates') for (const row of body.p_updates) namedWrites.push({ id: row.id, columns: Object.keys(row) });
     return shim(url, method, body, new Headers(init?.headers));
   };
 
   fs.writeFileSync(path.join(root, 'sources.json'), JSON.stringify([{ id: TARGET, name: 'Example Co', type: 'lever', target: TARGET, enabled: true }]));
   process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.SUPABASE_URL = 'http://db.example';
   process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_KEY = 'synthetic-not-a-key';
+  if (sc.bulk) process.env.INGEST_BULK_UPDATES = 'true';
   process.argv = [process.execPath, path.join(here, 'ingest.ts'), '--config', path.join(root, 'sources.json'), '--skip-cleanup', '--per-source', String(sc.jobs)];
 
   // ingest.ts runs main() on import and may call process.exit; read the database back before the process ends.
@@ -260,7 +274,8 @@ async function child() {
     if (done) return;
     done = true;
     const after = (await db.query(`SELECT row_to_json(j) AS r FROM public.jobs j ORDER BY source, source_job_id`)).rows.map((x: any) => x.r);
-    fs.writeFileSync(path.join(root, 'out.json'), JSON.stringify({ before, after, shimLog, scoringWrites, runStart, sourceId: SOURCE_ID, code }));
+    const bodies = Object.fromEntries((await db.query(`SELECT job_id, description_text FROM public.job_descriptions`)).rows.map((x: any) => [x.job_id, x.description_text]));
+    fs.writeFileSync(path.join(root, 'out.json'), JSON.stringify({ before, after, bodies, shimLog, scoringWrites, namedWrites, runStart, sourceId: SOURCE_ID, code }));
     realExit(code);
   };
   (process as any).exit = (code?: number) => { void finish(code ?? 0); };
@@ -387,6 +402,58 @@ function parent() {
       stored(4)?.from === BODY.length && stored(4)?.requiredYearsMin === 5 && JSON.stringify(stored(4)?.skills) === '["Python","SQL"]', stored(4));
     check(`${sc.name}: that value travels in the row's own insert, not in a later update`, writes(4).length === 1 && writes(4)[0].method === 'POST', writes(4));
     check(`${sc.name}: an existing row's value survives a visit with no description`, stored(0)?.from === STORED.from && writes(0).length === 0, [stored(0), writes(0)]);
+
+    // Row 475: scoring_inputs, skills and top_keywords of an existing row are derived again only when its stored body is
+    // replaced or its title changed. The stub names a skill of its own, so a write that uses it is visible.
+    const fill = (t: string, n: number) => (t + ' We value care, trust and calm work.'.repeat(120)).slice(0, n - 1) + '.';
+    const PY = 'You will build Python services and SQL pipelines on AWS. The role needs at least 5 years of experience.';
+    const JAVA = 'You will build Java services and SQL pipelines on AWS. The role needs at least 3 years of experience.';
+    const STUB = fill('Join the team that looks after Docker for each of our clients around the world.', 83);
+    const LONG = fill(PY, 1400);
+    const T = 'Platform Engineer';
+    const was = { stored: { v: 2, skills: ['Python', 'SQL', 'AWS'], requiredYearsMin: 5, from: 1400 }, skills: ['Python', 'SQL', 'AWS'], top_keywords: ['Python', 'SQL', 'AWS'], title: T, body: LONG };
+    const stubWas = { stored: { v: 2, skills: ['Docker'], requiredYearsMin: null, from: 83 }, skills: ['Docker'], top_keywords: ['Docker'], title: T, body: STUB };
+    const none = { title: T, body: LONG };
+    const cases: Array<[string, NonNullable<Scenario['postings']>[number], null | { list: string[]; years: number | null; from: number }]> = [
+      ['a stub on a long stored body', { ...was, text: T, descriptionPlain: STUB }, null],
+      ['a stub on a long stored body with no stored values', { ...none, text: T, descriptionPlain: STUB }, null],
+      ['no body in the visit', { ...was, text: T }, null],
+      ['the same long body on values from a stub', { ...stubWas, body: LONG, text: T, descriptionPlain: LONG }, null],
+      ['a new title with a stub', { ...was, text: 'Kubernetes Engineer', descriptionPlain: STUB }, { list: ['Kubernetes', 'Python', 'SQL', 'AWS'], years: 5, from: 1400 }],
+      ['a new title on the same body', { ...was, text: 'Kubernetes Engineer', descriptionPlain: LONG }, { list: ['Kubernetes', 'Python', 'SQL', 'AWS'], years: 5, from: 1400 }],
+      ['a body that goes from 1,400 to 1,800', { ...was, text: T, descriptionPlain: fill(JAVA, 1800) }, { list: ['Java', 'SQL', 'AWS'], years: 3, from: 1800 }],
+      ['a body that more than doubles', { ...was, text: T, descriptionPlain: fill(JAVA, 2900) }, { list: ['Java', 'SQL', 'AWS'], years: 3, from: 2900 }],
+      ['the same body with no stored values', { ...none, text: T, descriptionPlain: LONG }, { list: ['Python', 'SQL', 'AWS'], years: 5, from: 1400 }],
+      ['a real body on values from a stub', { ...stubWas, text: T, descriptionPlain: LONG }, { list: ['Python', 'SQL', 'AWS'], years: 5, from: 1400 }],
+    ];
+    const derived = ['scoring_inputs', 'skills', 'top_keywords'];
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    const sorted = (x: unknown) => (Array.isArray(x) ? [...x].sort() : x);
+    const body475 = (name: string, list: typeof cases) => list.forEach(([label, posting, want], i) => {
+      const before = r.find(r.out.before, 'lever', sjid(i))[0];
+      const after = r.find(r.out.after, 'lever', sjid(i))[0];
+      const named = r.out.namedWrites.filter((w: any) => w.id === after.id).flatMap((w: any) => w.columns.filter((c: string) => derived.includes(c)));
+      if (!want) {
+        for (const col of derived) check(`${name}: ${label}: no write names ${col}, and it is unchanged`, !named.includes(col) && same(after[col], before[col]), { named, before: before[col], after: after[col] });
+        check(`${name}: ${label}: the stored body is unchanged`, r.out.bodies[after.id] === posting.body);
+        return;
+      }
+      const v = after.scoring_inputs;
+      check(`${name}: ${label}: scoring_inputs is the text's own`, same(sorted(v?.skills), sorted(want.list)) && v.requiredYearsMin === want.years && v.from === want.from, v);
+      for (const col of ['skills', 'top_keywords']) check(`${name}: ${label}: ${col} is the text's own`, same(sorted(after[col]), sorted(want.list)), after[col]);
+      check(`${name}: ${label}: the row holds the longer body`, r.out.bodies[after.id]?.length === want.from, r.out.bodies[after.id]?.length);
+    });
+    for (const bulk of [false, true]) {
+      sc = { name: bulk ? 'P8 body-derived columns, bulk update function' : 'P7 body-derived columns, one by one', variant: 'canonical', jobs: cases.length, existing: cases.length, datedEvery: 1, bulk, postings: cases.map((c) => c[1]) };
+      r = run(sc);
+      check(`${sc.name}: exit 0, every row written by the ${bulk ? 'bulk call' : 'one-by-one update'}`, r.out.code === 0
+        && r.out.shimLog.some((l: ShimEntry) => l.table === 'rpc/jobs_apply_updates' && l.rows === cases.length) === bulk, r.log);
+      body475(sc.name, cases);
+    }
+    sc = { name: 'P9 body-derived columns, the stored body read fails', variant: 'canonical', jobs: 1, existing: 1, datedEvery: 1, bodyReadFail: true, postings: [cases[0][1]] };
+    r = run(sc);
+    check(`${sc.name}: exit 0`, r.out.code === 0, r.log);
+    body475(sc.name, cases.slice(0, 1));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 
   console.log('\n| scenario | rows before | rows after | jobs insert | jobs upsert (target:status:rows) | jobs update | jobs write errors | exit |\n|---|---|---|---|---|---|---|---|');

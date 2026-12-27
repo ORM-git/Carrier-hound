@@ -75,7 +75,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
 import { expiresAtForFetch } from '@/lib/ingest/jobExpiry';
-import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
+import { deriveScoringInputs, needsScoringInputsDerivation, readScoringInputs, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
 import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
@@ -2840,6 +2840,8 @@ export interface PlannedUpdate {
   original: NormalizedJob;
   /** Compared columns that differ, for the run log. Empty is impossible: an empty diff is unchanged. */
   changedColumns?: string[];
+  /** The stored row's compared columns, so the update can settle the body-derived ones once the stored body is read. */
+  stored?: Record<string, unknown>;
 }
 
 export interface PlannedWrites {
@@ -2847,6 +2849,55 @@ export interface PlannedWrites {
   toUpdate: PlannedUpdate[];
   /** Existing rows whose compared content already matches: heartbeat only, never a full-row write. */
   unchanged: Array<{ id: string; item: any; original: NormalizedJob }>;
+}
+
+/** Written from a posting's title and body. The Python lane holds the same idea in scripts/scraper/engine.py. */
+const BODY_DERIVED_COLUMNS = ['scoring_inputs', 'skills', 'top_keywords'] as const;
+
+function withoutBodyDerivedColumns(item: any): any {
+  const kept = { ...item };
+  for (const col of BODY_DERIVED_COLUMNS) delete kept[col];
+  return kept;
+}
+
+/**
+ * The one condition for the three body-derived columns of a row that already exists (row 475): they are derived again
+ * only when the stored body is replaced or the title changed. A visit that sends a stub, or no body, names none of them.
+ *
+ * The title counts because a skill named only in the title would otherwise be missed. A third reason is a new decision.
+ * A column with no value (null, an empty list, an unreadable value) still gets its first one, but only from the text the
+ * row holds. When a new title arrives with a stub, the values come from the stored body and never from the stub.
+ *
+ * `storedBody` undefined means it was not read: with a body in the visit the row passes, and updateExistingJobs settles
+ * it once the stored bodies are read.
+ */
+export function settleBodyDerivedColumns(
+  item: any,
+  original: NormalizedJob,
+  stored: Record<string, unknown>,
+  storedBody: string | null | undefined
+): any {
+  const incoming = (original?.description ?? '').trim();
+  const held = (storedBody ?? '').trim();
+  if (shouldReplaceStoredBody(held, incoming)) return item;
+  const titleChanged = diffJobFields(stored, item, ['title']).length > 0;
+  const kept = withoutBodyDerivedColumns(item);
+  if (incoming === held) {
+    if (titleChanged) return item;
+    const hasValue = (col: string) =>
+      col === 'scoring_inputs' ? readScoringInputs(stored[col]) !== null : Array.isArray(stored[col]) && (stored[col] as unknown[]).length > 0;
+    for (const col of BODY_DERIVED_COLUMNS) if (col in item && !hasValue(col)) kept[col] = item[col];
+    return kept;
+  }
+  if (!titleChanged) return kept;
+  const source = { ...original, title: item.title, description: held };
+  const skills = rowSkillsForIngest(source);
+  return {
+    ...kept,
+    ...('skills' in item ? { skills } : {}),
+    ...('top_keywords' in item ? { top_keywords: extractTopKeywords(item.title, held, original.skills, 8) } : {}),
+    ...(hasScoringInputsColumn ? scoringInputsForIngestRow({ ...source, skills }, item.category) : {}),
+  };
 }
 
 /**
@@ -2883,7 +2934,8 @@ export function planExistingWrites(
     // The posting date is clamped against the stored row here, before anything is compared or
     // written: a re-stamp that would move it forward is dropped, so a row whose only difference
     // was that date plans as unchanged (a heartbeat) rather than as a content write.
-    const merged = clampPostingDate({ ...item, source: hit.source }, hit.row);
+    const clamped = clampPostingDate({ ...item, source: hit.source }, hit.row);
+    const merged = hit.row ? settleBodyDerivedColumns(clamped, originalJob, hit.row, undefined) : clamped;
     // Compare exactly what the update would write. A column the write leaves alone (posted_at on an
     // unknown source date, insert-only columns) can never justify a write, and a null value on a
     // defaulted column says nothing rather than "changed" (#1862).
@@ -2898,10 +2950,10 @@ export function planExistingWrites(
         plan.unchanged.push({ id: hit.id, item: merged, original: originalJob });
         continue;
       }
-      plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: changed });
+      plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: changed, stored: row });
       continue;
     }
-    plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: ['not-live'] });
+    plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: ['not-live'], stored: row });
   }
   return plan;
 }
@@ -3473,7 +3525,7 @@ function recordAppliedUpdate(args: {
 
 export async function updateExistingJobs(
   supabase: any,
-  toUpdate: Array<{ id: string; item: any; original: NormalizedJob }>,
+  toUpdate: Array<{ id: string; item: any; original: NormalizedJob; stored?: Record<string, unknown> }>,
   stats: SourceStats,
   hasJobDescriptionsTable: boolean,
   retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
@@ -3498,6 +3550,14 @@ export async function updateExistingJobs(
   const storedBodies = hasJobDescriptionsTable
     ? await readStoredBodies(supabase, toUpdate.filter(({ original }) => Boolean(original?.description)).map(({ id }) => id))
     : null;
+  if (hasJobDescriptionsTable) {
+    // Settled above both write paths, so the bulk call and the one-by-one update send the same columns. A failed read
+    // keeps every stored body this pass, so it keeps their values too.
+    toUpdate = toUpdate.map((u) => !u.stored || !u.original?.description ? u : {
+      ...u,
+      item: storedBodies ? settleBodyDerivedColumns(u.item, u.original, u.stored, storedBodies.get(u.id)) : withoutBodyDerivedColumns(u.item),
+    });
+  }
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
     const descRows: Array<{ job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown>> = [];
