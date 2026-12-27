@@ -2,7 +2,7 @@ import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { DESCRIPTION_STORE_CHARS, cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { placePart } from '../utils/placePart';
 
 // Comeet career pages (https://www.comeet.com/jobs/{name}/{uid}) embed the whole board as
@@ -103,7 +103,8 @@ export class ComeetAdapter implements SourceAdapter {
         currency: 'USD',
         salary_period: 'yearly',
         category: source.category || detectCategory(title, [p.department || '']),
-        posted_at: normalizeDate(p.time_updated) as any,
+        // The page states only time_updated, which moves on every edit. It is not a posting date, so the date is unknown.
+        posted_at: null,
         discovered_at: nowIso,
         last_seen_at: nowIso,
         verified: true,

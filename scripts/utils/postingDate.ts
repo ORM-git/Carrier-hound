@@ -31,22 +31,28 @@ function instantOf(value: unknown): number | null {
  *
  * - A later date than the stored one is dropped: the stored date is kept, so a re-ingest cannot re-stamp a
  *   row as freshly posted.
- * - A genuinely older date is honoured: a source correcting itself moves the row DOWN the feed, which is the
- *   safe direction.
+ * - A genuinely older date is honoured, down to the moment we first saw the row: a source correcting itself moves
+ *   the row DOWN the feed, which is the safe direction.
  * - A row with no stored date takes the incoming one, unless that date is later than the moment we first saw
  *   the row - nothing we learn later can make a row fresher than that.
  * - An unknown source date is left alone: buildJobUpdatePayload omits the column entirely, so a known date is
  *   never erased.
  *
- * With no stored row to compare against (a plain identity lookup that did not ask for these columns) the item
- * passes through unchanged, which is the behaviour every write had before this rule.
+ * With no stored row to compare against (the lookup fell back to a plain identity read) the date is unknown, so the
+ * write omits it and the stored date stays. It used to pass through, and that was a re-stamp (row 281).
  */
 export function clampPostingDate(item: any, row: Record<string, unknown> | undefined): any {
-  if (!row) return item;
   const incoming = instantOf(item.posted_at);
   if (incoming === null) return item;
+  if (!row) return { ...item, posted_at: null };
   const stored = instantOf(row.posted_at);
-  if (stored !== null) return incoming > stored ? { ...item, posted_at: row.posted_at } : item;
+  if (stored !== null && incoming > stored) return { ...item, posted_at: row.posted_at };
   const firstSeen = instantOf(row.first_seen_at);
-  return firstSeen !== null && incoming > firstSeen ? { ...item, posted_at: row.first_seen_at } : item;
+  return firstSeen !== null && incoming > firstSeen && incoming !== stored ? { ...item, posted_at: row.first_seen_at } : item;
+}
+
+/** A new row's posting date: never later than the fetch that first saw it (a board can state a day that has not come). */
+export function postingDateNotAfter(postedAt: string | null, seenAt: string): string | null {
+  const posted = instantOf(postedAt);
+  return posted !== null && posted > Date.parse(seenAt) ? seenAt : postedAt;
 }
