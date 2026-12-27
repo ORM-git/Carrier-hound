@@ -282,7 +282,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const salaryMinParam = searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
     const companyParam = searchParams.get("company") || "";
-    const cursorParam = searchParams.get("cursor") || "";
+    const sentCursor = searchParams.get("cursor") || "";
+    // A cursor that cannot be read is no cursor, as on /api/jobs/recommended: the request goes on from its page number.
+    // It used to count as a cursor and hold no position, so the reader got page one again.
+    const cursorParam = decodeCursor(sentCursor) ? sentCursor : "";
     // `page` is an offset multiplier (see `from` below), so it has to stay an integer the offset can carry. Measured live
     // on 21 Dec: `page=999999999999999999999` made `from` a float (2.5e22) and the read answered a single row with
     // hasNextPage false - an answer nothing in the data supports. A page whose offset would not be a safe integer is past
@@ -294,7 +297,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A bare page number past the bound is refused, not served (22 Dec). Before this, page=2500 answered 503 after
     // 4.3s with nothing in hand - no rows, no cursor, no way forward - which is the worst of both: the reader waited and
     // then had nothing. A 400 that names the bound and the way forward is honest, and it costs no database read at all.
-    if (!cursorParam && page > MAX_OFFSET_PAGE) {
+    if (!sentCursor && page > MAX_OFFSET_PAGE) {
       return NextResponse.json(
         {
           error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
@@ -1662,7 +1665,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     // Session page k: only the ids its signed continuation holds, under every current filter, in frozen order.
     let sessionServed: number | null = null;
-    const sessionToken = sessionKey && binding && cursorParam ? req.headers.get(SESSION_HEADER) : null;
+    const sessionToken = sessionKey && binding && sentCursor ? req.headers.get(SESSION_HEADER) : null;
     const sessionRead = sessionToken
       ? await readFeedPage({ token: sessionToken, binding: binding!, secret: sessionKey!, pageSize, now: Date.now() })
       : null;

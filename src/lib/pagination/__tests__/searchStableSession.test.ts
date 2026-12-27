@@ -220,6 +220,15 @@ describe("session: neither skipped nor repeated", () => {
     expect(pages[1]).toEqual([uid(5), uid(6)]);
   });
 
+  it("a cursor that cannot be read does not lose the session page: the continuation holds the position", async () => {
+    ON();
+    const p1 = await call(NEWEST);
+    reorder();
+    const p2 = await call(`${NEWEST}&page=2&cursor=not-a-cursor`, { [SESSION_HEADER]: p1.json.session.continuation[0] });
+    expect(p2.json.session).toEqual({ page: 2 });
+    expect(p2.json.jobs.map((j: any) => j.id)).toEqual([uid(4), uid(5), uid(6)]);
+  });
+
   for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
   it(`a session page reports {page} and keeps totalCount 0 (the client keeps page 1's total) (${label})`, async () => {
     __setFeedNoCountForTests(flag);
