@@ -34,19 +34,19 @@ describe("cron run logs: the table nothing read", () => {
   it("a failed row exits 1 and names the job and its timestamp", () => {
     const reading = evaluateCronRuns(
       [
-        row({ job_type: "reindex_maintenance", status: "failed", error_message: "canceling statement due to statement timeout" }),
-        row({ job_type: "job_archival", status: "success" }),
+        row({ job_type: "job_archival", status: "failed", error_message: "canceling statement due to statement timeout" }),
+        row({ job_type: "retention_purge", status: "success" }),
       ],
       { now: NOW, windowStart: WINDOW_START }
     );
     expect(reading.status).toBe("failed");
     expect(reading.failures).toEqual([
-      { jobType: "reindex_maintenance", startedAt: "2026-12-20T17:12:00.000Z", error: "canceling statement due to statement timeout" },
+      { jobType: "job_archival", startedAt: "2026-12-20T17:12:00.000Z", error: "canceling statement due to statement timeout" },
     ]);
     const d = decideSourceHealthGate({ health: health(), freshness: freshness(), cronRuns: reading });
     expect(d.exitCode).toBe(1);
     expect(d.alert?.kind).toBe("degraded");
-    expect(d.alert?.summary).toContain("reindex_maintenance");
+    expect(d.alert?.summary).toContain("job_archival");
     expect(d.alert?.summary).toContain("2026-12-20T17:12:00.000Z");
   });
 
@@ -106,14 +106,14 @@ describe("cron run logs: the table nothing read", () => {
   });
 
   it("a cron failure beside a clean ingest still fails, and names the cron side", () => {
-    const reading = evaluateCronRuns([row({ job_type: "reindex_maintenance", status: "failed" })], { now: NOW, windowStart: WINDOW_START });
+    const reading = evaluateCronRuns([row({ job_type: "change_history_purge", status: "failed" })], { now: NOW, windowStart: WINDOW_START });
     const d = decideSourceHealthGate({ health: health(), freshness: freshness(), cronRuns: reading });
     expect(d.exitCode).toBe(1);
     expect(d.alert?.summary).toContain("cron job(s) failed");
-    expect(d.alert?.summary).toContain("reindex_maintenance");
+    expect(d.alert?.summary).toContain("change_history_purge");
   });
 
-  it("a cron failure and a blocked ingest cycle are both named, neither shadowing the other", () => {
+  it("a maintenance sub-step beside a blocked cycle is a notice, and the boards still fail the gate", () => {
     const cron = evaluateCronRuns([row({ job_type: "reindex_maintenance", status: "failed" })], { now: NOW, windowStart: WINDOW_START });
     const d = decideSourceHealthGate({
       health: health(),
@@ -130,8 +130,22 @@ describe("cron run logs: the table nothing read", () => {
       },
     });
     expect(d.exitCode).toBe(1);
-    expect(d.alert?.summary).toContain("ingest: 56 board(s) were turned away");
-    expect(d.alert?.summary).toContain("cron: cron job(s) failed");
+    // The boards still speak: the failure that reaches the verdict is the ingest one.
+    expect(d.alert?.summary).toContain("56 board(s) were turned away by a bot challenge");
+    // And the maintenance sub-step is carried beside it, not instead of it.
+    expect(d.notice).toContain("maintenance sub-step failed, not a verdict");
+    expect(d.notice).toContain("reindex_maintenance");
+    // Nothing reads the maintenance row as a cron failure any more.
+    expect(d.alert?.summary).not.toContain("cron job(s) failed");
+  });
+
+  it("a maintenance sub-step alone does not fail the gate, and is reported as a notice", () => {
+    const cron = evaluateCronRuns([row({ job_type: "reindex_maintenance", status: "failed" })], { now: NOW, windowStart: WINDOW_START });
+    const d = decideSourceHealthGate({ health: health(), freshness: freshness(), cronRuns: cron });
+    expect(d.exitCode).toBe(0);
+    expect(d.alert).toBeUndefined();
+    expect(d.notice).toContain("maintenance sub-step failed, not a verdict");
+    expect(d.notice).toContain("reindex_maintenance");
   });
 
   // Cadence (23 Dec 2026): a row is judged against its own job's interval, not against the seven-day window. The
