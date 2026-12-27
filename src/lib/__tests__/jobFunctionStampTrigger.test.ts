@@ -135,6 +135,17 @@ describe("the last migration in the chain leaves the corrected function", () => 
     expect(def).not.toContain("NEW.source_type");
   });
 
+  it("the stored body is byte-identical to production's, so a rebuild cannot diverge silently", async () => {
+    // Production, measured 27 Dec 2026: prosrc length 1043, md5 af2c613c64e8403f3646ab5f8b3fbc7d. A comment inside
+    // the body changes both figures, which is why the explanation for the guard lives above the CREATE OR REPLACE
+    // rather than inside it. This cell is the reason a later edit cannot quietly put it back.
+    const r = await pg.query<{ len: number; digest: string }>(
+      "select length(prosrc)::int as len, md5(prosrc) as digest from pg_proc where proname = 'job_function_stamp_on_insert'",
+    );
+    expect(r.rows[0].len).toBe(1043);
+    expect(r.rows[0].digest).toBe("af2c613c64e8403f3646ab5f8b3fbc7d");
+  });
+
   it("the control table's comment names jobs.SOURCE, not jobs.source_type", async () => {
     const r = await pg.query<{ obj_description: string | null }>(
       "select obj_description('public.job_function_stamp_control'::regclass) as obj_description",
