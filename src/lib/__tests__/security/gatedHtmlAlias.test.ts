@@ -71,7 +71,10 @@ describe("canonicalRoutePath", () => {
     expect(isGatedHtmlAlias("/admin.html")).toBe(true);
     expect(isGatedHtmlAlias("/admin/users.html")).toBe(true);
     for (const route of PROTECTED_ROUTES) expect(isGatedHtmlAlias(`${route}.html`), route).toBe(true);
-    expect(isGatedHtmlAlias("/pricing.html")).toBe(false);
+    // /pricing is public, and its alias is gated as the route all the same: a signed-in Free reader who has not
+    // finished setup must reach the setup gate, not the paywall, when the host hands them the prerendered file
+    // (owner, 27 Dec 2026: "Matches setup pehele").
+    expect(isGatedHtmlAlias("/pricing.html")).toBe(true);
     expect(isGatedHtmlAlias("/jobs.html")).toBe(true);
     expect(isGatedHtmlAlias("/admin")).toBe(false);
   });

@@ -1,7 +1,8 @@
 // @vitest-environment node
 //
-// Payment before onboarding (owner, 16 Dec 2026, app chat): "signup karana signup ke baad payment karna
-// uske baad hi onboarding and resume".
+// Matches setup before payment (owner, 27 Dec 2026, app chat: "Matches setup pehele"), which reverses the 16 Dec order
+// these cases were first written for ("signup karana signup ke baad payment karna uske baad hi onboarding and resume").
+// The setup screen and the plans page both still exist, unchanged; what moved is which of them a reader reaches first.
 //
 // These are behavioural tests: a real request goes through the middleware and the response is read.
 // The entitlement module is mocked so the three answers it can give - paid, unpaid, and a read that
@@ -182,12 +183,14 @@ describe("payment before onboarding", () => {
     expect(target.searchParams.get("next")).toBe("/jobs?id=job-123");
   });
 
-  it("sends an unpaid reader away from onboarding too, carrying the onboarding arrival", async () => {
+  it("lets an unpaid reader into setup, with payment queued behind it", async () => {
+    // Owner, 27 Dec 2026: "Matches setup pehele". This arrival used to be answered with the paywall (/start); setup is
+    // the step that comes first now, and the plans page is what Finish hands the reader to.
     const res = await run("/onboarding?next=%2Fjobs");
-    expect(location(res)).toContain("/start?next=");
-    // The onboarding arrival is carried through as /start's own `next`, so payment can hand the reader back to it.
-    // It is encoded twice by then, hence the double decode.
-    expect(decodeURIComponent(decodeURIComponent(location(res)))).toContain("/onboarding?next=/jobs");
+    const target = new URL(location(res));
+    expect(target.pathname).toBe("/onboarding");
+    expect(location(res)).not.toContain("/start");
+    expect(target.searchParams.get("next")).toBe("/pricing?next=%2Fjobs");
   });
 
   it("lets a paid, unfinished account reach onboarding instead of pricing", async () => {
@@ -266,14 +269,71 @@ describe("payment before onboarding", () => {
     expect(returnTo).not.toContain("requireResume");
   });
 
-  it("sends the demo funnel's own onboarding arrival to payment first, and carries the arrival with it", async () => {
-    // Owner, 18 Dec: the resume comes after payment on every new-account route, the demo's included. This arrival used
-    // to be the exemption; it is not any more. The demo surface did not move - only the resume did - and the arrival
-    // travels as `next`, so payment hands the reader back to exactly this onboarding step.
+  it("serves the demo funnel's own setup arrival instead of bouncing it, and keeps its resume requirement", async () => {
+    // This arrival already names the plans page, so there is nothing to queue behind setup: it is the setup step, and
+    // the page is served. Redirecting it to itself is the loop this case exists to rule out.
     const res = await run("/onboarding?requireResume=1&next=%2Fpricing%3Fdemo%3D1");
-    const location = res.headers.get("location");
-    expect(location, "a demo arrival must reach payment before onboarding").not.toBeNull();
-    expect(location).toContain("/start?next=");
-    expect(decodeURIComponent(location!)).toContain("/onboarding?requireResume=1");
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+});
+
+// Owner, 27 Dec 2026: "Matches setup pehele". The plans page stays public for a guest and unchanged for a paying
+// reader; the one state it is not the right screen for is a signed-in reader who has neither finished setup nor paid.
+describe("matches setup before payment", () => {
+  it("turns a signed-in Free reader away from the plans and into setup", async () => {
+    const res = await run("/pricing");
+    const target = new URL(location(res));
+    expect(target.pathname).toBe("/onboarding");
+    expect(target.searchParams.get("next")).toBe("/pricing");
+  });
+
+  it("carries the plans page's own query through the detour", async () => {
+    // A demo exit carries demo=1, a locked job carries the job: both have to survive, or the reader pays and lands
+    // somewhere they never asked for.
+    const res = await run("/pricing?next=%2Fjobs%3Fid%3Djob-7");
+    const target = new URL(location(res));
+    expect(target.pathname).toBe("/onboarding");
+    expect(target.searchParams.get("next")).toBe("/pricing?next=%2Fjobs%3Fid%3Djob-7");
+  });
+
+  it("cannot loop: the setup screen it sends them to is served, not redirected again", async () => {
+    const first = await run("/pricing");
+    const target = new URL(location(first));
+    const second = await run(target.pathname + target.search);
+    expect(second.headers.get("location")).toBeNull();
+    expect(second.status).toBe(200);
+  });
+
+  it("gates the plans page's .html alias as the plans page", async () => {
+    const res = await run("/pricing.html");
+    expect(new URL(location(res)).pathname).toBe("/onboarding");
+  });
+
+  it("keeps the plans page for a guest", async () => {
+    const { middleware } = await import("@/middleware");
+    const res = await middleware(anonymousRequest("/pricing"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("keeps the plans page for a paying reader renewing", async () => {
+    plan.state = "paid";
+    const res = await run("/pricing");
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("keeps the plans page for an account that has finished setup", async () => {
+    db.mode = "completed";
+    const res = await run("/pricing");
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("fails open when the entitlement read fails", async () => {
+    plan.state = "unknown";
+    const res = await run("/pricing");
+    expect(res.headers.get("location")).toBeNull();
   });
 });
