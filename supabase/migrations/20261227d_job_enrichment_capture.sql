@@ -1,4 +1,4 @@
--- 20261227a_job_enrichment_capture.sql
+-- 20261227d_job_enrichment_capture.sql
 --
 -- Brings public.job_enrichment and the view public.job_enrichment_queue into the migrations. Both are in production and
 -- neither had a file here (row 401).
@@ -20,7 +20,7 @@
 -- two agree. BEFORE this file is merged, run supabase/scripts/view-reconciliation.sql and compare the definition it
 -- prints. The branch file's two indexes and its enrichment_runs table are not here: no view needs them.
 --
--- Record after the comparison: node scripts/record-migration.cjs 20261227a_job_enrichment_capture
+-- Record after the comparison: node scripts/record-migration.cjs 20261227d_job_enrichment_capture
 
 CREATE TABLE IF NOT EXISTS public.job_enrichment (
   job_id          uuid        NOT NULL REFERENCES public.jobs(id) ON DELETE CASCADE,

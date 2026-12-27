@@ -6,7 +6,7 @@
 -- Pass: every `verdict` starts with "ok". `clients` lists what a signed-out (anon) or signed-in (authenticated) reader
 -- may do with the view.
 WITH repo(name, kind, live, file) AS (VALUES
-  ('job_enrichment_queue',     'v', true,  '20261227a_job_enrichment_capture.sql'),
+  ('job_enrichment_queue',     'v', true,  '20261227d_job_enrichment_capture.sql'),
   ('job_pool_canary',          'v', false, '20261225f_jobs_pool_canary_view.sql'),
   ('job_pool_top_places',      'v', false, '20261225f_jobs_pool_canary_view.sql'),
   ('job_postings_public',      'v', false, '20261116b_ten_million_system_design_schema.sql'),

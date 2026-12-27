@@ -57,7 +57,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 | `ingest_runs` | `20261001_phase1_storage_optimization.sql` |
 | `ingestion_sources` | `20261116b_ten_million_system_design_schema.sql` |
 | `job_descriptions` | `20261001_phase1_storage_optimization.sql` |
-| `job_enrichment` | `20261227a_job_enrichment_capture.sql` |
+| `job_enrichment` | `20261227d_job_enrichment_capture.sql` |
 | `job_pool` | `20261225d_jobs_pool_projection.sql` |
 | `job_postings` | `20261116b_ten_million_system_design_schema.sql` |
 | `job_source_records` | `20261116b_ten_million_system_design_schema.sql` |
@@ -142,7 +142,7 @@ table: ingest_source_claims | 20261224d_ingest_source_claims.sql
 table: ingestion_sources | 20261116b_ten_million_system_design_schema.sql
 table: job_board_seen | 20261223a_job_board_seen_and_expiry_candidates.sql
 table: job_descriptions | 20261001_phase1_storage_optimization.sql
-table: job_enrichment | 20261227a_job_enrichment_capture.sql
+table: job_enrichment | 20261227d_job_enrichment_capture.sql
 table: job_function_facet_snapshot | 20261223c_job_function_facet_snapshot.sql
 table: job_function_pill_map | 20261220b_job_function_pill_map.sql
 table: job_function_staging | 20261220a_job_function_tables_capture.sql
@@ -194,7 +194,7 @@ the tree disagreed about views in both directions (row 401, 27 Dec 2026). This l
 is made by hand. `live` means that the file was applied to production.
 
 ```views
-job_enrichment_queue | v | live | 20261227a_job_enrichment_capture.sql
+job_enrichment_queue | v | live | 20261227d_job_enrichment_capture.sql
 job_pool_canary | v | not applied | 20261225f_jobs_pool_canary_view.sql
 job_pool_top_places | v | not applied | 20261225f_jobs_pool_canary_view.sql
 job_postings_public | v | not applied | 20261116b_ten_million_system_design_schema.sql
