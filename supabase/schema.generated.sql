@@ -20371,6 +20371,7 @@ create or replace trigger jobs_stamp_last_seen_on_close
 --
 -- ROLLBACK
 -- -------
+-- NOTE: nothing in the database needs undoing - reverting this file means restoring the 20261224a body, which never fires. The correct undo for a wrong stamp is the control row (the statement below), not the function.
 -- There is nothing to undo that is not worse: reverting this file means restoring the 20261224a body, which never
 -- fires. The correct undo for "the stamp is wrong on a source" is the control row, not the function:
 --   UPDATE public.job_function_stamp_control SET enabled = false, updated_at = now() WHERE id;
