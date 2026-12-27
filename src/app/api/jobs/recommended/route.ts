@@ -5243,6 +5243,15 @@ async function getHandler(
       // "no more rows" to every consumer, including one that never reads the marker. So the marked answer carries true,
       // and the cursor the client holds stays a way to ask (owner, 15 Dec).
       ...(degradedReason === "continuation-timeout" ? { hasNextPage: true } : {}),
+      // Row 444 (27 Dec): the pool-timeout fallback is the same "we do not know", on a continuation only - the read that
+      // would have answered this page did not answer, so a short page from it is not evidence that the list ended.
+      // Measured live on buildId 6b27029c5bda: country_code=IN with jobType=full-time, level=senior and
+      // workModel=remote answered 200 in 4.75s with x-cm-degraded: pool-timeout-fallback and ONE row, no hasNextPage,
+      // and the identical URL seventeen seconds later served 25. Gated on a cursor because that is what makes true a
+      // promise the client can act on: it holds the cursor it sent. On a first page there is nothing to hand back - the
+      // marker and the page's own notice (26 Dec) are the notice there, and minting a cursor from a fallback read is a
+      // separate question this row does not answer.
+      ...(degradedReason === "pool-timeout-fallback" && searchParams.get("cursor") ? { hasNextPage: true } : {}),
       // Last word on the flag, and it belongs to the reads that did not answer: a tail, terminal or rung read that
       // failed is not evidence that the list ended, so nothing below may dress it as one (owner, 15 Dec). The answer is
       // still marked degraded; the client keeps its cursor and asks again.
