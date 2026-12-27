@@ -4,7 +4,7 @@ import golden from "./fixtures/prepoolGolden.json";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher/scoring";
-import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
+import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { readFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
@@ -6006,10 +6006,10 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
     expect(body.jobs.length).toBe(25);
     const full = fullTextById();
     // The previous serialization of this very page: same rows, description and raw skills restored, ALL new fields removed
-    // (lean, experienceBuckets, evidencedSkills, and role_category/top_keywords which the client used to derive itself).
+    // (lean, experienceBuckets, evidencedSkills, and role_category which the client used to derive itself).
     const before = body.jobs.map((j: any) => {
-      const { lean, experienceBuckets, evidencedSkills, role_category, top_keywords, ...rest } = j;
-      void lean; void experienceBuckets; void evidencedSkills; void role_category; void top_keywords;
+      const { lean, experienceBuckets, evidencedSkills, role_category, ...rest } = j;
+      void lean; void experienceBuckets; void evidencedSkills; void role_category;
       return { ...rest, description: full.get(j.id)!.description, skills: full.get(j.id)!.skills };
     });
     const beforeBytes = new TextEncoder().encode(JSON.stringify({ ...body, jobs: before })).length;
@@ -6023,9 +6023,10 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
       const f = full.get(job.id)!;
       expect(job.skills).toEqual([]);   // raw skills stay server-side on lean rows
       expect(job.evidencedSkills).toEqual(extractSkillsFromJob({ title: f.title, description: f.description, skills: f.skills, category: job.category } as any));
-      // role_category / top_keywords: exactly what the client derived from the FULL row before the lean strip
+      // role_category: exactly what the client derived from the FULL row before the lean strip
       expect(job.role_category).toBe(detectRoleCategory(job.title, job.category, f.skills));
-      expect(job.top_keywords).toEqual(extractTopKeywords(job.title, f.description, f.skills, 8));
+      // Row 333: nothing reads the feed's keywords, so the feed does not send them.
+      expect(job).not.toHaveProperty("top_keywords");
       expect(job.applyUrl.length).toBeGreaterThan(0);
       expect(typeof job.matchScore).toBe("number");
       expect(typeof job.scoreRevision).toBe("string");

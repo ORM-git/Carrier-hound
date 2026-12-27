@@ -27,7 +27,7 @@ import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
-import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
+import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
@@ -4652,9 +4652,6 @@ async function getHandler(
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Derived from the FULL row BEFORE the lean strip (the client used to compute these from the row's own skills/description).
           role_category: row.role_category || detectRoleCategory(row.title || "Untitled Position", row.category || "engineering", row.skills),
-          top_keywords: Array.isArray(row.top_keywords) && row.top_keywords.length > 0
-            ? row.top_keywords.slice(0, 8)
-            : extractTopKeywords(row.title || "Untitled Position", row.description, row.skills, 8),
           // Lean list row: the description and raw skills stay server-side (scoring above already read them); detail is fetched on open.
           // The state the body read came to, carried on the row the reader gets (25 Dec 2026). Both routes hydrated the
           // row and then built the payload field by field, so the state was written and dropped on the way out: a card
