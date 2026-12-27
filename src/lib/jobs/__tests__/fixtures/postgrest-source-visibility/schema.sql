@@ -42,9 +42,16 @@ CREATE TABLE public.jobs (
 -- is empty, and the fixture had no such table - so the re-record captured PGRST205 "Could not find the table" as if a
 -- missing table were the expected answer. A recording of a 404 is not evidence of anything.
 -- Shape as production has it (migration 20261001_phase1_storage_optimization.sql:53).
+-- Added 27 Dec with #3875: the recommended route's deferred read asks for
+-- select=job_id,description_chars. Without the column the re-record answers 400 code 42703 "column
+-- job_descriptions.description_chars does not exist", and because the route has a fallback the recording
+-- then captures the fallback read instead - which certifies the pre-backfill shape while looking exactly
+-- like evidence for the fix. A fixture that silently proves the wrong branch is worse than one that fails.
+-- Shape as production has it (migration 20261227s_job_descriptions_description_chars.sql:39).
 CREATE TABLE public.job_descriptions (
   job_id uuid PRIMARY KEY REFERENCES public.jobs(id) ON DELETE CASCADE,
   description_text text,
+  description_chars integer,
   updated_at timestamptz DEFAULT now()
 );
 
