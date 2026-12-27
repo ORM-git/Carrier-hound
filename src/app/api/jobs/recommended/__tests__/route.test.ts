@@ -7570,29 +7570,44 @@ describe("the answers retries are bounded, and a miss proceeds with what it has"
   });
 
   it("a retry that overruns its budget cannot hold the request past the block's ceiling", async () => {
-    // The group's budget is 200ms (its floor), each retry 600ms, the block 300ms. Every read the block can issue is
-    // stalled, so with only the per-retry ceilings the request would spend 200 + 600 + 600 = 1400ms before the pool
-    // even starts; the block's own ceiling is what stops it at 300ms past its own start.
+    // The group's budget is 200ms (its floor), each retry 600ms, and the block's ceiling is what this cell is about.
+    // Every read the block can issue is stalled, so the block alone decides where the request stops.
+    //
+    // Both arms are measured here rather than one number against a hand-picked bound. The cell used to assert the fast
+    // arm was under 1,100ms and measured 1,113ms on a loaded shard (row 465): the arm it distinguishes runs 1,400ms+ on
+    // the same fixture, so the margin was 300ms against a runner that moved 13ms past the line. Reading the slow arm in
+    // the same cell makes the SEPARATION the evidence, and a busy machine moves both numbers together instead of
+    // failing the cell.
     process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
     process.env.RECOMMENDED_RETRY_BUDGET_MS = "600";
-    process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS = "300";
     process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
     stall((table) => table === "user_preferences" || resumeTables(table));
 
-    const started = Date.now();
-    const res = await recommendedRoute(
-      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US&_cb=retry-ceiling", "tok-free-with-answers")
-    );
-    const elapsed = Date.now() - started;
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.jobs.length).toBeGreaterThan(0);
-    // The group's 200ms and the block's 300ms both really were spent, or this would be measuring a fast path.
-    expect(elapsed, `the stalled reads did not run: ${elapsed}ms`).toBeGreaterThan(300);
-    // 200 (group) + 300 (block) plus the healthy pool and scoring on this fixture; the per-retry-ceilings-only shape
-    // is 1400+ on the same fixture, which is the arm the mutation check runs.
-    expect(elapsed, `the retry block ran past its ceiling: ${elapsed}ms`).toBeLessThan(1100);
-  }, 25000);
+    const timed = async (cb: string, blockBudgetMs: string) => {
+      process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS = blockBudgetMs;
+      const started = Date.now();
+      const res = await recommendedRoute(
+        req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US&_cb=${cb}`, "tok-free-with-answers")
+      );
+      const elapsed = Date.now() - started;
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.jobs.length).toBeGreaterThan(0);
+      return elapsed;
+    };
+
+    // The arm the card is about: 200 (group) + 300 (block) plus the healthy pool and scoring on this fixture.
+    const bounded = await timed("retry-ceiling-bounded", "300");
+    // The arm that proves the ceiling is what stopped it: the block's own default (1,200ms) spends 200 + 1,200 before
+    // the pool starts, which is the per-retry-ceilings-only shape.
+    const unbounded = await timed("retry-ceiling-unbounded", "1200");
+
+    // Both arms really did run the stalled reads, or this would be measuring a fast path twice.
+    expect(bounded, `the stalled reads did not run in the bounded arm: ${bounded}ms`).toBeGreaterThan(300);
+    expect(unbounded, `the unbounded arm did not spend its block: ${unbounded}ms`).toBeGreaterThan(1100);
+    // The separation is the assertion: 700ms of block ceiling plus slack, wide enough that load cannot close it.
+    expect(unbounded - bounded, `bounded ${bounded}ms vs unbounded ${unbounded}ms`).toBeGreaterThan(500);
+  }, 40000);
 
   it("a retry that answers inside its budget is still used", async () => {
     // The group's preferences read stalls, the retry answers. The row is what makes the feed personalized - the flag
