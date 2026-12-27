@@ -8,6 +8,7 @@ import { singleFlight } from "@/lib/cache/singleFlight";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { radarJsonResponse } from "@/lib/api/radarResponse";
 import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
+import { newestCompletedIngest } from "@/lib/jobs/ingestFreshness";
 import { readRadarCacheRow, writeRadarCacheRow, RADAR_ROW_FRESH_MS } from "@/lib/cache/radarAggregateRow";
 
 const baseLog = createLogger({ context: { route: "/api/radar" } });
@@ -24,6 +25,8 @@ let memoryCache: CachedRadarData | null = null;
 // A cold rebuild is allowed this long inside one request before the client is asked to retry.
 const RADAR_BUILD_BUDGET_MS = 12_000;
 const STALE_REBUILD_COOLDOWN_MS = 60_000;
+// The finish read runs beside the row read and may hold the response no longer than this; past it, the clock decides.
+const INGEST_FINISH_READ_MS = 1_000;
 let lastStaleRebuildAt = 0;
 // Cold-miss guard (RADAR_MISS_BUILD_COOLDOWN_ENABLED, default off). singleFlight is a per-call pass-through, so with
 // no stored row every request starts its own full aggregate read. When on, one isolate starts at most one such build
@@ -41,6 +44,15 @@ async function deferRebuild(task: Promise<unknown>, req: Request): Promise<void>
   } catch {}
 }
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+/** Finish of the newest completed ingest in ms. NaN when there is none, or when the read fails or runs past its limit. */
+async function newestIngestFinish(supabase: any): Promise<number> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>((r) => { timer = setTimeout(() => r(null), INGEST_FINISH_READ_MS); });
+  const newest = await Promise.race([newestCompletedIngest(supabase).catch(() => null), expired]);
+  clearTimeout(timer);
+  return Date.parse(newest?.finished_at ?? '');
+}
 
 async function computeRadarPayload(supabase: any, now: number): Promise<any> {
   const payload = await buildRadarPayload(supabase);
@@ -103,10 +115,16 @@ export async function GET(req: Request) {
 
   try {
     // Stored aggregate (one small row). Fresh: serve it. Stale: serve it now and rebuild after the response.
-    const row = hasServiceRole ? await readRadarCacheRow(supabase) : null;
+    const [row, ingestFinish] = hasServiceRole
+      ? await Promise.all([readRadarCacheRow(supabase), newestIngestFinish(supabase)])
+      : [null, NaN];
     if (row) {
       memoryCache = { payload: row.payload, cachedAt: row.computedAt };
-      const stale = now - row.computedAt >= RADAR_ROW_FRESH_MS;
+      // A finished ingest is what moves the counts, so its finish decides. The clock decides when either stamp is unreadable.
+      const dataAsOf = Date.parse(row.payload.header.dataAsOf ?? '');
+      const stale = Number.isFinite(ingestFinish) && Number.isFinite(dataAsOf)
+        ? ingestFinish > dataAsOf
+        : now - row.computedAt >= RADAR_ROW_FRESH_MS;
       if (edgeKey) await writeEdgePayload(edgeKey, row.payload, stale ? 60 : CACHE_TTL_MS / 1000);
       if (stale && now - lastStaleRebuildAt > STALE_REBUILD_COOLDOWN_MS) {
         lastStaleRebuildAt = now; // at most one background rebuild per isolate per minute

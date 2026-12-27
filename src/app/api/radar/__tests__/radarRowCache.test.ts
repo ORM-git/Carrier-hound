@@ -6,6 +6,9 @@ const h = vi.hoisted(() => ({
   upserts: [] as any[],
   jobsDelayMs: 0,
   jobsFail: false,
+  ingest: (async () => ({ data: null, error: null })) as () => Promise<any>,
+  ingestReads: 0,
+  waitUntil: 0,
 }));
 
 vi.mock("@supabase/supabase-js", () => ({
@@ -16,7 +19,7 @@ vi.mock("@supabase/supabase-js", () => ({
       // The reader groups locations in the database when the function is deployed and falls back to the
       // keyed pages otherwise.
       q.rpc = async () => ({ data: null, error: { message: "function not deployed in this fixture" } });
-      q.maybeSingle = async () => (table === "radar_aggregate_cache" ? { data: h.row, error: null } : { data: null, error: null });
+      q.maybeSingle = async () => (table === "radar_aggregate_cache" ? { data: h.row, error: null } : table === "ingest_runs" ? h.ingest() : { data: null, error: null });
       q.upsert = async (rows: any[]) => { h.upserts.push(rows[0]); return { error: null }; };
       q.then = (resolve: any) => {
         if (table === "jobs_public") {
@@ -31,7 +34,7 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
-vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ ctx: { waitUntil: () => {} } }) }));
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ ctx: { waitUntil: () => { h.waitUntil++; } } }) }));
 
 const goodPayload = { header: { totalActive: 5, totalVerified: 4, dataAsOf: "2026-12-07T00:00:00Z" }, cities: [], countries: {}, worldwideRemote: { id: "w", name: "w", totalCount: 0, verifiedCount: 0, topCompanies: [] }, unlocated: { id: "u", name: "u", totalCount: 0, verifiedCount: 0 } };
 
@@ -43,6 +46,7 @@ async function get() {
 
 beforeEach(() => {
   h.row = null; h.jobsReads = 0; h.upserts = []; h.jobsDelayMs = 0; h.jobsFail = false;
+  h.ingest = async () => ({ data: null, error: null }); h.waitUntil = 0;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fixture.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture-service-key";
 });
@@ -123,6 +127,77 @@ describe("/api/radar stored aggregate row", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(h.jobsReads).toBe(reads);
     expect(h.upserts).toHaveLength(0);
+  });
+});
+
+describe("/api/radar stored row freshness follows the newest completed ingest", () => {
+  const DATA_AS_OF = goodPayload.header.dataAsOf;
+  const NEWER = "2026-12-07T01:51:00Z";
+  const row = (ageMinutes: number, payload: any = goodPayload) => ({ payload, computed_at: new Date(Date.now() - ageMinutes * 60_000).toISOString() });
+  const finished = (finished_at: string | null) => async () => ({ data: { finished_at }, error: null });
+  // A scheduled rebuild shows in two places: the task handed to waitUntil, and the read of jobs_public it does.
+  const outcome = async () => {
+    const res = await get();
+    await new Promise((r) => setTimeout(r, 30));
+    return { cache: res.headers.get("X-Cache"), scheduled: h.waitUntil, jobsReads: h.jobsReads > 0 };
+  };
+  const FRESH = { cache: "ROW-HIT", scheduled: 0, jobsReads: false };
+  const REBUILD = { cache: "ROW-STALE", scheduled: 1, jobsReads: true };
+
+  it("a row older than 15 minutes whose dataAsOf is the newest finish schedules no rebuild", async () => {
+    h.row = row(74);
+    h.ingest = finished(DATA_AS_OF);
+    expect(await outcome()).toEqual(FRESH);
+  });
+
+  it("the same old row, built after a finish that its dataAsOf is behind, does schedule one", async () => {
+    h.row = row(74);
+    h.ingest = finished(NEWER);
+    expect(await outcome()).toEqual(REBUILD);
+  });
+
+  it("a row younger than 15 minutes whose dataAsOf is behind the newest finish schedules one too", async () => {
+    h.row = row(1);
+    h.ingest = finished(NEWER);
+    expect(await outcome()).toEqual(REBUILD);
+  });
+
+  it("a dataAsOf after the newest finish is fresh", async () => {
+    h.row = row(74, { ...goodPayload, header: { ...goodPayload.header, dataAsOf: NEWER } });
+    h.ingest = finished(DATA_AS_OF);
+    expect(await outcome()).toEqual(FRESH);
+  });
+
+  it.each([
+    ["no completed ingest", async () => ({ data: null, error: null }), goodPayload],
+    ["the finish read answers an error", async () => ({ data: null, error: { message: "permission denied" } }), goodPayload],
+    // Only the route's own read throws: the rebuild asks for the same finish next, and it must still run.
+    ["the finish read throws", () => (h.ingestReads++ ? Promise.resolve({ data: null, error: null }) : Promise.reject(new Error("network"))), goodPayload],
+    ["the row has no dataAsOf", finished(DATA_AS_OF), { ...goodPayload, header: { ...goodPayload.header, dataAsOf: null } }],
+  ])("%s: the 15-minute clock decides", async (_name, ingest, payload) => {
+    h.ingest = ingest;
+    h.ingestReads = 0;
+    h.row = row(14, payload);
+    expect(await outcome()).toEqual(FRESH);
+    h.ingestReads = 0;
+    h.row = row(16, payload);
+    expect(await outcome()).toEqual(REBUILD);
+  });
+
+  it("a finish read that hangs holds the answer for one second, then the clock decides", async () => {
+    h.row = row(14);
+    h.ingest = () => new Promise(() => {});
+    vi.resetModules();
+    const { GET } = await import("../route");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let answered = false;
+    const pending = GET(new Request("https://careermonke.com/api/radar")).finally(() => { answered = true; });
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+    await vi.advanceTimersByTimeAsync(999);
+    await settle();
+    expect(answered).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await pending).headers.get("X-Cache")).toBe("ROW-HIT");
   });
 });
 
