@@ -42,6 +42,17 @@ export interface ApproveEarlyAccessOptions {
   customClient?: any;
 }
 
+/**
+ * The only words a failed approval notification may put in front of a human. dispatchAppsScriptMail returns the reply
+ * body verbatim, and a refused Apps Script request can answer with a page that quotes the recipient, so the reply is
+ * narrowed to the dispatcher's own vocabulary here and never reported as text.
+ */
+const NOTIFY_REPLY_WORDS = new Set(["invalid", "forbidden", "busy", "already", "error"]);
+function notifyReplyWord(reply: unknown): string {
+  const word = String(reply ?? "").trim().toLowerCase();
+  return NOTIFY_REPLY_WORDS.has(word) ? word : "error";
+}
+
 export interface ApproveEarlyAccessResult {
   ok: boolean;
   email: string;
@@ -351,8 +362,12 @@ export async function approveEarlyAccessRequest(
           notify = "sent";
         } else {
           notify = "failed";
+          // The dispatcher's reply is the WHOLE response body, lowercased and trimmed - an Apps Script failure page can
+          // quote the request it refused, recipient address included - so only its own status vocabulary is reported.
+          // This is the rule the dispatcher states three lines from its safeWarn("UNKNOWN"): status words only, no
+          // email, no URL, no script error text. Anything unrecognised becomes "error".
           reportErrorToSentry(
-            new Error(`early access approval notification was not delivered: ${dispatch.reply || "no reply"}`)
+            new Error(`early access approval notification was not delivered: ${notifyReplyWord(dispatch.reply)}`)
           );
         }
       } catch (err) {

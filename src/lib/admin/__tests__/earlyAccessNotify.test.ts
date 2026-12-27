@@ -70,4 +70,25 @@ describe("an approval whose notification was refused says so", () => {
     expect(result.notify, "never attempted is its own answer, not a failure").toBe("skipped");
     expect(reported.length).toBe(0);
   });
+
+  it("never puts the reply body in what it reports, even when the body quotes the recipient", async () => {
+    // An Apps Script failure page is the likeliest thing to come back on the first real approval, and a Google error
+    // document can quote the request it refused. The dispatcher's own rule is status words only; this cell pins it.
+    const body = "Forbidden: the request for reader@example.com was refused by the script owner";
+    globalThis.fetch = (async () => new Response(body, { status: 200 })) as any;
+    const result = await approve();
+    expect(result.notify).toBe("failed");
+    const text = reported.map((e) => (e instanceof Error ? `${e.message} ${e.stack ?? ""}` : String(e))).join(" ");
+    expect(text, "the recipient must not reach Sentry through the reply body").not.toContain("reader@example.com");
+    expect(text).not.toContain("refused by the script owner");
+    expect(text, "an unrecognised reply is reported as its own word").toContain("not delivered: error");
+  });
+
+  it("keeps a reply that is already one of the dispatcher's words", async () => {
+    globalThis.fetch = (async () => new Response("invalid", { status: 200 })) as any;
+    const result = await approve();
+    expect(result.notify).toBe("failed");
+    const text = reported.map((e) => (e instanceof Error ? e.message : String(e))).join(" ");
+    expect(text).toContain("not delivered: invalid");
+  });
 });
