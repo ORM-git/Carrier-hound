@@ -93,10 +93,17 @@ Owner sequence, each step separately approved:
 Symptom: a preview deployment for your branch sits at `queued / idle`, and both
 `<hash>.carrier-hound.pages.dev` and `<branch>.carrier-hound.pages.dev` return 404.
 
-Cause: `preview_deployment_setting` is `custom`, so the project builds previews only for the branches in
-`source.config.preview_branch_includes`, and the account has one build slot. The list is kept short on
-purpose: every listed branch builds on every push, and a long list starves production builds (10 Dec: 37
-deploys in 44 minutes, production starved).
+Cause: `source.config.preview_deployment_setting` is the only field on the project that gates previews, and it
+is set to `custom` - the API's values are `all`, `custom`, `none`. `custom` means "build previews only for the
+branches in `source.config.preview_branch_includes`". Previews are otherwise enabled: `deployments_enabled` is
+true and the preview environment is configured (`deployment_configs.preview`). The include list is kept short on
+purpose: every listed branch builds on every push, the account builds one deployment at a time, and a long list
+starves production builds (10 Dec: 37 deploys in 44 minutes, production starved).
+
+A skipped deployment never enters the build queue, so nothing is "stuck behind" one and no concurrency setting
+is involved: the record carries `is_skipped: true` with `skip_reason: "branch_config"`, every stage is `idle`
+with `started_on: null`, and no alias is created. In the deployments list, `idle` means skipped and `active`
+means genuinely queued or running - read `skip_reason`, not the stage name.
 
 1. Push your branch. Cloudflare creates a deployment row for every push even when the branch is not listed;
    it sits idle and its URL 404s.
