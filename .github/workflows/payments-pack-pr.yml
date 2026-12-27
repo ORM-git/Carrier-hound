@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR makes the older run worthless, and this workflow had no concurrency block of its own: four
+# re-cuts of one branch queued four runs on 27 Dec and cancelled none of them, in a repo whose queue was 40 runs deep.
+# Scoped to pull requests, which is the only trigger this file has - main never runs it, so nothing here can cancel a
+# merge's own verification.
+concurrency:
+  group: payments-pack-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   payments-pack:
     name: Payments pack (vitest) + scripts/analysis (pytest)
