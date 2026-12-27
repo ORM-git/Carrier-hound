@@ -129,8 +129,8 @@ describe("cron run logs: the table nothing read", () => {
         asOf: "2026-12-21T11:44:00.000Z",
       },
     });
-    // Owner, 28 Dec 2026: neither a refusal nor a maintenance sub-step fails the run, so both are named and the gate is
-    // green. The boards still speak - in the notice, beside the maintenance note rather than instead of it.
+    // Agent decision, 28 Dec 2026: neither a refusal nor a maintenance sub-step fails the run, so both are named and the
+    // gate is green. The boards still speak - in the warning, beside the maintenance notice rather than instead of it.
     expect(d.exitCode).toBe(0);
     expect(d.alert).toBeUndefined();
     expect((d.warnings ?? []).join(" ")).toContain("56 board(s) were turned away by a bot challenge");

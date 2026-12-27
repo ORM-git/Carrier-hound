@@ -332,8 +332,8 @@ describe("blocked boards: the count on the row the gate never read", () => {
     expect(freshAlone.status).toBe("no_data");
   });
 
-  // Owner, 28 Dec 2026: a bot challenge is a condition of the world, not a failure of our sweep. It is named and
-  // reported - and it does not fail the run on its own, because an always-red gate carries no information.
+  // Agent decision, 28 Dec 2026: a bot challenge is a condition of the world, not a failure of our sweep. It is named
+  // and reported - and it does not fail the run on its own, because an always-red gate carries no information.
   it("blocked boards are named in a notice and do not fail the gate", () => {
     const reading = evaluateBlockedBoards([
       run({
