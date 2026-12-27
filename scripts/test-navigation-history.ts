@@ -243,11 +243,14 @@ export interface NavigationHelperPolicyEntry {
  * allowlist to helper calls would otherwise cut. So the helper's own definitions are pinned here: each function, the
  * destinations it produces, and the order it composes them in.
  *
- * The order is the point, not decoration. The funnel is payment outside, onboarding inside, then the destination -
- * `withPricingStep(withOnboardingStep(safe))`. Swapping those two calls still compiles, still returns a plausible URL,
- * and sends a paying reader to onboarding before payment. A set of snippets would accept the swap; a sequence does not.
- * The idempotence guard is pinned the same way: `pathOf(safe) === "/onboarding"` must come before the wrap that adds
- * the step, or composing twice nests the chain again and this file stops doing the one thing it exists for.
+ * The order is the point, not decoration. Since 27 Dec 2026 (owner, app chat: "Matches setup pehele") the funnel is
+ * matches setup outside, payment inside, then the destination - `withOnboardingStep(withPricingStep(safe))`, with an
+ * arrival that is already the setup step getting payment queued in its own `next` rather than a second setup level.
+ * Swapping those two calls still compiles, still returns a plausible URL, and sends a reader to the payment screen
+ * before they have set up their matches. A set of snippets would accept the swap; a sequence does not, and the pin
+ * names one order only - the negative control below is the payment-first composition the product ran until 27 Dec,
+ * which must be rejected. The idempotence guard is pinned the same way: `pathOf(safe) !== "/onboarding"` must come
+ * before either wrap, or composing twice nests the chain again and this file stops doing the one thing it exists for.
  */
 export const NAVIGATION_HELPER_POLICY: NavigationHelperPolicyEntry[] = [
   {
@@ -270,8 +273,9 @@ export const NAVIGATION_HELPER_POLICY: NavigationHelperPolicyEntry[] = [
       {
         name: "signupFunnelHref",
         orderedSnippets: [
-          'pathOf(safe) === "/pricing"',
-          "return withPricingStep(withOnboardingStep(safe));",
+          'pathOf(safe) !== "/onboarding"',
+          "return withOnboardingStep(withPricingStep(safe));",
+          'params.set("next", withPricingStep(next));',
         ],
       },
       {
@@ -614,24 +618,39 @@ function main() {
     assert.strictEqual(violations.length, 0, `Navigation helper policy violations:\n  ${violations.join("\n  ")}`);
   });
 
-  // 3c. The helper pin has to bite. A funnel that composes payment inside onboarding is the swap this dimension exists
-  // for, and a set-of-snippets check would accept it.
-  check("Helper inspection rejects a funnel that composes its steps in the wrong order", () => {
-    const swapped = inspectNavigationHelperFile(repoRoot, {
+  // 3c. The helper pin has to bite, in the direction that matters now. The funnel composes matches setup outside
+  // payment since 27 Dec 2026, so the composition this dimension must reject is the payment-first one the product ran
+  // until that day. A pin that accepted both orders would not notice the next change to it either, so the pin is
+  // checked for naming one order and the payment-first composition is checked for being rejected.
+  check("Helper inspection rejects a funnel that composes payment outside setup, and the pin names only the live order", () => {
+    const pinned =
+      NAVIGATION_HELPER_POLICY.flatMap((entry) => entry.functions)
+        .find((fn) => fn.name === "signupFunnelHref")
+        ?.orderedSnippets.join("\n") ?? "";
+    assert.ok(
+      pinned.includes("withOnboardingStep(withPricingStep("),
+      "the funnel pin must name matches setup outside payment"
+    );
+    assert.ok(
+      !pinned.includes("withPricingStep(withOnboardingStep("),
+      "a pin that also accepts the payment-first composition cannot notice the order changing again"
+    );
+
+    const paymentFirst = inspectNavigationHelperFile(repoRoot, {
       file: "src/lib/navigation/nextChain.ts",
       functions: [
         {
           name: "signupFunnelHref",
           orderedSnippets: [
-            "return withOnboardingStep(withPricingStep(safe));",
             'pathOf(safe) === "/pricing"',
+            "return withPricingStep(withOnboardingStep(safe));",
           ],
         },
       ],
     });
     assert.ok(
-      swapped.some((v) => v.includes("out of order") || v.includes("no longer contains")),
-      "Helper inspection must reject a funnel whose steps are composed in the wrong order"
+      paymentFirst.some((v) => v.includes("out of order") || v.includes("no longer contains")),
+      "Helper inspection must reject the payment-first composition the product ran before 27 Dec 2026"
     );
   });
 

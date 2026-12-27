@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
- * Owner walk, 19 Dec 2026 on cac71e89: after a 100%-off code granted Pro, the page did not move and onboarding was
- * never offered - the only forward control was "Back to jobs". A granted code is the payment step, so it leaves by the
- * same destination a completed checkout uses (which, on a demo arrival, is the demo's onboarding with the resume).
+ * Owner walk, 19 Dec 2026 on cac71e89: after a 100%-off code granted Pro, the page did not move - the only forward
+ * control was "Back to jobs". A granted code is the payment step, so it leaves by the same destination a completed
+ * checkout uses. Since 27 Dec 2026 ("Matches setup pehele") that destination is the job the reader tapped or the feed:
+ * setup has already happened by the time anyone reaches this page, so it is never reopened here.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, act } from "react";
@@ -121,10 +122,10 @@ describe("a granted promo code moves the reader on", () => {
     vi.restoreAllMocks();
   });
 
-  it("leaves for the demo's onboarding, with the resume, when the code was the payment step", async () => {
+  it("leaves for the feed when a code was the payment step on a demo visit", async () => {
     await mountAt(`?next=${encodeURIComponent(DEMO_RETURN)}&demo=1`);
     await applyCode("FULL100");
-    expect(assign).toHaveBeenCalledWith(`/onboarding?requireResume=1&next=${encodeURIComponent("/jobs")}`);
+    expect(assign).toHaveBeenCalledWith("/jobs");
   });
 
   it("leaves for the arrival's own destination on an ordinary pricing visit", async () => {

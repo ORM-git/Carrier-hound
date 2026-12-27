@@ -11,9 +11,9 @@
  * for real - session read, target resolution, the success callback - and only the payment sheet is a stand-in. No
  * sandbox, no card, no server call. A live payment is the owner's to authorise and nobody has asked him for one.
  *
- * The distinction under test: `handleProCheckout` navigates to the `redirectTarget` the pricing page computed, and
- * that target is the demo's onboarding arrival only when the visit carried the demo marker. The unmarked cell is here
- * so a passing marked cell cannot be explained by both paths doing the same thing.
+ * The order changed on 27 Dec 2026 (owner: "Matches setup pehele"): setup now happens before this page, so a
+ * confirmed payment must hand the reader back to the job they tapped - or to the feed - and never into setup again.
+ * The unmarked cell is here because it is the other half of the same rule: it returns to its own `next`, unchanged.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, act } from "react";
@@ -57,9 +57,8 @@ vi.mock("react-toastify", () => ({
 }));
 
 import PricingPage from "../page";
-import { DEMO_REQUIRE_RESUME_VALUE } from "@/lib/demo/demoFunnel";
 
-describe("FIXTURE: a marked demo checkout that succeeds lands in onboarding", () => {
+describe("FIXTURE: a confirmed payment returns the reader to the job, not into setup again", () => {
   let root: Root | null = null;
   let container: HTMLElement | null = null;
   let originalLocation: Location;
@@ -122,25 +121,33 @@ describe("FIXTURE: a marked demo checkout that succeeds lands in onboarding", ()
     });
   }
 
-  it("marked demo visit: the confirmed payment lands in onboarding with the resume, not back at the job", async () => {
+  it("marked demo visit: the confirmed payment lands on the job the reader tapped", async () => {
     mountAt(`?next=${encodeURIComponent("/jobs?id=job-7")}&demo=1`);
     await buyAndConfirm();
 
     const href = (window.location as any).href as string;
     // The handler assigns a path, not an origin: this is the URL the browser is told to load next.
-    expect(href).toBe(
-      `/onboarding?requireResume=${DEMO_REQUIRE_RESUME_VALUE}&next=${encodeURIComponent("/jobs?id=job-7")}`
-    );
-    // The three things that make this the demo's arrival rather than an ordinary one.
-    expect(href).toContain("/onboarding?");
-    expect(href).toContain(`requireResume=${DEMO_REQUIRE_RESUME_VALUE}`);
-    expect(href).not.toBe("/jobs?id=job-7");
+    expect(href).toBe("/jobs?id=job-7");
+    // The whole point of the reorder: setup already happened, so a payment must not send them back into it.
+    expect(href).not.toContain("/onboarding");
   });
 
-  it("unmarked visit: the same confirmed payment returns the reader to the job, so the two paths really differ", async () => {
+  it("marked demo visit with no job: the feed, unlocked", async () => {
+    mountAt("?demo=1");
+    await buyAndConfirm();
+    expect((window.location as any).href).toBe("/jobs");
+  });
+
+  it("unmarked visit: the same confirmed payment returns the reader to the job it came with", async () => {
     mountAt(`?next=${encodeURIComponent("/jobs?id=job-7")}`);
     await buyAndConfirm();
 
     expect((window.location as any).href).toBe("/jobs?id=job-7");
+  });
+
+  it("unmarked visit with no destination: the plans page, as before", async () => {
+    mountAt("");
+    await buyAndConfirm();
+    expect((window.location as any).href).toBe("/pricing");
   });
 });

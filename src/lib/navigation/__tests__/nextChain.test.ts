@@ -6,7 +6,8 @@ describe("the next chain composes idempotently", () => {
   it("wraps a plain destination once", () => {
     expect(withOnboardingStep("/settings")).toBe("/onboarding?next=%2Fsettings");
     expect(withPricingStep("/settings")).toBe("/pricing?next=%2Fsettings");
-    expect(signupFunnelHref("/jobs")).toBe("/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs");
+    // Matches setup, then payment, then the destination (owner, 27 Dec 2026: "Matches setup pehele").
+    expect(signupFunnelHref("/jobs")).toBe("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
   });
 
   it("does not add a step the destination already starts with", () => {
@@ -14,18 +15,17 @@ describe("the next chain composes idempotently", () => {
     // funnel added a level - /pricing?next=/onboarding?next=/onboarding?next=/jobs and so on.
     expect(withOnboardingStep("/onboarding?next=%2Fjobs")).toBe("/onboarding?next=%2Fjobs");
     expect(withPricingStep("/pricing?next=%2Fjobs")).toBe("/pricing?next=%2Fjobs");
-    // An onboarding destination is wrapped in payment - payment comes first in the funnel - but not in a second
-    // onboarding level.
-    expect(signupFunnelHref("/onboarding?next=%2Fjobs")).toBe("/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs");
-    // A destination that is already pricing is left alone: that reader is on their way to pay, and wrapping payment
-    // inside onboarding inside payment is the nesting this file exists to stop.
-    expect(signupFunnelHref("/pricing?next=%2Fjobs")).toBe("/pricing?next=%2Fjobs");
+    // An onboarding destination gets payment queued behind it, in its own `next`, and never a second setup level.
+    expect(signupFunnelHref("/onboarding?next=%2Fjobs")).toBe("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
+    // A destination that is already pricing is not wrapped in payment a second time; setup still comes in front of
+    // it, because the two steps are the order and pricing is the one that moved.
+    expect(signupFunnelHref("/pricing?next=%2Fjobs")).toBe("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
   });
 
   it("is stable under repetition, which is the property that was missing", () => {
     let href = "/jobs";
     for (let i = 0; i < 5; i += 1) href = signupFunnelHref(href);
-    expect(href).toBe("/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs");
+    expect(href).toBe("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
   });
 
   it("matches the step on the path, not on a substring of it", () => {
@@ -46,8 +46,10 @@ describe("a fresh signup picks a category first", () => {
     expect(freshSignupHref("/onboarding?next=%2Fjobs")).toBe(step("/jobs"));
   });
 
-  it("continues to payment and onboarding for any other destination, and leaves the plans alone", () => {
-    expect(freshSignupHref("/settings")).toBe(step("/pricing?next=%2Fonboarding%3Fnext%3D%252Fsettings"));
-    expect(freshSignupHref("/pricing?next=%2Fjobs")).toBe("/pricing?next=%2Fjobs");
+  it("continues to setup, then payment, for any other destination, and puts setup in front of the plans too", () => {
+    expect(freshSignupHref("/settings")).toBe(step("/onboarding?next=%2Fpricing%3Fnext%3D%252Fsettings"));
+    // A reader who asked for the plans still sets up their matches first (owner, 27 Dec 2026), and the plans page
+    // rides along as the setup screen's own `next`.
+    expect(freshSignupHref("/pricing?next=%2Fjobs")).toBe("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
   });
 });
