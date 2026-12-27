@@ -23,6 +23,14 @@ describe("validateAndNormalizeLinkedInUrl", () => {
     ["https://linkedin.com/in/jane-doe/", "https://www.linkedin.com/in/jane-doe"],
     ["linkedin.com/in/jane-doe-123", "https://www.linkedin.com/in/jane-doe-123"],
     ["  https://www.linkedin.com/in/JaneDoe?utm_source=x#top ", "https://www.linkedin.com/in/JaneDoe"],
+    // LinkedIn serves the same profile on a country subdomain, and a reader who copies their URL from the address bar
+    // pastes whichever one their session used. This input used to sit in the rejects list below, labelled "country
+    // subdomain": that line was the OLD rule (two exact hosts, everything else refused), and the rule was replaced
+    // rather than the line being an oversight. The replacement is an anchored two-letter label on the lowercased
+    // hostname, so the lookalike host, the other host, userinfo, the port, the company page, the extra path segment
+    // and the rest of the rejects list still fail there.
+    ["https://in.linkedin.com/in/jane", "https://www.linkedin.com/in/jane"],
+    ["https://uk.linkedin.com/in/jane-doe", "https://www.linkedin.com/in/jane-doe"],
   ])("accepts %s", (input, expected) => {
     const r = validateAndNormalizeLinkedInUrl(input);
     expect(r.valid).toBe(true);
@@ -34,7 +42,6 @@ describe("validateAndNormalizeLinkedInUrl", () => {
     ["http://www.linkedin.com/in/jane", "http scheme"],
     ["javascript:alert(1)", "non-https scheme"],
     ["ftp://linkedin.com/in/jane", "ftp scheme"],
-    ["https://in.linkedin.com/in/jane", "country subdomain"],
     ["https://linkedin.com.evil.com/in/jane", "lookalike host"],
     ["https://evil.com/linkedin.com/in/jane", "other host"],
     ["https://user:pw@www.linkedin.com/in/jane", "userinfo"],
