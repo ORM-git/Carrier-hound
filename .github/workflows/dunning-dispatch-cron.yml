@@ -61,10 +61,13 @@ jobs:
       # was attempted (src/lib/billing/orderSweep.ts, scripts/sweep-abandoned-payment-orders.ts,
       # docs/abandoned-order-sweep.md).
       #
-      # OFF until the owner adds the two provider secrets: RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET do not exist in
-      # this repo yet (no workflow used them before this one), and a sweep without them cannot prove anything, so it
-      # would skip every row. PAYMENT_SWEEP_ENABLED=true is the switch, and it goes on only after a workflow_dispatch
-      # dry run (no --apply) has been read row by row. Until then the script runs on demand.
+      # The two provider secrets exist as of 23 Dec 2026 (RAZORPAY_KEY_ID 02:27Z, RAZORPAY_KEY_SECRET 02:28Z), and
+      # that pair is live, not test: dispatch run 51241566107 resolved three real provider orders by id and read back
+      # their status, which a test-mode key cannot do - it answers "does not exist", and orderSweep treats that as
+      # not-proof rather than as "nothing paid", so a wrong-mode pair shows up as zero candidates plus skips and never
+      # as a wrong expiry. PAYMENT_SWEEP_ENABLED=true is still the switch and is still unset: nothing here retires a
+      # row server-side until it is set, and it goes on only after a workflow_dispatch dry run (no --apply) has been
+      # read row by row. Until then the script runs on demand.
       #
       # always() so a red dunning step cannot hide the sweep: the two jobs are unrelated and a silent sweep is the
       # failure mode this whole change exists to end.
@@ -96,8 +99,10 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/report-webhook-events.ts --since 2026-12-13T00:00:00Z
 
-      # The sweep's own decision table, with no --apply. --window-hours 1 is deliberate: the incident's newest order
-      # was 13 hours old, and the scheduled 24-hour window would not have looked at it at all. Every candidate prints
+      # The sweep's own decision table, with no --apply. --window-hours 1 is an AGE FLOOR, not a look-back: the query
+      # is created_at < now - window, so 1 hour already covers every row older than an hour and a LARGER number
+      # narrows the set to rows older than that many hours. Widening it is how the 21-25 Dec rows get excluded, not
+      # how they get included. The incident's newest order was 13 hours old, so 1 covers it. Every candidate prints
       # with the provider's counters (status, amount_paid, attempts, payments) and the reason code, so this step is how
       # the provider's own answer about a stuck order is read without a dashboard.
       - name: Sweep abandoned payment orders (dry run, read-only)
