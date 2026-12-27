@@ -70,7 +70,7 @@ async function fetchActiveJobs(supabase: any): Promise<any[]> {
 }
 
 /** One row of the database-side grouping: the four fields resolveLocation reads, plus how many jobs share them. */
-interface RadarLocationGroup {
+export interface RadarLocationGroup {
   location: string | null;
   country_code: string | null;
   remote_scope: string | null;
@@ -199,12 +199,26 @@ export function radarRefreshNeeded(args: {
   return ingestAt > cachedAt;
 }
 
-export async function buildRadarPayload(supabase: any): Promise<any> {
+/**
+ * Build the radar payload.
+ *
+ * `opts.locationGroups` lets the refresh script supply groups it read over a direct database connection
+ * (27 Dec 2026). The RPC below answers through PostgREST, whose 15 s statement ceiling the grouped read cannot
+ * always fit inside; a caller that already has the groups passes them here instead, and every other caller -
+ * the API route included - keeps the RPC-then-paged behaviour unchanged.
+ */
+export async function buildRadarPayload(
+  supabase: any,
+  opts: { locationGroups?: RadarLocationGroup[] | null } = {},
+): Promise<any> {
     // 1. Latest ingest_run metadata (for the as-of time) and the corpus, grouped in the database when the
     // grouping function is deployed and read in keyed pages otherwise.
+    const suppliedGroups = opts.locationGroups && opts.locationGroups.length > 0 ? opts.locationGroups : null;
     const [latestRun, locationGroups] = await Promise.all([
       newestCompletedIngest(supabase),
-      fetchLocationGroups(supabase),
+      suppliedGroups
+        ? Promise.resolve<LocationGroupsOutcome>({ groups: suppliedGroups, reason: "ok" })
+        : fetchLocationGroups(supabase),
     ]);
     const groups = locationGroups.groups;
 

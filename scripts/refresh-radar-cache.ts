@@ -4,10 +4,19 @@
  *   NEXT_PUBLIC_SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... npx tsx scripts/refresh-radar-cache.ts
  * Read-only apart from the one cache row. Exits 1 if the aggregate is empty or the row could not be written.
  */
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createClient } from "@supabase/supabase-js";
 import { buildRadarPayload, radarRefreshNeeded } from "../src/lib/jobs/radarAggregate";
 import { newestCompletedIngest } from "../src/lib/jobs/ingestFreshness";
 import { readRadarCacheRow, writeRadarCacheRow } from "../src/lib/cache/radarAggregateRow";
+import {
+  directReadLine,
+  readLocationGroupsDirect,
+  type PsqlExec,
+} from "../src/lib/jobs/radarLocationGroupsDirect";
+
+const execFileAsync = promisify(execFile) as unknown as PsqlExec;
 
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -56,8 +65,16 @@ async function main() {
     return;
   }
 
+  // The grouped read goes over a direct connection when one is configured (27 Dec 2026). Through `supabase.rpc` it
+  // answers over PostgREST, which carries a 15 s statement ceiling the grouped read cannot always fit inside; when it
+  // does not fit, the build silently falls back to the paged walk and the rebuild takes 15 minutes instead of one
+  // statement. A maintenance read belongs on its own connection. Without a connection string this line changes
+  // nothing: the log says `reason=no-db-url` and the RPC-then-pages path below is exactly what it was.
+  const directGroups = await readLocationGroupsDirect(execFileAsync);
+  console.log(`radar aggregate: ${directReadLine(directGroups)}`);
+
   const started = Date.now();
-  const payload = await buildRadarPayload(supabase);
+  const payload = await buildRadarPayload(supabase, { locationGroups: directGroups.groups });
   const ok = await writeRadarCacheRow(supabase, payload);
   console.log(`radar aggregate: totalActive=${payload?.header?.totalActive} cities=${payload?.cities?.length} built in ${Math.round((Date.now() - started) / 1000)}s, row written=${ok}`);
   if (!ok) process.exit(1);
