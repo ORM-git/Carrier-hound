@@ -21,9 +21,11 @@ import httpx
 
 CLAIMS_FLAG = "INGEST_SOURCE_CLAIMS"
 LANE = "python"
-# A claim lives as long as a run can: the cohort budget is well under the job timeout, and a killed runner then blocks
-# a board for at most one cycle. No reaper is needed - an expired claim is simply claimable again.
-TTL_SECONDS = 7200
+# A claim lives longer than a run can. The TypeScript job's timeout is 140 minutes and its source loop stops at 100, so
+# a 120-minute claim could expire underneath a run still working; this lane's own job is 90. 150 minutes is the longer
+# job timeout plus ten. A killed runner then blocks a board for at most one cycle - no reaper is needed, an expired
+# claim is simply claimable again.
+TTL_SECONDS = 9000
 CHUNK = 100
 
 

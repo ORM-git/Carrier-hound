@@ -24,10 +24,12 @@ export const INGEST_SOURCE_CLAIMS_FLAG = 'INGEST_SOURCE_CLAIMS';
 export const SOURCE_CLAIM_LANE = 'ts' as const;
 
 /**
- * A claim lives as long as a run can: the ingest job timeout is 120 minutes, so a killed runner blocks a board for at
- * most one cycle and no reaper is needed - an expired claim is simply claimable again.
+ * A claim lives longer than a run can. The ingest job's own timeout is 140 minutes (.github/workflows/ingest.yml) and
+ * the source loop stops itself at 100, so a claim that expired at 120 minutes could be taken underneath a run that was
+ * still working - which is the collision this table exists to prevent. 150 minutes is the job timeout plus ten, and a
+ * killed runner still blocks a board for at most one cycle: no reaper is needed, an expired claim is claimable again.
  */
-export const SOURCE_CLAIM_TTL_SECONDS = 7200;
+export const SOURCE_CLAIM_TTL_SECONDS = 9000;
 
 /** Ids per call. 1,500 boards is 15 calls, against 5-6 round trips per source the run already spends. */
 export const SOURCE_CLAIM_CHUNK = 100;

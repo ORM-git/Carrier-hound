@@ -15,7 +15,7 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { claimSources, releaseSources, sourceClaimsEnabled } from "./ingest/sourceClaims";
+import { claimSources, releaseSources, sourceClaimsEnabled, SOURCE_CLAIM_TTL_SECONDS } from "./ingest/sourceClaims";
 
 const sql = readFileSync("supabase/migrations/20261224d_ingest_source_claims.sql", "utf8");
 
@@ -131,6 +131,29 @@ async function main() {
 
   assert.strictEqual(sourceClaimsEnabled({}), false, "off by default");
   assert.strictEqual(sourceClaimsEnabled({ INGEST_SOURCE_CLAIMS: "true" }), true);
+
+  // The TTL is the same number in three places: this lane's constant, the Python lane's, and the function's own
+  // default for a caller that omits the argument. Two constants that drift are how this becomes a bug in a month, and
+  // the number has one hard requirement - it must outlast the longest job that can hold a claim, or a run still
+  // working in its final minutes has its claims taken underneath it.
+  const pySource = readFileSync("scripts/scraper/source_claims.py", "utf8");
+  const pyTtl = Number(/^TTL_SECONDS\s*=\s*(\d+)/m.exec(pySource)?.[1]);
+  assert.strictEqual(pyTtl, SOURCE_CLAIM_TTL_SECONDS, "the two lanes must claim for the same length of time");
+  const migrationDefault = Number(/p_ttl_seconds integer default (\d+)/i.exec(sql)?.[1]);
+  assert.strictEqual(
+    migrationDefault,
+    SOURCE_CLAIM_TTL_SECONDS,
+    "the function's default must match the lanes, or a caller that omits the argument gets a shorter claim"
+  );
+  const longestJobMinutes = Math.max(
+    ...[".github/workflows/ingest.yml", ".github/workflows/python-ingest.yml"].flatMap((f) =>
+      Array.from(readFileSync(f, "utf8").matchAll(/timeout-minutes:\s*(\d+)/g), (m) => Number(m[1]))
+    )
+  );
+  assert.ok(
+    SOURCE_CLAIM_TTL_SECONDS > longestJobMinutes * 60,
+    `a claim must outlast the longest job that can hold one (${longestJobMinutes} min); ${SOURCE_CLAIM_TTL_SECONDS} s does not`
+  );
 
   console.log("ingest source claims test: all passed");
 }
