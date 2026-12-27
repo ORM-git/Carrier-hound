@@ -259,3 +259,30 @@ describe("the guard itself reds on the shapes it exists to catch", () => {
     ]);
   });
 });
+
+it.each(["q", "search"])("does not replace explicit %s with 25 newer non-matches at the deadline", async (param) => {
+  const decoys = Array.from({ length: 25 }, (_, index) => job(index + 1, {
+    title: `Warehouse Associate ${index + 1}`,
+    description: "Coordinates inventory and inventory shipments.",
+  }));
+  const matching = job(26, {
+    title: "Pediatric Oncology Nurse",
+    description: "Pediatric oncology nurse for inpatient care.",
+  });
+  state.tables.jobs = [...decoys, matching];
+  state.tables.jobs_public = [...decoys, matching];
+  const { res, body, page } = await fallbackPage(
+    `http://localhost/api/jobs/recommended?page=1&pageSize=25&${param}=oncology`,
+  );
+  expect(res.status).toBe(200);
+  if (page.ids.length === 0) {
+    expect(body.totalCount).toBeNull();
+    expect(body.degraded).toBe("deadline-search-unavailable");
+    expect(res.headers.get("x-cm-degraded")).toBe(body.degraded);
+    expect(body.error).toMatch(/search took too long to return matching jobs/i);
+    expect(res.headers.get("Retry-After")).toBeNull();
+    expect(body.nextCursor).toBeUndefined();
+  } else {
+    expect(page.ids, `deadline HTTP ${res.status}, ${page.ids.length} rows, order=${body.order}, relaxed=${res.headers.get("x-cm-relaxed")}, first title=${body.jobs[0]?.title}`).toEqual([matching.id]);
+  }
+});

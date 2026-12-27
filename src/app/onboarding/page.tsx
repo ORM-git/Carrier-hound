@@ -77,6 +77,7 @@ function OnboardingPageInner() {
 
   const mode = searchParams.get("mode") || searchParams.get("edit");
   const isEditMode = mode === "edit" || mode === "true";
+  const paymentFollowsSetup = !isEditMode && /^\/pricing(?:[?#]|$)/.test(next);
   // Owner, 12 Dec 2026: "Resume ko mandatory kardo". The resume is required for every onboarding arrival now, not
   // only the demo funnel's paid path that first asked for it: the feed and the match score are built from it, so an
   // account without one has nothing to be shown. Edit mode stays exempt - a reader editing saved preferences is not
@@ -327,7 +328,10 @@ function OnboardingPageInner() {
 
   const savePreferencesOnce = (): Promise<void> => {
     const payload = buildPreferencePayload();
-    const signature = JSON.stringify(payload);
+    // On the way to payment this request is also the completion marker (see paymentFollowsSetup above), so the flag
+    // travels in the body and in the memo signature: the two kinds of save are never confused for one another.
+    const body = { ...payload, complete: paymentFollowsSetup };
+    const signature = JSON.stringify(body);
     if (prefSaveRef.current?.signature === signature) return prefSaveRef.current.promise;
 
     const promise = (async () => {
@@ -344,8 +348,8 @@ function OnboardingPageInner() {
               "Content-Type": "application/json",
               Authorization: `Bearer ${authToken}`,
             },
-            // The answers are saved here; completion is sent by the Finish click, not by this save.
-            body: JSON.stringify({ ...payload, complete: false }),
+            // Before payment, the Finish request must confirm the server committed setup.
+            body: JSON.stringify(body),
           });
         } catch {
           // Network failure only: fall back to client session persistence below
@@ -362,6 +366,10 @@ function OnboardingPageInner() {
           }
           serverPreferences = data.preferences as UserPreferences;
         }
+      }
+
+      if (paymentFollowsSetup && !serverPreferences?.onboardingCompleted) {
+        throw new Error("We couldn't confirm your preferences were saved. Your answers are kept - try again.");
       }
 
       if (serverPreferences) {
@@ -416,11 +424,11 @@ function OnboardingPageInner() {
   // resume on file, because the server marks onboarding complete on this call and a reader who abandons step 2
   // without a resume must not be marked done. Changing an answer starts a fresh save.
   useEffect(() => {
-    if (currentStep !== 2 || !userId) return;
+    if (currentStep !== 2 || !userId || paymentFollowsSetup) return;
     if (resumeRequired && !savedResumeName && !savedResumeFile && !savedResumeParse) return;
     savePreferencesOnce().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStep, userId, resumeRequired, savedResumeName, savedResumeFile, savedResumeParse, roles, employmentTypes, country, countryCode, workAuth, openToRemote, remoteTouched]);
+  }, [currentStep, userId, resumeRequired, savedResumeName, savedResumeFile, savedResumeParse, roles, employmentTypes, country, countryCode, workAuth, openToRemote, remoteTouched, paymentFollowsSetup]);
 
   // Finish: reuse the save that is already in flight or settled, then navigate with nothing in between.
   const handleFinishOnboarding = async () => {
@@ -477,10 +485,14 @@ function OnboardingPageInner() {
       // and the marker write finishes behind them. Awaiting it here is what once left a finished reader watching
       // a dead button for 25s when the write was slow. A failure still surfaces exactly as before - a log line
       // and a PostHog event - it just no longer holds the page.
-      void markAccountOnboardingCompleted(createClient(), userId).catch((err) => {
-        console.error("[onboarding] completion marker failed after Finish", err);
-        phCapture("onboarding_completion_marker_failed");
-      });
+      // The payment handoff already committed the marker through the awaited server request, so it is only the
+      // ordinary path that still writes it here.
+      if (!paymentFollowsSetup) {
+        void markAccountOnboardingCompleted(createClient(), userId).catch((err) => {
+          console.error("[onboarding] completion marker failed after Finish", err);
+          phCapture("onboarding_completion_marker_failed");
+        });
+      }
 
       // First-run only: publish account-scoped first-Jobs marker on successful accepted save!
       if (!isEditMode) {

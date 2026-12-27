@@ -72,6 +72,18 @@ export function usableSnapshotRows(value: any): FacetSnapshotCount[] | null {
   return out.length ? out : null;
 }
 
+/** The live jobs that the snapshot leaves out: a job with no category is in no job-function filter, and one with no section is in no section or pill. */
+export function unplacedJobCounts(value: unknown): { total: number; noCategory: number; noSection: number } {
+  const out = { total: 0, noCategory: 0, noSection: 0 };
+  for (const row of Array.isArray(value) ? value : []) {
+    const jobs = Number(row?.jobs) || 0;
+    out.total += jobs;
+    if (!row?.category) out.noCategory += jobs;
+    else if (!row.section) out.noSection += jobs;
+  }
+  return out;
+}
+
 export async function readFacetSnapshot(supabase: any): Promise<FacetSnapshot | null> {
   try {
     const { data, error } = await supabase.from(FACET_SNAPSHOT_TABLE).select("rows, computed_at").eq("id", 1).maybeSingle();

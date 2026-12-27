@@ -292,6 +292,11 @@ function isMissingTombstoneTable(error: any): boolean {
 /**
  * Where an account that has NOT finished onboarding is sent after signing in or signing up.
  *
+ * Owner, 27 Dec 2026 reversed the order these functions were written for: matches setup comes first and payment
+ * follows it ("Matches setup pehele"). /start is still the door - it sends an unfinished reader on to the category step
+ * and then setup, and the setup screen carries the plans page as its own `next` - so what changed is the route the
+ * reader takes, not this function.
+ *
  * Owner, 16 Dec 2026: signup, then PAYMENT, then onboarding and resume - "payment ke baad hi unka preference lena abse
  * ... sign up ke baad Nhii". The middleware already applies that rule at the login door and at the auth callback, and
  * /start is where it lands: it sends a paid reader on to onboarding and an unpaid one to the Sign up / View demo

@@ -24,7 +24,7 @@ import UnconfirmedOrdersNotice from "@/components/billing/UnconfirmedOrdersNotic
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
 import { listReturnPath, safeInternalPath } from "@/lib/billing/returnTo";
-import { DEMO_MARKER_PARAM, DEMO_MARKER_VALUE, demoOnboardingHref, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
+import { DEMO_MARKER_PARAM, DEMO_MARKER_VALUE, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -170,18 +170,14 @@ export default function PricingPage() {
     if (typeof window === "undefined") return;
     setReturnTo(safeInternalPath(new URLSearchParams(window.location.search).get("next")));
   }, []);
-  // Owner, 19 Dec 2026 (app chat): "view job ke baad sign up ke baad catagory choose then view demo me 5 then payment
-  // then onboarding" - the demo's pricing visit is the step BEFORE onboarding now, not the last step of the funnel. So
-  // a completed payment on it lands on the demo's own onboarding arrival, which asks for the resume and then hands the
-  // reader on: to the feed, or to the job they tapped inside the demo. The 14 Dec order sent this reader straight to
-  // /jobs because onboarding had already happened before payment, and that is the half this reverses. Every other
-  // arrival keeps the return path it already had.
+  // Matches setup happened before checkout. For a demo-origin purchase, keep the selected job,
+  // or return to the now-unlocked Jobs feed instead of sending the reader through setup again.
   const [fromDemoFunnel, setFromDemoFunnel] = useState(false);
   useEffect(() => {
     if (typeof window === "undefined") return;
     setFromDemoFunnel(new URLSearchParams(window.location.search).get(DEMO_MARKER_PARAM) === DEMO_MARKER_VALUE);
   }, []);
-  const demoPaidDestination = demoOnboardingHref(isJobReturnPath(returnTo) ? (returnTo as string) : "/jobs");
+  const demoPaidDestination = isJobReturnPath(returnTo) ? (returnTo as string) : "/jobs";
   const paidDestination =
     fromDemoFunnel || isDemoOriginTarget(returnTo) ? demoPaidDestination : returnTo || "/pricing";
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.

@@ -36,7 +36,9 @@ void React;
 import { DEMO_SEEN_KEY } from "@/lib/demo/demoFunnel";
 import { JUST_SIGNED_UP_KEY } from "@/lib/auth/justSignedUp";
 
-const PRICING_HREF = "/pricing?next=%2Fonboarding%3Fnext%3D%252Fsettings";
+// Owner, 27 Dec 2026: "Matches setup pehele". The chooser's plan option opens matches setup, and the plans page
+// travels behind it as setup's own `next`, so payment is what the reader reaches once setup is finished.
+const SETUP_THEN_PLANS_HREF = "/onboarding?next=%2Fpricing%3Fnext%3D%252Fsettings";
 // The path a brand-new signup takes when their destination is Jobs, or when the signup named none (row 178).
 const CATEGORY_STEP_FOR_JOBS = "/demo?phase=category&next=%2Fjobs";
 const ONBOARDING_HREF = "/onboarding?next=%2Fsettings";
@@ -66,7 +68,7 @@ describe("the sign-in branch after the demo", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(nav.replace).not.toHaveBeenCalled();
     fireEvent.click(signup);
-    expect(nav.push).toHaveBeenCalledWith(PRICING_HREF);
+    expect(nav.push).toHaveBeenCalledWith(SETUP_THEN_PLANS_HREF);
     fireEvent.click(demo);
     expect(nav.push).toHaveBeenCalledWith("/demo");
   });
@@ -76,7 +78,7 @@ describe("the sign-in branch after the demo", () => {
     const signup = await screen.findByTestId("start-signup");
     const demo = await screen.findByTestId("start-demo");
     fireEvent.click(signup);
-    expect(nav.push).toHaveBeenCalledWith(PRICING_HREF);
+    expect(nav.push).toHaveBeenCalledWith(SETUP_THEN_PLANS_HREF);
     fireEvent.click(demo);
     expect(nav.push).toHaveBeenCalledWith("/demo");
   });
@@ -90,7 +92,8 @@ describe("the sign-in branch after the demo", () => {
     render(<StartPage />);
     const signup = await screen.findByTestId("start-signup");
     fireEvent.click(signup);
-    expect(nav.push).toHaveBeenCalledWith("/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs");
+    // Setup once, payment once, then the destination: the plans step is queued inside setup's own `next`.
+    expect(nav.push).toHaveBeenCalledWith("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
   });
 
   it("marks the feed as a replacement when a finished account asked for the setup page, and only then (row 407)", async () => {
@@ -156,7 +159,7 @@ describe("the sign-in branch after the demo", () => {
   it("continues a reader who just finished signup at the callback, and consumes the marker", async () => {
     window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
     render(<StartPage />);
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(`/demo?phase=category&next=${encodeURIComponent(PRICING_HREF)}`));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(`/demo?phase=category&next=${encodeURIComponent(SETUP_THEN_PLANS_HREF)}`));
     expect(screen.queryByTestId("start-demo")).toBeNull();
     expect(window.sessionStorage.getItem(JUST_SIGNED_UP_KEY)).toBeNull();
     // Owner, 17 Dec 2026: once this page has decided where the reader goes, it must keep the shell up until the
