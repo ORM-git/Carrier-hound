@@ -50,7 +50,20 @@ function expiryCandidates(rows: Row[], args: any) {
     if (ap !== bp) return ap < bp ? -1 : 1;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
-  const page = matched.slice(0, Number(args?.p_limit ?? matched.length));
+  // The cursor, as the function applies it since 27 Dec: the null block by id, then the dated rows on
+  // (last_seen_at, id). A call with no cursor arguments is the old six-argument call and reads the head.
+  const nullsDone = args?.p_nulls_done === true;
+  const afterId = args?.p_after_id ?? null;
+  const afterSeen = args?.p_after_last_seen_at ?? null;
+  const walked = matched.filter((r) => {
+    if (args?.p_nulls_done === undefined) return true;
+    if (!nullsDone) return r.last_seen_at == null && (afterId == null || r.id > afterId);
+    if (r.last_seen_at == null) return false;
+    if (afterSeen == null) return true;
+    if (r.last_seen_at > afterSeen) return true;
+    return r.last_seen_at === afterSeen && (afterId == null || r.id > afterId);
+  });
+  const page = walked.slice(0, Number(args?.p_limit ?? walked.length));
   return { data: page, error: null };
 }
 

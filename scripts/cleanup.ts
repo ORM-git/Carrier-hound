@@ -439,6 +439,50 @@ export async function probeBoardSeenTable(supabase: SupabaseClient): Promise<boo
 }
 
 /** The purge predicate: inactive or expired rows past the retention cutoff. One definition, as above. */
+/** Where an expiry read resumes, and which of the two phases it is in. */
+export interface ExpiryCursor {
+  /** Phase 2 once true: the null block has been walked and the dated rows are next. */
+  nullsDone: boolean;
+  afterLastSeenAt: string | null;
+  afterId: string | null;
+}
+
+export const FIRST_EXPIRY_CURSOR: ExpiryCursor = { nullsDone: false, afterLastSeenAt: null, afterId: null };
+
+/**
+ * Where the next page of an expiry read starts. Pure, so the walk is testable without a database.
+ *
+ * Two phases because the read is ordered `last_seen_at asc nulls first, id asc`: phase 1 walks the rows with no
+ * last_seen_at by id alone, phase 2 walks the dated rows on the (last_seen_at, id) pair. A coalesce on the leading
+ * column would have collapsed the two phases into one and stopped the (last_seen_at, id) index serving the predicate.
+ * `stalled` is the guard that keeps a page which did not advance from being read forever.
+ */
+export function advanceExpiryCursor(
+  cursor: ExpiryCursor,
+  page: ReadonlyArray<{ id?: string | null; last_seen_at?: string | null }>,
+  asked: number
+): { cursor: ExpiryCursor; done: boolean; switchedToPhase2: boolean; stalled: boolean } {
+  const phase2 = { ...FIRST_EXPIRY_CURSOR, nullsDone: true };
+  if (page.length === 0) {
+    // Nothing left in this phase. Phase 1 hands over to phase 2; phase 2 ends the read.
+    return cursor.nullsDone
+      ? { cursor, done: true, switchedToPhase2: false, stalled: false }
+      : { cursor: phase2, done: false, switchedToPhase2: true, stalled: false };
+  }
+  const last = page[page.length - 1];
+  const lastId = last?.id == null ? null : String(last.id);
+  const short = page.length < asked;
+  if (!cursor.nullsDone) {
+    // A short page is the end of the null block, whatever its last id: hand over to the dated rows.
+    if (short) return { cursor: phase2, done: false, switchedToPhase2: true, stalled: false };
+    const next: ExpiryCursor = { nullsDone: false, afterLastSeenAt: null, afterId: lastId };
+    return { cursor: next, done: false, switchedToPhase2: false, stalled: lastId !== null && lastId === cursor.afterId };
+  }
+  const next: ExpiryCursor = { nullsDone: true, afterLastSeenAt: last?.last_seen_at ?? null, afterId: lastId };
+  const stalled = lastId !== null && lastId === cursor.afterId && next.afterLastSeenAt === cursor.afterLastSeenAt;
+  return { cursor: next, done: short, switchedToPhase2: false, stalled };
+}
+
 export const PURGE_CANDIDATE_OR = 'is_active.eq.false,status.eq.expired';
 
 export function purgeCandidateQuery(
@@ -1013,39 +1057,111 @@ export async function runJobCleanup(
   const plan = expiryReadPlan(canCallFunction, expiryBound);
   // What this read can deliver at most, and therefore all it can honestly claim about the set: a function call is
   // capped by the API, the query path pages up to the run's own bound.
-  const readCeiling = plan.source === 'function' ? Math.min(expiryBound, API_MAX_ROWS_PER_RESPONSE) : expiryBound;
+  let readCeiling = plan.source === 'function' ? Math.min(expiryBound, API_MAX_ROWS_PER_RESPONSE) : expiryBound;
   let expiryReadSource: 'function' | 'query' = plan.source;
   let expiryDrain: Awaited<ReturnType<typeof readExpiryCandidates>>;
   let res: { data: any[]; error: any };
   if (plan.source === 'function') {
-    const rpc = await supabase.rpc('job_expiry_candidates', {
-      p_now: nowIso,
-      p_unseen_cutoff: unseenCutoff,
-      p_posted_cutoff: postedCutoff,
-      p_usable_floor: usablePostedFloor,
-      p_skip_unseen: skipUnseenCheck,
-      p_limit: plan.limit,
-    });
-    if (!rpc.error) {
-      const rows = (rpc.data ?? []) as any[];
+    // The walk: pages of at most API_MAX_ROWS_PER_RESPONSE, a cursor between them, up to this run's bound. p_limit
+    // stays at 1,000 rather than being raised: the 1,000 is the API's response cap, and a limit raised for one caller
+    // is a limit that is wrong for the next one. The read phase is timed on its own (around the rpc calls only) so
+    // the cost of paging is visible instead of folded into the run.
+    const rows: any[] = [];
+    let calls = 0;
+    let readMs = 0;
+    let cursor = FIRST_EXPIRY_CURSOR;
+    let paging = true;
+    let reachedEnd = false;
+    let stalled = false;
+    let rpcError: any = null;
+    while (rows.length < expiryBound) {
+      const asked = Math.min(API_MAX_ROWS_PER_RESPONSE, expiryBound - rows.length);
+      const args: Record<string, any> = {
+        p_now: nowIso,
+        p_unseen_cutoff: unseenCutoff,
+        p_posted_cutoff: postedCutoff,
+        p_usable_floor: usablePostedFloor,
+        p_skip_unseen: skipUnseenCheck,
+        p_limit: asked,
+      };
+      if (paging) {
+        args.p_nulls_done = cursor.nullsDone;
+        args.p_after_last_seen_at = cursor.afterLastSeenAt;
+        args.p_after_id = cursor.afterId;
+      }
+      const startedAt = Date.now();
+      const rpc = await supabase.rpc('job_expiry_candidates', args);
+      const elapsed = Date.now() - startedAt;
+      readMs += elapsed;
+      calls += 1;
+      if (rpc.error) {
+        // Deploy order: code can ship before the migration. A rejected cursor call means the database still has the
+        // six-argument function, so the run falls back to the single call it used to make and says so. The rejected
+        // attempt is not a page read, so it is taken back out of both counters.
+        if (paging && calls === 1 && isFunctionMissingError(rpc.error)) {
+          paging = false;
+          calls -= 1;
+          readMs -= elapsed;
+          continue;
+        }
+        rpcError = rpc.error;
+        break;
+      }
+      const page = (rpc.data ?? []) as any[];
+      rows.push(...page);
+      if (!paging) {
+        reachedEnd = page.length < asked;
+        break;
+      }
+      const step = advanceExpiryCursor(cursor, page, asked);
+      cursor = step.cursor;
+      if (step.stalled) {
+        stalled = true;
+        break;
+      }
+      if (step.done) {
+        reachedEnd = true;
+        break;
+      }
+    }
+    // A walk that pages reads up to the run's own bound; a database without the cursor still reads one API page.
+    readCeiling = paging ? expiryBound : Math.min(expiryBound, API_MAX_ROWS_PER_RESPONSE);
+    if (rpcError && !(isFunctionMissingError(rpcError) && !paging)) {
+      // Any failure that is not "the cursor is not applied" is a failed stage: a candidate set nobody read is not
+      // evidence about any job.
+      console.error(`\u274c [Cleanup] job_expiry_candidates failed:`, rpcError.message);
+      failures.push({ stage: "select-expired", message: rpcError.message });
+      res = { data: [], error: null };
+      expiryDrain = { rows: [], error: null, pagesRead: calls, reachedEnd: false, truncated: false };
+    } else if (!rpcError) {
       res = { data: rows, error: null };
       expiryDrain = {
         rows,
         error: null,
-        pagesRead: 1,
-        // Against the ceiling, not against p_limit. A 1,000-row response to a 10,000-row request is the API's cap
-        // doing its job, and reading it as "the set ended" is how a run reported a completeness it never had: on
-        // 23 Dec a live-shaped read logged "reached the end of the set" over a corpus of 439,839.
-        reachedEnd: rows.length < readCeiling,
-        truncated: rows.length >= readCeiling,
+        pagesRead: calls,
+        // Against the ceiling, not against p_limit. A short response is the API's cap doing its job when the ceiling
+        // is the API's, and reading it as "the set ended" is how a run reported a completeness it never had.
+        reachedEnd,
+        truncated: !reachedEnd,
       };
-      console.log('   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded).');
-    } else if (isFunctionMissingError(rpc.error)) {
+      if (stalled) {
+        console.warn(`   \u26a0\ufe0f [Cleanup] Expiry read stopped: a page did not advance the cursor (last id ${cursor.afterId}).`);
+        failures.push({ stage: "select-expired", message: "expiry read did not advance its cursor" });
+      }
+      console.log(
+        `   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded)` +
+          (paging ? '' : ' - the cursor is not applied here, so this is a single page')
+      );
+      console.log(
+        `   - [Cleanup] Expiry read phase: ${rows.length} row(s) over ${calls} call(s) in ${readMs} ms` +
+          (paging ? ` (page cap ${API_MAX_ROWS_PER_RESPONSE.toLocaleString()}, run bound ${expiryBound.toLocaleString()})` : '')
+      );
+    } else if (rpcError && isFunctionMissingError(rpcError)) {
       // Not applied, and that is only safe while the shield is not needed. With board-seen on the shield IS the read,
       // so a missing function is a failed run, not a fallback (24 Dec 2026).
       if (boardSeenOn) {
         return refuseUnshielded(
-          `${BOARD_SEEN_FLAG} is on but job_expiry_candidates is not applied (${rpc.error.message}), so the board-seen ` +
+          `${BOARD_SEEN_FLAG} is on but job_expiry_candidates is not applied (${rpcError.message}), so the board-seen ` +
             `shield cannot be applied. Expiring nothing this pass rather than reading unshielded candidates.`
         );
       }
@@ -1054,13 +1170,6 @@ export async function runJobCleanup(
       expiryReadSource = 'query';
       expiryDrain = await readExpiryCandidates(expirySelect, { pageSize: EXPIRY_PAGE_SIZE, maxRows: expiryBound });
       res = { data: expiryDrain.rows, error: expiryDrain.error };
-    } else {
-      // Any other failure is not "not applied". Report the stage and expire nothing: a candidate set nobody read is
-      // not evidence about any job.
-      console.error(`\u274c [Cleanup] job_expiry_candidates failed:`, rpc.error.message);
-      failures.push({ stage: "select-expired", message: rpc.error.message });
-      res = { data: [], error: null };
-      expiryDrain = { rows: [], error: null, pagesRead: 0, reachedEnd: false, truncated: false };
     }
   } else {
     expiryDrain = await readExpiryCandidates(expirySelect, { pageSize: EXPIRY_PAGE_SIZE, maxRows: expiryBound });

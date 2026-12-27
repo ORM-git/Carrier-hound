@@ -59,7 +59,20 @@ function expiryCandidatesFromFixture(rows: Row[], args: any) {
     if (bp === null) return 1;
     return ap < bp ? -1 : 1;
   });
-  const page = matched.slice(0, Number(args?.p_limit ?? matched.length));
+  // The cursor, as the function applies it since 27 Dec: the null block by id, then the dated rows on
+  // (last_seen_at, id). A call with no cursor arguments is the old six-argument call and reads the head.
+  const nullsDone = args?.p_nulls_done === true;
+  const afterId = args?.p_after_id ?? null;
+  const afterSeen = args?.p_after_last_seen_at ?? null;
+  const walked = matched.filter((r) => {
+    if (args?.p_nulls_done === undefined) return true;
+    if (!nullsDone) return r.last_seen_at == null && (afterId == null || r.id > afterId);
+    if (r.last_seen_at == null) return false;
+    if (afterSeen == null) return true;
+    if (r.last_seen_at > afterSeen) return true;
+    return r.last_seen_at === afterSeen && (afterId == null || r.id > afterId);
+  });
+  const page = walked.slice(0, Number(args?.p_limit ?? walked.length));
   return { data: page, error: null };
 }
 
@@ -270,8 +283,11 @@ describe("the expiry read moves through its candidate set", () => {
     const result = await runJobCleanup(client, {});
 
     expect(result.expiryReadSource).toBe('function');
-    expect(rpcCalls.filter((c) => c.name === 'job_expiry_candidates').length).toBe(1);
-    // One call, not ten pages: the function's bound is the run's bound.
+    // Two pages, not one (27 Dec): the first page is the preserved head, and the cursor is what lets the run reach
+    // the 500 behind it. Before the cursor this read stopped at 1,000 preserved rows and expired none of them.
+    // Three calls: the empty null block, the preserved head, then the 500 behind it. Before the cursor this read
+    // stopped at 1,000 preserved rows and expired none of them.
+    expect(rpcCalls.filter((c) => c.name === 'job_expiry_candidates').length).toBe(3);
     expect(reads.filter((r) => r.or.some((o) => o.includes('and(posted_at.lt.'))).length).toBe(0);
     expect(result.markedExpired).toBe(500);
   });
