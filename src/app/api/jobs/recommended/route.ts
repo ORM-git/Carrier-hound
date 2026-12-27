@@ -119,7 +119,7 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
-import { readStoredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
+import { readDeferredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -4315,12 +4315,19 @@ async function getHandler(
     const jobDescIdsAsked = new Set<string>(paginatedJobs.map((r: any) => String(r.id)).filter(Boolean));
     const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
     let jobDescReadMs = 0;
+    // What the deferred read answered from, carried onto the timing line below (27 Dec 2026). A fast path that
+    // silently fell back on every row and one that worked on a partly-filled column are the same latency and the
+    // same payload without these two counts, which is the failure mode of a green workflow that queues nothing.
+    let jobDescFromColumn = 0;
+    let jobDescFromText = 0;
     // The budget's fallback used to be an empty map, which the reader could not tell from "this posting has no body".
     // It is now one `unavailable` entry per id asked for, so a timeout states itself instead of going quiet.
+    // The read itself is the deferred one: the label comes from `description_chars`, and only rows whose length was
+    // never measured (or whose length read failed) pay for a body.
     const descMapPromise = (jobDescIdsAsked.size > 0
-      ? raceWithBudget(readStoredDescriptions(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, unavailableStoredMap([...jobDescIdsAsked]))
-      : Promise.resolve(unavailableStoredMap([]))
-    ).then((m) => { jobDescReadMs = Date.now() - jobDescStart; return m; });
+      ? raceWithBudget(readDeferredDescriptions(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, { map: unavailableStoredMap([...jobDescIdsAsked]), fromColumn: 0, fromText: 0 })
+      : Promise.resolve({ map: unavailableStoredMap([]), fromColumn: 0, fromText: 0 })
+    ).then((r) => { jobDescReadMs = Date.now() - jobDescStart; jobDescFromColumn = r.fromColumn; jobDescFromText = r.fromText; return r.map; });
     if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
       const hydrateStart = Date.now();
       timing.begin("hydrate");
@@ -4448,14 +4455,14 @@ async function getHandler(
       if (uncovered.length > 0) {
         const refillStart = Date.now();
         const refillBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
-        const refillMap = await raceWithBudget(readStoredDescriptions(supabaseAdmin, uncovered), refillBudget, unavailableStoredMap(uncovered));
-        for (const [id, read] of refillMap) descMap.set(id, read);
-        serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length}"`);
+        const refill = await raceWithBudget(readDeferredDescriptions(supabaseAdmin, uncovered), refillBudget, { map: unavailableStoredMap(uncovered), fromColumn: 0, fromText: 0 });
+        for (const [id, read] of refill.map) descMap.set(id, read);
+        serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length},fromColumn=${refill.fromColumn},fromText=${refill.fromText}"`);
       }
       for (const row of paginatedJobs as any[]) {
         hydrateScoreInputRow(row, descMap.get(String(row.id)));
       }
-      serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},refill=${uncovered.length}"`);
+      serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},fromColumn=${jobDescFromColumn},fromText=${jobDescFromText},refill=${uncovered.length}"`);
     }
 
     timing.rows("rankedRows", cappedJobs.length);
