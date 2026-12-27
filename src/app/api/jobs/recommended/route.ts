@@ -10,7 +10,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
-import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsKeysEnabled, EXCLUDED_SKILLS_KEYS_FLAG, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -1227,7 +1227,16 @@ async function getHandler(
     // silently inert the moment it was switched off (measured: excluding ["Python"] returned the same 25 ids as no
     // exclusion, three of them carrying Python). The service key stays in the condition: the skills column is only
     // selected on the table it can read.
-    const excludedSkillKeys = hasServiceKey ? excludedParse.keys : [];
+    //
+    // Reversed 27 Dec 2026: that reading is what made the filter live in production. This route read the keys with no
+    // flag call at all, so an excluded-skills param filtered the feed for every reader whenever a service key existed,
+    // whatever the variable said - a guest passing excludedSkills=["python"] lost 5 of 25 rows and the page refilled,
+    // and a reader with saved excluded skills had a smaller feed than the day before with nobody having decided it. The
+    // flag now gates the keys here exactly as it does on the search route (search/route.ts:840), so the two routes
+    // cannot disagree about what the variable means.
+    const excludedSkillKeys = hasServiceKey && excludedSkillsKeysEnabled(getRuntimeEnv(EXCLUDED_SKILLS_KEYS_FLAG, cfEnv))
+      ? excludedParse.keys
+      : [];
     // An active exclusion filters the pool in memory (see the post-filter below), so the pool has to carry the skill
     // list it is filtered on. Measured free: a 300-row select costs the same with skills as without. (The readiness
     // flag does not gate this: with it off the filter still runs, and never answers a 503 - owner, 14 Dec.)

@@ -1999,7 +1999,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     // full page, none of it listing the excluded skill, and a normal (not degraded) answer - the last one is what
     // stops a fix that "works" by falling back to the wider list.
     it("an excluded skill drops its rows, still fills the page, and is not a degraded answer", async () => {
-      process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+      // The filter has to run for this cell's subject to exist, so it is turned on for the cell rather than inherited
+      // from a default that can change (27 Dec 2026: the default went back to OFF unless the variable is exactly 1).
+      // CM_EXCLUDED_SKILLS_RPC was removed as DEAD, not renamed: no runtime code ever read it, so this cell was relying
+      // on the default all along while its setup made it look gated.
+      process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
       try {
         const excludedIds = new Set(
           (state.tables.jobs as any[])
@@ -2026,7 +2030,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const baselineIds = new Set(((await baseline.json()).jobs || []).map((j: any) => j.id));
         expect([...baselineIds].some((id) => !body.jobs.some((j: any) => j.id === id))).toBe(true);
       } finally {
-        delete process.env.CM_EXCLUDED_SKILLS_RPC;
+        delete process.env.CM_EXCLUDED_SKILLS_KEYS;
       }
     }, 25000);
 
@@ -6774,6 +6778,9 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // row, and an empty pool writes no entry.
   const poolPuts = () => puts.filter((u) => u.includes("feedpool"));
 
+  // Only the cells that need the excluded-skills filter on set it; this keeps a failing cell from leaking it onward.
+  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_KEYS; });
+
   beforeEach(() => {
     store = new Map();
     puts = [];
@@ -7094,6 +7101,10 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // eligibility gate. The exclusion never changed the WHERE clause; it changes the SELECT list, and that now travels in
   // the key. This test is what fails if the gate comes back.
   it("a reader with an excluded skill is cached too, and the exclusion still drops its rows on a hit", async () => {
+    // The filter has to run for this cell's subject to exist, so it is turned on for the cell rather than inherited
+    // from a default that can change (27 Dec 2026: the default went back to OFF unless the variable is exactly 1). The
+    // cell is about the pool cache, not about the default, and the describe's afterEach clears it again.
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     const excludedIds = new Set(
       (state.tables.jobs as any[])
         .filter((j) => Array.isArray(j.skills) && j.skills.some((s: string) => String(s).trim().toLowerCase() === "typescript"))

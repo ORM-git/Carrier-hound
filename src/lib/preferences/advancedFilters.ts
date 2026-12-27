@@ -102,21 +102,12 @@ export function excludedSkillsRpcReady(value: string | undefined | null): boolea
  */
 export const EXCLUDED_SKILLS_KEYS_FLAG = "CM_EXCLUDED_SKILLS_KEYS";
 
-/**
- * ON unless the variable says otherwise (26 Dec 2026).
- *
- * The reader-facing control is in the drawer either way, and a control we show and do not honour teaches the reader
- * the site is broken. It shipped OFF behind `v === "1"`, and production therefore ran with the control inert while
- * the one variable a dashboard showed (`CM_EXCLUDED_SKILLS_RPC`) was read by nothing at runtime at all - so flipping
- * it changed nothing and the filter looked broken rather than switched off.
- *
- * A behaviour that only happens if someone remembers to set a variable is a bug waiting to be reported, so the
- * default is ON and only an explicit off value turns it off.
- */
+/** OFF unless CM_EXCLUDED_SKILLS_KEYS is exactly "1" (27 Dec 2026). */
+
 export function excludedSkillsKeysEnabled(value: string | undefined | null): boolean {
-  // One source of truth: the registry's `off_by_explicit_false` rule plus SHIP_ON_FLAGS for the unset case. A local
-  // false-y list would be a second implementation of the same rule, which is how a flag ends up on in one place and
-  // off in another (the same reason `experienceBandsEnabled` stopped carrying one).
+  // One source of truth: the registry's rule (strict_one since 27 Dec 2026: OFF unless exactly "1") for the unset case
+  // as well as the set one. A local false-y list would be a second implementation of the same rule, which is how a flag
+  // ends up on in one place and off in another (the same reason `experienceBandsEnabled` stopped carrying one).
   return isFlagEnabled(EXCLUDED_SKILLS_KEYS_FLAG, typeof value === "string" ? { [EXCLUDED_SKILLS_KEYS_FLAG]: value } : {});
 }
 
@@ -125,9 +116,9 @@ export interface AdvancedCapabilities {
   /** Saved constraints are applied to the feed at all (the owner gate). With this false nothing below applies. */
   savedConstraintsApplied: boolean;
   /**
-   * Excluded skills are applied: the owner gate + the service key + the one variable, ON unless it is explicitly off.
-   * Read through the SAME function the search route uses (26 Dec 2026): with a second implementation here, the sheet
-   * reported "not applied" about a filter the route applied, which is the mirror of the bug this whole change fixes.
+   * Excluded skills are applied: the owner gate + the service key + the one variable, which is OFF unless it is
+   * exactly "1". Read through the SAME function the routes use: with a second implementation here, the sheet reported
+   * "not applied" about a filter the route applied, which is the mirror of the bug this whole change fixes.
    */
   excludedSkillsFilter: boolean;
   /**
