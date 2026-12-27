@@ -43,7 +43,6 @@ import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
 import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
-import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
 import FeedRowBoundary from "@/components/jobs/FeedRowBoundary";
 import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
@@ -4353,11 +4352,11 @@ function JobsPageInner() {
     (selectedExcludedCompanies.length ? 1 : 0) +
     (effectiveYears.mode !== "inherit" ? 1 : 0);
   const hasActiveFilters = activeFiltersCount > 0;
-  // Phone + saved preferences: Filters is the saved-preferences sheet (as in the reference video); its badge counts them.
+  // Phone + saved preferences. Since the owner's 15 Dec decision the Filters tap opens the filter sheet for everyone, so
+  // the badge on it counts the filter groups that sheet applies (see the `activeCount` below). This flag now only picks
+  // the element focus returns to; the old comment here ("Filters is the saved-preferences sheet; its badge counts them")
+  // described a tap that no longer goes there, and the badge it described was the defect fixed below.
   const phoneSavedFilters = Boolean(isPhone && user && preferences);
-  const savedPreferenceCount = preferences
-    ? activePreferenceCount(draftFromPreferences(preferences), preferences.feedConstraintsAvailable !== false && savedFeedConstraintsEnforced())
-    : 0;
 
   // Onboarding choices shown as pre-selected on the existing controls: display only (never sent as filters, not
   // counted, no pills). A control with its own value (URL or manual) or one cleared by the user shows that instead.
@@ -4965,7 +4964,11 @@ function JobsPageInner() {
                   onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
-                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
+                  // Live walk, 23 Dec, mobile: with a Part-time filter applied the Filters button carried no count, and the
+                  // reader could not tell a filtered list from an unfiltered one without opening the sheet. The badge was
+                  // counting SAVED PREFERENCES on a phone, not the filters the button opens (owner, 15 Dec: the phone's
+                  // Filters tap opens the filter sheet for everyone). One number, the one the button's own sheet applies.
+                  activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
                   // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not.
                   //
