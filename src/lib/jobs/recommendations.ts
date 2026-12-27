@@ -972,7 +972,8 @@ function relevanceProfile(answers?: OnboardingAnswers | null): RelevanceProfile 
     const f = fieldForCategory(c);
     if (f) fields.add(f);
   }
-  const skills = clean(answers.resumeProfile?.skills).filter((s) => s.length >= 3).slice(0, MAX_PROFILE_SKILLS);
+  // The value, as in prepareResume: "Tooling & DevOps: Kubernetes" is Kubernetes to the gate and to the SQL pool too.
+  const skills = clean(answers.resumeProfile?.skills).map(skillValuePart).filter((s) => s.length >= 3).slice(0, MAX_PROFILE_SKILLS);
   const roleTokens = extractRoleTokens(roleTexts).filter((t) => t.length >= 3 && !GATE_GENERIC_TOKENS.has(t));
   if (roleTokens.length === 0 && fields.size === 0 && skills.length === 0) return null;
   return { roleTexts, roleTokens, fields, skills };

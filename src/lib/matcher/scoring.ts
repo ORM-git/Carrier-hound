@@ -535,7 +535,7 @@ export function computeFitDiagnostics(
     else if (candidateDomainSkillCount >= 1) skillScore = 15;
     else {
       const candidateHasRelevantSkill = (candidate.skills || []).some((s) => {
-        const sLower = s.toLowerCase();
+        const sLower = skillValuePart(s).toLowerCase();
         return jobTitleLower.includes(sLower) || (normalizedJob.category && normalizedJob.category.toLowerCase().includes(sLower));
       });
       if (candidateHasRelevantSkill) {
