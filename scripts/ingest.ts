@@ -684,6 +684,42 @@ export function runWatchdogNote(input: {
   );
 }
 
+/**
+ * The note a run leaves when the watchdog fired and the run then recorded itself (27 Dec 2026).
+ *
+ * The watchdog's own note is written at the instant the grace expires, and "did not return" is the right claim for a
+ * run that never records. A run that does record itself has an answer that note could not have: the source returned,
+ * or it threw. Measured on 25 Dec: run `a4068ba3` wrote the watchdog note ten minutes past the deadline, then recorded
+ * itself 48 s later with status `warning`, so the row said a source never returned beside a status saying the run
+ * finished - and the error column is the only durable trace of the hang, so it has to say what happened rather than
+ * what was true for a moment. The hang stays in the note; only the claim about the source is corrected.
+ */
+export function runWatchdogRecordNote(input: {
+  firedAt: string;
+  recordedAt: string;
+  deadlineMinutes: number;
+  sourceId: string | null;
+  source?: { inserted?: number; updated?: number; error?: string | null } | null;
+}): string {
+  const firedMs = Date.parse(input.firedAt);
+  const recordedMs = Date.parse(input.recordedAt);
+  const elapsedSeconds =
+    Number.isFinite(firedMs) && Number.isFinite(recordedMs) ? Math.max(0, Math.round((recordedMs - firedMs) / 1000)) : null;
+  const later = elapsedSeconds === null ? ' later' : ` ${elapsedSeconds} s later`;
+  const written = (input.source?.inserted ?? 0) + (input.source?.updated ?? 0);
+  const outcome = !input.source
+    ? 'was never counted'
+    : input.source.error
+      ? `threw "${String(input.source.error).slice(0, 160)}"`
+      : written > 0
+        ? `returned and wrote ${written} row(s)`
+        : 'returned and wrote nothing';
+  return (
+    `run watchdog fired at ${input.firedAt}, a source still in flight past the ${input.deadlineMinutes}-minute source deadline; ` +
+    `the run then recorded itself${later} and ${input.sourceId ?? 'the source in flight'} ${outcome}`
+  );
+}
+
 const perSourceIdx = args.findIndex((a) => a === '--per-source');
 const MAX_PER_SOURCE = perSourceIdx !== -1 && args[perSourceIdx + 1] ? parseInt(args[perSourceIdx + 1], 10) : null;
 
@@ -4671,6 +4707,13 @@ async function main() {
   const attemptedIds: string[] = [];
   /** The deadline watchdog (22 Dec). Held so the run that finishes normally can disarm it before it writes. */
   let runWatchdog: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * When the watchdog fired, and the source it named (27 Dec). Held so a run that records itself afterwards can say
+   * what happened instead of leaving the watchdog's "did not return" standing beside its own status. An object rather
+   * than a nullable binding: the write happens in a timer callback, which control-flow analysis cannot see, so a
+   * nullable `let` reads as `null` - and every field off it as `never` - at the point the run records itself.
+   */
+  const runWatchdogFire: { firedAt: string | null; sourceId: string | null } = { firedAt: null, sourceId: null };
 
   // Admin-paused source types (source_controls). Fail open: any read problem means nothing is paused.
   try {
@@ -4859,10 +4902,14 @@ async function main() {
     const watchdogDelayMs = runWatchdogDelayMs(deadlineAt, RUN_WATCHDOG_GRACE_MINUTES, Date.now());
     runWatchdog = setTimeout(() => {
       runWatchdog = null;
+      const firedAt = new Date().toISOString();
+      const sourceInFlight = attemptedIds.length > 0 ? attemptedIds[attemptedIds.length - 1] : null;
+      runWatchdogFire.firedAt = firedAt;
+      runWatchdogFire.sourceId = sourceInFlight;
       const note = runWatchdogNote({
         graceMinutes: RUN_WATCHDOG_GRACE_MINUTES,
         deadlineMinutes: RUN_DEADLINE_MINUTES,
-        lastSourceId: attemptedIds.length > 0 ? attemptedIds[attemptedIds.length - 1] : null,
+        lastSourceId: sourceInFlight,
       });
       console.warn(`   \u23f1\ufe0f [Run Watchdog] ${note}`);
       // Not awaited: the source in flight is what is holding the process, and the write has to land before the job
@@ -5785,6 +5832,21 @@ async function main() {
     runWatchdog = null;
   }
 
+  // The timer had already fired, so disarming changed nothing: the row currently carries the watchdog's claim that the
+  // source did not return, and this write is about to give it a status that says the run finished (27 Dec). Correct
+  // the note instead of leaving the row contradicting itself - the hang stays, the claim about the source becomes what
+  // the source actually did.
+  const watchdogSourceId = runWatchdogFire.sourceId;
+  const watchdogCorrection = runWatchdogFire.firedAt
+    ? runWatchdogRecordNote({
+        firedAt: runWatchdogFire.firedAt,
+        recordedAt: summary.completedAt || new Date().toISOString(),
+        deadlineMinutes: RUN_DEADLINE_MINUTES,
+        sourceId: watchdogSourceId,
+        source: watchdogSourceId ? summary.sources.find((s) => s.sourceId === watchdogSourceId) ?? null : null,
+      })
+    : undefined;
+
   await recordIngestRun(supabase, summary, {
     isDryRun,
     isShardedRun,
@@ -5794,6 +5856,7 @@ async function main() {
     shardProgress,
     runId: runRowId,
     runSummary,
+    errorNote: watchdogCorrection,
   });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the
