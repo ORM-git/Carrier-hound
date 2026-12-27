@@ -304,7 +304,11 @@ describe("the occupation fields ride on the response, with jobs still first", ()
     const body = await (await getGuest("category=engineering&page=1&pageSize=10&sortBy=newest")).json();
     expect(Object.keys(body)[0]).toBe("jobs");
     expect(body.occupationFacets).toBeTruthy();
-    expect(body.jobs[0].occupation).toMatchObject({ code: expect.anything() });
+    // Every row, not the first one. This cell's own title is "every row gains occupation", and a page whose first row
+    // carries an occupation while the rest do not would pass a jobs[0] assertion - the assertion was narrower than the
+    // claim it was written for. The flag-OFF sibling below already reads every row; this is the same shape.
+    expect(body.jobs.length).toBeGreaterThan(1);
+    for (const j of body.jobs) expect(j.occupation).toMatchObject({ code: expect.anything() });
   });
 
   it("flag OFF: no facets, no occupation on a row - the payload is what it always was", async () => {
