@@ -18,7 +18,7 @@ const SQL = [
   // 27 Dec 2026: the chain's last word. a and b are applied in production and their bodies cannot be edited, so the
   // corrected guard is re-asserted in its own file. Applying all three from zero is what a rebuild does, and this
   // list is the only place that order is written down.
-  "20261227d_job_function_stamp_guard_supersedes.sql",
+  "20261227k_job_function_stamp_guard_supersedes.sql",
 ].map((f) => fs.readFileSync(path.join(MIGRATIONS, f), "utf8"));
 
 let pg: PGlite;

@@ -20337,9 +20337,9 @@ create or replace trigger jobs_stamp_last_seen_on_close
 
 
 -- ------------------------------------------------------------------------------
--- Migration: 20261227d_job_function_stamp_guard_supersedes.sql
+-- Migration: 20261227k_job_function_stamp_guard_supersedes.sql
 -- ------------------------------------------------------------------------------
--- 20261227d_job_function_stamp_guard_supersedes.sql
+-- 20261227k_job_function_stamp_guard_supersedes.sql
 --
 -- The last word in the chain for public.job_function_stamp_on_insert(), and the correction of a table comment that
 -- still names the wrong column.
