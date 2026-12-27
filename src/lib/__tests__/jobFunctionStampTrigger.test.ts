@@ -15,6 +15,10 @@ const MIGRATIONS = path.join(process.cwd(), "supabase/migrations");
 const SQL = [
   "20261224a_job_function_stamp_trigger.sql",
   "20261224b_job_function_stamp_guard_reads_source.sql",
+  // 27 Dec 2026: the chain's last word. a and b are applied in production and their bodies cannot be edited, so the
+  // corrected guard is re-asserted in its own file. Applying all three from zero is what a rebuild does, and this
+  // list is the only place that order is written down.
+  "20261227d_job_function_stamp_guard_supersedes.sql",
 ].map((f) => fs.readFileSync(path.join(MIGRATIONS, f), "utf8"));
 
 let pg: PGlite;
@@ -110,5 +114,33 @@ describe("the job-function stamp, through the trigger", () => {
        values ('Software Engineer', 'greenhouse', 'ats', 'Sales') returning job_function_category`,
     );
     expect(r.rows[0].job_function_category).toBe("Sales");
+  });
+});
+
+/**
+ * The chain's terminal state, not just the pair's behaviour (27 Dec 2026).
+ *
+ * 20261224a creates the function with the broken comparison and 20261224b replaces it. Both are applied in
+ * production, so neither body can be edited; a rebuild that stops between them would carry the bug. This file is
+ * applied last, and these cells pin that the definition a rebuild ends with is the one production runs, and that the
+ * table comment no longer names the taxonomy the trigger must not compare against.
+ */
+describe("the last migration in the chain leaves the corrected function", () => {
+  it("the function the database holds reads NEW.source and never NEW.source_type", async () => {
+    const r = await pg.query<{ def: string }>(
+      "select pg_get_functiondef(p.oid) as def from pg_proc p where p.proname = 'job_function_stamp_on_insert'",
+    );
+    const def = r.rows[0].def;
+    expect(def).toContain("NEW.source");
+    expect(def).not.toContain("NEW.source_type");
+  });
+
+  it("the control table's comment names jobs.SOURCE, not jobs.source_type", async () => {
+    const r = await pg.query<{ obj_description: string | null }>(
+      "select obj_description('public.job_function_stamp_control'::regclass) as obj_description",
+    );
+    const comment = r.rows[0].obj_description ?? "";
+    expect(comment).toContain("jobs.SOURCE values");
+    expect(comment).not.toContain("allowlist of jobs.source_type values");
   });
 });
