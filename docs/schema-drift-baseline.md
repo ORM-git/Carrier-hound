@@ -57,6 +57,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 | `ingest_runs` | `20261001_phase1_storage_optimization.sql` |
 | `ingestion_sources` | `20261116b_ten_million_system_design_schema.sql` |
 | `job_descriptions` | `20261001_phase1_storage_optimization.sql` |
+| `job_enrichment` | `20261227a_job_enrichment_capture.sql` |
 | `job_pool` | `20261225d_jobs_pool_projection.sql` |
 | `job_postings` | `20261116b_ten_million_system_design_schema.sql` |
 | `job_source_records` | `20261116b_ten_million_system_design_schema.sql` |
@@ -96,7 +97,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 
 <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
 ```guard
-baseline-count: 83
+baseline-count: 84
 table: addon_packs | 20261103_plans_addons_usage.sql
 table: admin_audit_log | 20261020_admin_audit_log.sql
 table: admin_flag_overrides | 20261210b_admin_flag_overrides.sql
@@ -141,6 +142,7 @@ table: ingest_source_claims | 20261224d_ingest_source_claims.sql
 table: ingestion_sources | 20261116b_ten_million_system_design_schema.sql
 table: job_board_seen | 20261223a_job_board_seen_and_expiry_candidates.sql
 table: job_descriptions | 20261001_phase1_storage_optimization.sql
+table: job_enrichment | 20261227a_job_enrichment_capture.sql
 table: job_function_facet_snapshot | 20261223c_job_function_facet_snapshot.sql
 table: job_function_pill_map | 20261220b_job_function_pill_map.sql
 table: job_function_staging | 20261220a_job_function_tables_capture.sql
@@ -182,6 +184,33 @@ table: user_preferences | 20261008_phase4_user_preferences_and_onboarding.sql
 table: web_vitals | 20261105b_web_vitals.sql
 table: webhook_events | 20261019_webhook_events.sql
 ```
+
+## Views: the tree against production
+
+The table guard above reads `CREATE TABLE` only, and it compares files with files. So it could not see that production and
+the tree disagreed about views in both directions (row 401, 27 Dec 2026). This list is the tree's side, and
+`schemaDriftBaseline.test.ts` keeps it equal to the migrations. No test can read production:
+`supabase/scripts/view-reconciliation.sql` does that. Run it after a migration that touches a view, and after any view
+is made by hand. `live` means that the file was applied to production.
+
+```views
+job_enrichment_queue | v | live | 20261227a_job_enrichment_capture.sql
+job_pool_canary | v | not applied | 20261225f_jobs_pool_canary_view.sql
+job_pool_top_places | v | not applied | 20261225f_jobs_pool_canary_view.sql
+job_postings_public | v | not applied | 20261116b_ten_million_system_design_schema.sql
+jobs_duplicate_roles | v | live | 20261107a_jobs_role_dedupe.sql
+jobs_public | v | live | 20261216c_jobs_public_capture_live.sql
+worldwide_company_counts | m | live | 20261101_lock_scraper_metadata.sql
+```
+
+How each difference of 27 Dec is resolved:
+
+| View | Was in | Resolved in | Why |
+| --- | --- | --- | --- |
+| `job_enrichment_queue` | production only | the tree | `scripts/enrich-worker.ts` reads it. Its file was on a branch that never merged (PR 1906). It reads three columns of `jobs` that no migration creates, so a database that is built from the tree gets it only after those are captured too (PR 3609 holds two) |
+| `jobs_feed_public` | production only | production, undecided | No code on main reads it. Its file was on a branch that never merged (PR 1670). It stays out of this list, so the query reports it until the owner decides |
+| `job_pool_canary`, `job_pool_top_places` | the tree only | production, later | Their file goes with `20261225d` and `20261225e`, and none of the three is applied. The two scripts that read them say so and stop |
+| `job_postings_public` | the tree only | nowhere yet | It selects from `job_postings`, which its own file makes, and that file is marked NOT APPLIED. Only tests read it |
 
 ## The 20261223 series: ledger name to main name
 

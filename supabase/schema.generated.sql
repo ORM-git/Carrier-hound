@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-27
--- Migrations Count: 160
+-- Migrations Count: 159
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -19436,22 +19436,18 @@ COMMIT;
 --
 -- The one number a PILL pick can honestly show (owner, 24 Dec 2026; the flyout's Confirm count).
 --
--- Why a second function instead of the general one. `jobs_matching_job_function_count` (20261224e) was superseded
--- because a CATEGORY count through it took 20,860ms: an aggregate body with SET search_path TO '' cannot be
+-- Why a second function instead of the one that was dropped. `jobs_matching_job_function_count` (20261224e) was
+-- dropped because a CATEGORY count through it took 20,860ms: an aggregate body with SET search_path TO '' cannot be
 -- inlined, so it was planned without the parameter values and scanned the same volume for every call. That is a
 -- property of the wide predicates - a category is 67,662 rows, Software 91,105.
---
--- That function then stayed in production, unused, until 20261227a_drop_orphan_job_function_count_rpc.sql dropped
--- it. It had no caller after 24 Dec and its 900ms clause never armed.
 --
 -- A PILL is a different size of question, and it is the only one left that a column predicate cannot answer: the pill
 -- lives in `job_function_pill_map` keyed by lower(btrim(title)), so the predicate is a join. Measured on production
 -- 24 Dec before the general function was dropped: Backend Engineer 2,385 rows in 0.37s, Clinical Research Associate
 -- 168 in 0.35s, the two-pill union 2,553 in 1.01s, "Machine Learning, Deep Learning" 378 in 0.59s.
 --
--- The 900ms statement timeout is kept as a backstop, but the bound that protects a reader is the route's own race:
--- a function-level SET cannot arm a timer for the statement it is running inside (measured on production 27 Dec: a
--- call declaring 900ms ran 11,218.8 ms with the caller's timeout at 0), and a count that cannot answer must answer
+-- The 900ms statement timeout is kept as a backstop, but the bound that protects a reader is the route's own race: a
+-- function-level SET cannot shorten a budget that has already been spent, and a count that cannot answer must answer
 -- nothing rather than something stale.
 --
 -- ROLLBACK (manual, in the SQL editor):
@@ -20171,167 +20167,103 @@ $function$;
 
 
 -- ------------------------------------------------------------------------------
--- Migration: 20261227a_drop_orphan_job_function_count_rpc.sql
+-- Migration: 20261227a_job_enrichment_capture.sql
 -- ------------------------------------------------------------------------------
--- 20261227a_drop_orphan_job_function_count_rpc.sql
+-- 20261227a_job_enrichment_capture.sql
 --
--- Drops public.jobs_matching_job_function_count(text[], text[], text[]), created by 20261224e and superseded on
--- 24 Dec 2026 by the route-side count in src/app/api/jobs/job-functions/count/route.ts.
+-- Brings public.job_enrichment and the view public.job_enrichment_queue into the migrations. Both are in production and
+-- neither had a file here (row 401).
 --
--- WHY IT GOES, measured on production 27 Dec 2026 (PostgreSQL 17.6):
+-- WHY A VIEW IS ADDED TO THIS DIRECTORY. It is not a new view. Production has it, and scripts/enrich-worker.ts reads it
+-- when candidate_extraction_rows is not there. It was made by scripts/enrichment/migrations/20261212a_job_enrichment.sql
+-- on the branch cm/enrichment-worker (PR 1906), which never merged, so a database that is built from this directory did
+-- not have it. The table is here because the view reads it.
 --
---   1. It has no caller. In pg_stat_statements since its 2026-12-24T00:40:38.79969Z reset - 3.08 days - not one
---      PostgREST statement names this function. Every row that names it is an agent probe (the 32,127.2 ms
---      EXPLAIN ANALYZE entry included), so the 20-30 s maxima previously attributed to it are not user traffic.
+-- On production this creates nothing: each object is made only when it is absent, and an existing view is not replaced.
+-- The revokes repeat what the branch file did. They can only close access.
 --
---   2. Its declared ceiling does nothing. The function carries SET statement_timeout TO '900ms'. statement_timeout
---      is armed when a statement starts, and a function-level SET cannot bound the statement it is running inside:
---      a probe with the caller's statement_timeout at 0 ran 11,218.8 ms inside a function declaring the same clause
---      and completed. A declaration that reads like protection and enforces nothing is worse than no declaration,
---      because the next reader counts it as protection.
+-- The view reads three columns of public.jobs that production has and no migration creates: experience_years_min,
+-- experience_years_max and seniority_level. Where one is absent, this file makes the table, says so, and leaves the view
+-- out. It does not add them: scripts/ingest.ts takes seniority_level as the sign that five columns are there, so a file
+-- that adds that one alone makes every job write fail. PR 3609 holds the years pair.
 --
---   3. Two comments in this repo already said it was gone - the count route's docblock ("The function has been
---      dropped from the database") and 20261224h - while production still carried it. This migration makes the
---      database agree with the comments. The comments are corrected in the same change, because a comment that
---      contradicts the catalog gets read as fact.
+-- The text is the branch file's own. sql/extraction_queue.sql holds a reading of the live view from 22 Dec 2026, and the
+-- two agree. BEFORE this file is merged, run supabase/scripts/view-reconciliation.sql and compare the definition it
+-- prints. The branch file's two indexes and its enrichment_runs table are not here: no view needs them.
 --
--- NOT IDEMPOTENT ON PURPOSE. `DROP FUNCTION IF EXISTS` would succeed against a signature that does not exist,
--- prove nothing, and leave this file's claim true only in this file. The block below asserts the function is present
--- with this exact signature, so a mismatch fails loudly here instead of quietly doing nothing.
---
--- Not touched here: public.jobs_matching_job_function_filter_count (20261226a) is a different function, and
--- public.jobs_matching_job_function_pill_count (20261224h) is the pill count the route does call.
---
--- ROLLBACK: re-run 20261224e_job_function_count_rpc.sql. It is CREATE OR REPLACE plus COMMENT and the grants, so it
--- restores the function exactly as it was.
+-- Record after the comparison: node scripts/record-migration.cjs 20261227a_job_enrichment_capture
 
-DO $do$
+CREATE TABLE IF NOT EXISTS public.job_enrichment (
+  job_id          uuid        NOT NULL REFERENCES public.jobs(id) ON DELETE CASCADE,
+  field_group     text        NOT NULL DEFAULT 'job_core',
+  body_hash       text        NOT NULL,
+  prompt_version  text        NOT NULL,
+  model           text        NOT NULL,
+  status          text        NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending','ok','failed','parked','skipped')),
+  attempts        smallint    NOT NULL DEFAULT 0,
+  last_error      text,
+  output          jsonb,
+  evidence        jsonb,
+  rejected        jsonb,
+  tokens_in       integer     NOT NULL DEFAULT 0,
+  tokens_out      integer     NOT NULL DEFAULT 0,
+  cost_usd        numeric(12,6) NOT NULL DEFAULT 0,
+  run_id          text,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (job_id, field_group)
+);
+
+ALTER TABLE public.job_enrichment ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.job_enrichment FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.job_enrichment TO service_role;
+
+DO $capture$
 BEGIN
-  IF to_regprocedure('public.jobs_matching_job_function_count(text[], text[], text[])') IS NULL THEN
-    RAISE EXCEPTION 'jobs_matching_job_function_count(text[], text[], text[]) is not present with this signature, so this drop would be a no-op. Check the live signature in pg_proc before changing this migration.';
+  IF to_regclass('public.job_enrichment_queue') IS NULL THEN
+    IF (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'jobs'
+          AND column_name IN ('experience_years_min', 'experience_years_max', 'seniority_level')) < 3 THEN
+      RAISE NOTICE 'job_enrichment_queue not created: public.jobs lacks experience_years_min, experience_years_max or seniority_level';
+      RETURN;
+    END IF;
+    -- Supabase installs pgcrypto in the schema "extensions", and the live view names it there.
+    CREATE SCHEMA IF NOT EXISTS extensions;
+    CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+    EXECUTE $view$
+      CREATE VIEW public.job_enrichment_queue AS
+      select b.job_id,
+             b.body_text,
+             b.missing_count,
+             b.first_seen_at
+      from (
+        select j.id as job_id,
+               coalesce(nullif(btrim(d.description_text), ''), nullif(btrim(j.description), '')) as body_text,
+               j.first_seen_at,
+               ((j.salary_min is null)::int
+                + ((j.experience_years_min is null and j.experience_years_max is null))::int
+                + ((j.seniority_level is null or btrim(j.seniority_level) = ''))::int) as missing_count
+        from public.jobs j
+        left join public.job_descriptions d on d.job_id = j.id
+        where j.is_active
+      ) b
+      left join public.job_enrichment e
+             on e.job_id = b.job_id and e.field_group = 'job_core'
+      where b.body_text is not null
+        and length(b.body_text) >= 200
+        and (
+          e.job_id is null
+          or (e.status in ('pending','failed') and e.attempts < 3)
+          or (e.status = 'ok' and e.body_hash <> encode(extensions.digest(b.body_text, 'sha256'), 'hex'))
+        )
+    $view$;
   END IF;
+  REVOKE ALL ON TABLE public.job_enrichment_queue FROM PUBLIC, anon, authenticated;
+  GRANT SELECT ON TABLE public.job_enrichment_queue TO service_role;
 END
-$do$;
+$capture$;
 
-DROP FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]);
-
-
--- ------------------------------------------------------------------------------
--- Migration: 20261227c_jobs_closed_at.sql
--- ------------------------------------------------------------------------------
--- ============================================================================
--- Migration: 20261227c_jobs_closed_at.sql
--- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261227c_jobs_closed_at
---
--- One column: when a job closed.
---
--- WHY. The corpus fell 15,082 active rows between 2026-12-26T23:38Z and 2026-12-27T02:10Z, ten times the
--- rate of the hours before it, and nothing in the schema could say when those rows closed or what closed
--- them. jobs has no updated_at; job_lifecycle_events holds six rows ever, all from 21 Dec; there is no
--- audit trigger; and stamp_job_last_seen_on_close() sets last_seen_at from job_board_seen.seen_at, which
--- is when the board last saw the job, not when we closed it. The transition itself was not stored.
---
--- WHAT THIS IS. closed_at, written by the trigger that already fires on the transition - no second
--- trigger, and nothing else in the close path changes. The trigger's WHEN clause widens from
--- "old true and new false" to "is distinct from", so the same trigger sees a reopen too and clears the
--- stamp: closed_at is not null means closed now, not closed once. A row that reopens and closes again
--- carries the later close, which is the fact a reader asking "what closed in this window" wants.
---
--- NO BACKFILL. Rows closed before this migration keep null, and that is the correct value: we do not know
--- when they closed, and a date derived from last_seen_at would be a plausible number that is not the
--- answer. null reads as "closed before we recorded closes", which is true.
---
--- NOT expired_at. jobs.expired_at (20261225c) is written by the expiry paths and answers a different
--- question: when did this row become ineligible. A board drop, a cleanup sweep and a 404 all close a row
--- without expiring it, and an expiry can be reversed by a re-fetch. This column answers "when did the row
--- stop being active", which is the question the 15,082 rows raised.
---
--- COST. One timestamptz per closed row, one assignment per close. No index: the query that matters is
--- "what closed in this window", which is a range scan a caller can add an index for when it exists.
---
--- PROVENANCE. Production's body was read back with pg_get_functiondef on 27 Dec 2026 and matches
--- docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql line for line - same declare
--- block, same null-source guard, same select keyed by source_id, same conditional update, same return
--- null; only whitespace and the $function$ quoting differ. So this migration carries production's body,
--- not a proposal's, and the two additions below are the only changes.
---
--- ACL. The body is replaced with create or replace, never dropped and recreated, so the function's ACL
--- survives untouched: production's proacl is postgres=X/postgres | service_role=X/postgres, and
--- has_function_privilege is false for anon and authenticated today. A drop-and-recreate would need the
--- revoke below to come back with it, or it would re-open a function that is currently not callable by
--- anon. The revoke is kept in this file anyway, and the service_role grant production already has is stated
--- explicitly, so the file is correct on a fresh database and a no-op in production.
---
--- return null, not return new, is deliberate and unchanged: this is an AFTER trigger, the return value
--- is ignored, and "fixing" it would make this migration look bigger than it is.
---
--- Rollback (manual):
---   drop trigger if exists jobs_stamp_last_seen_on_close on public.jobs;
---   then restore the previous function body from
---   docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql (the body production runs today);
---   alter table public.jobs drop column if exists closed_at;
--- ============================================================================
-
-alter table public.jobs add column if not exists closed_at timestamptz;
-
-comment on column public.jobs.closed_at is
-  'When this row went from active to inactive, stamped by jobs_stamp_last_seen_on_close. Null means the row '
-  'is active, or it closed before 27 Dec 2026 and the transition was not recorded.';
-
-create or replace function public.stamp_job_last_seen_on_close()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_seen timestamptz;
-begin
-  if new.source_id is null then
-    return null;
-  end if;
-
-  -- A reopen clears the stamp: closed_at is not null must mean closed now. Without this the column would
-  -- answer "closed once", and a reader filtering on it would count live rows as closed.
-  if new.is_active is true then
-    update public.jobs j
-       set closed_at = null
-     where j.id = new.id
-       and j.closed_at is not null;
-    return null;
-  end if;
-
-  select b.seen_at into v_seen
-    from public.job_board_seen b
-   where b.source_id = new.source_id;
-
-  if v_seen is not null and (new.last_seen_at is null or new.last_seen_at < v_seen) then
-    update public.jobs j
-       set last_seen_at = v_seen
-     where j.id = new.id
-       and (j.last_seen_at is null or j.last_seen_at < v_seen);
-  end if;
-
-  -- The transition this trigger exists for. Unconditional: the row closed, whatever the board's clock says.
-  update public.jobs j
-     set closed_at = now()
-   where j.id = new.id;
-
-  return null;
-end;
-$$;
-
-revoke all on function public.stamp_job_last_seen_on_close() from public, anon, authenticated;
--- Production's proacl is postgres=X/postgres | service_role=X/postgres, so service_role can execute it today. The
--- proposed file never granted that explicitly, which means it comes from somewhere this file cannot see; stating it
--- here makes the file correct on a database built from scratch as well as a no-op in production, where the ACL
--- already carries it and create-or-replace preserves it.
-grant execute on function public.stamp_job_last_seen_on_close() to service_role;
-
-create or replace trigger jobs_stamp_last_seen_on_close
-  after update of is_active on public.jobs
-  for each row
-  when (old.is_active is distinct from new.is_active)
-  execute function public.stamp_job_last_seen_on_close();
+-- ROLLBACK: on production there is nothing to undo, because nothing was created. On a database that this file built:
+--   DROP VIEW IF EXISTS public.job_enrichment_queue;
+--   DROP TABLE IF EXISTS public.job_enrichment;
 

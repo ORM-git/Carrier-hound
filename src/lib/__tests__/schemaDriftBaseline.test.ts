@@ -112,3 +112,32 @@ describe("schema drift baseline", () => {
     expect(uncovered).toBeLessThanOrEqual(docEntries().baseline);
   });
 });
+
+// Row 401: the table guard could not see a view, so production and the tree disagreed about five of them.
+describe("view inventory", () => {
+  const CREATE_VIEW = /create\s+(?:or\s+replace\s+)?(materialized\s+)?view\s+(?:if\s+not\s+exists\s+)?public\.([a-z_][a-z0-9_]*)/gi;
+
+  /** name | v or m | the last migration that defines it. */
+  function migrationViews(): string[] {
+    const last = new Map<string, string>();
+    for (const file of fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
+      for (const [, materialized, name] of stripComments(fs.readFileSync(path.join(MIGRATIONS, file), "utf8")).matchAll(CREATE_VIEW)) {
+        last.set(name, `${name} | ${materialized ? "m" : "v"} | ${file}`);
+      }
+    }
+    return [...last.values()].sort();
+  }
+
+  const listed = () =>
+    (fs.readFileSync(DOC, "utf8").match(/```views\n([\s\S]*?)```/)?.[1] ?? "").split("\n").filter(Boolean).map((l) => l.split(" | "));
+
+  it("the baseline doc lists every view that a migration defines, with its kind and its last file", () => {
+    expect(listed().map(([name, kind, , file]) => `${name} | ${kind} | ${file}`).sort()).toEqual(migrationViews());
+  });
+
+  it("the production query compares against the same list", () => {
+    const sql = fs.readFileSync("supabase/scripts/view-reconciliation.sql", "utf8");
+    const rows = [...sql.matchAll(/^\s*\('(\w+)',\s*'([vm])',\s*(true|false),\s*'([^']+)'\)/gm)];
+    expect(rows.map(([, name, kind, live, file]) => [name, kind, live === "true" ? "live" : "not applied", file])).toEqual(listed());
+  });
+});
