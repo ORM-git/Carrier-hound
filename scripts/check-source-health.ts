@@ -22,7 +22,7 @@ import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { FAILED_READ_REASONS } from "../src/lib/ingestion/fetchEvidence";
-import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps, evaluateWatchdogRuns } from "../src/lib/observability/sourceHealth";
 import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
@@ -356,6 +356,9 @@ async function main() {
   // What the newest completed cycle lost to bot challenges. The count has been on the row since 1db4a143 and nothing
   // read it, which is how 494 Rippling boards stayed at zero through three green gates (21 Dec).
   const blockedBoards = evaluateBlockedBoards(data ?? []);
+  // A run that needed the watchdog is not a clean visit (27 Dec 2026). Read beside blocked boards for the same reason:
+  // the fact was on the row and nothing looked at it, so a hung board was silent.
+  const watchdog = evaluateWatchdogRuns(data ?? []);
   const radarFreshness = evaluateRadarFreshness({
     payloadDataAsOf: await readRadarDataAsOf(),
     newestIngestFinishedAt: newestCompleted ?? null,
@@ -374,6 +377,7 @@ async function main() {
       radarFreshness,
       blockedBoards,
       cronRuns,
+      watchdog,
     })
   );
 
@@ -385,6 +389,7 @@ async function main() {
     radarFreshness,
     blockedBoards,
     cronRuns,
+    watchdog,
   });
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.

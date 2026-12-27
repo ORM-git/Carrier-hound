@@ -3626,6 +3626,12 @@ export interface IngestRunRecordOptions {
   boardRecordsOut?: Record<string, unknown>;
   /** Whether board self-healing was on for this run; decides if board_health rides along in coverage. */
   selfHealOn?: boolean;
+  /**
+   * What the deadline watchdog recorded, when it fired (27 Dec 2026). Carried in coverage so the hang is a fact on the
+   * ledger rather than a sentence in a log - the source health gate reads it, and a run that needed the watchdog is
+   * not a clean visit.
+   */
+  watchdog?: WatchdogCoverage | null;
   /** Set when the row is being written because the run threw: the row says failed, not success. */
   forcedStatus?: 'failed';
   /** What this visit to its shard covered. Recorded in coverage so the next visit can resume, and so a cut run
@@ -4018,11 +4024,19 @@ export async function heartbeatIngestRun(
  * from the shard's own memory when it has one and from the run's source rows when it does not - no flag, no path,
  * nothing to be off.
  */
+export interface WatchdogCoverage {
+  fired_at: string;
+  source_id: string | null;
+  grace_minutes: number;
+  deadline_minutes: number;
+}
+
 export function runCoverageRecord(input: {
   coverage: Record<string, any>;
   shardProgress?: ShardProgress | null;
   sources: readonly SourceStats[];
   expirySkipped?: readonly ExpirySkippedBoard[];
+  watchdog?: WatchdogCoverage | null;
 }): Record<string, any> {
   const fromShard = input.shardProgress?.blocked ?? [];
   const blockedEntries = fromShard.length > 0
@@ -4036,6 +4050,9 @@ export function runCoverageRecord(input: {
     // log line. Absent means the run had nothing to decline; an empty array would be indistinguishable from a run
     // that could not say, which is the trap `blocked_boards` already documents.
     ...(input.expirySkipped && input.expirySkipped.length > 0 ? { expiry_skipped: input.expirySkipped } : {}),
+    // Present only when the watchdog fired: a clean run carries no key at all, so "absent" never has to be read as
+    // "did not fire" against a value that means something else.
+    ...(input.watchdog ? { watchdog: input.watchdog } : {}),
   };
 }
 
@@ -4150,6 +4167,7 @@ export async function recordIngestRun(
       shardProgress: opts.shardProgress,
       sources: summary.sources,
       expirySkipped: summary.expirySkipped,
+      watchdog: opts.watchdog ?? null,
     });
     // One composed summary, used for the printed line and for the row. The blocked payload is the same array the
     // coverage carries, so a reader of either cannot be told a different story from the other.
@@ -4714,6 +4732,16 @@ async function main() {
    * nullable `let` reads as `null` - and every field off it as `never` - at the point the run records itself.
    */
   const runWatchdogFire: { firedAt: string | null; sourceId: string | null } = { firedAt: null, sourceId: null };
+  /** The same firing, in the shape the row carries. Absent until the watchdog fires, and absent on a clean run. */
+  const watchdogCoverage = (): WatchdogCoverage | null =>
+    runWatchdogFire.firedAt
+      ? {
+          fired_at: runWatchdogFire.firedAt,
+          source_id: runWatchdogFire.sourceId,
+          grace_minutes: RUN_WATCHDOG_GRACE_MINUTES,
+          deadline_minutes: RUN_DEADLINE_MINUTES,
+        }
+      : null;
 
   // Admin-paused source types (source_controls). Fail open: any read problem means nothing is paused.
   try {
@@ -4890,6 +4918,7 @@ async function main() {
       forcedStatus: 'failed',
       runId: runRowId,
       errorNote: override?.errorNote,
+      watchdog: watchdogCoverage(),
     });
   };
 
@@ -5857,6 +5886,7 @@ async function main() {
     runId: runRowId,
     runSummary,
     errorNote: watchdogCorrection,
+    watchdog: watchdogCoverage(),
   });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the

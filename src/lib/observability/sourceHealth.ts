@@ -284,6 +284,11 @@ export interface IngestRunSnapshot {
   coverage?: IngestRunCoverage | null;
   per_source_counts?: unknown;
   /**
+   * The row's `error`, read so a run written before the watchdog marker existed can still be recognised (27 Dec 2026).
+   * The watchdog's note is the only trace those rows carry.
+   */
+  error?: string | null;
+  /**
    * The boards a run lost, on their own column since migration 20261221a. `[]` means the run answered and lost none;
    * null or absent means the row cannot say (written before the migration), and the JSONB is read instead.
    */
@@ -357,9 +362,97 @@ export interface CycleEvaluation {
   failedShards: number[];
   /** Shards that finished with status "warning" (ingest wrote it because some source warned). Not failures. */
   warningShards?: number[];
+  /**
+   * Shards whose run needed the deadline watchdog (27 Dec 2026). Not failures, and not clean visits either: the run
+   * only reaches the watchdog when a source is still in flight past the deadline, and a run that hung on a board
+   * tells a reader nothing good about that board whatever status it closed with.
+   */
+  watchdogShards?: number[];
   reason?: string;
   latestFinishedAt: number;
   earliestStartedAt: number;
+}
+
+/**
+ * What the deadline watchdog recorded on a run, when it fired (27 Dec 2026).
+ *
+ * The ingest writes it into `coverage.watchdog` in the same update that records the run, so a hang is a fact on the
+ * ledger rather than a sentence in a log. Rows written before the marker existed are recognised by the note the
+ * watchdog leaves in `error` - "run watchdog" - because for those rows that note is the only trace there is.
+ */
+export interface WatchdogFiring {
+  cycleId: string | null;
+  shardId: number;
+  firedAt: string | null;
+  sourceId: string | null;
+  finishedAt: string | null;
+}
+
+export interface WatchdogReading {
+  /** fired: the newest completed cycle needed the watchdog. none: it answered and did not. unknown: nothing to read. */
+  status: "fired" | "none" | "unknown";
+  cycleId: string | null;
+  firings: WatchdogFiring[];
+  reason?: string;
+}
+
+/** The watchdog marker on one run, or null when the run never needed it. */
+export function runWatchdogFiring(run: IngestRunSnapshot): { firedAt: string | null; sourceId: string | null } | null {
+  const coverage = extractRunCoverage(run) as Record<string, unknown> | null;
+  const raw = coverage && typeof coverage === "object" ? (coverage as Record<string, unknown>).watchdog : null;
+  if (raw && typeof raw === "object") {
+    const marker = raw as Record<string, unknown>;
+    const firedAt = typeof marker.fired_at === "string" ? marker.fired_at : typeof marker.firedAt === "string" ? marker.firedAt : null;
+    const sourceId = typeof marker.source_id === "string" ? marker.source_id : typeof marker.sourceId === "string" ? marker.sourceId : null;
+    return { firedAt, sourceId };
+  }
+  const error = typeof run?.error === "string" ? run.error : "";
+  if (error.includes("run watchdog")) return { firedAt: null, sourceId: null };
+  return null;
+}
+
+const runStamp = (run: IngestRunSnapshot): number => {
+  const parsed = Date.parse(String(run?.finished_at || run?.started_at || ""));
+  return Number.isFinite(parsed) ? parsed : -Infinity;
+};
+
+/**
+ * Whether the newest completed cycle needed the watchdog, read the way blocked boards are read: one cycle, named.
+ *
+ * A cycle is the unit because a run that needed the watchdog is a fact about one shard of one cycle, and the gate
+ * speaks about the cycle it is judging. Rows written before the marker existed are recognised by their error text, so
+ * the reading does not go blind on the history it already has.
+ */
+export function evaluateWatchdogRuns(runs: readonly IngestRunSnapshot[]): WatchdogReading {
+  const list = Array.isArray(runs) ? runs.filter((r) => r && typeof r === "object") : [];
+  const completed = list.filter((r) => !(r.status === "running" && !r.finished_at));
+  if (completed.length === 0) {
+    return { status: "unknown", cycleId: null, firings: [], reason: "no completed ingest run in the window" };
+  }
+  const newest = completed.reduce((a, b) => (runStamp(b) >= runStamp(a) ? b : a));
+  const newestCoverage = extractRunCoverage(newest);
+  const cycleId = typeof newestCoverage?.cycle_id === "string" ? String(newestCoverage.cycle_id) : null;
+  const cycleRows = cycleId
+    ? completed.filter((r) => {
+        const coverage = extractRunCoverage(r);
+        return typeof coverage?.cycle_id === "string" && String(coverage.cycle_id) === cycleId;
+      })
+    : [newest];
+
+  const firings: WatchdogFiring[] = [];
+  for (const run of cycleRows) {
+    const firing = runWatchdogFiring(run);
+    if (!firing) continue;
+    const coverage = extractRunCoverage(run);
+    firings.push({
+      cycleId,
+      shardId: typeof coverage?.shard_id === "number" ? coverage.shard_id : 0,
+      firedAt: firing.firedAt,
+      sourceId: firing.sourceId,
+      finishedAt: typeof run?.finished_at === "string" ? run.finished_at : null,
+    });
+  }
+  return { status: firings.length > 0 ? "fired" : "none", cycleId, firings };
 }
 
 export function evaluateCycleHealth(
@@ -432,6 +525,39 @@ export function evaluateCycleHealth(
       missingShards,
       failedShards: unfinishedShards.map((u) => u.shardId),
       reason: `Cycle ${c.cycleId} has a run that never finished: ${named}, past the ${STALE_RUN_MINUTES}-minute bound.`,
+      latestFinishedAt: c.latestFinishedAt,
+      earliestStartedAt: c.earliestStartedAt,
+    };
+  }
+
+  // A run that needed the deadline watchdog is not a clean visit, whatever status it closed with (27 Dec 2026). The
+  // watchdog fires only when a source is still in flight ten minutes past the source deadline, and the run then
+  // usually records itself - so the row says `warning`, the rule above calls it a finished shard, and the gate reads a
+  // clean cycle. Measured on 25 Dec: a run hung on greenhouse-albedo, closed warning, and nothing noticed.
+  const watchdogShards = Array.from(c.shards.entries())
+    .filter(([, run]) => runWatchdogFiring(run) !== null)
+    .map(([shardId]) => shardId);
+  if (watchdogShards.length > 0) {
+    const named = watchdogShards
+      .map((shardId) => {
+        const firing = runWatchdogFiring(c.shards.get(shardId) as IngestRunSnapshot);
+        const source = firing?.sourceId ? `, ${firing.sourceId} in flight` : "";
+        const at = firing?.firedAt ? ` at ${firing.firedAt}` : "";
+        return `shard ${shardId}${source}${at}`;
+      })
+      .join("; ");
+    return {
+      cycleId: c.cycleId,
+      expectedShards: c.expectedShards,
+      isComplete,
+      isInProgress: false,
+      isOverdue,
+      isHealthy: false,
+      missingShards,
+      failedShards: [],
+      warningShards,
+      watchdogShards,
+      reason: `Cycle ${c.cycleId} needed the run watchdog: ${named}. A run that needed the watchdog is not a clean visit, whatever status it closed with.`,
       latestFinishedAt: c.latestFinishedAt,
       earliestStartedAt: c.earliestStartedAt,
     };
@@ -1209,8 +1335,12 @@ export function evaluateSourceFreshness(
     for (const [source, count] of Array.from(entries)) {
       seen.add(source);
       const validCount = typeof count === "number" && Number.isFinite(count) && count >= 0;
+      // A run that needed the watchdog proves no visit (27 Dec 2026): the board it hung on was not read, and calling
+      // it visited is the bug in its purest form - the row that says a source was in flight past the deadline would
+      // otherwise keep that source fresh for the whole stale window.
       const provesVisit =
-        run.status === "success" || (policy.visitEvidence === "success_or_warning" && run.status === "warning");
+        (run.status === "success" || (policy.visitEvidence === "success_or_warning" && run.status === "warning")) &&
+        runWatchdogFiring(run) === null;
       if (provesVisit && validCount && Number.isFinite(at) && at <= ref) {
         lastSuccess.set(source, Math.max(lastSuccess.get(source) ?? -Infinity, at));
       } else {

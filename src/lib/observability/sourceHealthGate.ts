@@ -16,6 +16,7 @@
  */
 import type {
   BlockedBoardsReading,
+  WatchdogReading,
   CronRunReading,
   SourceFreshnessResult,
   SourceHealthResult,
@@ -43,6 +44,11 @@ export interface SourceHealthGateInput {
    * has not been taught to read it cannot change the gate by omission.
    */
   cronRuns?: CronRunReading;
+  /**
+   * What the newest completed cycle recorded about the deadline watchdog (27 Dec 2026). Absent keeps the previous
+   * behaviour exactly, like the two readings above it.
+   */
+  watchdog?: WatchdogReading;
 }
 
 export interface SourceHealthGateDecision {
@@ -150,7 +156,28 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
       ? `; superseded earlier failure(s): ${c.olderFailures.map((f) => `${f.jobType} at ${f.startedAt}`).join(", ")}`
       : "");
 
+  // A run that needed the watchdog is not a clean visit (27 Dec 2026), and it is a definite defect rather than a
+  // threshold question: the watchdog fires only when a source is still in flight past the deadline, and the run then
+  // records itself as `warning`, which the health rule reads as a finished shard. Measured on 25 Dec: a board hung,
+  // the row said warning, and every gate stayed green. One firing is enough to degrade, the way one bot challenge is.
+  const watchdogSummary = (w: WatchdogReading): string => {
+    const named = w.firings
+      .slice(0, 8)
+      .map((f) => {
+        const source = f.sourceId ? `, ${f.sourceId} in flight` : "";
+        const at = f.firedAt ? ` at ${f.firedAt}` : "";
+        return `shard ${f.shardId}${source}${at}`;
+      });
+    const more = w.firings.length > named.length ? ` and ${w.firings.length - named.length} more` : "";
+    return (
+      `${w.firings.length} run(s) in the newest completed cycle needed the deadline watchdog: ${named.join("; ")}${more}` +
+      ` - a source was still in flight past the deadline, and a run that needed the watchdog is not a clean visit` +
+      ` (cycle ${w.cycleId ?? "standalone"})`
+    );
+  };
+
   const degradedParts: string[] = [];
+  if (input.watchdog?.status === "fired") degradedParts.push(watchdogSummary(input.watchdog));
   if (input.blockedBoards?.status === "blocked") degradedParts.push(blockedSummary(input.blockedBoards));
   if (input.cronRuns?.status === "failed") degradedParts.push(cronSummary(input.cronRuns));
   if (degradedParts.length > 0) {
