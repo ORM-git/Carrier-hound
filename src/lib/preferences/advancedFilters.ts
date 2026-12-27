@@ -124,7 +124,11 @@ export function excludedSkillsKeysEnabled(value: string | undefined | null): boo
 export interface AdvancedCapabilities {
   /** Saved constraints are applied to the feed at all (the owner gate). With this false nothing below applies. */
   savedConstraintsApplied: boolean;
-  /** Excluded skills are applied: RPC applied + readiness flag + service key. Same for Free and Pro. */
+  /**
+   * Excluded skills are applied: the owner gate + the service key + the one variable, ON unless it is explicitly off.
+   * Read through the SAME function the search route uses (26 Dec 2026): with a second implementation here, the sheet
+   * reported "not applied" about a filter the route applied, which is the mirror of the bug this whole change fixes.
+   */
   excludedSkillsFilter: boolean;
   /**
    * Industry include/exclude is applied: RPC applied + readiness flag + service key. Real companies.industry
@@ -199,7 +203,7 @@ export function computeAdvancedCapabilities(input: {
 }): AdvancedCapabilities {
   return {
     savedConstraintsApplied: input.enforced,
-    excludedSkillsFilter: input.enforced && input.hasServiceKey && excludedSkillsRpcReady(input.excludedSkillsRpcFlag),
+    excludedSkillsFilter: input.enforced && input.hasServiceKey && excludedSkillsKeysEnabled(input.excludedSkillsRpcFlag),
     industryFilter: input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag),
     companyTypeFilter: input.enforced && input.hasServiceKey && companyTypeFilterRpcReady(input.companyTypeFilterRpcFlag),
     preferredSkillsRanking: input.enforced && input.hasServiceKey && input.preferredSkillsRankingFlag === "1",
