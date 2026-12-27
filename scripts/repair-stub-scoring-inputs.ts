@@ -13,8 +13,9 @@
  *                replaced or its title changes. B is mostly postings that were edited a little shorter, so its values are
  *                mostly right. Known limit: a long snippet on a body under twice its size stays in B, not repaired.
  *
- * It writes nothing unless it is told to. The report comes first, and `--limit` is the count that a person reviewed:
- * when more rows than that can be repaired, nothing is written.
+ * It writes nothing unless it is told to. The report comes first, and `--limit` is the count that a person read in it:
+ * when the count of rows that can be repaired differs from that number in either direction - more, or fewer - nothing
+ * is written. It is not a ceiling.
  *
  * Usage:
  *   tsx scripts/repair-stub-scoring-inputs.ts                      # report only, every active row
