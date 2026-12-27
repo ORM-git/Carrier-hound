@@ -2822,6 +2822,9 @@ async function getHandler(
     // a reader with only 300-600 ms left gets today's answer instead of the retry, and nothing can run past the
     // deadline. It runs only when the cache MISSED (a hit that timed out is not a cold start) and only when there is
     // room left to ask; a retry that ran past the deadline would be the deadline page it was meant to prevent.
+    // Set when the strict read timed out AND its cold-pool retry ran and came back with nothing: the pool is dead, and
+    // the reads between here and the cheap fallback would only spend the slice that fallback needs (27 Dec 2026, main).
+    let coldPoolRetryFailed = false;
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging && poolCacheState === "miss" && !plainPoolHedge) {
       // The cheap fallback's slice is reserved BEFORE the retry is allowed to run (27 Dec 2026, main, from the cell
       // that caught it). Without the reservation the retry spent the room the cheap read needed, so a pool that never
@@ -2838,6 +2841,8 @@ async function getHandler(
         if (retryRows.length > 0) {
           poolOutcome = retry as { kind: "ok"; result: any };
           log.info("Cold pool cache: the retry served the strict pool", { rows: retryRows.length, retryMs: Date.now() - retryStart });
+        } else {
+          coldPoolRetryFailed = true;
         }
       } else {
         // Named, not silent: a retry that was never asked for and one that was asked for and failed are different
@@ -2847,7 +2852,12 @@ async function getHandler(
         serverTiming.push(`coldpoolretry;dur=0;desc="skipped-for-room,${Math.max(0, Math.round(retryRoom))}ms-left"`);
       }
     }
-    if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
+    if (coldPoolRetryFailed) {
+      // Named, not silent: "the pool is dead" and "the pool answered slowly" are different production readings, and a
+      // plain-pool read that never ran has to say so rather than be inferred from a missing duration.
+      serverTiming.push('plainpool;dur=0;desc="skipped,pool-dead"');
+    }
+    if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging && !coldPoolRetryFailed) {
       // Only a strict timeout allows the plain pool to serve. A pre-started read is reused, never submitted twice.
       // It is the same plain query as before, carrying the unchanged user filters and saved-country intent.
       log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized, poolread: poolReadCause });
