@@ -2124,8 +2124,9 @@ async function getHandler(
     // Nothing above the tier budget is allowed - cap + reserve must stay inside the request budget, and with the tier
     // budget as the cap that sum is exactly 4,134 + 2,066 = 6,200. An explicit RECOMMENDED_STRICT_CAP_MS still clamps
     // down for tests; it can no longer raise the cap above the tier.
-    const STRICT_CAP_CEILING_MS = Math.max(400, parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || String(TIER_BUDGET_MS), 10) || TIER_BUDGET_MS);
-    const STRICT_SLOW_MS = strictCapMs({ ceilingMs: STRICT_CAP_CEILING_MS, tierBudgetMs: TIER_BUDGET_MS });
+    // Moved below CHEAP_FALLBACK_BUDGET_MS: the cap's ceiling now depends on it (see the derivation there).
+    let STRICT_CAP_CEILING_MS = TIER_BUDGET_MS;
+    let STRICT_SLOW_MS = TIER_BUDGET_MS;
     /**
      * How long the pool's two arms wait for each other once one of them has answered (22 Dec).
      *
@@ -2137,6 +2138,21 @@ async function getHandler(
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
     const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
+    // The cap gives way, and it is the only one of the three that can (27 Dec 2026, main, after the reviewer's
+    // arithmetic): the request budget has to hold the assembly margin, the strict cap, the retry's own floor AND the
+    // cheap fallback's slice. The fallback's slice is a promise to the reader (a page, not "try again") and the retry's
+    // floor is what makes a retry a retry, so neither moves; the cap is a latency target, and it is the term that
+    // shrinks. At the default budget that is 6,200 - 300 - 1,500 - 1,550 = 2,850ms, which still clears every warm read
+    // measured on this table (727-1,265ms) with room to spare. A cold read past 2,850ms is cut earlier than before -
+    // and that is exactly what the retry and the fallback are for.
+    STRICT_CAP_CEILING_MS = Math.max(
+      400,
+      Math.min(
+        parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || String(TIER_BUDGET_MS), 10) || TIER_BUDGET_MS,
+        TOTAL_QUERY_BUDGET_MS - RESPONSE_ASSEMBLY_MARGIN_MS - CONTINUATION_QUERY_FLOOR_MS - CHEAP_FALLBACK_BUDGET_MS,
+      ),
+    );
+    STRICT_SLOW_MS = strictCapMs({ ceilingMs: STRICT_CAP_CEILING_MS, tierBudgetMs: TIER_BUDGET_MS });
     // The last resort runs after three reads have already failed, so its slice is deliberately smaller: a last resort
     // that misses the response deadline is the 503 it was meant to prevent.
     const LAST_RESORT_BUDGET_MS = Math.min(CHEAP_FALLBACK_BUDGET_MS, 900);
