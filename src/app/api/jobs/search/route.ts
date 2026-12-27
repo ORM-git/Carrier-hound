@@ -1287,6 +1287,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
         industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
       });
+      // Set before the arguments are built, so a pill with no other filter is bounded with the flag off too (row 419). The
+      // other picks keep the drop further down: their filters, or a session's ids, apply outside the function, after its limit.
+      if (jobFunctionRelation && !hasActiveFilter && !sessionKey && matchLeadsWithVerified()) verifiedOrderDropped = true;
       const boundedRelation = Boolean(jobFunctionRelation) && (!matchLeadsWithVerified() || skipVerifiedOrder);
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
