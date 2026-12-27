@@ -22,6 +22,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Superseded runs on a pull request are worthless: a newer push to the same PR makes the older EXPLAIN pack stale,
+  # so the PR cancels its own previous run. Everywhere else the opposite is true - the weekly schedule, a dispatch and
+  # a merge are separate evidence, and cancelling one to run another loses it. This is the shape ci.yml uses, for the
+  # same reason. On 27 Dec nine pull_request runs queued in ten minutes with nothing cancelling the superseded ones and
+  # they fed the same runner queue that starved other work; main's call, 27 Dec 2026.
+  group: "plan-regression-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || (github.ref == 'refs/heads/main' && 'main') || format('run-{0}', github.run_id) }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   explain-pack:
     runs-on: ubuntu-latest
