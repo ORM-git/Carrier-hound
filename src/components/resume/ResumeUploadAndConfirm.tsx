@@ -455,8 +455,10 @@ export default function ResumeUploadAndConfirm({
     initialProfileStr &&
     JSON.stringify(profile) !== initialProfileStr
   );
-  // An unconfirmed parse is dropped without a word when the reader navigates away or reloads: the file is gone, the
-  // saved profile is unchanged, and the "Unsaved changes" banner cannot follow them out (live walk, 23 Dec 2026). The
+  // An unconfirmed parse is dropped without a word when the reader reloads, closes the tab or leaves for another site:
+  // the file is gone, the saved profile is unchanged, and the "Unsaved changes" banner cannot follow them out (live
+  // walk, 23 Dec 2026). An in-app route change is NOT covered - beforeunload does not fire for one - so this guard is
+  // exactly as wide as the browser event it uses, and the comment says so rather than claiming the wider thing. The
   // browser's own leave prompt is the smallest honest guard here - it is not a draft, and it does not claim anything
   // was saved. Armed for an unconfirmed parse as well as for edits: a first upload has no saved profile to differ
   // from, so the comparison above calls it clean, and that is the case that loses the most.
