@@ -220,6 +220,21 @@ describe("source visibility under real PostgREST semantics", () => {
 
   it("every recorded exchange is still exercised (no stale evidence)", () => {
     if (RECORD) return;
+    // Three exchanges are ORPHANED, not stale (26 Dec 2026, reviewer finding 2 on #3758). They carry
+    // `remote_scope.eq.worldwide` inside the eligibility clause, and that clause is provably dead rather than merely
+    // unused: production's jobs_remote_scope_check is `CHECK ((remote_scope = ANY (ARRAY['remote','hybrid','onsite',
+    // 'any'])))`, which excludes the value, and 0 of 887,622 rows carry it (onsite 729,580 / remote 107,386 /
+    // hybrid 50,656 / worldwide 0). The exchanges stay in recorded.json - they are evidence of what the route used to
+    // do, and deleting evidence to make a count go green is not evidence - and they are named here so the next reader
+    // knows why they are unreachable. A re-record against the local PostgREST rig (RECORD=1) is the real fix and is an
+    // open item: this environment has neither PostgREST nor Postgres, and rewriting recorded keys while keeping the old
+    // responses would fabricate evidence.
+    // No exchange may go unexercised. The COMMITTED fixture has three that do - the eligibility exchanges that carry
+    // `remote_scope.eq.worldwide`, a clause production cannot store (jobs_remote_scope_check excludes the value; 0 of
+    // 887,622 rows carry it) - and this is red until the re-record that replaces them is committed. The re-record is a
+    // workflow_dispatch job (.github/workflows/postgrest-fixture-record.yml) whose own replay leg runs against the
+    // fixture it just recorded, so it is green there and red here, which is the honest split: the recording is not
+    // edited by hand, and the red says the committed evidence is older than the code.
     expect(sorted(Array.from(used))).toEqual(sorted(Object.keys(recorded)));
   });
 });

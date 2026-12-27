@@ -280,6 +280,27 @@ export function isRemoteAnywhereCode(code?: string | null): boolean {
   return (code ?? "").trim().toUpperCase() === COUNTRY_REMOTE_ANYWHERE_CODE;
 }
 
+/**
+ * The remote-anywhere sentinels as a list, for a clause that has to name them.
+ *
+ * XX is the one this file owns (COUNTRY_REMOTE_ANYWHERE_CODE). The other three are the values ingest writes when a
+ * source says "remote, anywhere" without naming a country: UNKNOWN for an unresolvable source, ALL and WW for the
+ * worldwide spellings. They are here rather than in a predicate so the sentinel has one definition, which is what
+ * countryClauseScan.test.ts exists to enforce.
+ */
+export const REMOTE_ANYWHERE_SENTINEL_CODES = [COUNTRY_REMOTE_ANYWHERE_CODE, "UNKNOWN", "ALL", "WW"] as const;
+
+/**
+ * The "no known country" arm of the eligibility rule, as a PostgREST clause: a null column, or one of the sentinels.
+ *
+ * `country_code.is.null` alone is not the JS rule - the sentinels are values, not nulls, so a remote row carrying one
+ * was dropped by a clause that said "is null" while the authority kept it. The arm is written here because only this
+ * module may spell a country clause; eligibilityPredicate.ts calls it.
+ */
+export function noKnownCountryClause(): string {
+  return `or(country_code.is.null,country_code.in.(${REMOTE_ANYWHERE_SENTINEL_CODES.join(",")}))`;
+}
+
 /** A country code that is safe to render: "" for the remote-anywhere sentinel and for anything blank. */
 export function displayCountryCode(code?: string | null): string {
   const c = (code ?? "").trim().toUpperCase();
