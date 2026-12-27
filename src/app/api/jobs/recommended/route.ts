@@ -1309,6 +1309,10 @@ async function getHandler(
     // A rung read that did not answer: the page is degraded, and the walk stays on that rung rather than stepping past
     // rows nobody has seen.
     let rungReadFailed = false;
+    // Which rungs actually answered on this page, whatever they returned (27 Dec 2026). `ladderRungs` below is what the
+    // ladder PLANNED; this is what ran. An empty page may only claim the ladder was walked when this list is non-empty,
+    // and a page whose rung read failed is not a ladder walked to its end.
+    const ladderRungsWalked: Relaxation[] = [];
     // Set when this page came up short but the strict read was FULL, so the shortfall is rows filtered out after the
     // read rather than the end of the reader's filters. The walk then stays strict (owner, 16 Dec, via main).
     let strictWalkContinues = false;
@@ -3817,6 +3821,7 @@ async function getHandler(
             idx = -1;
             break;
           }
+          ladderRungsWalked.push(rung);
           const rawRung: any[] = (rungOutcome.result?.data || []).filter((row: any) => !named.has(servedKey(row.id))).slice(0, pageSize + 1);
           // The T7 hard guarantee, same as the fan-out's: never a restricted-region or on-site row from the other-countries rung.
           // A rung that dropped the place must not have its rows dropped again here by the row-level location
@@ -3910,6 +3915,7 @@ async function getHandler(
           return { kind: "ok" as const, rows: tierRows || [] };
         },
         apply: (relaxation, index, tierRows) => {
+          ladderRungsWalked.push(relaxation as Relaxation);
           const spec = relaxTier[relaxation as Relaxation]!;
           const rankedAll = rankPool(tierRows, tierAnswersFor(relaxation));
           // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
@@ -5144,6 +5150,12 @@ async function getHandler(
             ),
           }
         : ladderContinuation;
+    // An empty page whose rungs all answered says the ladder was walked to its end (27 Dec 2026). It is not degraded:
+    // every read answered and the answer is that nothing matched. Without it this page and the page whose rung read did
+    // not answer are the same bytes to a reader and to anything watching, and only a re-read of the same URL tells them
+    // apart - which is how the live shape was found (build c53e1b142180: 200, 0 rows, `x-cm-relaxed: none`).
+    const ladderExhausted = formattedJobs.length === 0 && !degradedReason && !rungReadFailed
+      && ladderRungsWalked.length > 0;
     const payload: Record<string, any> = {
       // Owner, 25 Dec 2026 (feed order: "PAGE re-sort now"): the page goes out in the order of the number each card
       // prints, inside the runs the route already decided (exact category, tier). The cursors above read paginatedJobs,
@@ -5163,6 +5175,9 @@ async function getHandler(
       ...(orderDepth ? { orderDepth } : {}),
       // A page built from one arm has seen less of the corpus than one built from two, and the body says so.
       ...(poolArmsPartial ? { poolArms: "one" } : {}),
+      // The rungs that answered, on a page that served nothing: the empty page names the ladder it walked instead of
+      // reading as "nothing matches, we looked nowhere".
+      ...(ladderExhausted ? { ladder: "exhausted", ladderRungs: ladderRungsWalked } : {}),
       // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
       // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
       ...(tailFailed || cursorTerminalFailed || rungReadFailed
@@ -5309,8 +5324,14 @@ async function getHandler(
       // marker is what says this answer is a slow one either way.
       "x-cm-relaxed": lastResortWidened
         ? (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "none")
-        : servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
+        : servedRelaxations.length > 0 ? servedRelaxations.join(",") : ladderExhausted ? "exhausted" : "none",
       ...(degradedReason ? { "x-cm-degraded": degradedReason } : {}),
+      // A rung read that did not answer already names itself in the body (`degraded: tail-unavailable`, `degradedRead:
+      // "rung"`, `retryRead: "rung"`, 22 Dec) but nowhere in the headers, because this set was only ever written from
+      // `degradedReason` and a failed rung read does not set one. Measured on build c53e1b142180: rare-city-trio
+      // answered 200 with 0 rows and an empty header set while the body said `tail-unavailable`, so every header-only
+      // reader - an operator's curl, the feed probe, a client gate - saw an empty page with no reason at all.
+      ...(!degradedReason && rungReadFailed ? { "x-cm-degraded-reason": "rung-unavailable" } : {}),
       // Which serve this was, for the client's report. Not part of Server-Timing: that header carries one coarse
       // total for a reader whose session did not resolve, and a guest served from the cached degraded pool still has
       // to be able to say the degradation was not its own.
