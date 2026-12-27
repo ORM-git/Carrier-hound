@@ -1879,7 +1879,16 @@ async function getHandler(
         : `and(posted_at.is.null,id.lt.${tail.cursor.id})`);
     } else if (tail) {
       // Quoted timestamp (colons, a +offset). Rows with no posted_at sort last (nullsFirst false), so they belong to the tail too.
-      query = query.or(`posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`);
+      //
+      // A NULL anchor is a real position, not a missing one (#3860, 27 Dec 2026). The tail's mint hands on `at: null`
+      // with the anchor row's id when that row has no posted_at - which is exactly what the ranked pool's oldest rows
+      // are, because they sort last. Interpolating that null into the clause produced `posted_at.lt."null"`, which
+      // matches nothing, beside a bare `posted_at.is.null`, which matches the WHOLE null segment from its top: the
+      // reader was served page 1's rows again and the walk ended there. The keyset branch below already had the right
+      // form, so this is the same rule stated once more: within the segment, the walk is by id.
+      query = query.or(tail.cursor.postedAt
+        ? `posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`
+        : `and(posted_at.is.null,id.lt.${tail.cursor.id})`);
     } else if (dbCursor) {
       // Strictly after the anchor in the list's own order (posted_at DESC NULLS LAST, id DESC). The null-posted rows
       // are a separate terminal segment: a dated anchor never includes them, so they cannot be re-served page after

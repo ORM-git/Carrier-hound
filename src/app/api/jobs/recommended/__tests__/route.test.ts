@@ -8463,3 +8463,49 @@ describe("row 187: a slow pool read serves the healthy page, not another one", (
     expect(Date.now() - started).toBeLessThan(6200);
   }, 20000);
 });
+
+// The ranked pool hands the walk to the tail without restarting it (#3860, 27 Dec 2026).
+// ---------------------------------------------------------------------------------------------------
+// The keeper's page dump found this on the base route: page 7 was handed the last ranked cursor, answered page 1's
+// rows again, and minted a tail cursor with an empty `at`; page 8 honoured that cursor, served page 1 a third time and
+// ended the walk. Rows between the pool's end and the tail were never served. Nothing in the suite walked across that
+// boundary - the ranked cells stop inside the pool and the tail cells start from a tail cursor - which is why a green
+// suite never saw it.
+describe("the ranked pool hands the walk to the tail without restarting it", () => {
+  const HANDOFF_NOW = Date.now();
+  it("serves no row twice across the handoff, and reaches the rows with no posted_at", async () => {
+    const corpus = generateTestCorpus(45);
+    corpus.forEach((j: any, i: number) => {
+      // Every fifth row has no employer date. Under the list's own order those rows sort last, which is exactly where
+      // the handoff lands - so this fixture puts the null-posted rows on the seam rather than at the top.
+      j.posted_at = i % 5 === 0 ? null : new Date(HANDOFF_NOW - i * 36e5).toISOString();
+      j.created_at = j.posted_at;
+    });
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page += 1) {
+      const url = cursor
+        ? `http://localhost/api/jobs/recommended?page=1&pageSize=5&cursor=${encodeURIComponent(cursor)}`
+        : "http://localhost/api/jobs/recommended?page=1&pageSize=5";
+      const res = await recommendedRoute(req(url, "tok-user-no-answers"));
+      const body = await res.json();
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      for (const j of body.jobs) seen.push(String(j.id));
+      cursor = typeof body.nextCursor === "string" && body.nextCursor ? body.nextCursor : undefined;
+      if (!cursor) break;
+    }
+    // The restart, stated as the reader sees it: a row they have already been shown, served again.
+    const repeated = seen.filter((id, i) => seen.indexOf(id) !== i);
+    expect(repeated, `rows served twice: ${repeated.join(", ")}`).toEqual([]);
+    // And the walk reached the rows the seam used to hide. Not an exact count: the per-company cap (3 in the first 30)
+    // legitimately holds rows back, so the assertion is that the walk got past the pool into them, not that it served
+    // the corpus exactly.
+    expect(
+      seen.some((id) => !corpus.find((r: any) => String(r.id) === id)?.posted_at),
+      "the walk never served a row with no posted_at, so it never crossed the seam this cell exists for",
+    ).toBe(true);
+    expect(seen.length, "the walk ended before it crossed the pool boundary").toBeGreaterThan(5);
+  }, 40000);
+});
