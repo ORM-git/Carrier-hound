@@ -9,19 +9,27 @@ Nothing was written to the database. `skills_source = 'vocab-2026-12-27.v1'` was
 deliberately left unused. Measured on the production table at 18:33 on 27 Dec 2026:
 
 ```sql
-SELECT count(*) FROM jobs WHERE is_active AND skills_source = 'vocab-2026-12-27.v1';
--- 0
+SELECT coalesce(skills_source,'(null)') AS src, count(*) FROM jobs WHERE is_active GROUP BY 1 ORDER BY 2 DESC;
+-- (null)                  692,528
+-- extract-2026-12-24.v1    39,937
 ```
+
+The vocabulary label is absent from the set, not merely absent by name: the only two sources on active rows are
+NULL and the December extraction run, and they sum to the active total. Measured 18:34 IST, 27 Dec 2026.
 
 ## The gap, measured correctly
 
 | | rows |
 |---|---|
-| active jobs | 732,378 |
+| active jobs | 732,378 at 18:00, 732,465 at 18:34 |
 | `array_length(skills,1) >= 1` (carry skills) | 157,846 (21.6%) |
 | `skills` is `[]` (empty array) | 563,985 |
 | `skills` is NULL | 10,547 |
-| **no skills at all** | **574,532** |
+| **no skills at all** | **574,532 at 18:00, 574,620 at 18:34** |
+
+**These counts move with ingest** - 88 rows in half an hour on the evening of 27 Dec - so they are snapshots, not
+constants. Both readings are given rather than reconciled: they are the same measurement at two times, and the
+second is not a correction of the first.
 
 Of the 574,532, a 1,000-row draw found **860 with a description body of 200+ characters** (86%). The addressable
 population is real; the matching is what fails.
