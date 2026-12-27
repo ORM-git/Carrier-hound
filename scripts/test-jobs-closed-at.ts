@@ -19,7 +19,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 
-const migration = readFileSync("supabase/migrations/20261227a_jobs_closed_at.sql", "utf8");
+const migration = readFileSync("supabase/migrations/20261227c_jobs_closed_at.sql", "utf8");
 
 async function main() {
   const db = new PGlite();

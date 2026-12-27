@@ -1,7 +1,7 @@
 -- ============================================================================
--- Migration: 20261227a_jobs_closed_at.sql
+-- Migration: 20261227c_jobs_closed_at.sql
 -- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261227a_jobs_closed_at
+--   node scripts/record-migration.cjs 20261227c_jobs_closed_at
 --
 -- One column: when a job closed.
 --
