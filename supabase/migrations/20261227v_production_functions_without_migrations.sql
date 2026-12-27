@@ -18,13 +18,16 @@
 -- a separate decision.
 --
 -- Why these eleven. A name-level comparison of the 97 functions in public against the 84 distinct CREATE
--- FUNCTION names in supabase/migrations plus schema.generated.sql, at 10f26788a, left 18 production-only
--- names. Seven of those are method, not drift: 3 are created inside DO blocks the comparison missed
--- (backfill_canonical_job_dedupe_hashes, jobs_matching_industry_filter, repair_645_run_resumable_backfill)
--- and 4 are defined in sql/ or supabase/scripts/ rather than in supabase/migrations/ (claim_extraction_row,
--- candidate_extraction_rows, release_extraction_attempt, jobs_search_vector_update). The remaining 11 are
--- this file. job_function_tag_on_insert and stamp_job_last_seen_on_close are not in the set at all at this
--- commit - 20261224f with 20261227u, and 20261227c, create them.
+-- FUNCTION names in supabase/migrations plus schema.generated.sql left 18 production-only names. Seven of those
+-- are method, not drift: 3 are created inside DO blocks the comparison missed (backfill_canonical_job_dedupe_hashes,
+-- jobs_matching_industry_filter, repair_645_run_resumable_backfill) and 4 are defined in sql/ or supabase/scripts/
+-- rather than in supabase/migrations/ (claim_extraction_row, candidate_extraction_rows, release_extraction_attempt,
+-- jobs_search_vector_update). The remaining 11 are this file. job_function_tag_on_insert and
+-- stamp_job_last_seen_on_close are not in the set - 20261224f with 20261227u, and 20261227c, create them.
+--
+-- EXECUTABLE, unlike the first cut of this file. pg_get_functiondef returns a statement without its terminating
+-- semicolon; concatenating eleven of them made the parser run each body straight into the next REVOKE. Every
+-- definition below now ends with one.
 --
 -- Verification, and how to repeat it: the text between the $function$ markers IS prosrc, including any leading
 -- or trailing newline. md5(prosrc) for each function is stated above its definition, and every one was
@@ -74,7 +77,7 @@ begin
   get diagnostics v_rows = row_count;
   return v_rows;
 end;
-$function$
+$function$;
 
 revoke all on function public.record_job_boards_seen(jsonb) from public;
 revoke all on function public.record_job_boards_seen(jsonb) from anon, authenticated;
@@ -93,7 +96,7 @@ AS $function$
 BEGIN
   RAISE EXCEPTION 'job_lifecycle_events is append-only: % is not allowed', TG_OP;
 END;
-$function$
+$function$;
 
 revoke all on function public.job_lifecycle_events_no_modify() from public;
 revoke all on function public.job_lifecycle_events_no_modify() from anon, authenticated;
@@ -125,7 +128,7 @@ AS $function$
             where b.source_id = j.source_id
               and b.seen_at >= p_now - interval '7 days'
          );
-$function$
+$function$;
 
 revoke all on function public.job_expiry_candidate_count(timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone, boolean) from public;
 revoke all on function public.job_expiry_candidate_count(timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone, boolean) from anon, authenticated;
@@ -147,7 +150,7 @@ AS $function$
     p_value, '[' || pg_catalog.chr(32) || pg_catalog.chr(9) || pg_catalog.chr(10) ||
     pg_catalog.chr(13) || pg_catalog.chr(12) || pg_catalog.chr(11) || ']+', ' ', 'g'), ' '),
     'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
-$function$
+$function$;
 
 revoke all on function public.advanced_skill_key(text) from public;
 revoke all on function public.advanced_skill_key(text) from anon, authenticated;
@@ -167,7 +170,7 @@ CREATE OR REPLACE FUNCTION public.advanced_skill_keys(p_values text[])
 AS $function$
   SELECT CASE WHEN p_values IS NULL THEN NULL ELSE
     (SELECT pg_catalog.array_agg(DISTINCT public.advanced_skill_key(v)) FROM pg_catalog.unnest(p_values) AS x(v)) END;
-$function$
+$function$;
 
 revoke all on function public.advanced_skill_keys(text[]) from public;
 revoke all on function public.advanced_skill_keys(text[]) from anon, authenticated;
@@ -193,7 +196,7 @@ AS $function$
       (SELECT pg_catalog.array_agg(DISTINCT public.advanced_skill_key(v))
          FROM pg_catalog.unnest(p_excluded) AS x2(v))
   );
-$function$
+$function$;
 
 revoke all on function public.jobs_without_excluded_skills(text[]) from public;
 revoke all on function public.jobs_without_excluded_skills(text[]) from anon, authenticated;
@@ -222,7 +225,7 @@ BEGIN
   ) RETURNING id INTO v_id;
   RETURN v_id;
 END;
-$function$
+$function$;
 
 revoke all on function public.record_job_lifecycle_event(jsonb) from public;
 revoke all on function public.record_job_lifecycle_event(jsonb) from anon, authenticated;
@@ -276,7 +279,7 @@ BEGIN
     'rejected', v_unique - v_valid
   );
 END;
-$function$
+$function$;
 
 revoke all on function public.record_job_seen_batch(jsonb) from public;
 revoke all on function public.record_job_seen_batch(jsonb) from anon, authenticated;
@@ -312,7 +315,7 @@ BEGIN
   ON CONFLICT (fetch_id) DO NOTHING;
   RETURN (SELECT seen_set_complete FROM public.job_seen_set_summaries WHERE fetch_id = v_fetch);
 END;
-$function$
+$function$;
 
 revoke all on function public.record_job_seen_set_summary(jsonb) from public;
 revoke all on function public.record_job_seen_set_summary(jsonb) from anon, authenticated;
@@ -340,7 +343,7 @@ AS $function$
             where b.source_id = j.source_id
               and b.seen_at >= p_seen_cutoff
          );
-$function$
+$function$;
 
 revoke all on function public.job_purge_candidate_count(timestamp with time zone, timestamp with time zone, boolean) from public;
 revoke all on function public.job_purge_candidate_count(timestamp with time zone, timestamp with time zone, boolean) from anon, authenticated;
@@ -359,7 +362,7 @@ CREATE OR REPLACE FUNCTION public.payment_order_late_capture_ready()
  SET search_path TO 'public'
 AS $function$
   SELECT true;
-$function$
+$function$;
 
 revoke all on function public.payment_order_late_capture_ready() from public;
 revoke all on function public.payment_order_late_capture_ready() from anon, authenticated;
