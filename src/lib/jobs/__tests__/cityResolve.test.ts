@@ -89,6 +89,11 @@ describe("resolveCity: the evidence order and the honest null", () => {
     expect(resolveCity({ ...IN, location: "Indore" }).city).toBe("indore");
     expect(resolveCity({ ...IN, location: "Gurugram" }).city).toBe("gurugram");
     expect(resolveCity({ ...IN, location: "Pune" }).city).toBe("pune");
+    // The negative half this cell's name claims, and the whole reason the guard exists: a short alias sitting inside a
+    // longer word is not a hit. "Puneet" carries pune; "Goalkeeper" carries goa - the three-letter aliases are the ones
+    // most likely to collide, so both lengths are asserted.
+    expect(resolveCity({ ...IN, location: "Puneet" })).toEqual({ city: null, source: null, metro: null, status: "unresolved" });
+    expect(resolveCity({ ...IN, location: "Goalkeeper coach" })).toEqual({ city: null, source: null, metro: null, status: "unresolved" });
   });
 
   it("publishes the city list the browse and the backfill both read", () => {
