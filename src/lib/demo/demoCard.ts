@@ -11,6 +11,7 @@
 
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { displayCountry } from "@/lib/countries";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { salaryForDisplay } from "@/lib/salary/parser";
@@ -29,7 +30,7 @@ export function toDemoCard(row: any) {
   const companyLogo = companyLogoOf(row);
   return {
     id: row.id,
-    title: row.title ?? "",
+    title: cleanJobTitle(row.title ?? ""),
     company: row.company ?? "",
     company_id: row.company_id ?? null,
     companyId: row.company_id ?? null,

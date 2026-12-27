@@ -31,6 +31,7 @@ import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryT
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { negateClause } from "@/lib/jobs/clauseNegation";
 import { experienceFact } from "@/lib/jobs/jobFacts";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { sanitizeSearchQuery } from "@/lib/jobs/searchFilters";
 import { withLockedFields } from "@/lib/jobs/lockedFields";
 import { DEMO_DUMMY_SCORES, demoDummyScore } from "@/lib/demo/demoScore";
@@ -210,7 +211,7 @@ export function toMaskedCorpusCard(row: any, opts: { id: string; score: number }
   const masked: any = withLockedFields(
     {
       id: opts.id,
-      title: typeof row?.title === "string" ? row.title : "",
+      title: typeof row?.title === "string" ? cleanJobTitle(row.title) : "",
       company: "",
       company_id: null,
       companyId: null,
