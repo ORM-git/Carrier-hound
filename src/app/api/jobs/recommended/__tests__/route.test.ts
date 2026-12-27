@@ -929,10 +929,12 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
-    it("slow strict pool: plain-pool fallback inside the shared budget, 200 + x-cm-degraded, never 5xx", async () => {
-      // Owner P0 (QA, 6 Dec): a hanging personalized pool query must not stall the feed past the
-      // shared deadline. The route caps the strict wait, serves the plain pool, and marks the
-      // response degraded - it never returns a 5xx for a slow query.
+    it("a cold strict pool that hangs is retried once, and the reader gets a page rather than a degrade", async () => {
+      // Owner P0 (QA, 6 Dec): a hanging personalized pool query must not stall the feed past the shared deadline -
+      // it never returns a 5xx for a slow query. What the answer is changed on 26 Dec: a cold cache now retries the
+      // pool once, and the retry is the fast attempt because the connection is already open, so on this fixture the
+      // reader is served the strict pool instead of the plain-pool fallback. The fallback path itself - and its
+      // slow_search marking - is covered by the next cell, which hangs the retry too, and by flipReplay.test.ts.
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       // This cell covers the plain-pool path, which a capped read still takes when the cap is below the skip
       // threshold. Pinned so the cell keeps testing that branch now that the cap is derived from the tier budget.
@@ -981,25 +983,15 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         );
         const elapsed = Date.now() - started;
         expect(res.status).toBe(200); // never a 5xx for a slow query
-        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        // The retry is what answered: it is named in the timing marks, and the answer carries no degrade marker
+        // because there is nothing degraded about it.
+        expect(res.headers.get("Server-Timing"), "the cold-pool retry ran").toContain("coldpoolretry");
+        expect(res.headers.get("x-cm-degraded")).toBeNull();
         expect(res.headers.get("Server-Timing")).toContain("strict;dur=");
-        expect(res.headers.get("Server-Timing")).toContain("builder;dur=");
         const body = await res.json();
-        expect(body.degraded).toBe("pool-timeout");
-        expect(body.jobs.length).toBeGreaterThan(0); // the plain pool, not the error state
-        // A degraded answer is still a page with an ordering, so it can be continued. Measured live on production:
-        // 25 rows, hasNextPage true, no cursor - the client was told there was more and given no way to ask for it.
-        expect(body.jobs.length).toBe(body.pageSize);
-        expect(typeof body.nextCursor).toBe("string");
-        expect(body.nextCursor.length).toBeGreaterThan(0);
+        expect(body.degraded, "the retry served the pool, so nothing degraded").toBeUndefined();
+        expect(body.jobs.length).toBeGreaterThan(0); // the strict pool's rows, not the error state
         expect(elapsed).toBeLessThan(10000); // well under the client abort
-        // Owner, 14 Dec: the pool fallback that widened this list raises no banner; every row it served says so
-        // itself, with the pill the card already renders, and the page is told the same in the header and the body.
-        expect(res.headers.get("x-cm-relaxed")).toContain("slow_search");
-        expect((body as any).relaxed?.rungs).toContain("slow_search");
-        for (const job of body.jobs) {
-          expect(job.tierProvenance?.relaxations ?? []).toContain("slow_search");
-        }
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
         delete process.env.RECOMMENDED_STRICT_CAP_MS;
@@ -1029,6 +1021,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // jobs read that can settle is the one the fallback issues after the budget expires, which is what makes
       // state.reads[0] the fallback by construction rather than a guess at which of several concurrent reads
       // happened to arrive last.
+      // One hung read, then the cold-pool retry (26 Dec) is made to ERROR rather than hang: a hanging retry spends the
+      // budget the plain-pool fallback needs and the answer becomes the cheap fallback instead of the plain pool this
+      // cell is about. An errored retry rescues nothing and costs nothing.
       const STRICT_READS = 1;
       let jobsReads = 0;
       // Postgrest chaining returns a NEW builder per call, so the proxy must wrap recursively or the
@@ -1061,6 +1056,22 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // property of this test rather than of how many rows the fixture happened to return. Without that, the
       // continuation only fires when the fallback page came back short, and the read count swung between 1 and 2
       // on a busy runner - which is a test hoping for a path rather than testing it.
+      // An errored read: it settles at once with a PostgREST error, which the route reads as "no rows, no rescue".
+      const errorPage = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                Promise.resolve({ data: null, error: { message: "injected cold-pool retry failure" } }).then(onF, onR);
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? errorPage(r) : r;
+            };
+          },
+        });
       const shortPage = (b: any): any =>
         new Proxy(b, {
           get(t, p) {
@@ -1085,7 +1096,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           if (table === "jobs" || table === "jobs_public") {
             const n = jobsReads++;
             if (n < STRICT_READS) return hang(builder);
-            if (n === STRICT_READS) return shortPage(builder);
+            if (n === STRICT_READS) return errorPage(builder); // the cold-pool retry: answers, with an error
+            if (n === STRICT_READS + 1) return shortPage(builder); // the plain pool the fallback serves from
           }
           return builder;
         },
