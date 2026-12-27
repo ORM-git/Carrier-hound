@@ -5854,7 +5854,7 @@ function JobsPageInner() {
                     {isPro && !demo ? (
                       <p>Use All Filters to narrow by location, job type and work model.</p>
                     ) : (
-                      <p>Narrow this list by country, category or a search term.</p>
+                      <p>Narrow this list by category, the city box or a search term.</p>
                     )}
                     <p>Open a job to read its listed requirements before you apply.</p>
                   </section>

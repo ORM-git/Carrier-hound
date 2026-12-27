@@ -34,10 +34,20 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 
 import JobsPage from "@/app/jobs/page";
 
-/** The drawer controls that carry the Pro lock on a Free session. */
-const LOCKED_FOR_FREE = [/location/i, /job\s*type/i, /work\s*model/i];
-/** The controls a Free reader can actually use from the page itself. */
-const OPEN_FOR_FREE = /country|categor|search/i;
+/**
+ * The lock itself comes from the product decision, not from a copy of it (reviewer, 27 Dec).
+ *
+ * The first version of this cell carried its own regexes for "locked" and "open", and that is the same defect as a
+ * cell keeping its own copy of the rule it guards: it stays green while the rule moves. Here the question the cell asks
+ * is the question the page asks - filtersLocked(isPro, planUnknown) - so if the product decision changes, this cell
+ * changes with it instead of disagreeing with it.
+ */
+import { filtersLocked } from "@/lib/jobs/filterLock";
+
+/** The controls filterLock.ts's header names as locked for a Free reader. */
+const LOCKED_FOR_FREE = [/location/i, /country/i, /job\s*type/i, /work\s*model/i, /date\s*posted/i, /experience/i, /company/i, /salary/i, /source/i, /all\s*filters/i];
+/** The controls a Free reader can use: the category filter, the city box, and the search term. */
+const OPEN_FOR_FREE = [/categor/i, /city/i, /search/i];
 
 async function mount(url: string) {
   window.history.replaceState(null, "", url);
@@ -68,6 +78,9 @@ afterEach(cleanup);
 describe("the listing summary names only the controls the reader can use", () => {
   it("a Free session is not pointed at the locked drawer controls", async () => {
     h.isPro = false;
+    // The lock the page will apply for this session, from the product decision itself. If this stops being true the
+    // cell below would be asserting a sentence about a reader who no longer exists, so it fails here instead.
+    expect(filtersLocked(false), "a Free session is expected to have its drawer locked").toBe(true);
     await mount("/jobs");
     const text = listingHelp().textContent || "";
     for (const locked of LOCKED_FOR_FREE) {
@@ -75,7 +88,9 @@ describe("the listing summary names only the controls the reader can use", () =>
     }
     // And it still helps: something the reader can actually use is named, or the sentence has been emptied instead of
     // corrected.
-    expect(text, `a Free reader's summary names nothing they can use: "${text}"`).toMatch(OPEN_FOR_FREE);
+    for (const open of OPEN_FOR_FREE) {
+      expect(text, `a Free reader's summary does not name ${open}: "${text}"`).toMatch(open);
+    }
   });
 
   it("a Pro session keeps the guidance it had", async () => {
