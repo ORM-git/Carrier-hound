@@ -27,7 +27,7 @@ import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRu
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
-import { decideSourceHealthGate, annotationError } from "../src/lib/observability/sourceHealthGate";
+import { decideSourceHealthGate, annotationError, classifySourceHealthRed } from "../src/lib/observability/sourceHealthGate";
 
 const MAX_FAILURES_IN_WINDOW = 1;
 const STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_STALE_HOURS) || 12; // GitHub delivers only 2-3 of the 6 daily 4h ingest slots; healthy gaps reached 11.3h (week of 2026-11-15), so 8h false-alarmed.
@@ -410,6 +410,8 @@ async function main() {
   // window is still 2 and a degraded one is still 1 - and a newly failing target still fails a run that would
   // otherwise have passed. Its own failure to read evidence is a warning, never a verdict.
   let deadTargetAlert = false;
+  // The names the gate failed on, kept for the one line that says what kind of red this is.
+  let deadTargetQueue: string[] = [];
   try {
     const knownDead = readDeadTargetBaseline();
     const scan = await findDeadTargets(client, knownDead);
@@ -455,6 +457,7 @@ async function main() {
       // an alert that cannot be delivered is still an alert, and a run that found a dead board must not exit 0 because
       // the mail failed. Ordering it after the await put the flag in the hands of the mail route.
       deadTargetAlert = true;
+      deadTargetQueue = newDead.map((d) => d.id);
       try {
         await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
       } catch (error) {
@@ -468,10 +471,20 @@ async function main() {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`::warning::[DEAD-TARGETS-UNAVAILABLE] ${message}`);
   }
-  process.exit(decision.exitCode || (deadTargetAlert ? 1 : 0));
+  const exitCode = decision.exitCode || (deadTargetAlert ? 1 : 0);
+  // The run has to say what kind of red it is, in the run object, without a human reading the log (owner, 27 Dec): a
+  // red with named targets is a work queue, a red with none is a fault. A notice, never a verdict - the exit code above
+  // is the one the gate decided, and this only names it.
+  const red = classifySourceHealthRed({ exitCode, gateError: decision.error, deadTargetIds: deadTargetQueue });
+  if (red.line) console.log(`::notice::${red.line}`);
+  process.exit(exitCode);
 }
 
 main().catch((error) => {
-  console.error("[SOURCE-HEALTH-UNAVAILABLE]", error.message || error);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error("[SOURCE-HEALTH-UNAVAILABLE]", message);
+  // Same line as the judged path: an unavailable run is a fault with no queue, and it says so rather than leaving the
+  // reader to infer it from the absence of targets.
+  console.log(`::notice::${classifySourceHealthRed({ exitCode: 2, gateError: message, deadTargetIds: [] }).line}`);
   process.exit(2);
 });
