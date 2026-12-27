@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-27
--- Migrations Count: 160
+-- Migrations Count: 161
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -20217,34 +20217,162 @@ DROP FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]);
 
 
 -- ------------------------------------------------------------------------------
+-- Migration: 20261227c_jobs_closed_at.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261227c_jobs_closed_at.sql
+-- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+--   node scripts/record-migration.cjs 20261227c_jobs_closed_at
+--
+-- One column: when a job closed.
+--
+-- WHY. The corpus fell 15,082 active rows between 2026-12-26T23:38Z and 2026-12-27T02:10Z, ten times the
+-- rate of the hours before it, and nothing in the schema could say when those rows closed or what closed
+-- them. jobs has no updated_at; job_lifecycle_events holds six rows ever, all from 21 Dec; there is no
+-- audit trigger; and stamp_job_last_seen_on_close() sets last_seen_at from job_board_seen.seen_at, which
+-- is when the board last saw the job, not when we closed it. The transition itself was not stored.
+--
+-- WHAT THIS IS. closed_at, written by the trigger that already fires on the transition - no second
+-- trigger, and nothing else in the close path changes. The trigger's WHEN clause widens from
+-- "old true and new false" to "is distinct from", so the same trigger sees a reopen too and clears the
+-- stamp: closed_at is not null means closed now, not closed once. A row that reopens and closes again
+-- carries the later close, which is the fact a reader asking "what closed in this window" wants.
+--
+-- NO BACKFILL. Rows closed before this migration keep null, and that is the correct value: we do not know
+-- when they closed, and a date derived from last_seen_at would be a plausible number that is not the
+-- answer. null reads as "closed before we recorded closes", which is true.
+--
+-- NOT expired_at. jobs.expired_at (20261225c) is written by the expiry paths and answers a different
+-- question: when did this row become ineligible. A board drop, a cleanup sweep and a 404 all close a row
+-- without expiring it, and an expiry can be reversed by a re-fetch. This column answers "when did the row
+-- stop being active", which is the question the 15,082 rows raised.
+--
+-- COST. One timestamptz per closed row, one assignment per close. No index: the query that matters is
+-- "what closed in this window", which is a range scan a caller can add an index for when it exists.
+--
+-- PROVENANCE. Production's body was read back with pg_get_functiondef on 27 Dec 2026 and matches
+-- docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql line for line - same declare
+-- block, same null-source guard, same select keyed by source_id, same conditional update, same return
+-- null; only whitespace and the $function$ quoting differ. So this migration carries production's body,
+-- not a proposal's, and the two additions below are the only changes.
+--
+-- ACL. The body is replaced with create or replace, never dropped and recreated, so the function's ACL
+-- survives untouched: production's proacl is postgres=X/postgres | service_role=X/postgres, and
+-- has_function_privilege is false for anon and authenticated today. A drop-and-recreate would need the
+-- revoke below to come back with it, or it would re-open a function that is currently not callable by
+-- anon. The revoke is kept in this file anyway, and the service_role grant production already has is stated
+-- explicitly, so the file is correct on a fresh database and a no-op in production.
+--
+-- return null, not return new, is deliberate and unchanged: this is an AFTER trigger, the return value
+-- is ignored, and "fixing" it would make this migration look bigger than it is.
+--
+-- Rollback (manual):
+--   drop trigger if exists jobs_stamp_last_seen_on_close on public.jobs;
+--   then restore the previous function body from
+--   docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql (the body production runs today);
+--   alter table public.jobs drop column if exists closed_at;
+-- ============================================================================
+
+alter table public.jobs add column if not exists closed_at timestamptz;
+
+comment on column public.jobs.closed_at is
+  'When this row went from active to inactive, stamped by jobs_stamp_last_seen_on_close. Null means the row '
+  'is active, or it closed before 27 Dec 2026 and the transition was not recorded.';
+
+create or replace function public.stamp_job_last_seen_on_close()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_seen timestamptz;
+begin
+  if new.source_id is null then
+    return null;
+  end if;
+
+  -- A reopen clears the stamp: closed_at is not null must mean closed now. Without this the column would
+  -- answer "closed once", and a reader filtering on it would count live rows as closed.
+  if new.is_active is true then
+    update public.jobs j
+       set closed_at = null
+     where j.id = new.id
+       and j.closed_at is not null;
+    return null;
+  end if;
+
+  select b.seen_at into v_seen
+    from public.job_board_seen b
+   where b.source_id = new.source_id;
+
+  if v_seen is not null and (new.last_seen_at is null or new.last_seen_at < v_seen) then
+    update public.jobs j
+       set last_seen_at = v_seen
+     where j.id = new.id
+       and (j.last_seen_at is null or j.last_seen_at < v_seen);
+  end if;
+
+  -- The transition this trigger exists for. Unconditional: the row closed, whatever the board's clock says.
+  update public.jobs j
+     set closed_at = now()
+   where j.id = new.id;
+
+  return null;
+end;
+$$;
+
+revoke all on function public.stamp_job_last_seen_on_close() from public, anon, authenticated;
+-- Production's proacl is postgres=X/postgres | service_role=X/postgres, so service_role can execute it today. The
+-- proposed file never granted that explicitly, which means it comes from somewhere this file cannot see; stating it
+-- here makes the file correct on a database built from scratch as well as a no-op in production, where the ACL
+-- already carries it and create-or-replace preserves it.
+grant execute on function public.stamp_job_last_seen_on_close() to service_role;
+
+create or replace trigger jobs_stamp_last_seen_on_close
+  after update of is_active on public.jobs
+  for each row
+  when (old.is_active is distinct from new.is_active)
+  execute function public.stamp_job_last_seen_on_close();
+
+
+-- ------------------------------------------------------------------------------
 -- Migration: 20261227e_ingest_runs_finished_at_index.sql
 -- ------------------------------------------------------------------------------
 -- 20261227e_ingest_runs_finished_at_index.sql
 --
--- The newest completed ingest, as one index scan instead of a growing seq scan.
+-- The newest completed ingest, as one index scan instead of a growing seq scan with a sort.
 --
 -- WHAT READS IT: src/app/api/radar/route.ts decides whether the stored radar aggregate row is stale by comparing its
 -- dataAsOf with the finish of the newest completed ingest, on every request that reaches the stored row. The read is
--- src/lib/jobs/ingestFreshness.ts newestCompletedIngest():
+-- src/lib/jobs/ingestFreshness.ts newestCompletedIngest(), which is a PostgREST builder - `.select(...).in('status',
+-- ['success','warning']).order('finished_at', {ascending: false, nullsFirst: false}).limit(1)` - so the statement that
+-- actually runs is this, and this is what the index below is shaped against:
 --
 --   select finished_at, total_active, total_verified
 --     from public.ingest_runs
---    where finished_at is not null and status in ('success', 'warning')
+--    where status in ('success', 'warning')
 --    order by finished_at desc nulls last
 --    limit 1;
 --
+-- Note what it does NOT filter: there is no `finished_at is not null` clause. An earlier version of this card quoted
+-- one, which is the defect the reviewer caught - a partial index is usable only when the query's WHERE implies its
+-- predicate, so a not-null predicate here would have been dead weight on a query that cannot imply it.
+--
 -- WHAT IT COST BEFORE THIS INDEX, measured on production 27 Dec 2026 (PostgreSQL 17.6, 1,613 rows of which 1,612 carry
--- a finish):
+-- a finish), for the statement above:
 --
---   Limit (actual time=1.379..1.380 rows=1) -> Sort (top-N heapsort, 25kB) -> Seq Scan on ingest_runs
---   (actual time=0.030..1.079 rows=1594, 19 removed by filter), Buffers: shared hit=166
---   Planning 2.129 ms, Execution 1.452 ms.
+--   Limit (actual time=1.396..1.397 rows=1) -> Sort (top-N heapsort, 25kB, Sort Key: finished_at DESC NULLS LAST)
+--   -> Seq Scan on ingest_runs (actual time=0.032..1.101 rows=1595, 18 removed by filter), Buffers: shared hit=166
+--   Planning 2.662 ms, Execution 1.467 ms.
 --
--- 1.45 ms is cheap today. What makes it worth an index is the shape, not the number: it is a seq scan over the run
--- history, the history grows by roughly one row per ingest run (~48 a day), and the read now happens on every radar
--- request that reaches the stored row rather than only when something rebuilds. The partial predicate is the same
--- filter the query applies, so the index holds only completed runs and the planner can walk it backwards for the
--- ordering without a sort.
+-- 1.47 ms is cheap today. What makes it worth an index is the shape, not the number: a seq scan over the run history,
+-- plus a sort, on a history that grows about one row per ingest (~48 a day), read on every radar request that reaches
+-- the stored row rather than only when something rebuilds.
+--
+-- The declared order is DESC NULLS LAST, not the column default: an index on (finished_at desc) sorts NULLS FIRST, so
+-- it could not have served this query's ordering even if the predicate had matched. With the nulls-last order and the
+-- status predicate, the index satisfies both the filter and the ORDER BY, so the plan is an index walk with no sort.
 --
 -- NOT CONCURRENTLY, deliberately: the table is 1.6k rows, so the build is milliseconds and the SHARE lock it takes
 -- blocks writes only for that instant. CONCURRENTLY cannot run inside a transaction block, and every path this project
@@ -20252,15 +20380,15 @@ DROP FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]);
 -- build here would fail to apply rather than be safer. The policy in docs/zero-downtime-migrations.md requires
 -- CONCURRENTLY for public.jobs, which is the table whose index builds block ingest; this is not that table.
 create index if not exists ingest_runs_finished_completed_idx
-  on public.ingest_runs (finished_at desc)
-  where finished_at is not null and status in ('success', 'warning');
+  on public.ingest_runs (finished_at desc nulls last)
+  where status in ('success', 'warning');
 
 comment on index public.ingest_runs_finished_completed_idx is
-  'Newest completed ingest for the radar freshness gate (src/lib/jobs/ingestFreshness.ts). Partial on the same predicate the query uses, so the ordering is an index walk with no sort. Measured before: seq scan + top-N heapsort, 1.452 ms, 166 buffers at 1,613 rows on 27 Dec 2026.';
+  'Newest completed ingest for the radar freshness gate (src/lib/jobs/ingestFreshness.ts). Partial on the status filter the query uses and ordered DESC NULLS LAST to match its ORDER BY, so the plan is an index walk with no sort. Before it: seq scan + top-N heapsort, 1.467 ms, 166 buffers at 1,613 rows on 27 Dec 2026.';
 
 -- ============================================================================
 -- ROLLBACK (run manually in the Supabase SQL editor if this must be undone). The index is additive: dropping it
--- returns the planner to the seq scan measured above, and nothing else changes.
+-- returns the planner to the seq scan and sort measured above, and nothing else changes.
 --   drop index if exists public.ingest_runs_finished_completed_idx;
 -- ============================================================================
 
