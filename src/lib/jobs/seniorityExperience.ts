@@ -91,6 +91,62 @@ const ALTERNATIVE_OFFER = /\b(or\s+(?:an?\s+)?(?:equivalent|comparable|related|r
 // ("Operating for over 20 years, we specialize in..."), so this widens the candidate side only.
 const WORK_CONTEXT = new RegExp(String.raw`${YEAR_WORD}\s+of\s+[a-z][a-z\s/-]{0,40}?\bwork\b`, "i");
 
+/**
+ * Where the clause a years phrase sits in begins (27 Dec 2026).
+ *
+ * The company-history guard above is a guard on a SENTENCE, and a posting's opening sentence is usually about the
+ * candidate: "We are looking for a backend engineer with 5+ years of experience" states the requirement, and it read as
+ * the employer's age because `we are` is one of the history arms. The reader got no years chip and an unstated
+ * experience part for a posting that states its requirement plainly.
+ *
+ * So the guard is applied to the clause the years phrase belongs to, not to everything in the sentence. A recruiting
+ * opener or a role connector starts a new subject - what follows describes the role, not the employer - and the history
+ * arms are then tested on that clause alone. An employer noun before a "with" keeps that "with" the employer's, so
+ * "MWDN is a global IT outstaffing company with 24+ years" stays history.
+ *
+ * Measured, because a rule about text needs a size: on the archived Dec 17-18 export (807 bodies) this changes one row,
+ * and on the 2,000-row scoring fixture (1,880 bodies) five rows - 18 score cells across three frozen profiles, 9 up, 4
+ * down, 5 unchanged. The guard blocked only 2 of the export's 1,000 rows, so this is a correctness rule with a small
+ * footprint, not a rescue of a large class. The large class in the same measurement is the sentence-level requirement
+ * for the word "experience" (50 of the 77 rows that state a digit-years phrase and read as no requirement), which is a
+ * separate change with its own traps - "must be at least 18 years of age" is not a requirement.
+ */
+const CLAUSE_BOUNDARY = new RegExp(
+  String.raw`[.!?\n]` +
+    String.raw`|\b(?:looking|seeking|searching|hiring|recruiting)\s+for\b` +
+    String.raw`|\b(?:seeking|hiring|recruiting)\b` +
+    String.raw`|\b(?:requires?|required|requiring|needs?|needed|must)\b` +
+    String.raw`|\bwith\b` +
+    String.raw`|\bwho\b` +
+    String.raw`|\b(?:candidates?|applicants?|you|this role|the role|this position|the position|the job)\b`,
+  "gi"
+);
+/**
+ * An employer noun before a "with" makes that "with" the employer's: "MWDN is a global IT outstaffing company with
+ * 24+ years of experience" is the company's age, while "...a backend engineer with 5+ years" is the role's.
+ */
+const EMPLOYER_NOUN = /\b(?:company|firm|agency|studio|group|employer|business|organi[sz]ation)\b/i;
+
+/** The clause a match belongs to: from the last boundary before it, to 40 characters past its end. */
+function clauseAround(sentence: string, phrase: string): string {
+  const at = sentence.indexOf(phrase);
+  if (at < 0) return sentence;
+  let start = 0;
+  CLAUSE_BOUNDARY.lastIndex = 0;
+  let boundary: RegExpExecArray | null;
+  while ((boundary = CLAUSE_BOUNDARY.exec(sentence)) !== null) {
+    const end = boundary.index + boundary[0].length;
+    if (end > at) break;
+    if (/^with$/i.test(boundary[0]) && EMPLOYER_NOUN.test(sentence.slice(Math.max(0, boundary.index - 80), boundary.index))) {
+      // The employer's own "with": hand back the span that names it, so the guard reads the sentence as the history it
+      // is rather than as a requirement attached to the role.
+      return sentence.slice(Math.max(0, boundary.index - 80), Math.min(sentence.length, at + phrase.length + 40));
+    }
+    start = end;
+  }
+  return sentence.slice(start, Math.min(sentence.length, at + phrase.length + 40));
+}
+
 interface YearsHit { min: number | null; max: number | null; sourceText: string; start: number; end: number; alternative?: boolean }
 
 /**
@@ -156,7 +212,9 @@ function yearsHits(description: string): YearsHit[] {
       const sentence = window.split(/(?<=[.!?\n])/).find((s) => s.includes(match[0])) ?? window;
       const context = description.slice(Math.max(0, at - 24), Math.min(description.length, at + match[0].length + 60));
       if (!EXPERIENCE_WORD.test(sentence) && !WORK_CONTEXT.test(context)) continue;
-      if (COMPANY_HISTORY_WORD.test(sentence)) continue;
+      // The history arms are tested on the clause the years phrase sits in, not on the whole sentence: a recruiting
+      // opener is not an employer-age statement (see CLAUSE_BOUNDARY).
+      if (COMPANY_HISTORY_WORD.test(clauseAround(sentence, match[0]))) continue;
       const { min, max } = read(match);
       if (min === null && max === null) continue;
       if ((min !== null && (min < 0 || min > JUNK_YEARS)) || (max !== null && (max < 0 || max > JUNK_YEARS))) continue;
