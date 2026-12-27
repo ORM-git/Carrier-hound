@@ -1361,7 +1361,9 @@ function JobsPageInner() {
     // Healthcare - the page stating something untrue about the list in front of it, which is worse than a link that
     // does nothing. The pick is left unread on the demo, so the sync effect below strips the three params from the
     // address instead of publishing a filter that was never applied.
-    if (!onDemoAddress && (qJobFunctionCategory || qJobFunctionSection || qJobFunctionPill)) {
+    // Asked of the address, not of the component's state: the demo flag settles a commit later, and a dependency on it
+    // would re-run this read (and re-apply the URL) every time the demo resolved. The address is known here.
+    if (!isDemoRoute(window.location.pathname) && (qJobFunctionCategory || qJobFunctionSection || qJobFunctionPill)) {
       setSelectedJobFunction({ category: qJobFunctionCategory, section: qJobFunctionSection, pill: qJobFunctionPill });
     }
     // A stale remote=true next to Remote + Hybrid/Onsite (written by the old handlers) is not a Remote-only link.
@@ -1611,7 +1613,7 @@ function JobsPageInner() {
       // filtered, which is the #1856 shape this file already documents.
       // The same rule as the cold load, for the same reason: a Back step onto a demo address must not repaint a
       // job-function chip the demo cannot apply.
-      if (onDemoAddress) {
+      if (isDemoRoute(window.location.pathname)) {
         setSelectedJobFunction({ category: "", section: "", pill: "" });
       } else {
         setSelectedJobFunction({
