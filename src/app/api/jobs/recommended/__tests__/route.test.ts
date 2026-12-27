@@ -2118,8 +2118,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       try {
         const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
         const marks = res.headers.get("Server-Timing") || "";
-        expect(marks, "the cold-pool retry answered").toMatch(/coldpoolretry;dur=\d+;desc="ok,rows=\d+"/);
-        expect(marks, "the cheap read was never reached").not.toMatch(/cheap;dur=/);
+        // Either the retry answered, or it was skipped because the cheap fallback's slice is reserved first (27 Dec).
+        // Both are correct and they are different events, so the mark has to say which - a bare "skipped" would let a
+        // production reader confuse "no room after the fallback's slice" with "ran and failed".
+        expect(marks, "the retry ran or said why it did not").toMatch(/coldpoolretry;dur=\d+;desc="(ok,rows=\d+|skipped-for-room,\d+ms-left)"/);
         expect(res.status).not.toBe(503);
       } finally {
         restore();

@@ -2807,7 +2807,12 @@ async function getHandler(
     // deadline. It runs only when the cache MISSED (a hit that timed out is not a cold start) and only when there is
     // room left to ask; a retry that ran past the deadline would be the deadline page it was meant to prevent.
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging && poolCacheState === "miss" && !plainPoolHedge) {
-      const retryCeiling = responseDeadline - RESPONSE_ASSEMBLY_MARGIN_MS;
+      // The cheap fallback's slice is reserved BEFORE the retry is allowed to run (27 Dec 2026, main, from the cell
+      // that caught it). Without the reservation the retry spent the room the cheap read needed, so a pool that never
+      // answered answered 503 where it used to answer a page - the retry turning "try again" into "no answer", which is
+      // the failure this whole change exists to prevent. Reserved, the retry is strictly additive: it runs only with
+      // what is left after the fallback's own budget is set aside, and a retry that cannot run says so in its mark.
+      const retryCeiling = responseDeadline - RESPONSE_ASSEMBLY_MARGIN_MS - CHEAP_FALLBACK_BUDGET_MS;
       const retryRoom = retryCeiling - Date.now();
       if (retryRoom >= CONTINUATION_QUERY_FLOOR_MS) {
         const retryStart = Date.now();
@@ -2821,7 +2826,9 @@ async function getHandler(
       } else {
         // Named, not silent: a retry that was never asked for and one that was asked for and failed are different
         // diagnoses, and the reader's answer is the same either way.
-        serverTiming.push(`coldpoolretry;dur=0;desc="skipped,${Math.max(0, Math.round(retryRoom))}ms-left"`);
+        // "skipped-for-room", not a bare "skipped": a retry that was never asked for because the fallback's slice was
+        // reserved is a different event from a retry that ran and failed, and production needs to tell them apart.
+        serverTiming.push(`coldpoolretry;dur=0;desc="skipped-for-room,${Math.max(0, Math.round(retryRoom))}ms-left"`);
       }
     }
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
