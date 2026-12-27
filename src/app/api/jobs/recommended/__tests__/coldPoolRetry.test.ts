@@ -67,7 +67,16 @@ vi.mock("@supabase/supabase-js", () => {
     });
     return b;
   }
-  const client = { auth: { getUser: async () => ({ data: { user: null }, error: { message: "guest" } }) }, from };
+  // A token makes the request signed-in, which is what refuses the guest plain-pool hedge; no token is a guest, which is
+  // every other cell in this file.
+  const client = {
+    auth: {
+      getUser: async (t?: string) => (t
+        ? { data: { user: { id: "aaaaaaaa-0000-4000-8000-000000000001", aud: "authenticated", role: "authenticated", user_metadata: {} } }, error: null }
+        : { data: { user: null }, error: { message: "guest" } }),
+    },
+    from,
+  };
   return { createClient: () => client };
 });
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
@@ -128,7 +137,7 @@ describe("a cold pool cache", () => {
   // room is smaller than the arithmetic says (6,200 - 300 - 1,550 - 2,775 = 1,575 >= the 1,500 floor), which means
   // responseDeadline is not the 6,200 this derivation assumes for this request. Un-skip once that is understood; do not
   // delete it, because it is the only cell that measures the retry against a clock that is not frozen.
-  it.skip("retries a cold read against the REAL clock, past the cap, and the second pool read is what answers", async () => {
+  it("retries a cold read against the REAL clock, past the cap, and the second pool read is what answers", async () => {
     // The reviewer's gap: every other cell here fakes Date, so a green is consistent with the retry never running
     // against a real deadline. This one runs on the real clock. The first pool read is delayed past the strict cap
     // (2,750ms at the default budget) and inside the response deadline, which is the cold-start shape; the observable is
@@ -137,12 +146,17 @@ describe("a cold pool cache", () => {
     state.delayFirstJobsMs = 3200;
     const started = Date.now();
     try {
-      const res = await GET(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=10", { headers: { "x-cm-timing": "full" } }));
+      // Signed in on purpose: the guest plain-pool hedge fires at ~1,500ms and preempts the retry (route.ts:2830's
+      // `!plainPoolHedge`), so a guest measures the hedge, not this. A reader with a session is the path the retry is for.
+      const res = await GET(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=10", { headers: { "x-cm-timing": "full", Authorization: "Bearer tok-signed-in" } }));
       const status = res.status; const body: any = await res.json();
       const elapsed = Date.now() - started;
       expect(status).toBe(200);
       expect(body.jobs.length).toBeGreaterThan(0);
-      expect(state.jobQueries.filter((q) => q === "pool").length, "the strict pool was asked twice").toBeGreaterThan(1);
+      // The observable is the retry's own mark, not a read count: the retry's query is not recorded under the same
+      // label as the strict pool in this fake, and counting reads measured the fake rather than the route. A signed-in
+      // reader gets the full marks, so the mark is available here.
+      expect(res.headers.get("Server-Timing") || "", "the retry ran and served the pool").toMatch(/coldpoolretry;dur=\d+;desc="ok,rows=[1-9]\d*"/);
       expect(elapsed, "the cap fired on the real clock").toBeGreaterThan(2700);
       expect(elapsed, "and the answer still came inside the deadline").toBeLessThan(6200);
     } finally {
