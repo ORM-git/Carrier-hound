@@ -36,7 +36,7 @@ function applyOrders(rows: any[], orders: string[]) {
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
-    const q = { table, orders: [] as string[], limit: null as number | null };
+    const q = { table, orders: [] as string[], limit: null as number | null, range: null as [number, number] | null };
     let recorded = false;
     const run = () => {
       if (table.startsWith("jobs") && !recorded) { recorded = true; state.orders.push([...q.orders]); }
@@ -49,7 +49,8 @@ vi.mock("@supabase/supabase-js", () => {
       }
       const rows = (state.tables[table] || []).filter((r) => filters.every(([c, v]) => r[c] === v));
       const ordered = applyOrders(rows, q.orders);
-      return { data: q.limit ? ordered.slice(0, q.limit) : ordered, count: ordered.length, error: null };
+      const data = q.range ? ordered.slice(q.range[0], q.range[1] + 1) : q.limit ? ordered.slice(0, q.limit) : ordered;
+      return { data, count: ordered.length, error: null };
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
@@ -57,7 +58,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "select") return () => b;
         if (prop === "order") return (c: string) => (q.orders.push(c), b);
         if (prop === "limit") return (n: number) => ((q.limit = n), b);
-        if (prop === "range") return (a: number, z: number) => ((q.limit = z - a + 1), b);
+        if (prop === "range") return (a: number, z: number) => ((q.range = [a, z]), b);
         if (prop === "or") return () => b;
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
         if (["neq", "in", "is", "not", "gte", "lte", "gt", "lt"].includes(String(prop))) return () => b;
@@ -157,5 +158,20 @@ describe("two loads of the same search URL", () => {
 
     expect(afterTimeout.ids).toEqual(clean.ids);
     expect(clean.ids[0]).toBe("00000000-0000-4000-8000-000000000099"); // the older verified job leads
+  });
+
+  it("page 2 returns the second slice of the sorted corpus and shares no id with page 1", async () => {
+    const exp = applyOrders(state.tables.jobs, ["verified", "posted_at", "id"]).map((j) => j.id);
+    const getPage = async (page: number) => {
+      const r = await search(new Request(`https://x.test/api/jobs/search?sortBy=match&pageSize=5&page=${page}&eligibility=off`, {
+        headers: { Authorization: "Bearer tok-in" },
+      }));
+      return ((await r.json()).jobs || []).map((j: any) => j.id) as string[];
+    };
+    const p1Ids = await getPage(1);
+    const p2Ids = await getPage(2);
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id) => !p1Ids.includes(id))).toBe(true);
   });
 });
