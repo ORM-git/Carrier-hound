@@ -5794,7 +5794,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
   const allBodies = () => {
     state.tables.jobs = state.tables.jobs.map((j: any) => ({ ...j, description: "" }));
     state.tables.jobs_public = state.tables.jobs;
-    state.tables.job_descriptions = state.tables.jobs.map((j: any) => ({ job_id: j.id, description_text: `body-for-${j.id}` }));
+    // `description_chars` is populated the way the table is after the 27 Dec backfill. The fixture modelled the table
+    // as it stood mid-backfill - no column at all - which made every row unmeasured and every page take the text
+    // fallback, so the cells below counted two reads where the contract asks for one. The fixture was bent towards the
+    // contract, not away from it; a page whose rows all carry a length issues one read and no text.
+    state.tables.job_descriptions = state.tables.jobs.map((j: any) => ({ job_id: j.id, description_text: `body-for-${j.id}`, description_chars: `body-for-${j.id}`.length }));
   };
 
   it("every returned row is covered by the page read, and there is exactly one", async () => {
@@ -8222,7 +8226,7 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     const target = state.tables.jobs[0];
     state.tables.jobs = state.tables.jobs.map((j: any, i: number) => (i === 0 ? { ...j, description: "" } : j));
     state.tables.jobs_public = state.tables.jobs;
-    state.tables.job_descriptions = [{ job_id: target.id, description_text: body }];
+    state.tables.job_descriptions = [{ job_id: target.id, description_text: body, description_chars: body.length }];
     state.queries = [];
 
     const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
@@ -8232,7 +8236,10 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     const reads = state.descReads;
     expect(reads.length, "one read for the page, not one per row").toBe(1);
     expect(reads[0].ids, "the ids are the page's own").toContain(target.id);
-    expect(reads[0].cols).toContain("description_text");
+    // The page no longer reads the body: it reads the length, and the body is deferred to the click. Asserted in both
+    // directions, so this cannot pass on a read that fetched both columns.
+    expect(reads[0].cols).toContain("description_chars");
+    expect(reads[0].cols).not.toContain("description_text");
     // Main, 23 Dec 2026, after the first deploy: the read was issued for the POOL (up to 500 ids), never finished
     // inside its cap, and cost every Pro reader 1.1-1.3s for nothing. The page is what needs the text, so the page is
     // what the read asks for. The exact set, not a size: a pool-wide read passes any "at most a page" bound on a small
