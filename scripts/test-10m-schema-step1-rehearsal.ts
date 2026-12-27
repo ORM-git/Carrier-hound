@@ -185,7 +185,11 @@ function scopedDStatements(): string[] {
 export async function buildBaselineSchema(db: Db, kind: Baseline): Promise<string[]> {
   if (kind === "full") return applyChain(db, allMigrations().filter((f) => f !== TARGET), kind);
   // The reconstructed owner state predates #642: its unapplied 16a is not part of it (the full baseline runs it)
-  const failed = await applyChain(db, allMigrations().filter((f) => ![TARGET, D_FILE, E_FILE, F_FILE, A642_FILE].includes(f)), kind);
+  // Bounded by date, not by a list of names: every migration that sorts after 16a belongs to the world the repair
+  // creates, so applying it here asks a pre-16a schema to satisfy a post-16a one. A December migration referencing a
+  // 16a column hit exactly that (20261227v), and the next one would hit it again.
+  const reconExcluded = new Set([TARGET, D_FILE, E_FILE, F_FILE, A642_FILE]);
+  const failed = await applyChain(db, allMigrations().filter((f) => !reconExcluded.has(f) && f <= A642_FILE), kind);
   try {
     await db.exec(RECON_LIVE_COLUMNS);
     for (const s of scopedDStatements()) await db.exec(s);
