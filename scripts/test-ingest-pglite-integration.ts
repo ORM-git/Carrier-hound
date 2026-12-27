@@ -48,7 +48,9 @@ const STUBS = `
 `;
 
 type Variant = 'legacy' | 'legacy-no-verified' | 'canonical';
-type Scenario = { name: string; variant: Variant; jobs: number; existing: number; datedEvery: 1 | 2; lookupFail?: boolean };
+type Scenario = { name: string; variant: Variant; jobs: number; existing: number; datedEvery: 1 | 2; lookupFail?: boolean;
+  /** Title and body of the i-th posting, and the scoring_inputs its existing row already holds. */
+  postings?: Array<{ text: string; descriptionPlain?: string; stored?: unknown }> };
 
 const TARGET = 'example-co';
 const OLD_DISCOVERED = '2026-01-01T00:00:00.000Z';
@@ -213,7 +215,8 @@ async function child() {
     discovered_at: OLD_DISCOVERED, first_seen_at: OLD_DISCOVERED, last_seen_at: OLD_SEEN, is_active: true, status: 'active' };
   for (let i = 0; i < sc.existing; i++) {
     await seed({ ...base, source: 'lever', source_job_id: sjid(i), apply_url: applyUrl(i),
-      ...(canonical ? { source_id: i % 2 ? SOURCE_ID : null } : {}) });
+      ...(canonical ? { source_id: i % 2 ? SOURCE_ID : null } : {}),
+      ...(sc.postings?.[i].stored ? { scoring_inputs: JSON.stringify(sc.postings[i].stored) } : {}) });
   }
   // Same source_job_id text as one of our postings, but another vendor: legacy lookup is keyed on source.
   await seed({ ...base, title: 'Other vendor', source: 'greenhouse', source_job_id: sjid(1), apply_url: 'https://jobs.example/other-vendor/1' });
@@ -223,6 +226,8 @@ async function child() {
   const before = (await db.query(`SELECT row_to_json(j) AS r FROM public.jobs j ORDER BY source, source_job_id`)).rows.map((x: any) => x.r);
 
   const shimLog: ShimEntry[] = [];
+  // Every jobs write that names scoring_inputs, by posting for an insert and by row id for an update.
+  const scoringWrites: Array<{ method: string; key: string; value: unknown }> = [];
   const shim = postgrestShim(db, sc, shimLog);
   const runStart = new Date().toISOString();
   globalThis.fetch = async (input: any, init?: RequestInit) => {
@@ -232,10 +237,15 @@ async function child() {
     if (url.hostname === 'api.lever.co' && url.pathname === `/v0/postings/${TARGET}`) {
       return new Response(JSON.stringify(Array.from({ length: sc.jobs }, (_, i) => ({
         id: `j${String(i).padStart(2, '0')}`, text: `Engineer ${i}`, hostedUrl: applyUrl(i),
-        ...(i % sc.datedEvery === 0 ? { createdAt: DATED_MS } : {}) }))), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        ...(i % sc.datedEvery === 0 ? { createdAt: DATED_MS } : {}),
+        ...(sc.postings ? { text: sc.postings[i].text, descriptionPlain: sc.postings[i].descriptionPlain } : {}) }))), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (url.hostname !== 'db.example') throw new Error(`Blocked network destination ${url.hostname}`);
-    return shim(url, method, init?.body ? JSON.parse(String(init.body)) : null, new Headers(init?.headers));
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (url.pathname === '/rest/v1/jobs' && body) for (const row of Array.isArray(body) ? body : [body]) {
+      if ('scoring_inputs' in row) scoringWrites.push({ method, key: row.source_job_id ?? url.searchParams.get('id'), value: row.scoring_inputs });
+    }
+    return shim(url, method, body, new Headers(init?.headers));
   };
 
   fs.writeFileSync(path.join(root, 'sources.json'), JSON.stringify([{ id: TARGET, name: 'Example Co', type: 'lever', target: TARGET, enabled: true }]));
@@ -250,7 +260,7 @@ async function child() {
     if (done) return;
     done = true;
     const after = (await db.query(`SELECT row_to_json(j) AS r FROM public.jobs j ORDER BY source, source_job_id`)).rows.map((x: any) => x.r);
-    fs.writeFileSync(path.join(root, 'out.json'), JSON.stringify({ before, after, shimLog, runStart, sourceId: SOURCE_ID, code }));
+    fs.writeFileSync(path.join(root, 'out.json'), JSON.stringify({ before, after, shimLog, scoringWrites, runStart, sourceId: SOURCE_ID, code }));
     realExit(code);
   };
   (process as any).exit = (code?: number) => { void finish(code ?? 0); };
@@ -353,6 +363,30 @@ function parent() {
     check(`${sc.name}: no INSERT/UPSERT/UPDATE reached public.jobs`, r.jobsWrites.length === 0, r.jobsWrites);
     check(`${sc.name}: every stored row is byte-identical (no guessed inserts, no updates)`, JSON.stringify(r.out.after) === JSON.stringify(r.out.before));
     check(`${sc.name}: failure is logged`, /jobs identity lookup failed/.test(r.proc.stdout + r.proc.stderr), r.log);
+
+    // Row 65: a stored scoring value wins over the row's own text, so a value derived from no body, or from a stub, freezes
+    // the row. Each title and stub here states something: only the 60-character floor can stop its value.
+    const at = (n: number) => 'Needs 5+ years of Python and SQL experience on our data team, now.'.slice(0, n - 1) + '.';
+    const BODY = 'You will build Python services and SQL pipelines. The role needs at least 5 years of experience in a similar team, and you will work with analysts every day.';
+    const STORED = { v: 2, skills: ['Python'], requiredYearsMin: 4, from: 900 };
+    sc = { name: 'P6 scoring_inputs at the ingest write', variant: 'canonical', jobs: 5, existing: 1, datedEvery: 1, postings: [
+      { text: 'Python Engineer', stored: STORED },
+      { text: 'Python Engineer' },
+      { text: 'Python Engineer', descriptionPlain: at(59) },
+      { text: 'Python Engineer', descriptionPlain: at(60) },
+      { text: 'Python Engineer', descriptionPlain: BODY },
+    ] };
+    r = run(sc);
+    check(`${sc.name}: exit 0`, r.out.code === 0, r.log);
+    const stored = (i: number) => r.find(r.out.after, 'lever', sjid(i))[0]?.scoring_inputs;
+    const writes = (i: number) => { const id = r.find(r.out.after, 'lever', sjid(i))[0]?.id; return r.out.scoringWrites.filter((w: any) => w.key === sjid(i) || w.key === `eq.${id}`); };
+    check(`${sc.name}: a posting with no description stores no value, and no write names one`, stored(1) === null && writes(1).length === 0, [stored(1), writes(1)]);
+    check(`${sc.name}: a 59-character description stores no value, and no write names one`, stored(2) === null && writes(2).length === 0, [stored(2), writes(2)]);
+    check(`${sc.name}: a 60-character description stores a value that records 60`, stored(3)?.from === 60, stored(3));
+    check(`${sc.name}: a real description stores its skills, its years and its length`,
+      stored(4)?.from === BODY.length && stored(4)?.requiredYearsMin === 5 && JSON.stringify(stored(4)?.skills) === '["Python","SQL"]', stored(4));
+    check(`${sc.name}: that value travels in the row's own insert, not in a later update`, writes(4).length === 1 && writes(4)[0].method === 'POST', writes(4));
+    check(`${sc.name}: an existing row's value survives a visit with no description`, stored(0)?.from === STORED.from && writes(0).length === 0, [stored(0), writes(0)]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 
   console.log('\n| scenario | rows before | rows after | jobs insert | jobs upsert (target:status:rows) | jobs update | jobs write errors | exit |\n|---|---|---|---|---|---|---|---|');
