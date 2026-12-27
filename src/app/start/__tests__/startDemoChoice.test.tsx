@@ -246,3 +246,40 @@ describe("View demo carries the destination the reader signed in for", () => {
     expect(carriedDemoReturn(), "the destination survives the choice").toBe("/profile");
   });
 });
+
+// Setup comes before payment since 27 Dec 2026 (owner: "Matches setup pehele"), and the chooser said the reverse.
+describe("the chooser says what its buttons do", () => {
+  const card = async () => (await screen.findByTestId("start-signup")).closest(".rounded-3xl")!;
+
+  it("tells the reader that setup comes first, then the plan", async () => {
+    render(<StartPage />);
+    expect((await card()).querySelector("p")!.textContent).toBe(
+      "Your account is ready. Set up your matches first, then pick a plan to unlock the full feed. Or look around the demo first, without one.",
+    );
+  });
+
+  it("keeps its heading", async () => {
+    render(<StartPage />);
+    expect((await card()).querySelector("h1")!.textContent).toBe("How do you want to start?");
+  });
+
+  it("keeps its two buttons, in order", async () => {
+    render(<StartPage />);
+    expect(Array.from((await card()).querySelectorAll("button"), (button) => button.textContent)).toEqual(["See plans", "View demo"]);
+  });
+
+  it("holds one heading, one paragraph and two buttons, and no other text", async () => {
+    render(<StartPage />);
+    const el = await card();
+    expect(["h1,h2,h3,h4", "p", "button"].map((tag) => el.querySelectorAll(tag).length)).toEqual([1, 1, 2]);
+    const text = Array.from(el.querySelectorAll("h1,p,button"), (part) => part.textContent).join("");
+    expect(document.body.textContent).toBe(text);
+  });
+
+  it("opens the demo and remembers where the reader was going", async () => {
+    render(<StartPage />);
+    fireEvent.click(await screen.findByTestId("start-demo"));
+    expect(nav.push.mock.calls).toEqual([["/demo"]]);
+    expect(carriedDemoReturn()).toBe("/settings");
+  });
+});
