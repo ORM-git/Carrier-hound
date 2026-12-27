@@ -119,8 +119,11 @@ describe("the request deadline bounds the request", () => {
     // fresh 800. The header carries that number (it is the deadline's own span on this path), so the claim is checked
     // against the instrument rather than inferred from a wall clock that now includes the allowance.
     // The shape has to be the deadline answer's, or the number below is a span from some other path entirely. With
-    // nothing answering at all, that answer is the empty one.
-    expect(res.headers.get("x-cm-degraded")).toBe("deadline-empty");
+    // nothing answering at all, that answer is the TIMED-OUT one (27 Dec 2026): this cell used to assert
+    // `deadline-empty` here, which is the claim the change of that date removed - a read that never returned is not a
+    // table with nothing in it, and the two now carry different names. The fixture is unchanged; only the name it
+    // expects is, because the old name was the defect this cell happened to pin.
+    expect(res.headers.get("x-cm-degraded")).toBe("deadline-read-timeout");
     // The deadline answer says who it was for as well (owner report, 21 Dec): this request carries no bearer, so it
     // is a guest answer, and a lane reading this page can now tell that from an unscored signed-in page - the two
     // look identical on screen and were confused for each other three times in one day.
