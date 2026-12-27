@@ -621,9 +621,15 @@ export function orderSliceByVisitAge<T extends { id: string }>(
 }
 
 /**
- * Wall-clock ceiling for the source loop, in minutes. The job timeout is 120 minutes and the run still has to write
- * what it fetched, record coverage and clean up, so the default leaves 20 minutes for that. The deadline never
- * interrupts a source that has started: it only stops the next one from starting.
+ * Wall-clock ceiling for the source loop, in minutes. The job's hard timeout is 140 minutes (`.github/workflows/
+ * ingest.yml`, both jobs) and the workflow sets this to 110, so 30 minutes remain after the deadline to write what was
+ * fetched, record coverage and clean up; this default of 100 leaves 40. The deadline never interrupts a source that
+ * has started: it only stops the next one from starting.
+ *
+ * 27 Dec 2026: this said "the job timeout is 120 minutes ... leaves 20 minutes". The timeout moved to 140 and the
+ * comment did not, so it understated the headroom by 20 minutes - and a stale headroom figure is how a later change
+ * concludes the margin is bigger than it is. Measured on run 52055747904: the shard job ran 04:45:17-06:38:01,
+ * 112m44s, 2.7 minutes past its deadline; the workflow read 140.2 minutes only because 27 of them were queue.
  */
 const RUN_DEADLINE_MINUTES = (() => {
   const raw = Number.parseInt(process.env.INGEST_RUN_DEADLINE_MINUTES ?? '', 10);
@@ -633,9 +639,9 @@ const RUN_DEADLINE_MINUTES = (() => {
 /**
  * How long after the source deadline the watchdog writes the row, in minutes (22 Dec). The deadline only stops the
  * NEXT source from starting - a source already in flight is fetched, written and counted (see processSource) - so a run
- * that passes it is late, not hung. The job timeout is 120 minutes and the deadline is 100, so ten minutes past the
- * deadline is the last moment a write still lands before the process is killed, and it leaves a run that is only late
- * to record its own status first.
+ * that passes it is late, not hung. The job's hard timeout is 140 minutes and the workflow sets the deadline to 110, so
+ * this grace lands the watchdog at 120 - twenty minutes before the process can be killed - and it leaves a run that is
+ * only late to record its own status first.
  */
 const RUN_WATCHDOG_GRACE_MINUTES = (() => {
   const raw = Number.parseInt(process.env.INGEST_RUN_WATCHDOG_GRACE_MINUTES ?? '', 10);
