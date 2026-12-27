@@ -1,5 +1,6 @@
 import { CandidateProfile, ExtractedFact, ParsedResumeResult, WorkExperienceItem, EducationItem } from "./types";
 import { placeName } from "@/lib/geo/placeName";
+import { findLocationLine } from "./locationLine";
 import {
   sanitizeCandidateProfile,
   sanitizeDownloadFilename,
@@ -686,7 +687,8 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
   // Row 34, 20 Dec: the heuristic above matches a title-cased comma pair, and a resume with no place in it yielded
   // "Python, SQL" from its skills line. This is the parser the Resume page uses; the onboarding parser has checked
   // the shape since 11 Dec. Same rule, one implementation (src/lib/geo/placeName.ts).
-  location = placeName(location) || "";
+  // Row 212: the location line first, as onboarding reads it, so one document gives one location on both doors.
+  location = findLocationLine(lines)?.place || placeName(location) || "";
 
   if (location) {
     facts.push({
