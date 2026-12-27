@@ -48,6 +48,12 @@ on:
       - "Scheduler probe (throwaway)"
     types:
       - completed
+  schedule:
+    # Daily sweep (27 Dec 2026). The per-day issue is the record and it stays - it carries that day's failure count and
+    # its last error. Nothing ever closed one, so 107 were open with about five a day being added. The sweep closes a
+    # day's issue only when its workflow's latest completed run succeeded: no completed run and a latest run that
+    # failed or was cancelled both leave it open, because "no verdict" and "recovered" must not look the same.
+    - cron: '47 5 * * *'
 
 permissions:
   contents: read
@@ -57,7 +63,7 @@ jobs:
   alert-on-cron-failure:
     name: Alert on Cron Failure
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    if: ${{ github.event_name == 'schedule' || github.event.workflow_run.conclusion == 'failure' }}
     timeout-minutes: 5
 
     steps:

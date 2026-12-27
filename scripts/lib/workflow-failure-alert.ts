@@ -320,3 +320,116 @@ export async function processWorkflowAlert(
     messageHeldUntil,
   };
 }
+
+/**
+ * The daily sweep (27 Dec 2026): the pile, not the alert.
+ *
+ * One deduped issue per workflow per day is the right record - it carries that day's failure count and its last error -
+ * but nothing ever closed one. 107 were open when this was written, about five a day were being added, and a record
+ * that only grows stops being read within a week; then the one failure that matters arrives in a stream of a hundred
+ * that did not.
+ *
+ * The sweep reads the open `Cron failure: <workflow> <date>` issues, asks each workflow for its latest completed run,
+ * and closes a day's issue only when that run succeeded. The asymmetry is the point: closing an issue says "this
+ * recovered", so it must never be written on a guess. No completed run is not recovery. A latest run that failed, was
+ * cancelled, timed out or needs action is not recovery either. Only `success` closes; everything else leaves the issue
+ * open and says why.
+ */
+export interface SweepIssue {
+  number: number;
+  title: string;
+  workflowName: string;
+  date: string;
+}
+
+/** A completed run of a workflow. Queued and in-progress runs are not a verdict and never reach here. */
+export interface CompletedRun {
+  createdAt: string;
+  conclusion: string | null;
+}
+
+export interface CronFailureSweepPlan {
+  close: Array<SweepIssue & { evidence: string }>;
+  keep: Array<SweepIssue & { reason: string }>;
+}
+
+/** Parse `Cron failure: <workflow> <YYYY-MM-DD>`. A title that does not match is not ours and is left alone. */
+export function parseCronFailureTitle(title: string): { workflowName: string; date: string } | null {
+  const match = /^Cron failure: (.+) (\d{4}-\d{2}-\d{2})$/.exec(String(title).trim());
+  if (!match) return null;
+  return { workflowName: match[1], date: match[2] };
+}
+
+/**
+ * Decide which open cron-failure issues describe a condition that is no longer true.
+ *
+ * `latestRunByWorkflow` holds the newest completed run per workflow name, or null when the workflow has no completed
+ * run at all - including a name that no longer exists, which has no verdict rather than a clean bill of health.
+ */
+/**
+ * The instant the issue says its workflow last failed.
+ *
+ * The body carries `- **Last failure**: <iso> - <url>`; a title-only fallback uses the end of the day the title names, so
+ * an older issue with no body still gets a usable boundary rather than being closed on a guess.
+ */
+export function issueFailureAt(title: string, body: string | undefined): string | null {
+  const fromBody = /\*\*Last failure\*\*:\s*([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z)/.exec(String(body || ""));
+  if (fromBody) return fromBody[1];
+  const parsed = parseCronFailureTitle(title);
+  return parsed ? `${parsed.date}T23:59:59Z` : null;
+}
+
+/** Conclusions that are a verdict about the workflow. A cancellation is not one: it says the run stopped, not how. */
+const VERDICT_CONCLUSIONS = new Set(["success", "failure"]);
+
+/**
+ * Decide which open cron-failure issues describe a condition that is no longer true.
+ *
+ * The rule is "a completed run succeeded after the failure this issue names", not "the newest thing is green". An
+ * intervening cancellation does not un-recover a workflow that succeeded - the sixteen Security & Secret Scanning
+ * issues were exactly that shape on 27 Dec: success at 04:13:05Z, then a concurrency cancellation at 04:22:19Z - and
+ * the question the issue asks is whether the condition is still true, not what the last run's status happened to be.
+ *
+ * The guard the other way is just as hard: no completed run at all is no verdict and never closes, and a run that
+ * failed after the issue's last failure keeps it open, because that is the condition still being true.
+ */
+export function planCronFailureSweep(
+  issues: Array<{ number: number; title: string; body?: string }>,
+  completedRunsByWorkflow: Map<string, CompletedRun[]>
+): CronFailureSweepPlan {
+  const plan: CronFailureSweepPlan = { close: [], keep: [] };
+  for (const issue of issues) {
+    const parsed = parseCronFailureTitle(issue.title);
+    if (!parsed) continue;
+    const entry: SweepIssue = { number: issue.number, title: issue.title, ...parsed };
+    const failureAt = issueFailureAt(issue.title, issue.body);
+    const runs = completedRunsByWorkflow.get(parsed.workflowName) || [];
+    if (runs.length === 0) {
+      plan.keep.push({ ...entry, reason: "no completed run to judge" });
+      continue;
+    }
+    // Newest first. Cancellations and other non-verdicts are skipped rather than read as an outcome.
+    const verdict = runs.find((run) => VERDICT_CONCLUSIONS.has(String(run.conclusion)));
+    if (!verdict) {
+      plan.keep.push({
+        ...entry,
+        reason: `no completed run reached a verdict (newest was ${runs[0].conclusion ?? "without a conclusion"})`,
+      });
+      continue;
+    }
+    const verdictAt = Date.parse(verdict.createdAt);
+    const failedAt = failureAt ? Date.parse(failureAt) : NaN;
+    if (verdict.conclusion === "success" && Number.isFinite(verdictAt) && (!Number.isFinite(failedAt) || verdictAt > failedAt)) {
+      plan.close.push({ ...entry, evidence: `it succeeded after that failure (run of ${verdict.createdAt})` });
+      continue;
+    }
+    plan.keep.push({
+      ...entry,
+      reason:
+        verdict.conclusion === "success"
+          ? `the newest verdict (${verdict.createdAt}) succeeded but is not after the failure this issue names`
+          : `the newest verdict (${verdict.createdAt}) failed`,
+    });
+  }
+  return plan;
+}

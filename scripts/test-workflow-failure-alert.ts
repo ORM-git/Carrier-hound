@@ -20,8 +20,12 @@ import {
   buildSentryAlertMessage,
   buildIssuePayload,
   processWorkflowAlert,
+  parseCronFailureTitle,
+  planCronFailureSweep,
+  issueFailureAt,
   WorkflowRunEvent,
   ExistingIssueSummary,
+  CompletedRun,
 } from "./lib/workflow-failure-alert";
 
 let passed = 0;
@@ -298,7 +302,11 @@ async function runBehavioralTests(): Promise<void> {
   check(yamlContent.includes("Daily Early-Access Signup Digest Cron"), "workflow monitors Daily Early-Access Signup Digest Cron");
   check(yamlContent.includes("Scaled Job Ingestion & Cleanup Pipeline"), "workflow monitors Scaled Job Ingestion & Cleanup Pipeline");
   check(yamlContent.includes("Source Health Monitoring"), "workflow monitors Source Health Monitoring");
-  check(yamlContent.includes("conclusion == 'failure'"), "workflow guards on conclusion == 'failure'");
+  check(yamlContent.includes("schedule:"), "workflow also runs the scheduled sweep");
+  check(
+    yamlContent.includes("github.event_name == 'schedule' || github.event.workflow_run.conclusion == 'failure'"),
+    "workflow runs on a failure or on the scheduled sweep, and on nothing else"
+  );
   check(yamlContent.includes("issues: write"), "workflow requests issues: write permission");
   check(yamlContent.includes("npx tsx scripts/workflow-failure-alert.ts"), "workflow executes scripts/workflow-failure-alert.ts");
 
@@ -309,6 +317,103 @@ async function runBehavioralTests(): Promise<void> {
   check(wrongKey === expectedKey, "key matches expectation");
   const negativeControlCheck = wrongKey === "Cron failure: Weekly Retention Purge Cron 2026-11-09";
   check(!negativeControlCheck, "negative control: wrong date correctly evaluated as false");
+
+  // --- 8. Daily sweep (27 Dec 2026) ---
+  console.log("\n8. Cron Failure Sweep Tests");
+  check(
+    parseCronFailureTitle("Cron failure: Source Health Monitoring 2026-12-26")?.workflowName === "Source Health Monitoring",
+    "sweep parses the workflow name out of a cron-failure title"
+  );
+  check(
+    parseCronFailureTitle("Cron failure: Source Health Monitoring 2026-12-26")?.date === "2026-12-26",
+    "sweep parses the date out of a cron-failure title"
+  );
+  check(
+    parseCronFailureTitle("Cron Failure Visibility Alert fires on every PR push, so it is noise by construction") === null,
+    "sweep leaves alone a title that is not a cron-failure issue"
+  );
+  check(parseCronFailureTitle("Cron failure: Source Health Monitoring") === null, "sweep leaves alone a title with no date");
+
+  const failureLine = "- **Last failure**: 2026-12-26T10:00:00Z - https://example/run";
+  const sweepIssues = [
+    { number: 1, title: "Cron failure: Recovered Cron 2026-12-26", body: failureLine },
+    { number: 2, title: "Cron failure: Failing Cron 2026-12-26", body: failureLine },
+    { number: 3, title: "Cron failure: Cancelled Cron 2026-12-26", body: failureLine },
+    { number: 4, title: "Cron failure: Vanished Cron 2026-12-26", body: failureLine },
+    { number: 5, title: "Cron failure: Silent Cron 2026-12-26", body: failureLine },
+    { number: 6, title: "Cron failure: Relapsed Cron 2026-12-26", body: failureLine },
+  ];
+  const sweepRuns = new Map<string, CompletedRun[]>([
+    // Succeeded after the failure the issue names.
+    [
+      "Recovered Cron",
+      [
+        { createdAt: "2026-12-27T02:17:53Z", conclusion: "success" },
+        { createdAt: "2026-12-26T09:00:00Z", conclusion: "failure" },
+      ],
+    ],
+    // Still failing.
+    ["Failing Cron", [{ createdAt: "2026-12-27T04:00:00Z", conclusion: "failure" }]],
+    // The Security & Secret Scanning shape on 27 Dec: success at 04:13:05Z, then a concurrency cancellation at
+    // 04:22:19Z. The cancellation is not a verdict and must not un-recover the success underneath it.
+    [
+      "Cancelled Cron",
+      [
+        { createdAt: "2026-12-27T04:22:19Z", conclusion: "cancelled" },
+        { createdAt: "2026-12-27T04:13:05Z", conclusion: "success" },
+      ],
+    ],
+    // A name no workflow carries any more: no completed run, so no verdict.
+    ["Vanished Cron", []],
+    // Only cancellations, no verdict at all.
+    ["Silent Cron", [{ createdAt: "2026-12-26T12:00:00Z", conclusion: "cancelled" }]],
+    // Recovered, then failed again: the condition is true again, so the issue stays open.
+    [
+      "Relapsed Cron",
+      [
+        { createdAt: "2026-12-26T20:00:00Z", conclusion: "failure" },
+        { createdAt: "2026-12-26T15:00:00Z", conclusion: "success" },
+      ],
+    ],
+  ]);
+  const sweepPlan = planCronFailureSweep(sweepIssues, sweepRuns);
+  check(
+    sweepPlan.close.length === 2 && sweepPlan.close.some((c) => c.number === 1) && sweepPlan.close.some((c) => c.number === 3),
+    "a success after the failure closes it, and an intervening cancellation does not undo that"
+  );
+  check(
+    (sweepPlan.close.find((c) => c.number === 3)?.evidence || "").includes("2026-12-27T04:13:05Z"),
+    "the close comment names the run that proves it recovered"
+  );
+  check(
+    sweepPlan.keep.some((kept) => kept.number === 2 && /failed/.test(kept.reason)),
+    "a newest verdict that failed keeps the issue and says why"
+  );
+  check(
+    sweepPlan.keep.some((kept) => kept.number === 4 && /no completed run/.test(kept.reason)),
+    "a workflow that no longer exists keeps its issue - no verdict is not recovery"
+  );
+  check(
+    sweepPlan.keep.some((kept) => kept.number === 5 && /reached a verdict/.test(kept.reason)),
+    "a workflow with only cancellations keeps its issue - a cancellation is not a verdict"
+  );
+  check(
+    sweepPlan.keep.some((kept) => kept.number === 6 && /failed/.test(kept.reason)),
+    "a workflow that recovered and then failed again keeps its issue"
+  );
+  check(
+    sweepPlan.close.length + sweepPlan.keep.length === sweepIssues.length,
+    "every parsed issue is either closed or kept, and none is silently dropped"
+  );
+  check(
+    issueFailureAt("Cron failure: X Cron 2026-12-26", "- **Last failure**: 2026-12-26T18:02:23.974Z - url") ===
+      "2026-12-26T18:02:23.974Z",
+    "the issue's own last-failure timestamp is the boundary, not the title's date"
+  );
+  check(
+    issueFailureAt("Cron failure: X Cron 2026-12-26", undefined) === "2026-12-26T23:59:59Z",
+    "an issue with no body falls back to the end of the day its title names"
+  );
 }
 
 runBehavioralTests()
