@@ -2149,7 +2149,12 @@ async function getHandler(
       400,
       Math.min(
         parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || String(TIER_BUDGET_MS), 10) || TIER_BUDGET_MS,
-        TOTAL_QUERY_BUDGET_MS - RESPONSE_ASSEMBLY_MARGIN_MS - CONTINUATION_QUERY_FLOOR_MS - CHEAP_FALLBACK_BUDGET_MS,
+        // The retry floor plus a small headroom: the cap cuts the read, but the request has already spent a few
+        // milliseconds more than the cap by the time the retry's room is measured (measured 2,870ms elapsed against a
+        // 2,850ms cap in route.test.ts:8499), so a cap that lands the remainder EXACTLY on the floor is skipped for a
+        // handful of milliseconds. The comparison itself is inclusive (`retryRoom >= CONTINUATION_QUERY_FLOOR_MS`); the
+        // headroom is what makes that inclusive comparison reachable.
+        TOTAL_QUERY_BUDGET_MS - RESPONSE_ASSEMBLY_MARGIN_MS - CONTINUATION_QUERY_FLOOR_MS - CHEAP_FALLBACK_BUDGET_MS - 100,
       ),
     );
     STRICT_SLOW_MS = strictCapMs({ ceilingMs: STRICT_CAP_CEILING_MS, tierBudgetMs: TIER_BUDGET_MS });

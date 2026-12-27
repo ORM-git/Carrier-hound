@@ -8503,7 +8503,12 @@ describe("row 187: a slow pool read serves the healthy page, not another one", (
     const started = Date.now();
     const late = await ask("tok-pro-with-answers");
     expect(late.status).toBe(200);
-    expect(late.degraded).toBe("pool-timeout-fallback");
+    // No marker, because the cold-pool retry answered: a pool that is slow ONCE is now retried inside the request's
+    // own room, and the reader gets the pool's page rather than the cheap fallback's. This cell used to assert
+    // "pool-timeout-fallback" - that was true when a single slow read ended at the cheap read, and it stopped being
+    // true when the retry was given the room to run (27 Dec). The claims that matter are unchanged: a page, rows, and
+    // inside the deadline.
+    expect(late.degraded).toBeNull();
     expect(late.ids.length).toBeGreaterThan(0);
     // Inside the request's own 6.5s deadline, so the wait never turns this page into the deadline page.
     expect(Date.now() - started).toBeLessThan(6200);
