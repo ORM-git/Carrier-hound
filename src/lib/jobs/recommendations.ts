@@ -329,7 +329,7 @@ export interface ScoreOptions {
    * Which scorer to run. Absent means the current one (MATCH_SCORE_VERSION). 15 exists so the same row can be scored
    * by the scorer it replaces as well, for the shadow line below - not for a response path.
    */
-  scorerVersion?: 15 | 16 | 17 | 18;
+  scorerVersion?: 15 | 16 | 17 | 18 | 19;
   /** The request's shadow sample, when this row is one of the rows it sampled. Absent on every other call. */
   shadow?: ScoreShadow;
   /** This row's position in the request's rows, which is what the shadow samples on. */
@@ -589,7 +589,7 @@ export function seniorityFraction(gap: number): number {
  * never been safe to flip: a lean row clears the description, and without this the scorer would have lost the skills with
  * it. extractSkillsFromJob not being called from here is the root of row 2, not a missing query.
  */
-function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 | 17 | 18 = 16): string[] {
+function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 | 17 | 18 | 19 = 16): string[] {
   const clean = (list: unknown): string[] =>
     Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
   if (job.lean === true && Array.isArray(job.evidencedSkills)) return clean(job.evidencedSkills);
@@ -614,7 +614,7 @@ function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 | 17
 
 /** 1. Skills: resume skills vs the job's listed skills, else the skills the posting evidences, else a mention in the
  *  title/description. */
-function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 | 17 | 18 = 16): ResumePartResult {
+function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 | 17 | 18 | 19 = 16): ResumePartResult {
   // 15 compared skillKey only, which is why ReactJS covered none of React (7.2 case 1).
   const matchKey = scorerVersion === 15 ? skillKey : skillMatchKey;
   if (!resume || resume.skills.length === 0) {
@@ -744,7 +744,7 @@ function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume |
 }
 
 /** 3. Seniority: the level your resume's titles imply vs the level this job's title implies. */
-function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 | 17 | 18 = 16): ResumePartResult {
+function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 | 17 | 18 | 19 = 16): ResumePartResult {
   const mine = scorerVersion === 15 ? resumeTitleLevelV15(resume) : resumeTitleLevel(resume);
   if (mine === null) {
     return notStated("Your resume's titles do not state a level", "resume");
@@ -1339,7 +1339,7 @@ export function scoreJobRecommendation(
   // request's summary line, and an individual line is written only where the two differ. Callers that ask for a
   // specific version (the shadow itself) never recurse.
   if (opts?.scorerVersion === undefined && opts?.shadow && opts.shadow.takes(opts.shadowIndex ?? -1)) {
-    const previous = scorePrepared(job, prepared, now, { ...opts, scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 | 16 | 17 | 18 });
+    const previous = scorePrepared(job, prepared, now, { ...opts, scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 | 16 | 17 | 18 | 19 });
     opts.shadow.record(result.score, previous.score);
     if (result.score !== previous.score) logScoreVersionPair(job, result.score, previous.score);
   }
@@ -1551,7 +1551,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   //
   // The saved preferences no longer contribute: he rejected Role / Job type / Location on the live page. They stay as the feed's
   // filters, and the eligibility rules above (seniority, country, salary, relevance) still decide which rows are offered at all.
-  const scorerVersion: 15 | 16 | 17 | 18 = opts?.scorerVersion ?? (MATCH_SCORE_VERSION as 15 | 16 | 17 | 18);
+  const scorerVersion: 15 | 16 | 17 | 18 | 19 = opts?.scorerVersion ?? (MATCH_SCORE_VERSION as 15 | 16 | 17 | 18 | 19);
   const skillsPart = resumeSkillsPart(job, p.resume, scorerVersion);
   const experiencePart = resumeExperiencePart(job, p.resume);
   const seniorityPart = resumeSeniorityPart(job, p.resume, scorerVersion);
@@ -1625,7 +1625,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // 18: a skill that matches must not cost points. A partly matched list lowers this mix, and the mix sets the credit of
   // the silent parts, so a job could score below the same job with no list. The mix is held at the point where they tie.
   const skillPoints = skillsPart.stated ? SCORE_PART_WEIGHTS.skills * Math.min(1, skillsPart.points / SCORE_PART_MAX.skills) : 0;
-  const skillsMatched = scorerVersion === 18 && skillPoints > 0;
+  const skillsMatched = scorerVersion >= 18 && skillPoints > 0;
   const otherWeight = parts.reduce((n, x) => n + (x.key !== "skills" && x.part.stated ? x.weight : 0), 0);
   if (skillsMatched && otherWeight > 0 && unmeasuredCredit > 0) {
     measuredMix = Math.max(measuredMix, (statedPoints - skillPoints) / otherWeight - skillPoints / unmeasuredCredit);
