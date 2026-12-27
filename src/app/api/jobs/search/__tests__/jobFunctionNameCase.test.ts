@@ -24,6 +24,7 @@ vi.mock("@supabase/supabase-js", () => {
     const preds: Array<(r: any) => boolean> = [];
     const ins: Array<{ col: string; values: unknown[] }> = [];
     let limit: number | null = null;
+    let range: [number, number] | null = null;
     const orders: Array<{ col: string; asc: boolean }> = [];
     const record = { table, cols: "", ins, limit: null as number | null };
     const run = () => {
@@ -37,7 +38,8 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
-      if (limit !== null) data = data.slice(0, limit);
+      if (range !== null) data = data.slice(range[0], range[1] + 1);
+      else if (limit !== null) data = data.slice(0, limit);
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
@@ -57,7 +59,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "not") return (c: string, op: string, v: string) => (preds.push((r) => !(op === "ilike" && String(r[c] ?? "").toLowerCase().includes(v.replace(/^%|%$/g, "").toLowerCase()))), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
-        if (prop === "range") return (f: number, t: number) => ((limit = t - f + 1), b);
+        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), (limit = t - f + 1), b);
         if (prop === "limit") return (n: number) => ((limit = n), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
         return () => b;
@@ -236,5 +238,24 @@ describe("a category that the taxonomy does not have is refused by name", () => 
     for (const name of canonicalJobFunctionNames().categories.values()) {
       expect((await get(`jobFunctionCategory=${encodeURIComponent(name)}`)).status, name).toBe(200);
     }
+  });
+
+  it("page 2 returns the second slice of the sorted category rows and shares no id with page 1", async () => {
+    const products = Array.from({ length: 12 }, (_, i) =>
+      mk(`00000000-0000-4000-8000-0000000004${String(i).padStart(2, "0")}`, {
+        title: `Product Manager ${i}`, category: "product", job_function_category: "Product", job_function_section: "Product Management",
+        company: `Co ${i}`, company_id: `co_p${i}`,
+        posted_at: new Date(NOW - i * 60_000).toISOString(),
+        created_at: new Date(NOW - i * 60_000).toISOString(),
+      })
+    );
+    state.tables.jobs = products;
+    state.tables.jobs_public = products;
+    const exp = products.map((p) => p.id);
+    const p1Ids = ((await (await get("pageSize=5&page=1&sortBy=newest&jobFunctionCategory=product")).json()).jobs || []).map((j: any) => String(j.id));
+    const p2Ids = ((await (await get("pageSize=5&page=2&sortBy=newest&jobFunctionCategory=product")).json()).jobs || []).map((j: any) => String(j.id));
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
   });
 });
