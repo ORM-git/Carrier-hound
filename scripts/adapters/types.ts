@@ -12,6 +12,11 @@ export interface AdapterFetchReport {
   /** Where a cursor visit started and stopped (26 Dec 2026). Absent for every visit that ran without a cursor. */
   cursor?: CursorVisitReport;
   /**
+   * Rows the response carried but the board does not list (`isListed: false`), so their absence is not a fetch gap.
+   * Counted separately from what the adapter dropped on purpose for a bad row, which IS a gap (23 Dec).
+   */
+  unlistedRows?: number;
+  /**
    * source_job_ids whose body this fetch obtained with a request of its own (a per-posting detail GET). The pipeline
    * compares this with what it managed to write, so a body that was paid for and then dropped is counted rather than
    * disappearing into "fetched". Adapters whose list response already carries the body do not set it: nothing extra
