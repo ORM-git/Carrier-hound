@@ -101,8 +101,11 @@ export async function GET(req: Request) {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
-    const missing = [!supabaseUrl && "NEXT_PUBLIC_SUPABASE_URL", !serviceKey && "SUPABASE_SERVICE_ROLE_KEY"].filter(Boolean);
-    log.error({ event: "radar.credentials_missing", missing }, "radar route cannot build its client: a required variable is unset");
+    const missing = [
+      !supabaseUrl ? "NEXT_PUBLIC_SUPABASE_URL" : null,
+      !serviceKey ? "SUPABASE_SERVICE_ROLE_KEY" : null,
+    ].filter((name): name is string => name !== null);
+    log.error("radar route cannot build its client: a required variable is unset", { event: "radar.credentials_missing", missing });
     return NextResponse.json(
       { error: `Supabase credentials not configured: ${missing.join(", ")} is not set` },
       { status: 500 }
