@@ -17,7 +17,7 @@ afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failJobsQueryNo: 0, hangJobsQueryNo: 0,
   // A jobs read that answers late, so the route's own "is the strict pool slow" arithmetic can be exercised.
-  slowJobsQueryNo: 0, slowMs: 0, failJobsFrom: 0,
+  slowJobsQueryNo: 0, slowMs: 0, failJobsFrom: 0, failLeanTextRead: false,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -30,8 +30,10 @@ vi.mock("@supabase/supabase-js", () => {
     // Recognised by its select list, not by the builder method: since 19 Dec it is an `.in("id", [...])` read, and the
     // method is now the same one the page's by-id read uses.
     let isCompanyMarkRead = false;
+    let isLeanTextRead = false;
     const run = () => {
       if (table.startsWith("jobs")) {
+        if (state.failLeanTextRead && isLeanTextRead) return { data: null, error: { message: "injected lean text read failure", code: "57014" } };
         state.jobQueries += 1;
         if (!isCompanyMarkRead) state.poolQueries += 1;
         if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
@@ -65,7 +67,11 @@ vi.mock("@supabase/supabase-js", () => {
             return settled.then(res, rej);
           };
         }
-        if (prop === "select") return (cols: string) => ((isCompanyMarkRead = isCompanyMarkRead || isCompanyMark(cols)), b);
+        if (prop === "select") return (cols: string) => (
+          (isCompanyMarkRead = isCompanyMarkRead || isCompanyMark(cols)),
+          (isLeanTextRead = isLeanTextRead || cols.trim() === "id, description"),
+          b
+        );
         if (prop === "eq") return (c: string, v: unknown) => ((isCompanyMarkRead = isCompanyMarkRead || c === "id"), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
@@ -181,6 +187,7 @@ beforeEach(() => {
   state.slowJobsQueryNo = 0;
   state.slowMs = 0;
   state.failJobsFrom = 0;
+  state.failLeanTextRead = false;
   delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
   state.tables = {
@@ -313,6 +320,51 @@ describe("the empty-page ladder is suppressed only by a pool timeout", () => {
     // If lean-text-skip ever stops being a degraded reason, this cell's premise is gone and the gate could go back to
     // `!degradedReason` without anyone noticing what it had been protecting.
     expect(ROUTE).toContain('degradedReason = "lean-text-skip"');
+  });
+
+  it("walks the ladder instead of returning 503 when strict page one is empty under lean-text-skip", async () => {
+    const prevCaches = (globalThis as { caches?: unknown }).caches;
+    const prevStep2 = process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    process.env.RECOMMENDED_LEAN_SCORING_INPUTS = "true";
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    state.failLeanTextRead = true;
+    state.tables.candidate_profiles = [{
+      user_id: "u1",
+      skills: ["React", "TypeScript"],
+      headline: "Frontend Developer",
+      location: "Bengaluru, India",
+      experience_json: [],
+      education_json: [],
+      confirmed_at: "2026-12-01T00:00:00Z",
+    }];
+    // Pool cache hit with a row that lacks scoring_inputs (forces the lean text read to fail -> lean-text-skip)
+    // and fails the India eligibility filter (so strict page one composes to zero rows).
+    (globalThis as { caches?: unknown }).caches = {
+      default: {
+        match: async (req: Request) =>
+          req.url.includes("/__edge-cache/feedpool")
+            ? new Response(JSON.stringify([GEO]), { headers: { "Content-Type": "application/json" } })
+            : undefined,
+        put: async () => {},
+      },
+    };
+    try {
+      const res = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=50&jobType=contract", {
+        headers: { Authorization: "Bearer tok-free" },
+      }));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-cm-degraded")).toBe("lean-text-skip");
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(ids(body)).toContain("t0-known");
+    } finally {
+      delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+      if (prevStep2 === undefined) delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+      else process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = prevStep2;
+      if (prevCaches === undefined) delete (globalThis as { caches?: unknown }).caches;
+      else (globalThis as { caches?: unknown }).caches = prevCaches;
+    }
   });
 });
 
