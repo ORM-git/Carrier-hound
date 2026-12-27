@@ -173,15 +173,11 @@ export default function FeedDegradedNotice({
   }
   if (reason === "pool-timeout") {
     // Main, 20 Dec: the plain pool is not the cheap corpus-wide fallback. It carries the reader's own filters (route.ts:
-    // "the same plain query as before, carrying the unchanged user filters"), so the one thing it does not carry is the
-    // ranking - and "wider than your filters" would be a false statement about a list that kept them. Its own sentence,
-    // same register as the others, and no card says it: the marking the 14 Dec decision relied on was removed on 15 Dec,
-    // so this line is the reader's only notice that the order is not theirs.
+    // "the same plain query as before, carrying the unchanged user filters"), so the one thing the read does not carry is the
+    // ranking - and "wider than your filters" would be a false statement about a list that kept them.
+    // Owner, 27 Dec (row 270): the route ranks this page now, so the sentence that said it was not ranked is gone.
     return (
       <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
-        <span data-testid="feed-degraded-pool">
-          This list isn&apos;t ranked right now, so the order may look off.
-        </span>
         {windowSpan}
         {onRetry && (
           <button

@@ -1901,6 +1901,7 @@ async function getHandler(
         logScoreShadow(shadow.summary(), "recommended-degraded");
         withRaw.sort((a, b) => {
           if (a.raw !== b.raw) return (b.raw ?? -1) - (a.raw ?? -1);
+          if (a.raw === null) return a.index - b.index; // no score: keep the saved-role order that rankPool gave
           const ap = a.row.posted_at ?? "";
           const bp = b.row.posted_at ?? "";
           if (ap !== bp) return ap < bp ? 1 : -1;
@@ -3197,8 +3198,12 @@ async function getHandler(
       // role/field gate must not reject the rows inside it. rankContinuation is exactly that relaxation - the hard
       // filters (seniority, country, salary, work model) stay, only the "is this your field" gate is dropped - which
       // is why a category with 1,935 matching rows was returning 19.
+      const roleExceptions = levelExceptionTerms(strictFilters.level, tierAnswers.roles || []);
+      // Row 270: on a slow page with no resume to score, the jobs that match the saved role lead. No row is dropped.
+      const roleRows = relaxedFallbackPool && isPersonalized && !hasResume ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, { roleExceptions }) : [];
+      const roleIds = new Set(roleRows.map((j: any) => j.id));
       const rankedJobs = relaxedFallbackPool
-        ? rankJobsByRecommendation(candidateJobs, null, scoredAt)
+        ? [...roleRows, ...rankJobsByRecommendation(candidateJobs, null, scoredAt).filter((j: any) => !roleIds.has(j.id))]
         // A SEARCH TERM IS THE SAME STATEMENT OF INTENT AS AN EXPLICIT CATEGORY, so it takes the same relaxation
         // (24 Dec 2026). The route already relaxes the profile's role/field gate for a category - "the reader has
         // already stated what they want" - and a search term states it more precisely. Without this the ranker's
@@ -3207,13 +3212,9 @@ async function getHandler(
         // the payload carried 0. The hard filters (seniority, country, salary, work model) stay; only the "is this
         // your field" gate is dropped, exactly as for a category.
         : (explicitField || hasSearchTerm) && (isPersonalized || hasResume)
-        ? rankContinuation(candidateJobs, tierAnswers, scoredAt, {
-            roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
-          })
+        ? rankContinuation(candidateJobs, tierAnswers, scoredAt, { roleExceptions })
         : isPersonalized || hasResume
-        ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, {
-            roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
-          })
+        ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, { roleExceptions })
         : rankJobsByRecommendation(candidateJobs, null, scoredAt);
 
       // Drop rows with matchScore <= 0 (ineligible under saved preferences or not relevant to the user's role).
