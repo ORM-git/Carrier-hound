@@ -84,7 +84,6 @@ export const NOT_IN_SUITES: Readonly<Record<string, string>> = {
   // this cell then becomes a guard rather than a coin flip. Registering it before that would red shards
   // intermittently - and a cell that goes green because the harness stopped being transactional is green for a reason
   // nobody chose.
-  'scripts/test-ingest-source-claims.ts': 'intermittent: "a released board is claimable" (fail/pass/fail standalone at 1ca3b8cb, always fails inside one transaction); the now() boundary in 20261224d, fixed by #3836',
 
   'scripts/test-dependency-license-inventory.mjs': 'offline, passes locally: candidate for registration',
   'scripts/test-landing-testimonials-flow.ts': 'reads the static export; needs the build shard',
