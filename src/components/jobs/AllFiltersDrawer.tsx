@@ -472,6 +472,12 @@ export default function AllFiltersDrawer({
       salaryMin: "",
       sourceType: "",
       company: "",
+      // The job-function tree is one more filter this button clears (27 Dec 2026). It was missing from this draft, so
+      // the drawer's own Clear all kept the pick - and Apply then passed `undefined` for the three fields, which the
+      // page's handler reads as "no change", so the chip survived a button that said it had cleared everything.
+      jobFunctionCategory: "",
+      jobFunctionSection: "",
+      jobFunctionPill: "",
       ...(yearsOn ? { requiredYears: { mode: "inherit" } as ExplicitYears } : {}),
       // Same scope as the bar's Clear all: sort goes back to the default ("match") as well.
       sort: "match",

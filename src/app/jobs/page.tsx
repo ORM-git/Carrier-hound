@@ -3698,6 +3698,11 @@ function JobsPageInner() {
     setSelectedSalaryMin("");
     setSelectedSourceType("");
     setSelectedCompany("");
+    // The job-function tree is a filter like any other this button clears, and it was the one piece of session state
+    // this handler did not touch (27 Dec 2026): a reader pressed Clear all with a pill picked, the chip stayed, the
+    // feed stayed narrowed, and the address kept the three params - the button said it had cleared the filters and had
+    // not. Cleared here with the rest; the saved preferences are still left alone, as the comment below promises.
+    setSelectedJobFunction({ category: "", section: "", pill: "" });
     setSelectedExcludedTitles([]);
     setSelectedIncludedCompanies([]);
     setSelectedExcludedCompanies([]);
@@ -3729,6 +3734,9 @@ function JobsPageInner() {
       p.delete("sourceType");
       p.delete("source");
       p.delete("company");
+      p.delete("jobFunctionCategory");
+      p.delete("jobFunctionSection");
+      p.delete("jobFunctionPill");
       p.delete("sort");
       p.delete("sortBy");
       const qs = p.toString();
