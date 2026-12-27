@@ -112,6 +112,7 @@ import {
   computeDedupeHash,
   getSourcePriority,
   CATEGORY_MODEL_VERSION,
+  seniorityForWrite,
 } from './utils/sanitizer';
 import { extendedExpiresAt } from './utils/expiresAt';
 import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
@@ -5380,7 +5381,8 @@ async function main() {
                 if (hasRemoteTimezoneColumn) {
                   try { Object.assign(row, remoteTimezoneIngestColumns(j as never)); } catch (tzErr) { recordDegradation('timezone constraints', tzErr); }
                 }
-                row.seniority = j.seniority || 'unknown';
+                // 'unknown' is the absence of a level, not a level: written as NULL so counts cannot read it as data.
+                row.seniority = seniorityForWrite(j.seniority);
                 row.salary_period = j.salary_period || null;
                 if (companyId) row.company_id = companyId;
               }

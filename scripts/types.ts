@@ -69,7 +69,10 @@ export interface NormalizedJob {
   remote_scope?: 'remote' | 'hybrid' | 'onsite' | 'any';
   remote_eligibility?: 'worldwide' | 'country_restricted' | 'unknown';
   job_type: 'job' | 'internship' | 'full-time' | 'part-time' | 'contract' | 'other' | null;
-  seniority?: 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown';
+  // 27 Dec 2026: 'unknown' is the absence of a level, so the write path stores NULL for it (seniorityForWrite).
+  // The column is nullable and the migration drops the DEFAULT 'unknown'; both shapes stay in the type so an older
+  // caller that still passes 'unknown' is not a type error, and the value it means is the same one.
+  seniority?: 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown' | null;
   description?: string | null;
   /**
    * The same body, cleaned but NOT cut to the 4,000-character storage cap. Used only to derive the score's
