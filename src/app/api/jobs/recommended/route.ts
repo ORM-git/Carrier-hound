@@ -1494,7 +1494,12 @@ async function getHandler(
         return cutoff ? query.or(`posted_at.lt."${cutoff}",posted_at.is.null`) : query;
       }
       const clause = strictDimensionClause(dimension);
-      const negated = clause ? negateClause(clause) : null;
+      // Every column the generic dimensions touch can be NULL: the migrations add job_type, category, experience and the
+      // job_function columns without NOT NULL, and the category clause bridges on title. A NULL in any of them was a row
+      // the strict read excluded and the bare `not` excluded again, so it was in neither the strict set nor this rung -
+      // served to nobody, in every rung at once (main, 27 Dec). The arm is inert on a column that cannot be NULL
+      // (`x.is.null` simply never matches), so this does not depend on a schema read that could drift.
+      const negated = clause ? negateClause(clause, () => true) : null;
       if (!negated) {
         log.warn("No complement for a strict dimension; the rung reads as it did before", { dimension });
         return query;
