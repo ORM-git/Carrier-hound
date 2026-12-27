@@ -211,3 +211,30 @@ describe("the bands are the default path, with no variable set", () => {
     expect(rows(banded).every((r: any) => r.rungs.length === 0)).toBe(true);
   });
 });
+
+// Row 393: yearsBands=0-2 was dropped and the unfiltered feed came back as if the band applied. The status and the named
+// token are asserted beside the rows, because a fix that drops the token and answers fewer rows is still wrong.
+describe("a token that is no band is refused by name", () => {
+  it.each([["0-2", "0-2"], ["20%2B", "20+"], ["0-1,0-2,99", "0-2"]])("yearsBands=%s names %s", async (sent, named) => {
+    const res = await get(`pageSize=25&page=1&yearsBands=${sent}`);
+    const body: any = await res.json();
+    expect(res.status).toBe(400);
+    expect(body).toEqual({ error: `Unknown years band: ${named}`, code: "UNKNOWN_YEARS_BAND" });
+    expect(state.reads.filter((r) => r.table.startsWith("jobs")), "no job read runs").toEqual([]);
+  });
+
+  it("a list of known bands still answers its own rows", async () => {
+    const res = await get("pageSize=25&page=1&yearsBands=0-1,8%2B");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(strictIds(body)).toEqual([JUNIOR.id, SENIOR.id].sort());
+    expect(state.reads.some((r) => r.table.startsWith("jobs")), "the read that the refusal cells deny does get recorded").toBe(true);
+  });
+
+  it("with the flag off the parameter is not read, so an unknown token is ignored exactly like a known one", async () => {
+    process.env.EXPERIENCE_BANDS_ENABLED = "false";
+    const unknown = await get("pageSize=25&page=1&yearsBands=0-2");
+    expect(unknown.status).toBe(200);
+    expect(strictIds(await unknown.json())).toEqual(strictIds(await (await get("pageSize=25&page=1&yearsBands=8%2B")).json()));
+  });
+});

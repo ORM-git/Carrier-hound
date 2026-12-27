@@ -45,7 +45,7 @@ import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming 
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { canonicalJobFunctionNames } from "@/lib/jobs/jobFunctionTaxonomy";
 import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_LIST_SEPARATOR, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
-import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
+import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, splitYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -796,6 +796,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
       ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
       : null;
+    // Row 393: a token that is no band was dropped, and with none left the unfiltered feed came back as if it applied.
+    const [unknownBand] = splitYearsBands(searchParams.get(YEARS_BANDS_PARAM)).rejected;
+    if (unknownBand && experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))) {
+      return NextResponse.json({ error: `Unknown years band: ${unknownBand}`, code: "UNKNOWN_YEARS_BAND" }, { status: 400 });
+    }
     if (yearsBandsExpr && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
