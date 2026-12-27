@@ -34,7 +34,31 @@ function fakeRpcClient(rows: any[]) {
   const supabase: any = {
     rpc: async (name: string, args: any) => {
       asked.push({ name, args });
-      return { data: rows, error: null };
+      if (name !== "job_expiry_candidates") return { data: null, error: null };
+      // The walk the SQL does since 27 Dec: the null block by id, then the dated rows on (last_seen_at, id). A call
+      // with no cursor arguments is the old six-argument call and reads the head.
+      const nullsDone = args?.p_nulls_done === true;
+      const afterId = args?.p_after_id ?? null;
+      const afterSeen = args?.p_after_last_seen_at ?? null;
+      // The function orders by (last_seen_at nulls first, id) before it limits; the walk is only exact if the fake
+      // does too, or a cursor built from a lexicographic id skips rows the order would have served.
+      const ordered = [...rows].sort((a, b) => {
+        const ap = a.last_seen_at ?? null;
+        const bp = b.last_seen_at ?? null;
+        if (ap === bp) return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
+        if (ap === null) return -1;
+        if (bp === null) return 1;
+        return ap < bp ? -1 : 1;
+      });
+      const walked = ordered.filter((r) => {
+        if (args?.p_nulls_done === undefined) return true;
+        if (!nullsDone) return r.last_seen_at == null && (afterId == null || String(r.id) > afterId);
+        if (r.last_seen_at == null) return false;
+        if (afterSeen == null) return true;
+        if (r.last_seen_at > afterSeen) return true;
+        return r.last_seen_at === afterSeen && (afterId == null || String(r.id) > afterId);
+      });
+      return { data: walked.slice(0, Number(args?.p_limit ?? walked.length)), error: null };
     },
     from: () => ({
       select: () => {
@@ -71,20 +95,24 @@ describe("the expiry read's response ceiling", () => {
 
   it("does not call a response at the API cap the end of the set", async () => {
     capture();
-    const { supabase, asked } = fakeRpcClient(preservedRows(API_MAX_ROWS_PER_RESPONSE));
+    // Since 27 Dec the read pages: it asks for one API response at a time and walks until the run's own bound, so a
+    // corpus larger than the bound fills it instead of stopping at the first response.
+    const { supabase, asked } = fakeRpcClient(preservedRows(MAX_EXPIRY_ROWS_PER_RUN + 500));
     const result = await runJobCleanup(supabase, { dryRun: false, skipUnseenCheck: false });
 
-    // The read asked for the run's own bound; the API is what limits the answer.
-    expect(asked[0].args.p_limit).toBe(MAX_EXPIRY_ROWS_PER_RUN);
+    // One API response per call, never the run's bound in p_limit: the 1,000 is the API's cap, and a limit raised for
+    // one caller is a limit that is wrong for the next one.
+    expect(asked[0].args.p_limit).toBe(API_MAX_ROWS_PER_RESPONSE);
     expect(result.expiryReadSource).toBe("function");
-    // A full page at the cap is a cut-off response, so the run is truncated and says so.
+    // The walk filled the run's bound and the corpus is bigger, so the run is truncated and says so.
     expect(result.truncated).toBe(true);
-    expect(result.truncationBound).toBe(API_MAX_ROWS_PER_RESPONSE);
+    expect(result.truncationBound).toBe(MAX_EXPIRY_ROWS_PER_RUN);
     const text = logged.join("\n");
     expect(text).toContain("did NOT reach the end of the set");
     expect(text).not.toContain(", reached the end of the set");
-    // And the warning names the real limit rather than the bound the run never got to.
-    expect(text).toContain(`The API returns at most ${API_MAX_ROWS_PER_RESPONSE.toLocaleString()} rows per response`);
+    // The warning no longer blames the API: the run stopped at its own bound, having read every page it asked for.
+    expect(text).toContain("this run covered one run's worth");
+    expect(text).not.toContain("The API returns at most");
   });
 
   it("still reads a short response as the end of the set", async () => {
@@ -97,13 +125,16 @@ describe("the expiry read's response ceiling", () => {
     expect(logged.join("\n")).not.toContain("did NOT reach the end of the set");
   });
 
-  it("does not claim the end of the set on a dry run either, and does not call it a truncation", async () => {
+  it("does not call a dry run's read a truncation, and pages past the first response to be sure", async () => {
     capture();
-    const { supabase } = fakeRpcClient(preservedRows(API_MAX_ROWS_PER_RESPONSE));
+    // 1,000 rows is one API response, and since 27 Dec the read pages past it: it finds the end of this set instead of
+    // stopping on a page size. That is the same claim the cell made before the cursor, reached the honest way.
+    const { supabase, asked } = fakeRpcClient(preservedRows(API_MAX_ROWS_PER_RESPONSE));
     const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: false });
 
-    // A dry run is reporting one run, so hitting the ceiling is by design, not a failure to report.
     expect(result.truncated).toBeUndefined();
-    expect(logged.join("\n")).toContain("did NOT reach the end of the set");
+    expect(asked.filter((a) => a.name === "job_expiry_candidates").length).toBeGreaterThan(1);
+    expect(logged.join("\n")).toContain(", reached the end of the set");
+    expect(logged.join("\n")).not.toContain("did NOT reach the end of the set");
   });
 });
