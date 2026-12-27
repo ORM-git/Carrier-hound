@@ -16,6 +16,12 @@
  */
 
 import { canonicalJobFunctionNames, canonicalPillName } from "@/lib/jobs/jobFunctionTaxonomy";
+import {
+  columnCategoriesFor,
+  columnSectionFor,
+  columnSectionForCategoryValue,
+  fallbackCategoryForSection,
+} from "./jobFunctionColumnVocabulary";
 
 export const JOB_FUNCTION_PILL_FILTER_FLAG = "JOB_FUNCTION_PILL_FILTER_ENABLED";
 export const JOB_FUNCTION_FILTER_RPC = "jobs_matching_job_function_filter";
@@ -100,14 +106,61 @@ function canonicalNames(names: string[], level: "categories" | "sections" | "pil
   return out;
 }
 
+/**
+ * The picker's names in the column's vocabulary, before anything is resolved or compared (27 Dec 2026).
+ *
+ * The picker submits `design`, `Design & UX`, `Clinical & Practice Operations`; the columns hold `Creative & Design`,
+ * `UI/UX Design`, `Clinical & Regulatory`. The comparison is exact, so an untranslated pick matched no rows and the
+ * page answered a 200 with an empty list - a filter that reported itself as applied. The tables live in
+ * jobFunctionColumnVocabulary.ts, one per axis, and a test there fails when a picker value has no column meaning.
+ *
+ * A category pick that implies a section (`ai` -> Software/Internet/AI + Machine Learning & AI) applies that section
+ * only when the caller named no section of its own: a reader who picked a section meant it.
+ */
+function translateJobFunctionPick(input: {
+  category?: string | null;
+  section?: string | null;
+  pill?: string | null;
+}): { category: string | null; section: string | null; pill: string | null } {
+  const askedCategories = parseJobFunctionNames(input.category);
+  const askedSections = parseJobFunctionNames(input.section);
+  const categories: string[] = [];
+  const impliedSections: string[] = [];
+  for (const name of askedCategories) {
+    const mapped = columnCategoriesFor(name);
+    if (!mapped.length) {
+      categories.push(name);
+      continue;
+    }
+    categories.push(...mapped);
+    const implied = columnSectionForCategoryValue(name);
+    if (implied) impliedSections.push(implied);
+  }
+  const sections: string[] = [];
+  for (const name of askedSections) {
+    const mapped = columnSectionFor(name);
+    if (mapped) {
+      sections.push(mapped);
+      continue;
+    }
+    const fallback = fallbackCategoryForSection(name);
+    if (fallback) categories.push(fallback);
+    else sections.push(name);
+  }
+  if (!askedSections.length) sections.push(...impliedSections);
+  const join = (values: string[]) => (values.length ? Array.from(new Set(values)).join(JOB_FUNCTION_LIST_SEPARATOR) : null);
+  return { category: join(categories), section: join(sections), pill: input.pill ?? null };
+}
+
 export function jobFunctionFilterArgs(input: {
   category?: string | null;
   section?: string | null;
   pill?: string | null;
 }): JobFunctionFilterArgs | null {
-  const p_category = canonicalNames(parseJobFunctionNames(input.category), "categories");
-  const p_section = canonicalNames(parseJobFunctionNames(input.section), "sections");
-  const p_pill = canonicalNames(parseJobFunctionNames(input.pill), "pills");
+  const pick = translateJobFunctionPick(input);
+  const p_category = canonicalNames(parseJobFunctionNames(pick.category), "categories");
+  const p_section = canonicalNames(parseJobFunctionNames(pick.section), "sections");
+  const p_pill = canonicalNames(parseJobFunctionNames(pick.pill), "pills");
   if (!p_category.length && !p_section.length && !p_pill.length) return null;
   return {
     p_category: p_category.length ? p_category : null,
