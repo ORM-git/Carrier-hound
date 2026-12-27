@@ -263,7 +263,6 @@ export async function approveEarlyAccessRequest(
         already_approved: true,
         notify_skipped: true,
         notify: "skipped",
-      notify: "skipped",
       };
     }
 
@@ -292,7 +291,6 @@ export async function approveEarlyAccessRequest(
         approved_by: null,
         notify_skipped: true,
         notify: "skipped",
-      notify: "skipped",
         error: approvedError.message || "Failed to update early_access_approved",
       };
     }
