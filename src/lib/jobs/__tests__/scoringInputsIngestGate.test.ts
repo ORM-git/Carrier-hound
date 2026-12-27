@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SCORING_INPUTS_MIN_BODY, scoringInputsForIngestRow } from '../scoringInputs';
+import { SCORING_INPUTS_MIN_BODY, SCORING_INPUTS_VERSION, scoringInputsForIngestRow } from '../scoringInputs';
 
 /**
  * The ingest wrote an empty derivation onto every row whose adapter carried no body, and a stored value wins over the
@@ -19,10 +19,10 @@ describe('scoring_inputs at ingest', () => {
 
   it('writes the value for a real body, and it carries the version', () => {
     const body =
-      'We are looking for a backend engineer with 5+ years of experience building Python services, SQL pipelines and AWS infrastructure.';
+      'Applicants need 5+ years of experience building Python services, SQL pipelines and AWS infrastructure.';
     const out = scoringInputsForIngestRow({ title: 'Backend Engineer', description: body, category: 'engineering' }, 'engineering');
     expect(out.scoring_inputs).toBeDefined();
-    expect(out.scoring_inputs!.v).toBe(1);
+    expect(out.scoring_inputs!.v).toBe(SCORING_INPUTS_VERSION);
     expect(Array.isArray(out.scoring_inputs!.skills)).toBe(true);
     expect(out.scoring_inputs!.requiredYearsMin).toBe(5);
   });

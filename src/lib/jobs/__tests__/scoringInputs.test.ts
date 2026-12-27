@@ -17,7 +17,7 @@ const graduate: any = { ...senior, headline: "Graduate Software Engineer", summa
 const rows = {
   demanding: {
     id: "j1", title: "Senior Backend Engineer", company: "Acme", location: "Remote", remote: true, category: "engineering",
-    description: "We are looking for a backend engineer with at least 8 years of experience building services in Python and SQL, owning production systems and mentoring the team.",
+    description: "Applicants need at least 8 years of experience building production services in Python and SQL. The team builds and maintains internal systems.",
   },
   noDescription: {
     id: "j2", title: "Data Analyst", company: "Acme", location: "Remote", remote: true, category: "data",
