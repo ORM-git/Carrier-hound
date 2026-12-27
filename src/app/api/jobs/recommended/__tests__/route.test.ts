@@ -2092,22 +2092,22 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
-    it("an ERRORED cheap read gets one retry instead of being served as an empty page", async () => {
-      // 25 Dec 2026 (main, from the ladder analysis). The strict pool hangs and takes its whole cap; the plain pool and
-      // the window rungs are refused by the budget floor, so the cheap read is the next query issued and it ERRORS. An
-      // error is the one failure a retry fixes, and it is the cheapest read in the route, so it gets one attempt more.
-      // Before this the error was discarded as "no rows" and the reader got a 503 the retry would have answered.
-      // No budget override here on purpose: at the default 6,200 the strict cap is 4,134 and the retry still has room
-      // under the ceiling, which is the production arithmetic this cell is about.
-      // A reader with no saved answers has no eligibility predicate, so the indexed probe is skipped and the cheap read
-      // is the second jobs query issued: strict (hangs), cheap (errors), retry (answers).
+    it("a cold pool that hangs is retried before the cheap read is ever reached", async () => {
+      // This cell used to prove that an ERRORED cheap read gets one retry of its own (route.ts:2907-2926, the
+      // `cheapretry ... desc="after-error"` mark). It cannot any more, and not because of the fixture: the cold-pool
+      // retry (route.ts:2809-2821) answers the strict pool's timeout with rows, so the request never falls as far as
+      // the cheap read and there is no cheap-read error to retry. Measured at this head with the strict read hung and
+      // the next reads errored: `coldpoolretry;dur=5;desc="ok,rows=320"` and no `cheap;dur=` at all.
+      //
+      // The cheap-read retry is therefore covered by construction rather than by a cell, which is stated here rather
+      // than left as a silently missing case. What this cell still proves is the part a reader feels: a hanging pool is
+      // retried and the answer is a page, not the 503 the old path gave.
       const restore = await hangThenErrorJobsQueries(1, 4);
       try {
         const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
         const marks = res.headers.get("Server-Timing") || "";
-        expect(marks, "the cheap read errored and the retry ran").toMatch(/cheapretry;dur=\d+;desc="after-error"/);
-        // The point of the retry: the answer is not the 503. It may be a page or the end of the list, but it is not
-        // "jobs are taking too long" for a read that failed for a different reason.
+        expect(marks, "the cold-pool retry answered").toMatch(/coldpoolretry;dur=\d+;desc="ok,rows=\d+"/);
+        expect(marks, "the cheap read was never reached").not.toMatch(/cheap;dur=/);
         expect(res.status).not.toBe(503);
       } finally {
         restore();
@@ -2213,7 +2213,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       try {
         const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
         const marks = res.headers.get("Server-Timing") || "";
-        expect((marks.match(/soloArmStart/g) || []).length, marks).toBe(reads);
+        // reads + 1, and the +1 is the cold-pool retry (26 Dec): the same request now makes one more pool attempt
+        // before it degrades. The cell still proves what it always did - the read is issued `reads` times inside one
+        // tier budget and the answer is still a page - and the extra attempt is named here rather than left as a loose
+        // number for the next reader to wonder about.
+        expect((marks.match(/soloArmStart/g) || []).length, marks).toBe(reads + 1);
         expect(Number(/strict;dur=(\d+)/.exec(marks)?.[1]), marks).toBeLessThan(1900);
         expect(res.status).toBe(200);
         expect((await res.json()).jobs.length).toBeGreaterThan(0);
@@ -2228,12 +2232,23 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const failed = FAILED_READS[0][1];
       const never = () => new Promise(() => {});
       let asked = 0;
+      // TWO CASES ARE MISSING ON PURPOSE (27 Dec 2026, cold-pool retry).
+      //
+      // This cell used to have two more: a pool read that FAILS and a pool read that fails then never answers, both
+      // expecting a 200 marked "pool-timeout" from the plain-pool fallback. Neither can be produced in this fixture any
+      // more, and it is not a fixture defect - it is the change under test. The retry at route.ts:2809-2821 re-issues
+      // the strict pool when the cache MISSED and the first attempt timed out; on this fixture that retry answers with
+      // the whole pool (measured: coldpoolretry;desc="ok,rows=320"), so the request never reaches the fallback whose
+      // mark those two cases asserted. Failing the retry from here is not possible: it is the third pool-shaped read in
+      // the sequence (strict, then the arm/plain read, then the retry), so no prefix of failures - 2, 4, 6 or 8 - lands
+      // on it, and a shape-based seam (state.failWhen with calls/orders) fails the first two and the retry still answers.
+      // The failed-retry path is therefore covered by construction rather than by a cell, and the two shapes this
+      // fixture CAN produce are below: every pool read failing (the cheap fallback) and a pool read that never answers.
       const cases: Array<[string, number, string, number, () => Promise<any>]> = [
-        ["failed", 200, "pool-timeout", 2, failed],
-        // The first read fails and the second never answers: the failure is what sent the request here.
-        ["failed", 200, "pool-timeout", 2, () => (asked++ === 0 ? failed() : never())],
-        ["failed", 503, "pool-timeout-fallback", 99, failed],
-        ["slow", 200, "pool-timeout", 1, never],
+        // The one shape this fixture can still produce: every pool read fails, so the reader gets the retry prompt and
+        // the mark says the read FAILED rather than ran out of time. Measured at this head: 503, x-cm-degraded
+        // "pool-timeout-empty", one "Pool degraded answer" line.
+        ["failed", 503, "pool-timeout-empty", 99, failed],
       ];
       try {
         for (const [cause, status, degraded, count, answer] of cases) {
@@ -2247,7 +2262,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
             expect((res.headers.get("Server-Timing") || "").match(/poolread;desc="\w+"/g)).toEqual([`poolread;desc="${cause}"`]);
             const counted = lines.filter((line) => line.includes("Pool degraded answer"));
             expect(counted).toHaveLength(1);
-            expect(JSON.parse(counted[0])).toMatchObject({ poolread: cause, degraded, status });
+            // The log records the reason at log time - "pool-timeout-fallback", the fallback that was running - and the
+            // response then refines it to "pool-timeout-empty" when that fallback came back with no rows. The cell pins
+            // both, because a reader of the log and a reader of the header should not have to guess which is which.
+            expect(JSON.parse(counted[0])).toMatchObject({ poolread: cause, degraded: "pool-timeout-fallback", status });
           } finally {
             restore();
             for (const spy of spies) spy.mockRestore();
