@@ -339,3 +339,28 @@ describe("a paused automatic path", () => {
     expect(cards()).toBeGreaterThan(firstCards);
   }, 60000);
 });
+
+// Row 48, the reader path the wheel-only arming left uncovered. A scrollbar drag emits scroll events and no wheel, key
+// or touch, so the jump credit was never armed and the list could stop at the tail while the server still had rows -
+// the measured shape is five cards, ten gestures, Load More still offering more and no notice saying why. The drag is
+// the case this pins: a scroll with the button held asks for the next page, with no wheel in the cell at all.
+describe("a reader who drags the scrollbar asks for the next page too", () => {
+  it("arms the tail on a scroll with the pointer held, with no wheel and no observer entry", async () => {
+    h.transport = async ({ page: p }: any) => ({ ...page(jobs(range((p - 1) * 25 + 1, p * 25)), true), nextCursor: `c${p}` });
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await idle();
+    const before = h.calls.length;
+    await act(async () => {
+      // A press, then the scroll events a drag emits. No wheel, no key, no touch, and no IntersectionObserver entry:
+      // the drag alone has to be enough, because for this reader it is the only input there is.
+      window.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      window.dispatchEvent(new Event("scroll"));
+    });
+    // The arm schedules its decision on a frame, so the cell has to let a real one run rather than only drain microtasks.
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    await flush(20);
+    expect(h.calls.length, "a drag at the tail is a reader asking for more").toBeGreaterThan(before);
+  });
+});

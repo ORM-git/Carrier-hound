@@ -3088,11 +3088,13 @@ function JobsPageInner() {
     let frame = 0;
     let touchY: number | null = null;
     // A gesture near the tail during a running chain is not lost: reachPage keeps ONE pending refill.
-    const armFromInput = () => {
+    const armFromInput = (opts?: { keepAllowance?: boolean }) => {
       autoLoadArmedRef.current = true;
       // A fresh gesture gets a fresh allowance: the reader is asking for more, and the last gesture's budget says
-      // nothing about this one.
-      gesturePagesRef.current = 0;
+      // nothing about this one. A scroll-derived arm keeps the allowance it has (row 48): a drag emits a scroll event
+      // per frame, and a fresh allowance on each of them would make PAGE_GESTURE_CEILING unreachable for exactly the
+      // reader the ceiling exists to bound.
+      if (opts?.keepAllowance !== true) gesturePagesRef.current = 0;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const rect = el.getBoundingClientRect();
@@ -3125,8 +3127,25 @@ function JobsPageInner() {
     let readerInputTimer = 0;
     // A scroll we did not cause (scrollbar drag, programmatic jump, End key) also counts; our own anchor
     // correction is instant (never smooth) and flagged, so it cannot arm this.
-    const onScroll = () => { if (!programmaticScrollRef.current) onReaderInput(); };
+    // Row 48: a reader who DRAGS the scrollbar produces scroll events and no wheel, key or touch, so the jump credit
+    // was never armed for them and the list could stop at the tail while the server still had rows - the one reader
+    // path the wheel-only arming left uncovered (measured shape: five cards, ten gestures, Load More still offered).
+    // The button being held is what tells a drag from a scroll nobody asked for: Chrome's own scroll anchoring and a
+    // programmatic jump both move the page with no pointer down, and arming on those is how a feed pulls itself.
+    let pointerHeld = false;
+    const onPointerHeld = () => { pointerHeld = true; };
+    const onPointerFree = () => { pointerHeld = false; };
+    const onScroll = () => {
+      if (programmaticScrollRef.current) return;
+      onReaderInput();
+      if (pointerHeld) armFromInput({ keepAllowance: true });
+    };
     window.addEventListener("scroll", onScroll, { passive: true });
+    const pointerHeldEvents = ["pointerdown", "mousedown"] as const;
+    const pointerFreeEvents = ["pointerup", "mouseup", "pointercancel"] as const;
+    pointerHeldEvents.forEach((n) => window.addEventListener(n, onPointerHeld, { passive: true, capture: true }));
+    pointerFreeEvents.forEach((n) => window.addEventListener(n, onPointerFree, { passive: true, capture: true }));
+    window.addEventListener("blur", onPointerFree);
     const inputEvents = ["wheel", "touchmove", "pointerdown", "mousedown", "keydown"] as const;
     inputEvents.forEach((n) => window.addEventListener(n, onReaderInput, { passive: true, capture: true }));
     window.addEventListener("wheel", onWheel, { passive: true });
@@ -3141,6 +3160,9 @@ function JobsPageInner() {
       cancelAnimationFrame(frame);
       inputEvents.forEach((n) => window.removeEventListener(n, onReaderInput, { capture: true }));
       window.removeEventListener("scroll", onScroll);
+      pointerHeldEvents.forEach((n) => window.removeEventListener(n, onPointerHeld, { capture: true }));
+      pointerFreeEvents.forEach((n) => window.removeEventListener(n, onPointerFree, { capture: true }));
+      window.removeEventListener("blur", onPointerFree);
       window.clearTimeout(readerInputTimer);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKey);
