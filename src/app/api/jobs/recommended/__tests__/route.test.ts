@@ -4366,8 +4366,13 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
       ).json();
 
       const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs") && !/companies\(/.test(q.cols ?? ""));
-      expect(poolReads.length, "the superset is read as two arms, not one or()").toBe(2);
-      const [countryArm, remoteArm] = poolReads.map((q) => q.ids);
+      // 27 Dec 2026: the country arm is now read as two equality halves when the eligibility prefilter is on - the
+      // codes half carries no prefilter because it is a tautology there, the sentinel half keeps it - so the superset
+      // is three reads: two halves that together are the country arm, plus the remote arm. The arms are still exactly
+      // two; only the country arm's own read is split. The halves are issued in order (codes, sentinels), then remote.
+      expect(poolReads.length, "the country arm as two halves, plus the remote arm").toBe(3);
+      const countryArm = poolReads.slice(0, 2).flatMap((q) => q.ids);
+      const remoteArm = poolReads[2].ids;
       // Both arms really returned the overlapping row: this is what makes the dedupe load-bearing.
       expect(countryArm.filter((id) => remoteArm.includes(id))).toEqual(["in-remote"]);
 
