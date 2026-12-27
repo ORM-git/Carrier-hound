@@ -1,7 +1,13 @@
 -- ============================================================================
 -- Migration: 20261106m_reindex_maintenance.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106m_reindex_maintenance
+-- STATUS: APPLIED IN PRODUCTION, BUT NOT WITH THIS BODY.
+--   public.reindex_bloated_indexes(integer, boolean) exists in production from an
+--   earlier apply of this file, and the body it carries still rebuilds. The
+--   report-only body below takes effect only when this file is re-applied by hand
+--   in the Supabase SQL editor. That re-apply is the owner's step, done after this
+--   card merges, and the stored definition is checked afterwards; nobody else
+--   touches this file. The header says so because an edit to a month-old applied
+--   migration is invisible to anyone reading the repo.
 --
 -- Database row #11 (REINDEX maintenance).
 --
@@ -32,8 +38,13 @@
 --   passes its own; the weekly cron passes 250 MB as a reporting threshold.
 --
 -- Scheduling: wired into the weekly retention cron runner
---   (scripts/retention-cron.ts, .github/workflows/retention-cron.yml), which
---   skips the step with a warning until this migration is applied.
+--   (scripts/retention-cron.ts, .github/workflows/retention-cron.yml). It skips
+--   the step with a warning only when the function does not exist at all. In
+--   production it does exist, carrying the rebuilding body, so the step is called
+--   and fails: the caller's 60-second statement_timeout cancels it (run 56,
+--   2026-12-20T22:42:35Z), while the workflow run itself reports success. The step
+--   stops failing only once this file is re-applied by hand, because the
+--   report-only body returns the candidate list instead of rebuilding.
 --
 -- EXECUTING THE REBUILD (documented step for whoever runs it by hand):
 --   1. pick the index:   select * from public.reindex_bloated_indexes(250);
