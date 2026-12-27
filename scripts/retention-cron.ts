@@ -33,7 +33,7 @@ dotenv.config({ path: ".env" });
 import { createClient } from "@supabase/supabase-js";
 import { reportCronFailure } from "./lib/cron-sentry";
 import { startCronHeartbeat } from "./lib/cron-heartbeat";
-import { summarizeReindexResults, type ReindexRow } from "../src/lib/maintenance/reindex";
+import { summarizeReindexCandidates, type ReindexCandidate } from "../src/lib/maintenance/reindex";
 import { purgeRawSourceSnapshots } from "../src/lib/ingestion/rawSnapshotRetention";
 
 type PurgeRow = {
@@ -206,20 +206,17 @@ async function main() {
 
   await purgeRawSourceSnapshots(supabase, dry);
 
-  // Index maintenance (migration 20261106m, Database row #11): rebuilds
-  // public-schema indexes above the size threshold (plain REINDEX in the
-  // off-peak weekly slot; REINDEX CONCURRENTLY cannot run inside a
-  // function). Fail-open: until the migration is applied the function is
-  // missing - warn and skip without failing the cron run.
-  // One index per run, deliberately. Measured 22 Dec 2026: the 50MB default selects 24 indexes totalling 2.37GB, 23 of
-  // them on jobs, and the function issues a plain REINDEX for each inside ONE statement, which has one 120-second
-  // statement_timeout for the whole loop. Plain REINDEX takes ACCESS EXCLUSIVE on the table, not the "short write lock"
-  // the migration's comment describes, so a loop that long is minutes of jobs locked for reads as well as writes. The
-  // 120s cancel is what has been preventing that, which is why the run failed instead of the feed.
+  // Index maintenance (migration 20261106m, Database row #11): reports the public-schema indexes worth rebuilding.
+  // It does not rebuild them, and cannot. Plain REINDEX takes ACCESS EXCLUSIVE on the table, not a short write lock, and
+  // the loop that used to do it inside the function was cancelled by the function's 60-second statement_timeout every
+  // week (run 56, 2026-12-20T22:42:35Z) after locking jobs for reads as well as writes. REINDEX CONCURRENTLY is the
+  // shape that does not lock, and it cannot run inside a transaction - which is every path this project has to the
+  // database: PostgREST runs each request in one, and the maintainer's SQL editor endpoint does too, with a 120-second
+  // cap. So the selector names the work and a person runs it; the migration header carries the command and the
+  // invalid-index check that follows a failed concurrent rebuild.
   //
-  // 250MB leaves exactly one index today (jobs_feed_covering_idx, 281MB): one lock window, progress every week, and the
-  // run reports green. This is an argument at the call site on purpose; the function's logic is unchanged. The real fix
-  // is REINDEX CONCURRENTLY per index outside the function, recorded in docs/statement-timeouts.md.
+  // 250MB is a reporting threshold, not a lock bound: it names the largest indexes without turning the weekly report
+  // into every index over 50MB. Lowering it is a separate decision, once there is an executor.
   const REINDEX_MIN_SIZE_MB = 250;
   const reindexStart = Date.now();
   const { data: reindexData, error: reindexError } = await supabase.rpc(
@@ -249,10 +246,10 @@ async function main() {
       }
     }
   } else {
-    const rrows = (reindexData || []) as ReindexRow[];
-    const summary = summarizeReindexResults(rrows);
+    const rrows = (reindexData || []) as ReindexCandidate[];
+    const summary = summarizeReindexCandidates(rrows);
     console.log(
-      `Index maintenance: candidates=${rrows.length}  reindexed=${summary.reindexed}  failed=${summary.failed}  mode=${dry ? "dry" : "real"}`
+      `Index maintenance: candidates=${summary.candidates}  largest=${summary.largest ?? "none"}  (report only - nothing rebuilt)`
     );
     try {
       await supabase.from("cron_run_logs").insert({
@@ -261,7 +258,7 @@ async function main() {
         error_message: summary.errorMessage,
         started_at: new Date(reindexStart).toISOString(),
         completed_at: new Date().toISOString(),
-        metadata: { dry_run: dry, results: reindexData, reindexed: summary.reindexed, failed: summary.failed },
+        metadata: { candidates: summary.candidates, largest: summary.largest, results: reindexData },
       });
     } catch (logErr) {
       console.warn(`- cron_run_logs insert failed (non-fatal): ${logErr}`);
