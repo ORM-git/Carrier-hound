@@ -20,7 +20,19 @@ const healthyFreshness = {
 } as any;
 
 function cronFailures(failures: { jobType: string; startedAt: string; error?: string }[]): CronRunReading {
-  return { status: "failed", failures, olderFailures: [], jobTypesRead: 4, newestAt: failures[0]?.startedAt ?? null, missingJobTypes: [] };
+  // `staleJobTypes` and `unknownCadenceJobTypes` became required on CronRunReading in #3374, after this branch was
+  // cut. Empty is the honest value here: the fixture models a run whose failures are all present-tense, so it has no
+  // stale job type and no job type without a declared cadence to report.
+  return {
+    status: "failed",
+    failures,
+    olderFailures: [],
+    jobTypesRead: 4,
+    newestAt: failures[0]?.startedAt ?? null,
+    missingJobTypes: [],
+    staleJobTypes: [],
+    unknownCadenceJobTypes: [],
+  };
 }
 
 const REINDEX = { jobType: "reindex_maintenance", startedAt: "2026-12-20T22:42:35.659Z", error: "canceling statement due to statement timeout" };
