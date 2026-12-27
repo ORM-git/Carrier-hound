@@ -1423,8 +1423,12 @@ describe("owner 16 Dec: a full read with rows filtered out is not the end of the
   const inIndia = { location: "Bengaluru, India", country_code: "IN", country: "IN" };
   const cursorFor = (i: number) => signFeedTailCursor({ at: rowAt(i), id: uuid(i) }, "service-role-fake");
 
+  // The filter has to run for this cell's subject to exist, so it is turned on for the cell rather than inherited
+  // from a default that can change (27 Dec 2026: the default went back to OFF unless the variable is exactly 1).
+  // Flipping the expectation instead would leave the walk unguarded while the cell still passed.
   beforeEach(() => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     const rows = [
       job(uuid(0), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(0), created_at: rowAt(0), ...inIndia }),
       job(uuid(1), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(1), created_at: rowAt(1), ...inIndia }),
@@ -1438,6 +1442,7 @@ describe("owner 16 Dec: a full read with rows filtered out is not the end of the
     state.tables.jobs = rows;
     state.tables.jobs_public = rows;
   });
+  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_KEYS; });
 
   it("keeps the walk strict when the read was full, so the eligible row below the dropped ones is served", async () => {
     // A deep-page cursor anchored on row 1: the window below it is rows 2,3,4,5 - full for a page of two, with two of
