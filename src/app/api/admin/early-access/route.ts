@@ -130,6 +130,9 @@ export async function POST(req: Request) {
         metadata: {
           email: result.email,
           notify_skipped: result.notify_skipped,
+          // What actually happened to the approval mail: sent / failed / skipped. notify_skipped only says the
+          // send was never attempted, so it read as a clean approval when a dispatch had been refused.
+          notify: result.notify,
           already_approved: Boolean(result.already_approved),
         },
         request: req,
