@@ -22,6 +22,8 @@ on:
 # Per-ref, and cancelled only for pull requests (26 Dec). A second push to the same
 # branch makes the earlier run worthless, so that run is cancelled. A scheduled or
 # dispatched run is never cancelled by anything: a cancelled check is not a pass.
+# 32 of this repo's 42 workflows already carry a concurrency block; this is the outlier
+# being brought into line, not a new policy.
 concurrency:
   group: plan-regression-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
