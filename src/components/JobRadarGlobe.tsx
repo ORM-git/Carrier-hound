@@ -2475,7 +2475,10 @@ export default function JobRadarGlobe({
                         </button>
                       )}
 
-                      {job.seniority && (
+                      {/* The ingest stored the literal string 'unknown' for rows whose title states no level, so the
+                          chip must not draw it: a chip reading "Unknown" tells the reader the posting said something
+                          it never said. Null and 'unknown' are both "no level stated", and neither draws. */}
+                      {job.seniority && job.seniority.toLowerCase() !== "unknown" && (
                         <span className="px-2 py-0.5 rounded-md bg-slate-800/80 border border-slate-700/60 text-[10px] font-medium text-slate-300 capitalize">
                           {job.seniority}
                         </span>
