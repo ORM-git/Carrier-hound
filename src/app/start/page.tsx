@@ -9,14 +9,14 @@
  * finished account to /jobs, and this page re-checks rather than trusting the caller). If they have not, they get
  * both options, side by side, neither hidden and neither preselected:
  *
- *   See plans   continue to payment, then onboarding and the resume. Every reader who reaches this chooser already
+ *   See plans   matches setup, then plans, then the resume - the order signupFunnelHref builds. Every reader who reaches this chooser already
  *               has a confirmed account - the page only runs for a session - so the button names the step it takes
  *               instead of asking them to sign up again (live walk, 21 Dec 2026: a freshly confirmed reader was told
  *               "Your signup is not finished yet" and given a "Sign up" button that landed on Plans and pricing).
  *   View demo   open the demo, which runs before payment now, with the placeholder score.
  *
  * The destination travels. /start is reached with the reader's own next= - the middleware puts it there - and every
- * branch carries it on: the login door, onboarding after payment, and the plan button. A reader gated on /settings
+ * branch carries it on: the login door, the plan button, and the onboarding step the plan button leads into. A reader gated on /settings
  * comes back to /settings, not to the feed.
  */
 
@@ -383,7 +383,7 @@ export default function StartPage() {
   if (phase === "checking") return inFlight;
   if (phase === "complete") return inFlight;
 
-  // Payment, then onboarding, then wherever the reader was going. Built from the same nextPath the effect validated,
+  // Matches setup, then plans, then wherever the reader was going - the order signupFunnelHref builds. Built from the same nextPath the effect validated,
   // so the button and the paid branch cannot disagree about the destination.
   const signupHref = signupFunnelHref(nextPath);
 
