@@ -2800,10 +2800,12 @@ async function getHandler(
     // measured live, 16 of 20 first reads after a 15-32 minute idle were cut, against 0 of 10 one second later. The
     // reader who arrives on a quiet key is the one who gets "try again" - the worst answer this route has.
     //
-    // One retry, paid from the response's own remaining room rather than from the tier budget the first attempt already
-    // spent: the connection the first attempt established is still open, so the second attempt is the fast one. It runs
-    // only when the cache MISSED (a hit that timed out is not a cold start) and only when there is room left to ask -
-    // a retry that runs past the deadline is the deadline page it was meant to prevent.
+    // One retry, paid from the room left after the assembly margin rather than from the tier budget the first attempt
+    // already spent: the connection the first attempt established is still open, so the second attempt is the fast one.
+    // The margin is subtracted twice - once where responseDeadline is set, again here - which is the conservative side:
+    // a reader with only 300-600 ms left gets today's answer instead of the retry, and nothing can run past the
+    // deadline. It runs only when the cache MISSED (a hit that timed out is not a cold start) and only when there is
+    // room left to ask; a retry that ran past the deadline would be the deadline page it was meant to prevent.
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging && poolCacheState === "miss" && !plainPoolHedge) {
       const retryCeiling = responseDeadline - RESPONSE_ASSEMBLY_MARGIN_MS;
       const retryRoom = retryCeiling - Date.now();
