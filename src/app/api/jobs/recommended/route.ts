@@ -17,7 +17,7 @@ import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclus
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { EXPERIENCE_BANDS_FLAG, UNSTATED_YEARS_CLAUSE, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
-import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore, sharedScoreAndStatedFactors } from "@/lib/jobs/displayScore";
 import { createScoreShadow, logScoreShadow } from "@/lib/jobs/recommendations";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { experienceFact } from "@/lib/jobs/jobFacts";
@@ -1917,8 +1917,18 @@ async function getHandler(
       // pool gave them because there is no number to sort by. Only the score needs a profile.
       const shadow = createScoreShadow(rows.length);
       let shadowIndex = 0;
+      // 27 Dec 2026: the page order needs the number to sort by and, for a tie at that number, how many of the four
+      // factors the row stated. One scoring pass per row gives both (sharedScoreAndStatedFactors), so the guard costs
+      // nothing extra on the hot path.
+      const statedByRow = new Map<unknown, number | null>();
       const ordered = orderPageRows(rows, {
-        rawScoreOf: (row) => (baseDisplayAnswers ? sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt, { shadow, index: shadowIndex++ }) : null),
+        rawScoreOf: (row) => {
+          if (!baseDisplayAnswers) return null;
+          const both = sharedScoreAndStatedFactors(row, displayAnswersFor(row), isPro, scoredAt, { shadow, index: shadowIndex++ });
+          statedByRow.set(row, both.statedFactors);
+          return both.score;
+        },
+        statedFactorsOf: (row) => statedByRow.get(row) ?? null,
         // Provenance when the ladder ran; otherwise a row outside the strict pool was admitted deliberately (a
         // continuation refill, a tail page) and is the broader tier.
         tierOf: (row) => tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1),

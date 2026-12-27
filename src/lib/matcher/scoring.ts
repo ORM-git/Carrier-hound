@@ -1192,6 +1192,11 @@ export interface RecommendedRankingJobInput {
   matchScore?: number | null;
   /** Which tier admitted the row (0 = the strict pool, >0 = admitted by a relaxation). Absent means strict. */
   tierProvenance?: { tier?: number | null; relaxations?: string[] } | null;
+  /**
+   * The row's breakdown as the wire carries it, read only for `statedFactors` (27 Dec 2026): how many of the four score
+   * factors the posting stated. Absent on a row that carries no breakdown, which keeps its place.
+   */
+  matchBreakdown?: { statedFactors?: number | null } | null;
 }
 
 export interface RecommendedRankingPreferences {
@@ -1467,6 +1472,13 @@ export function compareByRecommendedRanking(
   const scoreA = sharedA !== null ? sharedA : computeRecommendedRankingScore(a, candidate, preferences, now);
   const scoreB = sharedB !== null ? sharedB : computeRecommendedRankingScore(b, candidate, preferences, now);
   if (scoreB !== scoreA) return scoreB - scoreA;
+
+  // 27 Dec 2026: at the same value, the row that rests on more stated factors comes first. This is the only thing the
+  // guard does - the number above it stays the sort key, so a card still prints the number that ordered the list. A row
+  // with no breakdown (unscored, or an older payload) has no count and keeps its place rather than sorting as thin.
+  const factorsA = typeof a.matchBreakdown?.statedFactors === "number" ? a.matchBreakdown.statedFactors : null;
+  const factorsB = typeof b.matchBreakdown?.statedFactors === "number" ? b.matchBreakdown.statedFactors : null;
+  if (factorsA !== null && factorsB !== null && factorsA !== factorsB) return factorsB - factorsA;
 
   const dateA = a.postedAt ? new Date(a.postedAt).getTime() : 0;
   const dateB = b.postedAt ? new Date(b.postedAt).getTime() : 0;

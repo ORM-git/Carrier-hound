@@ -19,6 +19,11 @@ export interface PageOrderEntry<T> {
   raw: number | null;
   /** The number the row prints, from the same raw score. Null only when the row was not scored. */
   displayed: number | null;
+  /**
+   * How many of the four score factors the row stated, when the caller can say (27 Dec 2026). Null when it cannot.
+   * It breaks a tie between two rows at the same number and nothing else: the number stays the sort key.
+   */
+  stated: number | null;
 }
 
 export function orderPageRows<T extends { id?: unknown; posted_at?: string | null }>(
@@ -29,6 +34,11 @@ export function orderPageRows<T extends { id?: unknown; posted_at?: string | nul
     /** Index of the last row this page can serve (0-based), so the window matches the slice the caller will take. */
     pageTo: number;
     pageSize: number;
+    /**
+     * How many of the four score factors a row stated, when the caller has it (27 Dec 2026). Optional: a caller with no
+     * breakdown passes nothing and the tie-break below does not fire, so no existing order changes.
+     */
+    statedFactorsOf?: (row: T) => number | null;
   },
 ): PageOrderEntry<T>[] {
   const scored = Math.max(0, opts.pageTo + 1 + opts.pageSize);
@@ -36,7 +46,7 @@ export function orderPageRows<T extends { id?: unknown; posted_at?: string | nul
     const raw = index < scored ? opts.rawScoreOf(row) : null;
     // Owner, 21 Dec (option (a)): the value a row prints is the sum of the parts its card shows, so the page cut and the
     // card are one arithmetic. The sort above stays on `raw`, which is monotone with this, so the order is unchanged.
-    return { row, index, tier: opts.tierOf(row), raw, displayed: raw === null ? null : displaySumScore(raw) };
+    return { row, index, tier: opts.tierOf(row), raw, displayed: raw === null ? null : displaySumScore(raw), stated: raw === null || !opts.statedFactorsOf ? null : opts.statedFactorsOf(row) };
   });
   entries.sort((a, b) => {
     if (a.tier !== b.tier) return a.tier - b.tier;
@@ -47,6 +57,10 @@ export function orderPageRows<T extends { id?: unknown; posted_at?: string | nul
     const sa = a.raw ?? -1;
     const sb = b.raw ?? -1;
     if (sa !== sb) return sb - sa;
+    // 27 Dec 2026: at the same number, a row whose score rests on fewer stated factors never outranks one that stated
+    // all four. A tie-break only - the number above it is untouched, so the card still prints the number that ordered
+    // the list. A row whose count is unknown (null) keeps its place rather than being sorted as though it were thin.
+    if (a.stated !== null && b.stated !== null && a.stated !== b.stated) return b.stated - a.stated;
     const ap = a.row.posted_at ?? "";
     const bp = b.row.posted_at ?? "";
     if (ap !== bp) return ap < bp ? 1 : -1;

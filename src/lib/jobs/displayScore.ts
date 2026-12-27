@@ -7,7 +7,7 @@ import { boostBelow80, displaySumScore } from "@/lib/matcher/scoring";
 
 export { boostBelow80 };
 import { normalizeSkillList } from "./skillKey";
-import { SHARE_KEYS } from "./shareKeys";
+import { SHARE_KEYS, statedFactorCount } from "./shareKeys";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
 
 /**
@@ -162,6 +162,12 @@ export interface MatchBreakdown {
   /** Parts whose share is the scorer's credit for a part the posting does not state, rather than a measurement. */
   credited?: Partial<Record<"skills" | "experience" | "seniority" | "industry", true>>;
   /**
+   * How many of the four factors this row actually stated, 0-4 (27 Dec 2026). The card prints it beside the number, the
+   * detail prints it beside the same number, and the feed's tie-break reads it, so all three come from this one field
+   * rather than from three readings of `credited`. Computed by shareKeys.statedFactorCount, the naming module.
+   */
+  statedFactors: number;
+  /**
    * True when the printed number is the display minimum (ZERO_MATCH_DISPLAY) and the parts add up to less than it - the
    * scorer measured nothing, or measured a little. The surface printing it must mark the number as a minimum, so a
    * reader is never shown 35 as though the parts had added up to it. The parts still carry the measurement.
@@ -207,6 +213,33 @@ function wholeShares(raw: Partial<Record<(typeof SHARE_KEYS)[number], number>>, 
  * `includePaidInputs` stays in the signature because every caller passes it positionally; like the same parameter on
  * sharedRawScore it no longer changes the input.
  */
+/**
+ * The ordering key and the stated-factor count in one pass (27 Dec 2026).
+ *
+ * `sharedRawScore` and `sharedDisplayBreakdown` each score the row, so a caller that needs both - the feed's page order
+ * needs the number to sort by and the count to break a tie - would pay for two scoring passes on every row of the page.
+ * This returns the same pair from one call, through the same functions the two surfaces use, so nothing can drift.
+ */
+export function sharedScoreAndStatedFactors(
+  row: any,
+  answers: OnboardingAnswers | null,
+  includePaidInputs = true,
+  now: number = Date.now(),
+  shadow?: { shadow: ScoreShadow; index: number },
+): { score: number | null; statedFactors: number | null } {
+  if (!answers) return { score: null, statedFactors: null };
+  if (!hasResumeSignals(answers.resumeProfile)) return { score: null, statedFactors: null };
+  const scored = scoreJobRecommendation(row, answers, now, shadow ? { shadow: shadow.shadow, shadowIndex: shadow.index } : undefined);
+  return { score: scored.score, statedFactors: statedFactorCount(creditedParts(scored.breakdown)) };
+}
+
+/** The parts a breakdown did not state, in the shape shareKeys.statedFactorCount reads. */
+function creditedParts(b: { stated: Record<"skills" | "experience" | "seniority" | "industry", boolean> }): Partial<Record<"skills" | "experience" | "seniority" | "industry", true>> {
+  const out: Partial<Record<"skills" | "experience" | "seniority" | "industry", true>> = {};
+  for (const key of ["skills", "experience", "seniority", "industry"] as const) if (!b.stated[key]) out[key] = true;
+  return out;
+}
+
 export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, _includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
   if (!answers) return null;
   // No resume, no number, so no breakdown either: four "not stated" tiles under nothing is a worse answer than the
@@ -230,6 +263,7 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
   if (!b.stated.seniority) credited.seniority = true;
   if (!b.stated.industry) credited.industry = true;
   return {
+    statedFactors: statedFactorCount(credited),
     skills: b.stated.skills ? pct(b.skillsScore, BREAKDOWN_MAX.skills) : null,
     experience: b.stated.experience ? pct(b.experienceScore, BREAKDOWN_MAX.experience) : null,
     seniority: b.stated.seniority ? pct(b.seniorityScore, BREAKDOWN_MAX.seniority) : null,

@@ -11,7 +11,7 @@ function applyLinkTitle(applyUrl: string | null | undefined): string {
     : `${label}. Initial URL only; ownership and redirects not verified.`;
 }
 import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
-import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
+import { SHARE_KEYS, SHARE_LABELS, statedFactorsPhrase } from "@/lib/jobs/shareKeys";
 import { descriptionStateOf } from "@/lib/jobs/descriptionRead";
 
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -1199,6 +1199,12 @@ export default function JobDetailView({
                   <div className="text-[34px] font-bold text-[#0F172A] leading-none tabular-nums">
                     {formatWholeNumber(matchScore)}<span className="text-[18px] font-normal text-[#334155]">%</span>
                   </div>
+                  {/* 27 Dec 2026: the same count the card prints, beside the same number, from the same field. */}
+                  {typeof job.matchBreakdown?.statedFactors === "number" && matchScore > 0 ? (
+                    <div data-testid="detail-stated-factors" className="px-3.5 -mt-1 pb-1 text-[11px] font-medium text-[#475569]">
+                      {statedFactorsPhrase(job.matchBreakdown.statedFactors)}
+                    </div>
+                  ) : null}
                   <span className="text-[12px] font-bold text-[#1E3A8A] uppercase tracking-wide pb-1">{matchLabel}</span>
                 </div>
                 {/* Owner, 21 Dec (option (a) with a stated floor): when the number is the display minimum rather than the
@@ -1291,6 +1297,11 @@ export default function JobDetailView({
               <div className="flex items-baseline gap-1 text-[#0F172A]">
                 <span className="font-black text-[26px] tabular-nums">{formatWholeNumber(matchScore)}</span>
                 <span className="text-[12px] font-semibold text-[#475569]">%</span>
+                {typeof job.matchBreakdown?.statedFactors === "number" && matchScore > 0 ? (
+                  <span data-testid="mobile-detail-stated-factors" className="ml-1 text-[11px] font-medium text-[#475569]">
+                    {statedFactorsPhrase(job.matchBreakdown.statedFactors)}
+                  </span>
+                ) : null}
                 <span className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</span>
               </div>
               <p className="text-[12px] text-[#475569] leading-snug">{scoreBasisLine(matchScore)}</p>

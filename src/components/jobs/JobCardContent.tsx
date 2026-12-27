@@ -13,7 +13,7 @@ import { cityLabel, locationSummary } from "@/lib/jobs/locationParts";
 import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
-import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
+import { SHARE_KEYS, SHARE_LABELS, statedFactorsPhrase } from "@/lib/jobs/shareKeys";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
@@ -665,6 +665,16 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         </>
                                       );
                                     })()}
+
+                                    {/* 27 Dec 2026: how many of the four factors this job actually stated, beside the
+                                        number the ring draws and under the band. The count comes from the row's own
+                                        breakdown (shareKeys.statedFactorCount), so the card, the detail and the API
+                                        cannot disagree about it, and the number above it is untouched. */}
+                                    {cardScore > 0 && typeof job.matchBreakdown?.statedFactors === "number" ? (
+                                      <div data-testid="card-stated-factors" className="text-[10px] font-medium text-slate-300 mt-1">
+                                        {statedFactorsPhrase(job.matchBreakdown.statedFactors)}
+                                      </div>
+                                    ) : null}
 
                                     {/* Ticked lines live INSIDE the panel, under the band, where the reference puts
                                         them ("H1B Sponsor Likely", "Growth Opportunities"). A line prints only on a
