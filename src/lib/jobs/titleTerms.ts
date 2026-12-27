@@ -1,3 +1,5 @@
+import { skillValuePart } from "./skillKey";
+
 /**
  * Title terms: the words a resume or a profile contributes to a `title ILIKE` filter, and the rules that keep
  * resume headings and degrees out of it.
@@ -146,8 +148,10 @@ export function extractTitleTerms(
     });
   }
 
-  for (const sk of rawSkills) {
-    if (!sk || typeof sk !== "string") continue;
+  for (const raw of rawSkills) {
+    // No title carries a resume's heading: "Tooling & DevOps: Kubernetes" is the term Kubernetes.
+    const sk = skillValuePart(raw);
+    if (!sk) continue;
     const lower = sk.toLowerCase().trim();
     if (lower.length >= 3 && !["css", "html", "git"].includes(lower) && !isNonRoleTerm(sk)) {
       push(skills, sk.trim());

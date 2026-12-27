@@ -1350,7 +1350,20 @@ function JobsPageInner() {
     }
     // A shared link's job-function pick is a filter, not decoration: it goes back into state here so the request
     // carries it and the sync effect keeps it in the address bar.
-    if (qJobFunctionCategory || qJobFunctionSection || qJobFunctionPill) {
+    //
+    // Not on the demo, though, and this is the one place that has to know it (27 Dec 2026). A guest is deliberately
+    // outside the job-function taxonomy: the anon path reads public.jobs_public, which does not carry the
+    // job_function columns, so the guest feed keeps the category filter it has and nothing else
+    // (src/lib/jobs/jobFunctionFilterV3.ts:10). The demo's own list is a fixed sample minted per legacy category
+    // (useDemoFeed.ts:300 posts `{ category }`), so a job-function pick on /demo cannot narrow anything. Restoring it
+    // here painted a "Healthcare" chip over the default engineering sample: live, 27 Dec 2026,
+    // /demo?jobFunctionCategory=Healthcare returned the same 30 ids as the unfiltered demo while the bar said
+    // Healthcare - the page stating something untrue about the list in front of it, which is worse than a link that
+    // does nothing. The pick is left unread on the demo, so the sync effect below strips the three params from the
+    // address instead of publishing a filter that was never applied.
+    // Asked of the address, not of the component's state: the demo flag settles a commit later, and a dependency on it
+    // would re-run this read (and re-apply the URL) every time the demo resolved. The address is known here.
+    if (!isDemoRoute(window.location.pathname) && (qJobFunctionCategory || qJobFunctionSection || qJobFunctionPill)) {
       setSelectedJobFunction({ category: qJobFunctionCategory, section: qJobFunctionSection, pill: qJobFunctionPill });
     }
     // A stale remote=true next to Remote + Hybrid/Onsite (written by the old handlers) is not a Remote-only link.
@@ -1598,11 +1611,17 @@ function JobsPageInner() {
       // location.href had lost the param by the time the request fired. Restored here, before the first fetch, so the
       // first request carries it rather than the second - a restore after the fetch would flicker unfiltered to
       // filtered, which is the #1856 shape this file already documents.
-      setSelectedJobFunction({
-        category: params.get("jobFunctionCategory") || "",
-        section: params.get("jobFunctionSection") || "",
-        pill: params.get("jobFunctionPill") || "",
-      });
+      // The same rule as the cold load, for the same reason: a Back step onto a demo address must not repaint a
+      // job-function chip the demo cannot apply.
+      if (isDemoRoute(window.location.pathname)) {
+        setSelectedJobFunction({ category: "", section: "", pill: "" });
+      } else {
+        setSelectedJobFunction({
+          category: params.get("jobFunctionCategory") || "",
+          section: params.get("jobFunctionSection") || "",
+          pill: params.get("jobFunctionPill") || "",
+        });
+      }
       setRemoteOnly(qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel)));
       setSelectedLocation(qLocation);
       setSelectedLevel(qLevel);
@@ -3679,6 +3698,11 @@ function JobsPageInner() {
     setSelectedSalaryMin("");
     setSelectedSourceType("");
     setSelectedCompany("");
+    // The job-function tree is a filter like any other this button clears, and it was the one piece of session state
+    // this handler did not touch (27 Dec 2026): a reader pressed Clear all with a pill picked, the chip stayed, the
+    // feed stayed narrowed, and the address kept the three params - the button said it had cleared the filters and had
+    // not. Cleared here with the rest; the saved preferences are still left alone, as the comment below promises.
+    setSelectedJobFunction({ category: "", section: "", pill: "" });
     setSelectedExcludedTitles([]);
     setSelectedIncludedCompanies([]);
     setSelectedExcludedCompanies([]);
@@ -3710,6 +3734,9 @@ function JobsPageInner() {
       p.delete("sourceType");
       p.delete("source");
       p.delete("company");
+      p.delete("jobFunctionCategory");
+      p.delete("jobFunctionSection");
+      p.delete("jobFunctionPill");
       p.delete("sort");
       p.delete("sortBy");
       const qs = p.toString();
