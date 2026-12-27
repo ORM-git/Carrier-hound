@@ -89089,6 +89089,13 @@
     "enabled": true
   },
   {
+    "id": "rippling-duku-ai",
+    "name": "Duku AI",
+    "type": "rippling",
+    "target": "duku-ai",
+    "enabled": true
+  },
+  {
     "id": "rippling-mainline",
     "name": "Mainline",
     "type": "rippling",

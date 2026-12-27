@@ -175,7 +175,9 @@ adapter itself uses, with the target token exactly as configured:
 **One of the 31 is left in the config on purpose: `rippling-duku-ai`.** Rippling threw 403 challenges in the same
 run, the v2 board endpoint answers 403 to a direct request today and the v1 endpoint answers 404 - which is a vendor
 that is unreliable today, not a verified dead board. It stays enabled and is named here rather than removed to make a
-list tidy.
+list tidy. (On 2026-12-27 commit `7d01b0c15` removed it with eight boards that do answer 404; the re-probe that day
+found the same shape - 403 on the adapter URL, 404 only on the deprecated v1 endpoint - so the next commit restores
+it, which is what this paragraph already asked for.)
 
 The same caution applies to any id whose slug and token differ (`ashby-puzzle-tech` / `puzzle-consulting-services`,
 `ashby-multibank-group` / `mexdigital`): a 404 proves the token is gone, not that the company is. Those were removed
