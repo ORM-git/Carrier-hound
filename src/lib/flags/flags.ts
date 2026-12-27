@@ -43,14 +43,6 @@ export interface FlagDefinition {
  */
 export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
   {
-    envVar: "CM_EXCLUDED_SKILLS_KEYS",
-    // 26 Dec 2026. The drawer shows the control either way, and a control we show and do not honour teaches the reader
-    // the site is broken. It shipped OFF behind `v === "1"`, so production ran with it inert while the name a dashboard
-    // showed (`CM_EXCLUDED_SKILLS_RPC`) was read by no runtime code at all - flipping that changed nothing. On when
-    // unset, and only an explicit 0/false turns it off.
-    reason: "ON unless explicitly off: a visible filter that does nothing is worse than no filter.",
-  },
-  {
     envVar: "TIER_CONTINUATION_ENABLED",
     // Owner, 13 Dec, on two screenshots of a filtered feed that ended: "khatam nhi hona chyiye ... ek engineering
     // catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho filters halki halki loose karte hue". The feed
@@ -175,8 +167,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
   { envVar: "RECOMMENDED_PLAIN_POOL_HEDGE", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended: after 900ms of an unresolved strict pool on an uncached anonymous first page, start the same plain read the timeout fallback would run. Strict retains priority and the hedge is aborted if strict answers. OFF = try plain only after strict times out. Enable only after a load check." },
-  { envVar: "CM_EXCLUDED_SKILLS_KEYS", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/search excludedSkills param: the route filters the rows it already fetched, so the keys are gated on their own variable and not on the RPC's. ON unless an explicit 0/false turns it off (26 Dec 2026): it shipped OFF behind strict_one, and production ran with the drawer's control doing nothing while CM_EXCLUDED_SKILLS_RPC - the name a dashboard showed - was read by no runtime code at all. That dead entry is removed; this is the one variable." },
+  { envVar: "CM_EXCLUDED_SKILLS_KEYS", rule: "strict_one", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/search and /api/jobs/recommended excludedSkills param: the route filters the rows it already fetched, so the keys are gated on their own variable and not on the RPC's. OFF unless the variable is exactly 1. It was ON when unset from 26 to 27 Dec 2026 (SHIP_ON_FLAGS plus off_by_explicit_false), and the served build filtered for everyone: a guest passing excludedSkills=[\"python\"] lost 5 of 25 rows and the page refilled, and a reader with saved excluded skills had a smaller feed with nobody having decided it. The #3796 agreement fix survives: one variable, and the capability surface reads the same function the routes read." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

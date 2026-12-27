@@ -63,9 +63,9 @@ check("no duplicate env var names", registered.size === FLAGS.length);
 // that ships on is visible here with its reason; nothing is on by accident.
 check("every registry entry defaults to false", FLAGS.every((f) => f.defaultEnabled === false));
 // The cap is the guard: a short, named list, each entry carrying a sentence. It was three because three was the
-// length of the list the day it was written; raised to four on 26 Dec 2026 when CM_EXCLUDED_SKILLS_KEYS joined, and
-// every further addition has to come here and say so, which is the point. The guard stops an unbounded list of things
-// that ship on by accident, not a fourth reasoned entry.
+// length of the list the day it was written; it went to four on 26 Dec 2026 when CM_EXCLUDED_SKILLS_KEYS joined, and
+// back to three on 27 Dec when that entry was reverted - the flag had put an undecided filter in front of every reader.
+// Every further addition has to come here and say so, which is the point, and a reverted one has to say that too.
 check("the ship-on allowlist is small and every entry names a reason",
   SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 4
   && SHIP_ON_FLAGS.every((f) => f.reason.trim().length >= 20));
@@ -102,11 +102,12 @@ check("strict_one: only exact 1 is on",
 check("one_or_true: exact 1 or true is on, nothing else",
   ["1", "true"].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === true)
   && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));
-check("CM_EXCLUDED_SKILLS_KEYS defaults on, and only an explicit off turns it off",
-  excludedSkillsKeysEnabled(undefined) === true
-  && excludedSkillsKeysEnabled("1") === true
-  && excludedSkillsKeysEnabled("0") === false
-  && excludedSkillsKeysEnabled("false") === false);
+// 27 Dec 2026: back to strict_one, and the ship-on entry that made it ON when unset is gone. It was ON when unset for
+// one day and the served build filtered every reader's feed with nobody having decided it, so this cell now pins the
+// direction that matters: nothing but an exact "1" turns the filter on.
+check("CM_EXCLUDED_SKILLS_KEYS is off unless the variable is exactly 1",
+  excludedSkillsKeysEnabled("1") === true
+  && [undefined, "", "true", "yes", "TRUE", "0", "false", "off"].every((v) => excludedSkillsKeysEnabled(v as any) === false));
 check("AI streaming rule matches the stream route's own check",
   /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
 check("off_by_explicit_false: unset, empty, unrecognised are on",

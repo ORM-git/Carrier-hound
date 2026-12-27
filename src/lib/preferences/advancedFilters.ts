@@ -114,9 +114,9 @@ export const EXCLUDED_SKILLS_KEYS_FLAG = "CM_EXCLUDED_SKILLS_KEYS";
  * default is ON and only an explicit off value turns it off.
  */
 export function excludedSkillsKeysEnabled(value: string | undefined | null): boolean {
-  // One source of truth: the registry's `off_by_explicit_false` rule plus SHIP_ON_FLAGS for the unset case. A local
-  // false-y list would be a second implementation of the same rule, which is how a flag ends up on in one place and
-  // off in another (the same reason `experienceBandsEnabled` stopped carrying one).
+  // One source of truth: the registry's rule (strict_one since 27 Dec 2026: OFF unless exactly "1") for the unset case
+  // as well as the set one. A local false-y list would be a second implementation of the same rule, which is how a flag
+  // ends up on in one place and off in another (the same reason `experienceBandsEnabled` stopped carrying one).
   return isFlagEnabled(EXCLUDED_SKILLS_KEYS_FLAG, typeof value === "string" ? { [EXCLUDED_SKILLS_KEYS_FLAG]: value } : {});
 }
 

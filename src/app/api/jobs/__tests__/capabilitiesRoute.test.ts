@@ -22,8 +22,9 @@ describe("GET /api/jobs/capabilities", () => {
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "x";
     r = await GET();
-    // 26 Dec 2026: the variable is unset and the route applies the filter, so the sheet must say applied.
-    expect((await r.json()).excludedSkillsFilter).toBe(true);
+    // 27 Dec 2026: the variable is unset and the route applies nothing, so the sheet must say not applied - the same
+    // agreement, pointed the other way, which is the whole reason both read excludedSkillsKeysEnabled.
+    expect((await r.json()).excludedSkillsFilter).toBe(false);
     process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";
     expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: true, preferredSkillsRanking: true, requiredYearsFilter: true, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: true, countryEqualityOnly: false });

@@ -3,14 +3,16 @@ import { computeAdvancedCapabilities, excludedSkillsKeysEnabled } from "@/lib/pr
 
 const base = { enforced: true, hasServiceKey: true, excludedSkillsRpcFlag: "1", preferredSkillsRankingFlag: "1" };
 describe("advanced capabilities (server truth)", () => {
-  it("excluded skills need the owner gate and the service key, and are ON unless explicitly off", () => {
+  it("excluded skills need the owner gate and the service key, and are OFF unless the variable is exactly 1", () => {
     expect(computeAdvancedCapabilities(base).excludedSkillsFilter).toBe(true);
     expect(computeAdvancedCapabilities({ ...base, enforced: false }).excludedSkillsFilter).toBe(false);
     expect(computeAdvancedCapabilities({ ...base, hasServiceKey: false }).excludedSkillsFilter).toBe(false);
-    // 26 Dec 2026: unset is ON. The route applies the filter when the variable is unset, so a sheet that read the old
-    // `=== "1"` rule said "not applied" about a filter that was applied.
-    expect(computeAdvancedCapabilities({ ...base, excludedSkillsRpcFlag: undefined }).excludedSkillsFilter).toBe(true);
-    expect(computeAdvancedCapabilities({ ...base, excludedSkillsRpcFlag: "true" }).excludedSkillsFilter).toBe(true);
+    // 27 Dec 2026: unset is OFF again. For one day the sheet said "applied" about a filter that was live for every
+    // reader with nobody having decided it, and the served build showed the cost (a guest lost 5 of 25 rows). The
+    // sheet and the route both read excludedSkillsKeysEnabled, so they move together; this pins the direction.
+    expect(computeAdvancedCapabilities({ ...base, excludedSkillsRpcFlag: undefined }).excludedSkillsFilter).toBe(false);
+    expect(computeAdvancedCapabilities({ ...base, excludedSkillsRpcFlag: "true" }).excludedSkillsFilter).toBe(false);
+    expect(computeAdvancedCapabilities({ ...base, excludedSkillsRpcFlag: "1" }).excludedSkillsFilter).toBe(true);
     expect(computeAdvancedCapabilities({ ...base, excludedSkillsRpcFlag: "0" }).excludedSkillsFilter).toBe(false);
     expect(computeAdvancedCapabilities({ ...base, excludedSkillsRpcFlag: "false" }).excludedSkillsFilter).toBe(false);
   });
