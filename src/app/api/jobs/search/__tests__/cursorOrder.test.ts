@@ -41,6 +41,7 @@ function parseOr(expr: string): Term {
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     let lim: number | null = null;
+    let rng: [number, number] | null = null;
     const ors: Term[] = [];
     const orders: Array<{ col: string; asc: boolean; nullsFirst: boolean }> = [];
     const filters: Array<[string, unknown]> = [];
@@ -58,7 +59,8 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
-      if (lim !== null) data = data.slice(0, lim);
+      if (rng !== null) data = data.slice(rng[0], rng[1] + 1);
+      else if (lim !== null) data = data.slice(0, lim);
       return { data, count: total, error: null };
     };
     const b: any = new Proxy({}, {
@@ -72,6 +74,7 @@ vi.mock("@supabase/supabase-js", () => {
           return b;
         };
         if (prop === "or") return (expr: string) => { if (/(^|,)(posted_at\.(lt|is)\.|and\(posted_at\.|verified\.|and\(verified)/.test(expr)) ors.push(parseOr(expr)); return b; };
+        if (prop === "range") return (from: number, to: number) => ((rng = [from, to]), b);
         if (prop === "limit") return (n: number) => ((lim = n), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
         return () => b;
@@ -182,6 +185,16 @@ describe("match-sort pagination walks every row exactly once in query order", ()
     expect(ids).toEqual(exp);
     const first: any = await (await search(req("pageSize=5&sortBy=newest"))).json();
     expect(JSON.parse(Buffer.from(first.nextCursor, "base64url").toString())).toHaveLength(2);
+  });
+  it("page > 1 without cursor honours .range() and serves the next page's rows", async () => {
+    const exp = [...state.tables.jobs].sort((a, b) => (a.posted_at === b.posted_at ? (a.id < b.id ? 1 : -1) : a.posted_at === null ? 1 : b.posted_at === null ? -1 : a.posted_at < b.posted_at ? 1 : -1)).map((r) => r.id);
+    const page1: any = await (await search(req("page=1&pageSize=5&sortBy=newest"))).json();
+    const page2: any = await (await search(req("page=2&pageSize=5&sortBy=newest"))).json();
+    const p1Ids = page1.jobs.map((r: any) => r.id);
+    const p2Ids = page2.jobs.map((r: any) => r.id);
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
   });
 });
 
