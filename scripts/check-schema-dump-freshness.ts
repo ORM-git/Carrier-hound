@@ -20,9 +20,10 @@ export function runCheckSchemaDumpFreshness(): boolean {
       console.error(`  - ${reason}`);
     }
     console.error(
-      "\nTo fix: run 'npx tsx scripts/generate-schema-dump.ts' and commit the updated supabase/schema.generated.sql.
-On a pull request this almost always means main moved after your branch was cut - rebase onto main and
-regenerate. It is not a migration error in your branch, and no code change clears it."
+      "\nTo fix: run 'npx tsx scripts/generate-schema-dump.ts' and commit the updated supabase/schema.generated.sql."
+    );
+    console.error(
+      "On a pull request this almost always means main moved after your branch was cut - rebase onto main and regenerate. It is not a migration error in your branch, and no code change clears it."
     );
     return false;
   }
