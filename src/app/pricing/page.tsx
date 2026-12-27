@@ -799,6 +799,11 @@ export default function PricingPage() {
         {paidPlansToDisplay.map((plan) => {
           const isPopular = plan.id === "monthly";
           const durationDays = PLAN_PRICING[plan.id].duration_days;
+          /* A price shown must be the price charged. The order route re-validates the offer and creates the order for
+             the discounted amount (src/app/api/billing/razorpay/order/route.ts, validateOfferForOrder -> amountInPaise),
+             so the desktop card printing the list price beside a discount the checkout honours tells the reader a
+             number they will not pay. Same value the mobile body computes below, one definition. */
+          const desktopShownPrice = offer ? offerPriceINR(plan.price, offer.offer) : plan.price;
           const planRank = (OWNED_PLAN_RANK as Record<string, number>)[plan.id] ?? 0;
           const ownedRank = ownedPlan ? OWNED_PLAN_RANK[ownedPlan] : 0;
           /* Plan-lock UI (owner decision 4 Dec): owned or lower plans disabled, higher plans show "Upgrade".
@@ -883,17 +888,44 @@ export default function PricingPage() {
                 );
               })()}
 
-              <div className="hidden mt-6 flex items-baseline gap-2">
-                <span className="text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight">
-                  {formatPriceINR(plan.price)}
-                </span>
-                <span className="text-sm text-slate-500 dark:text-slate-400">
-                  {isPopular && isAutoRenewEnabled ? "/month" : "one-time"}
-                </span>
-              </div>
-              <p className="hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
-                {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
-              </p>
+              {/* Desktop price row, and it has to agree with the charge. The order route re-validates the offer and
+                  creates the order for the discounted amount, so this row printing the list price beside a discount
+                  the checkout honours would tell the reader a number they will not pay. Same two lines the mobile
+                  body uses (struck-through list price, then "X% off applied"), in the row that was already here:
+                  no new block, no new container, and the no-offer rendering is untouched. */}
+              {offer ? (
+                <>
+                  <div className="hidden mt-6 flex items-baseline gap-2 flex-wrap">
+                    <s className="text-lg text-slate-400">{formatPriceINR(plan.price)}</s>
+                    <span className="text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight">
+                      {formatPriceINR(desktopShownPrice)}
+                    </span>
+                    <span className="text-sm text-slate-500 dark:text-slate-400">
+                      {MOBILE_PLAN_DISPLAY[plan.id].first}
+                    </span>
+                  </div>
+                  <p className="hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
+                    <span className="text-[#2563EB] font-semibold">{offer.offer}% off applied</span>
+                    {isAutoRenewEnabled
+                      ? ` \u00B7 then ${formatPriceINR(plan.price)}${MOBILE_PLAN_DISPLAY[plan.id].renew}`
+                      : ""}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="hidden mt-6 flex items-baseline gap-2">
+                    <span className="text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight">
+                      {formatPriceINR(plan.price)}
+                    </span>
+                    <span className="text-sm text-slate-500 dark:text-slate-400">
+                      {isPopular && isAutoRenewEnabled ? "/month" : "one-time"}
+                    </span>
+                  </div>
+                  <p className="hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
+                    {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
+                  </p>
+                </>
+              )}
 
               <ul className="mt-[23px] md:mt-3 space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
                 {JOB_LISTING_FEATURES.map((feature) => (
