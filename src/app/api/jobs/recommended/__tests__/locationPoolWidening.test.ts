@@ -108,7 +108,7 @@ function makeClient(tables: Record<string, any[]>) {
   };
 }
 
-async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jobRow(i + 1))) {
+async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jobRow(i + 1)), opts: { fullTiming?: boolean } = {}) {
   ranges = [];
   (globalThis as any).__mockSupabaseClient = makeClient({
     jobs,
@@ -121,24 +121,63 @@ async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jo
   });
   const { GET } = await import("@/app/api/jobs/recommended/route");
   const res = await GET(new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=${PAGE_SIZE}&${query}`, {
-    headers: { Authorization: "Bearer test-token" },
+    headers: {
+      Authorization: "Bearer test-token",
+      // The per-phase marks are opt-in behind this header AND a confirmed identity (route.ts: `marks.requested`,
+      // then `marks.on` only once the bearer resolved). Both are what a live request that reports them sends.
+      ...(opts.fullTiming ? { "x-cm-timing": "full" } : {}),
+    },
   }));
   const body = await res.json();
-  return { body, ranges: [...ranges] };
+  return { body, ranges: [...ranges], timing: res.headers.get("server-timing") || "" };
 }
 
 const widest = (rs: Array<[number, number]>) => (rs.length ? Math.max(...rs.map(([, to]) => to)) : -1);
 
 beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+  // Without this the route refuses a Free reader with a 503 before the pool answer is served, and a 503 carries no
+  // phase marks - the cells below would be reading the refusal instead of the read they mean to measure.
+  process.env.COMPANY_GROUP_ID_SECRET = "test-hmac-secret-012345678901234567890";
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
   process.env.SUPABASE_URL = "https://test.supabase.co";
 });
 afterEach(() => {
   delete (globalThis as any).__mockSupabaseClient;
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.COMPANY_GROUP_ID_SECRET;
   delete process.env.NEXT_PUBLIC_SUPABASE_URL;
   delete process.env.SUPABASE_URL;
+});
+
+describe("the omission mark is produced on the path production takes", () => {
+  // Main, 27 Dec, from a live header rather than from the code: the mark was pushed at exactly one site, inside the
+  // `!strictPoolArms` branch, so the solo read - which production does not take - was the only shape that could ever
+  // show it. The live header carried countryArmStart, remoteArmStart and countryArm;dur=1825 with no eligOmitted on it.
+  // These cells therefore pin the TWO-ARM shape (both arm starts present, so a solo read fails the first assertion
+  // rather than passing on the branch that already worked) and the mark on it.
+  it("a location filter under the two arms carries eligOmitted;overfetch", { timeout: 20000 }, async () => {
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    try {
+      const { timing } = await run("country_code=US&location=Austin", undefined, { fullTiming: true });
+      expect(timing).toContain("countryArmStart");
+      expect(timing).toContain("remoteArmStart");
+      expect(timing).toMatch(/eligOmitted;overfetch=\d+/);
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
+  });
+
+  it("and does not claim an omission when no location filter is on", { timeout: 20000 }, async () => {
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    try {
+      const { timing } = await run("country_code=US", undefined, { fullTiming: true });
+      expect(timing).toContain("countryArmStart");
+      expect(timing).not.toContain("eligOmitted");
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
+  });
 });
 
 describe("the widened window under a location filter", () => {

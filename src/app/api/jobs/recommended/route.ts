@@ -2483,6 +2483,13 @@ async function getHandler(
             return res;
           });
       }
+      // The two-arm path is the shape production actually serves, and it was the one path that dropped the eligibility
+      // prefilter without saying so: a live header (27 Dec) carried countryArmStart, remoteArmStart and
+      // countryArm;dur=1825 and no eligOmitted at all, while the solo branch below pushed the mark. The mark is the only
+      // way anyone proves from outside the process that the prefilter was dropped, so a producer that cannot produce the
+      // state makes every claim about it rest on a test. Pushed once at path entry, the same as the solo arm, so a read
+      // the strict cap cuts off still says the omission happened.
+      if (eligibilityOmitted) serverTiming.push(`eligOmitted;overfetch=${eligibilityOverfetch}`);
       const readArm = (arm: "country" | "remote", postedAfter?: string) => {
         const armStart = Date.now();
         serverTiming.push(`${arm}ArmStart;dur=${armStart - strictStart}`);
