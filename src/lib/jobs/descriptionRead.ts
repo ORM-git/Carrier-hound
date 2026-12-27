@@ -69,6 +69,17 @@ export interface StoredDescriptionRead {
  */
 export const DESCRIPTION_SNIPPET_FLOOR = 400;
 
+/**
+ * The stored-length field, written with the text at every site that upserts a body (27 Dec 2026).
+ *
+ * One definition so the unit is decided once: `description_chars` is characters of `description_text`, and the read that
+ * defers a body to the click uses it to keep telling a snippet from a complete posting without paying for the text.
+ * A NULL value is "not measured yet" and falls back to reading the text; this helper never writes NULL.
+ */
+export function descriptionCharsField(text: string): { description_chars: number } {
+  return { description_chars: text.length };
+}
+
 export function unavailableStoredRead(): StoredDescriptionRead {
   return { state: "unavailable", text: "" };
 }
