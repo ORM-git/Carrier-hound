@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeCursor } from "@/lib/pagination/cursor";
 
-const state = vi.hoisted(() => ({ rows: [] as any[], delayMs: 0 }));
+const state = vi.hoisted(() => ({ rows: [] as any[], delayMs: 0, reads: 0 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 vi.mock("@supabase/supabase-js", () => {
@@ -16,6 +16,7 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any) => {
+          state.reads += 1;
           const rows = table.startsWith("jobs") ? state.rows.map((r) => ({ ...r })) : [];
           const settle = () => Promise.resolve({ data: rows, count: null, error: null }).then(res);
           return state.delayMs > 0 ? new Promise((r) => setTimeout(r, state.delayMs)).then(settle) : settle();
@@ -100,11 +101,27 @@ describe("a bare page number is bounded, and the refusal is usable", () => {
   }, 20000);
 
   it("a cursor request is served at any depth, so the UI's own walk is untouched", async () => {
-    const cursor = encodeCursor(state.rows[5].posted_at, state.rows[5].id, { verified: true });
+    // Row 512: the id was "r5", which is no UUID, so the route could not read this cursor. It can now.
+    const cursor = encodeCursor(state.rows[5].posted_at, "00000000-0000-4000-8000-000000000005", { verified: true });
     const res = await GET(new Request(BASE + "&page=5000&cursor=" + encodeURIComponent(cursor)));
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(Array.isArray(body.jobs)).toBe(true);
+  }, 20000);
+
+  it.each([
+    ["text that is not a cursor", "not-a-cursor"],
+    ["a cursor cut short", encodeCursor("2026-12-16T10:05:00Z", "00000000-0000-4000-8000-000000000005", { verified: true }).slice(0, -8)],
+    ["only spaces", "  "],
+  ])("a cursor that cannot be read does not open the bound: %s", async (_name, cursor) => {
+    const bare = await (await GET(new Request(BASE + "&page=2500"))).json();
+    state.reads = 0;
+    const res = await GET(new Request(BASE + "&page=2500&cursor=" + encodeURIComponent(cursor)));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
+    expect(body).toEqual(bare);
+    expect(state.reads).toBe(0);
   }, 20000);
 
   it("page 1 still answers with a cursor to follow, which is the path the bound leaves open", async () => {
