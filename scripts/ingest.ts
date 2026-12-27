@@ -23,6 +23,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import { isStubDescription } from './adapters/descriptionFetch';
 import { analyzeWork, refreshPlannerStats, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
 import { countSourcesFetched, countSourcesWritten } from './lib/ingestCoverage';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
@@ -2207,9 +2208,19 @@ export async function boardSeenWithinWindow(supabase: SupabaseClient, sourceId: 
   }
 }
 
-/** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
-async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: FetchContext) => Promise<NormalizedJob[]> }, source: SourceConfig, fetchCtx: FetchContext): Promise<NormalizedJob[]> {
+/**
+ * One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here.
+ *
+ * An adapter that skips the detail request for a posting whose body is stored sends no body, or the list's snippet. The
+ * preload already holds the stored body, so the posting is given that one back. Without it an ordinary visit wrote null over
+ * the years of experience that the posting states, and the years filter reads those columns.
+ */
+export async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: FetchContext) => Promise<NormalizedJob[]> }, source: SourceConfig, fetchCtx: FetchContext): Promise<NormalizedJob[]> {
   const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
+  for (const job of rawJobs) {
+    const held = fetchCtx.knownJobs?.get(job.source_job_id ?? '')?.description;
+    if (!isStubDescription(held) && isStubDescription(job.description)) Object.assign(job, { description: held, descriptionFull: null });
+  }
   return rawJobs;
 }
 
