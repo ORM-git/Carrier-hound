@@ -80,8 +80,9 @@ describe("the verdict", () => {
 });
 
 describe("the boards still speak", () => {
-  it("still raises the board alert when a maintenance failure is present", () => {
-    // The half that matters: not merely "the verdict is not failed" but "the judgement still produced its alert".
+  it("still names the boards when a maintenance failure is present", () => {
+    // The half that matters: not merely "the verdict is not failed" but "the judgement still named the boards". Since
+    // the owner's 28 Dec 2026 ruling a refusal is a notice, not an alert - so the notice must carry both facts at once.
     const blocked: BlockedBoardsReading = {
       status: "blocked",
       count: 2,
@@ -98,10 +99,9 @@ describe("the boards still speak", () => {
       cronRuns: cronFailures([REINDEX]),
       blockedBoards: blocked,
     });
-    expect(decision.exitCode).toBe(1);
-    expect(String(decision.error)).toContain("[SOURCE-HEALTH-ALERT]");
-    expect(String(decision.error)).toContain("Internet Research Bureau");
-    expect(decision.alert?.kind).toBe("degraded");
+    expect(decision.exitCode).toBe(0);
+    expect(decision.alert).toBeUndefined();
+    expect((decision.warnings ?? []).join(" ")).toContain("Internet Research Bureau");
     expect(String(decision.notice)).toContain("reindex_maintenance");
   });
 

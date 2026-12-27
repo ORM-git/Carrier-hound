@@ -394,6 +394,8 @@ async function main() {
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.
   if (decision.notice) console.log(`::notice::${decision.notice}`);
+  // A refusal is a warning: it shows in the annotations and the run summary, and it fails nothing (owner, 28 Dec 2026).
+  for (const w of decision.warnings ?? []) console.log(`::warning::${w}`);
   // As an annotation, not a plain stderr line: the run page has to be able to say why it is red.
   if (decision.error) console.error(annotationError(decision.error));
   if (decision.alert) await emailAlert(decision.alert.kind, decision.alert.summary);
@@ -471,7 +473,11 @@ async function main() {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`::warning::[DEAD-TARGETS-UNAVAILABLE] ${message}`);
   }
-  const exitCode = decision.exitCode || (deadTargetAlert ? 1 : 0);
+  // A dead target is a retirement queue, not a sweep failure (owner, 28 Dec 2026): it is named, counted and reported,
+  // and it no longer fails the run on its own. Before this, any run that found one dead board was red by design, so red
+  // carried no information - which is how the pipeline stayed red for eight days with nobody able to say whether the
+  // sweep itself still worked. The gate's own verdict is now the only thing that sets the exit code.
+  const exitCode = decision.exitCode;
   // The run has to say what kind of red it is, in the run object, without a human reading the log (owner, 27 Dec): a
   // red with named targets is a work queue, a red with none is a fault. A notice, never a verdict - the exit code above
   // is the one the gate decided, and this only names it.

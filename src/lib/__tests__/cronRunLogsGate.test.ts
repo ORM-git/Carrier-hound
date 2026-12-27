@@ -113,7 +113,7 @@ describe("cron run logs: the table nothing read", () => {
     expect(d.alert?.summary).toContain("change_history_purge");
   });
 
-  it("a maintenance sub-step beside a blocked cycle is a notice, and the boards still fail the gate", () => {
+  it("a maintenance sub-step beside a blocked cycle is two notices, and the gate is green", () => {
     const cron = evaluateCronRuns([row({ job_type: "reindex_maintenance", status: "failed" })], { now: NOW, windowStart: WINDOW_START });
     const d = decideSourceHealthGate({
       health: health(),
@@ -129,14 +129,15 @@ describe("cron run logs: the table nothing read", () => {
         asOf: "2026-12-21T11:44:00.000Z",
       },
     });
-    expect(d.exitCode).toBe(1);
-    // The boards still speak: the failure that reaches the verdict is the ingest one.
-    expect(d.alert?.summary).toContain("56 board(s) were turned away by a bot challenge");
-    // And the maintenance sub-step is carried beside it, not instead of it.
+    // Owner, 28 Dec 2026: neither a refusal nor a maintenance sub-step fails the run, so both are named and the gate is
+    // green. The boards still speak - in the notice, beside the maintenance note rather than instead of it.
+    expect(d.exitCode).toBe(0);
+    expect(d.alert).toBeUndefined();
+    expect((d.warnings ?? []).join(" ")).toContain("56 board(s) were turned away by a bot challenge");
     expect(d.notice).toContain("maintenance sub-step failed, not a verdict");
     expect(d.notice).toContain("reindex_maintenance");
     // Nothing reads the maintenance row as a cron failure any more.
-    expect(d.alert?.summary).not.toContain("cron job(s) failed");
+    expect(String(d.notice)).not.toContain("cron job(s) failed");
   });
 
   it("a maintenance sub-step alone does not fail the gate, and is reported as a notice", () => {
