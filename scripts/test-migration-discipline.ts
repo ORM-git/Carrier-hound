@@ -23,6 +23,39 @@ const DIR = "supabase/migrations";
 const files = fs.readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort();
 check("migrations directory is non-empty", files.length >= 56);
 
+// A letter in the prefix states an order: 20261227a is "the first of that day". Two files claiming the same letter
+// make that claim false, and it is the only order the filenames state. This is not hypothetical - 20261227a was
+// carried by three files at once on 27 Dec, and no suite failed, which is why the check is here.
+//
+// Date-only prefixes are deliberately not checked: several same-day batches share a date (20261008 has four) and
+// sort by name, which is a total order with nothing to contradict. Only a letter can be wrong.
+//
+// The four groups below were applied before this check existed. Renaming an applied migration changes the key its
+// record row uses, so they stay as they are and the list is the record of them.
+const GRANDFATHERED_PREFIX_COLLISIONS: Record<string, string[]> = {
+  "20261105b": ["20261105b_email_suppressions.sql", "20261105b_web_vitals.sql"],
+  "20261116d": ["20261116d_repair_642_identity_and_similarity_safety.sql", "20261116d_resumes_block_direct_writes.sql"],
+  "20261121a": ["20261121a_canonical_job_dedupe_hash.sql", "20261121a_error_events.sql"],
+  "20261212a": ["20261212a_jobs_category_counts.sql", "20261212a_pricing_offer_reissue.sql"],
+};
+const letteredGroups = new Map<string, string[]>();
+for (const file of files) {
+  const m = /^(\d{8})([a-z])_/.exec(file);
+  if (!m) continue;
+  const prefix = m[1] + m[2];
+  letteredGroups.set(prefix, [...(letteredGroups.get(prefix) ?? []), file]);
+}
+const prefixCollisions = [...letteredGroups.entries()]
+  .filter(([, group]) => group.length > 1)
+  .filter(([prefix, group]) => {
+    const known = GRANDFATHERED_PREFIX_COLLISIONS[prefix];
+    return !(known && known.length === group.length && known.every((f) => group.includes(f)));
+  });
+for (const [prefix, group] of prefixCollisions) {
+  console.log(`DUPLICATE PREFIX ${prefix}: ${group.join(", ")}`);
+}
+check("no two migrations claim the same lettered prefix", prefixCollisions.length === 0);
+
 function stripComments(sql: string): string {
   return sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "");
 }
