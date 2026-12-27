@@ -25,6 +25,7 @@ import {
   addApplicationToTracker,
   deleteApplicationFromTracker,
   getTrackedApplications,
+  readTrackedApplications,
   removeApplicationFromTracker,
   updateApplicationStage,
   quickTrackJob,
@@ -613,10 +614,11 @@ function JobsPageInner() {
   // never a stale hardcoded list).
   const [suggestedSearches, setSuggestedSearches] = useState<SavedFilterPreset[] | null>(null);
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
-  // A tracker read that failed is not an empty tracker. The read already reports this (`{ apps, degraded }` at the
-  // call site), and the page dropped the flag, so a failed read filled the list with [] and the Saved/Applied tabs
-  // printed "No tracked applications yet" - a false claim about the reader's own data. Owner criterion 3, 24 Dec:
-  // an empty state is reachable only on success.
+  // A tracker read that failed is not an empty tracker. Owner criterion 3, 24 Dec: an empty state is reachable only
+  // on success. The read has reported this since 18 Dec (`TrackedApplicationsRead.readFailed`, storage.ts:50-53) and the
+  // tracker page has acted on it since the same day (TrackerPageInner.tsx:141); this page read `getTrackedApplications`,
+  // which returns `apps` alone, so the flag was dropped and a failed read filled the list with [] - and the Saved and
+  // Applied tabs then printed "No tracked applications yet", a false claim about the reader's own data.
   const [trackerReadFailed, setTrackerReadFailed] = useState(false);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
@@ -1765,11 +1767,11 @@ function JobsPageInner() {
         // (billing, then tracker+prefs) on the first page's path. The tier is awaited below only because it is already
         // in flight by then - see the note there.
         const proRead = getProAccessStatus(u?.id).catch(() => null);
-        const trackerRead: Promise<{ apps: TrackedApplication[]; degraded: boolean }> = u
-          ? getTrackedApplications(u.id)
-              .then((apps) => ({ apps, degraded: false }))
-              .catch(() => ({ apps: [] as TrackedApplication[], degraded: true }))
-          : Promise.resolve({ apps: [] as TrackedApplication[], degraded: false });
+        const trackerRead: Promise<{ apps: TrackedApplication[]; readFailed: boolean }> = u
+          ? readTrackedApplications(u.id)
+              .then((read) => ({ apps: read.apps, readFailed: read.readFailed }))
+              .catch(() => ({ apps: [] as TrackedApplication[], readFailed: true }))
+          : Promise.resolve({ apps: [] as TrackedApplication[], readFailed: false });
         // Preferences are part of the request itself (salary currency, saved filters), so they do gate it - they were
         // just already in flight while the profile read was awaited.
         const prefs: UserPreferences | null = u ? await prefsPromise : null;
@@ -1829,7 +1831,9 @@ function JobsPageInner() {
         const trackerResult = await trackerRead;
         if (cancelled) return;
         const apps = trackerResult.apps;
-        setTrackerReadFailed(trackerResult.degraded);
+        // Empty AND unreadable is the one case the page must not describe as "nothing yet": rows in hand are shown
+        // either way, so the flag only decides which sentence the empty list gets.
+        setTrackerReadFailed(trackerResult.readFailed && apps.length === 0);
         setTrackedApplications(apps);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -1896,10 +1900,11 @@ function JobsPageInner() {
     };
 
     const handleTrackerUpdate = () => {
-      getTrackedApplications(user?.id).then((apps) => {
+      readTrackedApplications(user?.id).then((read) => {
+        const apps = read.apps;
         if (!cancelled) {
-          setTrackerReadFailed(false);
           setTrackedApplications(apps);
+          setTrackerReadFailed(read.readFailed && apps.length === 0);
           const savedApps = apps.filter((a) => a.stage === "saved");
           setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
           const appliedApps = apps.filter((a) => a.stage === "applied");
@@ -3965,8 +3970,11 @@ function JobsPageInner() {
   const reloadTracker = async () => {
     if (!user?.id) return;
     try {
-      const apps = await getTrackedApplications(user.id);
-      setTrackerReadFailed(false);
+      // The retry re-reads through the same door the page draws from: a retry that cannot answer must leave the panel
+      // standing, not clear it because the call did not throw.
+      const read = await readTrackedApplications(user.id);
+      const apps = read.apps;
+      setTrackerReadFailed(read.readFailed && apps.length === 0);
       setTrackedApplications(apps);
       const savedApps = apps.filter((a) => a.stage === "saved");
       setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
