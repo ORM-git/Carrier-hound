@@ -349,7 +349,7 @@ describe("scripts/check-source-health.ts exit codes", () => {
       expect(r.stdout).toContain(
         `::error::[DEAD-TARGET-ALERT] enabled target that failed on every attempt: ${target!.id} (greenhouse/${target!.target}) - 3 failed attempts`
       );
-      // A dead target is a retirement queue, not a sweep failure (owner, 28 Dec 2026): the alert stands, the code does not.
+      // A dead target is a retirement queue, not a sweep failure (agent decision, 28 Dec 2026): the alert stands, the code does not.
       expect(r.code).toBe(0);
       expect(r.stdout).toContain("::notice::[SOURCE-HEALTH-QUEUE]");
       // The probe really ran: the stub answered 404 for this board, so the gate judged a dead board, not an empty read.
@@ -384,7 +384,7 @@ describe("scripts/check-source-health.ts exit codes", () => {
   it(
     "a bot-challenge refusal is named in a warning and the run is green",
     async () => {
-      // The owner's acceptance test (28 Dec 2026): a green run must be possible with a refusal present. Before this,
+      // The acceptance test for the 28 Dec 2026 agent decision: a green run must be possible with a refusal present. Before this,
       // the gate pushed the blocked reading into degradedParts, so one board turned away by a WAF failed the whole run,
       // and that run said "fault and work queue" about a sweep that had done its work.
       rows = [...wholeCycleWithRefusal("ok-refused", 1), ...wholeCycleWithRefusal("ok-refused-old", 5)];

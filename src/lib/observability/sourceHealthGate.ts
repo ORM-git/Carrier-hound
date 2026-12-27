@@ -56,7 +56,7 @@ export interface SourceHealthGateDecision {
   /** Amber record, printed with ::notice::. Never a failure on its own. */
   notice?: string;
   /**
-   * Visible, non-failing lines, printed with ::warning:: (owner, 28 Dec 2026).
+   * Visible, non-failing lines, printed with ::warning:: (agent decision, 28 Dec 2026).
    *
    * A refusal belongs here rather than in `notice` because a notice is easy to filter out: a reader looking at the
    * run's annotations and summary has to see that boards were turned away, or we stop counting them. A warning shows
@@ -163,7 +163,7 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
         " - the cron treats it as non-fatal, and the board judgement below still ran"
     );
   }
-  // A bot challenge is a condition of the world, not a failure of our sweep (owner, 28 Dec 2026). A host that turns us
+  // A bot challenge is a condition of the world, not a failure of our sweep (agent decision, 28 Dec 2026). A host that turns us
   // away is named, counted and reported - and it no longer fails the run on its own: a gate that is red for something
   // nobody on this side controls is always red, and an always-red gate carries no information. A real fault beside it
   // keeps its exit code; this only stops the challenge from being one.

@@ -82,7 +82,7 @@ describe("the verdict", () => {
 describe("the boards still speak", () => {
   it("still names the boards when a maintenance failure is present", () => {
     // The half that matters: not merely "the verdict is not failed" but "the judgement still named the boards". Since
-    // the owner's 28 Dec 2026 ruling a refusal is a notice, not an alert - so the notice must carry both facts at once.
+    // the 28 Dec 2026 decision a refusal is a notice, not an alert - so the notice must carry both facts at once.
     const blocked: BlockedBoardsReading = {
       status: "blocked",
       count: 2,
