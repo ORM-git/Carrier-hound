@@ -10,7 +10,8 @@
  * 27 Dec 2026, so the check is offline and still exact about what production holds.
  */
 import { describe, it, expect } from "vitest";
-import vocabulary from "../../../data/job-function-column-vocabulary.json";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { EXTRA_CATEGORY_VALUES, JOB_FUNCTION_PANES, JOB_FUNCTION_VALUE_LABELS } from "../jobFunctions";
 import {
   CATEGORY_COLUMN_SECTION,
@@ -22,6 +23,12 @@ import {
   columnSectionFor,
   columnSectionForCategoryValue,
 } from "../jobFunctionColumnVocabulary";
+
+// Read from disk rather than importing the JSON: the test runs from the repo root, and a JSON import carries a
+// module path and a resolveJsonModule assumption the CI type check does not need to be asked about.
+const vocabulary = JSON.parse(
+  readFileSync(path.resolve(process.cwd(), "data/job-function-column-vocabulary.json"), "utf8"),
+) as { captured: string; categories: string[]; sections: string[] };
 
 const columnCategories = new Set(vocabulary.categories);
 const columnSections = new Set(vocabulary.sections);
