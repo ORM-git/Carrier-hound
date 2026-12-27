@@ -68,7 +68,11 @@ const EXPERIENCE_WORD = /experienc/i;
 // the candidate and must still count, so a bare "we" is not enough to skip a sentence.
 const COMPANY_HISTORY_WORD = new RegExp(
   String.raw`over\s+the\s+years` +
-    String.raw`|\b(?:founded|established|in\s+business|of\s+operation|operating\s+(?:for|since))\b` +
+    String.raw`|\b(?:founded|established|of\s+operation|operating\s+(?:for|since))\b` +
+    // "In business" is the employer's age only when it stands alone: "20+ years in business and 42 schools". A domain
+    // follows it just as often - "5+ years in business operations, strategy and program management" - and that is the
+    // role's requirement. Measured: 1 row of the export and 2 of the fixture were blocked by the plain arm.
+    String.raw`|\bin\s+business\b(?!\s+(?:operations|development|management|administration|analysis|strategy|consulting|sales|partners|intelligence))` +
     String.raw`|\bserving\s+(?:clients|customers)\b` +
     String.raw`|\b(?:our|the)\s+(?:company|team|firm|agency|group)\b` +
     // Owner, 15 Dec: the employer's age is often written with its own name as the subject - "MWDN is a global IT
@@ -147,6 +151,103 @@ function clauseAround(sentence: string, phrase: string): string {
   return sentence.slice(start, Math.min(sentence.length, at + phrase.length + 40));
 }
 
+/**
+ * What makes a years phrase a requirement when the posting never says the word "experience" (27 Dec 2026).
+ *
+ * The guard below required that word, so "5+ years designing and deploying automated industrial equipment" and
+ * "4+ years in CRM / lifecycle / retention marketing" read as no requirement at all: no years chip, and an experience
+ * part the score leaves unstated for a posting that states its requirement plainly. Measured on two corpora (807 and
+ * 1,880 bodies with text): 50 and 96 rows state a digit-years phrase and are blocked by nothing else.
+ *
+ * The phrase has to be doing the work of a requirement, and its own grammar says so:
+ * - followed by what the years were spent on - a gerund ("years designing"), or in/within/with/as/of/using/across and
+ *   a noun phrase ("years in B2B sales", "years of quota-carrying sales");
+ * - followed by a requirement word ("years required", "years preferred", "years minimum");
+ * - or sitting in a labelled field ("Exp : 5+ Years", "Years of Exp: 20+ Years").
+ * A bare "<N> years" with none of those stays unstated. It depends on the verb, and the gerund or the preposition is
+ * the verb test; when neither is there the phrase is not treated as a requirement.
+ */
+const REQUIREMENT_TAIL = /^[\s,;:(–-]*(?:[a-z]+ing\b|(?:in|within|with|as|of|using|across)\b)/i;
+/** A labelled field states years without a sentence around them: "Exp : 5+ Years", "Years of Exp: 20+ Years". */
+const LABELLED_YEARS_FIELD = /\b(?:exp|experience|yrs|years\s+of\s+exp)\b\s*[:–-]\s*$/i;
+/**
+ * The five things a years phrase can be that are NOT a requirement, named one by one because each is a sentence that
+ * must stay unstated. Every one of them is a real string from the two corpora or its obvious neighbour:
+ * - an age threshold: "at least 18 years of age", "18 years old", "21 years or older";
+ * - an employer's own age: "20+ years in business and 42 schools", "founded 24 years ago", "operating for 20 years";
+ * - a third-party industry statement: "For 30 years, the Life Sciences industry has relied on...";
+ * - a benefit that accrues with tenure: "after 1 year" of insurance eligibility, "vesting after 3 years", "of service";
+ * - a legal or eligibility condition: "authorized to work in the US for 3 years", "a clean driving record for 5 years".
+ * The award and expertise arms are the two the measurement added: "15+ years as a Great Place to Work in Ireland" and
+ * "With over 25+ years of expertise, Lepton delivers..." are the employer's, and reading them scored a job on the
+ * company's history.
+ */
+const NOT_A_REQUIREMENT = new RegExp(
+  String.raw`years?\s+of\s+age|years?\s+(?:or\s+)?older|years?\s+old` +
+    String.raw`|\bin\s+business\b(?!\s+(?:operations|development|management|administration|analysis|strategy|consulting|sales|partners|intelligence))` +
+    String.raw`|\bof\s+operation\b|\bin\s+operation\b|\bsince\b|\bago\b` +
+    String.raw`|\b(?:after|within|for)\s+\d{1,2}\s+years?\b` +
+    String.raw`|\b(?:vesting|vests?|tenure|sabbatical|seniority|of\s+service)\b` +
+    String.raw`|\b(?:eligible|eligibility|authori[sz]ed\s+to\s+work|work\s+authori[sz]ation|driving\s+record|background\s+check)\b` +
+    String.raw`|\bindustry\s+has\b` +
+    String.raw`|years?\s+as\s+(?:an?\s+|the\s+)?(?:great\s+place|leader|employer|partner|provider|company|brand|award|best\s+workplace)` +
+    String.raw`|years?\s+of\s+(?:expertise|excellence|success|innovation|growth|leadership)`,
+  "i"
+);
+/** Where a bulleted or line-broken item begins and ends around a position. */
+const ITEM_MARKS = ["\n", "•", "|", "</li>", "<li"] as const;
+
+function itemAround(description: string, at: number): { text: string; start: number } {
+  const start = Math.max(...ITEM_MARKS.map((mark) => description.lastIndexOf(mark, at)), 0);
+  const ends = ITEM_MARKS.map((mark) => description.indexOf(mark, at)).filter((index) => index >= 0);
+  const end = ends.length ? Math.min(...ends) : description.length;
+  return { text: description.slice(start, end + 1), start };
+}
+
+/** The item before this one, or "" when there is nothing but whitespace and a bullet between them. */
+function previousItem(description: string, itemStart: number): string {
+  let cursor = Math.max(0, itemStart - 1);
+  while (cursor > 0 && /[\s•|]/.test(description[cursor])) cursor--;
+  const start = Math.max(...ITEM_MARKS.map((mark) => description.lastIndexOf(mark, cursor)), 0);
+  return description.slice(start, itemStart);
+}
+
+/**
+ * A person's career history is not the role's requirement (27 Dec 2026).
+ *
+ * A posting that introduces its leadership - "Marusa Fasano [CFO/Legal] - 25+ years in Finance, Strategy, M&A - Ex-CFO
+ * @Curatible" - states years in the same grammar as a requirement list, and the requirement shapes above read it:
+ * measured on the 2,000-row scoring fixture, that line scored the job on a CFO's career, at the 25-year junk cap.
+ *
+ * This gates ACCEPTANCE, not one branch of it. The first cut of this guard only replaced the "experience" word in the
+ * requirement test, so "Former CFO with 20+ years of experience in financial leadership" was accepted because it
+ * contains "experience" - the arm missed the majority of bios, which are written with that word. A sentence that is a
+ * biography is not a requirement whatever words it contains.
+ *
+ * The markers are a former-title prefix, a person's title in brackets, and a prior-role phrase. Credentials are NOT
+ * markers, and that is measured rather than preferred: MBA, CPA, CFA, PMP and PhD were tried and would have dropped 24
+ * rows of the same fixture, every one a real requirement ("CPA license or equivalent, a minimum of 5 years...",
+ * "BS/MS or a closely related field and 4+ years...", "MBA, CPA, CFA is often preferred - have 6-8 years..."). A
+ * credential marks the candidate, not a biography. The junk cap stays as the backstop for a bio line this misses.
+ */
+const PERSON_BIO = new RegExp(
+  String.raw`\b(?:ex-[a-z]|former(?:ly)?|previously|prior\s+(?:roles?|positions?)|alumn(?:us|i))\b` +
+    String.raw`|\[[^\]]{0,30}\b(?:ceo|cfo|coo|cto|cmo|cpo|vp|founder|co-founder|president|director|partner|owner|chief)\b[^\]]{0,30}\]`,
+  "i"
+);
+
+/**
+ * A person's label - "Marusa Fasano [CFO/Legal]", "Priya Raman, formerly VP Engineering" - as opposed to a sentence.
+ *
+ * The distinction matters: a bio's bullets name a person and then state their years, so the marker is in the item above
+ * the years. A requirement list two lines below a bio also has an item above it ("Ex-CFO/M&A @Curatible"), and that
+ * item is a sentence, not a person's label, so the requirement is not swallowed by the bio above it.
+ */
+const PERSON_LABEL = new RegExp(
+  String.raw`\[[^\]]{0,40}\]` +
+    String.raw`|\b[A-Z][\w.'’-]+(?:\s+[A-Z][\w.'’-]+){1,3}\b[\s\S]{0,40}?\b(?:CEO|CFO|CTO|COO|CMO|CPO|VP|Founder|Co-founder|President|Director|Partner|Head|Chief)\b`
+);
+
 interface YearsHit { min: number | null; max: number | null; sourceText: string; start: number; end: number; alternative?: boolean }
 
 /**
@@ -211,7 +312,19 @@ function yearsHits(description: string): YearsHit[] {
       // The experience word must sit inside the same sentence-ish window as the number.
       const sentence = window.split(/(?<=[.!?\n])/).find((s) => s.includes(match[0])) ?? window;
       const context = description.slice(Math.max(0, at - 24), Math.min(description.length, at + match[0].length + 60));
-      if (!EXPERIENCE_WORD.test(sentence) && !WORK_CONTEXT.test(context)) continue;
+      // A bio is not a requirement, whatever words it uses, so this is tested before any acceptance branch rather than
+      // inside one: "Former CFO with 20+ years of experience" contains the experience word and was read as the bar.
+      const item = itemAround(description, at);
+      // A person's label sits at the END of the item above, because the bullet that follows it is the first thing said
+      // about them: "…(exited / 0->$20m revenue)  Marusa Fasano [CFO/Legal]  • 25+ years in Finance".
+      const above = previousItem(description, item.start).slice(-70);
+      if (PERSON_BIO.test(item.text) || (PERSON_LABEL.test(above) && PERSON_BIO.test(above))) continue;
+      // The requirement shapes above are the alternative to the word "experience", not a replacement for it: a phrase
+      // that says "experience" is a requirement whatever else the sentence contains, so nothing here can take it away.
+      const tail = description.slice(at + match[0].length, at + match[0].length + 48);
+      const labelled = LABELLED_YEARS_FIELD.test(description.slice(Math.max(0, at - 24), at));
+      const requirementShaped = (REQUIREMENT_TAIL.test(tail) || labelled) && !NOT_A_REQUIREMENT.test(sentence);
+      if (!EXPERIENCE_WORD.test(sentence) && !WORK_CONTEXT.test(context) && !requirementShaped) continue;
       // The history arms are tested on the clause the years phrase sits in, not on the whole sentence: a recruiting
       // opener is not an employer-age statement (see CLAUSE_BOUNDARY).
       if (COMPANY_HISTORY_WORD.test(clauseAround(sentence, match[0]))) continue;
