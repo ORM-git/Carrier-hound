@@ -182,7 +182,10 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     // own maximum, and the shares are points of the printed number that add up to it.
     // `credited` and `floorApplied` are pulled out so they stay out of `parts`, which is compared whole below. Neither is
     // left unasserted: the floor flag is covered by the two cells above, and the credited record by the cell that follows.
-    const { shares, credited: _credited, floorApplied: _floorApplied, ...parts } = full;
+    // 27 Dec 2026: the breakdown also carries how many of the four factors the row stated, for the card and the detail
+    // to print beside the number. It is pulled out here like the shares and the credited record, and asserted below
+    // against `credited` rather than left unasserted: the count is the four keys minus the ones credited.
+    const { shares, credited: _credited, floorApplied: _floorApplied, statedFactors, ...parts } = full;
     expect(parts).toEqual({
       skills: b.stated.skills ? pct(b.skillsScore, 35) : null,
       experience: b.stated.experience ? pct(b.experienceScore, 30) : null,
@@ -191,6 +194,7 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
       recency: pct(b.recencyScore, 5),
       ...(Object.keys(unstatedSidesFor(b)).length > 0 ? { unstated: unstatedSidesFor(b) } : {}),
     });
+    expect(statedFactors).toBe(4 - Object.keys(_credited ?? {}).length);
     expect(shares).toBeTruthy();
     const sum = Object.values(shares!).reduce((n, v) => n + v, 0);
     expect(sum, "the bars must add up to the number the card prints").toBe(sharedDisplayScore(row as any, a, true, now));
