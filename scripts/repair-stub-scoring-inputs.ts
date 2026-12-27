@@ -177,8 +177,18 @@ export async function repairStubScoringInputs(
   log(`write set: ${WRITE_SET}. Rows to repair: ${repairs.length}`);
   if (repairs.length === 0) log("Nothing to repair.");
   if (!options.write) return report;
-  if (repairs.length > options.limit!) {
-    throw new Error(`${repairs.length} rows can be repaired and --limit is ${options.limit}. Nothing was written. Read the report again.`);
+  // A second run over an already-repaired table has nothing to write, so there is no write to guard:
+  // it reports and returns. The limit check below is for runs that would actually write something.
+  if (repairs.length === 0) return report;
+  // Inequality in BOTH directions, not a ceiling (reviewer, 28 Dec 2026). --limit is the count a
+  // person read in the report, so a number that does not match it is an error whichever way it is
+  // wrong: a larger one would let a population that grew between the report and the write through
+  // silently, which is the case this guard exists to catch. A ceiling cannot be misread at 2am; an
+  // exact count cannot be either.
+  if (repairs.length !== options.limit!) {
+    throw new Error(
+      `the report gave ${repairs.length} rows and --limit is ${options.limit}. --limit must be the count the report gave, exactly. Nothing was written. Read the report again.`
+    );
   }
 
   for (const { row, after } of repairs) {

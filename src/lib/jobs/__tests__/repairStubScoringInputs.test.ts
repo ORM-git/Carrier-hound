@@ -191,6 +191,14 @@ describe("the repair of scoring values that came from a shorter text", () => {
     expect(patches).toBe(0);
   });
 
+  it("refuses a limit LARGER than the count the report gave, not only a smaller one", async () => {
+    // The reviewer's defect: as a ceiling, a limit above the reported count let a population that grew
+    // between the report and the write through silently. --limit is the count a person read, so a
+    // number that does not match it is an error whichever way it is wrong.
+    await expect(run({ write: true, limit: LIMIT + 1 })).rejects.toThrow(/must be the count the report gave, exactly/);
+    expect(patches).toBe(0);
+  });
+
   it("reads past the first page, and only the named sources when it is given some", async () => {
     table = [...Array.from({ length: 1000 }, (_, i) => row(`0-${String(i).padStart(4, "0")}`, LONG, rightValue(LONG))), row("y-icims", LONG, STUB, { source: "icims" }), row("z-last", LONG, STUB)];
     expect((await run()).report.sets.A.rows).toBe(2);
