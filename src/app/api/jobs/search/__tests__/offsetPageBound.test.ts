@@ -85,6 +85,18 @@ describe("a bare page number is bounded, and the refusal is usable", () => {
     // The absence is the point: nothing here may claim the list has ended, because it has not been read.
     expect(body.hasNextPage).toBeUndefined();
     expect(body.hasMore).toBeUndefined();
+    // The whole body, field for field: how an unreadable cursor is read (row 420) must not change this refusal.
+    expect(body).toEqual({
+      error: "page is limited to 100; continue with nextCursor instead of a page number",
+      code: "OFFSET_PAGE_OUT_OF_RANGE",
+      reason: "offset-page-out-of-range",
+      page: 101,
+      maxPage: 100,
+      howToContinue: "request page 1 and follow nextCursor for deeper pages",
+      jobs: [],
+      totalCount: null,
+      nextCursor: null,
+    });
   }, 20000);
 
   it("a cursor request is served at any depth, so the UI's own walk is untouched", async () => {

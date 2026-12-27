@@ -213,6 +213,81 @@ describe("old (2-part) cursors", () => {
   });
 });
 
+// Row 420: an unreadable cursor counted as a cursor and held no position, so the reader got page one again. It now goes
+// on from the page number in the same request, as /api/jobs/recommended does.
+describe("a cursor that was sent and cannot be read", () => {
+  const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const ask = async (qs: string, token?: string) => {
+    const res = await search(req(`pageSize=5&${qs}`, token));
+    const body: any = await res.json();
+    return { status: res.status, body, ids: (body.jobs ?? []).map((r: any) => r.id) as string[] };
+  };
+  const all = () => expectedMatch(state.tables.jobs);
+
+  it.each([
+    ["text that is not a cursor", "not-a-cursor"],
+    ["a cursor cut short", encodeCursor(iso(3), uid(7), { verified: true }).slice(0, -8)],
+    ["an id that is not an id", encoded([iso(3), "7"])],
+    ["a date that is not a date", encoded(["yesterday", uid(7)])],
+    ["a verified part that is neither", encoded([iso(3), uid(7), "yes"])],
+    ["only spaces", "  "],
+  ])("%s: page 2 gets page 2's rows, with no error", async (_name, cursor) => {
+    const { status, body, ids } = await ask(`page=2&cursor=${encodeURIComponent(cursor)}`);
+    expect(status).toBe(200);
+    expect(ids).toEqual(all().slice(5, 10));
+    expect(body.error).toBeUndefined();
+    expect(body.code).toBeUndefined();
+  });
+
+  it.each([["newest first", "&sortBy=newest", undefined], ["the reader's country only", "", "tok-in"]])("the same with %s", async (_name, extra, token) => {
+    const bad = await ask(`page=2&cursor=not-a-cursor${extra}`, token);
+    expect(bad.ids).toEqual((await ask(`page=2${extra}`, token)).ids);
+    expect(bad.ids).not.toEqual((await ask(`page=1${extra}`, token)).ids);
+    expect(bad.ids).toHaveLength(5);
+  });
+
+  it("hands back a cursor that reaches every row left, each one once", async () => {
+    const first = await ask("page=2&cursor=not-a-cursor");
+    const ids = [...first.ids];
+    for (let next = first.body.nextCursor, page = 3; next; page += 1) {
+      const step = await ask(`page=${page}&cursor=${encodeURIComponent(next)}`);
+      ids.push(...step.ids);
+      next = step.body.hasNextPage ? step.body.nextCursor : null;
+    }
+    expect(ids).toEqual(all().slice(5));
+  });
+
+  it("past the page bound it is still not an error", async () => {
+    const { status, body } = await ask("page=101&cursor=not-a-cursor");
+    expect(status).toBe(200);
+    expect(body.code).toBeUndefined();
+  });
+
+  it("with no page number there is no position to go on from, so it is page one", async () => {
+    expect((await ask("cursor=not-a-cursor")).ids).toEqual(all().slice(0, 5));
+  });
+});
+
+describe("what row 420 does not change", () => {
+  const ask = async (qs: string) => {
+    const res = await search(req(`pageSize=5&${qs}`));
+    return { status: res.status, body: (await res.json()) as any };
+  };
+
+  it("a readable cursor wins over the page number", async () => {
+    const second = (await ask("page=2")).body;
+    const { status, body } = await ask(`page=2&cursor=${encodeURIComponent(second.nextCursor)}`);
+    expect(status).toBe(200);
+    expect(body.jobs.map((r: any) => r.id)).toEqual(expectedMatch(state.tables.jobs).slice(10, 15));
+  });
+
+  it.each(["", "cursor="])("no cursor still serves page one (%j)", async (none) => {
+    const { status, body } = await ask(none);
+    expect(status).toBe(200);
+    expect(body.jobs.map((r: any) => r.id)).toEqual(expectedMatch(state.tables.jobs).slice(0, 5));
+  });
+});
+
 describe("page boundary lands inside NULL-posted_at groups (null-cursor branch)", () => {
   // 2 verified-NULL, 1 true, 3 false rows; every posted_at is NULL so every cursor after page 1 is a null-posted_at cursor.
   const fixture = () => [
