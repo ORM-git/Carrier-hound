@@ -22,6 +22,12 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[],
   /** Real-millisecond delay applied to the FIRST jobs query only, so a pool can be made to miss its budget. */
   delayFirstJobsMs: 0,
+  /**
+   * The next N jobs queries answer late, so the pool read AND its cold-pool retry can both be made to miss - the shape
+   * a genuinely slow connection has, where retrying the same dead link cannot help. The cheap fallback that follows is
+   * not delayed, which is what makes the degrade path reachable rather than a 503.
+   */
+  delayJobsQueries: 0, delayJobsMs: 0,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -49,8 +55,10 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") {
-        const delay = table.startsWith("jobs") && state.delayFirstJobsMs > 0 ? state.delayFirstJobsMs : 0;
-        if (delay) state.delayFirstJobsMs = 0; // one slow query, then the stack behaves
+        const queued = table.startsWith("jobs") && state.delayJobsQueries > 0 ? state.delayJobsMs : 0;
+        if (queued) state.delayJobsQueries -= 1;
+        const delay = queued || (table.startsWith("jobs") && state.delayFirstJobsMs > 0 ? state.delayFirstJobsMs : 0);
+        if (delay && !queued) state.delayFirstJobsMs = 0; // one slow query, then the stack behaves
         return (res: any, rej: any) =>
           (delay ? new Promise((r) => setTimeout(r, delay)) : Promise.resolve()).then(() => run()).then(res, rej);
       }
@@ -274,9 +282,14 @@ describe("a degraded answer is never cached", () => {
   it("does not write the ranked list, and the next request asks the pool again instead of replaying it", async () => {
     process.env.SHARED_RANKING_CACHE_ENABLED = "true";
     process.env.RANKING_POOL_VERSION = "wave-90";
-    // A budget small enough that a 600ms pool misses it, which is exactly how a real request degrades.
+    // A budget small enough that the pool misses it, which is how a real request degrades. The delay is long enough
+    // that NO attempt can answer inside the response's own room: the first attempt misses its 500ms budget and the
+    // cold-pool retry either has no room left or misses too, so the answer is the fallback's and this cell still has a
+    // degraded answer to assert about. A merely slow-once pool is now rescued by the retry - that is the right answer
+    // for a reader, and it is covered in tierContinuation.test.ts.
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
-    state.delayFirstJobsMs = 600;
+    state.delayJobsQueries = 2;
+    state.delayJobsMs = 30000;
     try {
       const degraded = await call();
       expect(degraded.degraded).toBe("pool-timeout");
@@ -295,6 +308,8 @@ describe("a degraded answer is never cached", () => {
       expect(setsIn(state.redisCalls, RANKING_NAMESPACE).length).toBe(1);
     } finally {
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      state.delayJobsQueries = 0;
+      state.delayJobsMs = 0;
     }
   }, 20000);
 });

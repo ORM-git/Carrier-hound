@@ -253,19 +253,21 @@ describe("a slow strict pool still continues", () => {
   });
   afterEach(() => { delete process.env.RECOMMENDED_QUERY_BUDGET_MS; delete process.env.RECOMMENDED_STRICT_CAP_MS; });
 
-  it("continues from a short, slow strict pool instead of ending the page", async () => {
+  it("a cold strict pool that misses its cap is retried, and the reader gets the strict rows instead of a degraded page", async () => {
+    // This cell used to assert the opposite: a slow strict pool degraded the answer to pool-timeout and the page was
+    // still continued. The cold-pool retry (26 Dec) changes what a slow FIRST read means - the connection is open by
+    // then, so the second attempt is the fast one - and on this fixture the retry answers, so there is no degradation
+    // to assert. What the cell proves now: the retry ran, the strict rows are the ones served, and the ladder still ran
+    // (a slow pool shortens the ladder's budget, it does not cancel it).
     const { status, body } = await call();
     expect(status).toBe(200);
-    // The strict rows are kept, not discarded to save time...
+    expect(state.poolQueries, "the cold pool was asked twice: the first attempt missed its cap").toBeGreaterThan(1);
     expect(ids(body)).toEqual(expect.arrayContaining(["t0-known", "t0-unknown"]));
-    // ...and the ladder still runs. On this fixture it has nothing left to widen into, because the only off-category
-    // row used to arrive through the category rung and that rung is gone. The point of the case is unchanged: a slow
-    // pool must not cancel the ladder, it shortens its budget.
     expect(state.jobQueries).toBeGreaterThan(1);
     for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("category");
-    // Which path produced the short page: the strict pool hit its own cap, so the answer says so. The point is that
-    // "degraded" and "still filling the page" are not opposites - it is degraded AND continued.
-    expect(body.degraded).toBe("pool-timeout");
+    // The retry answered, so the answer is not the fallback's and carries no marker. The degrade path itself is covered
+    // by the marking cell below, where the retry is made to fail.
+    expect(body.degraded, "the retry served the pool, so nothing degraded").toBeUndefined();
   });
 
   it("the slow warning carries the strict read's own duration beside the phase's", async () => {
@@ -708,7 +710,11 @@ describe("owner 14 Dec: a degraded answer marks what it served, and says so with
   afterEach(() => { delete process.env.RECOMMENDED_QUERY_BUDGET_MS; });
 
   it("every row a fallback served carries the slow-search marking, and the response names it", async () => {
-    const { status, body } = await call();
+
+    // The cold-pool retry is made to fail here (query 2 errors), because this cell's whole subject is the FALLBACK:
+    // with a healthy retry the request is rescued and nothing is marked, which is the right answer for a reader and the
+    // wrong fixture for this assertion. The retry itself is proven in the cell above.
+    state.failJobsQueryNo = 2;    const { status, body } = await call();
     expect(status).toBe(200);
     expect(body.degraded).toBeTruthy();
     expect(body.jobs.length).toBeGreaterThan(0);
