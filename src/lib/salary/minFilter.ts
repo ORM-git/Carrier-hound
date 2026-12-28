@@ -84,6 +84,32 @@ export function applySalaryMin(query: any, minVal: number, normalized: boolean):
  * is unknown, not below - the query keeps those too - and a row whose period was only inferred is not comparable, so
  * it is never called below either.
  */
+/**
+ * Row 537 (29 Dec 2026): a floor cannot be applied to a row that carries no comparable salary.
+ *
+ * Such a row is deliberately kept - 82.5% of active jobs carry no salary_min, and excluding them turned 825 marketing
+ * jobs in India into one card on the owner's own screen - but it is not a strict match for the floor either: the floor
+ * never reached it. Measured live on build f6d195232171, `?salaryMin=100000000` answered 25 rows with 0 of 25 carrying
+ * any salary field and `x-cm-relaxed: none`, so the page claimed a floor it had not applied to a single row.
+ *
+ * This is the fact the response now discloses. It changes nothing about which rows are served or their order: a row
+ * with no salary is still served, and still ranked where it ranked. What changes is that the page says so.
+ */
+export function salaryFloorUnapplied(
+  row: { salary_min?: number | string | null; salary_period_inferred?: boolean | null; currency?: string | null },
+  minUsdYearly: number,
+  rates: Record<string, number> = STATIC_FX_RATES,
+): boolean {
+  if (!(minUsdYearly > 0)) return false;
+  // A salary whose period was only inferred is not comparable, and `salaryBelowFloor` already refuses to call it below
+  // the floor for that reason. It cannot be called at-or-above it either, so the floor did not reach this row.
+  if (row.salary_period_inferred === true) return true;
+  const raw = Number(row.salary_min);
+  if (!Number.isFinite(raw) || raw <= 0) return true;
+  const rate = rates[(row.currency || "USD").toUpperCase().trim()];
+  return !(typeof rate === "number" && rate > 0);
+}
+
 export function salaryBelowFloor(
   row: { salary_min?: number | string | null; currency?: string | null; salary_period?: string | null; salary_period_inferred?: boolean | null },
   minUsdYearly: number,

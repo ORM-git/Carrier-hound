@@ -4281,6 +4281,27 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(got).not.toContain("below-floor");
   });
 
+  // Row 537 (29 Dec 2026): the row above survives the floor on purpose, but the page must not claim a floor it never
+  // applied to it. Measured on build f6d195232171: `?salaryMin=100000000` answered 25 rows, 0 of 25 carrying any
+  // salary, and `x-cm-relaxed: none` - so the response said nothing at all about the floor.
+  it("a floor that could not reach a row is named on the response, and only when it could not", async () => {
+    const unknown = mk("unknown-salary-3", "Software Engineer", { location: "Pune, India", country_code: "IN", salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null });
+    const above = mk("above-floor", "Software Engineer II", { location: "Pune, India", country_code: "IN", salary_min: 300000, salary_max: 400000, currency: "USD", salary_period: "yearly" });
+    state.tables.jobs = [unknown, above];
+    state.tables.jobs_public = [unknown, above];
+
+    const withFloor = await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=100000", TOKEN));
+    const served = (await withFloor.json()).jobs.map((j: any) => j.id);
+    // The row is still served: the disclosure is not an exclusion.
+    expect(served).toContain("unknown-salary-3");
+    expect(withFloor.headers.get("x-cm-salary-floor")).toBe("unapplied");
+    expect(Number(withFloor.headers.get("x-cm-salary-floor-rows"))).toBeGreaterThan(0);
+
+    // No floor, no claim - and a floor every served row can meet is not "unapplied" either.
+    const noFloor = await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25", TOKEN));
+    expect(noFloor.headers.get("x-cm-salary-floor")).toBeNull();
+  });
+
   // Owner, 15 Dec: the floor is the number the reader typed, in the currency they typed it in. This route compared it
   // as USD, so an INR target of 20,00,000 asked for salary_min >= 2,000,000 in every row's own currency and only the
   // rows with no salary at all came back - the floor looked like it did nothing. The page sends `salaryCurrency`; both
