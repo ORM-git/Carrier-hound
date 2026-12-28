@@ -164,6 +164,16 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(screen.queryByText("Add your resume for your own score.")).toBeNull();
   });
 
+
+  it("never shows a Pro reader the preview number, and puts the link in the card body", () => {
+    const { container } = renderCard({ isPro: true, resumeMissing: true });
+    expect(container.querySelector('[data-testid="card-score-preview"]')).toBeNull();
+    expect(container.querySelector('[data-testid="mobile-card-score-preview"]')).toBeNull();
+    const chip = container.querySelector('[data-testid="card-resume-prompt"]');
+    expect(chip!.closest('[data-testid="card-score-preview"]')).toBeNull();
+    expect(chip!.querySelector("a")!.getAttribute("href")).toBe("/resume");
+  });
+
   it("says nothing to a reader who has a resume", () => {
     renderCard({ resumeMissing: false });
     expect(screen.queryByText(PROMPT)).toBeNull();

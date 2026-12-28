@@ -162,12 +162,18 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
      is the preview the demo already prints and not a number invented for the slot; it keeps the PREVIEW SCORE label
      for the same reason. Two states are deliberately outside it - an unconfirmed plan and a failed resume read - and
      so is a row that carries a computed score: a preview cannot answer any of those. */
-  const showPreviewScore = showResumePrompt && !exampleScoreFraming;
+  // Free readers only. A Pro reader has paid, so the slot keeps its real empty state and the body chip is the upload link.
+  const showPreviewScore = showResumePrompt && !exampleScoreFraming && !isPro;
   const previewScore = demoDummyScore(index);
   const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to see the score.";
   // Keep upload taps separate from the feed row's click handler.
   const resumeLink = (className: string) => (
-    <Link href="/resume" className={className} onClick={(e) => e.stopPropagation()}>
+    <Link
+      href="/resume"
+      className={className}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
       {resumePromptText}
     </Link>
   );
@@ -647,7 +653,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           PREVIEW SCORE
                                         </span>
                                         <p data-testid="card-resume-prompt" className="mt-3 text-[11px] font-semibold text-slate-300 leading-snug">
-                                          {isPro ? resumeLink("underline") : resumePromptText}
+                                          {resumePromptText}
                                         </p>
                                       </div>
                                     );
