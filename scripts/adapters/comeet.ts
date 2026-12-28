@@ -103,7 +103,11 @@ export class ComeetAdapter implements SourceAdapter {
         currency: 'USD',
         salary_period: 'yearly',
         category: source.category || detectCategory(title, [p.department || '']),
-        // The page states only time_updated, which moves on every edit. It is not a posting date, so the date is unknown.
+        // The page states only time_updated, which moves on every edit. It is not a posting date, so the date is
+        // unknown. The whole embedded key set was checked on 28 Dec 2026 and time_updated is the only time field there
+        // is, so there is no date here to drop: the rows in the corpus that DO carry a date are legacy, written by an
+        // earlier code path, and comeet is a zero-date source for the first-seen backfill. Do not add a parser for a
+        // field that is not in the payload.
         posted_at: null,
         discovered_at: nowIso,
         last_seen_at: nowIso,

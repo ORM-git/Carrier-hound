@@ -3,7 +3,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
 import { DESCRIPTION_STORE_CHARS, cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
+import { detailBacklogTurn, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 
 // CareerPlug career sites (https://{tenant}.careerplug.com/jobs) are server-rendered HTML lists.
 // target = "{tenant}" (the subdomain). Each row is <a aria-label="{title} in {place}" href="/jobs/{numeric id}"> with a
@@ -174,8 +174,21 @@ export class CareerPlugAdapter implements SourceAdapter {
     const descriptionById = new Map<string, string>();
     const descriptionFullById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
-    // New first, then rows we hold without a usable body, then refreshes (23 Dec 2026).
-    const ordered = orderDetailCandidates(Array.from(seen.values()), (j) => detailPriority(ctx?.knownJobs?.get(`${slug}-${j.id}`)));
+    // New first, then rows we hold without a usable body, then refreshes (23 Dec 2026). On a backlog turn the rows we
+    // already hold WITHOUT A DATE go first instead (28 Dec 2026): a careerplug row's date exists only on its detail
+    // page, so an undated stored row is starved by every new row that arrives, and the board produces new rows every
+    // run. Measured that day: 72% of the board's rows dated, 40 rows first seen in a day with none.
+    //
+    // Worth knowing before reading any coverage chart for this source: the LIST carries no date at all, so every
+    // dated careerplug row came from a per-posting detail fetch. "Percent dated" for careerplug is therefore a
+    // function of crawl budget, not of parsing, and it means something different from the same number for any other
+    // source.
+    const backlogFirst = detailBacklogTurn(startedAt);
+    const ordered = orderDetailCandidates(
+      Array.from(seen.values()),
+      (j) => detailPriority(ctx?.knownJobs?.get(`${slug}-${j.id}`)),
+      { backlogFirst, isBacklog: (j) => { const known = ctx?.knownJobs?.get(`${slug}-${j.id}`); return !!known && !known.posted_at; } }
+    );
     for (const j of ordered) {
       const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
       // A stored row is skipped only when it carries BOTH the date this adapter needs and a usable body. A stored row
