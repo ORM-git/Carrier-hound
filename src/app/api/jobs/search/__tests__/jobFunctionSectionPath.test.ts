@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   users: {} as Record<string, any>,
   /** Every table read, with the predicates it carried, so a cell can assert the shape of the query. */
   reads: [] as Array<{ table: string; cols: string; ins: Array<{ col: string; values: unknown[] }>; limit: number | null }>,
+  /** Every write the route issued. A GET must issue none (28 Dec 2026). */
+  writes: [] as Array<{ table: string; values: any }>,
   /** Every relation function call. The direct path must issue none. */
   rpcCalls: [] as Array<{ name: string; args: any }>,
   /** When true the relation hangs, the way a 3.5s read behaves from inside the route's budget. */
@@ -69,6 +71,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
         if (prop === "range") return (f: number, t: number) => ((range = [f, t]), (limit = t - f + 1), b);
         if (prop === "limit") return (n: number) => ((limit = n), b);
+        if (prop === "update") return (values: any) => { state.writes.push({ table, values }); return b; };
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
         return () => b;
       },
@@ -172,6 +175,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   state.reads = [];
+  state.writes = [];
   state.rpcCalls = [];
   state.relationHangs = false;
   state.pillCountHangs = false;
@@ -407,4 +411,26 @@ describe("a pill-only page's total", () => {
     // A page with no number is honest; a page with the wrong one is not.
     expect(body.totalCount).toBeNull();
   }, 30000);
+});
+
+// 28 Dec 2026: a GET must not write. `eligibility=off` used to UPDATE user_preferences on the way through, so anything
+// that can issue a GET - a link preview, a prefetch, a retry, a shared URL - could change a reader's saved filter.
+describe("the eligibility parameter scopes the request and does not persist it", () => {
+  it("answers with the filter off and writes nothing", async () => {
+    const res = await search(new Request(
+      "http://localhost/api/jobs/search?limit=25&eligibility=off",
+      { headers: { Authorization: "Bearer tok-in" } },
+    ));
+    expect(res.status).toBe(200);
+    expect(state.writes.filter((w) => w.table === "user_preferences")).toEqual([]);
+  });
+
+  it("writes nothing for eligibility=on either", async () => {
+    const res = await search(new Request(
+      "http://localhost/api/jobs/search?limit=25&eligibility=on",
+      { headers: { Authorization: "Bearer tok-in" } },
+    ));
+    expect(res.status).toBe(200);
+    expect(state.writes.filter((w) => w.table === "user_preferences")).toEqual([]);
+  });
 });

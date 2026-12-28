@@ -473,24 +473,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // matrix and the privacy identity matrix assert, so that owner policy keeps its coverage. A 401 here would make every
     // guest branch below unreachable and retire those suites.
 
+    // The parameter scopes THIS request and never persists (28 Dec 2026). It used to UPDATE user_preferences on the way
+    // through, which made a GET a write: anything that can issue a GET - a link preview, a browser prefetch, a retry, a
+    // shared URL with `eligibility=off` on it - could change a reader's saved filter, and the route awaited that write
+    // inside its own precache span. A preference is persisted by the settings path (the onboarding route upserts
+    // user_preferences), never by the feed. The scope is unchanged: `eligibility=off` still asks this request for the
+    // unfiltered feed.
     const eligibilityQueryParam = searchParams.get("eligibility");
     let isEligibilityActive = userEligibilityPref;
     if (eligibilityQueryParam === "off") {
       isEligibilityActive = false;
-      if (userId) {
-        // Persist opt-out to user_preferences
-        try {
-          await supabaseAdmin.from("user_preferences").update({ eligibility_filter: false }).eq("user_id", userId);
-        } catch {}
-      }
     } else if (eligibilityQueryParam === "on") {
       isEligibilityActive = true;
-      if (userId) {
-        // Persist opt-in to user_preferences
-        try {
-          await supabaseAdmin.from("user_preferences").update({ eligibility_filter: true }).eq("user_id", userId);
-        } catch {}
-      }
     }
 
     const preferredCurrency = searchParams.get("currency") || userSalaryCurrency || undefined;
