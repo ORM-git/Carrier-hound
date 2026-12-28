@@ -339,20 +339,36 @@ function safe(label: string): string {
  * Returns the in-flight warm (or null when there is nothing to warm) so a test can observe it; the route discards it.
  */
 export function warmSupabaseConnection(): Promise<void> | null {
-  // In test the client is the injected fake. With no fake injected there is nothing to warm, and warming anyway would
-  // build a real client and make a network call inside every test that imports a route that warms - which is exactly
-  // the property the recommended route's negative control asserts against.
-  const injected = process.env.NODE_ENV === "test" ? (globalThis as any).__mockSupabaseClient : undefined;
-  if (process.env.NODE_ENV === "test" && !injected) return null;
+  // NOTHING in a test run, and that includes a run that has injected a fake client. The route calls this from its
+  // module body, so anything it does lands inside every suite that imports the route: with the injected fake it made
+  // those suites' read counts wrong (#4090 - `sourcePolicyRoutes` saw four jobs reads where its cell pins three, and a
+  // `jobs` read where only `jobs_public` should be), and without one it would build a real client and hit the network.
+  // A warm that fires at module scope cannot also be invisible to the suites that import the module, so it does not
+  // fire in test at all. The property that matters - the HEAD is issued, and its failure is swallowed - is tested
+  // through warmClientConnection below, with a fake, and the call site is tested by mocking this function.
+  if (process.env.NODE_ENV === "test") return null;
   try {
-    const client = injected || getSupabaseAdminClient();
-    if (!client || typeof client.from !== "function") return null;
+    return warmClientConnection(getSupabaseAdminClient());
+  } catch {
+    // A client that cannot even be built is not a reason to fail a reader's request.
+    return null;
+  }
+}
+
+/**
+ * The warm itself, against a client the caller supplies. Exported so the behaviour is testable without a test run ever
+ * issuing a real one: a HEAD request (`head: true`, so no rows come back) against the table the pool reads, issued and
+ * never awaited by the reader's request. A rejection is swallowed - a warm-up that fails must never fail the request,
+ * and the reader's own read is the one that decides their page.
+ */
+export function warmClientConnection(client: any): Promise<void> | null {
+  if (!client || typeof client.from !== "function") return null;
+  try {
     return Promise.resolve(client.from("jobs").select("id", { head: true, count: "none" }).limit(1)).then(
       () => undefined,
       () => undefined
     );
   } catch {
-    // A client that cannot even be built is not a reason to fail a reader's request.
     return null;
   }
 }
