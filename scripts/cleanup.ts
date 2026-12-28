@@ -304,22 +304,50 @@ const NO_ROWS_ANSWER = 'the expiry candidate read answered with no error and no 
  * at the head, never seen is the deadest state there is, and the head continues on id alone rather than on a
  * comparison that would never be true.
  */
-export async function readExpiryCandidates(
-  buildPage: () => any,
-  { pageSize = EXPIRY_PAGE_SIZE, maxRows }: { pageSize?: number; maxRows: number }
-): Promise<{ rows: any[]; error: any; pagesRead: number; reachedEnd: boolean; truncated: boolean }> {
-  const rows: any[] = [];
+export interface ExpiryDrain {
+  rows: any[];
+  error: any;
+  pagesRead: number;
+  reachedEnd: boolean;
+  truncated: boolean;
+}
+
+/** One page of candidates: a cursor (null for the first page) and how many rows to ask for. */
+export type ExpiryPageReader = (cursor: ExpiryCursor | null, limit: number) => Promise<{ data: any[] | null; error: any }>;
+
+/**
+ * Drain pages until the set ends or the run's bound is reached (28 Dec 2026).
+ *
+ * One loop for both reads. The PostgREST path and the job_expiry_candidates path page on the same key,
+ * (last_seen_at, id), in the same order, so they must agree about what a page means: a short page ends the set, a full
+ * page at the bound is a truncation, and a response equal to the request is NOT the end. That last one is the defect
+ * behind the 23 Dec log line "reached the end of the set" over a corpus of 439,839.
+ *
+ * `resume` lets a caller make the first page itself, so it can tell "the function is not applied" from "the read
+ * failed" before committing to a drain, and then hand the page it already has to this loop instead of asking twice.
+ */
+export async function drainExpiryPages(
+  readPage: ExpiryPageReader,
+  {
+    pageSize = EXPIRY_PAGE_SIZE,
+    maxRows,
+    resume,
+  }: { pageSize?: number; maxRows: number; resume?: { rows?: any[]; pagesRead?: number } }
+): Promise<ExpiryDrain> {
+  const rows: any[] = [...(resume?.rows ?? [])];
+  let pagesRead = resume?.pagesRead ?? 0;
+  if (resume?.rows && rows.length < Math.min(pageSize, maxRows)) {
+    // The first page was short, so the set ended there and there is nothing to continue.
+    return { rows, error: null, pagesRead, reachedEnd: true, truncated: false };
+  }
   let cursor: ExpiryCursor | null = null;
-  let pagesRead = 0;
+  if (rows.length > 0) {
+    const last = rows[rows.length - 1];
+    cursor = { lastSeenAt: last?.last_seen_at ?? null, id: String(last?.id ?? '') };
+  }
   while (rows.length < maxRows) {
-    let query = buildPage();
-    if (cursor) {
-      query = cursor.lastSeenAt
-        ? query.or(expiryCursorFilter(cursor))
-        : query.is('last_seen_at', null).gt('id', cursor.id);
-    }
     const requested = Math.min(pageSize, maxRows - rows.length);
-    const { data, error } = await query.limit(requested);
+    const { data, error } = await readPage(cursor, requested);
     // No error and no rows array is an answer nobody gave, not an empty set (row 327).
     if (error || !Array.isArray(data)) {
       return { rows, error: error ?? { message: NO_ROWS_ANSWER }, pagesRead, reachedEnd: false, truncated: false };
@@ -335,6 +363,25 @@ export async function readExpiryCandidates(
   // The loop can end because the set ended (handled above) or because the bound was reached. Only the second is a
   // truncation, and it has to be said out loud.
   return { rows, error: null, pagesRead, reachedEnd: false, truncated: true };
+}
+
+export async function readExpiryCandidates(
+  buildPage: () => any,
+  { pageSize = EXPIRY_PAGE_SIZE, maxRows }: { pageSize?: number; maxRows: number }
+): Promise<ExpiryDrain> {
+  return drainExpiryPages(
+    async (cursor, requested) => {
+      let query = buildPage();
+      if (cursor) {
+        query = cursor.lastSeenAt
+          ? query.or(expiryCursorFilter(cursor))
+          : query.is('last_seen_at', null).gt('id', cursor.id);
+      }
+      const { data, error } = await query.limit(requested);
+      return { data: (data ?? null) as any[] | null, error };
+    },
+    { pageSize, maxRows }
+  );
 }
 
 /**
@@ -562,9 +609,57 @@ export async function countPurgeCandidates(
 // The bucket vocabulary lives in one module so cleanup, the ingest's own board sweep and the python lane cannot drift
 // into three dialects of the same audit column (27 Dec 2026). Re-exported here because this file's callers and tests
 // import it from here.
-import { expiryReasonBucket } from '../src/lib/jobs/expiryReason';
+import { expiryReasonBucket, type ExpiryReasonBucket } from '../src/lib/jobs/expiryReason';
 export { expiryReasonBucket };
 export type { ExpiryReasonBucket } from '../src/lib/jobs/expiryReason';
+
+/** One predicate the UPDATE re-asserts, so a row read as a candidate cannot be written once it no longer qualifies. */
+export interface ExpiryUpdateGuardClause {
+  column: 'last_seen_at' | 'posted_at' | 'expires_at';
+  op: 'lt' | 'gte';
+  value: string;
+}
+
+/**
+ * The rule that expired a row, as predicates for the UPDATE's own WHERE (28 Dec 2026).
+ *
+ * The read and the write are two statements, and paging put up to ten page reads between them. Without this, a row read
+ * on page one that a crawl re-sees before the write is expired on a last_seen_at it no longer carries - the same class
+ * of bug as expiring a board job on a frozen stamp, which is why the read carries a board-seen shield in the first
+ * place. Re-asserting the bucket's rule costs one predicate per chunk, because the loop already groups ids by bucket.
+ *
+ * The max-age bucket is the honest limit of this guard: re-seeing a row does not move posted_at, so the guard there is
+ * a no-op for a re-see and that bucket still rests on the board-seen shield, as it does today.
+ */
+export function expiryUpdateGuard(reason: ExpiryReasonBucket, window: ExpiryWindow): ExpiryUpdateGuardClause[] {
+  switch (reason) {
+    case 'unseen':
+      return [{ column: 'last_seen_at', op: 'lt', value: window.unseenCutoff }];
+    case 'max-age':
+      return [
+        { column: 'posted_at', op: 'lt', value: window.postedCutoff },
+        { column: 'posted_at', op: 'gte', value: window.usablePostedFloor },
+      ];
+    case 'expires_at':
+    default:
+      return [{ column: 'expires_at', op: 'lt', value: window.nowIso }];
+  }
+}
+
+/** The chunk update with its bucket's rule in the WHERE. The caller adds `.select('id')` to count what it wrote. */
+export function expiryUpdateQuery(
+  supabase: SupabaseClient,
+  chunk: string[],
+  payload: Record<string, any>,
+  reason: ExpiryReasonBucket,
+  window: ExpiryWindow
+) {
+  let query: any = supabase.from('jobs').update(payload).in('id', chunk);
+  for (const clause of expiryUpdateGuard(reason, window)) {
+    query = query[clause.op](clause.column, clause.value);
+  }
+  return query;
+}
 
 /** Per-source, per-reason counts for a dry run: a table the owner can read instead of 11,073 lines. */
 export function summariseExpiry(jobs: ReadonlyArray<{ source?: string | null; source_type?: string | null; expiration_reason?: string }>) {
@@ -979,6 +1074,8 @@ export async function runJobCleanup(
   console.log(`   - Permanent purge cutoff: ${deleteCutoff} (${permanentDeleteDays} days)`);
 
   let markedExpired = 0;
+  /** Rows the write guard held back: read as candidates, but no longer matching the rule at write time. */
+  let expiryGuardHeld = 0;
   let deadlockRetried = 0;
   let permanentlyDeleted = 0;
   /** Rows past the purge cutoff held back because their board's last read was not complete. */
@@ -1052,42 +1149,56 @@ export async function runJobCleanup(
     );
   }
   const plan = expiryReadPlan(canCallFunction, expiryBound);
-  // What this read can deliver at most, and therefore all it can honestly claim about the set: a function call is
-  // capped by the API, the query path pages up to the run's own bound.
-  const readCeiling = plan.source === 'function' ? Math.min(expiryBound, API_MAX_ROWS_PER_RESPONSE) : expiryBound;
+  // 28 Dec 2026: the function path pages, so the API's per-response cap no longer sets the run's ceiling. A page is
+  // still capped at API_MAX_ROWS_PER_RESPONSE rows; the drain asks for that many and continues from the cursor, so a
+  // run reaches MAX_EXPIRY_ROWS_PER_RUN. Before this the ceiling was min(10,000, 1,000): the preferred read had a
+  // tenth of the throughput of the path it replaced, and a run could only ever act on the first 1,000 candidates.
+  const readCeiling = expiryBound;
   let expiryReadSource: 'function' | 'query' = plan.source;
   let expiryDrain: Awaited<ReturnType<typeof readExpiryCandidates>>;
   let res: { data: any[]; error: any };
   let functionReadFailed = false;
   if (plan.source === 'function') {
-    const rpc = await supabase.rpc('job_expiry_candidates', {
-      p_now: nowIso,
-      p_unseen_cutoff: unseenCutoff,
-      p_posted_cutoff: postedCutoff,
-      p_usable_floor: usablePostedFloor,
-      p_skip_unseen: skipUnseenCheck,
-      p_limit: plan.limit,
-    });
-    if (!rpc.error && Array.isArray(rpc.data)) {
-      const rows = rpc.data as any[];
-      res = { data: rows, error: null };
-      expiryDrain = {
-        rows,
-        error: null,
-        pagesRead: 1,
-        // Against the ceiling, not against p_limit. A 1,000-row response to a 10,000-row request is the API's cap
-        // doing its job, and reading it as "the set ended" is how a run reported a completeness it never had: on
-        // 23 Dec a live-shaped read logged "reached the end of the set" over a corpus of 439,839.
-        reachedEnd: rows.length < readCeiling,
-        truncated: rows.length >= readCeiling,
-      };
-      console.log('   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded).');
-    } else if (rpc.error && isFunctionMissingError(rpc.error)) {
+    // 28 Dec 2026: the function pages. One page at a time, on the same (last_seen_at, id) cursor the query path uses,
+    // because the API returns at most API_MAX_ROWS_PER_RESPONSE rows per response and the function took a limit but no
+    // cursor - so a run could only ever act on the first 1,000 candidates. The first page is made here rather than
+    // inside the drain, so "the function is not applied" can be told apart from "the read failed" before paging starts.
+    const readFunctionPage: ExpiryPageReader = async (cursor, limit) => {
+      const rpc = await supabase.rpc('job_expiry_candidates', {
+        p_now: nowIso,
+        p_unseen_cutoff: unseenCutoff,
+        p_posted_cutoff: postedCutoff,
+        p_usable_floor: usablePostedFloor,
+        p_skip_unseen: skipUnseenCheck,
+        p_limit: limit,
+        // Two parameters, not one: a null timestamp with an id is a position inside the never-seen block, and a null
+        // timestamp with no id is the start. Collapsing them would restart the read at the first page forever.
+        p_after_last_seen_at: cursor?.lastSeenAt ?? null,
+        p_after_id: cursor?.id ?? null,
+      });
+      // No error and no rows array is an answer nobody gave, not an empty set (row 327), same as the query path.
+      if (!rpc.error && !Array.isArray(rpc.data)) {
+        return { data: null, error: { message: NO_ROWS_ANSWER } };
+      }
+      return { data: (rpc.data ?? null) as any[] | null, error: rpc.error };
+    };
+    const firstPage = await readFunctionPage(null, Math.min(EXPIRY_PAGE_SIZE, expiryBound));
+    if (!firstPage.error) {
+      expiryDrain = await drainExpiryPages(readFunctionPage, {
+        pageSize: EXPIRY_PAGE_SIZE,
+        maxRows: expiryBound,
+        resume: { rows: firstPage.data ?? [], pagesRead: 1 },
+      });
+      res = { data: expiryDrain.rows, error: null };
+      console.log(
+        `   - [Cleanup] Expiry candidates read through job_expiry_candidates over ${expiryDrain.pagesRead} page(s) (boards seen in the last 7 days are excluded).`
+      );
+    } else if (isFunctionMissingError(firstPage.error)) {
       // Not applied, and that is only safe while the shield is not needed. With board-seen on the shield IS the read,
       // so a missing function is a failed run, not a fallback (24 Dec 2026).
       if (boardSeenOn) {
         return refuseUnshielded(
-          `${BOARD_SEEN_FLAG} is on but job_expiry_candidates is not applied (${rpc.error.message}), so the board-seen ` +
+          `${BOARD_SEEN_FLAG} is on but job_expiry_candidates is not applied (${firstPage.error.message}), so the board-seen ` +
             `shield cannot be applied. Expiring nothing this pass rather than reading unshielded candidates.`
         );
       }
@@ -1099,7 +1210,7 @@ export async function runJobCleanup(
     } else {
       // Any other failure is not "not applied". Report the stage and expire nothing: a candidate set nobody read is
       // not evidence about any job.
-      const why = rpc.error?.message ?? NO_ROWS_ANSWER;
+      const why = firstPage.error?.message ?? NO_ROWS_ANSWER;
       console.error(`\u274c [Cleanup] job_expiry_candidates failed:`, why);
       failures.push({ stage: "select-expired", message: why });
       functionReadFailed = true;
@@ -1372,6 +1483,8 @@ export async function runJobCleanup(
         }
       }
 
+      // The dry run's number. The live path recomputes it from what the updates actually wrote, because the write
+      // guard can hold a row back and a run must not claim an expiry it did not perform.
       markedExpired = jobsToExpire.length;
       // How often a chunk had to be sent twice because Postgres aborted it as a deadlock loser. Reported per run so
       // "rare as predicted" is a number and not an opinion.
@@ -1380,6 +1493,7 @@ export async function runJobCleanup(
       }
 
       if (!dryRun) {
+        markedExpired = 0;
         // The stamp rides in the SAME update that expires the row (owner, 25 Dec 2026). `expired_at` and
         // `expiry_reason` are the only record of why a row went, and a large share of the corpus reaches its expiry
         // date at once: after that, an expired row with no reason cannot be told apart from one that was lost. No
@@ -1419,29 +1533,42 @@ export async function runJobCleanup(
 
             // Only the STATEMENT is wrapped, never the loop or the tally: this update is idempotent (it sets the same
             // columns on the same ids), so a statement Postgres aborted as the loser of a deadlock can be sent again.
+            //
+            // 28 Dec 2026: the rule that expired these rows is re-asserted in the UPDATE's own WHERE. Paging widened the
+            // window between reading a row and writing it from one call to up to ten, and the write carried no guard at
+            // all - a row read on page one that a crawl re-sees before the write would be expired on a stamp it no
+            // longer carries. One predicate per reason bucket costs nothing here, because the loop already groups by
+            // bucket. `.select('id')` is what makes the tally the number actually written: a guard that holds a row
+            // back must not be reported as an expiry.
             const sendChunk = () =>
-              supabase
-                .from('jobs')
-                .update(updatePayload)
-                .in('id', chunk);
+              expiryUpdateQuery(supabase, chunk, updatePayload, reason, window).select('id');
 
-            let { error: updateError } = await sendChunk();
+            let { data: updatedRows, error: updateError } = await sendChunk();
             if (updateError && isDeadlockError(updateError)) {
               // One retry, jittered: the loser re-entering at the same instant re-deadlocks on the same rows. A second
               // 40P01 is counted as a write failure exactly as before - two in a row means the ordering conflict is
               // structural, not a race.
               deadlockRetried += 1;
               await new Promise((r) => setTimeout(r, deadlockRetryDelayMs()));
-              ({ error: updateError } = await sendChunk());
+              ({ data: updatedRows, error: updateError } = await sendChunk());
             }
 
             if (updateError) {
               console.error(`❌ [Cleanup] Failed marking batch inactive:`, updateError.message);
               failures.push({ stage: "mark-inactive", message: updateError.message });
+            } else {
+              const wrote = (updatedRows ?? []) as Array<{ id: string }>;
+              markedExpired += wrote.length;
+              expiryGuardHeld += chunk.length - wrote.length;
             }
           }
         }
         console.log(`   ✅ Marked ${markedExpired} jobs as is_active = false / expired.`);
+        if (expiryGuardHeld > 0) {
+          console.log(
+            `   [Cleanup] ${expiryGuardHeld} row(s) were re-read before the write and no longer met the rule that selected them (a crawl re-sees a row and moves its stamp); they were left active and are judged again next run.`
+          );
+        }
       } else {
         console.log(`   [DRY RUN] Would mark ${markedExpired} jobs as is_active = false.`);
       }
