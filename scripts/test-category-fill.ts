@@ -180,9 +180,31 @@ async function run() {
   const repairOnly = makeFakeClient([{ id: 'legacy', title: 'Senior Backend Engineer' }]);
   await fillMissingCategories(repairOnly.client, { limit: 10 });
   check(
-    'the repair pass still reads from the bottom of the table, so it stays the safety net and not the mechanism',
+    'the repair pass is unscoped, so it stays the safety net and not the mechanism',
     repairOnly.log.gte === null,
     repairOnly.log.gte
+  );
+
+  // ---- 6c. Which end the repair pass reads from (29 Dec 2026) -----------------------------------------
+  //
+  // The repair pass read oldest-first while a legacy backlog existed. Measured on production 28 Dec: the queue is now
+  // the rows the Python lane inserts, which are the newest in the table, so oldest-first walked the whole filled corpus
+  // to reach them - `EXPLAIN ANALYZE` ascending did not finish inside a 60-second timeout, planning 95,929 rows for
+  // 1,000, while the same statement descending took 827 ms at a 20.3% hit rate. Three of five consecutive ingest runs
+  // failed on that walk (#405, #407, #408).
+  //
+  // This cell asserts which row got classified, not which order was asked for: an assertion on the argument would pass
+  // a query that is ordered and still wrong. The fake answers in the order it is asked for, the way the database does,
+  // so an ascending read classifies `old` here and fails.
+  const queue = makeFakeClient([
+    { id: 'old', title: 'Senior Backend Engineer', created_at: '2026-12-01T00:00:00.000Z' },
+    { id: 'recent', title: 'Senior Backend Engineer', created_at: '2026-12-28T14:30:02.000Z' },
+  ]);
+  await fillMissingCategories(queue.client, { limit: 1 });
+  check(
+    'the repair pass classifies the newest unclassified row first, not the oldest',
+    queue.log.writtenIds.join(',') === 'recent',
+    `limit 1 over [old, recent] classified ${queue.log.writtenIds.join(',') || 'nothing'}`
   );
 
   // ---- 7. The Python workflow runs it, in the same run ------------------------------------------------
@@ -208,7 +230,10 @@ async function run() {
   if (failed > 0) process.exit(1);
 }
 
-function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts: { updatedRows?: number } = {}) {
+function makeFakeClient(
+  rows: Array<{ id: string; title: string | null; created_at?: string }>,
+  opts: { updatedRows?: number } = {}
+) {
   const log: {
     limit: number | null;
     updates: any[];
@@ -221,7 +246,23 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
     statements: number[];
     /** The `>=` scope the read carried, as [column, value]. The run-scoped cells read this. */
     gte: [string, string] | null;
-  } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, updateGuard: null, selects: 0, statements: [], gte: null };
+    /** The `order` the read carried, as [column, ascending]. */
+    order: [string, boolean] | null;
+    /** Every id a write statement carried, in order. The ordering cell reads this to say WHICH row was classified. */
+    writtenIds: string[];
+  } = {
+    limit: null,
+    updates: [],
+    guards: [],
+    frame: null,
+    updateFrame: null,
+    updateGuard: null,
+    selects: 0,
+    statements: [],
+    gte: null,
+    order: null,
+    writtenIds: [],
+  };
   const client = {
     from() {
       const q: any = {
@@ -242,10 +283,20 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
           return q;
         },
         in: () => q,
-        order: () => q,
+        order: (col: string, orderOpts?: { ascending?: boolean }) => {
+          log.order = [col, orderOpts?.ascending !== false];
+          return q;
+        },
         limit: (n: number) => {
           log.limit = n;
-          return Promise.resolve({ data: rows, error: null });
+          // Answer the way the database would: in the order asked for, cut to the page size. A fake that ignored the
+          // order would let a wrong read pass, which is the defect the ordering cell exists to catch.
+          const ordered = [...rows];
+          if (log.order?.[0] === 'created_at') {
+            const direction = log.order[1] ? 1 : -1;
+            ordered.sort((a, b) => (Date.parse(a.created_at || '') - Date.parse(b.created_at || '')) * direction);
+          }
+          return Promise.resolve({ data: ordered.slice(0, n), error: null });
         },
         update: (payload: any) => {
           log.updates.push(payload);
@@ -264,6 +315,7 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
             },
             in: (_col: string, ids: string[]) => {
               log.statements.push(ids.length);
+              log.writtenIds.push(...ids);
               return u;
             },
             select: () => {

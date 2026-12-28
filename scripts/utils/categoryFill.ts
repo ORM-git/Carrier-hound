@@ -90,8 +90,21 @@ export interface CategoryFillResult extends CategoryFillPlan {
  * active rows have a NULL category today, so without the second half of this predicate the legacy rows would never be
  * read and would only stop growing, never heal.
  *
- * Oldest first: the legacy rows have been wrong longest, and a newest-first order would starve them behind the steady
- * trickle of new NULLs. The write is guarded by `category_source is null`, so a row classified between the read and
+ * Newest first (29 Dec 2026). The order was oldest-first while a legacy backlog existed, so the rows that had been
+ * wrong longest healed first. Measured on production on 28 Dec: that backlog is drained, and the queue is now the rows
+ * the Python lane inserts, which are the NEWEST rows in the table. Oldest-first then walks the whole filled corpus to
+ * reach them - `EXPLAIN ANALYZE` on the ascending read did not finish inside a 60-second statement timeout, planning
+ * to walk 95,929 rows for 1,000, while the same statement descending finished in 827 ms with a 20.3% hit rate. So the
+ * walk was the failure: "category fill read failed: upstream request timeout" on three of five consecutive ingest runs
+ * (#405, #407, #408) while #404 and #406 filled 1,000 rows each.
+ *
+ * Nothing starves while the page is bigger than the arrivals: a fire adds a few hundred rows to a 1,000-row page, so
+ * the descending read returns those and then fills the rest of the page from the legacy tail - roughly 660 of the
+ * 119,756 measured on 28 Dec, every fire. The condition that would change that is new arrivals alone exceeding the
+ * page, and if that happens the fix is a partial index on the queue predicate (`created_at` WHERE `is_active AND
+ * title IS NOT NULL AND (category IS NULL OR category_source IS NULL)`), not a larger timeout and not a bigger page.
+ *
+ * The write is guarded by `category_source is null`, so a row classified between the read and
  * the write is never overwritten - the guard covers both populations, and it is the provenance, not the value, that
  * says whether this pass owns the row.
  */
@@ -106,7 +119,7 @@ export async function fillMissingCategories(
     .or("category.is.null,category_source.is.null")
     .eq("is_active", true)
     .not("title", "is", null)
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw new Error(`category fill read failed: ${error.message}`);
 
