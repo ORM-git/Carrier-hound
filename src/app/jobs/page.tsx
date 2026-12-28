@@ -5196,6 +5196,9 @@ function JobsPageInner() {
                   // is where they are set. `user` alone is not evidence of a guest (see hasStoredSession): a cold
                   // navigation can answer null for a signed-in reader, and the line must not flip while it does.
                   signedIn={Boolean(user) || hasStoredSession()}
+                  // The same currency the tablet sheet takes (main, 28 Dec 2026): the phone sheet had no salary floor
+                  // at all, so the bands had nothing to be expressed in.
+                  salaryCurrency={salaryFloorCurrency}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}
