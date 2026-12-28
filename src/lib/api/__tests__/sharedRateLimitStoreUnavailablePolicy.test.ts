@@ -41,6 +41,19 @@ describe("what a strict caller does when the store cannot answer", () => {
     expect(r.allowed).toBe(true);
   });
 
+  it("use_local_counter with no counter supplied still fails closed - it can never become an unlimited allow", async () => {
+    // The one shape that would be worse than the outage: asking for the fall-through and forgetting the counter. It
+    // must be indistinguishable from fail_closed, not an unconditional allow on the path that costs tokens.
+    const { checkSharedRateLimitStrict } = await load({ rpc: hang });
+    const r = await checkSharedRateLimitStrict("ai:ip:no-counter", 20, 60, {
+      timeoutMs: 5,
+      onStoreUnavailable: "use_local_counter",
+    });
+    expect(r.allowed, "no counter means no allow").toBe(false);
+    expect(r.source).toBe("unavailable");
+    expect(r.retryAfter).toBe(30);
+  });
+
   it("use_local_counter is not an unmetered allow: the local counter's refusal is the answer", async () => {
     const { checkSharedRateLimitStrict } = await load({ rpc: hang });
     const r = await checkSharedRateLimitStrict("ai:ip:9.9.9.9", 20, 60, {
