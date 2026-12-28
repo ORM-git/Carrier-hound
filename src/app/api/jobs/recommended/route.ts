@@ -2624,7 +2624,10 @@ async function getHandler(
     // The read that decides whether the list goes on, behind the same seam as the page-number tail (ladderTailRead),
     // so a test can make exactly this read not answer. A rejection is a read that did not answer - never a 500 and
     // never an end of list: the caller has to treat both the same way, because to the reader they are the same thing.
-    const readTerminalRead = async (run: () => Promise<{ kind: "ok"; result: any } | { kind: "timeout" }>): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+    // `refused` travels through this seam (28 Dec 2026, row 543): a read the budget floor refused was never issued, and
+    // a caller that marks what a read did has to be able to tell that from a read that was sent and lost its race.
+    type TerminalOutcome = { kind: "ok"; result: any } | { kind: "timeout"; refused?: boolean };
+    const readTerminalRead = async (run: () => Promise<TerminalOutcome>): Promise<TerminalOutcome> => {
       try {
         return await readLadderTail(run);
       } catch {
