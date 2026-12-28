@@ -33,7 +33,6 @@ dotenv.config({ path: ".env" });
 import { createClient } from "@supabase/supabase-js";
 import { reportCronFailure } from "./lib/cron-sentry";
 import { startCronHeartbeat } from "./lib/cron-heartbeat";
-import { summarizeReindexResults, type ReindexRow } from "../src/lib/maintenance/reindex";
 import { purgeRawSourceSnapshots } from "../src/lib/ingestion/rawSnapshotRetention";
 
 type PurgeRow = {
@@ -206,67 +205,13 @@ async function main() {
 
   await purgeRawSourceSnapshots(supabase, dry);
 
-  // Index maintenance (migration 20261106m, Database row #11): rebuilds
-  // public-schema indexes above the size threshold (plain REINDEX in the
-  // off-peak weekly slot; REINDEX CONCURRENTLY cannot run inside a
-  // function). Fail-open: until the migration is applied the function is
-  // missing - warn and skip without failing the cron run.
-  // One index per run, deliberately. Measured 22 Dec 2026: the 50MB default selects 24 indexes totalling 2.37GB, 23 of
-  // them on jobs, and the function issues a plain REINDEX for each inside ONE statement, which has one 120-second
-  // statement_timeout for the whole loop. Plain REINDEX takes ACCESS EXCLUSIVE on the table, not the "short write lock"
-  // the migration's comment describes, so a loop that long is minutes of jobs locked for reads as well as writes. The
-  // 120s cancel is what has been preventing that, which is why the run failed instead of the feed.
-  //
-  // 250MB leaves exactly one index today (jobs_feed_covering_idx, 281MB): one lock window, progress every week, and the
-  // run reports green. This is an argument at the call site on purpose; the function's logic is unchanged. The real fix
-  // is REINDEX CONCURRENTLY per index outside the function, recorded in docs/statement-timeouts.md.
-  const REINDEX_MIN_SIZE_MB = 250;
-  const reindexStart = Date.now();
-  const { data: reindexData, error: reindexError } = await supabase.rpc(
-    "reindex_bloated_indexes",
-    { dry_run: dry, min_size_mb: REINDEX_MIN_SIZE_MB }
-  );
-
-  if (reindexError) {
-    if (/could not find|does not exist|function|PGRST202/i.test(reindexError.message)) {
-      console.log(
-        "- Skipping index maintenance: reindex_bloated_indexes is not applied yet (migration 20261106m_reindex_maintenance.sql)."
-      );
-    } else {
-      console.warn(
-        `- Index maintenance RPC error (non-fatal): ${reindexError.message}`
-      );
-      try {
-        await supabase.from("cron_run_logs").insert({
-          job_type: "reindex_maintenance",
-          status: "failed",
-          error_message: reindexError.message.slice(0, 500),
-          started_at: new Date(reindexStart).toISOString(),
-          completed_at: new Date().toISOString(),
-        });
-      } catch (logErr) {
-        console.warn(`- cron_run_logs insert failed (non-fatal): ${logErr}`);
-      }
-    }
-  } else {
-    const rrows = (reindexData || []) as ReindexRow[];
-    const summary = summarizeReindexResults(rrows);
-    console.log(
-      `Index maintenance: candidates=${rrows.length}  reindexed=${summary.reindexed}  failed=${summary.failed}  mode=${dry ? "dry" : "real"}`
-    );
-    try {
-      await supabase.from("cron_run_logs").insert({
-        job_type: "reindex_maintenance",
-        status: summary.status,
-        error_message: summary.errorMessage,
-        started_at: new Date(reindexStart).toISOString(),
-        completed_at: new Date().toISOString(),
-        metadata: { dry_run: dry, results: reindexData, reindexed: summary.reindexed, failed: summary.failed },
-      });
-    } catch (logErr) {
-      console.warn(`- cron_run_logs insert failed (non-fatal): ${logErr}`);
-    }
-  }
+  // Index maintenance moved out of this runner (28 Dec). It used to call public.reindex_bloated_indexes here, which
+  // issues a plain REINDEX for every index above the threshold inside ONE statement; plain REINDEX takes ACCESS
+  // EXCLUSIVE on the table for the whole rebuild, so that statement was cancelled by the role's statement timeout at
+  // about 15 seconds, and the only run that ever completed was a dry run. REINDEX CONCURRENTLY cannot run inside a
+  // function, so it cannot be called from here at all: scripts/reindex-concurrently.ts plans one index and issues one
+  // REINDEX INDEX CONCURRENTLY on its own connection, and the workflow runs it as its own step so the conclusion
+  // matches cron_run_logs. See docs/statement-timeouts.md section 5.
 }
 
 const heartbeat = startCronHeartbeat("retention");

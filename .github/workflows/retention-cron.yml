@@ -46,3 +46,22 @@ jobs:
           fi
           echo "Executing: npx tsx scripts/retention-cron.ts $ARGS"
           npx tsx scripts/retention-cron.ts $ARGS
+
+      # One index per run, REINDEX INDEX CONCURRENTLY, on its own connection. It cannot live in retention-cron.ts: the
+      # old path called public.reindex_bloated_indexes, whose plain REINDEX takes ACCESS EXCLUSIVE on jobs and was
+      # cancelled by the role's statement timeout every week. This step is also fail-closed - the script exits non-zero
+      # when the rebuild fails, so the workflow conclusion matches cron_run_logs instead of reporting success over a
+      # failed row.
+      - name: Rebuild one index concurrently
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: |
+          ARGS=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry"
+          fi
+          echo "Executing: npx tsx scripts/reindex-concurrently.ts $ARGS"
+          npx tsx scripts/reindex-concurrently.ts $ARGS

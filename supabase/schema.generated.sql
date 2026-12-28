@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-28
--- Migrations Count: 173
+-- Migrations Count: 176
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -19971,6 +19971,168 @@ grant select on table public.job_pool_top_places to service_role;
 
 
 -- ------------------------------------------------------------------------------
+-- Migration: 20261225g0_jobs_experience_years_columns.sql
+-- ------------------------------------------------------------------------------
+-- 20261225g0_jobs_experience_years_columns.sql
+--
+-- The base under 20261225g_jobs_public_experience_columns.sql.
+--
+-- The years pair every feed path now reads (experienceFact, poolSelect's PUBLIC_COLUMNS, the Free card's chip) is
+-- `jobs.experience_years_min` / `experience_years_max`. Production carries them; the repository chain never created
+-- them. 20261116b declares the OLD pair (`min_experience_years`, `max_experience_years`) and no migration in the chain
+-- mentions the new one, so the view applied cleanly to production and failed on every database built from the repo
+-- with `column jobs.experience_years_min does not exist`. That is the opposite of what a migration is for: it is the
+-- reason a fresh rehearsal, preview, local build or CI replay could not reach the schema production runs.
+--
+-- Shapes, read from production's catalog on 25 Dec 2026 rather than chosen here:
+--   experience_years_min  numeric(4,1)  nullable  no default  ordinal 65
+--   experience_years_max  numeric(4,1)  nullable  no default  ordinal 66
+-- Not integer, and no index on either. Production also carries two validated check constraints, repeated below:
+--   jobs_experience_years_ordered    min IS NULL OR max IS NULL OR min <= max
+--   jobs_experience_years_plausible  each, when not null, >= 0 and <= 60
+--
+-- Both constraints are added VALIDATED OUTRIGHT, not NOT VALID and then VALIDATE: both columns are new and nullable, so
+-- at the moment each constraint is added every row holds NULL and both predicates pass trivially. There is nothing to
+-- validate, and NOT VALID plus VALIDATE would be two statements doing the work of one. Production's convalidated is
+-- true on both, which says how they came to be there, not what a fresh chain needs - a fresh chain needs them present
+-- and enforced from the start. Written here so the next reader does not take it for an oversight when they meet the
+-- same constraints added NOT VALID elsewhere in the chain.
+--
+-- Idempotent, because this file is also the record of what production already holds: ADD COLUMN IF NOT EXISTS, and each
+-- constraint guarded on pg_constraint, so applying it to a database that already carries them changes nothing.
+--
+-- ROLLBACK (the view selects both columns, so restore its previous definition first, then drop in this order):
+--   -- re-apply supabase/migrations/20261216c_jobs_public_capture_live.sql
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_experience_years_plausible;
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_experience_years_ordered;
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS experience_years_max;
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS experience_years_min;
+--
+-- A second hole, named here and deliberately not fixed here: 20261116b declares the OLD pair as `integer`, and
+-- production holds them as `numeric`. Changing an existing column's type is a different operation with a different
+-- risk, and it should not ride along with the fix that gets a fresh database to build. Tracked separately.
+
+ALTER TABLE public.jobs
+  ADD COLUMN IF NOT EXISTS experience_years_min numeric(4,1),
+  ADD COLUMN IF NOT EXISTS experience_years_max numeric(4,1);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'jobs_experience_years_ordered'
+       AND conrelid = 'public.jobs'::regclass
+  ) THEN
+    ALTER TABLE public.jobs
+      ADD CONSTRAINT jobs_experience_years_ordered
+      CHECK (
+        experience_years_min IS NULL
+        OR experience_years_max IS NULL
+        OR experience_years_min <= experience_years_max
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'jobs_experience_years_plausible'
+       AND conrelid = 'public.jobs'::regclass
+  ) THEN
+    ALTER TABLE public.jobs
+      ADD CONSTRAINT jobs_experience_years_plausible
+      CHECK (
+        (experience_years_min IS NULL OR (experience_years_min >= 0 AND experience_years_min <= 60))
+        AND (experience_years_max IS NULL OR (experience_years_max >= 0 AND experience_years_max <= 60))
+      );
+  END IF;
+END
+$$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261225g_jobs_public_experience_columns.sql
+-- ------------------------------------------------------------------------------
+-- 20261225g_jobs_public_experience_columns.sql
+-- Adds experience_years_min and experience_years_max to public.jobs_public.
+-- Applied to production 2026-12-25T16:15:45Z with CREATE OR REPLACE VIEW; verified by catalog read.
+-- Generated from the live pg_get_viewdef at 16:12:46Z, with two columns appended before the FROM
+-- clause and nothing else changed. No CASE arm: years are not paywalled, the view's masked
+-- fields are location, salary_text, salary_min, salary_max, currency and salary_period only.
+-- Rollback: re-apply supabase/migrations/20261216c_jobs_public_capture_live.sql (the previous definition, verbatim).
+
+CREATE OR REPLACE VIEW public.jobs_public AS
+ SELECT jobs.id,
+    jobs.title,
+        CASE
+            WHEN viewer.is_paid THEN jobs.location
+            ELSE ''::text
+        END AS location,
+    jobs.remote,
+    jobs.remote_scope,
+    jobs.remote_eligibility,
+    jobs.job_type,
+    jobs.category,
+    jobs.country,
+    jobs.country_code,
+    jobs.seniority,
+    jobs.verified,
+    jobs.source_type,
+    jobs.first_seen_at,
+    jobs.last_seen_at,
+    jobs.discovered_at,
+    jobs.posted_at,
+    jobs.created_at,
+    jobs.status,
+    jobs.is_active,
+    'Verified Employer'::text AS company,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_text
+            ELSE NULL::text
+        END AS salary_text,
+    NULL::text AS description,
+    NULL::text AS apply_url,
+    '{}'::text[] AS skills,
+    jobs.role_category,
+    COALESCE(jobs.top_keywords, '{}'::text[]) AS top_keywords,
+    COALESCE(jobs.is_remote, jobs.remote, false) AS is_remote,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_min
+            ELSE NULL::numeric
+        END AS salary_min,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_max
+            ELSE NULL::numeric
+        END AS salary_max,
+        CASE
+            WHEN viewer.is_paid THEN jobs.currency
+            ELSE NULL::text
+        END AS currency,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_period
+            ELSE NULL::text
+        END AS salary_period,
+    jobs.city,
+    jobs.city_source,
+    jobs.city_metro,
+    jobs.city_status,
+    jobs.experience_years_min,
+    jobs.experience_years_max
+   FROM jobs
+     CROSS JOIN LATERAL ( SELECT COALESCE(( SELECT auth.role() AS role), ''::text) = 'service_role'::text OR COALESCE(( SELECT s.status = 'in_grace_period'::text AND s.grace_period_end > now() OR (s.status = ANY (ARRAY['active'::text, 'trialing'::text])) AND (s.current_period_end IS NULL OR s.current_period_end > now())
+                   FROM subscriptions s
+                  WHERE s.user_id = (( SELECT auth.uid() AS uid))
+                  ORDER BY s.created_at DESC
+                 LIMIT 1), false) AS is_paid) viewer
+  WHERE jobs.is_active = true
+;
+
+-- The chain's other definitions of this view all carry this grant (20261001, 20261010, 20261116d, 20261203a,
+-- 20261216c). CREATE OR REPLACE VIEW keeps the grants on an object that already exists, so production is
+-- unaffected either way - but a database built from the migrations would end with a view anon and authenticated
+-- cannot read, and the whole reader surface goes through this view.
+GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+
+
+-- ------------------------------------------------------------------------------
 -- Migration: 20261226a_job_function_filter_rpc_bounded.sql
 -- ------------------------------------------------------------------------------
 -- 20261226a_job_function_filter_rpc_bounded.sql
@@ -21828,6 +21990,57 @@ $function$;
 revoke all on function public.payment_order_late_capture_ready() from public;
 revoke all on function public.payment_order_late_capture_ready() from anon, authenticated;
 grant execute on function public.payment_order_late_capture_ready() to service_role;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261228a_index_maintenance_log.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261228a_index_maintenance_log.sql
+-- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+--   node scripts/record-migration.cjs 20261228a_index_maintenance_log
+--
+-- Why this table exists: the weekly index maintenance now rebuilds ONE index per
+-- run with REINDEX INDEX CONCURRENTLY, driven by scripts/reindex-concurrently.ts.
+-- "One per run" needs a record of which index was rebuilt when, or the plan has
+-- to pick by size and the largest index is rebuilt every week while the other
+-- twenty-two are never touched.
+--
+-- Append-only on purpose: one row per rebuild, never updated. The plan reads the
+-- newest row per index, so a failed rebuild followed by a good one leaves both
+-- rows and the history stays readable.
+--
+-- It is its own table rather than a row in cron_run_logs because cron_run_logs is
+-- purged at 90 days (20261106a_data_retention.sql, "cron_run_logs: keep 90 days"),
+-- so history kept there would disappear from under the policy.
+--
+-- Access: service role only. No policies, because no reader needs this and the
+-- cron runner writes it with the service key.
+--
+-- Rollback (run manually):
+--   DROP TABLE IF EXISTS public.index_maintenance_log;
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.index_maintenance_log (
+  id BIGSERIAL PRIMARY KEY,
+  index_name TEXT NOT NULL,
+  schema_name TEXT NOT NULL,
+  table_name TEXT NOT NULL,
+  last_reindexed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_size_bytes BIGINT,
+  last_duration_ms INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_index_maintenance_log_index_name
+  ON public.index_maintenance_log (index_name, last_reindexed_at DESC);
+
+ALTER TABLE public.index_maintenance_log ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.index_maintenance_log FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.index_maintenance_log TO service_role;
+
+COMMENT ON TABLE public.index_maintenance_log IS
+  'One row per index rebuilt by the weekly concurrent reindex, append-only. The plan reads the newest row per index so a weekly run walks the whole set instead of rebuilding the largest index every week.';
 
 
 -- ------------------------------------------------------------------------------
