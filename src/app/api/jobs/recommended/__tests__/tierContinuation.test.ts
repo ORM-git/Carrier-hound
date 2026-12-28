@@ -1598,3 +1598,51 @@ describe("page one of a place with no inventory", () => {
     expect(body.relaxed?.rungs).toEqual(["job_type"]);
   });
 });
+
+// Row 543 (28 Dec 2026): "A tier-continuation page promises more and there is nothing more ... while `x-cm-relaxed`
+// said none on both, so nothing on the wire said the list had been cut or that it had ended."
+//
+// The promise itself is not the defect. A short page hands the next rung on, and the probe that promised it is bounded:
+// a rung that answers at mint time can be empty by the time it is read, which is a fact about a live corpus and not
+// something a page can retract. What a page CAN do is say which of the two it is - the list ended, or a read failed -
+// so neither a reader nor a probe has to infer it from an empty array. That is the property this cell holds.
+//
+// Written over the cold shape the row was found on, and it walks the cursor the page actually minted: a cell that
+// skips when there is no cursor would pass without ever reaching the state it claims to test.
+describe("row 543: a tier-continuation page that has nothing more says so", () => {
+  beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
+  const uuid = (i: number) => `00000000-0000-4000-c000-${String(i).padStart(12, "0")}`;
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+
+  it("names the end on the wire instead of answering a silent empty page", async () => {
+    // The cold key: eight rows answer the reader's filters, and every rung behind them is empty.
+    const rows = Array.from({ length: 8 }, (_, i) => job(uuid(i), {
+      title: "Sitecore CMS Architect Lead", category: "engineering", location: "Coimbatore, India",
+      country_code: "IN", country: "IN", job_type: "contract", posted_at: rowAt(i), created_at: rowAt(i),
+    }));
+    state.tables.jobs = rows;
+    state.tables.jobs_public = [...rows];
+    const qs = "&category=engineering&location=Coimbatore&jobType=contract&level=lead";
+    const url = (cursor?: string | null) =>
+      `http://localhost/api/jobs/recommended?pageSize=25&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}&cb=${Math.random()}`;
+
+    const first = await GET(new Request(url(), { headers: { Authorization: "Bearer tok-user-no-answers" } }));
+    const pageOne: any = await first.json();
+    expect(pageOne.jobs).toHaveLength(8);
+    expect(pageOne.hasNextPage).toBe(true);
+    // The tier-continuation form the row identified, not the ranked one.
+    expect(String(pageOne.nextCursor)).toMatch(/^t1\|/);
+    expect(first.headers.get("x-cm-relaxed")).toBe("none");
+
+    const second = await GET(new Request(url(pageOne.nextCursor), { headers: { Authorization: "Bearer tok-user-no-answers" } }));
+    const pageTwo: any = await second.json();
+    expect(pageTwo.jobs).toHaveLength(0);
+    // The half that was missing live: the wire says the list ended, and which rungs it walked to be sure.
+    expect(second.headers.get("x-cm-relaxed"), "an empty continuation page said nothing about why it was empty").not.toBe("none");
+    expect(pageTwo.ladder, "an empty continuation page did not name the end").toBe("exhausted");
+    expect(pageTwo.ladderRungs?.length, "the end was claimed without naming a rung that was walked").toBeGreaterThan(0);
+    // And it is not a failure dressed as an end: an exhausted ladder is every read answering.
+    expect(pageTwo.degraded ?? null).toBeNull();
+    expect(pageTwo.retryRead ?? null).toBeNull();
+  }, 25000);
+});
