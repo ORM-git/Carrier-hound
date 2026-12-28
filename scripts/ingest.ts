@@ -913,6 +913,12 @@ let hasCoverageColumn = false;
 /** True when ingest_runs carries total_failed/total_warnings/blocked_boards (migration 20261221a). */
 let hasRunSummaryColumns = false;
 /**
+ * True when ingest_runs carries completed_boards (migration 20261228c, 28 Dec 2026). Probed separately from the three
+ * above on purpose: sharing one check would mean a database with the older migration loses all four, and the older
+ * three are what the source-health gate already reads.
+ */
+let hasCompletedBoardsColumn = false;
+/**
  * True when jobs carries expired_at and expiry_reason (migration 20261225c, 27 Dec 2026). Probed, not assumed: the
  * stamp rides in the same update that expires a row, so a database without the columns would reject the whole PATCH
  * and the board sweep would stop expiring anything at all - the opposite of what a stamp is for.
@@ -1108,6 +1114,9 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       // its row, and it does, without the three columns.
       const { error: summaryErr } = await supabase.from('ingest_runs').select('total_failed, total_warnings, blocked_boards').limit(1);
       hasRunSummaryColumns = !summaryErr;
+      // Migration 20261228c, probed on its own so the two can land independently.
+      const { error: completedErr } = await supabase.from('ingest_runs').select('completed_boards').limit(1);
+      hasCompletedBoardsColumn = !completedErr;
     }
     {
       const { error: catSrcErr } = await supabase.from('jobs').select('category_source, category_model_version').limit(1);
@@ -2408,6 +2417,9 @@ export function reportSourceRow(row: SourceStats) {
     // nothing about whether page 69 came back empty with HTTP 200.
     pages: row.pages ?? [],
     reportedTotal: row.reportedTotal ?? null,
+    // The read verdict this board earned, so the run report and the run row both say which boards were whole.
+    read_complete: row.readComplete ?? null,
+    read_reason: row.readReason ?? null,
     ...changedColumnReport(row.changedColumns),
   };
 }
@@ -4265,10 +4277,18 @@ export function runCoverageRecord(input: {
   const blockedEntries = fromShard.length > 0
     ? fromShard
     : classifyBlocked(input.sources.map(reportSourceRow), null).current;
+  // The boards this run read WHOLE (28 Dec 2026). Same absent-not-empty rule as `blocked`, and for the same reason:
+  // a run that completed nothing and a run that could not say are different facts, and an empty array would make them
+  // look alike. Only rows that actually carry a verdict can appear here, so a run that built no evidence says nothing
+  // rather than claiming nothing completed.
+  const completedEntries = input.sources
+    .filter((row) => row.readComplete === true)
+    .map((row) => ({ name: row.sourceName, type: row.type, source_id: row.sourceId, reason: row.readReason ?? null }));
   return {
     ...input.coverage,
     ...(input.shardProgress ? { shard_progress: input.shardProgress } : {}),
     ...(blockedEntries.length > 0 ? { blocked: blockedEntries } : {}),
+    ...(completedEntries.length > 0 ? { completed: completedEntries } : {}),
     // The same shape as `blocked`, for the same reason: a per-run decision a reader can query a week later without a
     // log line. Absent means the run had nothing to decline; an empty array would be indistinguishable from a run
     // that could not say, which is the trap `blocked_boards` already documents.
@@ -4450,6 +4470,13 @@ export async function recordIngestRun(
       runRecord.total_failed = composedSummary.failed;
       runRecord.total_warnings = composedSummary.warnings;
       runRecord.blocked_boards = blockedForRow;
+    }
+    // The completed list has its OWN probe and its own migration (20261228c): a database that has applied 20261221a but
+    // not this one must still write total_failed, total_warnings and blocked_boards, so the two cannot share a check.
+    if (hasCompletedBoardsColumn) {
+      runRecord.completed_boards = Array.isArray((coverageWithProgress as any).completed)
+        ? (coverageWithProgress as any).completed
+        : [];
     }
     const degradedNotes: string[] = [];
     if (claimsDegradedNote) degradedNotes.push(claimsDegradedNote);
@@ -5430,6 +5457,13 @@ async function main() {
       // shrank.
       stats.pages = fetchCtx?.report?.pages ?? [];
       stats.reportedTotal = fetchCtx?.report?.reportedTotal ?? null;
+      // The positive half of board coverage (28 Dec 2026): the verdict the evidence row already records, carried onto
+      // the source stats so the run row can list the boards this run read WHOLE. Taken from the same object the
+      // evidence writer persists, so the row and the list cannot disagree about whether a board was complete.
+      if (runEvidence) {
+        stats.readComplete = runEvidence.completeness.complete;
+        stats.readReason = runEvidence.completeness.reason;
+      }
 
       if (validJobs.length > 0) {
         if (isDryRun || !supabase) {
