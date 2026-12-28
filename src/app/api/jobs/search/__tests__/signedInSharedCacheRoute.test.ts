@@ -151,8 +151,10 @@ const state = (timing: string) => (timing.match(/rowscache;dur=\d+;desc="([^"]*)
 const rowsKeys = () => Array.from(db.redis.keys()).filter((k) => k.includes("sv-search-rows-v1"));
 
 describe("Task 10: flag", () => {
-  it("registered OFF by default, strict, server-only", () => {
-    expect(getFlagDefinition(SIGNED_IN_CACHE_FLAG)).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "server" });
+  it("registered OFF by default, switched off by an explicit false, server-only", () => {
+    // `off_by_explicit_false` and not `strict_true`, because the registry requires every flag on SHIP_ON_FLAGS to be
+    // killed by an explicit value rather than by an unrecognised one - and this flag ships on (28 Dec 2026).
+    expect(getFlagDefinition(SIGNED_IN_CACHE_FLAG)).toMatchObject({ defaultEnabled: false, rule: "off_by_explicit_false", scope: "server" });
   });
   it("ships ON: unset is ON, because the flag is named in SHIP_ON_FLAGS (28 Dec 2026)", async () => {
     process.env.RANKING_POOL_VERSION = "wave-1";
@@ -163,14 +165,14 @@ describe("Task 10: flag", () => {
     expect(db.rowsGets).toBeGreaterThan(0);
   });
 
-  it("OFF on any explicit value other than 'true' ('TRUE', '1', '0', 'false', 'off', 'no'): zero cache calls, same bytes", async () => {
+  it("OFF on an explicit false, 0, off or no: zero cache calls, same bytes", async () => {
     process.env.RANKING_POOL_VERSION = "wave-1";
     process.env[SIGNED_IN_CACHE_FLAG] = "true";
     const base = { free: await call(TOKENS.free1), pro: await call(TOKENS.pro) };
     // `""` is deliberately not in this list: `getRuntimeEnv` trims and treats empty as absent, so an empty variable
     // reaches the flag as unset and follows the ship-on default. That is the boundary the route already had, and the
     // cell below pins it rather than leaving it to be rediscovered.
-    for (const v of ["TRUE", "1", "0", "false", "off", "no"]) {
+    for (const v of ["0", "false", "off", "no"]) {
       process.env[SIGNED_IN_CACHE_FLAG] = v;
       const b = [db.rowsGets, db.rowsSets];
       expect((await call(TOKENS.free1)).text).toBe(base.free.text);
