@@ -151,7 +151,19 @@ const WORK_MODELS: Record<string, string> = {
   hybrid: "location.ilike.%hybrid%,remote_scope.eq.hybrid",
   onsite: `and(or(remote.eq.false,location.ilike.%onsite%),${NOT_HYBRID},${NOT_REMOTE_SCOPE})`,
 };
-const workModelKeys = (value?: string | null) => filterTokens(value).filter((t) => t in WORK_MODELS);
+// Own keys only: `in` also accepts "constructor", and that put a function's source text in the clause.
+const isWorkModel = (token: string) => Object.hasOwn(WORK_MODELS, token);
+const workModelKeys = (value?: string | null) => filterTokens(value).filter(isWorkModel);
+
+/** The first Work Model token that no clause exists for, or null. The search route refuses it (row 464). */
+export function unknownWorkModelToken(value?: string | null): string | null {
+  return filterTokens(value).find((t) => !isWorkModel(t)) ?? null;
+}
+
+/** The selection a page may send: whole when every token is known, else only the known ones, so an old link still opens. */
+export function sendableWorkModel(value?: string | null): string {
+  return unknownWorkModelToken(value) ? workModelKeys(value).join(",") : value || "";
+}
 
 /** PostgREST `.or()` argument for the Work Model selection (unknown values ignored), or null. */
 export function workModelOrClause(value?: string | null): string | null {

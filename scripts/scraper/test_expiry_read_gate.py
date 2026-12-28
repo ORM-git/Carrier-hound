@@ -112,6 +112,35 @@ class ExpiryReasonProbeTests(unittest.TestCase):
 
         self.assertTrue(asyncio.run(run_ingestion.jobs_expiry_reason_supported(Client(), Writer())))
 
+    def test_the_instant_column_is_probed_the_same_way(self):
+        # expired_at is its own probe (27 Dec): a database that has the reason and not the instant must still expire,
+        # and the reverse must not fail the PATCH either.
+        import asyncio
+
+        class Client:
+            def __init__(self, code):
+                self.code = code
+                self.selects = []
+
+            async def get(self, url, params=None, headers=None):
+                self.selects.append((params or {}).get("select"))
+                class R:
+                    status_code = self.code
+                return R()
+
+        class Writer:
+            base_url = "https://example.supabase.co/rest/v1"
+            headers = {}
+
+        yes = Client(200)
+        self.assertTrue(asyncio.run(run_ingestion.jobs_expired_at_supported(yes, Writer())))
+        self.assertEqual(yes.selects, ["expired_at"])
+        self.assertFalse(asyncio.run(run_ingestion.jobs_expired_at_supported(Client(400), Writer())))
+        # The old name still probes its own column, so a caller cannot get one by asking for the other.
+        reason = Client(200)
+        self.assertTrue(asyncio.run(run_ingestion.jobs_expiry_reason_supported(reason, Writer())))
+        self.assertEqual(reason.selects, ["expiry_reason"])
+
     def test_a_rejected_column_means_it_does_not(self):
         import asyncio
 

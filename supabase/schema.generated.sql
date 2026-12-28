@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-28
--- Migrations Count: 162
+-- Migrations Count: 174
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -19293,6 +19293,192 @@ GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_count(text[], text[]
 
 
 -- ------------------------------------------------------------------------------
+-- Migration: 20261224f_job_function_tags.sql
+-- ------------------------------------------------------------------------------
+-- 20261224c_job_function_tags.sql
+--
+-- One job, more than one job function. The single column public.jobs.job_function_category stays as the
+-- job's PRIMARY function (rank 1); this table is where a second and third function will live once the rule
+-- set that produces them is proven. Nothing reads it differently today: rank 1 is seeded from the column,
+-- so every reader sees exactly what it saw before this migration.
+--
+-- Why a join table and not a text[] column on jobs (measured 24 Dec 2026):
+--   * the feed filter is an ordered walk of a jobs index with a membership test per row; a GIN array match
+--     returns a bitmap and loses that order, so every request would sort the whole matching set (88,868
+--     rows for Software) before paging - the 16-second shape removed on 7 Dec;
+--   * the backfill here is ~554,000 inserts into a new table (24 s measured). The array version is an
+--     UPDATE of every jobs row rewriting the row and every index on it, 12-28 ms a row under ingest load,
+--     roughly a gigabyte of WAL;
+--   * every future ingest insert pays array maintenance on the hot table, and none of it is reversible by
+--     dropping a table.
+--
+-- What it costs: one primary-key probe per returned row in the filter (noise against a 60-120 ms feed
+-- page), and one extra insert per ingested job from the AFTER trigger below.
+--
+-- ROLLBACK (manual, in the SQL editor) - the table is the whole feature; nothing else needs undoing:
+--   DROP TRIGGER IF EXISTS trg_job_function_tag_on_insert ON public.jobs;
+--   DROP FUNCTION IF EXISTS public.job_function_tag_on_insert();
+--   DROP TABLE IF EXISTS public.job_function_tags;
+--   -- then restore the two single-column definitions of job_function_facet_counts and
+--   -- jobs_matching_job_function_filter from migrations 20261220c / the production dump of 24 Dec 2026.
+-- Dropping the table while the functions above still read it makes the filter return nothing and the
+-- facet count return one row; restore the old function bodies in the same transaction as the drop.
+
+-- ============================================================================
+-- 1. The table
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.job_function_tags (
+  job_id     uuid     NOT NULL,
+  rank       smallint NOT NULL DEFAULT 1,
+  category   text,
+  section    text,
+  pill       text,
+  rule       text,
+  source     text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT job_function_tags_pkey PRIMARY KEY (job_id, rank),
+  CONSTRAINT job_function_tags_job_fk FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS job_function_tags_cat_idx     ON public.job_function_tags (category, job_id);
+CREATE INDEX IF NOT EXISTS job_function_tags_cat_sec_idx ON public.job_function_tags (category, section, job_id);
+CREATE INDEX IF NOT EXISTS job_function_tags_pill_idx    ON public.job_function_tags (pill, job_id) WHERE pill IS NOT NULL;
+
+ALTER TABLE public.job_function_tags ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.job_function_tags FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.job_function_tags TO service_role;
+
+COMMENT ON TABLE public.job_function_tags IS
+  'One row per job function a job carries. rank 1 is the function public.jobs.job_function_category holds; ranks 2+ are secondary functions, added only once the rule set that produces them is proven. A reader uses rank 1 today, so the table says exactly what the column says.';
+
+-- ============================================================================
+-- 2. Seed rank 1 from the single column. Idempotent: a re-run changes nothing.
+-- ============================================================================
+
+INSERT INTO public.job_function_tags (job_id, rank, category, section, pill, rule, source)
+SELECT j.id, 1, j.job_function_category, j.job_function_section, p.pill, m.rule, j.job_function_source
+FROM public.jobs j
+LEFT JOIN public.job_function_pill_map p
+  ON p.title_key = lower(btrim(j.title)) AND p.category = j.job_function_category
+LEFT JOIN public.job_function_title_map m
+  ON m.title_key = lower(btrim(j.title))
+WHERE j.job_function_category IS NOT NULL
+ON CONFLICT (job_id, rank) DO NOTHING;
+
+-- ============================================================================
+-- 3. The counts, read from tags
+-- ============================================================================
+-- Counts DISTINCT JOBS per facet, not tag rows. Once a job carries two categories it counts once in each,
+-- so category counts overlap and their sum exceeds the corpus: the sheet shows a per-category count and
+-- nobody adds them up. The uncategorized row keeps the shape the snapshot reader already expects.
+
+CREATE OR REPLACE FUNCTION public.job_function_facet_counts(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[])
+ RETURNS TABLE(category text, section text, pill text, jobs bigint)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  SELECT t.category AS category,
+         t.section  AS section,
+         t.pill     AS pill,
+         count(DISTINCT t.job_id)::bigint AS jobs
+  FROM public.job_function_tags t
+  JOIN public.jobs j ON j.id = t.job_id
+  WHERE j.is_active
+    AND (p_category IS NULL OR t.category = ANY (p_category))
+    AND (p_section  IS NULL OR t.section  = ANY (p_section))
+  GROUP BY 1, 2, 3
+  UNION ALL
+  SELECT NULL::text, NULL::text, NULL::text, count(*)::bigint
+  FROM public.jobs j
+  WHERE j.is_active AND j.job_function_category IS NULL
+    AND p_category IS NULL AND p_section IS NULL;
+$function$;
+
+-- ============================================================================
+-- 4. The feed filter, read from tags
+-- ============================================================================
+-- Same signature and same return as before, so no caller changes. Membership is an EXISTS per row against
+-- the tag primary key, which keeps the caller's ORDER BY and LIMIT walking a jobs index - the shape that
+-- made the single-column filter fast. The all-null guard still returns nothing rather than the corpus.
+
+CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_filter(p_category text[] DEFAULT NULL::text[], p_section text[] DEFAULT NULL::text[], p_pill text[] DEFAULT NULL::text[])
+ RETURNS SETOF jobs
+ LANGUAGE sql
+ STABLE
+AS $function$
+  select j.* from public.jobs j
+   where j.is_active
+     and p_pill is not null
+     and exists (select 1 from public.job_function_tags t
+                  where t.job_id = j.id
+                    and t.pill = any (p_pill)
+                    and (p_category is null or t.category = any (p_category))
+                    and (p_section  is null or t.section  = any (p_section)))
+  union all
+  select j.* from public.jobs j
+   where j.is_active
+     and p_pill is null
+     and p_category is not null
+     and exists (select 1 from public.job_function_tags t
+                  where t.job_id = j.id
+                    and t.category = any (p_category)
+                    and (p_section is null or t.section = any (p_section)))
+  union all
+  select j.* from public.jobs j
+   where j.is_active
+     and p_pill is null
+     and p_category is null
+     and p_section is not null
+     and exists (select 1 from public.job_function_tags t
+                  where t.job_id = j.id and t.section = any (p_section))
+  union all
+  select j.* from public.jobs j where false;
+$function$;
+
+-- ============================================================================
+-- 5. A new job arrives with a tag that agrees with its column
+-- ============================================================================
+-- AFTER INSERT, not BEFORE: a tag row must not outlive a job insert that rolls back. The BEFORE trigger
+-- (job_function_stamp_on_insert) still sets the column; this one reads the row's own values.
+
+create or replace function public.job_function_tag_on_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path to 'public'
+as $function$
+begin
+  if new.job_function_category is null then
+    return new;
+  end if;
+  insert into public.job_function_tags(job_id, rank, category, section, pill, source)
+  values (new.id, 1, new.job_function_category, new.job_function_section,
+          (select p.pill from public.job_function_pill_map p
+            where p.title_key = lower(btrim(new.title)) and p.category = new.job_function_category),
+          new.job_function_source)
+  on conflict (job_id, rank) do update
+    set category = excluded.category, section = excluded.section,
+        pill = excluded.pill, source = excluded.source;
+  return new;
+end;
+$function$;
+
+drop trigger if exists trg_job_function_tag_on_insert on public.jobs;
+create trigger trg_job_function_tag_on_insert
+after insert on public.jobs
+for each row execute function public.job_function_tag_on_insert();
+
+-- ============================================================================
+-- 6. Verify: the same 368 facets the column produced, to within ingest drift
+-- ============================================================================
+
+select count(*) as facet_rows, sum(jobs) as total_including_uncategorized
+from public.job_function_facet_counts(null, null);
+
+
+-- ------------------------------------------------------------------------------
 -- Migration: 20261224g_subscription_gateway_period.sql
 -- ------------------------------------------------------------------------------
 -- ============================================================================
@@ -20496,4 +20682,1312 @@ create or replace trigger jobs_stamp_last_seen_on_close
   for each row
   when (old.is_active is distinct from new.is_active)
   execute function public.stamp_job_last_seen_on_close();
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227e_ingest_runs_finished_at_index.sql
+-- ------------------------------------------------------------------------------
+-- 20261227e_ingest_runs_finished_at_index.sql
+--
+-- The newest completed ingest, as one index scan instead of a growing seq scan with a sort.
+--
+-- WHAT READS IT: src/app/api/radar/route.ts decides whether the stored radar aggregate row is stale by comparing its
+-- dataAsOf with the finish of the newest completed ingest, on every request that reaches the stored row. The read is
+-- src/lib/jobs/ingestFreshness.ts newestCompletedIngest(), which is a PostgREST builder - `.select(...).in('status',
+-- ['success','warning']).order('finished_at', {ascending: false, nullsFirst: false}).limit(1)` - so the statement that
+-- actually runs is this, and this is what the index below is shaped against:
+--
+--   select finished_at, total_active, total_verified
+--     from public.ingest_runs
+--    where status in ('success', 'warning')
+--    order by finished_at desc nulls last
+--    limit 1;
+--
+-- Note what it does NOT filter: there is no `finished_at is not null` clause. An earlier version of this card quoted
+-- one, which is the defect the reviewer caught - a partial index is usable only when the query's WHERE implies its
+-- predicate, so a not-null predicate here would have been dead weight on a query that cannot imply it.
+--
+-- WHAT IT COST BEFORE THIS INDEX, measured on production 27 Dec 2026 (PostgreSQL 17.6, 1,613 rows of which 1,612 carry
+-- a finish), for the statement above:
+--
+--   Limit (actual time=1.396..1.397 rows=1) -> Sort (top-N heapsort, 25kB, Sort Key: finished_at DESC NULLS LAST)
+--   -> Seq Scan on ingest_runs (actual time=0.032..1.101 rows=1595, 18 removed by filter), Buffers: shared hit=166
+--   Planning 2.662 ms, Execution 1.467 ms.
+--
+-- 1.47 ms is cheap today. What makes it worth an index is the shape, not the number: a seq scan over the run history,
+-- plus a sort, on a history that grows about one row per ingest (~48 a day), read on every radar request that reaches
+-- the stored row rather than only when something rebuilds.
+--
+-- The declared order is DESC NULLS LAST, not the column default: an index on (finished_at desc) sorts NULLS FIRST, so
+-- it could not have served this query's ordering even if the predicate had matched. With the nulls-last order and the
+-- status predicate, the index satisfies both the filter and the ORDER BY, so the plan is an index walk with no sort.
+--
+-- NOT CONCURRENTLY, deliberately: the table is 1.6k rows, so the build is milliseconds and the SHARE lock it takes
+-- blocks writes only for that instant. CONCURRENTLY cannot run inside a transaction block, and every path this project
+-- has to the database wraps statements in one (PostgREST per request, the SQL editor per session), so a CONCURRENTLY
+-- build here would fail to apply rather than be safer. The policy in docs/zero-downtime-migrations.md requires
+-- CONCURRENTLY for public.jobs, which is the table whose index builds block ingest; this is not that table.
+create index if not exists ingest_runs_finished_completed_idx
+  on public.ingest_runs (finished_at desc nulls last)
+  where status in ('success', 'warning');
+
+comment on index public.ingest_runs_finished_completed_idx is
+  'Newest completed ingest for the radar freshness gate (src/lib/jobs/ingestFreshness.ts). Partial on the status filter the query uses and ordered DESC NULLS LAST to match its ORDER BY, so the plan is an index walk with no sort. Before it: seq scan + top-N heapsort, 1.467 ms, 166 buffers at 1,613 rows on 27 Dec 2026.';
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone). The index is additive: dropping it
+-- returns the planner to the seq scan and sort measured above, and nothing else changes.
+--   drop index if exists public.ingest_runs_finished_completed_idx;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227g_dedupe_jobs_by_role_source_priority.sql
+-- ------------------------------------------------------------------------------
+-- 27 Dec 2026: dedupe_jobs_by_role ranks by source_priority before arrival time.
+--
+-- Latent defect, no behavioural change today: NOTHING CALLS THIS FUNCTION. There is no cron entry, no route and no
+-- script reference in the repo beyond its own definition and a revoke, and pg_cron has no job naming it. It is a
+-- manual maintenance command, documented as one. That is exactly why it needs fixing: the next person to run it by
+-- hand, following its header, would expire rows across the whole active table in a single statement with no audit
+-- trail.
+--
+-- What was wrong. The ranking was
+--     coalesce(verified, false) DESC, first_seen_at ASC NULLS LAST, id
+-- so within a role key the OLDEST row won. An aggregator that polls continuously reaches a posting before the
+-- employer's own ATS, which is crawled on a rotation, so the rule systematically keeps the scrape and expires the
+-- canonical row - and the purge then deletes the canonical row. Measured on 27 Dec 2026: 985 jobspy rows were
+-- retired by the merge path (which ranks correctly, by source_priority) and then purged; had the role dedupe been
+-- the writer, the same 985 would have retired the ATS rows instead.
+--
+-- What changes. source_priority moves ahead of first_seen_at in BOTH branches, so the order becomes
+--     coalesce(verified, false) DESC, coalesce(source_priority, 2) ASC, first_seen_at ASC NULLS LAST, id
+-- source_priority is 1 for ats/direct/greenhouse/lever/ashby/smartrecruiters/workday/amazon/microsoft and 2
+-- otherwise, as merge_job_by_dedupe_priority computes it. Rows with no source_priority coalesce to 2, so they rank
+-- behind every priority-1 row and ahead of nothing - the same place an unknown source belongs.
+--
+-- Nothing else changes: same signature, same return columns, same partition key, same predicate, same two branches,
+-- same SECURITY DEFINER and search_path.
+--
+-- ROLLBACK (commented, never executed): re-apply this file's CREATE OR REPLACE with both ORDER BY clauses changed
+-- back to
+--     coalesce(j.verified, false) DESC, j.first_seen_at ASC NULLS LAST, j.id
+-- No rows are touched, so there is nothing to backfill or restore.
+
+create or replace function public.dedupe_jobs_by_role(p_apply boolean default false)
+returns table(role_key text, kept_id uuid, duplicate_id uuid, applied boolean)
+language plpgsql
+security definer
+set search_path to 'public'
+as $function$
+BEGIN
+  IF p_apply IS TRUE THEN
+    RETURN QUERY
+    WITH ranked AS (
+      SELECT j.id,
+             public.jobs_role_key(j.company, j.title, j.location) AS rk,
+             row_number() OVER (
+               PARTITION BY public.jobs_role_key(j.company, j.title, j.location)
+               ORDER BY coalesce(j.verified, false) DESC, coalesce(j.source_priority, 2) ASC, j.first_seen_at ASC NULLS LAST, j.id
+             ) AS rn
+      FROM public.jobs j
+      WHERE j.is_active IS TRUE
+    ),
+    keepers AS (SELECT r.rk, r.id FROM ranked r WHERE r.rn = 1),
+    upd AS (
+      UPDATE public.jobs jb
+         SET is_active = false, status = 'expired'
+        FROM ranked r
+       WHERE jb.id = r.id AND r.rn > 1
+      RETURNING jb.id AS dup_id, r.rk AS dup_rk
+    )
+    SELECT upd.dup_rk, k.id, upd.dup_id, true
+      FROM upd JOIN keepers k ON k.rk = upd.dup_rk;
+  ELSE
+    RETURN QUERY
+    WITH ranked AS (
+      SELECT j.id,
+             public.jobs_role_key(j.company, j.title, j.location) AS rk,
+             row_number() OVER (
+               PARTITION BY public.jobs_role_key(j.company, j.title, j.location)
+               ORDER BY coalesce(j.verified, false) DESC, coalesce(j.source_priority, 2) ASC, j.first_seen_at ASC NULLS LAST, j.id
+             ) AS rn
+      FROM public.jobs j
+      WHERE j.is_active IS TRUE
+    )
+    SELECT d.rk, k.id, d.id, false
+      FROM ranked d JOIN ranked k ON k.rk = d.rk AND k.rn = 1
+     WHERE d.rn > 1;
+  END IF;
+END;
+$function$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227j_job_enrichment_capture.sql
+-- ------------------------------------------------------------------------------
+-- 20261227j_job_enrichment_capture.sql
+--
+-- Brings public.job_enrichment and the view public.job_enrichment_queue into the migrations. Both are in production and
+-- neither had a file here (row 401).
+--
+-- WHY A VIEW IS ADDED TO THIS DIRECTORY. It is not a new view. Production has it, and scripts/enrich-worker.ts reads it
+-- when candidate_extraction_rows is not there. It was made by scripts/enrichment/migrations/20261212a_job_enrichment.sql
+-- on the branch cm/enrichment-worker (PR 1906), which never merged, so a database that is built from this directory did
+-- not have it. The table is here because the view reads it.
+--
+-- On production this creates nothing: each object is made only when it is absent, and an existing view is not replaced.
+-- The revokes repeat what the branch file did. They can only close access.
+--
+-- The view reads three columns of public.jobs that production has and no migration creates: experience_years_min,
+-- experience_years_max and seniority_level. Where one is absent, this file makes the table, says so, and leaves the view
+-- out. It does not add them: scripts/ingest.ts takes seniority_level as the sign that five columns are there, so a file
+-- that adds that one alone makes every job write fail. PR 3609 holds the years pair.
+--
+-- The text is the branch file's own, but digest() is named in the schema that pgcrypto is really in.
+-- sql/extraction_queue.sql holds a reading of the live view from 22 Dec 2026, and the two agree. BEFORE this file is
+-- merged, run supabase/scripts/view-reconciliation.sql and compare the definition it prints. The branch file's two
+-- indexes and its enrichment_runs table are not here: no view needs them.
+--
+-- Record after the comparison: node scripts/record-migration.cjs 20261227j_job_enrichment_capture
+
+CREATE TABLE IF NOT EXISTS public.job_enrichment (
+  job_id          uuid        NOT NULL REFERENCES public.jobs(id) ON DELETE CASCADE,
+  field_group     text        NOT NULL DEFAULT 'job_core',
+  body_hash       text        NOT NULL,
+  prompt_version  text        NOT NULL,
+  model           text        NOT NULL,
+  status          text        NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending','ok','failed','parked','skipped')),
+  attempts        smallint    NOT NULL DEFAULT 0,
+  last_error      text,
+  output          jsonb,
+  evidence        jsonb,
+  rejected        jsonb,
+  tokens_in       integer     NOT NULL DEFAULT 0,
+  tokens_out      integer     NOT NULL DEFAULT 0,
+  cost_usd        numeric(12,6) NOT NULL DEFAULT 0,
+  run_id          text,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (job_id, field_group)
+);
+
+ALTER TABLE public.job_enrichment ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.job_enrichment FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.job_enrichment TO service_role;
+
+DO $capture$
+DECLARE
+  v_pgcrypto text;
+BEGIN
+  IF to_regclass('public.job_enrichment_queue') IS NULL THEN
+    IF (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'jobs'
+          AND column_name IN ('experience_years_min', 'experience_years_max', 'seniority_level')) < 3 THEN
+      RAISE NOTICE 'job_enrichment_queue not created: public.jobs lacks experience_years_min, experience_years_max or seniority_level';
+      RETURN;
+    END IF;
+    -- digest() is named in the schema that pgcrypto is really in. CREATE EXTENSION IF NOT EXISTS does nothing where the
+    -- extension is there, whatever schema it is asked for, and 20261116b installs it in public.
+    CREATE SCHEMA IF NOT EXISTS extensions;
+    CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+    SELECT extnamespace::regnamespace::text INTO v_pgcrypto FROM pg_extension WHERE extname = 'pgcrypto';
+    EXECUTE replace($view$
+      CREATE VIEW public.job_enrichment_queue AS
+      select b.job_id,
+             b.body_text,
+             b.missing_count,
+             b.first_seen_at
+      from (
+        select j.id as job_id,
+               coalesce(nullif(btrim(d.description_text), ''), nullif(btrim(j.description), '')) as body_text,
+               j.first_seen_at,
+               ((j.salary_min is null)::int
+                + ((j.experience_years_min is null and j.experience_years_max is null))::int
+                + ((j.seniority_level is null or btrim(j.seniority_level) = ''))::int) as missing_count
+        from public.jobs j
+        left join public.job_descriptions d on d.job_id = j.id
+        where j.is_active
+      ) b
+      left join public.job_enrichment e
+             on e.job_id = b.job_id and e.field_group = 'job_core'
+      where b.body_text is not null
+        and length(b.body_text) >= 200
+        and (
+          e.job_id is null
+          or (e.status in ('pending','failed') and e.attempts < 3)
+          or (e.status = 'ok' and e.body_hash <> encode(pgcrypto_schema.digest(b.body_text, 'sha256'), 'hex'))
+        )
+    $view$, 'pgcrypto_schema', v_pgcrypto);
+  END IF;
+  REVOKE ALL ON TABLE public.job_enrichment_queue FROM PUBLIC, anon, authenticated;
+  GRANT SELECT ON TABLE public.job_enrichment_queue TO service_role;
+END
+$capture$;
+
+-- ROLLBACK: on production there is nothing to undo, because nothing was created. On a database that this file built:
+--   DROP VIEW IF EXISTS public.job_enrichment_queue;
+--   DROP TABLE IF EXISTS public.job_enrichment;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227k_job_function_stamp_guard_supersedes.sql
+-- ------------------------------------------------------------------------------
+-- 20261227k_job_function_stamp_guard_supersedes.sql
+--
+-- The last word in the chain for public.job_function_stamp_on_insert(), and the correction of a table comment that
+-- still names the wrong column.
+--
+-- Why the letter is k: b was taken on three branch tips and d on another, and main shows neither. A date-letter is
+-- only unique across every remote tip, not across the branch you are reading, so the letter comes from the
+-- keeper's ledger before the file is written.
+--
+-- Why this is a new file and not an edit
+-- --------------------------------------
+-- 20261224a creates the stamp function comparing NEW.source_type against the control list, which is a list of source
+-- NAMES; 'ats' = ANY (['greenhouse']) is false on every row, so the trigger was a no-op. 20261224b replaces the
+-- function with the corrected comparison against NEW.source. Applied in order the pair ends correct, and both files
+-- are applied in production (24 Dec 2026): job_function_stamp_on_insert() exists and
+-- trg_job_function_stamp_on_insert is live on public.jobs.
+--
+-- A PR (#3427) tried to fix the replay trap by editing both bodies. That cannot merge, and the reason is worth
+-- writing down: a migration's body is what a fresh environment runs, so editing an applied file makes a rebuild
+-- diverge from production with nothing to show it. An applied body is history.
+--
+-- So the trap cannot be removed backwards. What this file does is make the END of the chain carry the corrected
+-- body, so any environment that replays a, b and this file terminates on the function production actually has, and
+-- any environment that stopped at a is repaired by applying this one. It is idempotent: CREATE OR REPLACE with the
+-- same name and signature, so no second function and no second trigger exists at any point.
+--
+-- The table comment is a live defect, not history. 20261224a's COMMENT ON TABLE says source_types is "the allowlist
+-- of jobs.source_type values", which is the exact sentence that produced the bug; 20261224b corrected the COLUMN
+-- comment and left the table's alone. A reader of the table today still reads the wrong taxonomy.
+--
+-- ROLLBACK
+-- -------
+-- NOTE: nothing in the database needs undoing - reverting this file means restoring the 20261224a body, which never fires. The correct undo for a wrong stamp is the control row (the statement below), not the function.
+-- There is nothing to undo that is not worse: reverting this file means restoring the 20261224a body, which never
+-- fires. The correct undo for "the stamp is wrong on a source" is the control row, not the function:
+--   UPDATE public.job_function_stamp_control SET enabled = false, updated_at = now() WHERE id;
+--
+-- VERIFY AFTER APPLY
+-- ------------------
+-- The function body below is copied from 20261224b, comments included, because a comment inside the body changes
+-- prosrc and therefore the digest that proves a rebuild matches production. Production's prosrc digest has not been
+-- compared against this file's body yet - the figures in #3427 measure prosrc and pg_get_functiondef, which are
+-- different objects - so the check after apply is:
+--   SELECT length(prosrc), md5(prosrc) FROM pg_proc WHERE proname = 'job_function_stamp_on_insert';
+--   -- and it must read 1043 / af2c613c64e8403f3646ab5f8b3fbc7d, which is production's stored body:
+--   SELECT length(prosrc) = 1043 AS length_ok,
+--          md5(prosrc) = 'af2c613c64e8403f3646ab5f8b3fbc7d' AS digest_ok
+--     FROM pg_proc WHERE proname = 'job_function_stamp_on_insert';
+-- and, in the same pass, that the definition reads NEW.source and contains no NEW.source_type.
+
+BEGIN;
+
+COMMENT ON TABLE public.job_function_stamp_control IS
+  'Switch for the BEFORE INSERT job-function stamp on public.jobs. enabled=false means the trigger does nothing. source_types is the allowlist of jobs.SOURCE values - source names such as ''greenhouse'' or ''lever'' - NOT jobs.source_type values such as ''ats''. 27 Dec 2026: the table comment named jobs.source_type, which is the taxonomy the trigger must not compare against.';
+
+-- The corrected guard, verbatim from 20261224b so prosrc matches what production runs.
+--
+-- jobs.SOURCE is compared, not jobs.source_type. The allowlist holds source names ("greenhouse", "lever") and
+-- source_type holds the board family ("ats"); the two taxonomies never intersect, so comparing the wrong one made
+-- this function return every row untouched. Those three sentences sat inside the body until 27 Dec 2026, and they
+-- cannot stay there: production's stored prosrc has no comments, so a body carrying them measures 1,313 characters
+-- against production's 1,043 and the file's whole claim - that a rebuild matches production - would be false by
+-- construction. The body below is comment-free on purpose.
+CREATE OR REPLACE FUNCTION public.job_function_stamp_on_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  ctl     record;
+  hit     record;
+  key     text;
+BEGIN
+  -- Nothing to do if a value is already there. This is the never-overwrite guard.
+  IF NEW.job_function_category IS NOT NULL THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.title IS NULL OR btrim(NEW.title) = '' THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT enabled, source_types INTO ctl FROM public.job_function_stamp_control WHERE id;
+  IF ctl IS NULL OR ctl.enabled IS NOT TRUE THEN
+    RETURN NEW;
+  END IF;
+  IF NOT (COALESCE(NEW.source, '') = ANY (ctl.source_types)) THEN
+    RETURN NEW;
+  END IF;
+
+  key := lower(btrim(NEW.title));
+  SELECT category, section INTO hit FROM public.job_function_title_map WHERE title_key = key;
+  -- No map row, or a map row that itself carries no category: leave NULL and let the count record it.
+  IF hit IS NULL OR hit.category IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  NEW.job_function_category := hit.category;
+  NEW.job_function_section  := hit.section;
+  NEW.job_function_source   := 'rules:jobright-2026-12-18.v1+ingest';
+  RETURN NEW;
+END;
+$$;
+
+COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227l_jobs_seniority_drop_unknown_default.sql
+-- ------------------------------------------------------------------------------
+-- 20261227l_jobs_seniority_drop_unknown_default.sql
+--
+-- `jobs.seniority` carried DEFAULT 'unknown'. A default is a value nobody chose: a write that omits the column - or
+-- passes the classifier's own 'unknown' - stored a string that means "no level was stated", and every count downstream
+-- read it as data. Measured 27 Dec 2026 on a 5% sample of active rows: 66.7% carry 'unknown', 33.3% carry a real level.
+-- The column looked like 100% coverage. It is 33%, and the honest way to say "no level" is NULL - which is what the
+-- canonical `seniority_level` column already does (75% null, and no invented value).
+--
+-- The write paths now map 'unknown' to NULL (scripts/utils/sanitizer.ts, seniorityForWrite). This drops the default so
+-- a row that omits the column cannot have a value invented for it.
+--
+-- No UPDATE here on purpose. Existing 'unknown' rows are not rewritten by this file: nulling 480,000 rows is a mass
+-- write across the table and the indexes that carry it, and whether that is worth doing is a decision, not a side
+-- effect of dropping a default. They stay as they are until someone decides, and every query that wants coverage
+-- counts 'unknown' as absent in the meantime.
+
+BEGIN;
+
+ALTER TABLE public.jobs ALTER COLUMN seniority DROP DEFAULT;
+
+COMMENT ON COLUMN public.jobs.seniority IS
+  'Detected level, or NULL when the title states none. 27 Dec 2026: the DEFAULT ''unknown'' was dropped and the write paths map ''unknown'' to NULL - a literal ''unknown'' is read as data by every count, and 66.7% of active rows carried it. Rows written before this date may still hold ''unknown''; count it as absent.';
+
+COMMIT;
+
+-- ---------------------------------------------------------------------------
+-- ROLLBACK
+-- -------
+-- The only change this file makes is the default on one column, so the undo is
+-- one statement - restore the default it dropped:
+--   ALTER TABLE public.jobs ALTER COLUMN seniority SET DEFAULT 'unknown';
+-- That restores what writes would store for a row that omits the column. It
+-- does not restore the illusion: rows written after this file was applied hold
+-- NULL where they would have held 'unknown', and nothing here rewrites them
+-- back. No data change happened, so there is no data to undo.
+--
+-- The column comment is replaced rather than versioned. To restore the previous
+-- wording, re-run the COMMENT ON COLUMN statement from 20261226d; there is no
+-- stored history of a comment in Postgres.
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227q_ingest_claims_ttl9000_statement_time.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261227q_ingest_claims_ttl9000_statement_time.sql
+-- STATUS: NOT APPLIED
+-- Letter assigned by the keeper 27 Dec 2026 (ledger), after 20261227f was found taken on a branch tip
+-- by 20261227f_job_expiry_candidates_cursor.sql (#3812).
+-- Record after applying, one statement at a time, in order:
+--   node scripts/record-migration.cjs 20261227q_ingest_claims_ttl9000_statement_time
+--
+-- Supersedes two cards: #3789 (cm/claims-ttl-9000) and #3791
+-- (cm/claims-release-boundary-statement-time). Both are open and both edit this file's body.
+--
+-- Why one file and not two: 20261224d is already applied in production - public.ingest_source_claims
+-- exists live - so its body is history. Editing it makes a fresh replay diverge from production with
+-- nothing in the repo showing it. Both changes also target the same two functions, so two files would
+-- have to land in order and the second would silently revert the first if it was written against the
+-- wrong body. One file cannot be landed out of order.
+--
+-- What it carries, from both diffs:
+--   1. p_ttl_seconds default 7200 -> 9000, and the body's coalesce fallback with it. 150 minutes is the
+--      140-minute ingest job timeout plus ten, so a claim cannot expire while the job that holds it is
+--      still allowed to run.
+--   2. now() -> statement_timestamp() on the claim insert and on the release update, and the takeability
+--      boundary < now() -> <= statement_timestamp().
+--
+-- Comments stay inside the bodies. The 20261224 stamp card required comment-free bodies because a
+-- production digest claim existed for those functions; neither of these two has one, so the reasoning
+-- belongs next to the code it explains.
+--
+-- ROLLBACK (manual, restores 20261224d's bodies exactly):
+--   re-apply the two create-or-replace blocks from 20261224d_ingest_source_claims.sql
+--   and drop the column comment:
+--   comment on column public.ingest_source_claims.expires_at is null;
+-- ============================================================================
+
+-- 1. Claim: statement time on both sides of the insert, an inclusive boundary, and the 150-minute default.
+create or replace function public.ingest_claim_sources(
+  p_sources     text[],
+  p_run         text,
+  p_lane        text,
+  p_ttl_seconds integer default 9000
+)
+returns setof text
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.ingest_source_claims as c (source_id, run_id, lane, claimed_at, expires_at)
+  select s, p_run, p_lane, statement_timestamp(),
+         statement_timestamp() + make_interval(secs => greatest(coalesce(p_ttl_seconds, 9000), 60))
+    from unnest(p_sources) as s
+   where s is not null and btrim(s) <> ''
+  on conflict (source_id) do update
+     set run_id     = excluded.run_id,
+         lane       = excluded.lane,
+         claimed_at = excluded.claimed_at,
+         expires_at = excluded.expires_at
+   where c.expires_at <= statement_timestamp()  -- an expired claim may be taken. Statement time, not transaction
+                                                -- time: now() is frozen at BEGIN, so two statements in one
+                                                -- transaction compare equal and a claim released by the first is
+                                                -- not takeable by the second. The boundary is inclusive because
+                                                -- release stamps expires_at with the same clock, and a claim is
+                                                -- expired at its own instant.
+      or c.run_id = excluded.run_id             -- re-claiming your own is a refresh, not a steal
+  returning c.source_id;
+$$;
+
+-- 2. Release: statement time, so the instant stamped is the statement's and matches the boundary above.
+create or replace function public.ingest_release_sources(
+  p_sources text[],
+  p_run     text
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_released integer;
+begin
+  update public.ingest_source_claims c
+     set expires_at        = statement_timestamp(),
+         last_visited_at   = statement_timestamp(),
+         last_visited_lane = c.lane
+   where c.source_id = any (p_sources)
+     and c.run_id = p_run;
+  get diagnostics v_released = row_count;
+  return v_released;
+end;
+$$;
+
+-- 3. The column comment from #3789. 20261224d creates the table with `create table if not exists`, so a
+--    comment written inside that block never lands on the existing table - it has to be set here.
+comment on column public.ingest_source_claims.expires_at is
+  'A claim is live until this instant. The claimer sets it to now() + the run''s own maximum lifetime (150 minutes: the 140-minute ingest job timeout plus ten), so a killed runner blocks a board for at most one cycle and no reaper is needed: an expired claim is simply claimable again. Both lanes pass this explicitly; the function''s default is the same number so a caller that omits it cannot get a claim shorter than the job that holds it.';
+
+-- 4. Privileges are unchanged by create-or-replace; restated so the file is complete on its own.
+revoke all on function public.ingest_claim_sources(text[], text, text, integer) from public, anon, authenticated;
+revoke all on function public.ingest_release_sources(text[], text) from public, anon, authenticated;
+grant execute on function public.ingest_claim_sources(text[], text, text, integer) to service_role;
+grant execute on function public.ingest_release_sources(text[], text) to service_role;
+
+-- Verify after applying:
+--   select p.proname, length(p.prosrc) as prosrc_len, md5(p.prosrc) as prosrc_md5, p.proargnames,
+--          pg_get_function_arguments(p.oid) as args
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public' and p.proname in ('ingest_claim_sources','ingest_release_sources');
+--   -- expect: args contain "p_ttl_seconds integer DEFAULT 9000", and prosrc contains
+--   --         statement_timestamp() three times and no bare now().
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227r_jobs_radar_location_groups_idx.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261227r_jobs_radar_location_groups_idx.sql
+-- STATUS: APPLIED 2026-12-27T08:52:00Z - valid, ready, non-unique, four key columns in order
+--   (location, country_code, remote_scope, remote_eligibility), INCLUDE (verified), 47 MB.
+-- Checksum history: the pre-correction bytes hashed e7adb6f35e93ac6861c4e3bc96e9d24d6c8f08fa069553f2990e5c406908d444
+--   and said "NOT APPLIED". That header was wrong - the index was live in production from 08:52:00Z - and the
+--   ledger checksum is taken from these corrected bytes, not from that one.
+-- Letter assigned by the keeper 27 Dec 2026 (ledger), after 20261227f and 20261227h were found taken.
+-- Applied manually, one statement at a time, outside a transaction block. Recording is still owed:
+-- once this file is committed to main, run
+--   node scripts/record-migration.cjs 20261227r_jobs_radar_location_groups_idx
+--
+-- MUST BE EXECUTED OUTSIDE A TRANSACTION BLOCK (do NOT wrap in BEGIN / COMMIT).
+-- CREATE INDEX CONCURRENTLY cannot run inside one; the server rejects it outright.
+--
+-- Purpose:
+--   public.radar_location_groups() is killed by a 120-second statement timeout. The job logs carry
+--   `code=57014 message=canceling statement due to statement timeout` about 122 and 127 seconds after
+--   the RPC starts, and every rebuild for three days has fallen back to the paged walk
+--   (`read path=pages ... reason=rpc-error`). EXPLAIN (FORMAT JSON) on the function's body shows why:
+--
+--     Aggregate Hashed Finalize  rows 88,767  width 86
+--       Gather                   Workers Planned 1
+--         Aggregate Hashed Partial
+--           Index Scan jobs_active_match_covering_idx  rows 357,668  width 71
+--             Filter: ((source_type IS NULL) OR (source_type <> 'jobspy'::text))
+--
+--   It is an Index Scan and not an Index Only Scan because jobs_active_match_covering_idx carries
+--   location, country_code, remote_scope, source_type and verified but NOT remote_eligibility. Every one
+--   of the 357,668 matching rows gets a heap fetch, and under ingest IO that is the whole minute.
+--
+--   This index carries exactly the four group keys plus verified, under exactly the function's predicate,
+--   so the plan becomes an Index Only Scan with no heap access at all. It is deliberately narrow: the
+--   258 MB covering index created this morning by 20261227a is not touched, because replacing it to widen
+--   one INCLUDE column costs a rebuild window and this costs 25-30 MB beside it.
+--
+--   Expected size: 357,668 entries x roughly 75 bytes = about 27 MB (arithmetic from the plan's row
+--   estimate and column widths, not a measurement). Write cost: one more index to maintain on every job
+--   update, on a table that already carries 49.
+--
+-- Why this index and not #3788's widened covering index (20261227a_jobs_active_match_covering_remote_eligibility):
+--   #3788 appends remote_eligibility to the INCLUDE list of a new covering index over the same predicate -
+--   247 MB today plus roughly 15 MB for the added column, about 262 MB - and then drops the old one. It is the
+--   correct shape for the jobs listing, which is ordered by (verified DESC, posted_at DESC), and it would make
+--   this aggregate index-only. But it is index-only over 262 MB: every one of the 357,668 matching entries has to
+--   be read, because source_type is a filter and not an index condition. This index reads four short group keys
+--   and one boolean - 357,668 entries, about 27 MB - so it is roughly a tenth of the IO for the same answer.
+--   The whole finding is that this query dies under IO contention, and 262 MB is ten times closer to the ceiling
+--   at exactly the moment contention is worst. #3788 is NOT applied and is not to be applied while this exists:
+--   its own verification step 2 ("confirm the plan reads Index Only Scan using
+--   jobs_active_match_covering_remote_eligibility_idx") cannot pass once this index is present, and that is a
+--   change for its owner, not a reason to leave this unbuilt.
+--
+-- Cost accepted knowingly: this is the 50th index on public.jobs. Revisiting rule - if pg_stat_user_indexes shows
+-- idx_scan = 0 for jobs_radar_location_groups_idx after a week in which rebuilds ran, drop it. A partial index on
+-- 357,668 rows is not the same order of cost as a 262 MB full-table one, but it is not free either.
+--
+-- Repair safety (CREATE INDEX ... IF NOT EXISTS only checks the NAME, not the definition or its state):
+--   a. A same-name index left INVALID or NOT READY by a failed CONCURRENTLY build is renamed to
+--      <name>_broken and dropped concurrently, so the CREATE below rebuilds it. The rename takes only a
+--      SHARE UPDATE EXCLUSIVE lock.
+--   b. Postflight fails loudly unless the index exists, is valid, is ready, is not unique, and has the
+--      four key columns in order with verified included. It asserts on pg_index rather than on the
+--      pg_get_indexdef text, because the text's parenthesisation is not worth a false failure.
+--
+-- ROLLBACK (manual):
+--   DROP INDEX CONCURRENTLY IF EXISTS public.jobs_radar_location_groups_idx;
+-- ============================================================================
+
+-- 0. Leftover from an earlier interrupted build of this same index (no-op on a clean database).
+drop index concurrently if exists public.jobs_radar_location_groups_idx_broken;
+
+-- 1. Move aside a same-name index that is invalid, not ready, or not this definition.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.relname, i.indisvalid, i.indisready, i.indisunique, i.indnkeyatts
+      from pg_index i
+      join pg_class c on c.oid = i.indexrelid
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relname = 'jobs_radar_location_groups_idx'
+  loop
+    if not r.indisvalid or not r.indisready or r.indisunique or r.indnkeyatts <> 4 then
+      execute format('alter index public.%I rename to %I', r.relname, r.relname || '_broken');
+      raise notice 'jobs_radar_location_groups_idx was invalid/not-ready/wrong (% valid=% ready=% unique=% nkeyatts=%); renamed to _broken for the drop below',
+        r.relname, r.indisvalid, r.indisready, r.indisunique, r.indnkeyatts;
+    end if;
+  end loop;
+end;
+$$;
+
+-- 2. Drop it concurrently (cannot run inside a transaction block either).
+drop index concurrently if exists public.jobs_radar_location_groups_idx_broken;
+
+-- 3. Build. The predicate is the function's own WHERE clause, term for term, so the planner can prove
+--    the query implies the index predicate and use it for an index-only scan.
+create index concurrently if not exists jobs_radar_location_groups_idx
+  on public.jobs (location, country_code, remote_scope, remote_eligibility)
+  include (verified)
+  where is_active = true
+    and status = 'active'
+    and (source_type is null or source_type <> 'jobspy');
+
+-- 4. Postflight: fail loudly rather than leave a silently invalid index behind.
+do $$
+declare
+  v_valid boolean;
+  v_ready boolean;
+  v_unique boolean;
+  v_keys text[];
+  v_included text[];
+begin
+  select i.indisvalid, i.indisready, i.indisunique,
+         (select array_agg(a.attname order by k.ord)
+            from unnest(i.indkey[0:i.indnkeyatts-1]) with ordinality as k(attnum, ord)
+            join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum),
+         (select array_agg(a.attname order by k.ord)
+            from unnest(i.indkey[i.indnkeyatts:array_length(i.indkey,1)]) with ordinality as k(attnum, ord)
+            join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum)
+    into v_valid, v_ready, v_unique, v_keys, v_included
+    from pg_index i
+    join pg_class c on c.oid = i.indexrelid
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relname = 'jobs_radar_location_groups_idx';
+
+  if v_valid is null then
+    raise exception 'jobs_radar_location_groups_idx does not exist after the build';
+  end if;
+  if not v_valid or not v_ready then
+    raise exception 'jobs_radar_location_groups_idx exists but is invalid=% ready=% - drop it concurrently and rerun', v_valid, v_ready;
+  end if;
+  if v_unique then
+    raise exception 'jobs_radar_location_groups_idx is unique; it must not be';
+  end if;
+  if v_keys is distinct from array['location','country_code','remote_scope','remote_eligibility']::text[] then
+    raise exception 'jobs_radar_location_groups_idx key columns are % - expected location, country_code, remote_scope, remote_eligibility', v_keys;
+  end if;
+  if v_included is distinct from array['verified']::text[] then
+    raise exception 'jobs_radar_location_groups_idx included columns are % - expected verified', v_included;
+  end if;
+  raise notice 'jobs_radar_location_groups_idx is valid, ready, non-unique, keys %, included %', v_keys, v_included;
+end;
+$$;
+
+-- Verify after applying:
+--   select c.relname, i.indisvalid, i.indisready, pg_size_pretty(pg_relation_size(c.oid)) as size,
+--          pg_get_indexdef(c.oid)
+--     from pg_index i join pg_class c on c.oid = i.indexrelid
+--    where c.relname = 'jobs_radar_location_groups_idx';
+--   -- expect: valid=t, ready=t, size ~25-30 MB.
+--
+-- Then the three measurements:
+--   1. EXPLAIN (FORMAT JSON) on the function's body should now show an Index Only Scan on
+--      jobs_radar_location_groups_idx with no heap fetch; then one timed call from the client.
+--   2. pg_stat_statements calls for queryid -7024060434389469473 should start incrementing again.
+--      That is the proof the fallback stopped being used - but read it against the rebuild log's
+--      `read path=groups` line, because a cancelled statement may never be counted there at all.
+--   3. The next rebuild's wall time, against the 15m05s and 18m08s the workflow records.
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227s_job_descriptions_description_chars.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261227s_job_descriptions_description_chars.sql
+-- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+--   node scripts/record-migration.cjs 20261227s_job_descriptions_description_chars
+--
+-- One column: how long a stored body is, without the body.
+--
+-- WHY. A signed-in feed load pays ~452ms (measured warm on build c53e1b142180, 27 Dec 2026) to read the
+-- posting bodies for the 25 rows on the page, because the card needs to know whether a body exists and
+-- whether it is a snippet or a complete posting. The text itself is only needed when a reader opens a
+-- card, so the read belongs on the click, not on the page. It cannot move yet: `resolveDescriptionRead`
+-- tells "snippet" from "complete" by the body's LENGTH (`DESCRIPTION_SNIPPET_FLOOR` = 400), and
+-- `job_descriptions` stores no length - only the text. Without a scalar, deferring the read would make a
+-- card say "no description" about a posting whose body exists, which is a worse lie than a slow page.
+--
+-- WHAT THIS IS. `description_chars`, the character length of `description_text`, written by the ingest at
+-- the same time as the text (the body is already in hand there, so it costs nothing). Three-valued on
+-- purpose: NULL means not measured yet, 0 means measured and empty, N means measured. A reader falls back
+-- to reading the text for any row whose value is NULL, so a partially backfilled table behaves exactly as
+-- it does today - the column can be added, written going forward and backfilled at leisure, and the
+-- feature that reads it is correct at every point along the way.
+--
+-- NO DEFAULT, deliberately. `DEFAULT 0` would collapse "not measured" into "empty" and turn every row the
+-- backfill has not reached into a card that claims the posting has no body.
+--
+-- NO INDEX. The read is `job_id IN (25 ids)` and the primary key on `job_id` serves it; an index on this
+-- column would never be used by it and would cost the ingest.
+--
+-- NO CHECK. Adding one scans 793,394 rows under a lock to validate values we write ourselves. If one is
+-- wanted later, add it NOT VALID and validate separately.
+--
+-- NO STORED GENERATED COLUMN. A generated column rewrites the whole table under an exclusive lock when it
+-- is added - an outage-shaped migration for a latency win. (Same lesson as `listed_at`.)
+--
+-- NO BACKFILL HERE. A table-wide UPDATE in a migration is the outage this file avoids; the backfill is a
+-- script that pages by job_id in batches.
+-- ============================================================================
+
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS description_chars INTEGER;
+
+COMMENT ON COLUMN public.job_descriptions.description_chars IS
+  'Length of description_text in UTF-16 code units - the value JavaScript''s String.length returns, written by the ingest and the backfill at the same time as the text. Not PostgreSQL length(), which counts characters: the two differ by one per astral character, and every reader of this column is JavaScript. NULL means not measured yet: readers fall back to reading the text itself, so a partially backfilled table behaves exactly as it did before the column existed. 0 means measured and empty.';
+
+-- ---------------------------------------------------------------------------
+-- ROLLBACK
+-- -------
+-- The only change this file makes is one nullable column and its comment, so
+-- the undo is one statement - drop what was added:
+--   ALTER TABLE public.job_descriptions DROP COLUMN IF EXISTS description_chars;
+-- Nothing else references the column: no index, no constraint, no default, no
+-- view and no generated expression. Dropping it returns every reader to
+-- reading the text itself, which is exactly the behaviour before this file -
+-- a NULL is already read that way, so there is no partial state to unwind.
+-- The cost of the undo is the backfill, not the schema: the batched script has
+-- written lengths for some rows by the time anyone would roll this back, and
+-- those lengths are lost with the column. They are derived from text that
+-- stays in place, so the backfill can be run again after a re-apply.
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227t_jobs_stamp_before_trigger.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261227t_jobs_stamp_before_trigger.sql
+-- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+--   node scripts/record-migration.cjs 20261227t_jobs_stamp_before_trigger
+--
+-- The same stamp, moved before the write instead of after it.
+--
+-- WHY. 20261227c installed `jobs_stamp_last_seen_on_close` as an AFTER trigger whose body runs up to two
+-- single-row UPDATEs against the row that just changed: the conditional `set last_seen_at = v_seen`, then
+-- an unconditional `set closed_at = now() where j.id = new.id`. On the 15,082-row close swing that is
+-- 15,082 extra row versions, each with its own WAL record and its own primary-key probe. Worse,
+-- `last_seen_at` carries an index (`jobs_last_seen_at_idx`, schema.generated.sql:315), so that update
+-- cannot be HOT: it leaves a dead index entry per row as well as a dead tuple. The `closed_at` update can
+-- be HOT because that column carries no index. In statement terms a 10,000-row cleanup page issues 10,000
+-- extra UPDATE statements inside the same transaction.
+--
+-- WHAT THIS IS. The identical decisions, taken on NEW before the row is written: no extra row versions,
+-- no extra statements, no dead tuples, no dead index entries. The conditional null-source guard, the
+-- board-clock comparison and the "a reopen clears the stamp" rule are all unchanged - the AFTER body's
+-- three writes become three assignments.
+--
+-- return new, NOT return null. This is the line that must not be "tidied". The body it replaces returns
+-- null deliberately, because an AFTER trigger's return value is ignored. A BEFORE trigger's is not: a
+-- trigger that returns null skips the operation and THE ROW DISAPPEARS. Every branch of this function
+-- returns new, including the null-source guard, which now means "write the row unchanged".
+--
+-- WHAT DOES NOT CHANGE. The trigger name, the `update of is_active` column list, the
+-- `when (old.is_active is distinct from new.is_active)` clause, the security-definer body, the pinned
+-- search_path, and the ACL. The function is replaced with create or replace, so its ACL survives: a
+-- drop-and-recreate would need the revoke and grant below to come back with it, and the revoke is kept
+-- anyway so this file is correct on a database built from scratch.
+--
+-- NO COLUMN, NO BACKFILL, NO INDEX. closed_at and its comment were installed by 20261227c and are
+-- untouched here.
+--
+-- ROLLBACK
+-- -------
+-- Put the AFTER body back, then the AFTER trigger - both are in 20261227c_jobs_closed_at.sql, and
+-- re-running that file's function and trigger statements is the whole undo:
+--   create or replace function public.stamp_job_last_seen_on_close() ... (the 20261227c body, returning null);
+--   create or replace trigger jobs_stamp_last_seen_on_close
+--     after update of is_active on public.jobs
+--     for each row
+--     when (old.is_active is distinct from new.is_active)
+--     execute function public.stamp_job_last_seen_on_close();
+-- Nothing here changes data, so there is no data to restore. A row stamped by this version carries the
+-- same closed_at the AFTER version would have written; the two differ in cost, not in outcome.
+-- ============================================================================
+
+create or replace function public.stamp_job_last_seen_on_close()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_seen timestamptz;
+begin
+  -- Unchanged guard, new meaning: return new writes the row as it came in. Returning null here would
+  -- delete it, which is why this is not the AFTER body's `return null`.
+  if new.source_id is null then
+    return new;
+  end if;
+
+  -- A reopen clears the stamp: closed_at is not null must mean closed now. Without this the column would
+  -- answer "closed once", and a reader filtering on it would count live rows as closed.
+  if new.is_active is true then
+    new.closed_at := null;
+    return new;
+  end if;
+
+  select b.seen_at into v_seen
+    from public.job_board_seen b
+   where b.source_id = new.source_id;
+
+  if v_seen is not null and (new.last_seen_at is null or new.last_seen_at < v_seen) then
+    new.last_seen_at := v_seen;
+  end if;
+
+  -- The transition this trigger exists for. Unconditional: the row closed, whatever the board's clock says.
+  new.closed_at := now();
+
+  return new;
+end;
+$$;
+
+revoke all on function public.stamp_job_last_seen_on_close() from public, anon, authenticated;
+grant execute on function public.stamp_job_last_seen_on_close() to service_role;
+
+create or replace trigger jobs_stamp_last_seen_on_close
+  before update of is_active on public.jobs
+  for each row
+  when (old.is_active is distinct from new.is_active)
+  execute function public.stamp_job_last_seen_on_close();
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227u_job_function_tag_on_write.sql
+-- ------------------------------------------------------------------------------
+-- 20261227u_job_function_tag_on_write.sql
+--
+-- The tag row follows the column on the update path too, not only on INSERT.
+--
+-- The hole this closes, measured in production on 27 Dec 2026:
+--
+--   20261224f created trg_job_function_tag_on_insert, AFTER INSERT only. The card renders the column
+--   (JobCardContent.tsx renders jobFunctionSection || jobFunctionCategory) while the filter sheet and the
+--   facet counts read public.job_function_tags. So a row whose category is written by an UPDATE - every
+--   batch stamp, every rule fix, every manual correction - carries the column and no tag: the card shows a
+--   category the filter cannot see.
+--
+--   The gap was real and not small: 25,787 active rows had a category and no rank-1 tag when this was
+--   written, 23,266 of them with no job_function_source at all. The rows whose source names an UPDATE pass
+--   (+fix-2026-12-24, +nullpass-2026-12-24, +fix8, +ambig-null, +fix6) were exactly the ones missing their
+--   tag. Those rows were backfilled once, separately; this file is what stops the next stamp recreating them.
+--
+-- Why the INSERT path is left exactly as production has it
+-- -------------------------------------------------------
+-- The INSERT arm already works and is not touched here: 20261224f's trg_job_function_tag_on_insert and
+-- job_function_tag_on_insert() stay as they are. Re-pointing that trigger at a new shared function would
+-- rewrite a path that is not broken, in a file that is not applied, and make the repo describe something
+-- production does not do. This file adds the missing arm only.
+--
+-- The update arm adds one thing INSERT never needed: when the column is cleared to NULL, the rank-1 tag is
+-- deleted, because a tag with no column is the same disagreement seen from the other side. Ranks 2+ are
+-- left alone - they are written by the multi-function work, not by this path.
+--
+-- The three write paths, and what each does after this file:
+--   1. insert that matches the map and a source in job_function_stamp_control.source_types -> the BEFORE
+--      trigger stamps the column, the existing AFTER INSERT trigger writes the tag.
+--   2. insert from a source outside that list -> neither trigger fires; column and tag both stay NULL,
+--      which is consistent, not drift.
+--   3. UPDATE that sets or clears job_function_category -> this file's AFTER UPDATE trigger writes or
+--      deletes the tag in the same statement, so the card and the filter change together.
+--
+-- Not covered here: a title change alone does not re-derive pill or section. That is the map's business
+-- and a separate piece of work; this file only guarantees that column and tag never disagree.
+--
+-- ROLLBACK
+-- -------
+--   DROP TRIGGER IF EXISTS trg_job_function_tag_on_update ON public.jobs;
+--   DROP FUNCTION IF EXISTS public.job_function_tag_on_update();
+-- Dropping the trigger returns the update path to "column only" and does not touch any tag row that
+-- already exists.
+
+BEGIN;
+
+CREATE OR REPLACE FUNCTION public.job_function_tag_on_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $function$
+BEGIN
+  -- Column cleared: the rank-1 tag must not outlive it.
+  IF new.job_function_category IS NULL THEN
+    DELETE FROM public.job_function_tags WHERE job_id = new.id AND rank = 1;
+    RETURN NULL;
+  END IF;
+
+  INSERT INTO public.job_function_tags(job_id, rank, category, section, pill, source)
+  VALUES (new.id, 1, new.job_function_category, new.job_function_section,
+          (SELECT p.pill FROM public.job_function_pill_map p
+            WHERE p.title_key = lower(btrim(new.title)) AND p.category = new.job_function_category
+            LIMIT 1),
+          new.job_function_source)
+  ON CONFLICT (job_id, rank) DO UPDATE
+    SET category = excluded.category,
+        section  = excluded.section,
+        pill     = excluded.pill,
+        source   = excluded.source;
+  RETURN NULL;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.job_function_tag_on_update() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.job_function_tag_on_update() TO service_role;
+
+-- Scoped to the two columns that make the tag, and skipped when neither value actually changed, so the
+-- ordinary last_seen_at traffic on jobs does not pay for it.
+DROP TRIGGER IF EXISTS trg_job_function_tag_on_update ON public.jobs;
+CREATE TRIGGER trg_job_function_tag_on_update
+AFTER UPDATE OF job_function_category, job_function_section ON public.jobs
+FOR EACH ROW
+WHEN (new.job_function_category IS DISTINCT FROM old.job_function_category
+   OR new.job_function_section  IS DISTINCT FROM old.job_function_section)
+EXECUTE FUNCTION public.job_function_tag_on_update();
+
+COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261227v_production_functions_without_migrations.sql
+-- ------------------------------------------------------------------------------
+-- 20261227v_production_functions_without_migrations.sql
+--
+-- Eleven functions that production has and that no migration creates, captured verbatim from production so a
+-- database rebuilt from this repo has them. This file exists because of one quiet failure:
+--
+--   public.record_job_boards_seen(p_boards jsonb) is called unconditionally on the ingest board-seen write
+--   path (scripts/ingest.ts:1758, inside writeBoardSeenRow). A rebuild gets the caller and not the function.
+--   The RPC error is caught, so ingest does not crash: it writes no board-seen row, the 7-day expiry shield
+--   never applies, and jobs expire on the clock while their boards are still live. That is the failure the
+--   function's own comment says it exists to prevent, and it fails silently.
+--
+--   public.job_lifecycle_events_no_modify() is the same class one step worse: it has two live triggers and no
+--   migration, so a rebuild would have the triggers and no guard behind them, and nothing would fail at
+--   build time.
+--
+-- Every body below is pg_get_functiondef(oid) output taken from production at 2026-12-27T12:08:25.693813Z. Nothing is redefined,
+-- corrected or tidied: the file records what production runs. If a body is wrong, that is a separate card and
+-- a separate decision.
+--
+-- Why these eleven. A name-level comparison of the 97 functions in public against the 84 distinct CREATE
+-- FUNCTION names in supabase/migrations plus schema.generated.sql left 18 production-only names. Seven of those
+-- are method, not drift: 3 are created inside DO blocks the comparison missed (backfill_canonical_job_dedupe_hashes,
+-- jobs_matching_industry_filter, repair_645_run_resumable_backfill) and 4 are defined in sql/ or supabase/scripts/
+-- rather than in supabase/migrations/ (claim_extraction_row, candidate_extraction_rows, release_extraction_attempt,
+-- jobs_search_vector_update). The remaining 11 are this file. job_function_tag_on_insert and
+-- stamp_job_last_seen_on_close are not in the set - 20261224f with 20261227u, and 20261227c, create them.
+--
+-- EXECUTABLE, unlike the first cut of this file. pg_get_functiondef returns a statement without its terminating
+-- semicolon; concatenating eleven of them made the parser run each body straight into the next REVOKE. Every
+-- definition below now ends with one.
+--
+-- Verification, and how to repeat it: the text between the $function$ markers IS prosrc, including any leading
+-- or trailing newline. md5(prosrc) for each function is stated above its definition, and every one was
+-- re-computed from this file's own bytes before delivery. After applying, re-read md5(prosrc) from pg_proc
+-- and compare.
+--
+-- DO NOT NORMALISE LINE ENDINGS IN THIS FILE. job_lifecycle_events_no_modify has a body with CRLF line endings
+-- in production (98 bytes, md5 e728454d6d8fa1262bf71670db15f747). Converting it to LF changes the body and
+-- breaks the md5. An editor that rewrites line endings will silently alter this migration.
+--
+-- ROLLBACK: none, deliberately. These functions are already in production; this file only teaches the
+-- migrations what production has. Re-running it is a no-op on production (every statement is create-or-replace
+-- with the same body, plus grants that restate what is already granted). Dropping them to "roll back" would
+-- break the ingest board-seen path and the two lifecycle guards.
+-- ==============================================================================
+
+-- ----------------------------------------------------------------------------
+-- public.record_job_boards_seen(jsonb)
+-- live caller: scripts/ingest.ts:1758 (writeBoardSeenRow). Absence fails QUIETLY.
+-- md5(prosrc) = 03f45aa6f3e4c2357896f84b6abc43b3  (884 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.record_job_boards_seen(p_boards jsonb)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_rows integer;
+begin
+  if p_boards is null or jsonb_typeof(p_boards) <> 'array' then
+    raise exception 'record_job_boards_seen: p_boards must be a jsonb array';
+  end if;
+
+  insert into public.job_board_seen (source_id, seen_at, job_count)
+  select b.source_id, b.seen_at, coalesce(b.job_count, 0)
+    from jsonb_to_recordset(p_boards) as b(source_id text, seen_at timestamptz, job_count integer)
+   where b.source_id is not null
+     and b.seen_at is not null
+  on conflict (source_id) do update
+     set seen_at    = greatest(public.job_board_seen.seen_at, excluded.seen_at),
+         job_count  = case when excluded.seen_at >= public.job_board_seen.seen_at
+                           then excluded.job_count
+                           else public.job_board_seen.job_count end,
+         updated_at = now();
+
+  get diagnostics v_rows = row_count;
+  return v_rows;
+end;
+$function$;
+
+revoke all on function public.record_job_boards_seen(jsonb) from public;
+revoke all on function public.record_job_boards_seen(jsonb) from anon, authenticated;
+grant execute on function public.record_job_boards_seen(jsonb) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.job_lifecycle_events_no_modify()
+-- live triggers: 2, with no guard function behind them after a rebuild.
+-- md5(prosrc) = e728454d6d8fa1262bf71670db15f747  (98 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.job_lifecycle_events_no_modify()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+BEGIN
+  RAISE EXCEPTION 'job_lifecycle_events is append-only: % is not allowed', TG_OP;
+END;
+$function$;
+
+revoke all on function public.job_lifecycle_events_no_modify() from public;
+revoke all on function public.job_lifecycle_events_no_modify() from anon, authenticated;
+grant execute on function public.job_lifecycle_events_no_modify() to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.job_expiry_candidate_count(timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone, boolean)
+-- live caller: scripts/cleanup.ts:1121 (guarded; falls back, so its degradation is loud).
+-- md5(prosrc) = 12f295312bd7e1826b5a3450ae723476  (491 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.job_expiry_candidate_count(p_now timestamp with time zone, p_unseen_cutoff timestamp with time zone, p_posted_cutoff timestamp with time zone, p_usable_floor timestamp with time zone, p_skip_unseen boolean)
+ RETURNS bigint
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select count(*)::bigint
+    from public.jobs j
+   where j.is_active = true
+     and (
+           j.expires_at < p_now
+        or (not coalesce(p_skip_unseen, false) and j.last_seen_at < p_unseen_cutoff)
+        or (j.posted_at < p_posted_cutoff and j.posted_at >= p_usable_floor)
+         )
+     and not exists (
+           select 1
+             from public.job_board_seen b
+            where b.source_id = j.source_id
+              and b.seen_at >= p_now - interval '7 days'
+         );
+$function$;
+
+revoke all on function public.job_expiry_candidate_count(timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone, boolean) from public;
+revoke all on function public.job_expiry_candidate_count(timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone, boolean) from anon, authenticated;
+grant execute on function public.job_expiry_candidate_count(timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone, boolean) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.advanced_skill_key(text)
+-- referenced by 2 production functions: advanced_skill_keys, jobs_without_excluded_skills.
+-- md5(prosrc) = c1119ea2187091d440601c3448109de7  (323 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.advanced_skill_key(p_value text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE STRICT
+ SET search_path TO ''
+AS $function$
+  SELECT pg_catalog.translate(pg_catalog.btrim(pg_catalog.regexp_replace(
+    p_value, '[' || pg_catalog.chr(32) || pg_catalog.chr(9) || pg_catalog.chr(10) ||
+    pg_catalog.chr(13) || pg_catalog.chr(12) || pg_catalog.chr(11) || ']+', ' ', 'g'), ' '),
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
+$function$;
+
+revoke all on function public.advanced_skill_key(text) from public;
+revoke all on function public.advanced_skill_key(text) from anon, authenticated;
+grant execute on function public.advanced_skill_key(text) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.advanced_skill_keys(text[])
+-- referenced by jobs_without_excluded_skills.
+-- md5(prosrc) = 1de9a04e8d7dd6785d14bcc1a771748c  (174 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.advanced_skill_keys(p_values text[])
+ RETURNS text[]
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  SELECT CASE WHEN p_values IS NULL THEN NULL ELSE
+    (SELECT pg_catalog.array_agg(DISTINCT public.advanced_skill_key(v)) FROM pg_catalog.unnest(p_values) AS x(v)) END;
+$function$;
+
+revoke all on function public.advanced_skill_keys(text[]) from public;
+revoke all on function public.advanced_skill_keys(text[]) from anon, authenticated;
+grant execute on function public.advanced_skill_keys(text[]) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.jobs_without_excluded_skills(text[])
+-- no live caller: the search route deliberately does not use it (route.ts:857); a test asserts it is NOT called.
+-- md5(prosrc) = 856735c034caf83ccddf326ec0e54e25  (399 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.jobs_without_excluded_skills(p_excluded text[])
+ RETURNS SETOF jobs
+ LANGUAGE sql
+ STABLE
+AS $function$
+  SELECT j.* FROM public.jobs j
+  WHERE j.status='active' AND j.is_active=true AND (j.source_type IS NULL OR j.source_type<>'jobspy')
+  AND NOT EXISTS (
+    SELECT 1 FROM public.jobs x
+    WHERE x.id = j.id
+    AND public.advanced_skill_keys(x.skills) &&
+      (SELECT pg_catalog.array_agg(DISTINCT public.advanced_skill_key(v))
+         FROM pg_catalog.unnest(p_excluded) AS x2(v))
+  );
+$function$;
+
+revoke all on function public.jobs_without_excluded_skills(text[]) from public;
+revoke all on function public.jobs_without_excluded_skills(text[]) from anon, authenticated;
+grant execute on function public.jobs_without_excluded_skills(text[]) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.record_job_lifecycle_event(jsonb)
+-- no live caller in code; referenced by a staging test and the proposal it came from.
+-- md5(prosrc) = 1913b9e32c2a323fd11f77e7855886af  (449 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.record_job_lifecycle_event(p jsonb)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_id uuid;
+BEGIN
+  INSERT INTO public.job_lifecycle_events (version, job_id, kind, at, evidence_fetch_ids, actor, note)
+  VALUES (
+    p->>'version', (p->>'jobId')::uuid, p->>'kind', (p->>'at')::timestamptz,
+    COALESCE((SELECT array_agg(x::uuid) FROM jsonb_array_elements_text(COALESCE(p->'evidenceFetchIds', '[]'::jsonb)) AS t(x)), '{}'::uuid[]),
+    p->>'actor', p->>'note'
+  ) RETURNING id INTO v_id;
+  RETURN v_id;
+END;
+$function$;
+
+revoke all on function public.record_job_lifecycle_event(jsonb) from public;
+revoke all on function public.record_job_lifecycle_event(jsonb) from anon, authenticated;
+grant execute on function public.record_job_lifecycle_event(jsonb) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.record_job_seen_batch(jsonb)
+-- no live caller: the only occurrence in the scraper is a comment (offline_fetch_evidence.py:146).
+-- md5(prosrc) = add59fb3f6e8228f4d8ac6734549f6a7  (1675 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.record_job_seen_batch(p jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_fetch   uuid := (p->>'fetchId')::uuid;
+  v_at      timestamptz := (p->>'at')::timestamptz;
+  v_source  text;
+  v_complete boolean;
+  v_ids     uuid[];
+  v_requested int;
+  v_unique  int;
+  v_valid   int;
+  v_inserted int;
+BEGIN
+  SELECT source, complete INTO v_source, v_complete FROM public.job_fetch_evidence WHERE id = v_fetch;
+  IF NOT FOUND THEN RAISE EXCEPTION 'unknown evidence fetch id'; END IF;
+  IF v_complete IS NOT TRUE THEN RAISE EXCEPTION 'evidence fetch is not complete; no seen events'; END IF;
+  v_ids := ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(COALESCE(p->'jobIds', '[]'::jsonb)) AS t(x));
+  v_requested := COALESCE(cardinality(v_ids), 0);
+  IF v_requested > 500 THEN RAISE EXCEPTION 'batch too large (max 500)'; END IF;
+  SELECT count(DISTINCT x) INTO v_unique FROM unnest(v_ids) AS u(x);
+  SELECT count(*) INTO v_valid FROM public.jobs j WHERE j.id IN (SELECT DISTINCT x FROM unnest(v_ids) AS u(x)) AND j.source = v_source;
+  WITH ins AS (
+    INSERT INTO public.job_lifecycle_events (version, job_id, kind, at, evidence_fetch_ids, fetch_id, note)
+    SELECT 'lifecycle-events-v1', j.id, 'seen', v_at, ARRAY[v_fetch], v_fetch, NULL
+    FROM public.jobs j
+    WHERE j.id IN (SELECT DISTINCT x FROM unnest(v_ids) AS u(x)) AND j.source = v_source
+    ON CONFLICT (job_id, fetch_id) WHERE kind = 'seen' DO NOTHING
+    RETURNING 1
+  )
+  SELECT count(*) INTO v_inserted FROM ins;
+  RETURN jsonb_build_object(
+    'requested', v_requested,
+    'input_duplicates', v_requested - v_unique,
+    'inserted', v_inserted,
+    'duplicate', v_valid - v_inserted,
+    'rejected', v_unique - v_valid
+  );
+END;
+$function$;
+
+revoke all on function public.record_job_seen_batch(jsonb) from public;
+revoke all on function public.record_job_seen_batch(jsonb) from anon, authenticated;
+grant execute on function public.record_job_seen_batch(jsonb) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.record_job_seen_set_summary(jsonb)
+-- no live caller; appears only in docs/proposed/python_fetch_evidence_schema.md.
+-- md5(prosrc) = 8ef4f589623b57d51b99e6b49f967efe  (1389 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.record_job_seen_set_summary(p jsonb)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_fetch uuid := (p->>'fetchId')::uuid;
+  v_complete boolean; v_reason text; v_mapped int; v_persisted int; v_ok boolean;
+  v_req int := (p->>'requested')::int;  v_un int := (p->>'unattributed')::int;
+  v_cap int := (p->>'skippedCap')::int; v_ne int := (p->>'skippedNoEvidence')::int;
+  v_ins int := (p->>'inserted')::int;   v_dup int := (p->>'duplicate')::int;
+  v_rej int := (p->>'rejected')::int;   v_fail int := (p->>'failed')::int;
+BEGIN
+  SELECT complete, completeness_reason, mapped_jobs INTO v_complete, v_reason, v_mapped FROM public.job_fetch_evidence WHERE id = v_fetch;
+  IF NOT FOUND THEN RAISE EXCEPTION 'unknown evidence fetch id'; END IF;
+  SELECT count(*) INTO v_persisted FROM public.job_lifecycle_events WHERE kind = 'seen' AND fetch_id = v_fetch;
+  v_ok := v_complete AND v_reason = 'all_pages_ok_total_matches' AND v_cap = 0 AND v_ne = 0 AND v_rej = 0 AND v_fail = 0 AND v_un = 0 AND v_persisted = v_mapped;
+  INSERT INTO public.job_seen_set_summaries
+    (fetch_id, requested, unattributed, skipped_cap, skipped_no_evidence, inserted, duplicate, rejected, failed, seen_events_persisted, seen_set_complete)
+  VALUES (v_fetch, v_req, v_un, v_cap, v_ne, v_ins, v_dup, v_rej, v_fail, v_persisted, v_ok)
+  ON CONFLICT (fetch_id) DO NOTHING;
+  RETURN (SELECT seen_set_complete FROM public.job_seen_set_summaries WHERE fetch_id = v_fetch);
+END;
+$function$;
+
+revoke all on function public.record_job_seen_set_summary(jsonb) from public;
+revoke all on function public.record_job_seen_set_summary(jsonb) from anon, authenticated;
+grant execute on function public.record_job_seen_set_summary(jsonb) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.job_purge_candidate_count(timestamp with time zone, timestamp with time zone, boolean)
+-- ORPHAN: no code caller, no trigger, no referencing function, no cron.job entry. Tidiness, not repair.
+-- md5(prosrc) = 02764681db5a768d43fb8259c39a90a2  (309 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.job_purge_candidate_count(p_posted_cutoff timestamp with time zone, p_seen_cutoff timestamp with time zone, p_is_active boolean)
+ RETURNS bigint
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select count(*)::bigint
+    from public.jobs j
+   where j.is_active = p_is_active
+     and j.posted_at < p_posted_cutoff
+     and not exists (
+           select 1
+             from public.job_board_seen b
+            where b.source_id = j.source_id
+              and b.seen_at >= p_seen_cutoff
+         );
+$function$;
+
+revoke all on function public.job_purge_candidate_count(timestamp with time zone, timestamp with time zone, boolean) from public;
+revoke all on function public.job_purge_candidate_count(timestamp with time zone, timestamp with time zone, boolean) from anon, authenticated;
+grant execute on function public.job_purge_candidate_count(timestamp with time zone, timestamp with time zone, boolean) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- public.payment_order_late_capture_ready()
+-- ORPHAN: no code caller, no trigger, no referencing function, no cron.job entry. 16-byte body. Tidiness, not repair.
+-- md5(prosrc) = ad10d2d261acf04c0fdea047663ee33d  (16 bytes)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.payment_order_late_capture_ready()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT true;
+$function$;
+
+revoke all on function public.payment_order_late_capture_ready() from public;
+revoke all on function public.payment_order_late_capture_ready() from anon, authenticated;
+grant execute on function public.payment_order_late_capture_ready() to service_role;
 

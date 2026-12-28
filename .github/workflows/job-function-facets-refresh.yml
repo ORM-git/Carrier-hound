@@ -4,30 +4,32 @@ name: Job Function Facet Snapshot Refresh
 # sheet shows beside each section and pill. Same pattern and same reasoning as the Radar aggregate refresh: the numbers
 # come from jobs the ingest wrote, so the moment a rebuild is worth paying for is the moment an ingest completes.
 #
-# Two triggers, and both are needed (26 Dec 2026).
+# ONE trigger, and it is the worker's clock (28 Dec 2026).
 #
-# `workflow_run` is the delivery path: an ingest completing is the moment the counts can move.
+# This workflow used to fire on `workflow_run: completed` for both ingest pipelines as well, so it rebuilt the snapshot
+# the instant an ingest finished - which is the moment the ingest's own writes, its vacuum backlog and any follow-on
+# backfill are all at their heaviest. Measured 27-28 Dec: the same function ran 58.4 s, then 75.0 s, then 107.0 s across
+# one night, worst recorded 144.0 s against a 150 s cap, while a backfill was writing the same database. Corpus growth
+# cannot explain a doubling in one night; contention can.
 #
-# The `*/30` cron is the BACKSTOP, and it is not decoration: measured live on build 9b4f5c9af45c, the snapshot the route
-# was serving was 108-109 minutes old, because this workflow had no clock of its own and an ingest that stops (or a
-# `workflow_run` that never arrives) leaves the sheet's counts frozen with nothing to say so. GitHub's own scheduler has
+# So the rebuild moves to the next tick instead of the peak. The cost, stated rather than implied: the counts can be up
+# to one cron interval behind an ingest instead of immediate, against a freshness bound of twelve hours
+# (FACET_SNAPSHOT_FRESH_MS). The number of rebuilds does not change - the gate still rebuilds once per ingest, because
+# it compares `computed_at` against the newest completed ingest - only when each one runs.
+#
+# The cron is not decoration and it is now the only delivery path: measured live on build 9b4f5c9af45c, the snapshot the
+# route was serving was 108-109 minutes old, because this workflow had no clock of its own. GitHub's own scheduler has
 # not delivered this repo's crons since 11 Dec 2026 (see workers/ingest-ts-trigger/src/index.ts), so the cron here is
-# only real because the trigger worker dispatches this file - it is listed in FALLBACK_WORKFLOWS for exactly that
-# reason, and a test asserts every scheduled workflow appears in that registry or the documented exception list.
+# only real because the trigger worker dispatches this file - it is in FALLBACK_WORKFLOWS at cadenceMinutes 30, and a
+# test asserts that pairing so the cron and the registration cannot drift apart.
 #
-# A backstop tick that finds nothing new must be cheap: scripts/refresh-job-function-facets.ts skips when the row
-# already carries the newest completed ingest and is inside FACET_SNAPSHOT_FRESH_MS, so a no-op costs two small reads
-# instead of the 6.9s GROUP BY.
-
+# What this does NOT fix: if the contended window lasts longer than the interval, a rebuild 30 minutes later lands in
+# the same contention. That is the aggregate's problem, not the scheduler's - the second branch of the card.
+#
+# A tick that finds nothing new stays cheap: scripts/refresh-job-function-facets.ts skips when the row already carries
+# the newest completed ingest and is inside FACET_SNAPSHOT_FRESH_MS, so a no-op costs two small reads instead of the
+# 6.9s GROUP BY.
 on:
-  workflow_run:
-    workflows:
-      - "Scaled Job Ingestion & Cleanup Pipeline"
-      - "Python Job Ingestion (every 6 hours)"
-    types:
-      - completed
-    branches:
-      - main
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:

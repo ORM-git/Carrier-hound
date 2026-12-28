@@ -7,7 +7,7 @@
  * - the client and the server must answer a band the same way, so the client's mapping sends the server's own tokens.
  */
 import { describe, expect, it } from "vitest";
-import { bandsForExperienceValue, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
+import { bandsForExperienceValue, parseYearsBands, splitYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
 
 describe("yearsBandsOrExpression", () => {
   it("requires the row to state years, so a null-year row belongs to no band", () => {
@@ -28,6 +28,15 @@ describe("yearsBandsOrExpression", () => {
   it("is null when nothing is selected", () => {
     expect(yearsBandsOrExpression([])).toBeNull();
     expect(yearsBandsOrExpression(parseYearsBands("junk"))).toBeNull();
+  });
+});
+
+describe("splitYearsBands", () => {
+  it("returns the accepted bands and the rejected tokens, each in the order they came (row 393)", () => {
+    expect(splitYearsBands("0-1, 0-2,8+,20+,0-1,0-2,")).toEqual({ accepted: ["0-1", "8+"], rejected: ["0-2", "20+"] });
+    // An object's own machinery is not a band, and nothing sent is nothing rejected.
+    expect(splitYearsBands("constructor").rejected).toEqual(["constructor"]);
+    expect(splitYearsBands(null)).toEqual({ accepted: [], rejected: [] });
   });
 });
 

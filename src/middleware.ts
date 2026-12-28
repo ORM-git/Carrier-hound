@@ -5,6 +5,7 @@ import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
+import { setupArrivalSearch, setupComesFirst, setupHrefForPricing } from "@/lib/auth/setupBeforePayment";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
 import { evaluateResumeGate, resumeStepRedirectFor } from "@/lib/auth/resumeGate";
 import { reportOnboardingGateOpen } from "@/lib/auth/onboardingGateConfig";
@@ -172,7 +173,9 @@ export function retiredResourcesPathRedirect(pathname: string): "/jobs" | null {
 export function isGatedHtmlAlias(pathname: string): boolean {
   const canonical = canonicalRoutePath(pathname);
   if (canonical === pathname) return false;
-  return isAdminRouteOrApi(canonical) || isProtectedRoute(canonical);
+  // /pricing joins them: it is public, but a signed-in Free reader has to reach the setup gate, and a host that
+  // answers /pricing.html as a plain asset would hand them the paywall first (owner, 27 Dec 2026).
+  return isAdminRouteOrApi(canonical) || isProtectedRoute(canonical) || canonical === "/pricing";
 }
 
 function isStaticAssetPath(pathname: string): boolean {
@@ -786,6 +789,32 @@ async function middlewareImpl(request: NextRequest) {
     });
   }
 
+  // 3b. Matches setup before payment (owner, 27 Dec 2026: "Matches setup pehele"). A signed-in reader who has not
+  // finished setup and has not paid is sent to setup, which carries the plans page as its own `next` so Finish hands
+  // them straight to the unchanged payment screen. A guest keeps the public plans page, a paid reader keeps it for
+  // renewal, and a finished account is grandfathered - the gate only fires on the one state it is about.
+  //
+  // The cookie is the same positive-answer cache the feed gate uses: an account known to have finished setup never
+  // pays for these two reads on a marketing page.
+  if (gatePath === "/pricing" && hasSupabaseAuthCookie(request) && request.cookies.get(ONBOARDING_DONE_COOKIE)?.value !== "1") {
+    const { hasValidSession, signedOutNonAllowedUser, response, userId } = await verifyAuthenticatedRequest(request);
+    if (hasValidSession && !signedOutNonAllowedUser && userId) {
+      const adminClient = getAdminSupabaseClient();
+      if (adminClient) {
+        const [state, entitlement] = await Promise.all([
+          evaluateAccountOnboarding(adminClient, userId),
+          evaluatePaidGate(adminClient, userId),
+        ]);
+        if (setupComesFirst(state, entitlement)) {
+          const redirect = NextResponse.redirect(new URL(setupHrefForPricing(search), request.url));
+          for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+          return redirect;
+        }
+      }
+    }
+    return response;
+  }
+
   // 4. Guest-facing public routes (/, /remote, /login, /signup, /pricing, legal pages, etc.)
   if (!isProtectedRoute(gatePath)) {
     // Password-recovery links must reach /auth/reset-password even for an already signed-in browser.
@@ -841,50 +870,20 @@ async function middlewareImpl(request: NextRequest) {
             paidGate = await evaluatePaidGate(adminClient, userId);
           }
         }
-        // Owner, 14 Dec (demo funnel). This exemption has been inverted, on purpose - read it before reverting it.
-        //
-        // It used to exempt the demo's PRICING visit, because a demo sign-up reached pricing first and onboarded after
-        // payment. The owner changed the order the same evening: sign up, then onboarding, then resume upload, then
-        // pricing. So the demo's own onboarding arrival (requireResume=1) is what must now be left alone - wrapping it
-        // again would run a reader through onboarding twice, and the second pass would not require the resume the
-        // first one did. The pricing exemption is gone with the order that needed it.
-        //
-        // That order was reversed again on 16 Dec 2026: sign up, then PAYMENT, then onboarding and resume (see
-        // src/lib/auth/paidOnboardingGate.ts). These two exemptions stay exactly as they were: the re-order happens in
-        // the /onboarding handler below, where the demo's own onboarding arrival is the one that actually reaches this
-        // gate. demoExitHref still sends a signed-in reader to /pricing with a demo return in the chain, and removing
-        // this block's exemptions would rewrite that arrival to /start or /onboarding - a change nobody asked for and
-        // no test can reach from here.
-        //
-        // Owner, 18 Dec: the demo's own chooser arrival joins them. The funnel's sign-up now lands on the marked
-        // chooser, so the gate must not wrap that arrival into /start - the reader has just signed up and paid
-        // nothing, and the chooser is the step he asked for.
-        if (!completedDestination && !isDemoOriginTarget(destination) && !isDemoOnboardingTarget(destination) && !isDemoEntryTarget(destination)) {
-          // Owner, 16 Dec 2026 (app chat): payment now comes before onboarding and the resume -
-          // "signup ke baad payment karna uske baad hi onboarding and resume". Only a definite "unpaid"
-          // answer sends a reader to pricing; a failed entitlement read falls through to onboarding, the
-          // same fail-open rule the profile gate below already follows.
-          // Owner, 16 Dec 2026: an unfinished account lands on the choice - Sign up or View demo - rather than
-          // straight on a payment page, because the demo now comes before payment and a reader who wants to look
-          // first must be able to say so. "Sign up" is what continues to pricing, and /start decides that for a
-          // reader who has already paid. The destination travels with the reader: it is carried as /start's own
-          // `next`, so a reader gated on /settings comes back to /settings after paying and onboarding, not to the
-          // feed. It is validated here, once, the same way every other return path in this file validates one.
-          // Founder's documented flow (19 Dec): a signed-in reader with an unfinished signup goes to Jobs and sees the
-          // limited feed - the same view a Free reader gets - rather than a chooser on arrival. The chooser was never a
-          // decision; it was this rewrite. So the unpaid branch leaves a FEED destination alone and the request
-          // continues to /jobs, where block 4b already serves the limited feed (or the demo's category step when the
-          // reader has picked no category yet). Everything that is not the feed keeps the rewrite exactly as it was,
-          // and the paid branch is untouched: this is one destination exempted, not a gate skipped.
-          const [destinationPath, destinationQuery = ""] = destination.split("?");
+        // The history of this block, because it has been inverted twice: it used to exempt the demo's PRICING visit
+        // (14 Dec, sign up -> pricing -> onboarding), then exempted the demo's ONBOARDING arrival instead (14 Dec
+        // evening, onboarding -> resume -> pricing), then kept both exemptions when payment moved in front of
+        // onboarding (16 Dec). On 27 Dec the owner put matches setup back in front of payment ("Matches setup
+        // pehele"), so the two steps keep their own guards and this chooser no longer stands in front of either:
+        // an explicit setup or plans destination is left alone and its page decides.
+        const [destinationPath, destinationQuery = ""] = destination.split("?");
+        if (!completedDestination && destinationPath !== "/onboarding" && destinationPath !== "/pricing" &&
+            !isDemoOriginTarget(destination) && !isDemoOnboardingTarget(destination) && !isDemoEntryTarget(destination)) {
           const feedParams = new URLSearchParams(destinationQuery);
           const isFeedDestination = destinationPath === "/jobs" && !feedParams.has("id") && !feedParams.has("jobId");
-          destination =
-            paidGate === "unpaid"
-              ? isFeedDestination
-                ? destination
-                : `/start?next=${encodeURIComponent(getValidReturnUrl(destination))}`
-              : onboardingRedirectFor(destination);
+          destination = paidGate === "unpaid"
+            ? isFeedDestination ? destination : `/start?next=${encodeURIComponent(destination)}`
+            : onboardingRedirectFor(destination);
         }
         const redirect = NextResponse.redirect(new URL(destination, request.url));
         for (const cookie of authResponse.cookies.getAll()) redirect.cookies.set(cookie);
@@ -947,6 +946,12 @@ async function middlewareImpl(request: NextRequest) {
           const redirect = NextResponse.redirect(new URL(gateDestination, request.url));
           for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
           return redirect;
+        }
+        if (state === "unknown") {
+          // The read failed, so the gate cannot answer and the page is served (fail open, owner's rule 10 Dec). It is
+          // reported here, at the point the gate already knows the answer is "unknown", so this outcome is counted
+          // separately from a deploy that has no service-role client. Reporting only; the response is unchanged.
+          reportOnboardingGateOpen(request, "read-failed");
         }
         if (state === "completed") {
           // The resume half of the same gate (owner, 12 Dec: "Resume ko mandatory kardo"). A finished profile with no
@@ -1045,19 +1050,20 @@ async function middlewareImpl(request: NextRequest) {
             }
             return redirect;
           }
-          // Owner, 16 Dec 2026: onboarding and the resume are paid steps now. A definite "unpaid" answer
-          // goes to pricing first, carrying this onboarding arrival so payment hands the reader back to it.
-          // One arrival is deliberately left alone: edit mode above (a completed account editing saved preferences is
-          // never asked to pay again). The demo funnel's own onboarding arrival used to be the second, and it is not
-          // any more - the resume now comes after payment on that path too (18 Dec), which is the whole of the
-          // re-order: the demo surface did not move, the resume did.
+          // Matches setup comes before payment (owner, 27 Dec 2026), so an unfinished Free reader may enter setup
+          // instead of being turned away to the paywall. The arrival is handed on to the plans page rather than
+          // dropped: `next` becomes /pricing?next=<the destination the reader actually asked for>, and Finish is what
+          // takes them there. An arrival already pointing at the plans page is left alone, so this cannot nest.
           const paidGate = await evaluatePaidGate(adminClient, userId);
           if (paidGate === "unpaid") {
-            const redirect = NextResponse.redirect(
-              new URL(`/start?next=${encodeURIComponent(getValidReturnUrl(`${pathname}${search}`))}`, request.url)
-            );
-            for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
-            return redirect;
+            const arrival = setupArrivalSearch(search);
+            // An arrival that already names the plans page comes back unchanged, and redirecting to it would be the
+            // same URL again: a loop with no screen in it. The page is what this reader needs, so it is served.
+            if (arrival && arrival !== search.replace(/^\?/, "")) {
+              const redirect = NextResponse.redirect(new URL(`${pathname}?${arrival}`, request.url));
+              for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+              return redirect;
+            }
           }
         }
       }

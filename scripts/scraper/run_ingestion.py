@@ -29,7 +29,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .source_claims import claim_boards, claims_enabled, release_boards
+from .source_claims import claim_boards, claims_enabled, record_degraded, release_boards
 from .engine import (
     DEFAULT_SEEDS_PATH,
     SupabaseSetDiffWriter,
@@ -349,21 +349,36 @@ def expiry_read_gate(board_info: dict[str, Any]) -> tuple[bool, str]:
     return (verdict.get("complete") is True and reason in PROVEN_READ_REASONS), reason
 
 
-async def jobs_expiry_reason_supported(client: httpx.AsyncClient, writer: Any) -> bool:
-    """Whether the jobs table has `expiry_reason` (22 Dec). One probe per run; anything but a clean 200 is a no.
+async def jobs_expiry_column_supported(client: httpx.AsyncClient, writer: Any, column: str) -> bool:
+    """Whether the jobs table has one audit column (22 Dec for expiry_reason, 27 Dec for expired_at).
 
-    Expiry must not fail because a column is missing: the PATCH that carries the reason is the same one that expires
-    the rows, so a rejected column would silently stop expiry rather than record it.
+    Expiry must not fail because a column is missing: the PATCH that carries the stamp is the same one that expires
+    the rows, so a rejected column would silently stop expiry rather than record it. One probe per run per column, and
+    anything but a clean 200 is a no.
     """
     try:
         resp = await client.get(
             f"{writer.base_url}/jobs",
-            params={"select": "expiry_reason", "limit": "1"},
+            params={"select": column, "limit": "1"},
             headers=writer.headers,
         )
         return resp.status_code == 200
     except Exception:
         return False
+
+
+async def jobs_expiry_reason_supported(client: httpx.AsyncClient, writer: Any) -> bool:
+    """Whether the jobs table has `expiry_reason`."""
+    return await jobs_expiry_column_supported(client, writer, "expiry_reason")
+
+
+async def jobs_expired_at_supported(client: httpx.AsyncClient, writer: Any) -> bool:
+    """Whether the jobs table has `expired_at` (27 Dec 2026, migration 20261225c).
+
+    The python lane stamped the reason and never the instant, so a row it expired could say which rule took it but not
+    when - and the ingest's own board sweep stamped neither. A cohort audit needs both from every path.
+    """
+    return await jobs_expiry_column_supported(client, writer, "expired_at")
 
 
 async def run_master_ingestion(
@@ -588,6 +603,20 @@ async def run_master_ingestion(
                 claimed, claim_degraded = await claim_boards(
                     claim_client, credentials[0], credentials[1], wanted, claim_run_id
                 )
+            if claim_degraded and credentials is not None:
+                async with httpx.AsyncClient(timeout=30) as degraded_client:
+                    recorded = await record_degraded(
+                        degraded_client,
+                        credentials[0],
+                        credentials[1],
+                        claim_run_id,
+                        len(wanted),
+                        "claim function unavailable or answered unusably",
+                    )
+                print(
+                    f"   \U0001F512 [Source Claims] degraded; "
+                    f"{'cron_run_logs row written' if recorded else 'cron_run_logs row NOT written'}"
+                )
             held = 0 if claim_degraded else len(wanted) - len(claimed)
             if held or claim_degraded:
                 print(
@@ -782,6 +811,7 @@ async def run_master_ingestion(
             # Probed lazily, on the first board that is actually about to expire: a run where nothing is eligible
             # (a cohort of partial-coverage boards, say) must make no request at all, and it used to make none.
             expiry_reason_supported: bool | None = None
+            expired_at_supported: bool | None = None
             persisted_keys = set(tuple(k) for k in db_stats.get("persisted_source_keys") or [])
 
             for bsid, b_info in board_status_map.items():
@@ -885,11 +915,17 @@ async def run_master_ingestion(
                 # Run safe per-board stale job expiration
                 if expiry_reason_supported is None:
                     expiry_reason_supported = await jobs_expiry_reason_supported(client, writer)
+                if expired_at_supported is None:
+                    expired_at_supported = await jobs_expired_at_supported(client, writer)
                 expiry_payload: dict[str, Any] = {"is_active": False, "status": "expired"}
                 if expiry_reason_supported:
                     # Why this row died, on the row (22 Dec). Written only when the probe above confirms the column,
                     # so a database without it still expires instead of failing the PATCH.
                     expiry_payload["expiry_reason"] = f"python_expire:{verdict_reason}"
+                if expired_at_supported:
+                    # When it died, beside why (27 Dec). The same probe rule: a database without the column still
+                    # expires rather than failing the PATCH.
+                    expiry_payload["expired_at"] = datetime.now(timezone.utc).isoformat()
                 try:
                     exp_resp = await client.patch(
                         f"{writer.base_url}/jobs",

@@ -199,6 +199,28 @@ export function cleanDescriptionForExtraction(
   return text.slice(0, cut).trimEnd() + '...';
 }
 
+/**
+ * What the write path should store for a seniority answer (27 Dec 2026).
+ *
+ * `detectSeniority` returns the literal 'unknown' when a title states no level, and every write site passed that
+ * straight through - two of them as `j.seniority || 'unknown'`, and the column itself carried DEFAULT 'unknown'. So
+ * 66.7% of active rows store a string that means "no answer" and every downstream count reads it as data: seniority
+ * looked like 100% coverage carrying 34% real levels, when the honest figure is 33% coverage and 67% absent.
+ *
+ * 'unknown' is not a level, it is the absence of one, so it is written as NULL. The column is nullable and the
+ * canonical `seniority_level` column already works this way.
+ */
+export function seniorityForWrite(
+  value: string | null | undefined
+): 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | null {
+  if (!value || typeof value !== 'string') return null;
+  const v = value.trim().toLowerCase();
+  if (v === '' || v === 'unknown') return null;
+  if (v === 'entry' || v === 'mid' || v === 'senior' || v === 'staff' || v === 'lead' || v === 'director') return v;
+  // A value outside the vocabulary is not a level either. Storing it would be the same mistake in a new shape.
+  return null;
+}
+
 export function detectSeniority(title: string = ''): 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown' {
   if (!title || typeof title !== 'string') return 'unknown';
   const t = title.trim();

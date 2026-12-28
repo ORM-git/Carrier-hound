@@ -41,6 +41,7 @@ function parseOr(expr: string): Term {
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     let lim: number | null = null;
+    let rng: [number, number] | null = null;
     const ors: Term[] = [];
     const orders: Array<{ col: string; asc: boolean; nullsFirst: boolean }> = [];
     const filters: Array<[string, unknown]> = [];
@@ -58,7 +59,8 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
-      if (lim !== null) data = data.slice(0, lim);
+      if (rng !== null) data = data.slice(rng[0], rng[1] + 1);
+      else if (lim !== null) data = data.slice(0, lim);
       return { data, count: total, error: null };
     };
     const b: any = new Proxy({}, {
@@ -72,6 +74,7 @@ vi.mock("@supabase/supabase-js", () => {
           return b;
         };
         if (prop === "or") return (expr: string) => { if (/(^|,)(posted_at\.(lt|is)\.|and\(posted_at\.|verified\.|and\(verified)/.test(expr)) ors.push(parseOr(expr)); return b; };
+        if (prop === "range") return (from: number, to: number) => ((rng = [from, to]), b);
         if (prop === "limit") return (n: number) => ((lim = n), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
         return () => b;
@@ -183,6 +186,16 @@ describe("match-sort pagination walks every row exactly once in query order", ()
     const first: any = await (await search(req("pageSize=5&sortBy=newest"))).json();
     expect(JSON.parse(Buffer.from(first.nextCursor, "base64url").toString())).toHaveLength(2);
   });
+  it("page > 1 without cursor honours .range() and serves the next page's rows", async () => {
+    const exp = [...state.tables.jobs].sort((a, b) => (a.posted_at === b.posted_at ? (a.id < b.id ? 1 : -1) : a.posted_at === null ? 1 : b.posted_at === null ? -1 : a.posted_at < b.posted_at ? 1 : -1)).map((r) => r.id);
+    const page1: any = await (await search(req("page=1&pageSize=5&sortBy=newest"))).json();
+    const page2: any = await (await search(req("page=2&pageSize=5&sortBy=newest"))).json();
+    const p1Ids = page1.jobs.map((r: any) => r.id);
+    const p2Ids = page2.jobs.map((r: any) => r.id);
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
+  });
 });
 
 describe("old (2-part) cursors", () => {
@@ -197,6 +210,102 @@ describe("old (2-part) cursors", () => {
   it("a malformed verified part is rejected like any bad cursor (treated as no cursor)", async () => {
     const bad = Buffer.from(JSON.stringify([iso(3), uid(7), "yes"])).toString("base64url");
     expect(decodeCursor(bad)).toBeNull();
+  });
+});
+
+// Row 420: an unreadable cursor counted as a cursor and held no position, so the reader got page one again. It now goes
+// on from the page number in the same request, as /api/jobs/recommended does.
+describe("a cursor that was sent and cannot be read", () => {
+  const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const ask = async (qs: string, token?: string) => {
+    const res = await search(req(`pageSize=5&${qs}`, token));
+    const body: any = await res.json();
+    return { status: res.status, body, ids: (body.jobs ?? []).map((r: any) => r.id) as string[] };
+  };
+  const all = () => expectedMatch(state.tables.jobs);
+
+  it.each([
+    ["text that is not a cursor", "not-a-cursor"],
+    ["a cursor cut short", encodeCursor(iso(3), uid(7), { verified: true }).slice(0, -8)],
+    ["an id that is not an id", encoded([iso(3), "7"])],
+    ["a date that is not a date", encoded(["yesterday", uid(7)])],
+    ["a verified part that is neither", encoded([iso(3), uid(7), "yes"])],
+    ["only spaces", "  "],
+  ])("%s: page 2 gets page 2's rows, with no error", async (_name, cursor) => {
+    const { status, body, ids } = await ask(`page=2&cursor=${encodeURIComponent(cursor)}`);
+    expect(status).toBe(200);
+    expect(ids).toEqual(all().slice(5, 10));
+    expect(body.error).toBeUndefined();
+    expect(body.code).toBeUndefined();
+  });
+
+  it.each([["newest first", "&sortBy=newest", undefined], ["the reader's country only", "", "tok-in"]])("the same with %s", async (_name, extra, token) => {
+    const bad = await ask(`page=2&cursor=not-a-cursor${extra}`, token);
+    expect(bad.ids).toEqual((await ask(`page=2${extra}`, token)).ids);
+    expect(bad.ids).not.toEqual((await ask(`page=1${extra}`, token)).ids);
+    expect(bad.ids).toHaveLength(5);
+  });
+
+  it("hands back a cursor that reaches every row left, each one once", async () => {
+    const first = await ask("page=2&cursor=not-a-cursor");
+    const ids = [...first.ids];
+    for (let next = first.body.nextCursor, page = 3; next; page += 1) {
+      const step = await ask(`page=${page}&cursor=${encodeURIComponent(next)}`);
+      ids.push(...step.ids);
+      next = step.body.hasNextPage ? step.body.nextCursor : null;
+    }
+    expect(ids).toEqual(all().slice(5));
+  });
+
+  // Row 512: 200 until then. The page number would be a deep offset read, so the bound holds here as for a bare page.
+  it("past the page bound it is refused like a bare page number", async () => {
+    const { status, body } = await ask("page=101&cursor=not-a-cursor");
+    expect(status).toBe(400);
+    expect(body.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
+  });
+
+  it("with no page number there is no position to go on from, so it is page one", async () => {
+    expect((await ask("cursor=not-a-cursor")).ids).toEqual(all().slice(0, 5));
+  });
+});
+
+describe("a reader's walk past page 100 (row 512)", () => {
+  it.each(["", "&sortBy=newest"])("serves every row once, one page number and one cursor at a time (%j)", async (sort) => {
+    state.tables.jobs = Array.from({ length: 330 }, (_, n) => mk(n + 1, [true, false, null][n % 3], n));
+    const seen: string[] = [];
+    let cursor = "";
+    let page = 0;
+    do {
+      page += 1;
+      const res = await search(req(`pageSize=3&page=${page}${sort}${cursor}`));
+      expect(res.status, `page ${page}`).toBe(200);
+      const body: any = await res.json();
+      seen.push(...body.jobs.map((r: any) => r.id));
+      cursor = body.hasNextPage && body.nextCursor ? `&cursor=${encodeURIComponent(body.nextCursor)}` : "";
+    } while (cursor && page < 130);
+    expect(page).toBeGreaterThan(105);
+    expect(seen).toHaveLength(330);
+    expect(new Set(seen).size).toBe(330);
+  }, 60000);
+});
+
+describe("what row 420 does not change", () => {
+  const ask = async (qs: string) => {
+    const res = await search(req(`pageSize=5&${qs}`));
+    return { status: res.status, body: (await res.json()) as any };
+  };
+
+  it("a readable cursor wins over the page number", async () => {
+    const second = (await ask("page=2")).body;
+    const { status, body } = await ask(`page=2&cursor=${encodeURIComponent(second.nextCursor)}`);
+    expect(status).toBe(200);
+    expect(body.jobs.map((r: any) => r.id)).toEqual(expectedMatch(state.tables.jobs).slice(10, 15));
+  });
+
+  it.each(["", "cursor="])("no cursor still serves page one (%j)", async (none) => {
+    const { status, body } = await ask(none);
+    expect(status).toBe(200);
+    expect(body.jobs.map((r: any) => r.id)).toEqual(expectedMatch(state.tables.jobs).slice(0, 5));
   });
 });
 

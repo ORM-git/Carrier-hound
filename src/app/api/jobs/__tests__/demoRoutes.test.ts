@@ -372,6 +372,14 @@ describe("POST /api/jobs/demo/session", () => {
       })
     );
     expect(res.status).toBe(200);
+    // The 200 answers the name: every refusal in this route is a non-200 (404 not_found, 503 not_configured, 400
+    // bad_category, 403 already_demoed, 404 no_demo_jobs, 429 limiter, 503 demo_slow), so a route that read the real
+    // stamp for the dummy tour would have answered 403 here. What a 200 does not cover is the window it hands back:
+    // the token is what the read route verifies before it serves a row, so an unsigned or truncated token would leave
+    // this reader with no tour at all, and only the token assertion sees that.
+    const body = await res.json();
+    expect(typeof body.token, "the dummy tour opened, so the answer carries a window").toBe("string");
+    expect(body.token.split(".")).toHaveLength(2);
   });
 
   it("records the tour start in the same call that mints, and signs the window into the token", async () => {

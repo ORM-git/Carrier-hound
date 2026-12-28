@@ -38,6 +38,12 @@ describe("onboarding gate open states", () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it("names the reason on a failed read without reaching the reporter", () => {
+    const report = vi.fn();
+    expect(() => reportOnboardingGateOpen(request, "read-failed", report)).not.toThrow();
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it("never throws, even when reporting does", () => {
     const report = vi.fn(() => {
       throw new Error("sentry down");
@@ -63,9 +69,20 @@ describe("middleware wiring", () => {
     expect(reportAt).toBeGreaterThan(clientBranchCloses);
   });
 
-  it("does not report a failed read from the gate", () => {
+  it("reports a failed read from the branch that already knows the answer is unknown", () => {
+    // 23 Dec 2026, this cell changed sides. It used to assert the opposite - that the middleware never reported a
+    // failed read - because only the credential case was meant to be loud. The consequence was that the failed-read
+    // open left no trace anywhere: the string "read-failed" appeared nowhere in the middleware, so a gate that stood
+    // open because a profile read errored could not be counted at all.
+    //
+    // It reports now, and the paging rule is unchanged: the config cell above still pins that
+    // shouldAlertOnboardingGateOpen("read-failed") is false and that the reporter is never called for it. What the
+    // failed read gets is a log line naming its own reason, at the point the gate knows the answer is "unknown".
     const gate = source.slice(source.indexOf('if (pathname === "/jobs"'));
     const block = gate.slice(0, gate.indexOf("// 4a. Onboarding route guard:"));
-    expect(block).not.toContain('reportOnboardingGateOpen(request, "read-failed")');
+    const unknownAt = block.indexOf('if (state === "unknown")');
+    const reportAt = block.indexOf('reportOnboardingGateOpen(request, "read-failed")');
+    expect(unknownAt).toBeGreaterThan(-1);
+    expect(reportAt).toBeGreaterThan(unknownAt);
   });
 });

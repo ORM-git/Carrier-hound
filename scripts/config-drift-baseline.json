@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-26",
+  "generated": "2026-12-28",
   "files": {
     "netlify.toml": "b42bd3338db5ee53b7531363eb910a12e39cd8e870db199506387598ccbfe4fc",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
@@ -13,7 +13,7 @@
     ".github/workflows/demo-warmup.yml": "e599bcf67b907314bf28fc4452eb15d407007dd7e85664332766fd6fe941d17b",
     ".github/workflows/ingest.yml": "9ec1adacd447cd03ec3a55d6bff3ddbb3b993be177e3f47b462b51cce10ad543",
     ".github/workflows/ingest-cleanup-cron.yml": "796400841ea843b92eafa50c32ac2b691a359a737cf7cfa51740cee6aac1e7bc",
-    ".github/workflows/plan-regression.yml": "60e1cde0e388fc46a871fca81138d5c963a730f3fa9e8f08c8e08718ea2b7b69",
+    ".github/workflows/plan-regression.yml": "75cfd1f4a372306e709ac7d7e0daf282344123ce9973de427b01dd96b3079a8a",
     ".github/workflows/quality-advisory.yml": "52d876e98f668e2110e56876ae77e17be4ee3f526ffd5a2ad6ef2900cc71e7ab",
     ".github/workflows/retention-cron.yml": "7683c6e28e98c806693322ff70e4ef34d934cb8ee44bb6ad23964f9603e0a9cb",
     ".github/workflows/security-scan.yml": "b5a97f7a91078f04b8dcebc265ed503416833634f64585c904159719d9354ff4",
@@ -37,13 +37,13 @@
     ".github/workflows/radar-refresh-cron.yml": "1787ea2dfeaf1a2c5492a1cbe247646300c22ce57391a2a98280676987f1c077",
     ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
-    ".github/workflows/workflow-failure-alert.yml": "1c7e57269b19d10feee62812598c9d342c659145a902190a9780ff5d2557a52b",
+    ".github/workflows/workflow-failure-alert.yml": "2766b04597e7597e2332ba192187520b1371eafbd330f137fb61fb4eaeb83dea",
     ".github/workflows/dead-link-dry-run.yml": "1c8e146e29006dc8a81e53e2b6c60c29338f8a1fadc4a696c855bdd636b4b9b8",
     ".github/workflows/oracle-thin-once.yml": "fd48f6531d06f4e30359abebc0c44ede2d4b85810e779ee4f6c0a4b71a71aa96",
     ".github/workflows/enrich-worker.yml": "62dba94a5e64d4174d065378d1d6c7135713bd535e26597c6b4503321eeb2bc8",
     ".github/workflows/check-resume-reparse-parity.yml": "54cdc798de8c257a1ac918b1857b602e99b55424f769d37ecef31703c070c1b0",
-    ".github/workflows/payments-pack-pr.yml": "d9c764ecc33223e8342f4058d67d429ebb08bec79139807b4dc4a92c287331fd",
-    ".github/workflows/job-function-facets-refresh.yml": "dfcd05bd7141dd33fe8577aaec6aef78b88596a22e97e1b73475f5b288a2c891",
+    ".github/workflows/payments-pack-pr.yml": "e105a6bb989dd774066faab5f5172339f6bd2e8313dd8b97a5ac478014dce493",
+    ".github/workflows/job-function-facets-refresh.yml": "2f7e706b56aed6c9a962704b2eb14b575eaffc5300cb74b7f254d8739e8abc4d",
     ".github/workflows/job-function-taxonomy-guard.yml": "198d9bf97b2eef7da67b702e4fbdfb53fcc481edc7abbf016b35dc46687de88e",
     ".github/workflows/deploy-drift.yml": "eecdf25349f184e7c4818db9bc29418e27053f20cca97b3edf3f4c89ed1c875d",
     ".github/workflows/scheduler-probe.yml": "fdb5962317f3b9a1fd60d5fbcba09323615b931f401d1ad8967fbd90b0dac5fd"

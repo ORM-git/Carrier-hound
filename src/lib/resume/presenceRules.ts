@@ -10,7 +10,7 @@
  * store, so a user who uploaded at onboarding was scored by a resume the page told them they did not have.
  */
 
-export type ResumePresenceState = "confirmed" | "unconfirmed" | "none";
+export type ResumePresenceState = "confirmed" | "unconfirmed" | "none" | "failed";
 
 export interface OnboardingResumePresence {
   /** A file is on record for this user (the pointer row, or a parsed/failed profile row). */
@@ -31,14 +31,19 @@ export const NO_ONBOARDING_RESUME: OnboardingResumePresence = {
  * The state the job detail and the feed draw from. A resume uploaded at either door counts as a resume:
  * confirmed means "we have structured fields we score with", unconfirmed means "we have a file we could not
  * use", none means there is nothing on record.
+ *
+ * Row 409: failed means a store did not answer and the rest hold nothing we score with. It is not none: a reader whose
+ * read failed must not be told to upload a file they already have. Only a caller that passes `readFailed` can get it.
  */
 export function resumeStateFrom(
   candidateConfirmed: boolean,
-  onboarding: OnboardingResumePresence | null | undefined
+  onboarding: OnboardingResumePresence | null | undefined,
+  readFailed = false
 ): ResumePresenceState {
   if (candidateConfirmed) return "confirmed";
   const o = onboarding ?? NO_ONBOARDING_RESUME;
   if (o.usable) return "confirmed";
+  if (readFailed) return "failed";
   if (o.hasUpload) return "unconfirmed";
   return "none";
 }

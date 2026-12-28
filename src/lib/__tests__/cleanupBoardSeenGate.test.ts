@@ -113,6 +113,8 @@ describe("A: a cleanup that cannot apply the shield expires nothing", () => {
   it("flag off, no rpc: the old path still runs, unchanged", async () => {
     const result = await runJobCleanup(fakeClient(), { dryRun: false, skipUnseenCheck: true });
     expect(result.failures).toEqual([]);
+    // The read asked once: this fixture's first page is short, and a short page ends the set (26 Dec 2026).
+    expect(result.expiryPagesRead, "a short first page is one read").toBe(1);
     expect(result.markedExpired).toBe(1);
     expect(cleanupExitCode(result)).toBe(0);
   });

@@ -222,12 +222,13 @@ export function resolveDirectorWord(titleKey) {
 // with it, and is covered by scripts/test-job-function-word-categories.mjs.
 // ============================================================================
 
-export const JOB_FUNCTION_RULES_VERSION = "job-function-rules-2026-12-24.v1";
+export const JOB_FUNCTION_RULES_VERSION = "job-function-rules-2026-12-27.v1";
 
 const SOFTWARE = "Software/Internet/AI";
 const HR_ADMIN_LEGAL = "Human Resource/Administrative/Legal";
 const PRODUCTION = "Production/Manufacturing";
 const REAL_ESTATE = "Real Estate/Architecture";
+const CREATIVE = "Creative & Design";
 
 /** Words that mean "this is a software title" when they appear anywhere in a title. */
 export const SOFTWARE_WORDS =
@@ -365,6 +366,59 @@ export const COLLISION_RULES = [
     proof: "AI Business Strategy Associate",
   },
 ];
+
+/**
+ * An engineer or a designer is placed by the SUBJECT of the title (row 377). The role word alone decides nothing: a fire
+ * protection engineer is not software, and a fire alarm designer is not UI/UX Design. Order is precedence.
+ *
+ * Every section here holds a pill for that subject, or it is the section that SENIORITY_DOMAIN_RULES already uses.
+ * A subject that is not in this table moves nothing: a blank title stays blank, and the facet refresh counts it.
+ */
+export const SUBJECT_RULES = [
+  { id: "subject:fire-protection", when: /\bfire (protection|alarm|sprinkler|suppression|safety|(and|&) life safety)\b/, to: REAL_ESTATE, section: "Construction" },
+  { id: "subject:hardware-in-the-loop", when: /(\bhil\b|hardware.in.the.loop)/, to: "Electrical Engineering", section: "Testing" },
+  { id: "subject:aerospace", when: /\b(aerospace|avionics|spacecraft|rocket|propulsion)\b/, to: "Electrical Engineering", section: "Aerospace Engineering" },
+  { id: "subject:mechanical", when: MECHANICAL_WORDS, to: PRODUCTION, section: "Mechanical Design & Manufacturing" },
+  { id: "subject:electrical", when: /\belectrical\b/, to: "Electrical Engineering", section: "Electrical & Automation" },
+  { id: "subject:electronics", when: /\b(electronics|pcb|fpga|asic|rf)\b/, to: "Electrical Engineering", section: "Electronics & Hardware" },
+  { id: "subject:civil", when: /\b(civil|structural|construction)\b/, to: REAL_ESTATE, section: "Construction" },
+  { id: "subject:prototype", when: /\bprototyp(e|es|ing)\b/, to: PRODUCTION, section: "Mechanical Design & Manufacturing" },
+];
+
+const SUBJECT_ROLE = /\b(engineer|designer)\b/;
+
+/** Words that already say what an engineer or a designer does, or that the title is another job. */
+const OTHER_SUBJECT =
+  /(software|firmware|developer|programmer|full.?stack|back.?end|front.?end|devops|site reliability|cloud|cyber|machine learning|user experience|graphic|visual|motion|interior|landscape|brand|creative|fashion|instructional|recruit|\b(web|mobile|apps?|ai|ml|ux|ui|games?|sales|data(?! cent))\b)/;
+
+/**
+ * The subject rule for a title, or null. The subject has to stand beside the role word: in "HIL Engineer - Huracan Rocket
+ * Engine" it is HIL, and in "Accounts Engineer (Aerospace)" the bracket names a customer. Only a bare "Engineer, ..."
+ * takes its subject from the rest of the title.
+ */
+function subjectRule(tk) {
+  if (OTHER_SUBJECT.test(tk) || HEALTH_LICENSED_WORDS.test(tk) || LEGAL_WORDS.test(tk) || EDUCATION_WORDS.test(tk)) return null;
+  const part = tk.split(/\s[-\u2013\u2014|:]\s|[(),]/).map((p) => p.trim()).find((p) => SUBJECT_ROLE.test(p));
+  if (!part) return null;
+  const subject = BARE_ENGINEER.test(part) ? tk : part;
+  return SUBJECT_RULES.find((r) => r.when.test(subject)) ?? null;
+}
+
+/** An engineer or a designer in Software or Design with no word in this file to prove it. Counted, never moved. */
+export function isRoleWordOnly(titleKey, category) {
+  const tk = String(titleKey ?? "").toLowerCase();
+  if (!SUBJECT_ROLE.test(tk) || (category !== SOFTWARE && category !== CREATIVE)) return false;
+  return !OTHER_SUBJECT.test(tk) && !SOFTWARE_WORDS.test(tk) && !TECH_VOCABULARY.test(tk);
+}
+
+/** The same test as a filter on a read of public.jobs, so that Postgres can count these jobs. Its `\y` is the `\b` of JavaScript. */
+export function filterRoleWordOnly(query) {
+  const are = (re) => re.source.replaceAll("\\b", "\\y");
+  return [OTHER_SUBJECT, SOFTWARE_WORDS, TECH_VOCABULARY].reduce(
+    (q, re) => q.not("title", "imatch", are(re)),
+    query.in("job_function_category", [SOFTWARE, CREATIVE]).filter("title", "imatch", are(SUBJECT_ROLE)),
+  );
+}
 
 /** Seniority titles resolve by domain before the function word, because the function word can be the wrong domain. */
 export const SENIORITY_DOMAIN_RULES = [
@@ -505,6 +559,12 @@ export const BARE_ENGINEER = /^(sr\.? |senior |staff |principal |lead |jr\.? |ju
 export function decideJobFunction(titleKey, current = null) {
   const tk = String(titleKey ?? "").toLowerCase().trim();
   if (!tk) return { category: current, section: null, rule: "unchanged" };
+
+  // 0. the subject of an engineer or designer title, where the role word is all that can have decided it
+  if (current === null || current === SOFTWARE || current === CREATIVE) {
+    const r = subjectRule(tk);
+    if (r) return { category: r.to, section: r.section, rule: r.id };
+  }
 
   // 1. collision rules, scoped to the category the row is wrongly in
   for (const r of COLLISION_RULES) {

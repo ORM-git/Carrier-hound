@@ -259,6 +259,40 @@ describe("a rung starts without the rows the walk already served", () => {
     expectHonestPages(pages);
     expect(new Set(pages.flatMap((p) => p.ids)).size, render(pages)).toBe(rows.length);
   });
+
+  // Row 389. Newest first: 15 worldwide-remote rows that only the other-countries rung serves, then 30 Pune rows (every
+  // tenth is worldwide-remote too), then the worldwide-remote rows that the place rung serves.
+  describe.each([
+    { pick: "Finance", below: 40, saved: { locations: ["India"], country: "IN" } },
+    { pick: "Logistics/Supply Chain", below: 45, saved: { locations: ["India"], country: "IN" } },
+    { pick: "Electrical Engineering", below: 35, saved: {} },
+    { pick: "Production/Manufacturing", below: 30, saved: {} },
+  ])("$pick with a place", ({ pick, below, saved }) => {
+    const rows = Array.from({ length: 45 + below }, (_, i) => row(i, {
+      job_function_category: pick,
+      ...(i < 15 || i >= 45 ? { ...worldwide, location: "Remote" } : i % 10 === 0 ? { ...worldwide, location: "Remote, Pune" } : {}),
+    }));
+    let pages: Page[];
+    beforeEach(async () => {
+      process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
+      serve(rows, saved);
+      pages = await walk(`&location=Pune&jobFunctionCategory=${encodeURIComponent(pick)}`, { pageSize: 25, max: 6 });
+    });
+    afterEach(() => { delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED; });
+
+    it("serves no id twice in six pages, and serves every row", () => {
+      const ids = pages.flatMap((p) => p.ids);
+      expect({ served: ids.length, unique: new Set(ids).size }, render(pages)).toEqual({ served: rows.length, unique: rows.length });
+    });
+
+    it("closes honestly: the last page says there is no more and repeats nothing", () => {
+      const [before, last] = pages.slice(-2);
+      expect(last.hasNextPage, render(pages)).toBe(false);
+      expect(last.nextCursor).toBeNull();
+      expect(last.ids.length).toBeGreaterThan(0);
+      expect(last.ids.filter((id) => before.ids.includes(id))).toEqual([]);
+    });
+  });
 });
 
 // Row 215: Work model is read twice, once into the ranker and once into the query. "Open to remote: off" is saved as

@@ -38,6 +38,8 @@ let rows: Row[] = [];
 let evidenceRows: Array<{ source: string; board: string; completeness_reason: string; created_at: string }> = [];
 /** header.dataAsOf of the radar payload this run serves. The test owns it; nothing here reads the live site. */
 let radarDataAsOf: string | null = null;
+/** When set, the fake answers 500 for this path - so a sweep read can be made to throw for real. */
+let failPath: string | null = null;
 let requestedPaths: string[] = [];
 
 // One frozen instant for the whole file. Every fixture timestamp is derived from it, so a gap between building the
@@ -51,6 +53,24 @@ const hoursAgo = (h: number) => new Date(NOW - h * 60 * 60 * 1000).toISOString()
 const gapCycle = (id: string, h: number): Row[] => [
   { started_at: hoursAgo(h), finished_at: hoursAgo(h), status: "success", per_source_counts: { coverage: { cycle_id: id, shard_id: 0, expected_shards: 2 } } },
 ];
+/** A cycle that finished and had one board turned away by a bot challenge: a refusal, not a fault. */
+const wholeCycleWithRefusal = (id: string, h: number): Row[] =>
+  [0, 1].map((shard_id) => ({
+    started_at: hoursAgo(h),
+    finished_at: hoursAgo(h),
+    status: "success",
+    per_source_counts: {
+      "fixture-board": 0,
+      coverage: {
+        cycle_id: id,
+        shard_id,
+        expected_shards: 2,
+        blocked: [{ name: "fixture-refuser", type: "fixture-board", message: "refused the agent (HTTP 403)" }],
+      },
+      summary: { blocked: 1 },
+    },
+  }));
+
 /** A cycle that finished: both shards present. */
 const wholeCycle = (id: string, h: number): Row[] =>
   [0, 1].map((shard_id) => ({
@@ -109,6 +129,11 @@ beforeAll(async () => {
   server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     requestedPaths.push(url.pathname);
+    if (failPath && url.pathname === failPath) {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ message: "boom" }));
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" });
     if (url.pathname === "/api/radar") {
       res.end(JSON.stringify({ header: { dataAsOf: radarDataAsOf } }));
@@ -202,6 +227,8 @@ describe("scripts/check-source-health.ts exit codes", () => {
       const r = await runCli();
       expect(r.stdout).toContain("Source health is healthy; the configured source was visited inside the freshness window.");
       expect(r.stdout).not.toContain("::notice::source-health incomplete");
+      // A green run says nothing about reds: the classification only speaks when the run is red.
+      expect(r.stdout).not.toContain("[SOURCE-HEALTH-RED]");
       expect(r.code).toBe(0);
     },
     120_000
@@ -322,9 +349,110 @@ describe("scripts/check-source-health.ts exit codes", () => {
       expect(r.stdout).toContain(
         `::error::[DEAD-TARGET-ALERT] enabled target that failed on every attempt: ${target!.id} (greenhouse/${target!.target}) - 3 failed attempts`
       );
-      expect(r.code).toBe(1);
+      // A dead target is a retirement queue, not a sweep failure (agent decision, 28 Dec 2026): the alert stands, the code does not.
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("::notice::[SOURCE-HEALTH-QUEUE]");
       // The probe really ran: the stub answered 404 for this board, so the gate judged a dead board, not an empty read.
       expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+    },
+    120_000
+  );
+
+  it(
+    "a thrown sweep step still exits non-zero, so the gate can still go red",
+    async () => {
+      // The whole change is "red now means the sweep failed". If a thrown step did not reach a non-zero exit, that change
+      // would leave the pipeline unable to go red at all - strictly worse than a permanent red, which is at least
+      // visible. This drives the real path end to end: the ingest_runs read answers 500, the read throws, main() rejects,
+      // and the catch-all exits 2. It reds if anyone wraps that read in a catch that swallows.
+      failPath = "/rest/v1/ingest_runs";
+      try {
+        rows = [...wholeCycle("ok-new", 1)];
+        radarDataAsOf = hoursAgo(1);
+        const r = await runCli();
+        expect(r.code).toBe(2);
+        expect(r.stderr).toContain("[SOURCE-HEALTH-UNAVAILABLE]");
+        expect(r.stderr).toContain("ingest_runs query failed");
+        expect(r.stdout).not.toContain("Source health is healthy");
+      } finally {
+        failPath = null;
+      }
+    },
+    120_000
+  );
+
+  it(
+    "a bot-challenge refusal is named in a warning and the run is green",
+    async () => {
+      // The acceptance test for the 28 Dec 2026 agent decision: a green run must be possible with a refusal present. Before this,
+      // the gate pushed the blocked reading into degradedParts, so one board turned away by a WAF failed the whole run,
+      // and that run said "fault and work queue" about a sweep that had done its work.
+      rows = [...wholeCycleWithRefusal("ok-refused", 1), ...wholeCycleWithRefusal("ok-refused-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [];
+      const r = await runCli();
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("::warning::");
+      // Visible where a human looks, and invisible to the gate: the code is still the gate's.
+      expect(r.stdout).not.toContain("::error::");
+      expect(r.stdout).toContain("turned away by a bot challenge");
+      expect(r.stdout).toContain("fixture-refuser");
+      expect(r.stdout).not.toContain("[SOURCE-HEALTH-ALERT]");
+      expect(r.stdout).not.toContain("[SOURCE-HEALTH-RED]");
+    },
+    120_000
+  );
+
+  it(
+    "a dead target with a healthy sweep is a queue notice, and the run is green",
+    async () => {
+      // The eight-day lesson: the exit code is 1 whether the sweep broke or nine boards died, so the run itself has to
+      // say which. The names come from the gate's own list, never from a count of failures.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [0, 1, 2].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      const r = await runCli(404);
+      // Classified, not cleared: the code is the one the gate decided - green here, because the sweep passed - and the
+      // line names the board. A queue is a queue even when it is not red.
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("::notice::[SOURCE-HEALTH-QUEUE]");
+      expect(r.stdout).toContain(target!.id);
+      expect(r.stdout).not.toContain("[SOURCE-HEALTH-RED]");
+    },
+    120_000
+  );
+
+  it(
+    "a red with no named targets says it is a fault, and names no queue",
+    async () => {
+      // A shard failed and no board is dead: the reader must not be left to work out which red this is.
+      rows = [
+        { started_at: hoursAgo(1), finished_at: hoursAgo(1), status: "failed", per_source_counts: { coverage: { cycle_id: "new", shard_id: 0, expected_shards: 2 } } },
+        { started_at: hoursAgo(1), finished_at: hoursAgo(1), status: "success", per_source_counts: { coverage: { cycle_id: "new", shard_id: 1, expected_shards: 2 } } },
+        ...wholeCycle("ok-old", 2),
+      ];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [];
+      const r = await runCli();
+      expect(r.code).toBe(1);
+      expect(r.stdout).toContain("::notice::[SOURCE-HEALTH-RED] fault:");
+      expect(r.stdout).toContain("work queue: none - no enabled target failed every attempt in this window");
+      expect(r.stdout).toContain("Nothing here is a board to retire");
     },
     120_000
   );
@@ -398,7 +526,7 @@ describe("scripts/check-source-health.ts exit codes", () => {
   );
 
   it(
-    "a newly dead target still exits 1 when the alert cannot be delivered",
+    "a newly dead target does not change the code when the alert cannot be delivered",
     async () => {
       // What this pins: an undeliverable alert does not green a run that found a dead board.
       // The ordering is structural - the flag is set before the await - and no cell observes it, because the mail path
@@ -426,7 +554,8 @@ describe("scripts/check-source-health.ts exit codes", () => {
       const r = await runCli(404, "fixture-board", "http://127.0.0.1:1/apps-script");
       expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
       expect(r.stdout).toContain("alert email not sent (dispatch_failed)");
-      expect(r.code).toBe(1);
+      // An undeliverable alert does not turn a queue into a fault.
+      expect(r.code).toBe(0);
     },
     120_000
   );

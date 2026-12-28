@@ -43,8 +43,9 @@ import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSessi
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
-import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
+import { canonicalJobFunctionNames } from "@/lib/jobs/jobFunctionTaxonomy";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_LIST_SEPARATOR, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
+import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, splitYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -70,7 +71,7 @@ import {
 } from "@/lib/jobs/highVolumeEnrichment";
 import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
-import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { jobTypeOrClause, unknownWorkModelToken, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { rankByCompany } from "@/lib/jobs/companyOrder";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
@@ -122,6 +123,15 @@ type JobFunctionFilterReport =
   | "not-applied:unavailable";
 
 
+
+/** The first name in the job-function category list that the taxonomy does not have, in any case, or null. */
+function unknownJobFunctionCategoryName(raw: string | null): string | null {
+  if (!raw) return null;
+  const { categories } = canonicalJobFunctionNames();
+  // Not read through parseJobFunctionNames: it drops a value over its length cap, and that answered the unfiltered feed.
+  const names = raw.split(raw.includes(JOB_FUNCTION_LIST_SEPARATOR) ? JOB_FUNCTION_LIST_SEPARATOR : ",").map((name) => name.trim().replace(/\s+/g, " "));
+  return names.find((name) => name && name.toLowerCase() !== "all" && !categories.has(name.toLowerCase())) ?? null;
+}
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -241,6 +251,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (categoryResolution.kind === "unknown") {
       return NextResponse.json({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
     }
+    // Row 463: the same rule for the job-function category. An unknown one is a predicate that no row can match, so it
+    // answered an empty 200. It is refused and not resolved, because a guess is a mapping decision of the taxonomy owner.
+    const unknownJobFunctionCategory = unknownJobFunctionCategoryName(searchParams.get(JOB_FUNCTION_CATEGORY_PARAM));
+    if (unknownJobFunctionCategory) {
+      return NextResponse.json({ error: `Unknown job function category: ${unknownJobFunctionCategory}`, code: "UNKNOWN_JOB_FUNCTION_CATEGORY", category: unknownJobFunctionCategory, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
     // `countryCode` is a name this route used to ignore. The recommended route reads it first
@@ -256,11 +272,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const jobTypeParam = searchParams.get("jobType") || "";
     const dateParam = searchParams.get("datePosted") || searchParams.get("date") || "";
     const workModelParam = searchParams.get("workModel") || "";
+    // Row 464: workModelOrClause drops a token it does not know, and with no token left the route applied no clause and
+    // answered the whole feed. Refused by name, like an unknown category above.
+    const unknownWorkModel = unknownWorkModelToken(workModelParam);
+    if (unknownWorkModel) {
+      return NextResponse.json({ error: `Unknown work model: ${unknownWorkModel}`, code: "UNKNOWN_WORK_MODEL" }, { status: 400 });
+    }
     const experienceParam = searchParams.get("experience") || searchParams.get("exp") || "";
     const salaryMinParam = searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
     const companyParam = searchParams.get("company") || "";
-    const cursorParam = searchParams.get("cursor") || "";
+    const sentCursor = searchParams.get("cursor") || "";
+    // A cursor that cannot be read is no cursor, as on /api/jobs/recommended: the request goes on from its page number.
+    // It used to count as a cursor and hold no position, so the reader got page one again.
+    const cursorParam = decodeCursor(sentCursor) ? sentCursor : "";
     // `page` is an offset multiplier (see `from` below), so it has to stay an integer the offset can carry. Measured live
     // on 21 Dec: `page=999999999999999999999` made `from` a float (2.5e22) and the read answered a single row with
     // hasNextPage false - an answer nothing in the data supports. A page whose offset would not be a safe integer is past
@@ -272,8 +297,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A bare page number past the bound is refused, not served (22 Dec). Before this, page=2500 answered 503 after
     // 4.3s with nothing in hand - no rows, no cursor, no way forward - which is the worst of both: the reader waited and
     // then had nothing. A 400 that names the bound and the way forward is honest, and it costs no database read at all.
-    if (!cursorParam && page > MAX_OFFSET_PAGE) {
-      return NextResponse.json(
+    // The page number is an offset unless a cursor that can be read, or a session page, holds the position (row 512).
+    const offsetPastBound = !cursorParam && page > MAX_OFFSET_PAGE;
+    const refuseOffsetPastBound = () =>
+      NextResponse.json(
         {
           error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
           code: "OFFSET_PAGE_OUT_OF_RANGE",
@@ -287,7 +314,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         },
         { status: 400 }
       );
-    }
+    // A session's token can only be checked once the reader is known, so that request is asked again below.
+    if (offsetPastBound && !(sentCursor && req.headers.get(SESSION_HEADER))) return refuseOffsetPastBound();
     // `limit` is the parameter the public API and docs/privacy-smoke-checklist.md use (`?limit=5`); `pageSize` is the
     // internal one. Reading only `pageSize` meant every `?limit=N` was silently ignored and every caller got 25 rows -
     // measured live: `?limit=1` and `?limit=25` returned byte-identical 19,793-byte bodies. An explicit `pageSize` still
@@ -658,7 +686,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
       const formatted = {
         id: jobRow.id,
-        title: jobRow.title || "Untitled Position",
+        // The same cleaner the list rows use (2795/2848): this is the read the page swaps the tapped feed card with
+        // (service.ts:2713 -> page.tsx:3892-3901), so without it the title visibly changed from clean to raw as the
+        // detail loaded. Measured 25 Dec 2026 from the owner's screenshot of "Head of Global Marketing_MPIN".
+        title: jobRow.title ? cleanJobTitle(jobRow.title) : "Untitled Position",
         company: isPro && !isInactive ? (jobRow.company || "") : "Verified Employer",
         ...(isPro
           ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
@@ -777,6 +808,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
       ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
       : null;
+    // Row 393: a token that is no band was dropped, and with none left the unfiltered feed came back as if it applied.
+    const [unknownBand] = splitYearsBands(searchParams.get(YEARS_BANDS_PARAM)).rejected;
+    if (unknownBand && experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))) {
+      return NextResponse.json({ error: `Unknown years band: ${unknownBand}`, code: "UNKNOWN_YEARS_BAND" }, { status: 400 });
+    }
     if (yearsBandsExpr && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -829,10 +865,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // The keys are gated on their own variable (25 Dec 2026), not on the RPC's: this route never calls that RPC - it
     // filters the rows it already fetched - so gating the keys on it made a shipped filter inert while protecting
     // nothing.
-    // 26 Dec 2026: ON by default now. The shipped-OFF default is what left the control in the drawer doing nothing in
-    // production. And the second half of the old sentence was wrong: `CM_EXCLUDED_SKILLS_RPC` gates nothing at
-    // runtime - its only reader in the tree was the flag registry's own test - so it is gone from the registry and
-    // `CM_EXCLUDED_SKILLS_KEYS` is the one variable, and only an explicit 0/false turns the filter off.
+    // 27 Dec 2026: OFF unless `CM_EXCLUDED_SKILLS_KEYS` is exactly "1". It shipped ON when unset for one day, and that
+    // put the filter in front of every reader without anyone deciding it. `CM_EXCLUDED_SKILLS_RPC` gates nothing at
+    // runtime - no runtime code ever read it - and is gone from the registry, so this is the one variable.
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsKeysEnabled(getRuntimeEnv(EXCLUDED_SKILLS_KEYS_FLAG, cfEnv)) ? excludedParse.keys : [];
     // The throw that made this route answer 500 for any excludedSkills value on 14 Dec (ef04af16) was never
@@ -1258,6 +1293,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
         industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
       });
+      // Set before the arguments are built, so a pill with no other filter is bounded with the flag off too (row 419). The
+      // other picks keep the drop further down: their filters, or a session's ids, apply outside the function, after its limit.
+      if (jobFunctionRelation && !hasActiveFilter && !sessionKey && matchLeadsWithVerified()) verifiedOrderDropped = true;
       const boundedRelation = Boolean(jobFunctionRelation) && (!matchLeadsWithVerified() || skipVerifiedOrder);
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
@@ -1630,7 +1668,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     // Session page k: only the ids its signed continuation holds, under every current filter, in frozen order.
     let sessionServed: number | null = null;
-    const sessionToken = sessionKey && binding && cursorParam ? req.headers.get(SESSION_HEADER) : null;
+    const sessionToken = sessionKey && binding && sentCursor ? req.headers.get(SESSION_HEADER) : null;
     const sessionRead = sessionToken
       ? await readFeedPage({ token: sessionToken, binding: binding!, secret: sessionKey!, pageSize, now: Date.now() })
       : null;
@@ -1655,6 +1693,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         sessionServed = sessionRead.page;
       }
     }
+    if (offsetPastBound && sessionServed === null) return refuseOffsetPastBound();
 
     // Task 10: signed-in shared cache of the user-independent ranked rows (SIGNED_IN_SHARED_CACHE_ENABLED, OFF).
     // Every per-user field (matchScore, currency, masking) is computed below from these rows, hit or miss.
@@ -2446,10 +2485,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     // pageSize travels with the entry: the cache refuses to store a short page (owner, 13 Dec: "list rukna nhi chyiye").
+    // A page the route had to build on a fallback is not stored either (28 Dec 2026). `verifiedOrderDropped` means the
+    // strict verified-first read did not produce this page - it is date-ordered instead, by the timeout fallback or by
+    // the skip flag - and `relatedAppended` means it was topped up past the strict set. The rows are fine for the reader
+    // who asked for them; storing them would hand that fallback page to every other reader of the same query for its
+    // whole 120 s life, which is the one way a single degraded read becomes everybody's.
     if (!rowsCache.hit) {
-      const storeStarted = Date.now();
-      await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
-      dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - storeStarted);
+      if (verifiedOrderDropped || relatedAppended) {
+        dbTiming.rowsCacheState = "skipped-degraded";
+      } else {
+        const storeStarted = Date.now();
+        await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
+        dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - storeStarted);
+      }
     }
 
     // ---- Relaxation ladder (owner, 13 Dec) ---------------------------------------------------------------
@@ -2624,17 +2672,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const pageNumberWalk = pageNumberAnchor !== null || rungFrom > 0;
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
         let rungsWalked = 0;
-        // An EXACTLY EMPTY strict set is the one case where the rungs are walked cumulatively (main, 23 Dec 2026, from
-        // a live read: six filters set by the reader answered 200 with zero rows and no relaxation named). The walk below
-        // normally drops ONE filter per rung and moves on, which is right for a page that came up short: the page keeps
-        // the strict rows and each rung adds its own. It cannot fill a page that is empty because no SINGLE relaxation
-        // helps - the set is not exhausted there, it is one relaxation short - and the tail that would widen everything is
-        // gated to the keyset sort, so on the match sort such a set ended with nothing at all. So for an empty set each
-        // rung keeps the drops the rungs before it made and adds its own, in the ladder's order, geography still last.
-        const exactEmptyWalk = rows.length === 0 && !cursor && from === 0;
-        // Every planned rung is reachable on an empty set: there is no page to protect and the budget below still bounds
-        // the walk, so the cap that stops a short page from walking past the reader's filters twice does not apply.
-        const rungCap = exactEmptyWalk ? rungs.length : MAX_RUNGS_PER_PAGE;
+        // An EXACTLY EMPTY strict set reaches every planned rung (main, 23 Dec 2026): there is no page to protect and
+        // the budget below still bounds the walk, so the cap that stops a short page from walking past the reader's
+        // filters twice does not apply. What an empty set does NOT get is a cumulative walk. It had one for a few hours
+        // on 23 Dec, and the live read that asked for it is also what condemned it: a reader filtering Hospitality,
+        // Intern, Part-time, remote and past 24 hours was served a full-time SENIOR data manager under a divider
+        // reading "More jobs outside Hospitality" - three of the reader's filters had given way and the page named one.
+        // So each rung clears exactly one filter, and a page may relax at most one of the reader's "what" rungs
+        // (job type, level, category). An empty set whose nearest rows need two of them answers empty: the honest empty
+        // state, with the chips that produced it, rather than a page answering a different question.
+        const emptyStrictSet = rows.length === 0 && !cursor && from === 0;
+        const rungCap = emptyStrictSet ? rungs.length : MAX_RUNGS_PER_PAGE;
         for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
           if (Date.now() > ladderDeadline) {
             // The walk's own budget, not a rung's: it used to break here in silence, and on an empty page that is
@@ -2659,9 +2707,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // Cumulative on an empty set, one filter per rung and never mixed: the rung keeps what the rungs before it gave
           // way on and adds its own, so a set that needs two relaxations is reached in two labelled steps rather than
           // never. A short page keeps the one-filter-per-rung shape it was measured on.
-          filterBar = exactEmptyWalk
-            ? rungs.slice(0, i + 1).reduce((acc, r) => ({ ...acc, ...cleared[r] }), { ...strictFilterBar })
-            : { ...strictFilterBar, ...cleared[rung] };
+          // One filter per rung, never the rungs before it as well (main, 23 Dec 2026): cumulative clearing is what
+          // served the senior data manager to an intern. A row's provenance names the one filter it gave way on.
+          filterBar = { ...strictFilterBar, ...cleared[rung] };
           try {
             const need = pageSize - rows.length;
             // An eligibility read is filtered after the query, so a rung that fetches exactly the rows it needs comes
@@ -2716,11 +2764,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             for (const r of usable.slice(0, need)) {
               have.add(String(r.id));
               rows.push(r);
-              // A row from a cumulative step stands on every filter that gave way to reach it, in ladder order, so the
-              // card and the header name all of them rather than the last one.
+              // The one filter this row gave way on. Never a list: a row that misses two of the reader's filters is a
+              // different question, and the divider can only name what the row actually missed.
               tierProvenance.set(String(r.id), {
                 tier: i + 1,
-                relaxations: exactEmptyWalk ? rungs.slice(0, i + 1).map((r) => RUNG_RELAXATION[r]) : [RUNG_RELAXATION[rung]],
+                relaxations: [RUNG_RELAXATION[rung]],
               });
               ladderAdded++;
             }

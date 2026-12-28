@@ -1,3 +1,5 @@
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
+
 export type ApplicationStage = "saved" | "applied" | "interview" | "offer" | "rejected";
 
 export interface TrackedApplication {
@@ -16,6 +18,14 @@ export interface TrackedApplication {
   followUpAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * The stored title as a reader should see it. A row with a job id holds a copy of the posting's title, so it goes
+ * through the title rule. A row without one was typed by the reader in Add application, so it stays in their words.
+ */
+export function trackedTitle(app: Pick<TrackedApplication, "jobId" | "title">): string {
+  return app.jobId ? cleanJobTitle(app.title) : app.title;
 }
 
 export const STAGE_CONFIG: Record<

@@ -84,4 +84,49 @@ check('a stub body is not a description', () => {
   assert.equal(isStubDescription('a'.repeat(DESCRIPTION_STUB_FLOOR)), false);
 });
 
+// The floor belongs to the source (row 508). One flat floor made a real body of 380 characters look like a list snippet.
+const LIST_STUB = 's'.repeat(129);
+const body = (length: number) => 'b'.repeat(length);
+/** The two answers a caller joins: the stored text is not reused, and the fetched one is a description. */
+const replacesStored = (stored: string, fetched: string, floor?: number) =>
+  !reusableStoredBody({ description: stored }, null, floor) && !isStubDescription(fetched, null, floor);
+
+check('a short real body replaces a stored stub when the source floor is below its length', () => {
+  assert.equal(replacesStored(LIST_STUB, body(380), 300), true, '380 characters is a body for a source with a floor of 300');
+});
+
+check('a body under the source floor does not replace a stored stub', () => {
+  assert.equal(replacesStored(LIST_STUB, body(380), 500), false, '380 characters is a stub for a source with a floor of 500');
+  // 450 is over the default, so it is red for a rule that applies the default to every source.
+  assert.equal(replacesStored(LIST_STUB, body(450), 500), false, '450 characters is a stub for a source with a floor of 500');
+});
+
+check('a body equal to the list stub is a stub, whatever its length and the floor', () => {
+  assert.equal(isStubDescription(body(380), body(380), 100), true, 'longer than the floor, and still the list stub');
+  assert.equal(isStubDescription(body(900), ` ${body(900)} `), true, 'longer than the default, and still the list stub');
+});
+
+check('an empty body is a stub even when the floor is 0', () => {
+  for (const empty of ['', '   ', null, undefined]) assert.equal(isStubDescription(empty, null, 0), true, 'nothing is not a description');
+});
+
+check('a stored body is reused by the floor its caller passes', () => {
+  assert.equal(reusableStoredBody({ description: body(380) }, null, 300), true, 'over the source floor: reused');
+  assert.equal(reusableStoredBody({ description: body(450) }, null, 500), false, 'under the source floor: fetched again');
+});
+
+check('a stored body takes its priority from the floor its caller passes', () => {
+  assert.equal(detailPriority({ description: body(380) }, null, 300), 2, 'over the source floor: optional work');
+  assert.equal(detailPriority({ description: body(450) }, null, 500), 1, 'under the source floor: missing body');
+});
+
+check('a caller that passes no floor keeps the default of 400', () => {
+  assert.equal(replacesStored(LIST_STUB, body(399)), false, '399 characters is a stub');
+  assert.equal(replacesStored(LIST_STUB, body(400)), true, '400 characters is a body');
+  assert.equal(reusableStoredBody({ description: body(399) }), false);
+  assert.equal(reusableStoredBody({ description: body(400) }), true);
+  assert.equal(detailPriority({ description: body(399) }), 1);
+  assert.equal(detailPriority({ description: body(400) }), 2);
+});
+
 console.log(`${passed} detail fetch-order checks passed. Pure rules only, no network.`);

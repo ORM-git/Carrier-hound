@@ -16,9 +16,13 @@
 import {
   closeRunsGithubSaysAreOver,
   runIdFromCycleId,
+  runIdFromRowCoverage,
+  fireRunId,
+  fireRunAttempt,
   GITHUB_CLOSE_MIN_AGE_MINUTES,
   STALE_RUN_CLOSE_HOURS,
 } from './ingest';
+import { buildRunCoverage } from '../src/lib/observability/sourceHealth';
 
 let passed = 0;
 let failed = 0;
@@ -131,6 +135,73 @@ async function main() {
     const gh = fakeGithub({});
     const closed = await closeRunsGithubSaysAreOver(null, NOW, { repo: 'o/r', token: 't', fetchImpl: gh.impl });
     check('no client is a no-op, not a throw', closed === 0 && gh.asked.length === 0);
+  }
+
+  // 8. The row's own fire wins over the cycle id (27 Dec 2026).
+  //
+  // cycle_id is the CYCLE's id: buildRunCoverage keeps the previous fire's while the rotation has shards left, so one
+  // id spans about eleven fires over twenty-one hours. Asking GitHub about that id asks about the fire that OPENED the
+  // cycle - one that ended hours ago and is completed - so the row used to be closed with another fire's updated_at
+  // and a reason naming a run that had nothing to do with it. Measured on 26-27 Dec: eleven carry shards, one id.
+  {
+    const row = {
+      id: 'row-carry',
+      started_at: minutesAgo(120),
+      per_source_counts: { coverage: { cycle_id: '51901927082-1', github_run_id: '52026305813', shard_id: 11 } },
+    };
+    const { client, updates } = fakeIngestRuns([row]);
+    const gh = fakeGithub({
+      '52026305813': { status: 'completed', conclusion: 'success', updated_at: minutesAgo(119) },
+      '51901927082': { status: 'completed', conclusion: 'success', updated_at: minutesAgo(2000) },
+    });
+    const closed = await closeRunsGithubSaysAreOver(client, NOW, { tableKnown: true, repo: 'o/r', token: 't', fetchImpl: gh.impl });
+    check('the row is closed against its own fire, not the cycle it joined', gh.asked.length === 1 && gh.asked[0] === '52026305813', gh.asked);
+    check('so its finish time is its own fire\'s', updates[0]?.patch?.finished_at === minutesAgo(119), updates[0]?.patch?.finished_at);
+    check('and it still closes', closed === 1, closed);
+  }
+
+  // 9. The fallback is real: a row written before the field closes exactly as it always did.
+  {
+    const row = { id: 'row-old', started_at: minutesAgo(120), per_source_counts: { coverage: { cycle_id: '51601237496-1' } } };
+    const { client, updates } = fakeIngestRuns([row]);
+    const gh = fakeGithub({ '51601237496': { status: 'completed', conclusion: 'cancelled', updated_at: minutesAgo(119) } });
+    const closed = await closeRunsGithubSaysAreOver(client, NOW, { tableKnown: true, repo: 'o/r', token: 't', fetchImpl: gh.impl });
+    check('a row without the field still falls back to its cycle id', gh.asked.length === 1 && gh.asked[0] === '51601237496', gh.asked);
+    check('and closes as it did before the field existed', closed === 1 && updates[0]?.patch?.status === 'failed', { closed });
+  }
+
+  // 10. A malformed field is not a run id, and does not become one.
+  {
+    const row = {
+      id: 'row-junk',
+      started_at: minutesAgo(120),
+      per_source_counts: { coverage: { cycle_id: '51601237496-1', github_run_id: 'not-a-run-id' } },
+    };
+    const { client } = fakeIngestRuns([row]);
+    const gh = fakeGithub({ '51601237496': { status: 'completed', conclusion: 'cancelled', updated_at: minutesAgo(119) } });
+    await closeRunsGithubSaysAreOver(client, NOW, { tableKnown: true, repo: 'o/r', token: 't', fetchImpl: gh.impl });
+    check('a junk field is ignored and the cycle id is used', gh.asked[0] === '51601237496', gh.asked);
+    check('and the reader never returns junk as a run id', runIdFromRowCoverage(row as any) === null);
+  }
+
+  // 11. The writer puts the fire's own identity on the row, and invents nothing outside Actions.
+  {
+    const covered = buildRunCoverage({
+      cycleId: '51901927082-1', shardId: 11, totalShards: 12, isScheduledRun: true,
+      coveredShards: [11], shardStartedAt: '2026-12-27T00:19:28.000Z',
+      githubRunId: '52026305813', githubRunAttempt: '1',
+    });
+    check('the coverage names the fire beside the cycle it joined',
+      covered.github_run_id === '52026305813' && covered.cycle_id === '51901927082-1', covered);
+    check('and its attempt', covered.github_run_attempt === '1', covered.github_run_attempt);
+    const bare = buildRunCoverage({ cycleId: 'x-1', shardId: 0, totalShards: 12, isScheduledRun: true, coveredShards: [0] });
+    check('a run outside Actions carries no invented id', !('github_run_id' in bare) && !('github_run_attempt' in bare), bare);
+    check('the environment readers refuse anything that is not a run id',
+      fireRunId({ GITHUB_RUN_ID: '52026305813' } as any) === '52026305813' &&
+      fireRunId({ GITHUB_RUN_ID: 'local' } as any) === null &&
+      fireRunId({} as any) === null &&
+      fireRunAttempt({ GITHUB_RUN_ATTEMPT: '2' } as any) === '2' &&
+      fireRunAttempt({} as any) === null);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

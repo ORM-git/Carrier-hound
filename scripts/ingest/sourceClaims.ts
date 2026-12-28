@@ -41,6 +41,47 @@ export function sourceClaimsEnabled(env: Record<string, string | undefined> = pr
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
+/**
+ * The job type the degraded row is written under. cron_run_logs is read by job_type, so a chunk that fell back to
+ * today's crawl leaves a row the existing health read counts instead of a warning line in a log nobody opens.
+ */
+export const CLAIMS_DEGRADED_JOB_TYPE = 'ingest_source_claims';
+
+/** The smallest slice of the Supabase client this needs: one insert into one table. */
+export interface CronRunLogWriter {
+  from: (table: string) => {
+    insert: (row: Record<string, unknown>) => PromiseLike<{ error: { message?: string } | null }>;
+  };
+}
+
+/**
+ * Record that a claim call degraded and the run is proceeding unclaimed.
+ *
+ * A degraded claim is invisible by nature - the crawl succeeds, boards are fetched, the run looks healthy - so the
+ * warning line alone is not a signal: it lands in a run log nobody reads, and the run that looks healthy is exactly
+ * the one where nobody looks. Never throws: failing to record a degradation must not become one.
+ */
+export async function recordClaimsDegraded(
+  db: CronRunLogWriter | null,
+  info: { runId: string; boards: number; reason: string; startedAt?: string }
+): Promise<boolean> {
+  if (!db) return false;
+  const at = info.startedAt ?? new Date().toISOString();
+  try {
+    const { error } = await db.from('cron_run_logs').insert({
+      job_type: CLAIMS_DEGRADED_JOB_TYPE,
+      status: 'failed',
+      error_message: `source claims unavailable, ${info.boards} board(s) fetched unclaimed: ${info.reason}`.slice(0, 500),
+      started_at: at,
+      completed_at: new Date().toISOString(),
+      metadata: { lane: SOURCE_CLAIM_LANE, run_id: info.runId, boards: info.boards },
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 export interface ClaimResult {
   /** The boards this run may fetch. On a degraded call this is every id it asked for. */
   claimed: Set<string>;

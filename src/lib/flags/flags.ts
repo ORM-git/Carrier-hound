@@ -15,7 +15,7 @@
 
 /** "strict_true": only the exact string "true" turns it on (as the call sites do). */
 /** "truthy_words": true, 1, yes or on, case-insensitive after trim (AI_GLOBAL_DISABLE). */
-/** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_RPC, CM_PREFERRED_SKILLS_RANKING). */
+/** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_KEYS, CM_PREFERRED_SKILLS_RANKING). */
 /** "one_or_true": exactly "1" or "true" (the AI streaming flags). */
 /** "off_by_explicit_false": on unless the value is explicitly false-y. For behaviour that ships with the deploy. */
 export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true" | "off_by_explicit_false";
@@ -43,14 +43,6 @@ export interface FlagDefinition {
  */
 export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
   {
-    envVar: "CM_EXCLUDED_SKILLS_KEYS",
-    // 26 Dec 2026. The drawer shows the control either way, and a control we show and do not honour teaches the reader
-    // the site is broken. It shipped OFF behind `v === "1"`, so production ran with it inert while the name a dashboard
-    // showed (`CM_EXCLUDED_SKILLS_RPC`) was read by no runtime code at all - flipping that changed nothing. On when
-    // unset, and only an explicit 0/false turns it off.
-    reason: "ON unless explicitly off: a visible filter that does nothing is worse than no filter.",
-  },
-  {
     envVar: "TIER_CONTINUATION_ENABLED",
     // Owner, 13 Dec, on two screenshots of a filtered feed that ended: "khatam nhi hona chyiye ... ek engineering
     // catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho filters halki halki loose karte hue". The feed
@@ -64,6 +56,14 @@ export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
     // rendered, the client sent yearsBands, and both routes ignored it. `0`/`false`/`off`/`no` is the kill switch and
     // needs no deploy, which keeps it a flag rather than a constant.
     reason: "The corrected years-band behaviour is the default because the pair it reads is being backfilled; an explicit false/0/off/no turns it off without a code change (owner, 25 Dec).",
+  },
+  {
+    envVar: "SIGNED_IN_SHARED_CACHE_ENABLED",
+    // Owner, 28 Dec 2026: the signed-in row cache goes on before ad traffic. It goes on by deploying code rather than
+    // by editing the Pages env map, for the same reason as the guest demo below. The kill switch is false, 0, off or no,
+    // and it needs no deploy; any OTHER value leaves the cache on, including "1" and "TRUE", because the ship-on
+    // allowlist requires off_by_explicit_false. Set the variable to one of those four to stop it, not to "1".
+    reason: "The signed-in row cache is on when nothing is set, so the flip is a reviewed deploy; the kill switch is false/0/off/no, and any other value leaves it on (owner, 28 Dec 2026).",
   },
   {
     envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED",
@@ -137,8 +137,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/search: first pages (and their date-only cursors) of match-sort requests with an unindexed filter (job type, work model, location text, company, source, experience) skip the slow verified-first query and run in date order, then put verified rows first inside the returned window. Same as the existing timeout fallback, without the ~15 s wait. A verified row older than the window is no longer pulled to the top. OFF = verified-first query with the timeout fallback, as before." },
   { envVar: "SEARCH_ID_FIRST_PAGE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/search: the plain list query runs in two passes - pass 1 runs the identical filtered/ordered query selecting only id (index-only scan), pass 2 fetches the page's rows by id with the full column list and re-sorts them into the id order. Rows, order, cursor, hasNextPage and count are unchanged. For sparse filter shapes (e.g. country IN + job type + work model over ~489k rows) that would otherwise heap-fetch every candidate and hit the 15 s statement timeout. Never applies to multi-word keyword queries, the excluded-skills/industry RPC paths, stable-pagination session pages, or the eligibility-windowed branch. OFF = single 26-column query, as before." },
-  { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
+  { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
+    description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash. Ships ON through SHIP_ON_FLAGS since 28 Dec 2026 (owner: turn it on before ad traffic); false/0/off/no is the kill switch and needs no deploy. The rule is off_by_explicit_false, not strict_true, because the registry requires every ship-on flag to be switched off by an explicit value rather than by an unrecognised one." },
   { envVar: "LOCK_LOCATION_SALARY_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Owner decision 5 Dec: /api/jobs/search and /api/jobs/recommended withhold location and salary (location \"\", salary \"\", salary_display/salary_original null, comp_masked true) from guests and Free; Pro keeps real values (comp_masked false). OFF = payloads unchanged. Guest shared cache entries are keyed by this state." },
   { envVar: "JOB_FUNCTION_FILTER_V2_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
@@ -152,7 +152,7 @@ export const FLAGS: readonly FlagDefinition[] = [
   { envVar: "SALARY_MIN_NORMALIZED_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Min-salary filter in /api/jobs/search and /api/jobs/recommended compares USD-per-year against each row's own currency and period (static FX table). OFF = raw salary_min >= value, as before." },
   { envVar: "BOARD_SELF_HEAL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "Scheduled ingestion: per-board retry with backoff on transient errors, auto-quarantine after N consecutive failed runs, periodic re-probe. State is in ingest_runs.per_source_counts.coverage.board_health. One failing board never stops another." },
+    description: "Scheduled ingestion: per-board retry with backoff on transient errors, auto-quarantine after N consecutive failed runs, periodic re-probe. State is in ingest_runs.per_source_counts.coverage.board_health. One failing board never stops another. A quarantined skip writes no fetch-evidence row, so before enabling this, make that path record a visible skipped, quarantined evidence row (see the VISIBILITY TRAP note in src/lib/ingest/boardSelfHeal.ts) or coverage reports will read quarantined boards as never-read." },
   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
   { envVar: "SUPPLEMENTAL_JOB_FIELDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
@@ -175,8 +175,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
   { envVar: "RECOMMENDED_PLAIN_POOL_HEDGE", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended: after 900ms of an unresolved strict pool on an uncached anonymous first page, start the same plain read the timeout fallback would run. Strict retains priority and the hedge is aborted if strict answers. OFF = try plain only after strict times out. Enable only after a load check." },
-  { envVar: "CM_EXCLUDED_SKILLS_KEYS", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/search excludedSkills param: the route filters the rows it already fetched, so the keys are gated on their own variable and not on the RPC's. ON unless an explicit 0/false turns it off (26 Dec 2026): it shipped OFF behind strict_one, and production ran with the drawer's control doing nothing while CM_EXCLUDED_SKILLS_RPC - the name a dashboard showed - was read by no runtime code at all. That dead entry is removed; this is the one variable." },
+  { envVar: "CM_EXCLUDED_SKILLS_KEYS", rule: "strict_one", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/search and /api/jobs/recommended excludedSkills param: the route filters the rows it already fetched, so the keys are gated on their own variable and not on the RPC's. OFF unless the variable is exactly 1. It was ON when unset from 26 to 27 Dec 2026 (SHIP_ON_FLAGS plus off_by_explicit_false), and the served build filtered for everyone: a guest passing excludedSkills=[\"python\"] lost 5 of 25 rows and the page refilled, and a reader with saved excluded skills had a smaller feed with nobody having decided it. The #3796 agreement fix survives: one variable, and the capability surface reads the same function the routes read." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

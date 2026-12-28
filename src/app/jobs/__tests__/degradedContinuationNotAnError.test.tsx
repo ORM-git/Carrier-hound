@@ -4,7 +4,7 @@
 // state the answer named. A degraded read is a state the page already knows how to show - the notice above the list.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, io, page, range, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -89,6 +89,26 @@ describe("a degraded continuation", () => {
     // The tail keeps its generic line as the fallback copy; the notice above the list is what names the reason.
     expect(screen.queryByText(/Couldn't load more jobs/i)).not.toBeNull();
     // And nothing was reported to the error reporter: this is a state, not a bug.
+    expect(vi.mocked(reportClientError)).not.toHaveBeenCalled();
+  });
+  it("keeps the search cursor and rows when the next page hits its deadline", async () => {
+    h.user = USER;
+    h.transport = async ({ page: p }: any) => p >= 2
+      ? { ...page([], false), totalCount: null, isDegraded: true, error: "degraded", degradedReason: "deadline-search-unavailable", failureReason: "search-deadline" }
+      : page(range(1, 25).map((id) => fixtureJob(id)), true, 100, "search-cursor");
+    render(<JobsPage />);
+    await act(async () => { await flush(); });
+    const firstPage = document.querySelectorAll("[data-job-id]").length;
+    expect(firstPage).toBeGreaterThan(0);
+    await act(async () => {
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+      fire((el) => el.dataset.testid === "jobs-load-more-sentinel");
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe("This search took too long to load the next page. Try again.");
+    expect(document.querySelectorAll("[data-job-id]")).toHaveLength(firstPage);
+    expect(h.calls.at(-1)).toMatchObject({ cursor: "search-cursor" });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); await flush(); });
+    expect(h.calls.at(-1)).toMatchObject({ cursor: "search-cursor" });
     expect(vi.mocked(reportClientError)).not.toHaveBeenCalled();
   });
 });

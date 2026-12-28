@@ -42,6 +42,13 @@ describe("row 37: destination matrix (the label never implies a source that was 
     });
   }
   it("the job's source field is not an input: same URL, same answer whatever the source", () => {
+    // Arity is the mechanism, not the proof: the call that passes a source-shaped second argument is the behaviour,
+    // and it must answer exactly what the one-argument call answers (28 Dec).
+    const url = "https://boards.greenhouse.io/able/jobs/123";
+    const plain = classifyApplyDestination(url);
+    const withSource = (classifyApplyDestination as any)(url, { source: "rss", source_type: "rss" });
+    expect(withSource).toEqual(plain);
+    expect(plain.kind).toBe("employer_board");
     expect(classifyApplyDestination.length).toBe(1);
   });
   it("card and detail hide the unverified label (never rendered), as #1122 made them", () => {

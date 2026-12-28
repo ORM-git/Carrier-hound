@@ -27,6 +27,7 @@ import {
   TrackedApplication,
   ApplicationStage,
   KANBAN_STAGES,
+  trackedTitle,
 } from "@/lib/tracker/types";
 import {
   readTrackedApplications,
@@ -204,7 +205,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
   const liveCompany = (app: TrackedApplication): string =>
     (app.jobId ? jobRows[app.jobId]?.company : "") || app.company;
   const liveTitle = (app: TrackedApplication): string =>
-    (app.jobId ? jobRows[app.jobId]?.title : "") || app.title;
+    (app.jobId ? jobRows[app.jobId]?.title : "") || trackedTitle(app);
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, id: string) => {
@@ -1028,7 +1029,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
                 <h3 className="text-base font-bold text-[#0F172A]">
                   {activeNotesApp.company} Notes
                 </h3>
-                <p className="text-xs text-[#475569]">{activeNotesApp.title}</p>
+                <p className="text-xs text-[#475569]">{liveTitle(activeNotesApp)}</p>
               </div>
               <button
                 aria-label="Close notes"

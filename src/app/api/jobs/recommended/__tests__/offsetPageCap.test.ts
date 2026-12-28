@@ -1,14 +1,31 @@
 // A bare page number past MAX_OFFSET_PAGE is refused by /api/jobs/recommended exactly as /api/jobs/search refuses it
-// (26 Dec): same bound, same no-cursor condition, a 400 before any read. A request that carries a cursor is unaffected.
-import { describe, it, expect, vi, beforeAll } from "vitest";
+// (26 Dec): same bound, same no-cursor condition, a 400 before any read. A request with a cursor it can use is unaffected.
+import { afterEach, describe, it, expect, vi, beforeAll } from "vitest";
+import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { encodeCursor } from "@/lib/pagination/cursor";
+import { signFeedTailCursor, signRankedFeedCursor } from "@/lib/pagination/feedTailCursorSigning";
 
 const AUTH = { Authorization: "Bearer tok-in" };
 
+// Newest first already, so the stand-in only filters and cuts. `reads` counts every read of any table.
+const db = vi.hoisted(() => ({ jobs: [] as any[], reads: 0 }));
+
 vi.mock("@supabase/supabase-js", () => {
-  function from(_table: string) {
+  function from(table: string) {
+    const keeps: Array<(row: any) => boolean> = [];
+    let range: [number, number] = [0, Infinity];
+    const run = () => {
+      db.reads += 1;
+      const rows = table.startsWith("jobs") ? db.jobs.filter((row) => keeps.every((keep) => keep(row))) : [];
+      return { data: rows.slice(range[0], range[1] + 1), count: rows.length, error: null };
+    };
     const b: any = new Proxy({}, {
       get(_t, prop) {
-        if (prop === "then") return (res: any, rej: any) => Promise.resolve({ data: [], count: 0, error: null }).then(res, rej);
+        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "or") return (expr: string) => (keeps.push((row) => matchesPostgrestOr(expr, row)), b);
+        if (prop === "in") return (col: string, values: unknown[]) => (keeps.push((row) => values.includes(row[col])), b);
+        if (prop === "range") return (first: number, last: number) => ((range = [first, last]), b);
+        if (prop === "limit") return (n: number) => ((range = [0, n - 1]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
         return () => b;
       },
@@ -38,6 +55,18 @@ beforeAll(async () => {
   search = (await import("@/app/api/jobs/search/route")).GET;
 }, 60000);
 
+const SECRET = "service-role-fake";
+const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const at = (n: number) => new Date(Date.parse("2026-12-20T00:00:00Z") - n * 60000).toISOString();
+const ANCHOR = { at: at(5), id: uid(5) };
+const RANKED = { off: 25, pool: "0a1b2c3d", at: at(5), id: uid(5) };
+const job = (n: number) => ({
+  id: uid(n), title: `Engineer ${n}`, company: `Co ${n}`, company_id: `co_${n}`, category: "engineering", location: "Austin, United States",
+  country_code: "US", job_type: "full-time", remote: false, source: "greenhouse", source_type: "greenhouse", status: "active", is_active: true,
+  posted_at: at(n), created_at: at(n), first_seen_at: at(n), skills: [], top_keywords: [], description: "",
+});
+afterEach(() => { db.jobs = []; });
+
 const call = async (route: (r: Request) => Promise<Response>, path: string) => {
   const res = await route(new Request(`https://x.test${path}`, { headers: AUTH }));
   return { status: res.status, body: await res.json().catch(() => null) };
@@ -51,7 +80,10 @@ describe("the recommended route bounds a bare page number", () => {
     expect(refused.body?.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
     expect(refused.body?.maxPage).toBe(100);
 
-    const withCursor = await call(recommended, "/api/jobs/recommended?page=101&cursor=opaque");
+    // Row 512: this cursor was the text "opaque", which holds no position, so it hid an offset read. It is a real one now.
+    const cursor = await signFeedTailCursor(ANCHOR, SECRET);
+    const withCursor = await call(recommended, `/api/jobs/recommended?page=101&cursor=${encodeURIComponent(cursor)}`);
+    expect(withCursor.status).toBe(200);
     expect(withCursor.body?.code).not.toBe("OFFSET_PAGE_OUT_OF_RANGE");
   });
 });
@@ -75,4 +107,72 @@ describe("search and recommended hold one bound", () => {
     expect(recEdge.body?.code).not.toBe("OFFSET_PAGE_OUT_OF_RANGE");
     expect(searchEdge.body?.code).not.toBe("OFFSET_PAGE_OUT_OF_RANGE");
   });
+});
+
+// Row 512: the bound asked whether a cursor was sent, not whether it could be used, so any text beside a deep page
+// number went on to the deep offset read.
+describe("a cursor that cannot be used does not open the bound", () => {
+  const minted = async (): Promise<Record<string, string>> => ({
+    "text that is not a cursor": "not-a-cursor",
+    "a cursor with no signature": await signFeedTailCursor(ANCHOR, null),
+    "a cursor with an edited anchor": (await signFeedTailCursor(ANCHOR, SECRET)).replace(uid(5), uid(6)),
+    "a cursor of the search route": encodeCursor(ANCHOR.at, ANCHOR.id, { verified: true }),
+  });
+
+  it.each(["text that is not a cursor", "a cursor with no signature", "a cursor with an edited anchor", "a cursor of the search route"])(
+    "recommended refuses %s past the bound exactly as a bare page, with no read",
+    async (kind) => {
+      const bare = await call(recommended, "/api/jobs/recommended?page=2500");
+      db.reads = 0;
+      const refused = await call(recommended, `/api/jobs/recommended?page=2500&cursor=${encodeURIComponent((await minted())[kind])}`);
+      expect(refused.status).toBe(400);
+      expect(refused.body?.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
+      expect(refused.body).toEqual(bare.body);
+      expect(db.reads).toBe(0);
+    },
+  );
+
+  it("recommended refuses a ranked cursor only where the page number would still be an offset", async () => {
+    const cursor = encodeURIComponent(await signRankedFeedCursor(RANKED, SECRET));
+    expect((await call(recommended, `/api/jobs/recommended?page=101&cursor=${cursor}`)).status).toBe(200);
+    // sort=newest is paged by the database, which cannot use a ranked position.
+    expect((await call(recommended, `/api/jobs/recommended?page=101&sort=newest&cursor=${cursor}`)).body?.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
+  });
+
+  it.each([["no cursor", ""], ["a cursor that cannot be read", "&cursor=not-a-cursor"]])("both routes give one answer to %s past the bound", async (_name, cursor) => {
+    const [rec, sea] = await Promise.all([
+      call(recommended, `/api/jobs/recommended?page=2500${cursor}`),
+      call(search, `/api/jobs/search?page=2500${cursor}`),
+    ]);
+    expect([rec.status, sea.status]).toEqual([400, 400]);
+    expect(rec.body?.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
+    expect(rec.body?.maxPage).toBe(100);
+    expect(rec.body).toEqual(sea.body);
+  });
+
+  /** Pages one at a time with the last cursor, as the jobs page does. Every page must answer 200. */
+  const walk = async (extra: string, lastPage: number) => {
+    db.jobs = Array.from({ length: 330 }, (_, n) => job(n));
+    const pages: string[][] = [];
+    for (let cursor = ""; pages.length === 0 || (cursor && pages.length < lastPage); ) {
+      const page = pages.length + 1;
+      const { status, body } = await call(recommended, `/api/jobs/recommended?pageSize=3&page=${page}${extra}${cursor}`);
+      expect(status, `page ${page}`).toBe(200);
+      pages.push(body.jobs.map((row: any) => row.id));
+      cursor = body.nextCursor ? `&cursor=${encodeURIComponent(body.nextCursor)}` : "";
+    }
+    return pages;
+  };
+
+  it("a reader's newest-first walk on recommended goes past page 100, each job once", async () => {
+    const pages = await walk("&sort=newest", 130);
+    expect(pages).toHaveLength(110);
+    expect(pages.flat()).toEqual(db.jobs.map((row) => row.id));
+  }, 60000);
+
+  it("a reader's walk on the ranked feed is served past page 100", async () => {
+    const pages = await walk("", 105);
+    expect(pages).toHaveLength(105);
+    expect(pages.slice(100).every((ids) => ids.length === 3)).toBe(true);
+  }, 60000);
 });

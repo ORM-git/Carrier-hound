@@ -13,6 +13,16 @@ export interface LinkedInValidationResult {
 }
 
 const ALLOWED_HOSTS = new Set(["linkedin.com", "www.linkedin.com"]);
+/**
+ * LinkedIn serves the same profiles on country subdomains (in.linkedin.com in India, uk., de., ...), and a reader who
+ * copies their profile from the address bar pastes whichever one their session used. The field refused those as "URL
+ * must be on linkedin.com" although it is the same site and the same profile - the reader is then asked to hand-edit a
+ * URL that is already correct. A two-letter ISO label is the only shape accepted here, so nothing that merely ends in
+ * the domain gets in: linkedin.com.evil.example and evil.example both still fail the suffix test below.
+ */
+const COUNTRY_SUBDOMAIN_RE = /^[a-z]{2}\.linkedin\.com$/;
+const isAllowedLinkedInHost = (hostname: string): boolean =>
+  ALLOWED_HOSTS.has(hostname) || COUNTRY_SUBDOMAIN_RE.test(hostname);
 // LinkedIn public handles: letters, digits and hyphens (3-100 chars).
 const HANDLE_RE = /^[A-Za-z0-9-]{3,100}$/;
 
@@ -45,7 +55,7 @@ export function validateAndNormalizeLinkedInUrl(rawUrl: unknown): LinkedInValida
   if (parsed.username || parsed.password || parsed.port) {
     return { valid: false, error: "Please paste your plain LinkedIn profile URL." };
   }
-  if (!ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) {
+  if (!isAllowedLinkedInHost(parsed.hostname.toLowerCase())) {
     return { valid: false, error: "URL must be on linkedin.com." };
   }
 

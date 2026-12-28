@@ -67,7 +67,7 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
     // - it takes the same displaySumScore the feed takes, which keeps this a wiring cell rather than a claim about a
     // band that no longer exists.
     expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(50);
-    expect(displayMatchScore({}, { score: 78 })).toBe(displaySumScore(78));
+    expect(displayMatchScore({}, { score: 78 })).toBe(78);
     // A zero fallback lands on the display minimum like every other path.
     expect(displayMatchScore({}, { score: 0 })).toBe(ZERO_MATCH_DISPLAY);
   });

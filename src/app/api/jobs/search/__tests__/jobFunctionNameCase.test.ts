@@ -10,6 +10,7 @@
 // route has to send the definition's spelling to the column. A test of jobFunctionFilterArgs alone stays green if the
 // route stops reading its params through it, which is the wiring this pins.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { canonicalJobFunctionNames } from "@/lib/jobs/jobFunctionTaxonomy";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
 const state = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ vi.mock("@supabase/supabase-js", () => {
     const preds: Array<(r: any) => boolean> = [];
     const ins: Array<{ col: string; values: unknown[] }> = [];
     let limit: number | null = null;
+    let range: [number, number] | null = null;
     const orders: Array<{ col: string; asc: boolean }> = [];
     const record = { table, cols: "", ins, limit: null as number | null };
     const run = () => {
@@ -36,7 +38,8 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
-      if (limit !== null) data = data.slice(0, limit);
+      if (range !== null) data = data.slice(range[0], range[1] + 1);
+      else if (limit !== null) data = data.slice(0, limit);
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
@@ -56,7 +59,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "not") return (c: string, op: string, v: string) => (preds.push((r) => !(op === "ilike" && String(r[c] ?? "").toLowerCase().includes(v.replace(/^%|%$/g, "").toLowerCase()))), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
-        if (prop === "range") return (f: number, t: number) => ((limit = t - f + 1), b);
+        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), (limit = t - f + 1), b);
         if (prop === "limit") return (n: number) => ((limit = n), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
         return () => b;
@@ -184,9 +187,75 @@ describe("a job-function name answers the same in any case", () => {
     expect(read!.ins.find((i) => i.col === "job_function_section")!.values).toEqual(["Clinical & Regulatory"]);
   });
 
-  it("leaves a name the taxonomy does not know alone, so it still answers nothing rather than something", async () => {
+  it("refuses a name the taxonomy does not know, and reads nothing to answer it", async () => {
     const res = await get("pageSize=25&page=1&jobFunctionCategory=Astrology");
+    expect(res.status).toBe(400);
+    // Row 463: the status alone would pass a route that refused every unknown category with one generic message, and
+    // the status plus the code would pass a route that refused and then went on to read. Code, name, message and the
+    // absence of a job read are what make this the same refusal the five cells below assert.
+    const body: any = await res.json();
+    expect(body).toMatchObject({
+      code: "UNKNOWN_JOB_FUNCTION_CATEGORY",
+      category: "Astrology",
+      error: "Unknown job function category: Astrology",
+    });
+    expect(ids(body)).toEqual([]);
+    expect(state.reads.filter((r) => r.table.startsWith("jobs")), "and no job read runs").toEqual([]);
+  });
+});
+
+// Row 463: an unknown category answered 200 with an empty list, which reads as "no jobs match". The status and the named
+// value are asserted, because an empty list and a refusal both carry zero rows.
+describe("a category that the taxonomy does not have is refused by name", () => {
+  it.each([
+    ["on its own", "jobFunctionCategory=Engineering", "Engineering"],
+    ["on a later page", "jobFunctionCategory=Engineering&page=2", "Engineering"],
+    ["beside a real one", "jobFunctionCategory=Product,Engineering", "Engineering"],
+    ["over the length cap", `jobFunctionCategory=${"x".repeat(121)}`, "x".repeat(121)],
+    ["on an id lookup", `jobFunctionCategory=Engineering&id=${NURSE.id}`, "Engineering"],
+  ])("%s", async (_, qs, named) => {
+    const res = await get(qs);
+    const body: any = await res.json();
+    expect(res.status).toBe(400);
+    expect(body).toMatchObject({ code: "UNKNOWN_JOB_FUNCTION_CATEGORY", category: named, error: `Unknown job function category: ${named}` });
+    expect(state.reads.filter((r) => r.table.startsWith("jobs")), "and no job read runs").toEqual([]);
+  });
+
+  it("still answers the rows of a real category: Product, 20 rows", async () => {
+    const products = Array.from({ length: 20 }, (_, i) =>
+      mk(`00000000-0000-4000-8000-0000000003${String(i).padStart(2, "0")}`, {
+        title: `Product Manager ${i}`, category: "product", job_function_category: "Product", job_function_section: "Product Management",
+        company: `Co ${i}`, company_id: `co_p${i}`,
+      })
+    );
+    state.tables.jobs = [NURSE, SALES, ...products];
+    const res = await get("pageSize=20&jobFunctionCategory=Product");
     expect(res.status).toBe(200);
-    expect(ids(await res.json())).toEqual([]);
+    expect(ids(await res.json())).toEqual(products.map((p) => p.id));
+  });
+
+  it("refuses none of the taxonomy's own categories", async () => {
+    for (const name of canonicalJobFunctionNames().categories.values()) {
+      expect((await get(`jobFunctionCategory=${encodeURIComponent(name)}`)).status, name).toBe(200);
+    }
+  });
+
+  it("page 2 returns the second slice of the sorted category rows and shares no id with page 1", async () => {
+    const products = Array.from({ length: 12 }, (_, i) =>
+      mk(`00000000-0000-4000-8000-0000000004${String(i).padStart(2, "0")}`, {
+        title: `Product Manager ${i}`, category: "product", job_function_category: "Product", job_function_section: "Product Management",
+        company: `Co ${i}`, company_id: `co_p${i}`,
+        posted_at: new Date(NOW - i * 60_000).toISOString(),
+        created_at: new Date(NOW - i * 60_000).toISOString(),
+      })
+    );
+    state.tables.jobs = products;
+    state.tables.jobs_public = products;
+    const exp = products.map((p) => p.id);
+    const p1Ids = ((await (await get("pageSize=5&page=1&sortBy=newest&jobFunctionCategory=product")).json()).jobs || []).map((j: any) => String(j.id));
+    const p2Ids = ((await (await get("pageSize=5&page=2&sortBy=newest&jobFunctionCategory=product")).json()).jobs || []).map((j: any) => String(j.id));
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
   });
 });

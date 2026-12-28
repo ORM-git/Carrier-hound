@@ -61,4 +61,18 @@ describe("a 400 from the search route", () => {
     expect(res.invalidCategory).toBe("quantum-chef");
     expect(preview.froms).toEqual([]);
   });
+
+  it("keeps the empty card for a link with an unknown job-function category (row 463)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify({ code: "UNKNOWN_JOB_FUNCTION_CATEGORY", category: "Engineering" }), { status: 400 })
+    ));
+
+    const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest", jobFunctionCategory: "Engineering" });
+
+    // An error here would render the failure block, which tells the reader to try again.
+    expect(res.error).toBeUndefined();
+    expect(res.isDegraded).toBeFalsy();
+    expect(res.jobs).toEqual([]);
+    expect(preview.froms).toEqual([]);
+  });
 });

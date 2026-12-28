@@ -96,6 +96,12 @@ describe("cancelling an unconfirmed order", () => {
     state.rows = [{ id: "order-3", user_id: "u-reader", status: "paid" }];
     const res = await POST(request({ orderId: "order-3" }));
     expect(res.status).toBe(404);
+    // The 404 is the answer; the property is that nothing moved. The fixture answers a filterless update with no rows,
+    // so this cell passed whether or not the route scoped the write: the status alone cannot tell "refused" from
+    // "expired it and then reported the miss". The update the route issued is the evidence - one write, scoped to
+    // `created`, the only status this route may move (route.ts:77).
+    expect(state.updates).toHaveLength(1);
+    expect(state.updates[0].status, "the write is scoped to created rows, so a paid row cannot match it").toBe("created");
   });
 
   it("asks for a session", async () => {

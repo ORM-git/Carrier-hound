@@ -7,10 +7,11 @@
  */
 import { filterSignature, KEY_PREFIX } from "@/lib/checklist/sharedCacheContract";
 import { getRedis, type RedisAdapter } from "@/lib/cache/redis";
+import { isFlagEnabled } from "@/lib/flags/flags";
 
 export const MAX_AGE_SECONDS = 120;
 export type Tier = "guest" | "free" | "pro";
-export interface ResponseKeyInput { route: string; query: URLSearchParams; tier: Tier; countryScope: string; dataVersion: string; schemaVersion: string }
+export interface ResponseKeyInput { route: string; query: URLSearchParams; tier: Tier; countryScope: string; dataVersion: string; schemaVersion: string; environment?: string }
 interface StoredValue { schemaVersion: string; dataVersion: string; tier: Tier; storedAt: number; body: string; headers?: Record<string, string>; originRequestId?: string | null }
 
 const UNSAFE = /[:*?[\]\s]/;
@@ -31,9 +32,23 @@ export function countryScope(q: URLSearchParams): string {
   return /^[A-Z]{2}$/.test(c) ? c : c ? encodeURIComponent(c) : "all";
 }
 
+/**
+ * Which deployment wrote an entry (28 Dec 2026). A preview deployment and production must never share these keys: the
+ * rows a preview serves can be built from a branch's code, and serving them to production readers for 120 s is exactly
+ * the mixing the two environments are separated to prevent. The environment is taken from the branch the build ran on -
+ * `main` (or nothing) is production, anything else is that preview - so the key separates them without needing a
+ * second store. Existing entries, from before this part existed, simply miss once.
+ */
+export function environmentScope(branch: string | undefined | null): string {
+  const b = (branch || "").trim().toLowerCase();
+  if (!b || b === "main" || b === "production") return "prod";
+  const safe = b.replace(/[^a-z0-9-]/g, "-").slice(0, 24);
+  return safe ? `pv-${safe}` : "prod";
+}
+
 export function buildResponseKey(i: ResponseKeyInput): string {
   if (!["guest", "free", "pro"].includes(i.tier)) throw new Error("shared response cache: bad tier");
-  return [KEY_PREFIX, "resp", encodeURIComponent(i.route), `t-${i.tier}`, `c-${part("country", i.countryScope)}`,
+  return [KEY_PREFIX, "resp", encodeURIComponent(i.route), `t-${i.tier}`, `c-${part("country", i.countryScope)}`, `e-${part("environment", i.environment ?? "prod")}`,
     `dv-${part("dataVersion", i.dataVersion)}`, `sv-${part("schemaVersion", i.schemaVersion)}`, `q-${normaliseQuery(i.query)}`].join(":");
 }
 
@@ -91,7 +106,18 @@ export async function signedInRowsCache(
   // cache that misses were indistinguishable from outside, which is how a cache that has never served a hit survived a
   // day of investigation: the only trace was a db mark that looked the same either way.
   const say = opts.onState ?? (() => {});
-  if (env(SIGNED_IN_CACHE_FLAG) !== "true") {
+  // The flag is read through the registry, not off the raw string (28 Dec 2026): `SHIP_ON_FLAGS` is how this repo turns
+  // a flag on without editing the Pages env map, and a module that compares the variable itself cannot see that list -
+  // the cache stayed off with the flag named there, which is the same class of defect as a control that renders and a
+  // route that ignores it. An explicit value other than "true" is still the kill switch, and a value the registry does
+  // not know how to read falls back to the old comparison rather than throwing on a cache path.
+  let flagOn: boolean;
+  try {
+    flagOn = isFlagEnabled(SIGNED_IN_CACHE_FLAG, { [SIGNED_IN_CACHE_FLAG]: env(SIGNED_IN_CACHE_FLAG) });
+  } catch {
+    flagOn = env(SIGNED_IN_CACHE_FLAG) === "true";
+  }
+  if (!flagOn) {
     say("skipped-flag-off");
     return ROWS_PASS;
   }
@@ -118,7 +144,7 @@ export async function signedInRowsCache(
     }
     const now = opts.now ?? Date.now;
     const want = { tier: ctx.tier as Tier, dataVersion, schemaVersion: SEARCH_ROWS_SCHEMA_VERSION };
-    const key = buildResponseKey({ route: "/api/jobs/search", query, countryScope: countryScope(query), ...want });
+    const key = buildResponseKey({ route: "/api/jobs/search", query, countryScope: countryScope(query), environment: environmentScope(env("CF_PAGES_BRANCH")), ...want });
     const redis = opts.redis ?? getRedis({ url: env("UPSTASH_REDIS_REST_URL"), token: env("UPSTASH_REDIS_REST_TOKEN") });
     let hit: RowsEntry | null = null;
     try {

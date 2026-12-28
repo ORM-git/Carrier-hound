@@ -14,9 +14,10 @@
  */
 
 import type { CandidateProfile } from "@/lib/resume/types";
-import { parseResumeText, SKILLS_TAXONOMY } from "@/lib/resume/parser";
+import { parseResumeText, stripMarkdownForParsing, SKILLS_TAXONOMY } from "@/lib/resume/parser";
 import { stripControlChars, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { placeName as sharedPlaceName } from "@/lib/geo/placeName";
+import { findLocationLine } from "@/lib/resume/locationLine";
 
 export interface OnboardingResumeEducation {
   degree: string;
@@ -610,9 +611,6 @@ export function extractSectionSkills(lines: string[]): string[] {
   return items;
 }
 
-/** A place line: one to three title-cased segments ("Bangalore", "Bangalore, India", "Bengaluru, Karnataka, India"). */
-const LOCATION_SHAPE = /^[A-Z][A-Za-zÀ-ɏ .'-]{1,40}(?:,\s*[A-Z][A-Za-zÀ-ɏ .'-]{1,40}){0,2}$/;
-
 /**
  * A value counts as a location only when it names a place: the first segment has to be a city the geo registry
  * knows, or the whole value has to be a single country. A title-cased comma pair is not evidence of a place, and the
@@ -629,19 +627,11 @@ export function placeName(value: unknown): string | null {
 
 /** Location ("City, Region[, Country]") near the top and the headline right above it. */
 export function extractLocationAndHeadline(lines: string[]): { location: string | null; headline: string | null } {
-  for (let i = 0; i < Math.min(lines.length, 25); i++) {
-    const line = lines[i];
-    if (!LOCATION_SHAPE.test(line) || /\d/.test(line)) continue;
-    // Skip an institution line in an education section, e.g. "Indian Institute of Technology, Delhi".
-    if (/\b(university|institute|college|school|academy)\b/i.test(line)) continue;
-    // A skills, languages or employer line passes the shape; keep scanning for a line that names a place.
-    const place = placeName(line);
-    if (!place) continue;
-    const prev = i > 0 ? lines[i - 1] : "";
-    const headline = prev && isHeadlineCandidate(prev) ? cleanField(prev, PROFILE_LIMITS.titleChars) : null;
-    return { location: place, headline };
-  }
-  return { location: null, headline: null };
+  const found = findLocationLine(lines);
+  if (!found) return { location: null, headline: null };
+  const prev = found.index > 0 ? lines[found.index - 1] : "";
+  const headline = prev && isHeadlineCandidate(prev) ? cleanField(prev, PROFILE_LIMITS.titleChars) : null;
+  return { location: found.place, headline };
 }
 
 /**
@@ -888,7 +878,9 @@ export function extractResumeContact(text: string): { email: string; phone: stri
 /** Deterministic parse. Never throws; returns an empty profile on unreadable input. */
 export function parseResumeProfileRules(text: string, now: Date = new Date()): OnboardingResumeProfile {
   // Joined before anything reads them, so the timeline and education see the same whole words the skills do.
-  const lines = joinBrokenLines(toLines(text || ""));
+  // Markdown structure goes first, for the same reason parseResumeText strips it: a .md resume's markers are
+  // syntax, not content, and the timeline and skills must not read them as words.
+  const lines = joinBrokenLines(toLines(stripMarkdownForParsing(text || "")));
   if (lines.length === 0) return { ...EMPTY_RESUME_PROFILE };
 
   let base: CandidateProfile | null = null;

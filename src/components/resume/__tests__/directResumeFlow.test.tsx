@@ -21,11 +21,15 @@ beforeEach(()=>{h.profile=null;h.pro=true;h.user={id:'u'};h.push.mockReset();h.r
 afterEach(cleanup);
 describe('an unconfirmed upload cannot be lost without a word',()=>{
  const leave=()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;};
- it('asks before leaving the review screen while the parse is unconfirmed',async()=>{
+ it('asks before the page unloads while the parse is unconfirmed',async({onTestFinished})=>{
+  const added=vi.spyOn(window,'addEventListener');
+  onTestFinished(()=>added.mockRestore());
   h.extract.mockResolvedValue('Resume text with enough content for a real extraction to proceed successfully');
   h.parse.mockReturnValue({profile:{...empty,name:'Real Test'}});
   render(<Upload selectedFile={new File(['resume'],'resume.txt',{type:'text/plain'})} reviewOnly isPro/>);
   await screen.findByText('Review resume details');
+  // The text and the listener land at different times: a passive effect arms it, and a busy runner flushes that late.
+  await waitFor(()=>expect(added.mock.calls.some(([type])=>type==='beforeunload'),'the review screen registered no beforeunload listener').toBe(true));
   expect(leave()).toBe(true);
  });
  it('does not ask once the reader has saved',async()=>{

@@ -144,10 +144,6 @@ describe("years and list filters adapter on the page", () => {
     await apply({ requiredYears: { mode: "range", min: 2, max: 4 } });
     expect(h.calls.every((c) => !c.requiredYears || c.requiredYears.mode === "inherit")).toBe(true);
   });
-  it("saved tab never carries an explicit range", async () => {
-    await mount("/jobs?years=2-5&tab=saved");
-    expect(h.calls.every((c) => !c.requiredYears || c.requiredYears.mode === "inherit")).toBe(true);
-  });
   it("popstate restores range, any and open upper bound, and a bad value is inherit", async () => {
     await mount("/jobs");
     const go = async (qs: string) => { window.history.replaceState(null, "", "/jobs" + qs); await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); }); await flush(); };

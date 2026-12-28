@@ -94,8 +94,10 @@ it("signed-in phone: no Preferences row; Filters opens the filter sheet, not the
   render(<JobsPage />);
   await flush(10);
   expect(screen.queryByText("Recommended uses your saved preferences")).toBeNull();
-  // Saved roles + employment types: 2 counted preferences on the Filters badge.
-  expect(within(screen.getByTestId("mobile-reference-filters")).getByText("2")).toBeTruthy();
+  // The badge counts the filters the button's own sheet applies, not the saved preferences (23 Dec, live walk: a
+  // reader with a filter applied and saved preferences saw the wrong number, and a reader with only saved preferences
+  // saw a count for a sheet that had nothing applied). Nothing is applied here, so there is no count.
+  expect(within(screen.getByTestId("mobile-reference-filters")).queryByText(/^\d+$/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
   await flush();
   // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not. The preferences
@@ -103,6 +105,11 @@ it("signed-in phone: no Preferences row; Filters opens the filter sheet, not the
   // Preferences keeps its own entry through the saved-summary row's Edit.
   const dialog = screen.getByRole("dialog", { name: "Filter positions" });
   expect(within(dialog).queryByText(/Update saves these to your account/)).toBeNull();
+  // The strip still renders for this reader, and not because of the badge: its labels are built from the saved
+  // preferences (`active-saved-filter-label`), which this reader has, so "Active: ..." is on the page whether or not
+  // the badge counts anything. Its whole purpose on a phone is to be hidden, which is what is pinned here. (The cell
+  // first claimed the strip would be absent once the badge stopped counting saved preferences; that is not true of
+  // today's JobFilterBar, whose strip does not depend on the badge's number.)
   expect(screen.getByTestId("active-filters-strip").className.split(/\s+/)).toEqual(expect.arrayContaining(["hidden", "md:flex"]));
 });
 

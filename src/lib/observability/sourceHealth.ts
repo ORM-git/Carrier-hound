@@ -18,6 +18,18 @@ export interface IngestRunCoverage {
    *  so its cycle is complete with two rows. Absent means the cycle claims every id in
    *  0..expected_shards-1 (a full run). */
   covered_shards?: number[] | null;
+  /** Shard ids this cycle's fires recorded as FINISHED - `shard_progress.complete: true` on the row the fire wrote when
+   *  it ended. This is the set the counter is derived from: a fire that set out to cover a shard and stopped on the
+   *  deadline has covered it and has not finished it, and only one of those two facts is coverage (28 Dec 2026). */
+  completed_shards?: number[] | null;
+  /** `completed_shards.length`, written so a reader does not have to count it. */
+  shards_completed?: number | null;
+  /** Where the visit stopped, written by the fire that ran the shard. `complete` is the only field in the row that says
+   *  a shard finished its slice, and it is what `completed_shards` is built from. */
+  shard_progress?: { complete?: boolean | null; [key: string]: unknown } | null;
+  /** Set on the row that OPENED a new cycle when the cycle before it closed with shards that never finished. The
+   *  counter resets per cycle, and without this the reset would be the only trace of a cycle that never got there. */
+  cycle_closed_incomplete?: boolean | null;
   /** When this shard started. A cycle's start is the earliest of these in it, not a guess. */
   shard_started_at?: string | null;
   /** The machine's shard count for this cycle, which is what the freshness number is measured against. */
@@ -33,6 +45,15 @@ export interface IngestRunCoverage {
   /** Set on the row a run writes when it STARTS (status "running", finished_at null). Such a row is not evidence
    *  that a shard reported and must never be counted as one; it is skipped by every evaluator below. */
   in_flight?: boolean;
+  /**
+   * The GitHub run that wrote this row (27 Dec 2026). `cycle_id` is the CYCLE's id, which spans about eleven fires,
+   * so before this field nothing on a row named the fire that produced it - a search for a run id found nothing, and
+   * two readers treated the cycle id as a fire id. Null on every row written before this field existed, and on a run
+   * outside GitHub Actions; a reader must fall back to `cycle_id` for those.
+   */
+  github_run_id?: string | null;
+  /** The attempt of that run, so a re-run is distinguishable from the fire it replaced. */
+  github_run_attempt?: string | null;
 }
 
 /** A row a run wrote when it started and has not finished: not a completed shard, not a failed one. */
@@ -80,11 +101,25 @@ export interface RunCoverageInput {
   /** When this fire started, for the completion estimate. Absent leaves the estimate null rather than invented. */
   shardStartedAt?: string | null;
   /**
-   * The coverage the previous fire wrote, when the caller has it. A fire continues that fire's cycle if it covers a
-   * shard the cycle has not covered yet; otherwise it starts a new one. Without this every fire carries its own run
-   * id as the cycle id and recomputes "11 remaining", so the counter and the completion estimate never advance.
+   * What the previous fires of this cycle recorded, when the caller has read it. A fire continues that cycle if it
+   * covers a shard the cycle has not covered yet; otherwise it starts a new one. Without this every fire carries its
+   * own run id as the cycle id and recomputes "11 remaining", so the counter and the completion estimate never
+   * advance. Read with `readCycleProgress`, which also keeps other lanes' cycles out.
    */
-  previousCoverage?: IngestRunCoverage | null;
+  previousCycle?: CycleProgress | null;
+  /**
+   * Whether THIS fire's shard finished its slice, as the fire recorded it in `shard_progress.complete`. Null or absent
+   * on the row a run writes when it starts, because nothing has finished yet - a different statement from "it finished
+   * and did not complete", which is false.
+   */
+  shardComplete?: boolean | null;
+  /**
+   * The GitHub run writing this row (27 Dec 2026). Not the cycle id: the cycle spans about eleven fires, so this is the
+   * only field that says which fire a row belongs to. Absent outside Actions, and never invented.
+   */
+  githubRunId?: string | null;
+  /** The attempt of that run, when the caller knows it. */
+  githubRunAttempt?: string | null;
 }
 
 function coverageTiming(startedAt: string | null | undefined, expected: number, covered: number) {
@@ -101,6 +136,12 @@ function coverageTiming(startedAt: string | null | undefined, expected: number, 
  *  run) declares that subset, so the cycle is judged complete against what it set out to do rather
  *  than against the whole shard count it never claimed. */
 export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
+  // The fire's own identity, carried on every row it writes (27 Dec 2026). Absent outside GitHub Actions, and absent
+  // on rows written before this field - which is why every reader of it falls back rather than trusting it.
+  const fire = {
+    ...(input.githubRunId ? { github_run_id: input.githubRunId } : {}),
+    ...(input.githubRunAttempt ? { github_run_attempt: input.githubRunAttempt } : {}),
+  };
   const total = typeof input.totalShards === "number" && input.totalShards > 0 ? input.totalShards : null;
   const declared = normalizeShardIds(input.coveredShards).filter((id) => total === null || id < total);
   // expected_shards stays this run's own claim (a light run claims its subset); total_shards_in_cycle is the
@@ -110,28 +151,57 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   // Continue the previous fire's cycle when this fire adds a shard it has not covered. Owner, 14 Dec: the shard-8 and
   // shard-9 fires both said "11 remaining" because the cycle id was `<run_id>-1`, so the counter could never show a
   // cycle advancing and the completion estimate was per-fire arithmetic that never moved.
-  const previous = input.previousCoverage ?? null;
-  const previousCovered = previous ? normalizeShardIds(previous.covered_shards ?? []) : [];
+  //
+  // What continues a cycle and what counts as covered are two different questions, and until 28 Dec 2026 this answered
+  // both with the declared set. `covered_shards` stays what the cycle's fires SET OUT to cover - it is the set the
+  // health gate judges a cycle's expected shards against, so it keeps that meaning - while the counter is now built
+  // from `shard_progress.complete`. A fire that set out to cover a shard and stopped on the deadline covered it and did
+  // not finish it, and only the second of those is coverage. With every fire ending at 101-105 minutes the old counter
+  // reached "0 remaining" on a cycle in which no shard had finished, which is the one reading a coverage number must
+  // never give.
+  const previous = input.previousCycle ?? null;
+  const previousAttempted = previous ? normalizeShardIds(previous.attempted) : [];
+  const previousCompleted = previous ? normalizeShardIds(previous.completed) : [];
   const continuesCycle =
-    isSameCycleScheme(previous, cycleShards) &&
-    previousCovered.length > 0 &&
-    previousCovered.length < cycleShards &&
+    previous !== null &&
+    previousAttempted.length > 0 &&
+    previousAttempted.length < cycleShards &&
     declared.length > 0 &&
-    declared.every((id) => !previousCovered.includes(id));
-  const cycleId = continuesCycle ? (previous as IngestRunCoverage).cycle_id : input.cycleId;
-  const accumulated = continuesCycle ? normalizeShardIds([...previousCovered, ...declared]) : declared;
+    declared.every((id) => !previousAttempted.includes(id));
+  const cycleId = continuesCycle ? previous!.cycleId : input.cycleId;
+  const accumulated = continuesCycle ? normalizeShardIds([...previousAttempted, ...declared]) : declared;
+  // A shard counts as covered only when its own run said it finished. A start row carries no `shardComplete`, because
+  // the fire has not finished anything yet.
+  const completed = continuesCycle
+    ? normalizeShardIds([...previousCompleted, ...(input.shardComplete === true ? declared : [])])
+    : input.shardComplete === true ? declared : [];
+  // A cycle that closed with shards still unfinished says so on the row that opened the next one: the counter resets
+  // per cycle by design, and without this the reset would be the only trace of a cycle that never got there.
+  const closedIncomplete =
+    previous !== null &&
+    !continuesCycle &&
+    previousAttempted.length >= cycleShards &&
+    previousCompleted.length < cycleShards;
   if (declared.length === 0) {
+    // A full run is its own claim over every shard of its cycle, so its row counts them all unless the run says it
+    // stopped short. There is no carry to be honest about here: no other row wrote shards for this cycle.
+    const full = input.shardComplete === false ? [] : Array.from({ length: cycleShards }, (_, i) => i);
     return {
+      ...fire,
       cycle_id: cycleId,
       shard_id: input.shardId ?? 0,
       shard_source: input.shardSource ?? null,
       expected_shards: cycleShards,
       total_shards_in_cycle: cycleShards,
       shard_started_at: input.shardStartedAt ?? null,
-      ...coverageTiming(input.shardStartedAt, cycleShards, cycleShards),  // a full run covers every shard it claims
+      completed_shards: full,
+      shards_completed: full.length,
+      ...(closedIncomplete ? { cycle_closed_incomplete: true } : {}),
+      ...coverageTiming(input.shardStartedAt, cycleShards, full.length),
     };
   }
   return {
+    ...fire,
     cycle_id: cycleId,
     shard_id: input.shardId ?? declared[0],
     shard_source: input.shardSource ?? null,
@@ -139,13 +209,17 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
     covered_shards: accumulated,
     total_shards_in_cycle: cycleShards,
     shard_started_at: input.shardStartedAt ?? null,
-    ...coverageTiming(input.shardStartedAt, cycleShards, accumulated.length),
+    completed_shards: completed,
+    shards_completed: completed.length,
+    ...(closedIncomplete ? { cycle_closed_incomplete: true } : {}),
+    ...coverageTiming(input.shardStartedAt, cycleShards, completed.length),
   };
 }
 
-/** How many earlier rows the predecessor read looks through. Two lanes interleave at most one row per fire, so a
- *  page of ten is several cycles of slack; the read stays one small query. */
-const PREVIOUS_COVERAGE_PAGE = 10;
+/** How many earlier rows the cycle read looks through. One cycle is twelve fires, the two lanes interleave at most one
+ *  row per fire, and the read walks back through the newest cycle only, so two cycles plus slack is 30; 40 keeps it a
+ *  single small page rather than a scan. */
+const CYCLE_PROGRESS_PAGE = 40;
 
 /** The cycle id the Python pipeline mints for its own rows (`<run_id>-python`, scripts/scraper/run_ingestion.py). */
 const PYTHON_LANE_CYCLE = /-python$/i;
@@ -172,11 +246,11 @@ export function isSameCycleScheme(coverage: IngestRunCoverage | null | undefined
 }
 
 /**
- * The coverage the previous fire wrote, so this fire can continue its cycle instead of starting a new one.
+ * What the previous fires of this cycle recorded: which shards they set out to cover, and which of them finished.
  *
  * Owner, 14 Dec: the shard-8 fire and the shard-9 fire that followed each reported `shards_remaining: 11`, because the
  * cycle id is `<run_id>-1` - every fire looked like the first of a brand new cycle. The rotation was right; the counter
- * could not see across fires. One row read at start and at finish is cheaper than a counter nobody can trust.
+ * could not see across fires. One small read at start and at finish is cheaper than a counter nobody can trust.
  *
  * Owner, 15 Dec: that first fix still read the newest row by `started_at`, and at finish the newest row is the fire's
  * OWN start row - the one it wrote with `in_flight: true` before it did any work. Its `covered_shards` already holds
@@ -184,27 +258,55 @@ export function isSameCycleScheme(coverage: IngestRunCoverage | null | undefined
  * remaining". The two fires after that merge show it in production: 696060fc (21:08Z, cycle 49393052399-1, covered
  * [11]) and 1a0ee361 (00:08Z, cycle 49426091074-1, covered [0]). `beforeStartedAt` is this run's own start, and the
  * read takes rows strictly earlier than it: a fire sees its predecessor and never itself.
+ *
+ * 28 Dec: it returns the whole cycle, not one row's coverage, because the counter is now built from what each of the
+ * cycle's runs recorded about its own shard. `attempted` is what the cycle set out to cover, which decides whether a
+ * fire continues it; `completed` is the shards whose run recorded `shard_progress.complete: true`, which is the only
+ * thing that counts as coverage. A cycle is anchored on the newest same-scheme row and walked back while the cycle id
+ * matches, so the previous cycle's completions can never be counted into this one.
  */
-export async function readPreviousRunCoverage(
+export interface CycleProgress {
+  /** The cycle id of the newest same-scheme row: the cycle this fire would continue. */
+  cycleId: string;
+  /** Shards the cycle's fires declared, whether or not they finished. */
+  attempted: number[];
+  /** Shards whose own run recorded that it finished its slice. */
+  completed: number[];
+}
+
+export async function readCycleProgress(
   supabase: any,
   beforeStartedAt: string | null | undefined,
   cycleShards: number
-): Promise<IngestRunCoverage | null> {
+): Promise<CycleProgress | null> {
   if (!supabase) return null;
   try {
     let query = supabase
       .from('ingest_runs')
       .select('per_source_counts')
       .order('started_at', { ascending: false })
-      .limit(PREVIOUS_COVERAGE_PAGE);
+      .limit(CYCLE_PROGRESS_PAGE);
     if (beforeStartedAt) query = query.lt('started_at', beforeStartedAt);
     const { data } = await query;
     const rows: any[] = Array.isArray(data) ? data : data ? [data] : [];
-    for (const run of rows) {
-      const coverage = run?.per_source_counts?.coverage;
-      if (isSameCycleScheme(coverage, cycleShards)) return coverage as IngestRunCoverage;
+    const sameScheme = rows
+      .map((run) => run?.per_source_counts?.coverage)
+      .filter((cov) => isSameCycleScheme(cov, cycleShards)) as IngestRunCoverage[];
+    const anchor = sameScheme[0];
+    if (!anchor) return null;
+    const cycleId = String(anchor.cycle_id);
+    const attempted: number[] = [];
+    const completed: number[] = [];
+    for (const cov of sameScheme) {
+      if (String(cov.cycle_id) !== cycleId) continue;
+      const shard = typeof cov.shard_id === 'number' ? cov.shard_id : null;
+      const declared = normalizeShardIds(cov.covered_shards);
+      attempted.push(...(declared.length > 0 ? declared : shard !== null ? [shard] : []));
+      // The row's own record of whether its shard finished. A row written before `shard_progress` existed cannot say,
+      // and an absent record is not a completion.
+      if (shard !== null && cov.shard_progress?.complete === true) completed.push(shard);
     }
-    return null;
+    return { cycleId, attempted: normalizeShardIds(attempted), completed: normalizeShardIds(completed) };
   } catch {
     return null;
   }
@@ -284,6 +386,11 @@ export interface IngestRunSnapshot {
   coverage?: IngestRunCoverage | null;
   per_source_counts?: unknown;
   /**
+   * The row's `error`, read so a run written before the watchdog marker existed can still be recognised (27 Dec 2026).
+   * The watchdog's note is the only trace those rows carry.
+   */
+  error?: string | null;
+  /**
    * The boards a run lost, on their own column since migration 20261221a. `[]` means the run answered and lost none;
    * null or absent means the row cannot say (written before the migration), and the JSONB is read instead.
    */
@@ -357,9 +464,97 @@ export interface CycleEvaluation {
   failedShards: number[];
   /** Shards that finished with status "warning" (ingest wrote it because some source warned). Not failures. */
   warningShards?: number[];
+  /**
+   * Shards whose run needed the deadline watchdog (27 Dec 2026). Not failures, and not clean visits either: the run
+   * only reaches the watchdog when a source is still in flight past the deadline, and a run that hung on a board
+   * tells a reader nothing good about that board whatever status it closed with.
+   */
+  watchdogShards?: number[];
   reason?: string;
   latestFinishedAt: number;
   earliestStartedAt: number;
+}
+
+/**
+ * What the deadline watchdog recorded on a run, when it fired (27 Dec 2026).
+ *
+ * The ingest writes it into `coverage.watchdog` in the same update that records the run, so a hang is a fact on the
+ * ledger rather than a sentence in a log. Rows written before the marker existed are recognised by the note the
+ * watchdog leaves in `error` - "run watchdog" - because for those rows that note is the only trace there is.
+ */
+export interface WatchdogFiring {
+  cycleId: string | null;
+  shardId: number;
+  firedAt: string | null;
+  sourceId: string | null;
+  finishedAt: string | null;
+}
+
+export interface WatchdogReading {
+  /** fired: the newest completed cycle needed the watchdog. none: it answered and did not. unknown: nothing to read. */
+  status: "fired" | "none" | "unknown";
+  cycleId: string | null;
+  firings: WatchdogFiring[];
+  reason?: string;
+}
+
+/** The watchdog marker on one run, or null when the run never needed it. */
+export function runWatchdogFiring(run: IngestRunSnapshot): { firedAt: string | null; sourceId: string | null } | null {
+  const coverage = extractRunCoverage(run) as Record<string, unknown> | null;
+  const raw = coverage && typeof coverage === "object" ? (coverage as Record<string, unknown>).watchdog : null;
+  if (raw && typeof raw === "object") {
+    const marker = raw as Record<string, unknown>;
+    const firedAt = typeof marker.fired_at === "string" ? marker.fired_at : typeof marker.firedAt === "string" ? marker.firedAt : null;
+    const sourceId = typeof marker.source_id === "string" ? marker.source_id : typeof marker.sourceId === "string" ? marker.sourceId : null;
+    return { firedAt, sourceId };
+  }
+  const error = typeof run?.error === "string" ? run.error : "";
+  if (error.includes("run watchdog")) return { firedAt: null, sourceId: null };
+  return null;
+}
+
+const runStamp = (run: IngestRunSnapshot): number => {
+  const parsed = Date.parse(String(run?.finished_at || run?.started_at || ""));
+  return Number.isFinite(parsed) ? parsed : -Infinity;
+};
+
+/**
+ * Whether the newest completed cycle needed the watchdog, read the way blocked boards are read: one cycle, named.
+ *
+ * A cycle is the unit because a run that needed the watchdog is a fact about one shard of one cycle, and the gate
+ * speaks about the cycle it is judging. Rows written before the marker existed are recognised by their error text, so
+ * the reading does not go blind on the history it already has.
+ */
+export function evaluateWatchdogRuns(runs: readonly IngestRunSnapshot[]): WatchdogReading {
+  const list = Array.isArray(runs) ? runs.filter((r) => r && typeof r === "object") : [];
+  const completed = list.filter((r) => !(r.status === "running" && !r.finished_at));
+  if (completed.length === 0) {
+    return { status: "unknown", cycleId: null, firings: [], reason: "no completed ingest run in the window" };
+  }
+  const newest = completed.reduce((a, b) => (runStamp(b) >= runStamp(a) ? b : a));
+  const newestCoverage = extractRunCoverage(newest);
+  const cycleId = typeof newestCoverage?.cycle_id === "string" ? String(newestCoverage.cycle_id) : null;
+  const cycleRows = cycleId
+    ? completed.filter((r) => {
+        const coverage = extractRunCoverage(r);
+        return typeof coverage?.cycle_id === "string" && String(coverage.cycle_id) === cycleId;
+      })
+    : [newest];
+
+  const firings: WatchdogFiring[] = [];
+  for (const run of cycleRows) {
+    const firing = runWatchdogFiring(run);
+    if (!firing) continue;
+    const coverage = extractRunCoverage(run);
+    firings.push({
+      cycleId,
+      shardId: typeof coverage?.shard_id === "number" ? coverage.shard_id : 0,
+      firedAt: firing.firedAt,
+      sourceId: firing.sourceId,
+      finishedAt: typeof run?.finished_at === "string" ? run.finished_at : null,
+    });
+  }
+  return { status: firings.length > 0 ? "fired" : "none", cycleId, firings };
 }
 
 export function evaluateCycleHealth(
@@ -432,6 +627,39 @@ export function evaluateCycleHealth(
       missingShards,
       failedShards: unfinishedShards.map((u) => u.shardId),
       reason: `Cycle ${c.cycleId} has a run that never finished: ${named}, past the ${STALE_RUN_MINUTES}-minute bound.`,
+      latestFinishedAt: c.latestFinishedAt,
+      earliestStartedAt: c.earliestStartedAt,
+    };
+  }
+
+  // A run that needed the deadline watchdog is not a clean visit, whatever status it closed with (27 Dec 2026). The
+  // watchdog fires only when a source is still in flight ten minutes past the source deadline, and the run then
+  // usually records itself - so the row says `warning`, the rule above calls it a finished shard, and the gate reads a
+  // clean cycle. Measured on 25 Dec: a run hung on greenhouse-albedo, closed warning, and nothing noticed.
+  const watchdogShards = Array.from(c.shards.entries())
+    .filter(([, run]) => runWatchdogFiring(run) !== null)
+    .map(([shardId]) => shardId);
+  if (watchdogShards.length > 0) {
+    const named = watchdogShards
+      .map((shardId) => {
+        const firing = runWatchdogFiring(c.shards.get(shardId) as IngestRunSnapshot);
+        const source = firing?.sourceId ? `, ${firing.sourceId} in flight` : "";
+        const at = firing?.firedAt ? ` at ${firing.firedAt}` : "";
+        return `shard ${shardId}${source}${at}`;
+      })
+      .join("; ");
+    return {
+      cycleId: c.cycleId,
+      expectedShards: c.expectedShards,
+      isComplete,
+      isInProgress: false,
+      isOverdue,
+      isHealthy: false,
+      missingShards,
+      failedShards: [],
+      warningShards,
+      watchdogShards,
+      reason: `Cycle ${c.cycleId} needed the run watchdog: ${named}. A run that needed the watchdog is not a clean visit, whatever status it closed with.`,
       latestFinishedAt: c.latestFinishedAt,
       earliestStartedAt: c.earliestStartedAt,
     };
@@ -1000,8 +1228,25 @@ export interface CronRunRow {
   error_message?: string | null;
 }
 
+/**
+ * How often each cron job is expected to write a row, from the workflow that calls it (23 Dec). Only job types whose
+ * schedule is written down are listed; anything else is reported as cadence-unknown rather than inheriting a number,
+ * because a default is how the seven-day window became a hiding place.
+ *
+ * `.github/workflows/retention-cron.yml:5` - `- cron: '30 19 * * 0'` - weekly, and one fire writes all four rows below.
+ * `ingest-cleanup-cron.yml` writes no cron_run_logs row at all, so its daily cadence has nothing to judge here.
+ */
+export const CRON_JOB_CADENCE_MINUTES: Readonly<Record<string, number>> = {
+  retention_purge: 7 * 24 * 60,
+  job_archival: 7 * 24 * 60,
+  change_history_purge: 7 * 24 * 60,
+  reindex_maintenance: 7 * 24 * 60,
+};
+/** A row may be one fire late and still be current: 1.5 intervals, so a delayed or retried fire is not stale. */
+export const CRON_CADENCE_STALENESS_FACTOR = 1.5;
+
 export interface CronRunReading {
-  status: "failed" | "ok" | "unknown";
+  status: "failed" | "ok" | "stale" | "unknown";
   /** The newest row of a job type that is `failed`: the job's current state, not a stale row. */
   failures: { jobType: string; startedAt: string; error?: string }[];
   /** Failed rows a later run of the same job superseded. Reported, never degrading on their own. */
@@ -1014,6 +1259,14 @@ export interface CronRunReading {
    * success: it is a question the window cannot answer, and it says so instead of reading green.
    */
   missingJobTypes: { jobType: string; newestAt: string }[];
+  /**
+   * The newest row of a job type, of any status, older than that job's own cadence (23 Dec). A weekly job that last ran
+   * six days ago is current; a daily job that last ran six days ago has not run. Judged by cadence, never by the
+   * seven-day window: inside a seven-day window a dead daily job reads `ok` for a week, which is the silent direction.
+   */
+  staleJobTypes: { jobType: string; newestAt: string; status: string; cadenceMinutes: number }[];
+  /** Job types with no cadence on record: judged by the window, and named so nobody reads that as a cadence. */
+  unknownCadenceJobTypes: string[];
   reason?: string;
 }
 
@@ -1030,6 +1283,9 @@ export function evaluateCronRuns(
     newestAnywhere?: string | null;
     /** Job types seen anywhere, with the newest row of each: the set the window is expected to cover. */
     knownJobTypes?: readonly { jobType: string; newestAt: string }[];
+    /** Overrides for CRON_JOB_CADENCE_MINUTES. A caller that knows a job's real interval says so here rather than
+     *  editing the map for one call, and a test can judge a daily job without inventing a daily job type. */
+    cadenceMinutes?: Readonly<Record<string, number>>;
   }
 ): CronRunReading {
   const nowMs = Date.parse(opts.now);
@@ -1042,6 +1298,8 @@ export function evaluateCronRuns(
       jobTypesRead: 0,
       newestAt: opts.newestAnywhere ?? null,
       missingJobTypes: [],
+      staleJobTypes: [],
+      unknownCadenceJobTypes: [],
       reason: `cron_run_logs could not be read: ${opts.readError}`,
     };
   }
@@ -1058,6 +1316,8 @@ export function evaluateCronRuns(
       jobTypesRead: 0,
       newestAt: newest,
       missingJobTypes: [],
+      staleJobTypes: [],
+      unknownCadenceJobTypes: [],
       reason: newest
         ? `no cron_run_logs row started inside the window; the newest row anywhere started ${newest}`
         : "no cron_run_logs row in the window and none anywhere: nothing has recorded a cron run",
@@ -1075,9 +1335,28 @@ export function evaluateCronRuns(
   const stamp = (row: CronRunRow) => Date.parse(String(row?.started_at || ""));
   const failures: CronRunReading["failures"] = [];
   const olderFailures: CronRunReading["olderFailures"] = [];
+  const staleJobTypes: CronRunReading["staleJobTypes"] = [];
+  const unknownCadenceJobTypes: string[] = [];
+  const cadenceOf = (jobType: string): number | undefined =>
+    (opts.cadenceMinutes && opts.cadenceMinutes[jobType]) || CRON_JOB_CADENCE_MINUTES[jobType];
   for (const [jobType, list] of byJob) {
     const ordered = [...list].sort((a, b) => stamp(b) - stamp(a));
     const newest = ordered[0];
+    const cadence = cadenceOf(jobType);
+    if (!cadence) unknownCadenceJobTypes.push(jobType);
+    // Older than its own cadence, whatever the row says: not this job's current state, and not a pass either.
+    if (cadence && Number.isFinite(nowMs) && nowMs - stamp(newest) > cadence * CRON_CADENCE_STALENESS_FACTOR * 60_000) {
+      staleJobTypes.push({
+        jobType,
+        newestAt: new Date(stamp(newest)).toISOString(),
+        status: String(newest?.status ?? ""),
+        cadenceMinutes: cadence,
+      });
+      for (const row of ordered.slice(1)) {
+        if (String(row?.status ?? "") === "failed") olderFailures.push({ jobType, startedAt: new Date(stamp(row)).toISOString() });
+      }
+      continue;
+    }
     if (String(newest?.status ?? "") === "failed") {
       const error = typeof newest?.error_message === "string" && newest.error_message.trim() ? newest.error_message.trim().slice(0, 200) : undefined;
       failures.push({ jobType, startedAt: new Date(stamp(newest)).toISOString(), ...(error ? { error } : {}) });
@@ -1105,18 +1384,22 @@ export function evaluateCronRuns(
       jobTypesRead: byJob.size,
       newestAt: new Date(stamp(newestInWindow)).toISOString(),
       missingJobTypes,
+      staleJobTypes: staleJobTypes.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+      unknownCadenceJobTypes: unknownCadenceJobTypes.sort(),
       reason:
         `no row in the window for ${missingJobTypes.map((m) => `${m.jobType} (newest ${m.newestAt})`).join(", ")}` +
         `; ${byJob.size} job type(s) did run`,
     };
   }
   return {
-    status: sortedFailures.length > 0 ? "failed" : "ok",
+    status: sortedFailures.length > 0 ? "failed" : staleJobTypes.length > 0 ? "stale" : "ok",
     failures: sortedFailures,
     olderFailures: olderFailures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
     jobTypesRead: byJob.size,
     newestAt: new Date(stamp(newestInWindow)).toISOString(),
     missingJobTypes,
+    staleJobTypes: staleJobTypes.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+    unknownCadenceJobTypes: unknownCadenceJobTypes.sort(),
   };
 }
 
@@ -1209,8 +1492,12 @@ export function evaluateSourceFreshness(
     for (const [source, count] of Array.from(entries)) {
       seen.add(source);
       const validCount = typeof count === "number" && Number.isFinite(count) && count >= 0;
+      // A run that needed the watchdog proves no visit (27 Dec 2026): the board it hung on was not read, and calling
+      // it visited is the bug in its purest form - the row that says a source was in flight past the deadline would
+      // otherwise keep that source fresh for the whole stale window.
       const provesVisit =
-        run.status === "success" || (policy.visitEvidence === "success_or_warning" && run.status === "warning");
+        (run.status === "success" || (policy.visitEvidence === "success_or_warning" && run.status === "warning")) &&
+        runWatchdogFiring(run) === null;
       if (provesVisit && validCount && Number.isFinite(at) && at <= ref) {
         lastSuccess.set(source, Math.max(lastSuccess.get(source) ?? -Infinity, at));
       } else {

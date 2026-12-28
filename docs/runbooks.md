@@ -87,3 +87,38 @@ Owner sequence, each step separately approved:
    active delta can be real: never force writes to move a number.
 7. If one cohort keeps failing (for example Workday 429 on the runner IP), the other cohort still writes;
    escalate the failing one through the owner checklist instead of loosening the guard or retrying faster.
+
+## 8. A lane needs a preview deployment and its URL 404s
+
+Symptom: a preview deployment for your branch sits at `queued / idle`, and both
+`<hash>.carrier-hound.pages.dev` and `<branch>.carrier-hound.pages.dev` return 404.
+
+Cause: `source.config.preview_deployment_setting` is the only field on the project that gates previews, and
+it is set to `custom` - the API's values are `all`, `custom`, `none`. `custom` means "build previews only
+for the branches in `source.config.preview_branch_includes`". Previews are otherwise enabled:
+`deployments_enabled` is true and the preview environment is configured (`deployment_configs.preview`). The
+include list is kept short on purpose: every listed branch builds on every push, the account builds one
+deployment at a time, and a long list starves production builds (10 Dec: 37 deploys in 44 minutes,
+production starved).
+
+A skipped deployment never enters the build queue, so nothing is "stuck behind" one and no concurrency
+setting is involved: the record carries `is_skipped: true` with `skip_reason: "branch_config"`, every stage
+is `idle` with `started_on: null`, and no alias is created. In the deployments list, `idle` means skipped
+and `active` means genuinely queued or running - read `skip_reason`, not the stage name.
+
+1. Push your branch. Cloudflare creates a deployment row for every push even when the branch is not listed;
+   it sits idle and its URL 404s.
+2. Retry that deployment. A retry builds the branch even when it is not in the include list:
+   `POST https://api.cloudflare.com/client/v4/accounts/<account_id>/pages/projects/carrier-hound/deployments/<deployment_id>/retry`
+   with `Authorization: Bearer <Cloudflare Pages API token from the vault>`. Find `<deployment_id>` with
+   `GET .../pages/projects/carrier-hound/deployments?per_page=25` and match `deployment_trigger.metadata.branch`.
+3. Expect a wait before it starts: the retried row can sit idle for about five minutes while the single build
+   slot is busy. Build takes 4-10 minutes, then deploy. The preview environment carries `nodejs_compat`, so
+   next-on-pages works.
+4. Use the hash URL from the deployment record (`<hash>.carrier-hound.pages.dev`). The branch alias is
+   published too, but it is not always the full branch name: `row463-unknown-job-function-category` was
+   aliased as `row463-unknown-job-function.carrier-hound.pages.dev`, while `cm/post-onboarding-demo` kept its
+   full name. Read the deployment's `aliases` field instead of building the hostname yourself, and do not read
+   a 404 on a guessed alias as a failed build.
+5. Do not edit the include list to unblock one branch. Ask for a branch to be added only when it pushes
+   repeatedly; one-off previews go through the retry in step 2.

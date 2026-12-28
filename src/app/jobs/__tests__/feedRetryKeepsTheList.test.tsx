@@ -80,6 +80,17 @@ describe("a press on Retry", () => {
     expect(screen.queryByText("No positions currently found")).toBeNull();
   }, 30000);
 
+  it("shows the search deadline notice and a working Retry, not a no-results screen", async () => {
+    await load(async () => failed({ failureReason: "search-deadline", degradedReason: "deadline-search-unavailable" }));
+    expect(screen.getByTestId("feed-failure-copy").textContent).toBe("This search took too long to return matching jobs. Try again.");
+    expect(screen.queryByText("No positions currently found")).toBeNull();
+    expect(cards()).toBe(0);
+    h.transport = async () => page(jobs(1, 1), false);
+    await press(/^Retry$/);
+    expect(cards()).toBe(1);
+    expect(screen.queryByTestId("feed-failure-copy")).toBeNull();
+  });
+
   it("brings the list back from the failure card with one press", async () => {
     await load(async () => failed());
     h.transport = async () => page(jobs(1, 3), false);

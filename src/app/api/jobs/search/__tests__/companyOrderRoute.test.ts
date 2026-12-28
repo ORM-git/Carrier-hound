@@ -37,7 +37,7 @@ function applyOrders(rows: any[], orders: string[]) {
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
-    const q = { table, orders: [] as string[], limit: null as number | null };
+    const q = { table, orders: [] as string[], limit: null as number | null, range: null as [number, number] | null };
     let recorded = false;
     const run = () => {
       if (table.startsWith("jobs") && !recorded) { recorded = true; state.orders.push([...q.orders]); }
@@ -51,7 +51,8 @@ vi.mock("@supabase/supabase-js", () => {
       const rows = (state.tables[table] || []).filter((r) =>
         filters.every(([c, v]) => (Array.isArray(v) ? (v as any[]).includes(r[c]) : r[c] === v)));
       const ordered = applyOrders(rows, q.orders);
-      return { data: q.limit ? ordered.slice(0, q.limit) : ordered, count: ordered.length, error: null };
+      const data = q.range ? ordered.slice(q.range[0], q.range[1] + 1) : q.limit ? ordered.slice(0, q.limit) : ordered;
+      return { data, count: ordered.length, error: null };
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
@@ -59,7 +60,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "select") return () => b;
         if (prop === "order") return (c: string) => (q.orders.push(c), b);
         if (prop === "limit") return (n: number) => ((q.limit = n), b);
-        if (prop === "range") return (a: number, z: number) => ((q.limit = z - a + 1), b);
+        if (prop === "range") return (a: number, z: number) => ((q.range = [a, z]), b);
         if (prop === "or") return () => b;
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
         if (prop === "in") return (c: string, v: unknown[]) => (filters.push([c, v as any]), b);
@@ -167,5 +168,18 @@ describe("diversity is a property of the order, not of the page", () => {
     // Nothing deferred, nothing dropped, nothing served twice: the rank changed the order, not the membership.
     expect(seen).toHaveLength(jobs.length);
     expect(new Set(seen).size).toBe(jobs.length);
+  });
+
+  it("page 2 without a session token honours .range() and shares no id with page 1", async () => {
+    const jobs = Array.from({ length: 12 }, (_, i) => mkJob(i + 1, i + 1, `co_${i}`, `grp_${i}`));
+    state.tables = { jobs, jobs_public: jobs, subscriptions: [], user_preferences: [] };
+    const exp = applyOrders(jobs, ["posted_at"]).map((j) => j.id);
+    const page1 = await (await search(new Request("https://x.test/api/jobs/search?sortBy=newest&pageSize=5&page=1"))).json();
+    const page2 = await (await search(new Request("https://x.test/api/jobs/search?sortBy=newest&pageSize=5&page=2"))).json();
+    const p1Ids = (page1.jobs || []).map((j: any) => j.id);
+    const p2Ids = (page2.jobs || []).map((j: any) => j.id);
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
   });
 });

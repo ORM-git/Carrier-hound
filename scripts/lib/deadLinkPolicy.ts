@@ -111,6 +111,75 @@ export function planExpiries(
  * The guard on the write path: a pass that would expire more than `share` of what it read stops unless it is
  * told not to. A bad DNS day or a board that starts 403-ing its whole catalogue must not empty a source.
  */
+/**
+ * The two-arm guard (28 Dec 2026).
+ *
+ * The pass used to refuse to expire more than 5% of what it read, and that one number was asked to do two jobs: catch
+ * a broken checker, and stop a mass delete. Against the freshest rows it did both (22 gone of 500 on 21 Dec). Against
+ * the stalest rows, which the pass deliberately reads since 22 Dec, 5% can never be met - the cohort is chosen for
+ * being dead - so the guard stopped the correction instead of the accident, and four consecutive fires expired
+ * nothing.
+ *
+ * The two jobs are now measured on the two populations that answer them:
+ *
+ *   - the CONTROL arm reads a small random sample of recently-seen rows. Those are rows a board listed recently, so
+ *     their dead rate is what a broken checker looks like, not what rot looks like. A control sample over 5% means
+ *     the checker or the corpus is broken, and the whole run stops.
+ *   - the STALE arm reads the oldest rows, and is bounded by a hard ceiling rather than by a share. Above the ceiling
+ *     something changed in the world (a source died, a host rotated its URLs) and the run stops and says so.
+ *
+ * Neither arm is bypassable by a flag: the ceiling is what a run reports rather than what a run overrides.
+ */
+export const CONTROL_SHARE = 0.05;
+export const STALE_SHARE_CAP = 0.4;
+
+export type GuardArm = 'control' | 'cap' | 'nothing-read' | null;
+
+export interface PassVerdict {
+  allowed: boolean;
+  controlShare: number;
+  staleShare: number;
+  /** Which arm stopped the run, or null when it passed. */
+  stop: GuardArm;
+  reason: string;
+}
+
+export function passVerdict(input: {
+  controlExpire: number;
+  controlRead: number;
+  staleExpire: number;
+  staleRead: number;
+}): PassVerdict {
+  const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
+  const controlShare = input.controlRead > 0 ? input.controlExpire / input.controlRead : 0;
+  const staleShare = input.staleRead > 0 ? input.staleExpire / input.staleRead : 0;
+  if (input.controlRead <= 0) {
+    return {
+      allowed: false, controlShare, staleShare, stop: 'control',
+      reason: 'no control sample was read: a broken checker cannot be told from a rotten tail, so nothing is expired',
+    };
+  }
+  if (controlShare > CONTROL_SHARE) {
+    return {
+      allowed: false, controlShare, staleShare, stop: 'control',
+      reason: `the control sample expired ${input.controlExpire} of ${input.controlRead} (${pct(controlShare)}), over the ${pct(CONTROL_SHARE)} share: the checker or the corpus is broken, so the whole run stops`,
+    };
+  }
+  if (input.staleRead <= 0) {
+    return { allowed: false, controlShare, staleShare, stop: 'nothing-read', reason: 'nothing was read on the stale arm' };
+  }
+  if (staleShare > STALE_SHARE_CAP) {
+    return {
+      allowed: false, controlShare, staleShare, stop: 'cap',
+      reason: `the stale cohort expired ${input.staleExpire} of ${input.staleRead} (${pct(staleShare)}), over the ${pct(STALE_SHARE_CAP)} ceiling: something changed in the world, so the run stops and says so`,
+    };
+  }
+  return {
+    allowed: true, controlShare, staleShare, stop: null,
+    reason: `control ${input.controlExpire} of ${input.controlRead} (${pct(controlShare)}) is inside the ${pct(CONTROL_SHARE)} share; stale ${input.staleExpire} of ${input.staleRead} (${pct(staleShare)}) is inside the ${pct(STALE_SHARE_CAP)} ceiling`,
+  };
+}
+
 export function safetyVerdict(
   expireCount: number,
   readCount: number,

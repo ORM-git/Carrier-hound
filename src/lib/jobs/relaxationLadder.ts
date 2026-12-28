@@ -131,6 +131,16 @@ export const RUNG_LABEL: Record<LadderRung, string> & { date: string } = {
 /** The label for a relaxation that is not a rung any more. Same rule as NON_RUNG_RELAXATION above. */
 export const NON_RUNG_LABEL: Record<string, string> = {
   work_model: "Work model",
+  // Filters that no rung gives way on. Only a fallback read drops them, and that read names them.
+  required_years: "Required years",
+  search: "Search words",
+  source_type: "Source type",
+  company: "Company",
+  included_companies: "Included companies",
+  excluded_companies: "Excluded companies",
+  excluded_titles: "Excluded title words",
+  industry: "Industry",
+  job_exclusions: "Job exclusions",
 };
 
 /** The filter that never relaxes on its own, and the word used when the reader lifts it themselves. */
@@ -207,7 +217,7 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   // Also not a rung: the work model stopped being one on 13 Dec, but a row can still carry `work_model` (the tail's
   // own reason, a page cached before the change). The reader should read "Work model", not the contract's internal
   // key. That label lives in NON_RUNG_LABEL so the rung maps stay exactly the rungs.
-  byRelaxation.set("work_model", NON_RUNG_LABEL.work_model);
+  for (const [name, label] of Object.entries(NON_RUNG_LABEL)) byRelaxation.set(name, label);
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }
 
@@ -222,3 +232,29 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
  * stray export fails the Next route-type check ("does not match the required types of a Next.js Route").
  */
 export const MAX_RUNGS_PER_PAGE = 3;
+
+/**
+ * The rungs that answer WHAT the work is, as opposed to WHERE it is.
+ *
+ * The split exists to choose the divider's words, not to cap the walk. Main, 23 Dec 2026, from a live read: a reader
+ * filtering Hospitality, Intern, Part-time, remote and past 24 hours was served a full-time SENIOR data manager under a
+ * divider reading "More jobs outside Hospitality". The category had given way and so had the level and the job type -
+ * three answers to three questions the reader had asked, replaced by three it had not - and the row could not say so,
+ * because cumulative clearing had already spent all three on one read.
+ *
+ * WHY NOTHING ENFORCES A PER-PAGE CAP (main, 23 Dec 2026, withdrawing the rule that would have). With one rung per row
+ * and the rung named on the row, a page may carry several of these rungs and no row can be "outside part-time" and
+ * "outside hospitality" and "at other levels" at once. A reader who scrolls past page one meets page two relaxed on a
+ * different dimension, each row saying what it gave up. A per-page cap would buy nothing the row's own label does not
+ * already say, and it would cost pagination complexity: a page boundary per rung, and a continuation page that
+ * re-serves rows because a rung reached mid-walk reads from its own top (measured on this tree before the cap was
+ * withdrawn - page two came back with the strict row page one had already served).
+ *
+ * The vocabulary stays because the divider's words are chosen with it: what the work is, and where it is.
+ */
+export const LADDER_WHAT_RUNGS: readonly LadderRung[] = ["job_type", "seniority", "category"];
+
+/** True for a rung in the "what" group above: what the work is, rather than where it is. */
+export function isWhatRung(rung: LadderRung): boolean {
+  return LADDER_WHAT_RUNGS.includes(rung);
+}

@@ -3,7 +3,7 @@
 // fallback queries. Only Supabase is faked; `.or()`/`.ilike()` evaluate PostgREST logic trees with SQL NULLs.
 // Expected sets come from plain predicates written here, not from the shared helper under test.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
-import { getLiveJobs } from "@/lib/jobs/service";
+import { getLiveJobs, openRowsRequestParams } from "@/lib/jobs/service";
 import { matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
@@ -293,6 +293,39 @@ describe("Work Model: OR within the dimension (server logic preserved)", () => {
     expect(titles(await viaNext(qs({ workModel: "onsite" })))).toEqual(titlesWhere(oracleWork("onsite")));
     expect(titles(await viaNext(qs({ workModel: "Remote" })))).toEqual(titlesWhere(oracleWork("remote")));
     expect(titles(await viaNext(qs({ workModel: "all" })))).toEqual(ALL);
+  });
+});
+
+// Row 464: an unknown token was dropped, no clause was left, and the whole feed came back with nothing to say so.
+describe("Work Model: a token that no clause exists for is refused by name", () => {
+  const ask = (workModel: string) => nextSearch(new Request(`http://localhost/api/jobs/search?${qs({ workModel, pageSize: "50" })}`));
+
+  it.each([["bogus", "bogus"], ["remote,bogus", "bogus"], ["constructor", "constructor"]])(
+    "%s is never answered with the unfiltered rows, and remote still is with the remote ones",
+    async (sent, named) => {
+      const unfiltered = (await viaNext("")).jobs.length;
+      const res = await ask(sent);
+      const body = await res.json();
+      expect((body.jobs ?? []).length, "the row count is not the unfiltered count").not.toBe(unfiltered);
+      expect(body.jobs ?? []).toEqual([]);
+      expect(res.status).toBe(400);
+      expect(body).toMatchObject({ code: "UNKNOWN_WORK_MODEL", error: `Unknown work model: ${named}` });
+
+      const remote = titles(await viaNext(qs({ workModel: "remote" })));
+      expect(remote).toEqual(titlesWhere(oracleWork("remote")));
+      expect(remote.length).toBeGreaterThan(0);
+      expect(remote.length).not.toBe(unfiltered);
+    }
+  );
+
+  it("a page opened from an old link sends only the tokens that the route knows, so it still loads", async () => {
+    const opened = await getLiveJobs({ workModel: "bogus", sortBy: "newest", pageSize: 50, baseUrl: "http://localhost" });
+    expect(opened.error).toBeUndefined();
+    expect(opened.jobs.map((j) => j.title).sort()).toEqual(ALL);
+    await getLiveJobs({ workModel: "remote, bogus", sortBy: "newest", pageSize: 50, baseUrl: "http://localhost" });
+    const sent = fetched.filter((u) => u.includes("/api/jobs/search")).map((u) => new URL(u).searchParams.get("workModel"));
+    expect(sent).toEqual([null, "remote"]);
+    expect(openRowsRequestParams({ workModel: "bogus" }).has("workModel")).toBe(false);
   });
 });
 

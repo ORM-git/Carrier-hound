@@ -574,10 +574,19 @@ class DryRunZeroWriteTests(unittest.TestCase):
         self.assertEqual(report["expiry_reports"][0]["status"], "completed", (report["expiry_reports"], rec.calls))
         self.assertEqual(report["expiry_reports"][0]["expired"], 1)
         self.assertEqual(report["db"]["expired"], 1)
-        self.assertEqual([method for method, host, _ in rec.calls if host == FAKE_HOST], ["GET", "PATCH"])
-        baseline_req, expiry_req = rec.requests
+        # Two GETs, then the PATCH, and the two are named rather than counted (27 Dec 2026). The first is the baseline
+        # count; the second is the probe for `expired_at`. The probes stay per column on purpose: a database that has
+        # expiry_reason and not expired_at must keep the reason instead of failing the PATCH, and a shared probe would
+        # make one column's absence suppress the other's write.
+        self.assertEqual([method for method, host, _ in rec.calls if host == FAKE_HOST], ["GET", "GET", "PATCH"])
+        baseline_req, expired_at_probe, expiry_req = rec.requests
+        self.assertEqual(baseline_req.url.params["select"], "id", "the first GET is the baseline count")
+        self.assertEqual(expired_at_probe.url.params["select"], "expired_at", "the second GET is the expired_at probe")
         self.assertEqual(baseline_req.url.params["source_id"], f"eq.{BOARD}")
         self.assertEqual(expiry_req.url.params["source_id"], f"eq.{BOARD}")
+        body = json.loads(expiry_req.content)
+        self.assertEqual(body["expiry_reason"], "python_expire:all_pages_ok_total_matches")
+        self.assertIn("expired_at", body, "the probe answered 200, so the PATCH carries the instant")
         cutoff = expiry_req.url.params["last_seen_at"].removeprefix("lt.")
         parsed_cutoff = datetime.fromisoformat(cutoff)
         self.assertIsNotNone(parsed_cutoff.tzinfo)

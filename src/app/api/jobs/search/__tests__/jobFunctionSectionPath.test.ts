@@ -32,6 +32,7 @@ vi.mock("@supabase/supabase-js", () => {
     const preds: Array<(r: any) => boolean> = [];
     const ins: Array<{ col: string; values: unknown[] }> = [];
     let limit: number | null = null;
+    let range: [number, number] | null = null;
     const orders: Array<{ col: string; asc: boolean }> = [];
     const record = { table, cols: "", ins, limit: null as number | null };
     const run = () => {
@@ -45,7 +46,8 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
-      if (limit !== null) data = data.slice(0, limit);
+      if (range !== null) data = data.slice(range[0], range[1] + 1);
+      else if (limit !== null) data = data.slice(0, limit);
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
@@ -65,7 +67,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "not") return (c: string, op: string, v: string) => (preds.push((r) => !(op === "ilike" && String(r[c] ?? "").toLowerCase().includes(v.replace(/^%|%$/g, "").toLowerCase()))), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
-        if (prop === "range") return (f: number, t: number) => ((limit = t - f + 1), b);
+        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), (limit = t - f + 1), b);
         if (prop === "limit") return (n: number) => ((limit = n), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
         return () => b;
@@ -240,6 +242,26 @@ describe("a section pick is served by the table, not by the relation function", 
     expect(res.status).toBe(200);
     expect(state.rpcCalls.length).toBe(1);
     expect(state.rpcCalls[0].args).toMatchObject({ p_pill: ["Registered Nurse"] });
+  });
+
+  it("page 2 returns the second slice of the sorted section rows and shares no id with page 1", async () => {
+    const sectionRows = Array.from({ length: 12 }, (_, i) =>
+      mk(`00000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`, {
+        title: `Nurse ${i}`,
+        company: `Co ${i}`,
+        company_id: `co_s${i}`,
+        posted_at: new Date(NOW - i * 60_000).toISOString(),
+        created_at: new Date(NOW - i * 60_000).toISOString(),
+      })
+    );
+    state.tables.jobs = sectionRows;
+    state.tables.jobs_public = sectionRows;
+    const exp = sectionRows.map((r) => r.id);
+    const p1Ids = ((await (await get("pageSize=5&page=1&sortBy=newest&jobFunctionSection=Clinical%20%26%20Regulatory")).json()).jobs || []).map((j: any) => String(j.id));
+    const p2Ids = ((await (await get("pageSize=5&page=2&sortBy=newest&jobFunctionSection=Clinical%20%26%20Regulatory")).json()).jobs || []).map((j: any) => String(j.id));
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
   });
 });
 
