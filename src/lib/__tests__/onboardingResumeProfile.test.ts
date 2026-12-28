@@ -132,7 +132,16 @@ describe("AI merge and stored-profile normalization", () => {
     expect(merged.jobTitles).not.toContain("Role Title (Needs Confirmation)");
     expect(merged.skills.slice(0, 2)).toEqual(["dbt", "SQL"]);
     expect(merged.skills.filter((s) => s.toLowerCase() === "sql")).toHaveLength(1);
-    expect(merged.yearsOfExperience).toBe(6.9); // Jan 2020 .. Nov 2026 inclusive
+    // 8.4, and it is the rules' own figure rather than a new one - the same number the rules cell above asserts for this
+    // fixture. Where it comes from, so the diff can be checked against the fixture instead of taken on trust:
+    //   rules:  Data Analyst        Jul 2018 - Feb 2021  ┐ contiguous, so one interval
+    //           Senior Data Analyst Mar 2021 - Present  ┘ Jul 2018 .. Nov 2026 = 101 months = 8.4 years
+    //   model:  Analytics Lead      Jan 2020 - Present      = 83 months = 6.9 years
+    // The model's interval sits INSIDE the rules' interval, so the union is the rules' 101 months: 8.4, not the 6.9 the
+    // model's single role supports. The extra year and a half is Jul 2018 - Dec 2019 (18 months), the part of the Data
+    // Analyst role that starts before the model's Analytics Lead does - real work the model's one entry never covered,
+    // which is exactly the evidence the old `aiYears ?? rules.yearsOfExperience` threw away.
+    expect(merged.yearsOfExperience).toBe(8.4);
     expect(merged.education).toEqual(rules.education);
     expect(merged.location).toBe(rules.location);
     expect(merged.preferredRoles[0]).toBe("Analytics Lead");
