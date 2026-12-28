@@ -95,6 +95,8 @@ function RedirectToPricing({ next }: { next: string }) {
 export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPath?: string } = {}) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  /** The session read answered (main, 28 Dec 2026). Until it has, a null user is "not known yet", not a guest. */
+  const [authResolved, setAuthResolved] = useState(false);
   const [applications, setApplications] = useState<TrackedApplication[]>([]);
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
@@ -159,6 +161,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
 
   useEffect(() => {
     getAuthUser().then((u) => {
+      setAuthResolved(true);
       if (!u) {
         // The same return path the paywall branch uses (main, 19 Dec): a visitor who asks for /applications and signs in
         // must land back on /applications, not on Tracker. The constant here was the earlier half of the same defect the
@@ -420,7 +423,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
 
   if (isLoading) {
     return (
-      <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={isProDefinitive ? isPro : undefined}>
+      <LoggedInAppShell pageLabel="TRACKER" user={user} authResolved={authResolved} isPro={isProDefinitive ? isPro : undefined}>
         <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           <div className="h-8 w-64 bg-[#E2E8F0] animate-pulse rounded-full" />
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -443,7 +446,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
   // the paywall at all (18 Dec, reproduced twice; the second and third visits hit the plan cache and paywalled).
   if (!isProDefinitive && !planGateExpired) {
     return (
-      <LoggedInAppShell pageLabel="TRACKER" user={user}>
+      <LoggedInAppShell pageLabel="TRACKER" user={user} authResolved={authResolved}>
         <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           <div className="h-8 w-64 bg-[#E2E8F0] animate-pulse rounded-full" />
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -474,6 +477,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
     <LoggedInAppShell
       pageLabel="TRACKER"
       user={user}
+      authResolved={authResolved}
       isPro={isPro}
       mainClassName="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-4 space-y-5 sm:space-y-3.5 pb-8 md:pb-24 lg:pb-12"
     >

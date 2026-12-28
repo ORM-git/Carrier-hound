@@ -18,6 +18,7 @@ import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
 import { mayStartAutoRenewCheckout, needsAutoRenewConsent } from "@/lib/billing/autorenewConsent";
 import { phCapture } from "@/lib/analytics/posthog";
+import { cardApplyArrival } from "@/lib/jobs/cardApplyArrival";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
 import UnconfirmedOrdersNotice from "@/components/billing/UnconfirmedOrdersNotice";
@@ -169,6 +170,16 @@ export default function PricingPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     setReturnTo(safeInternalPath(new URLSearchParams(window.location.search).get("next")));
+  }, []);
+  // A card Apply that was blocked lands on this page, and the card could not know which screen it would be: the
+  // middleware sends a setup-incomplete reader to /onboarding first (main, 28 Dec 2026). So the arrival reports it,
+  // here and on /onboarding, from the marker the card left. One event per arrival and only for a card tap: every
+  // other way into /pricing keeps the events it already had, with no extra payload.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const arrival = cardApplyArrival(window.location.search);
+    if (!arrival) return;
+    phCapture("pricing_arrived", { from: arrival.from, jobId: arrival.jobId });
   }, []);
   // Matches setup happened before checkout. For a demo-origin purchase, keep the selected job,
   // or return to the now-unlocked Jobs feed instead of sending the reader through setup again.
@@ -1063,7 +1074,9 @@ export default function PricingPage() {
   return (
     // Replay text masking: /pricing is public marketing plus checkout, with no personal text of the visitor's on it
     // (the paywall's email line masks itself). Opting out keeps plan names, prices and buttons readable.
-    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro} hasOwnPageHeading maskContent={false}>
+    // The guest pair is public too (main, 28 Dec 2026): a logged-out visitor must see the sign-in link at first paint,
+    // so the bar draws the guest reading until the session says otherwise rather than withholding it until authReady.
+    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro} authResolved={authReady} guestPairBeforeSession hasOwnPageHeading maskContent={false}>
       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
       {pricingContent}
       <PricingOffer authReady={authReady} accessToken={accessToken} ownsPlan={ownedPlanState?.status === "owned"} />

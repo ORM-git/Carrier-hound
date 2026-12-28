@@ -41,9 +41,9 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 
-function ResumeSkeleton({ user, isPro }: { user?: User | null; isPro?: boolean }) {
+function ResumeSkeleton({ user, isPro, authResolved = false }: { user?: User | null; isPro?: boolean; authResolved?: boolean }) {
   return (
-    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isPro}>
+    <LoggedInAppShell pageLabel="RESUME" user={user} authResolved={authResolved} isPro={isPro}>
       <MobileResumeDesktopNotice />
       <div className="hidden sm:contents" data-testid="desktop-resume-tools">
       <div className="max-w-[1176px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
@@ -325,7 +325,7 @@ export default function ResumePage() {
   ).toUpperCase();
 
   return (
-    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isProDefinitive ? isPro : undefined} hasOwnPageHeading>
+    <LoggedInAppShell pageLabel="RESUME" user={user} authResolved={!loading} isPro={isProDefinitive ? isPro : undefined} hasOwnPageHeading>
       <MobileResumeDesktopNotice />
       <div className="hidden sm:contents" data-testid="desktop-resume-tools">
       <div className="w-full max-w-[1176px] mx-auto px-4 lg:px-0 py-6 sm:py-8 space-y-6">

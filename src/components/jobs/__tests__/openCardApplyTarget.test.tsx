@@ -63,7 +63,9 @@ it('a signed-in Free reader applies through the payment screen, not the employer
   const paywall = screen.getAllByTestId('card-open-apply-paywall');
   expect(paywall.length).toBeGreaterThan(0);
   fireEvent.click(paywall[0]);
-  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1');
+  // The third argument is the card-apply marker (branch card-apply-measured): a card's locked Apply now says where it
+  // came from, so the arrival can report it. The destination assertions above are unchanged.
+  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1', 'card_apply');
 });
 
 it('a guest takes the same path, and the employer destination is gone', () => {
@@ -74,7 +76,9 @@ it('a guest takes the same path, and the employer destination is gone', () => {
   const paywall = screen.getAllByTestId('card-open-apply-paywall');
   expect(paywall.length).toBeGreaterThan(0);
   fireEvent.click(paywall[0]);
-  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1');
+  // The third argument is the card-apply marker (branch card-apply-measured): a card's locked Apply now says where it
+  // came from, so the arrival can report it. The destination assertions above are unchanged.
+  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1', 'card_apply');
 });
 
 it('a masked card carrying a destination still renders no link and keeps the locked action', () => {
@@ -82,7 +86,9 @@ it('a masked card carrying a destination still renders no link and keeps the loc
   expect(screen.queryAllByTestId('card-open-apply').length).toBe(0);
   expect(screen.queryAllByTestId('card-open-apply-paywall').length).toBe(0);
   fireEvent.click(screen.getAllByText('Apply')[0]);
-  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1');
+  // The third argument is the card-apply marker (branch card-apply-measured): a card's locked Apply now says where it
+  // came from, so the arrival can report it. The destination assertions above are unchanged.
+  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1', 'card_apply');
 });
 
 it('a masked card carries no destination and keeps the locked action', () => {
@@ -90,5 +96,7 @@ it('a masked card carries no destination and keeps the locked action', () => {
   expect(screen.queryAllByTestId('card-open-apply').length).toBe(0);
   const apply = screen.getAllByText('Apply')[0];
   fireEvent.click(apply);
-  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1');
+  // The third argument is the card-apply marker (branch card-apply-measured): a card's locked Apply now says where it
+  // came from, so the arrival can report it. The destination assertions above are unchanged.
+  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1', 'card_apply');
 });

@@ -28,7 +28,7 @@ afterEach(cleanup);
 
 describe("the plan pill on a plan the bar has not read", () => {
   it("says nothing about the plan when it is unknown", () => {
-    render(<AppTopBar pageLabel="RESUME" user={user} />);
+    render(<AppTopBar authResolved pageLabel="RESUME" user={user} />);
 
     expect(screen.queryByText("Free")).toBeNull();
     expect(screen.queryByText("Pro")).toBeNull();
@@ -36,14 +36,14 @@ describe("the plan pill on a plan the bar has not read", () => {
   });
 
   it("still says Free and offers the upgrade when the answer is a definitive Free", () => {
-    render(<AppTopBar pageLabel="RESUME" user={user} isPro={false} />);
+    render(<AppTopBar authResolved pageLabel="RESUME" user={user} isPro={false} />);
 
     expect(screen.getAllByText("Free").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("Upgrade to Pro")).toBeTruthy();
   });
 
   it("says Pro and offers no upgrade when the answer is a definitive Pro", () => {
-    render(<AppTopBar pageLabel="RESUME" user={user} isPro />);
+    render(<AppTopBar authResolved pageLabel="RESUME" user={user} isPro />);
 
     expect(screen.getAllByText("Pro").length).toBeGreaterThan(0);
     expect(screen.queryByText("Free")).toBeNull();

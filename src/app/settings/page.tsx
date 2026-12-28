@@ -425,7 +425,7 @@ function SettingsPageInner() {
 
   if (loading) {
     return (
-      <LoggedInAppShell pageLabel="SETTINGS" user={user}>
+      <LoggedInAppShell pageLabel="SETTINGS" user={user} authResolved={!loading}>
         <div className="flex-1 flex items-center justify-center min-h-[60vh]">
           <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
         </div>
@@ -457,7 +457,7 @@ function SettingsPageInner() {
       subscription?.status === "in_grace_period");
 
   return (
-    <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={planKnown ? isPro : undefined} hasOwnPageHeading>
+    <LoggedInAppShell pageLabel="SETTINGS" user={user} authResolved={!loading} isPro={planKnown ? isPro : undefined} hasOwnPageHeading>
       <div className="max-w-[1180px] w-full mx-auto px-4 sm:px-8 pt-7 pb-5">
         <div>
           <h1 className="text-[clamp(28px,5vw,40px)] leading-[1.08] font-bold tracking-[-0.04em] text-[#0B1437]">
