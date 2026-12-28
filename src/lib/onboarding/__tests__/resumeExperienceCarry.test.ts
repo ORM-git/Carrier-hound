@@ -133,11 +133,13 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
     // bullets is up to 16,000 characters of bullets before any escaping, and JSON doubles a quote-heavy string - so the
     // trim had to learn a second thing to cut, in whole units: a bullet that stops mid-word is worse than no bullet.
     const quoteHeavy = '"'.repeat(PROFILE_LIMITS.eduChars);
-    const roles = Array.from({ length: PROFILE_LIMITS.experience }, () => ({
-      role: "R".repeat(PROFILE_LIMITS.titleChars),
-      company: "C".repeat(PROFILE_LIMITS.titleChars),
-      startDate: "2020-01",
-      endDate: "2021-01",
+    const roles = Array.from({ length: PROFILE_LIMITS.experience }, (_, i) => ({
+      // The first role's title and company carry the characters JSON escapes, so the escaping claim is exercised on the
+      // fields it is claimed for and not only on the bullets.
+      role: i === 0 ? '"\\'.repeat(PROFILE_LIMITS.titleChars / 2) : "R".repeat(PROFILE_LIMITS.titleChars),
+      company: i === 0 ? '"\\'.repeat(PROFILE_LIMITS.titleChars / 2) : "C".repeat(PROFILE_LIMITS.titleChars),
+      startDate: `20${String(10 + i).padStart(2, "0")}-01`,
+      endDate: `20${String(11 + i).padStart(2, "0")}-01`,
       location: "L".repeat(PROFILE_LIMITS.locationChars),
       bullets: Array.from({ length: PROFILE_LIMITS.bulletsPerRole }, () => quoteHeavy),
     }));
@@ -150,6 +152,29 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
     expect(keptBullets.length).toBeLessThan(PROFILE_LIMITS.experience * PROFILE_LIMITS.bulletsPerRole);
     // ...and every bullet that is still there is whole, not truncated.
     for (const bullet of keptBullets) expect(bullet.length).toBe(quoteHeavy.length);
+  });
+
+  it("(h) the stored order is newest first, whatever order the source used, so the trim's 'oldest' is true", () => {
+    // The trim drops from the END of the list. That is only the oldest role if something established the order, and
+    // nothing upstream promises one: a resume that lists roles oldest-first would otherwise lose its newest role first.
+    const outOfOrder = [
+      { role: "Junior Engineer", company: "Freshworks", startDate: "Jun 2017", endDate: "Dec 2020", bullets: [] },
+      { role: "Principal Engineer", company: "Razorpay", startDate: "Jan 2024", endDate: "Present", bullets: [] },
+      { role: "Senior Engineer", company: "Razorpay", startDate: "Jan 2021", endDate: "Dec 2023", bullets: [] },
+    ];
+    const profile = mergeAiProfile({ experience: outOfOrder } as any, EMPTY_RESUME_PROFILE);
+    expect(profile.experience?.map((e) => e.role)).toEqual(["Principal Engineer", "Senior Engineer", "Junior Engineer"]);
+
+    // Deterministic tie-break: the same start date orders by role, so a re-parse of an unchanged resume cannot reshuffle
+    // a stored profile.
+    const tied = [
+      { role: "Zeta Engineer", company: "Acme", startDate: "Jan 2020", endDate: "Present", bullets: [] },
+      { role: "Alpha Engineer", company: "Acme", startDate: "Jan 2020", endDate: "Present", bullets: [] },
+    ];
+    const first = mergeAiProfile({ experience: tied } as any, EMPTY_RESUME_PROFILE);
+    const again = mergeAiProfile({ experience: [...tied].reverse() } as any, EMPTY_RESUME_PROFILE);
+    expect(first.experience?.map((e) => e.role)).toEqual(["Alpha Engineer", "Zeta Engineer"]);
+    expect(again.experience?.map((e) => e.role)).toEqual(first.experience?.map((e) => e.role));
   });
 
   it("(f) the AI merge takes the model's roles when it returns them, the rules' when it does not", () => {

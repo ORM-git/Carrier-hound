@@ -794,7 +794,31 @@ function experienceForStorage(input: unknown): OnboardingResumeExperience[] {
     });
     if (out.length >= PROFILE_LIMITS.experience) break;
   }
+  // Newest first, established HERE and not at trim time: nothing upstream promises an order (the parser and the model
+  // each emit document order, which for some resumes is oldest-first), and two things downstream depend on this one:
+  // /profile lists the roles in this order, and trimToByteCap drops from the END, which it can only call "the oldest"
+  // because this sort made it true. The tie-break is role then company, so the same input always yields the same order
+  // and a re-parse of an unchanged resume cannot reshuffle a stored profile.
+  out.sort((a, b) => {
+    const ka = experienceStartKey(a);
+    const kb = experienceStartKey(b);
+    if (ka !== kb) return kb - ka;
+    const byRole = (a.role || "").localeCompare(b.role || "");
+    if (byRole !== 0) return byRole;
+    return (a.company || "").localeCompare(b.company || "");
+  });
   return out;
+}
+
+/**
+ * The sort key for one stored role: the month its start date names, or -Infinity when the date cannot be read, so an
+ * undated role sorts last rather than claiming to be the newest.
+ */
+function experienceStartKey(e: OnboardingResumeExperience): number {
+  const start = candidateMonthIndex(e.startDate || "", new Date());
+  if (start !== null) return start;
+  const end = candidateMonthIndex(e.endDate || "", new Date());
+  return end !== null ? end : Number.NEGATIVE_INFINITY;
 }
 
 /**
@@ -818,11 +842,13 @@ function trimToByteCap(out: OnboardingResumeProfile): void {
   for (let i = experience.length - 1; i >= 0 && size() > PROFILE_LIMITS.maxJsonBytes; i--) {
     while (experience[i].bullets.length > 0 && size() > PROFILE_LIMITS.maxJsonBytes) experience[i].bullets.pop();
   }
-  // 2. Whole roles from the end of the list, which is the oldest end: a reader's most recent roles are the ones the
-  // feed ranks on.
-  while (experience.length > 0 && size() > PROFILE_LIMITS.maxJsonBytes) experience.pop();
-  if (experience.length === 0) delete out.experience;
-  // 3. Skills last, which is the only thing the cap used to cut.
+  // 2. Skills last, which is the only thing the cap used to cut.
+  //
+  // There is deliberately no branch that drops whole roles, and the arithmetic is why: with every bullet gone the rest
+  // of the profile cannot reach the cap. Experience is at most 10 x (120 + 120 + 40 + 40 + 120) x 2 (escaping) + structure
+  // = about 8,800; skills 40 x 60 x 2 = 4,800; jobTitles 10 x 120 x 2 = 2,400; education 5 x (200 + 200 + 40) x 2 = 4,400;
+  // preferredRoles 5 x 80 x 2 = 800; location 240 - about 21,400 against a cap of 32,768. A branch that cannot be reached
+  // is a branch nobody has run, so it is not here. If any of those caps grows, redo this sum before trusting it.
   while (out.skills.length > 0 && size() > PROFILE_LIMITS.maxJsonBytes) out.skills.pop();
 }
 
