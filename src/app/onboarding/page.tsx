@@ -15,6 +15,7 @@ import { UserPreferences } from "@/lib/auth/types";
 import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
 import { markOnboardingStartPending, watchOnboardingStartConsent } from "@/lib/analytics/onboardingStartFlush";
 import { phCapture } from "@/lib/analytics/posthog";
+import { cardApplyArrival } from "@/lib/jobs/cardApplyArrival";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
@@ -143,7 +144,10 @@ function OnboardingPageInner() {
       return;
     }
     trackFunnelEvent("onboarding_started", { path: "/onboarding" });
-    phCapture("onboarding_started");
+    // A reader sent here from a blocked card Apply is reported as that (main, 28 Dec 2026): setup now comes before
+    // payment, so this page is where a card tap can end up, and only the arrival knows it.
+    const arrival = typeof window === "undefined" ? null : cardApplyArrival(window.location.search);
+    phCapture("onboarding_started", arrival ? { from: arrival.from, jobId: arrival.jobId } : undefined);
   }, [isEditMode]);
 
   // The banner's answer, for as long as this page is mounted. It drops the held arrival on unmount so a later

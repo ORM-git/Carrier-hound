@@ -1,6 +1,7 @@
 "use client";
 
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
+import { phCapture } from "@/lib/analytics/posthog";
 import React from "react";
 import Link from "next/link";
 import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
@@ -91,7 +92,7 @@ export interface JobCardContentProps {
   handleSaveJob: (job: LiveJob) => void;
   handleSelectJob: (job: LiveJob) => void;
   /** The card passes the job id so the sign-in return path lands back on this job, not the feed top. */
-  handleLockedAction: (event: React.MouseEvent<HTMLElement>, jobId?: string) => void;
+  handleLockedAction: (event: React.MouseEvent<HTMLElement>, jobId?: string, from?: "card_apply") => void;
   /** Pro list only: called when this card's company logo has nothing left to show (none or all failed). */
   onLogoUnresolved?: () => void;
 }
@@ -212,6 +213,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
     return { primary: openings.locations[0], extra: openings.locations.length - 1, all: openings.locations };
   })();
   const [openingsOpen, setOpeningsOpen] = React.useState(false);
+  /**
+   * A card-level Apply, measured (main, 28 Dec 2026). It used to leave no trace: the only apply event was the DETAIL's
+   * own (`page.tsx:5027`), so a card apply was invisible even on the Pro path, and `handleLockedAction` captured
+   * nothing at all - so the 3 readers who tried to apply and hit a paywall were counted as readers who did nothing.
+   * The outcome is what makes it useful: "detail" opened a job, "paywall" and "signup" did not.
+   */
+  const trackCardApply = (surface: "card" | "card-mobile", outcome: "detail" | "plans" | "signup") =>
+    phCapture("card_apply_clicked", { jobId: job.id, surface, outcome });
+
   // The requisitions behind this card, when it stands for more than one. Every one keeps its own location and
   // its own apply link, so a card that says "7 openings" can always produce the seven (owner, 13 Dec).
   const openingsList = (testId: string) => openingsOpen && (openings?.count ?? 1) > 1 && (openingsRows?.length ?? 0) > 0 ? (
@@ -548,6 +558,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        trackCardApply("card", "detail");
                                         handleSelectJob(job);
                                       }}
                                       className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
@@ -568,7 +579,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     // server did not open keeps the locked control.
                                     <button
                                       type="button"
-                                      onClick={(e) => handleLockedAction(e, job.id)}
+                                      onClick={(e) => {
+                                        trackCardApply("card", signedIn ? "plans" : "signup");
+                                        handleLockedAction(e, job.id, "card_apply");
+                                      }}
                                       data-testid="card-open-apply-paywall"
                                       className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
                                     >
@@ -580,7 +594,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        handleLockedAction(e, job.id);
+                                        trackCardApply("card", signedIn ? "plans" : "signup");
+                                        handleLockedAction(e, job.id, "card_apply");
                                       }}
                                       className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
                                     >
@@ -919,6 +934,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        trackCardApply("card-mobile", "detail");
                                         handleSelectJob(job);
                                       }}
                                       data-mobile-list-apply="true"
@@ -933,7 +949,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     // to /signup carrying the same return target.
                                     <button
                                       type="button"
-                                      onClick={(e) => handleLockedAction(e, job.id)}
+                                      onClick={(e) => {
+                                        trackCardApply("card-mobile", signedIn ? "plans" : "signup");
+                                        handleLockedAction(e, job.id, "card_apply");
+                                      }}
                                       data-mobile-list-apply="true"
                                       data-testid="card-open-apply-paywall"
                                       className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
@@ -946,7 +965,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        handleLockedAction(e, job.id);
+                                        trackCardApply("card-mobile", signedIn ? "plans" : "signup");
+                                        handleLockedAction(e, job.id, "card_apply");
                                       }}
                                       data-mobile-list-apply="true"
                                       className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"

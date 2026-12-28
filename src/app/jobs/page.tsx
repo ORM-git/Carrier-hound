@@ -4233,7 +4233,7 @@ function JobsPageInner() {
     router.push(`/pricing?next=${encodeURIComponent(here)}`);
   };
 
-  const handleLockedAction = (e?: React.MouseEvent, jobId?: string) => {
+  const handleLockedAction = (e?: React.MouseEvent, jobId?: string, from?: "card_apply") => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
@@ -4241,6 +4241,9 @@ function JobsPageInner() {
     // The job stays in the return path either way: signing in, or paying, lands the reader back on the job
     // they were applying to rather than the feed top.
     const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
+    // The card measures these two branches without seeing them: JobCardContent reports `card_apply_clicked` with
+    // `outcome: signedIn ? "paywall" : "signup"` from its own prop. If this ever grows a third destination, update that
+    // capture in the same change - nothing fails if you do not, the funnel just goes quietly wrong (main, 28 Dec 2026).
     if (!user) {
       // Owner, 16 Dec 2026: the order is demo, then signup. A guest who applies on a demo card is already at the end
       // of the demo, so sending them to the login door - "Sign in / Not a member? Sign up now" - asks them to choose
@@ -4255,7 +4258,12 @@ function JobsPageInner() {
     } else {
       // Owner, 14 Dec: applying to a job opens the payment screen. /pricing is the one place a plan is paid for
       // (offer, promo code, Razorpay), and it takes the job as ?next so a confirmed payment comes back here.
-      router.push(`/pricing?next=${encodeURIComponent(target)}`);
+      //
+      // The marker rides along (main, 28 Dec 2026): the card cannot know whether the middleware sends this reader to
+      // setup first, so the arrival reports it. `from=card_apply` survives the setup redirect because
+      // setupHrefForPricing carries the plans page's own query into `next` (src/lib/auth/setupBeforePayment.ts).
+      const marker = from === "card_apply" ? "&from=card_apply" : "";
+      router.push(`/pricing?next=${encodeURIComponent(target)}${marker}`);
     }
   };
 
