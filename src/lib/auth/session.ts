@@ -33,6 +33,114 @@ const USER_PRO_KEY = "careermonke_pro_active";
 const CANDIDATE_PROFILE_KEY = "careermonke_candidate_profile";
 
 /**
+ * How long "who is this reader" may take, end to end (28 Dec 2026).
+ *
+ * The old shape stacked its caps: one uncapped `refreshSession()`, then two `getUser()` attempts at 5,000 ms each with a
+ * 600 ms sleep between them - 5,000 + 600 + 5,000 of a reader's patience spent deciding nothing, and on a cold phone
+ * load that is the front of every authenticated page. One deadline bounds the whole resolution instead, and the
+ * individual calls inherit what is left of it.
+ */
+export const AUTH_RESOLUTION_DEADLINE_MS = 8_000;
+
+/**
+ * The answer to "who is this", with the failure kept separate from the absence.
+ *
+ * `getAuthUser` answers `User | null`, and every caller reads `null` as "signed out" - so a slow network throws a
+ * signed-in reader at the login page. That is the same defect as reading a missing embed as "no resume": the absence of
+ * an answer is not an answer of absence. `unavailable` is the third outcome, and a page that gets it shows a pending or
+ * retry state instead of a sign-out.
+ */
+export type AuthResolution =
+  | { status: "user"; user: User }
+  | { status: "signed-out" }
+  | { status: "unavailable" };
+
+/**
+ * Resolves the reader once, inside one deadline.
+ *
+ * - a local session that exists wins immediately;
+ * - otherwise one `refreshSession()` (now bounded - it was the only uncapped read on the cold path);
+ * - otherwise up to two `getUser()` attempts inside what is left of the deadline;
+ * - a real rejection from the auth server is `signed-out`; running out of time, or a transport failure, is
+ *   `unavailable` - never `signed-out`.
+ */
+export async function resolveAuthUser(): Promise<AuthResolution> {
+  const supabase = createClient();
+  const startedAt = Date.now();
+  let timedOut = false;
+
+  const remaining = () => AUTH_RESOLUTION_DEADLINE_MS - (Date.now() - startedAt);
+
+  const withinDeadline = <T,>(p: Promise<T>, fallback: T): Promise<T> =>
+    new Promise<T>((resolve) => {
+      const ms = remaining();
+      if (ms <= 0) {
+        timedOut = true;
+        resolve(fallback);
+        return;
+      }
+      const timer = setTimeout(() => {
+        timedOut = true;
+        resolve(fallback);
+      }, ms);
+      Promise.resolve(p).then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        () => {
+          clearTimeout(timer);
+          resolve(fallback);
+        },
+      );
+    });
+
+  const finish = (user: User | null, rejected: boolean): AuthResolution => {
+    if (user) {
+      const now = new Date();
+      const isBanned = Boolean(user.banned_until && new Date(user.banned_until) > now);
+      const isBlocked = user.user_metadata?.is_blocked === true;
+      if (isBanned || isBlocked) {
+        if (typeof window !== "undefined") localStorage.setItem("careermonke_blocked_notice", "true");
+        void signOutUser();
+        return { status: "signed-out" };
+      }
+      if (typeof window !== "undefined" && user.email) localStorage.setItem(USER_EMAIL_KEY, user.email);
+      return { status: "user", user };
+    }
+    return rejected ? { status: "signed-out" } : { status: "unavailable" };
+  };
+
+  try {
+    const local = await withinDeadline(supabase.auth.getSession(), { data: { session: null } } as any);
+    const localUser: User | null = local?.data?.session?.user ?? null;
+    if (localUser) return finish(localUser, false);
+
+    // One refresh attempt, bounded like everything else. On timeout the read continues to getUser rather than treating
+    // the silence as "no session" - a refresh that hangs must not become a sign-out.
+    const refreshed = await withinDeadline(supabase.auth.refreshSession(), { data: { session: null } } as any);
+    const refreshedUser: User | null = refreshed?.data?.session?.user ?? null;
+    if (refreshedUser) return finish(refreshedUser, false);
+
+    let rejected = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (remaining() <= 0) break;
+      const res = await withinDeadline(supabase.auth.getUser(), { data: { user: null }, error: null } as any);
+      const user: User | null = res?.data?.user ?? null;
+      if (user) return finish(user, false);
+      // "No such user" is the auth server's final answer; a timeout or a transport failure is not.
+      rejected = Boolean(res?.error) && !/timeout|fetch|network|abort|ECONN|socket/i.test(String((res?.error as Error)?.message ?? ""));
+      if (rejected || timedOut || remaining() <= 0 || attempt === 1) break;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(600, Math.max(0, remaining()))));
+    }
+    return finish(null, rejected);
+  } catch (err) {
+    log.warn("Supabase auth resolution failed:", { error: err });
+    return { status: "unavailable" };
+  }
+}
+
+/**
  * Retrieves the current authenticated user session strictly from Supabase.
  */
 export async function getAuthUser(): Promise<User | null> {

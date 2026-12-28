@@ -10,7 +10,13 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 const billing = vi.hoisted(() => ({ getProAccessStatus: vi.fn() }));
 vi.mock("@/lib/billing/subscription", () => billing);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => {}, push: () => {} }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/profile" }));
-vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "u-1", email: "payer@example.invalid", user_metadata: {} }) }));
+const authUser = { id: "u-1", email: "payer@example.invalid", user_metadata: {} };
+vi.mock("@/lib/auth/session", () => ({
+  getAuthUser: async () => authUser,
+  // The page now resolves through the three-outcome call so a timeout cannot read as a sign-out. This mock is the test's
+  // own scaffold, so it answers the signed-in outcome the cell expects.
+  resolveAuthUser: async () => ({ status: "user", user: authUser }),
+}));
 const profileRead = vi.hoisted(() => ({ candidate: null as any }));
 vi.mock("@/lib/resume/storage", () => ({ getCandidateProfile: async () => profileRead.candidate, saveConfirmedCandidateProfile: vi.fn() }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({
