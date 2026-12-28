@@ -1369,6 +1369,9 @@ async function getHandler(
     // step past. Probing below the reader's anchor was the same mistake as reading a rung there, and it is what would
     // still have ended the feed with rows in the corpus.
     let rungProbe: ((rung: Relaxation) => Promise<boolean>) | null = null;
+    // Whether the probe ran at all on this page (28 Dec 2026, row 543): a page that came up short and minted a rung
+    // without asking about it is the state the row cannot see today, so it is named where the guard is skipped.
+    let rungProbeRan = false;
     let mintedEnd = false;
     // Set only where the dated walk hands over to the null-posted segment: the one place this change adds a promise.
     let handedNullHead = false;
@@ -2564,13 +2567,15 @@ async function getHandler(
     // is by definition under the 1,500ms continuation floor. Applying that floor there did not make the retry safe, it
     // made it impossible: the guard returned timeout without issuing the query, so the retry could never run in the one
     // case it was written for. A caller that has nowhere else to go passes its own smaller floor.
-    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal, floorMs = CONTINUATION_QUERY_FLOOR_MS): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal, floorMs = CONTINUATION_QUERY_FLOOR_MS): Promise<{ kind: "ok"; result: any } | { kind: "timeout"; refused?: boolean }> => {
       const remaining = deadline - Date.now();
       if (remaining < floorMs) {
         // The read is refused, not attempted: nothing was consulted about the corpus, so no answer below may claim the
         // corpus is empty on the strength of the reads that did run (28 Dec 2026).
         aReadWasRefused = true;
-        return { kind: "timeout" };
+        // Named on the way out (28 Dec 2026, row 543): a caller that marks what a read did cannot tell "issued and cut
+        // off" from "never issued" otherwise, and they are different facts about the corpus.
+        return { kind: "timeout", refused: true };
       }
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
       const askedAt = Date.now();
@@ -3968,12 +3973,33 @@ async function getHandler(
       // a rung there: it answers "nothing older than the reader" and the feed ends with rows still in the corpus.
       rungProbe = async (rung: Relaxation) => {
         const probeSpec = relaxTier[rung]!;
+        const probeStarted = Date.now();
+        // What the probe was given, and what was left when it was asked for (28 Dec 2026, row 543). `left` is the tier
+        // budget remaining at the call, not the cap: a negative value is a request that had already spent its budget,
+        // and that is the state the row's hypothesis is about.
+        const probeLeft = tierDeadline - probeStarted;
+        const probeCap = Math.max(400, Math.min(TIER_QUERY_CAP_MS, probeLeft));
+        rungProbeRan = true;
         const probeOutcome = await readTerminalRead(() => withQueryBudget(
           buildPoolQuery(tierAnswersFor(rung), false, false, undefined,
             { ...strictFilters, ...probeSpec.filters }, Boolean(probeSpec.worldwideOnly), undefined, undefined, undefined, false,
             { excludeStrict: probeSpec.excludeStrict, limit: 1, dropJobFunction: probeSpec.dropJobFunction }),
-          Math.max(400, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())),
+          probeCap,
         ));
+        // The probe's outcome in one word, on the same footing as `cheap` and `poolshape` (28 Dec 2026). Until now the
+        // probe was invisible from outside: a rung handed on because the probe found a row and a rung handed on because
+        // the probe never answered left the same page and the same cursor, so the guard could not be falsified from a
+        // live key and row 543 was closed on a green card. `refused` is not `cut-off`: a refused read was never issued
+        // (the budget floor said no, `withQueryBudget`), and a cut-off read was issued and lost its race. `not-run` is
+        // neither, and is marked below where the guard was skipped.
+        const probeState = probeOutcome.kind !== "ok"
+          ? (probeOutcome.refused ? "refused" : "cut-off")
+          : probeOutcome.result?.error
+            ? "error"
+            : (Array.isArray(probeOutcome.result?.data) ? admitRows(probeOutcome.result.data, probeSpec.filters.location === "").length : 0) > 0
+              ? "answered"
+              : "answered-empty";
+        serverTiming.push(`rungprobe;dur=${Date.now() - probeStarted};desc="state=${probeState},rung=${rung},left=${probeLeft},budget=${probeCap}"`);
         // A probe that could not run is not proof of an empty rung: keep the chain open rather than end a feed on a read
         // that did not answer.
         if (probeOutcome.kind !== "ok" || probeOutcome.result?.error) return true;
@@ -5414,6 +5440,13 @@ async function getHandler(
                   mintedRung = idx >= 0 ? ((ladderRungs[idx + 1] ?? null) as Relaxation | null) : null;
                 }
                 if (!mintedRung) { mintedEnd = true; return {}; }
+              } else if (!rungProbeRan) {
+                // The guard did not run, and the reason is named: "the probe was not tried" and "the probe was tried and
+                // could not answer" are the two facts row 543 turns on (28 Dec 2026). A full page is the ordinary case -
+                // there is no shortfall to explain - and it is named too, so a reader can tell it from a short page the
+                // guard skipped.
+                const because = fullPage ? "full-page" : !mintedRung ? "no-rung" : !rungProbe ? "no-probe" : "anchor-held";
+                serverTiming.push(`rungprobe;dur=0;desc="state=not-run,because=${because},rung=${mintedRung ?? "none"}"`);
               }
               // A strict walk that continues is not a rung-less cursor: it is the reader's own filters, one page on.
               if (mintedRung === null && !strictWalkContinues && !(fullPage && rungWalkNext === undefined)) return {};

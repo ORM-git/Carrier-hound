@@ -1598,3 +1598,94 @@ describe("page one of a place with no inventory", () => {
     expect(body.relaxed?.rungs).toEqual(["job_type"]);
   });
 });
+
+// Row 543 (28 Dec 2026): the rung probe's outcome, in one word, on the same footing as `cheap` and `poolshape`.
+// The guard that hands a rung on after a short page is unfalsifiable from outside without this: a rung promised
+// because the probe found a row and a rung promised because the probe never answered leave the same page and the
+// same cursor, which is how the row was closed on a green card while it was still reproducing. And the probe's
+// budget is not the small one everyone assumed: `withQueryBudget` checks its floor before its cap, so a spent
+// budget REFUSES the read (it is never issued), and a budget with room gives the probe the whole remaining tier
+// budget up to 2500 ms. `refused` and `cut-off` are therefore different facts about the corpus, and `not-run` is
+// a third.
+describe("row 543: the rung probe names its outcome instead of leaving it to be inferred", () => {
+  beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const uuid = (i: number) => `00000000-0000-4000-a000-${String(i).padStart(12, "0")}`;
+  const inIndia = { location: "Bengaluru, India", country_code: "IN", country: "IN" };
+  const strictRows = (n: number) =>
+    Array.from({ length: n }, (_, i) => job(uuid(i), { title: "Frontend Developer", ...inIndia, posted_at: rowAt(i), created_at: rowAt(i) }));
+  const otherCategory = (n: number) =>
+    Array.from({ length: n }, (_, i) => job(uuid(100 + i), { title: "Account Executive", category: "sales", ...inIndia, posted_at: rowAt(100 + i), created_at: rowAt(100 + i) }));
+  const marks = (r: Response) => r.headers.get("Server-Timing") || "";
+  const probeMark = (r: Response) => (marks(r).match(/rungprobe;dur=\d+;desc="[^"]*"/) || [null])[0];
+  const read = async (qs: string, cursor?: string | null) => {
+    const url = `http://localhost/api/jobs/recommended?pageSize=25&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
+    return { res, body: await res.json() };
+  };
+
+  it("a probe that answered with a row says answered, and names the rung and what was left", async () => {
+    state.tables.jobs = [...strictRows(10), ...otherCategory(5)];
+    state.tables.jobs_public = [...state.tables.jobs];
+    const { res, body } = await read("&category=engineering");
+    // A short page one mints the category rung, so the guard asks the probe about it.
+    expect(body.jobs).toHaveLength(10);
+    const mark = probeMark(res);
+    expect(mark, "the page handed a rung on and said nothing about the probe").toBeTruthy();
+    expect(mark).toContain("state=answered");
+    expect(mark).toContain("rung=category");
+    // What the probe was given and what was left when it was asked for: the two numbers row 543 needs.
+    expect(mark).toMatch(/left=-?\d+/);
+    expect(mark).toMatch(/budget=\d+/);
+  });
+
+  it("a probe that answered with nothing says answered-empty, and the rung is not promised", async () => {
+    state.tables.jobs = strictRows(10);
+    state.tables.jobs_public = [...state.tables.jobs];
+    const { res, body } = await read("&category=engineering");
+    expect(body.jobs).toHaveLength(10);
+    const mark = probeMark(res);
+    expect(mark).toContain("state=answered-empty");
+    // The half that makes it safe to pass a rung over: the probe really did look.
+    expect(mark).not.toContain("state=cut-off");
+    expect(body.nextCursor ?? null, "a rung with nothing in it was still promised").toBeNull();
+  });
+
+  it("a short page the guard does not ask about says not-run and why, which is not a probe that could not answer", async () => {
+    // The state that reads as silence today: a page came up short and the probe was not asked. It is named with its
+    // reason, so "the probe was never in play" cannot be mistaken for "the probe was tried and could not answer".
+    state.tables.jobs = [...strictRows(30), ...otherCategory(5)];
+    state.tables.jobs_public = [...state.tables.jobs];
+    const { res, body } = await read("&category=engineering");
+    expect(body.jobs).toHaveLength(25);
+    const mark = probeMark(res);
+    expect(mark, "a short page said nothing about the probe").toBeTruthy();
+    expect(mark).toContain("state=not-run");
+    expect(mark).toContain("because=full-page");
+    expect(mark).not.toContain("state=answered");
+  });
+
+  it("a probe the budget refuses says refused, never cut-off: the read was never issued", async () => {
+    // The probe's own budget, measured: `withQueryBudget` checks its floor before its cap, and the probe passes no
+    // floor, so a spent tier budget refuses the read outright - it is never sent. That is a different fact about the
+    // corpus from a read that was sent and lost its race, and until now the two were the same silence.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    state.slowJobsQueryNo = 1;
+    state.slowMs = 1000;
+    try {
+      state.tables.jobs = [...strictRows(10), ...otherCategory(5)];
+      state.tables.jobs_public = [...state.tables.jobs];
+      const { res, body } = await read("&category=engineering");
+      expect(body.jobs).toHaveLength(10);
+      const mark = probeMark(res);
+      expect(mark, "the page said nothing about the probe").toBeTruthy();
+      expect(mark).toContain("state=refused");
+      expect(mark).not.toContain("state=cut-off");
+      expect(mark).toMatch(/left=-\d+/);
+    } finally {
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      state.slowJobsQueryNo = 0;
+      state.slowMs = 0;
+    }
+  });
+});
