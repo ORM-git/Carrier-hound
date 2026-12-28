@@ -15,6 +15,10 @@
  *    posting under 400 characters is possible but rare, and re-fetching one costs a single
  *    request, so the floor errs toward "fetch it again" rather than "trust a stub".
  *
+ *    That number is the default and not a fact about each source: one flat floor makes a source's short real bodies
+ *    look like stubs. A caller can pass its source's own floor, and that number must come from a measurement of the
+ *    lengths of that source's bodies. No source has one yet, so every caller uses the default.
+ *
  * 2. How much of a board's fetch budget detail requests may take. The pipeline fetches every
  *    source inside a per-source timeout, and detail requests are paced at one per second per
  *    registrable domain (all BambooHR tenants share bamboohr.com, all Oracle tenants share
@@ -35,10 +39,14 @@ import { FetchContext } from './types';
 export const DESCRIPTION_STUB_FLOOR = 400;
 
 /** True when the stored text is not a usable description (empty, or a list snippet). */
-export function isStubDescription(text: string | null | undefined, listStub?: string | null): boolean {
+export function isStubDescription(
+  text: string | null | undefined,
+  listStub?: string | null,
+  floor: number = DESCRIPTION_STUB_FLOOR
+): boolean {
   const t = (text || '').trim();
   if (!t) return true;
-  if (t.length < DESCRIPTION_STUB_FLOOR) return true;
+  if (t.length < floor) return true;
   if (listStub && t === listStub.trim()) return true;
   return false;
 }
@@ -67,13 +75,14 @@ export type DetailPriority = 0 | 1 | 2;
 
 export function detailPriority(
   stored: { description?: string | null; refresh?: boolean } | null | undefined,
-  listStub?: string | null
+  listStub?: string | null,
+  floor?: number
 ): DetailPriority {
   if (!stored) return 0;
   // A row marked for refresh has a usable stored body by construction, so it lands in class 2 with the other optional
   // work - but it is FETCHED, not reused, which is why the mark and the reuse test are one rule and not two (23 Dec).
   if (stored.refresh) return 2;
-  return isStubDescription(stored.description, listStub) ? 1 : 2;
+  return isStubDescription(stored.description, listStub, floor) ? 1 : 2;
 }
 
 /**
@@ -83,9 +92,10 @@ export function detailPriority(
  */
 export function reusableStoredBody(
   stored: { description?: string | null; refresh?: boolean } | null | undefined,
-  listStub?: string | null
+  listStub?: string | null,
+  floor?: number
 ): boolean {
-  return !!stored && !stored.refresh && !isStubDescription(stored.description, listStub);
+  return !!stored && !stored.refresh && !isStubDescription(stored.description, listStub, floor);
 }
 
 /**
