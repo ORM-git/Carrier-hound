@@ -2,6 +2,7 @@
 
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import React from "react";
+import Link from "next/link";
 import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
@@ -164,6 +165,19 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const showPreviewScore = showResumePrompt && !exampleScoreFraming;
   const previewScore = demoDummyScore(index);
   const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to see the score.";
+  // Keep upload taps separate from the feed row's click handler.
+  const resumeLink = (className: string) => (
+    <Link href="/resume" className={className} onClick={(e) => e.stopPropagation()}>
+      {resumePromptText}
+    </Link>
+  );
+  const resumeChipClass = "inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]";
+  const resumeChip = isPro ? resumeLink(resumeChipClass) : (
+    <span className={resumeChipClass}>
+      <Lock className="w-3 h-3" aria-hidden="true" />
+      {resumePromptText}
+    </span>
+  );
   // The phone chip holds 115px of text at 360; "Ahmedabad, Gujarat, India" needs 183px and was cut to "Ahmedabad, G...".
   // The chip prints the city and the detail keeps the full place (Main, 14 Dec). Never blank: the city, then the
   // country the row carries, then the row's own first place, then facts.location's "Unlisted".
@@ -513,17 +527,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     sentence. Only the side padding differs from a fact chip: its 4px exists because a 1fr
                                     grid column clipped a longer label, and this line has no column to fit. Copy, the link
                                     target and the score logic are untouched. */}
-                                {/* Owner, 28 Dec 2026: "resume section ko bhi lock kardo". This chip was the last
-                                    control on the card that still led out of the funnel - a free /resume page - while
-                                    the card body and Apply open the payment page. It keeps its place and its sentence
-                                    and stops being a link, so a tap on it does what a tap anywhere else on the card
-                                    does. Where the score panel carries the same sentence it is not printed twice. */}
+                                {/* The desktop preview panel already carries the prompt. Only free readers see a lock. */}
                                 {showResumePrompt && !showPreviewScore && (
                                   <p data-testid="card-resume-prompt" className="mt-2">
-                                    <span className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]">
-                                      <Lock className="w-3 h-3" aria-hidden="true" />
-                                      {resumePromptText}
-                                    </span>
+                                    {resumeChip}
                                   </p>
                                 )}
 
@@ -640,7 +647,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           PREVIEW SCORE
                                         </span>
                                         <p data-testid="card-resume-prompt" className="mt-3 text-[11px] font-semibold text-slate-300 leading-snug">
-                                          {resumePromptText}
+                                          {isPro ? resumeLink("underline") : resumePromptText}
                                         </p>
                                       </div>
                                     );
@@ -920,14 +927,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                               {whyBlock}
 
                               {/* Same box as the laptop line, and the same one the fact chips above it use. */}
-                              {/* Owner, 28 Dec 2026: the laptop's line moves into the score panel; the phone has no
-                                  panel, so the same locked line stays here, in the same box, and is not a link. */}
                               {showResumePrompt && (
                                 <p data-testid="card-resume-prompt-mobile" className="mt-2">
-                                  <span className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]">
-                                    <Lock className="w-3 h-3" aria-hidden="true" />
-                                    {resumePromptText}
-                                  </span>
+                                  {resumeChip}
                                 </p>
                               )}
 

@@ -86,13 +86,21 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(line!.textContent?.trim()).toBe(PROMPT);
   });
 
+  it("lets a Pro reader with no resume reach upload on desktop and mobile", () => {
+    renderCard({ isPro: true, resumeMissing: true });
+    for (const id of ["card-resume-prompt", "card-resume-prompt-mobile"]) {
+      const link = screen.getByTestId(id).querySelector("a");
+      expect(link?.getAttribute("href"), id).toBe("/resume");
+    }
+  });
+
   /* The lock: this chip was the last control on the card that led out of the funnel to the free /resume page, while
      the card body and Apply open the payment page. It keeps its place and its sentence and stops being a link.
 
      Both widths are checked here because the two states draw the chip in different places: the laptop's line lives in
      the score panel and its chip is not drawn at all, while the phone's chip is drawn - so the phone is the only card
      body in this state that could still carry the door, and this is the cell that fails if it comes back. */
-  it("does not link to the resume page from the card any more", () => {
+  it("does not link to the resume page from a free reader's card", () => {
     const { container } = renderCard({ resumeMissing: true });
     expect(container.querySelector('a[href="/resume"]')).toBeNull();
     // The phone chip is drawn in this state, so pin the element itself as well as the absence of a link.
