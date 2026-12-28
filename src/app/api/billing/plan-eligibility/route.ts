@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { eligibilityMap, getOwnedPlan } from "@/lib/billing/planEligibility";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
+import { PLAN_ELIGIBILITY_LIMIT, planEligibilityRateLimitOptions } from "@/lib/billing/planEligibilityRateLimit";
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -55,8 +56,19 @@ export async function GET(req: Request) {
     const { data: { user } = { user: null }, error: userError } = await supabaseAdmin.auth.getUser(token);
     if (userError || !user) return fail(401, "UNAUTHORIZED", "Invalid user session token");
 
+    // A slow store must not refuse a reader on the pricing page (28 Dec 2026). This call was strict with no budget and
+    // no fallback, so a store that missed the shared 250 ms budget answered 503 RATE_LIMIT_UNAVAILABLE - on the page
+    // that decides what the reader may buy. Same fix as the order route and /api/ai (d19a20f8d): while the store cannot
+    // answer, this isolate's own counter decides at the same window and ceiling, so spam protection is unchanged and
+    // its refusal is still the 429 below. `fail_closed` stays the default for callers that do not opt in.
+    const limiterKey = `billing_plan_eligibility:user:${user.id}`;
     const limiter = deps.checkRateLimit || checkSharedRateLimitStrict;
-    const rl = await limiter(`billing_plan_eligibility:user:${user.id}`, 30, 60, { env: cfEnv });
+    const rl = await limiter(
+      limiterKey,
+      PLAN_ELIGIBILITY_LIMIT.maxRequests,
+      PLAN_ELIGIBILITY_LIMIT.windowSeconds,
+      planEligibilityRateLimitOptions(cfEnv, limiterKey)
+    );
     if (!rl.allowed) {
       if (rl.source === "unavailable") {
         return fail(503, "RATE_LIMIT_UNAVAILABLE", "Temporarily unavailable. Please try again shortly.", { "Retry-After": "30" });
