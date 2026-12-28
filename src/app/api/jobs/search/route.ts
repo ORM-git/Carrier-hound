@@ -762,7 +762,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         matchScore: (isPro || userId) ? sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) : null,
         matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(jobRow, displayAnswers, isPro, scoredAt) : null,
         skills: isPro ? (jobRow.skills || []) : [],
-        postedAt: jobRow.posted_at || jobRow.created_at,
+        postedAt: jobRow.posted_at ?? null,
         firstSeenAt: jobRow.first_seen_at ?? null,
         isExpired: isInactive,
         status: isInactive ? "expired" : (jobRow.status || "active"),
@@ -3190,7 +3190,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatPostedDate(row.posted_at || row.created_at),
+          date: formatPostedDate(row.posted_at),
           salary: displaySalary || originalSalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -3222,7 +3222,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           matchScore: rowScore,
           // The card's "why this job matches" block reads these parts. Same call and inputs as the detail's.
           matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
-          postedAt: row.posted_at || row.created_at,
+          postedAt: row.posted_at ?? null,
           firstSeenAt: row.first_seen_at ?? null,
           sponsorLikely: row.work_authorization_requirements?.sponsorship?.status === "stated_yes",
           applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
@@ -3243,7 +3243,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatPostedDate(row.posted_at || row.created_at),
+        date: formatPostedDate(row.posted_at),
         // The same rule as the single-job branch, from the same function. This builder is only reached when isPro is
         // false, so the condition reduces to "no user": !isPro is already true here. It is written the long way anyway,
         // so the two branches cannot disagree if that ever stops being true.
@@ -3284,7 +3284,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // from the feed and the same job fetched by id cannot say different things. Guests get neither the number nor
         // the parts; a signed-in Free reader's parts are built from the non-paid inputs their score already used.
         matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt) : null,
-        postedAt: row.posted_at || row.created_at,
+        postedAt: row.posted_at ?? null,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
