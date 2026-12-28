@@ -2,8 +2,17 @@
 -- Migration: Create Worldwide Remote Company Counts View
 -- Date: 2026-10-16
 -- Scope: public.worldwide_company_counts view
--- Status: PENDING APPLICATION (Run in Supabase SQL editor by project owner)
---   If/when applied: record with  node scripts/record-migration.cjs 20261016_worldwide_company_counts
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (view worldwide_company_counts exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 90ca5a23d28c2bd79e9088361ab0a3842811e82fcb47994062e0d0154787ae91,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- SECURITY & PAID LOCK DISCIPLINE:
 -- Why this view does NOT bypass the paid lock on jobs data:

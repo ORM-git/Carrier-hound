@@ -1,8 +1,16 @@
 -- ============================================================================
 -- Migration: 20261116e_repair_642_concurrent_indexes.sql
--- STATUS: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261116e_repair_642_concurrent_indexes
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_jobs_active_similarity_hash_v2 exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 545c01b0aecb13ef7dda309f6127042b66b3a6ff63c54f288b63e290e19ac8e9,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Purpose:
 --   Phase 2 of Repair PR #642: CREATE INDEX CONCURRENTLY.

@@ -2,8 +2,17 @@
 -- Migration: Lock Scraper Metadata & Materialize Worldwide Company Counts
 -- Date: 2026-11-01
 -- File: supabase/migrations/20261101_lock_scraper_metadata.sql
--- Status: PENDING APPLICATION (Run in Supabase SQL editor by project owner)
---   If/when applied: record with  node scripts/record-migration.cjs 20261101_lock_scraper_metadata
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function on_ingest_run_completed_refresh_worldwide exists). Its
+--            applied_at is the backfill time, not the apply time.
+--            Its checksum, sha256 5d800d40726d67866b6a86576d63a96014d6bc28c4953e2cfcd1f0d54fbfe4a8,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Security & Performance Improvements:
 -- 1. Scraper Metadata Lockdown:

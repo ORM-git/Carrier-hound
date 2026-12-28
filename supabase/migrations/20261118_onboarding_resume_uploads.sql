@@ -11,8 +11,17 @@
 --     objects carrying that marker.
 -- Transactional: preflight + DDL + post-checks run in one transaction; any
 -- failure rolls everything back. Idempotent: safe to re-run.
--- Status: NOT APPLIED. Record with:
---   node scripts/record-migration.cjs 20261118_onboarding_resume_uploads
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function list_onboarding_resume_orphans exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 175206fcd2d8e1faea93aa7b0710a5322357b8355152a5e5a43308d994531e5a,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- ============================================================================
 
 BEGIN;

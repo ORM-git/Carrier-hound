@@ -1,8 +1,16 @@
 -- ============================================================================
 -- Migration: 20261116d_repair_642_identity_and_similarity_safety.sql
--- STATUS: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261116d_repair_642_identity_and_similarity_safety
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function compute_job_similarity_hash_v2 exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 6df965bd3d28a3e80676da792581eb2a8edc66f6895d3e00b15e0f56c47c7421,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Purpose:
 --   Phase 1 of Repair PR #642: Short Additive DDL & Trigger Safety.

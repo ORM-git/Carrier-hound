@@ -1,8 +1,16 @@
 -- ============================================================================
 -- Migration: 20261120c_payment_orders_one_pending_mandate.sql
--- Status: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261120c_payment_orders_one_pending_mandate.sql
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index payment_orders_one_pending_mandate_per_user exists). Its
+--            applied_at is the backfill time, not the apply time.
+--            Its checksum, sha256 d378701bef17ef6ff5c492c62107b8022a7171d0611b4180a72230c51f72f76e,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- One pending recurring checkout per user, enforced by the database across all server instances.
 -- A partial unique index allows at most one public.payment_orders row per user with

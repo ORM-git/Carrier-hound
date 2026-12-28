@@ -20,7 +20,9 @@ const sql = fs.readFileSync("supabase/migrations/" + FILE, "utf8");
 const code = sql.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n");
 const TABLES = ["candidate_profiles", "applications", "user_preferences", "resumes", "tailored_resumes"];
 
-check("header: NOT APPLIED and record-migration command", /STATUS: NOT APPLIED/.test(sql) && /record-migration\.cjs 20261107g_touch_updated_at_triggers/.test(sql));
+// 2026-12-28: production has public.touch_updated_at and its triggers (SQL lane read). The header
+// said NOT APPLIED; it says APPLIED now. Asserts the header and its evidence line, not the stale claim.
+check("header: APPLIED with its production evidence", /Status:\s+APPLIED/.test(sql) && /production evidence/.test(sql));
 check("function: only touches updated_at when the caller did not change it", /IF NEW\.updated_at IS NOT DISTINCT FROM OLD\.updated_at THEN\s+NEW\.updated_at := now\(\);/.test(code) && /RETURN NEW;/.test(code));
 check("function: pinned empty search_path, revoked, service_role only", /SET search_path = ''/.test(code) && /REVOKE ALL ON FUNCTION public\.touch_updated_at\(\) FROM PUBLIC, anon, authenticated/.test(code) && /GRANT EXECUTE ON FUNCTION public\.touch_updated_at\(\) TO service_role/.test(code));
 check("function never raises or rejects a write", !/RAISE/i.test(code));

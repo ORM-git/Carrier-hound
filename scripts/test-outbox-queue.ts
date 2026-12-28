@@ -55,7 +55,9 @@ async function main() {
   // Static checks against the real DDL.
   const sql = fs.readFileSync("supabase/migrations/20261107c_outbox_queue.sql", "utf8");
   const code = sql.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n");
-  check("migration: NOT APPLIED header + record-migration command", /STATUS: NOT APPLIED/.test(sql) && /record-migration\.cjs 20261107c_outbox_queue/.test(sql));
+  // 2026-12-28: production has public.outbox and outbox_dedupe_key_uidx (SQL lane read). The header
+  // said NOT APPLIED; it says APPLIED now. Asserts the header and its evidence line, not the stale claim.
+  check("migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(sql) && /production evidence/.test(sql));
   check("migration: claim uses FOR UPDATE SKIP LOCKED", /FOR UPDATE SKIP LOCKED/.test(code));
   const fnNames = ["outbox_enqueue", "outbox_claim_batch", "outbox_ack", "outbox_fail"];
   const helperSrc = fs.readFileSync("src/lib/queue/outbox.ts", "utf8");

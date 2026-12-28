@@ -1,7 +1,21 @@
 -- ============================================================================
 -- Migration: 20261107a_jobs_role_dedupe.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107a_jobs_role_dedupe
+-- Status:    APPLIED IN PART - 4 of the 5 objects this file creates are in production.
+--            Present: public.jobs_slug(), public.jobs_role_key(), public.jobs_duplicate_roles
+--            (view), public.dedupe_jobs_by_role().
+--            Not run: jobs_role_key_active_idx. It is needed, it was meant to be run by hand, and
+--            it has not been run - this file's own note (below) says the plain CREATE INDEX blocks
+--            writes on a live jobs table and the CONCURRENTLY form is the one to run deliberately.
+--            The index matches the view's and both branches' predicate exactly
+--            (WHERE is_active IS TRUE, partitioned by jobs_role_key(company, title, location)), so
+--            it is what makes the dedupe window walk in order instead of sorting the whole active
+--            set. It is not a leftover, and it has not been dropped - it was never created.
+--            Read from production 2026-12-28 (production evidence: the four objects above were
+--            found there). The ledger row is true and is NOT evidence that
+--            everything this file declares is live; this header is where that is said. Its
+--            checksum no longer matches, because correcting this header changed the file's
+--            sha256; the edit is comment-only.
+--
 --
 -- Backend sheet rank 98 (Dedup of ingested jobs): "Ingestion dedupe exists;
 -- cross-board duplicates still possible."

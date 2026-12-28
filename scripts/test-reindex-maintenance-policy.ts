@@ -19,10 +19,11 @@ const migrationPath = "supabase/migrations/20261106m_reindex_maintenance.sql";
 check("migration file exists", fs.existsSync(migrationPath));
 const sql = fs.readFileSync(migrationPath, "utf8");
 
+// 2026-12-28: production has public.reindex_bloated_indexes (SQL lane read). The header said NOT
+// APPLIED; it says APPLIED now. This asserts the header and its evidence line, not the stale claim.
 check(
-  "migration marked NOT APPLIED with record command",
-  sql.includes("STATUS: NOT APPLIED") &&
-    sql.includes("record-migration.cjs 20261106m_reindex_maintenance")
+  "migration: header says APPLIED with its production evidence",
+  /Status:\s+APPLIED/.test(sql) && /production evidence/.test(sql)
 );
 check(
   "function is dry-run-first (dry_run DEFAULT TRUE)",

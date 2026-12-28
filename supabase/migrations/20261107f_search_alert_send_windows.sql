@@ -1,7 +1,16 @@
 -- ============================================================================
 -- Migration: 20261107f_search_alert_send_windows.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107f_search_alert_send_windows
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function claim_search_alert_window exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 d62418c6a2fa6d2b92beb78969bcba6215737f03cb3f24d4af4e66c287aee06a,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Follow-up to 20261107b, closing gaps the Backend sheet names on row "Search
 -- Alerts": parallel runs may send different jobs in the same interval, and a

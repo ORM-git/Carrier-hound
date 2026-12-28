@@ -3,7 +3,7 @@
  * Covers the gate (off = no repo and no sender call), the required throttle,
  * throttle/suppression/dedupe, claim release on sender failure, per-alert
  * isolation, the Supabase claim helpers (fake client), and static checks on
- * migration 20261107b_search_alert_dispatches.sql (NOT APPLIED; live SQL and
+ * migration 20261107b_search_alert_dispatches.sql (applied 2026-12-28; live SQL and
  * real email delivery are unproven here).
  * Run: npx tsx scripts/test-search-alert-dispatcher.ts
  */
@@ -187,7 +187,9 @@ async function main() {
 
   // Static checks on migration 20261107f.
   const fsql = fs.readFileSync("supabase/migrations/20261107f_search_alert_send_windows.sql", "utf8");
-  check("f migration: NOT APPLIED header + record-migration command", /STATUS: NOT APPLIED/.test(fsql) && /record-migration\.cjs 20261107f_search_alert_send_windows/.test(fsql));
+  // 2026-12-28: production has public.search_alert_windows and claim_search_alert_window (SQL lane
+  // read). The header said NOT APPLIED; it says APPLIED now. Asserts the header and its evidence line.
+  check("f migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(fsql) && /production evidence/.test(fsql));
   check("f migration: rpc names and arg names match the helpers", /FUNCTION public\.claim_search_alert_window\(\s*p_alert_id\s+UUID,\s*p_min_interval_seconds\s+INTEGER/.test(fsql) && /FUNCTION public\.release_search_alert_window\(\s*p_alert_id\s+UUID,\s*p_claimed_at\s+TIMESTAMPTZ/.test(fsql));
   check("f migration: atomic upsert with interval predicate, interval required (> 0 check)", /ON CONFLICT \(alert_id\) DO UPDATE/.test(fsql) && /WHERE w\.last_sent_at <= EXCLUDED\.last_sent_at - make_interval\(secs => p_min_interval_seconds\)/.test(fsql) && /p_min_interval_seconds <= 0/.test(fsql));
   check("f migration: no hard-coded interval number", !/interval\s+'\d/i.test(fsql.replace(/^--.*$/gm, "")));
@@ -196,7 +198,9 @@ async function main() {
 
   // Static checks on the migration against the helper's contract.
   const sql = fs.readFileSync("supabase/migrations/20261107b_search_alert_dispatches.sql", "utf8");
-  check("migration: NOT APPLIED header + record-migration command", /STATUS: NOT APPLIED/.test(sql) && /record-migration\.cjs 20261107b_search_alert_dispatches/.test(sql));
+  // 2026-12-28: production has public.search_alert_dispatches (SQL lane read). The header said NOT
+  // APPLIED; it says APPLIED now. Asserts the header and its evidence line, not the stale claim.
+  check("migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(sql) && /production evidence/.test(sql));
   check("migration: table, PK (alert_id, job_id) matches onConflict", /CREATE TABLE IF NOT EXISTS public\.search_alert_dispatches/.test(sql) && /PRIMARY KEY \(alert_id, job_id\)/.test(sql));
   check("migration: RLS on, revoked from PUBLIC/anon/authenticated, service_role only", /ENABLE ROW LEVEL SECURITY/.test(sql) && /REVOKE ALL ON public\.search_alert_dispatches FROM PUBLIC, anon, authenticated/.test(sql) && /GRANT ALL ON public\.search_alert_dispatches TO service_role/.test(sql));
   check("migration: rollback block present", /ROLLBACK/.test(sql) && /DROP TABLE IF EXISTS public\.search_alert_dispatches/.test(sql));

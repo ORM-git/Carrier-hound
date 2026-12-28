@@ -5,8 +5,17 @@
 --            web-push notifications. Repo-side scaffolding only: no sender
 --            ships until the owner makes the product decision (docs/
 --            push-notifications.md).
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106i_push_subscriptions
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_push_subscriptions_user exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 c3e6239b775bfe0ba74a3aaa6392bb1197ed15cd5c7711a89eab778dc64be28f,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Covers:    Backend sheet rank 13 (push notifications).
 -- Notes:     RLS: users manage only their own subscriptions; the service
 --            role bypasses RLS for the future dispatcher. Endpoint is unique

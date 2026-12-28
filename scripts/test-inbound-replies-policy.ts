@@ -17,7 +17,9 @@ const migration = fs.readFileSync("supabase/migrations/20261106j_inbound_replies
 const workflow = fs.readFileSync(".github/workflows/inbound-poll-cron.yml", "utf8");
 
 check("doc marked INTERNAL", doc.includes("INTERNAL"));
-check("migration NOT APPLIED with record command", migration.includes("NOT APPLIED") && migration.includes("record-migration.cjs 20261106j_inbound_replies"));
+// 2026-12-28: production has public.inbound_replies and its indexes (SQL lane read). The header said
+// NOT APPLIED; it says APPLIED now. This asserts the header and its evidence line, not the stale claim.
+check("migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(migration) && /production evidence/.test(migration));
 check("migration has rollback", migration.includes("Rollback:") && migration.includes("DROP TABLE IF EXISTS public.inbound_replies"));
 check("message_id unique dedupe key", migration.includes("message_id    text not null unique"));
 check("RLS enabled, service-role only", migration.includes("enable row level security") && !migration.includes("create policy"));

@@ -1,7 +1,16 @@
 -- ============================================================================
 -- Migration: 20261107c_outbox_queue.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107c_outbox_queue
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function outbox_fail exists). Its applied_at is the backfill
+--            time, not the apply time.
+--            Its checksum, sha256 5d76b7e7922a07bfa2798861c30bcfcba2c5b7e5780db47679cb84fb6169fd44,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database rows: "SKIP LOCKED work queue" (MISSING: "No queue table yet; digest
 -- queue uses status columns") and "Queue / outbox table" (PARTIAL: failed_events

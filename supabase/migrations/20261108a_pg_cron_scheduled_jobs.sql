@@ -1,7 +1,16 @@
 -- ============================================================================
 -- Migration: 20261108a_pg_cron_scheduled_jobs.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261108a_pg_cron_scheduled_jobs
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (extension pg_cron exists). Its applied_at is the backfill time,
+--            not the apply time.
+--            Its checksum, sha256 1dd6bbe3a568f7b637a55edb45200d17e2830285bfbe63554e5145ed630999a9,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row "pg_cron" (MISSING): "DB-side schedules depend on GitHub
 -- Actions staying green." Every schedule today lives in GitHub Actions, so an

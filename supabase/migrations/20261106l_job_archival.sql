@@ -1,7 +1,16 @@
 -- ============================================================================
 -- Migration: 20261106l_job_archival.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106l_job_archival
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_jobs_archive_archived_at exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 32342e3d71f2f608bc140c61f579d11f214c5a04823e9982b60f844d27ac9393,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row #8 (Archival strategy).
 --

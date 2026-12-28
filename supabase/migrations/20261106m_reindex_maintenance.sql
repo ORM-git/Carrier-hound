@@ -1,7 +1,16 @@
 -- ============================================================================
 -- Migration: 20261106m_reindex_maintenance.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106m_reindex_maintenance
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function reindex_bloated_indexes exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 206ef3ec54eecaee3501326a60547166070b893d912754afa27de8bf3d93217a,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row #11 (REINDEX maintenance).
 --

@@ -1453,8 +1453,17 @@ END $$;
 -- Migration: Create Worldwide Remote Company Counts View
 -- Date: 2026-10-16
 -- Scope: public.worldwide_company_counts view
--- Status: PENDING APPLICATION (Run in Supabase SQL editor by project owner)
---   If/when applied: record with  node scripts/record-migration.cjs 20261016_worldwide_company_counts
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (view worldwide_company_counts exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 90ca5a23d28c2bd79e9088361ab0a3842811e82fcb47994062e0d0154787ae91,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- SECURITY & PAID LOCK DISCIPLINE:
 -- Why this view does NOT bypass the paid lock on jobs data:
@@ -2209,8 +2218,17 @@ GRANT INSERT ON public.page_views TO service_role;
 -- Migration: Lock Scraper Metadata & Materialize Worldwide Company Counts
 -- Date: 2026-11-01
 -- File: supabase/migrations/20261101_lock_scraper_metadata.sql
--- Status: PENDING APPLICATION (Run in Supabase SQL editor by project owner)
---   If/when applied: record with  node scripts/record-migration.cjs 20261101_lock_scraper_metadata
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function on_ingest_run_completed_refresh_worldwide exists). Its
+--            applied_at is the backfill time, not the apply time.
+--            Its checksum, sha256 5d800d40726d67866b6a86576d63a96014d6bc28c4953e2cfcd1f0d54fbfe4a8,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Security & Performance Improvements:
 -- 1. Scraper Metadata Lockdown:
@@ -5461,8 +5479,24 @@ drop index if exists public.idx_subscriptions_user_id;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261106h_soft_delete_tombstones.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106h_soft_delete_tombstones
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (public.purge_soft_deleted_account_data() exists, and
+--            public.deleted_account_tombstones exists with RLS and both of its indexes). Its
+--            applied_at is the backfill time, not the apply time.
+--            Every object this file declares is in production. Five of the ALTERs target tables
+--            production does not have - job_applications, search_alerts, user_roles, user_consents,
+--            ai_usage_ledger - and each is guarded by IF to_regclass(...) IS NOT NULL, so they are
+--            skipped by design; no migration in the tree creates those five. The absent columns are
+--            the file working as written, not the file falling short.
+--            Those five names also appear in src/lib/account/deleteHandler.ts as user tables to
+--            purge. Whether that list tolerates tables that do not exist is a separate question,
+--            and not one this header answers.
+--            Its checksum, sha256 629a9cec120e2c37e7844305a130ad415fcc60e0b7df61acbdc775dc440161d5,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--
 --
 -- Database rows #1 (Soft Deletes), #5 (Anonymization on delete),
 -- #26 (deleted_at tombstones).
@@ -5695,8 +5729,17 @@ GRANT EXECUTE ON FUNCTION public.purge_soft_deleted_account_data(INTERVAL) TO se
 --            web-push notifications. Repo-side scaffolding only: no sender
 --            ships until the owner makes the product decision (docs/
 --            push-notifications.md).
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106i_push_subscriptions
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_push_subscriptions_user exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 c3e6239b775bfe0ba74a3aaa6392bb1197ed15cd5c7711a89eab778dc64be28f,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Covers:    Backend sheet rank 13 (push notifications).
 -- Notes:     RLS: users manage only their own subscriptions; the service
 --            role bypasses RLS for the future dispatcher. Endpoint is unique
@@ -5752,8 +5795,17 @@ create policy "push_subscriptions_owner_delete"
 --            mailbox (GMAIL_SENDER_EMAIL) had no inbound processing: replies
 --            to product mail were invisible. This table stores polled
 --            replies for review and downstream handling.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106j_inbound_replies
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_inbound_replies_received exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 db2fb4b9c17643737da5be66d2bc91d0c0a59d570c9d3884ed79b5a6a4085676,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Covers:    Backend sheet rank 14 (reply-to / inbound handling).
 -- Notes:     RLS enabled with no user-facing policies: only the service role
 --            (poller, admin tooling) can read or write. kind is a coarse
@@ -5822,8 +5874,17 @@ create index if not exists jobs_title_trgm_idx
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261106l_job_archival.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106l_job_archival
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_jobs_archive_archived_at exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 32342e3d71f2f608bc140c61f579d11f214c5a04823e9982b60f844d27ac9393,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row #8 (Archival strategy).
 --
@@ -5949,8 +6010,17 @@ GRANT EXECUTE ON FUNCTION public.archive_expired_jobs(BOOLEAN, INTERVAL) TO serv
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261106m_reindex_maintenance.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106m_reindex_maintenance
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function reindex_bloated_indexes exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 206ef3ec54eecaee3501326a60547166070b893d912754afa27de8bf3d93217a,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row #11 (REINDEX maintenance).
 --
@@ -6186,8 +6256,17 @@ ALTER TABLE public.jobs
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261106p_security_definer_search_path.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106p_security_definer_search_path
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (0 of 69 SECURITY DEFINER functions lack search_path). Its
+--            applied_at is the backfill time, not the apply time.
+--            Its checksum, sha256 a406387ac141cebfc2be10f57847d1b5dd983956ce0685712b1b6c7580f0551a,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row #60 (SECURITY DEFINER search_path pinning).
 --
@@ -6400,8 +6479,22 @@ CREATE POLICY "Owner can insert own resume files"
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261107a_jobs_role_dedupe.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107a_jobs_role_dedupe
+-- Status:    APPLIED IN PART - 4 of the 5 objects this file creates are in production.
+--            Present: public.jobs_slug(), public.jobs_role_key(), public.jobs_duplicate_roles
+--            (view), public.dedupe_jobs_by_role().
+--            Not run: jobs_role_key_active_idx. It is needed, it was meant to be run by hand, and
+--            it has not been run - this file's own note (below) says the plain CREATE INDEX blocks
+--            writes on a live jobs table and the CONCURRENTLY form is the one to run deliberately.
+--            The index matches the view's and both branches' predicate exactly
+--            (WHERE is_active IS TRUE, partitioned by jobs_role_key(company, title, location)), so
+--            it is what makes the dedupe window walk in order instead of sorting the whole active
+--            set. It is not a leftover, and it has not been dropped - it was never created.
+--            Read from production 2026-12-28 (production evidence: the four objects above were
+--            found there). The ledger row is true and is NOT evidence that
+--            everything this file declares is live; this header is where that is said. Its
+--            checksum no longer matches, because correcting this header changed the file's
+--            sha256; the edit is comment-only.
+--
 --
 -- Backend sheet rank 98 (Dedup of ingested jobs): "Ingestion dedupe exists;
 -- cross-board duplicates still possible."
@@ -6568,8 +6661,17 @@ GRANT EXECUTE ON FUNCTION public.dedupe_jobs_by_role(boolean) TO service_role;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261107b_search_alert_dispatches.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107b_search_alert_dispatches
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (table search_alert_dispatches exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 b964cbd4de4c90b90f104586f23bae4c3f8540f21902966df79b9ee3dc0416d8,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Backend sheet rank 83 (Search Alerts): "search_alerts table exists; alert
 -- dispatch not verified." This adds the sent-log the dispatcher
@@ -6608,8 +6710,17 @@ GRANT ALL ON public.search_alert_dispatches TO service_role;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261107c_outbox_queue.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107c_outbox_queue
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function outbox_fail exists). Its applied_at is the backfill
+--            time, not the apply time.
+--            Its checksum, sha256 5d76b7e7922a07bfa2798861c30bcfcba2c5b7e5780db47679cb84fb6169fd44,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database rows: "SKIP LOCKED work queue" (MISSING: "No queue table yet; digest
 -- queue uses status columns") and "Queue / outbox table" (PARTIAL: failed_events
@@ -6827,8 +6938,17 @@ GRANT EXECUTE ON FUNCTION public.outbox_fail(UUID, TEXT, TEXT, INTEGER) TO servi
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261107d_row_version_optimistic_lock.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107d_row_version_optimistic_lock
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function bump_row_version exists). Its applied_at is the backfill
+--            time, not the apply time.
+--            Its checksum, sha256 27dee23317a6ef2ec9fc01a21a14765a8ea42a03a9ae4507a46ace755241340d,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row "Optimistic Locking (version column)" (MISSING).
 --
@@ -7077,8 +7197,17 @@ GRANT EXECUTE ON FUNCTION public.outbox_fail(UUID, TEXT, INTEGER, TEXT, INTEGER)
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261107f_search_alert_send_windows.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107f_search_alert_send_windows
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function claim_search_alert_window exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 d62418c6a2fa6d2b92beb78969bcba6215737f03cb3f24d4af4e66c287aee06a,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Follow-up to 20261107b, closing gaps the Backend sheet names on row "Search
 -- Alerts": parallel runs may send different jobs in the same interval, and a
@@ -7184,8 +7313,17 @@ GRANT EXECUTE ON FUNCTION public.release_search_alert_window(UUID, TIMESTAMPTZ) 
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261107g_touch_updated_at_triggers.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107g_touch_updated_at_triggers
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function touch_updated_at exists). Its applied_at is the backfill
+--            time, not the apply time.
+--            Its checksum, sha256 c944ca748cdfc239286f969a42dd6edc4b2f4206639190675917d776a37d30d9,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database rows "Auto-touch updated_at trigger" and "updated_at maintenance
 -- trigger" (PARTIAL): "other updated_at set by app/RPC code".
@@ -7327,8 +7465,17 @@ $do$;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261108a_pg_cron_scheduled_jobs.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261108a_pg_cron_scheduled_jobs
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (extension pg_cron exists). Its applied_at is the backfill time,
+--            not the apply time.
+--            Its checksum, sha256 1dd6bbe3a568f7b637a55edb45200d17e2830285bfbe63554e5145ed630999a9,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row "pg_cron" (MISSING): "DB-side schedules depend on GitHub
 -- Actions staying green." Every schedule today lives in GitHub Actions, so an
@@ -7393,8 +7540,17 @@ select cron.schedule(
 -- Migration: 20261108b_db_health_snapshot.sql
 -- ------------------------------------------------------------------------------
 -- Migration: 20261108b_db_health_snapshot.sql
--- STATUS: NOT APPLIED - apply manually after review, then record:
---   node scripts/record-migration.cjs 20261108b_db_health_snapshot
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function db_health_snapshot exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 b5c6f942e9922618299262b51f722f08ff955bac846e8eafe7c56a3d42277a9b,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Read-only, service-role-only operational metrics. No query text, user IDs,
 -- error payloads, table data, schema mutation, VACUUM or index maintenance.
 -- pg_stat counters are estimates since stats reset, not an index-drop decision.
@@ -8402,9 +8558,17 @@ ALTER FUNCTION public.fulfil_payment_order(text, uuid, text) SET statement_timeo
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261114b_profiles_onboarding_completed_at.sql
--- Status: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261114b_profiles_onboarding_completed_at.sql
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (table profiles exists). Its applied_at is the backfill time, not
+--            the apply time.
+--            Its checksum, sha256 d6f6568f764061fcf61e3ead6eb48c63cfa95bfb168556771aa69a761e661f93,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Purpose:
 --   Persist onboarding completion per account in public.profiles (onboarding_completed_at)
@@ -11360,9 +11524,17 @@ COMMIT;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261116d_repair_642_identity_and_similarity_safety.sql
--- STATUS: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261116d_repair_642_identity_and_similarity_safety
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function compute_job_similarity_hash_v2 exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 6df965bd3d28a3e80676da792581eb2a8edc66f6895d3e00b15e0f56c47c7421,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Purpose:
 --   Phase 1 of Repair PR #642: Short Additive DDL & Trigger Safety.
@@ -11911,9 +12083,17 @@ COMMIT;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261116e_repair_642_concurrent_indexes.sql
--- STATUS: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261116e_repair_642_concurrent_indexes
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_jobs_active_similarity_hash_v2 exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 545c01b0aecb13ef7dda309f6127042b66b3a6ff63c54f288b63e290e19ac8e9,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Purpose:
 --   Phase 2 of Repair PR #642: CREATE INDEX CONCURRENTLY.
@@ -12079,9 +12259,17 @@ DROP FUNCTION IF EXISTS public.repair_645_expected_indexes();
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261116f_repair_642_batch_backfill.sql
--- STATUS: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261116f_repair_642_batch_backfill
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (table repair_645_backfill_progress exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 5bdded9da83f85b06ca3bce9203f87f167f76fade700c894942691e0d21a8228,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Purpose:
 --   Phase 3 of Repair PR #642: Bounded, Resumable Batch Backfill.
@@ -12321,8 +12509,17 @@ COMMIT;
 --     objects carrying that marker.
 -- Transactional: preflight + DDL + post-checks run in one transaction; any
 -- failure rolls everything back. Idempotent: safe to re-run.
--- Status: NOT APPLIED. Record with:
---   node scripts/record-migration.cjs 20261118_onboarding_resume_uploads
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function list_onboarding_resume_orphans exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 175206fcd2d8e1faea93aa7b0710a5322357b8355152a5e5a43308d994531e5a,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- ============================================================================
 
 BEGIN;
@@ -12709,8 +12906,17 @@ COMMIT;
 --     objects carrying that marker.
 -- Transactional: preflight + DDL + post-checks run in one transaction; any
 -- failure rolls everything back. Idempotent: safe to re-run.
--- Status: NOT APPLIED. Record with:
---   node scripts/record-migration.cjs 20261119_onboarding_resume_profiles
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function save_onboarding_resume_profile exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 6ae87975500e11c745ef15a319d89c40c215301792a52868a58ad37079d0dda4,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- ============================================================================
 
 BEGIN;
@@ -13446,9 +13652,17 @@ COMMIT;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261120c_payment_orders_one_pending_mandate.sql
--- Status: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261120c_payment_orders_one_pending_mandate.sql
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index payment_orders_one_pending_mandate_per_user exists). Its
+--            applied_at is the backfill time, not the apply time.
+--            Its checksum, sha256 d378701bef17ef6ff5c492c62107b8022a7171d0611b4180a72230c51f72f76e,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- One pending recurring checkout per user, enforced by the database across all server instances.
 -- A partial unique index allows at most one public.payment_orders row per user with
@@ -13874,8 +14088,17 @@ COMMIT;
 --            (/admin/errors). reportRequestErrorToSentry also writes one row
 --            per error here, best-effort; the admin route groups the last
 --            7 days by (route, stack_hash) and sums count.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261121a_error_events
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_error_events_occurred_at exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 0f8c0baae055d39e1e6d20153cac6fc973038a8a40e23365b4f6d502a2bc4426,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Notes:     Until applied, the reporter's insert fails silently (fail-open)
 --            and /api/admin/errors returns 500 with the PostgREST error.
 --            error_message is truncated to 500 chars by the writer; route is
@@ -15221,8 +15444,17 @@ end $$;
 -- Purpose:   Server-issued, single-per-user pricing-page offer (percent off the first Monthly one-time order).
 --            The server picks the percent and the expiry; the client only displays them. Validated again by
 --            POST /api/billing/razorpay/order before the amount is computed.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261204a_pricing_offers
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function issue_pricing_offer exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 5b1dcc2644df683ec6c8b7f9a5c6411398c86d1ba80dc8c7e2d26dd6bf11f68f,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Notes:     Additive: one new table and two functions. Service role only (RLS on, no policies, no grants to
 --            anon/authenticated). One offer per user ever (unique user_id). Until applied, the offer route returns
 --            503 and the order route refuses any request that names an offer (it never charges the full price
@@ -15452,8 +15684,17 @@ COMMIT;
 --   2. payment_orders uniqueness moves from one-order-per-offer to one-open-order-per-(offer, plan),
 --      so the three discounted plan checkouts can coexist; a second order for the SAME plan from the
 --      same offer is still impossible.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261205b_offer_all_plans
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index payment_orders_one_open_order_per_offer_plan exists). Its
+--            applied_at is the backfill time, not the apply time.
+--            Its checksum, sha256 f19f190d451f0494088b4b86cc229fc8f9b44f028f9d768de6a23afc06052fce,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Safety:    additive/narrowing; existing rows unaffected. Apply BEFORE or WITH the code release.
 
 BEGIN;
@@ -15582,8 +15823,17 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.admin_runtime_controls TO s
 --      non-failed promo order per user (any code), which makes "first payment only, once" a database guarantee. A failed or
 --      expired order frees the code for a retry.
 --   3. Seeds 6 codes at 40% (names generated once, change them any time in /admin/promo-codes).
--- STATUS: NOT APPLIED - owner applies in the Supabase SQL editor, statement by statement (see PRE/VERIFY), then records:
---   node scripts/record-migration.cjs 20261207c_promo_codes
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (table promo_codes exists). Its applied_at is the backfill time,
+--            not the apply time.
+--            Its checksum, sha256 a9c66525e4b65030a43dee0811e97c87278540211b703d365b332588fb617666,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --          Apply BEFORE the code release that sends promoCode. With no table the promo routes fail closed
 --          (503) and normal checkout and the spin offer are unchanged.
 -- Security: RLS on, no anon/authenticated policies, privileges for service_role only.
@@ -16487,10 +16737,17 @@ COMMIT;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261216d_jobs_city_active_index.sql
--- STATUS: NOT APPLIED - apply this one statement standalone, in autocommit mode,
--- outside BEGIN/COMMIT, DO blocks, functions or a transactional migration runner.
--- After applying, record it:
---   node scripts/record-migration.cjs 20261216d_jobs_city_active_index
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index jobs_city_active_idx exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 f3a69552adf0eaffcfb0bfee83ccd134ad89ad6cdd5ca6d46f312ad2be4dfb68,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- What this is for, in plain terms:
 --   The city filter reads jobs by (country_code, city) for active rows. Production has an index for
@@ -16536,10 +16793,17 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_city_active_idx
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261216e_jobs_active_posted_id_live_view_index.sql
--- STATUS: NOT APPLIED - apply this one statement standalone, in autocommit mode,
--- outside BEGIN/COMMIT, DO blocks, functions or a transactional migration runner.
--- After applying, record it:
---   node scripts/record-migration.cjs 20261216e_jobs_active_posted_id_live_view_index
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_jobs_active_posted_id_live_view exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 448522c6c9bb21c27b27d5b40370794889384fd93bc6cdc6cdc42ecab13aac79,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- What this is for, in plain terms:
 --   The live jobs_public view filters WHERE is_active alone. Every partial index on public.jobs is

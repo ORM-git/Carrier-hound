@@ -1,6 +1,15 @@
 -- Migration: 20261108b_db_health_snapshot.sql
--- STATUS: NOT APPLIED - apply manually after review, then record:
---   node scripts/record-migration.cjs 20261108b_db_health_snapshot
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function db_health_snapshot exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 b5c6f942e9922618299262b51f722f08ff955bac846e8eafe7c56a3d42277a9b,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Read-only, service-role-only operational metrics. No query text, user IDs,
 -- error payloads, table data, schema mutation, VACUUM or index maintenance.
 -- pg_stat counters are estimates since stats reset, not an index-drop decision.

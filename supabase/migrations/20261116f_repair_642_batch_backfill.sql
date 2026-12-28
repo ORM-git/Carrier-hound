@@ -1,8 +1,16 @@
 -- ============================================================================
 -- Migration: 20261116f_repair_642_batch_backfill.sql
--- STATUS: NOT APPLIED
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261116f_repair_642_batch_backfill
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (table repair_645_backfill_progress exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 5bdded9da83f85b06ca3bce9203f87f167f76fade700c894942691e0d21a8228,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Purpose:
 --   Phase 3 of Repair PR #642: Bounded, Resumable Batch Backfill.

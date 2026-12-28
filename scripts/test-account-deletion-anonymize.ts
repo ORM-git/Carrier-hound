@@ -24,11 +24,11 @@ const migration = fs.readFileSync(MIGRATION_PATH, "utf8");
 const handler = fs.readFileSync(HANDLER_PATH, "utf8");
 
 // --- Migration -------------------------------------------------------------
-check("migration is marked NOT APPLIED", migration.includes("NOT APPLIED"));
-check(
-  "migration records itself via record-migration.cjs",
-  migration.includes("record-migration.cjs 20261106h_soft_delete_tombstones")
-);
+// 2026-12-28: production has deleted_account_tombstones (with RLS and both indexes) and
+// purge_soft_deleted_account_data(); the five ALTERs that target absent tables are skipped by their
+// IF to_regclass guard, which is the file working as written (SQL lane read). The header said NOT
+// APPLIED; it says APPLIED now. This asserts the header and its evidence line, not the stale claim.
+check("migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(migration) && /production evidence/.test(migration));
 check("migration creates deleted_account_tombstones", migration.includes("CREATE TABLE IF NOT EXISTS public.deleted_account_tombstones"));
 check("tombstones store a SHA-256 email hash, not the address", migration.includes("email_hash") && !/email\s+TEXT/i.test(migration.split("deleted_account_tombstones")[1]?.split(";")[0] || ""));
 check("migration enables RLS on tombstones", migration.includes("ALTER TABLE public.deleted_account_tombstones ENABLE ROW LEVEL SECURITY"));
