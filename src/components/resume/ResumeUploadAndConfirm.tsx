@@ -236,9 +236,14 @@ export default function ResumeUploadAndConfirm({
 
     try {
       const parsed: ParsedResumeResult = parseResumeText(pastedText);
-      let profileResult = parsed.profile;
+      // The same union as the file path above (row 536, 28 Dec 2026): the scan only knows the skills it has a word for,
+      // and pasted text that lists them under a SKILLS heading lost the rest - five stored against seven listed, the
+      // identical defect the file path has carried the fix for since 19 Dec. One screen, two doors, one rule.
+      let profileResult = unionSectionSkills(parsed.profile, pastedText);
       if (isProUser && getGroqApiKey()) {
-        profileResult = await extractResumeFactsWithGroq(pastedText, parsed.profile);
+        // The model's answer replaces the scan's list rather than adding to it, so the section is put back on top here
+        // too - the Pro door is the one least likely to be tested and the one a reader is most likely to be on.
+        profileResult = unionSectionSkills(await extractResumeFactsWithGroq(pastedText, parsed.profile), pastedText);
       }
       setProfile(profileResult);
       setShowPasteBox(false);
