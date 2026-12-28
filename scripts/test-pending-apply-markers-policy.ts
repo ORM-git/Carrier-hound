@@ -96,8 +96,10 @@ const FIXED = [
 // this policy exists to prevent. The rule still binds whichever of them is still pending.
 const stillBad = FIXED.filter((id) => {
   const header = fs.readFileSync(`${DIR}/${id}.sql`, "utf8").split("\n").slice(0, HEADER_LINES).join("\n");
+  // Applied stays out of scope, pending must carry its record command, and a header that is neither
+  // is a failure - the class this narrowing must not create a hole in.
+  if (!APPLIED.test(header) && !MARKER.test(header)) return true;
   if (APPLIED.test(header)) return false;
-  if (!MARKER.test(header)) return false;
   const r = header.match(RECORD_RE);
   return !r || r[1] !== id;
 });
