@@ -1740,6 +1740,41 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       };
     };
 
+    it("a country-named request served by the cheap read does not serve another country's rows", async () => {
+      // The pool bounds to the country the request names; the cheap read that stands in for it did not, so a degraded
+      // page served another country's rows under a country filter with nothing on the page saying so (28 Dec 2026). The
+      // probe and the top-up already built this read with the eligibility clause; the served read was two arguments
+      // short. The corpus here holds only US rows and the request asks for CA, so the defect is visible as rows rather
+      // than as a clause: with the clause the page cannot serve them.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const corpus = generateTestCorpus(10);
+      corpus.forEach((j: any, i: number) => {
+        j.country_code = "US";
+        j.country = "United States";
+        j.posted_at = new Date(Date.now() - i * 36e5).toISOString();
+        j.created_at = j.posted_at;
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5&countryCode=CA", "tok-user-no-answers"));
+        const body = await res.json();
+        const served = (body.jobs || []) as any[];
+        // The card shape does not carry country_code, so the country is read from the corpus row this id came from -
+        // an assertion on `j.country_code` was vacuously true and passed against the very defect it names.
+        const byId = new Map(corpus.map((j: any) => [String(j.id), j]));
+        const foreign = served.filter((j) => (byId.get(String(j.id)) as any)?.country_code !== "CA");
+        expect(
+          foreign.length,
+          "a CA request was served rows from another country by the fallback read: " + JSON.stringify(foreign.map((j) => (byId.get(String(j.id)) as any)?.country_code)),
+        ).toBe(0);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 20000);
+
     it("a degraded answer on a later page still serves that page, never an empty page that claims the end", async () => {
       // Measured live 13 Dec (issue #2148): `page=2&pageSize=50` answered 200 with `x-cm-degraded: pool-timeout-fallback`,
       // zero rows and `hasNextPage: false` while thousands of rows sat behind it. The fallbacks fetch one page from the
