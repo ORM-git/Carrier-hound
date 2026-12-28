@@ -11,6 +11,29 @@ import { checkRateLimit } from "@/lib/ai/serviceHandler";
 
 import { createLogger } from "@/lib/observability/logger";
 
+/**
+ * The gate's cached "this account finished setup" answer (middleware.ts: `ONBOARDING_DONE_COOKIE`). It is set only on a
+ * verified completed-and-resume-present read and it lives for 24 hours, skipping the onboarding gate entirely.
+ *
+ * RULE (main, 28 Dec 2026): a path that changes an account's onboarding state owns invalidating every cache of that
+ * state. Deleting an account, and cancelling an interrupted deletion ("account reset for fresh setup"), both change it -
+ * after either, the server reads the account as incomplete while the browser still carries "done", and the gate stops
+ * asking. Any new path that resets onboarding must clear this cookie on its own response.
+ */
+const ONBOARDING_DONE_COOKIE = "cm_onb_done";
+
+/** Clear the gate's cached answer on a response that changes onboarding state. */
+function clearOnboardingCache<T extends NextResponse>(response: T): T {
+  response.cookies.set(ONBOARDING_DONE_COOKIE, "", {
+    path: "/",
+    maxAge: 0,
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+  });
+  return response;
+}
+
 const log = createLogger({ context: { module: "account/deleteHandler" } });
 
 export interface AccountDeleteRouteDeps {
@@ -342,11 +365,12 @@ export async function handleAccountDeleteRequest(
       }
 
       log.info("Interrupted deletion cancelled and account reset for fresh setup", { userId });
-      return NextResponse.json({
+      // The account is reset to a fresh setup, so the gate's cached "done" is now wrong.
+      return clearOnboardingCache(NextResponse.json({
         success: true,
         action: "cancelled",
         message: "Deletion request cancelled. Account reset for fresh setup.",
-      });
+      }));
     }
 
     // 1b. Shared rate limit (per user), same pattern as the public endpoints:
@@ -690,12 +714,13 @@ export async function handleAccountDeleteRequest(
       );
     }
 
-    return NextResponse.json({
+    // The identity is gone; a fresh signup in this browser must not inherit "setup done" from it.
+    return clearOnboardingCache(NextResponse.json({
       success: true,
       billingReconciled,
       deletedStoragePaths,
       message: "User account and all owned data permanently deleted.",
-    });
+    }));
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
