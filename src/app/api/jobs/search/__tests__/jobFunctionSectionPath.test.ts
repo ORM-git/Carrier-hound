@@ -238,10 +238,10 @@ describe("a section pick is served by the table, not by the relation function", 
   });
 
   it("still uses the relation for a pill, where the title join is the whole point", async () => {
-    const res = await get("pageSize=25&page=1&jobFunctionPill=Registered%20Nurse");
+    const res = await get("pageSize=25&page=1&jobFunctionPill=Clinical%20Research%20Associate");
     expect(res.status).toBe(200);
     expect(state.rpcCalls.length).toBe(1);
-    expect(state.rpcCalls[0].args).toMatchObject({ p_pill: ["Registered Nurse"] });
+    expect(state.rpcCalls[0].args).toMatchObject({ p_pill: ["Clinical Research Associate"] });
   });
 
   it("page 2 returns the second slice of the sorted section rows and shares no id with page 1", async () => {
@@ -294,7 +294,13 @@ describe("a pill and an industry filter: the refusal names itself", () => {
  * Row 412, the zero-match half. A pill the corpus has nothing for must not reach the relation at all: the relation is a
  * per-row join through job_function_pill_map, so a pill that maps to no rows makes Postgres probe the map once per
  * active job and answer nothing - measured from the route's side as a 503 at ~5.9s with one relation call, zero jobs
- * and no code, and exactly what production answers for jobFunctionPill=Registered Nurse. No limit fixes that case.
+ * and no code, and exactly what production answered for jobFunctionPill=Registered Nurse. No limit fixes that case.
+ *
+ * The fixture pill is "Clinical Research Associate", a name the taxonomy has (28 Dec 2026). "Registered Nurse" is not a
+ * Jobright pill - the map is built from data/jobright-job-function-taxonomy.json, so no row in it can carry that name -
+ * and the route now refuses a name the taxonomy does not have by name, before the relation (row 442). The subject of
+ * these cells is unchanged: a pill the map covers reaches the relation, a pill it does not cover answers an empty page
+ * without reaching it, and a pre-check that cannot answer keeps the relation.
  */
 describe("a pill the corpus has nothing for", () => {
   const relationCalls = () => state.rpcCalls.filter((c) => c.name === "jobs_matching_job_function_filter");
@@ -303,7 +309,7 @@ describe("a pill the corpus has nothing for", () => {
     state.relationHangs = true;
     state.tables.job_function_pill_map = [];
     const started = Date.now();
-    const res = await get("pageSize=25&page=1&jobFunctionPill=Registered%20Nurse");
+    const res = await get("pageSize=25&page=1&jobFunctionPill=Clinical%20Research%20Associate");
     const elapsed = Date.now() - started;
     const body: any = await res.json();
     expect(res.status).toBe(200);
@@ -315,18 +321,18 @@ describe("a pill the corpus has nothing for", () => {
   }, 30000);
 
   it("still asks the relation for a pill the map does cover", async () => {
-    state.tables.job_function_pill_map = [{ pill: "Registered Nurse", title: "Registered Nurse" }];
-    const res = await get("pageSize=25&page=1&jobFunctionPill=Registered%20Nurse");
+    state.tables.job_function_pill_map = [{ pill: "Clinical Research Associate", title: "Clinical Research Associate" }];
+    const res = await get("pageSize=25&page=1&jobFunctionPill=Clinical%20Research%20Associate");
     expect(res.status).toBe(200);
     expect(relationCalls().length).toBe(1);
-    expect(relationCalls()[0].args).toMatchObject({ p_pill: ["Registered Nurse"] });
+    expect(relationCalls()[0].args).toMatchObject({ p_pill: ["Clinical Research Associate"] });
   }, 30000);
 
   it("keeps the relation when the pre-check cannot answer in time", async () => {
     // A pre-check that cannot answer must not change what a reader with a real selection is served: fail open, not shut.
-    state.tables.job_function_pill_map = [{ pill: "Registered Nurse", title: "Registered Nurse" }];
+    state.tables.job_function_pill_map = [{ pill: "Clinical Research Associate", title: "Clinical Research Associate" }];
     state.pillCountHangs = true;
-    const res = await get("pageSize=25&page=1&jobFunctionPill=Registered%20Nurse");
+    const res = await get("pageSize=25&page=1&jobFunctionPill=Clinical%20Research%20Associate");
     expect(res.status).toBe(200);
     expect(relationCalls().length).toBe(1);
   }, 30000);

@@ -108,6 +108,83 @@ function canonicalNames(names: string[], level: "categories" | "sections" | "pil
   return out;
 }
 
+/** The three levels a job-function filter can be asked at, in the order a request is read, and the codes each refusal
+ * carries. Declared in jobFunctionRefusalCodes so the client path can read the codes without the taxonomy, and
+ * re-exported here because every server-side reader already imports this module. */
+export { UNKNOWN_JOB_FUNCTION_CODES } from "@/lib/jobs/jobFunctionRefusalCodes";
+export type { JobFunctionLevel } from "@/lib/jobs/jobFunctionRefusalCodes";
+import { UNKNOWN_JOB_FUNCTION_CODES, type JobFunctionLevel } from "@/lib/jobs/jobFunctionRefusalCodes";
+
+/**
+ * The first value in a request that the taxonomy does not have, or null when every value is a name it knows.
+ *
+ * Row 463 answered this for the category level: an unknown name is a predicate no row can match, so it answered an empty
+ * 200 carrying `jobFunctionFilter: applied` - a page that says the filter ran and that nothing matched, which is a
+ * different statement from "this is not a name". The section and pill levels were left answering it, and the recommended
+ * route answered it at all three, so the rule is written once here and read by both routes.
+ *
+ * Not read through parseJobFunctionNames: that function drops a value over its length cap and drops everything past the
+ * twelfth, and a dropped value is the unfiltered feed - the failure the category check exists to prevent. A pill name
+ * can carry a comma ("Machine Learning, Deep Learning"), so the whole string is asked first, exactly as the parser asks
+ * it; only then is the list split, and a name the taxonomy does not know is reported as it arrived.
+ */
+export function unknownJobFunctionName(raw: string | null | undefined, level: JobFunctionLevel): string | null {
+  if (!raw) return null;
+  const index = canonicalJobFunctionNames();
+  const known = level === "category" ? index.categories : level === "section" ? index.sections : index.pills;
+  const whole = raw.trim().replace(/\s+/g, " ");
+  if (
+    level === "pill" &&
+    whole.length <= MAX_VALUE_LENGTH &&
+    !whole.includes(JOB_FUNCTION_LIST_SEPARATOR) &&
+    known.has(whole.toLowerCase())
+  ) {
+    return null;
+  }
+  const separator = raw.includes(JOB_FUNCTION_LIST_SEPARATOR) ? JOB_FUNCTION_LIST_SEPARATOR : ",";
+  for (const part of raw.split(separator)) {
+    const name = part.trim().replace(/\s+/g, " ");
+    if (!name || name.toLowerCase() === "all") continue;
+    if (!known.has(name.toLowerCase())) return name;
+  }
+  return null;
+}
+
+/** Which pick a request names that the taxonomy does not have, or null. Category first, then section, then pill. */
+export function unknownJobFunctionPick(input: {
+  category?: string | null;
+  section?: string | null;
+  pill?: string | null;
+}): { level: JobFunctionLevel; name: string } | null {
+  const levels: Array<[JobFunctionLevel, string | null | undefined]> = [
+    ["category", input.category],
+    ["section", input.section],
+    ["pill", input.pill],
+  ];
+  for (const [level, raw] of levels) {
+    const name = unknownJobFunctionName(raw ?? null, level);
+    if (name) return { level, name };
+  }
+  return null;
+}
+
+/** The 400 body both feed routes answer an unknown name with, so the two cannot drift apart. */
+export function unknownJobFunctionRefusal(unknown: { level: JobFunctionLevel; name: string }) {
+  return {
+    error: `Unknown job function ${unknown.level}: ${unknown.name}`,
+    code: UNKNOWN_JOB_FUNCTION_CODES[unknown.level],
+    level: unknown.level,
+    name: unknown.name,
+    // Kept for the category level: the shape row 463 shipped, which the client and its cells already read.
+    ...(unknown.level === "category" ? { category: unknown.name } : {}),
+    jobs: [],
+    totalCount: null,
+    hasNextPage: false,
+    hasMore: false,
+    nextCursor: null,
+  };
+}
+
 export function jobFunctionFilterArgs(input: {
   category?: string | null;
   section?: string | null;
