@@ -50,7 +50,7 @@ import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin,
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
-import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore, type SharedLimitResult } from "@/lib/api/sharedRateLimit";
+import { FEED_RATE_LIMIT, searchRateLimitStore, type SharedLimitResult } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint } from "@/lib/countries";
@@ -144,13 +144,14 @@ function sanitizeSearchQuery(input: string): string {
  */
 
 /**
- * One search request's IP limit, started wherever the caller wants it to start.
+ * One search request's IP limit.
  *
- * The call is a Supabase round trip (`check_rate_limit`): 0.26-0.8s measured live on 21 Dec, against an `app` time of
- * 1.8-2.6s for a 25-row page, and it was awaited before the handler did anything else - so every search paid for it in
- * series. The flag read that runs before the handler is another round trip and needs nothing from this one, so the
- * promise is started there and awaited in the handler before a single row is read: the verdict still gates the answer,
- * a limited caller still costs no list query, and the call is still made exactly once.
+ * Until 28 Dec 2026 this started a Supabase round trip (`check_rate_limit`) whose promise overlapped the flag read and
+ * was awaited in the handler before a single row was read. Measured live that night, the round trip never answered
+ * inside `RATE_LIMIT_RPC_TIMEOUT_MS` (250 ms) on this route: the shared limiter fell through to the in-memory limit
+ * below every time, and the 250 ms was charged to the reader for a verdict nothing read. The race is gone; the limit
+ * that was actually being applied is the one applied here, unchanged: FEED_RATE_LIMIT per client IP, in this isolate's
+ * map, decided before any row is read. Routes that act on the shared answer keep `checkSharedRateLimit`.
  */
 function isLegacyLimiter(): boolean {
   return process.env.NODE_ENV === "test" && process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
@@ -158,12 +159,14 @@ function isLegacyLimiter(): boolean {
 
 function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   const clientIp = getClientIpFromRequest(req);
-  return checkSharedRateLimit(
-    `search:ip:${clientIp}`,
-    FEED_RATE_LIMIT.maxRequests,
-    FEED_RATE_LIMIT.windowSeconds,
-    () => checkRateLimit(clientIp, searchRateLimitStore, FEED_RATE_LIMIT.maxRequests, FEED_RATE_LIMIT.windowSeconds * 1000)
-  );
+  // 28 Dec 2026: this route no longer races the shared limiter's RPC. On four guest responses sampled that night the
+  // RPC lost its 250 ms budget every time - `ratelimit;dur=250`, 21.7%, 21.7% and 39.8% of the whole request - and the
+  // answer was discarded in favour of the in-memory limit below, which is the limit that was actually being applied:
+  // FEED_RATE_LIMIT against searchRateLimitStore, per isolate. Removing the race leaves the observable behaviour
+  // identical and stops charging every reader 250 ms for a verdict nothing reads. The shared limiter stays for the
+  // routes that use its answer (see sharedRateLimit.ts:274 `checkSharedRateLimitStrict`).
+  const local = checkRateLimit(clientIp, searchRateLimitStore, FEED_RATE_LIMIT.maxRequests, FEED_RATE_LIMIT.windowSeconds * 1000);
+  return Promise.resolve({ ...local, source: "memory" as const });
 }
 
 async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
@@ -221,12 +224,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const limiterMark = limiterMarkMs(opts.limiterCall, opts.limiterStartedAt);
       // With a shared promise the mark's basis is whichever the record supports; with none to share, the mark is this
       // call's own elapsed time, so its basis is the call itself.
-      dbTiming.limiterBasis = opts.limiterPromise ? limiterMark.basis : "call";
+      dbTiming.limiterBasis = ipLimit.source === "memory" ? "memory" : opts.limiterPromise ? limiterMark.basis : "call";
       // The mark is the limiter's own cost, not what was left of it here: with the promise started above, the await returns
       // in a few milliseconds while the round trip took hundreds, and a mark reporting the remainder would say the limiter
       // is cheap exactly when the overlap works (21 Dec, measured on 9548a28974b0 before this line existed).
       dbTiming.rateLimitMs = (dbTiming.rateLimitMs ?? 0)
-        + (opts.limiterPromise ? limiterMark.ms : stopRateLimit());
+        + (ipLimit.source === "memory" ? 0 : opts.limiterPromise ? limiterMark.ms : stopRateLimit());
 
       if (!ipLimit.allowed) {
         return NextResponse.json(

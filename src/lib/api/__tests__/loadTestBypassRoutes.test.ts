@@ -1,7 +1,15 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Route level: on a preview host with the right token the per-IP limiter is skipped; without the token the
-// same request still gets 429 from the limiter. The shared limiter store is mocked to always say "over limit".
+import { FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+
+// Route level: on a preview host with the right token the per-IP limiter is skipped; without the token the same
+// request still gets 429 from the limiter.
+//
+// Two limiters are in play and only one of them decides on each route. /api/stats and /api/jobs/recommended ask the
+// shared store first, so the RPC below is mocked to always say "over limit". The feed route stopped asking it on
+// 28 Dec 2026 - it decides with the in-memory FEED_RATE_LIMIT counter - so its cells drive that store to its limit
+// instead. Until then the feed's cells forced a 429 through a limiter whose answer the route discards in production,
+// which is a path live traffic never takes.
 
 const seen = vi.hoisted(() => ({ limiterCalls: 0 }));
 
@@ -34,11 +42,15 @@ vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: u
 
 const TOKEN = "r".repeat(48);
 const PREVIEW = "abc123.carrier-hound.pages.dev";
+const PRODUCTION_HOSTS = ["careermonke.com", "carrier-hound.pages.dev"];
 const ROUTES = [
   { name: "stats", path: "/api/stats", load: () => import("@/app/api/stats/route") },
   { name: "search", path: "/api/jobs/search", load: () => import("@/app/api/jobs/search/route") },
   { name: "recommended", path: "/api/jobs/recommended", load: () => import("@/app/api/jobs/recommended/route") },
 ] as const;
+
+/** The client IP these cells use for a route. The feed's in-memory limiter is keyed on it. */
+const ipFor = (name: string) => `203.0.113.${name.length}`;
 
 const handlers: Record<string, (r: Request) => Promise<Response>> = {};
 beforeAll(async () => {
@@ -51,31 +63,49 @@ beforeAll(async () => {
   delete process.env.__CAREERMONKE_LEGACY_RATE_LIMIT;
   for (const r of ROUTES) handlers[r.name] = (await r.load()).GET as any;
 }, 60000);
-beforeEach(() => { seen.limiterCalls = 0; });
+
+beforeEach(() => {
+  seen.limiterCalls = 0;
+  // The feed decides in memory, so exhaust that counter rather than the mocked RPC. A full bucket is refused without
+  // being incremented, so it stays full across the cells; resetAt a few seconds out keeps Retry-After at the 7 the
+  // first cell reads.
+  searchRateLimitStore.clear();
+  searchRateLimitStore.set(ipFor("search"), { count: FEED_RATE_LIMIT.maxRequests, resetAt: Date.now() + 7000 });
+});
 
 describe.each(ROUTES)("$name route load-test bypass", ({ name, path }) => {
   const call = (host: string, headers: Record<string, string> = {}) =>
-    handlers[name](new Request(`https://${host}${path}`, { headers: { "cf-connecting-ip": `203.0.113.${name.length}`, ...headers } }));
+    handlers[name](new Request(`https://${host}${path}`, { headers: { "cf-connecting-ip": ipFor(name), ...headers } }));
 
   it("without the token the limiter still returns 429 with Retry-After", async () => {
     const res = await call(PREVIEW);
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("7");
-    expect(seen.limiterCalls).toBeGreaterThan(0);
+    // The limiter that actually decides refused it: the shared store on the two routes that ask it, the in-memory
+    // counter on the feed, which no longer asks.
+    if (name === "search") expect(seen.limiterCalls).toBe(0);
+    else expect(seen.limiterCalls).toBeGreaterThan(0);
   });
+
   it("a wrong token on a preview host still gets 429", async () => {
     const res = await call(PREVIEW, { "x-loadtest-token": "w".repeat(48) });
     expect(res.status).toBe(429);
   });
+
   it("the right token on a production host still gets 429", async () => {
-    for (const host of ["careermonke.com", "carrier-hound.pages.dev"]) {
+    for (const host of PRODUCTION_HOSTS) {
       const res = await call(host, { "x-loadtest-token": TOKEN });
       expect(res.status).toBe(429);
     }
   });
+
   it("the right token on a preview host skips the limiter", async () => {
     const res = await call(PREVIEW, { "x-loadtest-token": TOKEN });
-    expect(res.status).not.toBe(429);
     expect(seen.limiterCalls).toBe(0);
+    // The feed answers 200 with its counter still full: the bypass, not the limiter, decided. The other two routes
+    // are only asserted not to be refused, because their payload path under a mocked client is not what this cell is
+    // about.
+    if (name === "search") expect(res.status).toBe(200);
+    else expect(res.status).not.toBe(429);
   });
 });
