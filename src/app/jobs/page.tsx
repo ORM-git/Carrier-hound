@@ -119,6 +119,8 @@ import {
 } from "@/lib/jobs/feedFailureReason";
 import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS, TIER_SETTLE_RACE_MS } from "@/lib/jobs/feedBootstrapGate";
+/** How far down the page a reader can be and still have the list replaced under them without losing their place. */
+const FEED_RECONCILE_TOP_PX = 120;
 
 /**
  * How long a short fallback page waits before it re-asks once, when the server named no wait of its own.
@@ -780,6 +782,17 @@ function JobsPageInner() {
   // usable list, and says what happened instead of offering a Retry that can never work.
   const [rejectedCategory, setRejectedCategory] = useState<string>("");
   const [retryNonce, setRetryNonce] = useState<number>(0);
+  // The session can land after page one was issued (28 Dec 2026: the first fetch no longer waits for the auth lock).
+  // These three refs make the reconcile happen once, and only for a reader the replace will not disturb.
+  const firstPageIssuedAsGuestRef = useRef(false);
+  const identityReconciledRef = useRef(false);
+  // The identity as it stands NOW, for the fetch to read when it is issued rather than as it was when the effect that
+  // issues it last ran (28 Dec 2026). The fetch effect is keyed on the feed's question, not on `user`, so its closure
+  // holds whatever `user` was at that render: a page whose identity landed while the feed gate was still closed then
+  // issued a signed-in request believing it was a guest one, and reconciled a page that needed no reconciling - a second
+  // full feed query for rows identical to the ones on screen. That is the shape
+  // `feedIdenticalReattemptExemption.test.tsx` > "does not re-ask the question that just succeeded" pins.
+  const userRef = useRef(user);
   // One automatic re-ask per filter key for a fallback that served less than a page. See the short-fallback block in
   // the first-page effect: a cold pool is exactly what the next request gets, so the re-ask is worth one timer, and
   // the key guard means a pool that stays cold can never turn it into a loop.
@@ -1757,6 +1770,13 @@ function JobsPageInner() {
         }
         hasUser = Boolean(u);
         if (!cancelled) setSessionResolved(true);
+        // The identity lands here, not after the preferences read (28 Dec 2026). `setUser` used to sit below the
+        // preferences await, which made the reader's identity hostage to a read that has nothing to do with it: page one
+        // went out with no identity whenever preferences were slow, and the landing then looked like a re-key of the
+        // same question. The two are different events and the page now holds them apart - the identity as soon as the
+        // auth read answers, the preferences when they answer. `accessContextReady` still waits for both: it is the
+        // signal that the context is settled, and the feed no longer depends on it.
+        if (!cancelled) setUser(u);
         if (!u) {
           // Nothing the request carries is still in flight. Open the gate now and let the profile read settle on
           // its own (it is drained so a rejection cannot surface as unhandled).
@@ -1831,7 +1851,6 @@ function JobsPageInner() {
           setIsProDefinitive(Boolean(answer?.isDefinitive));
         };
 
-        setUser(u);
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         hasResumeRowRef.current = Boolean(cp);
@@ -2170,10 +2189,35 @@ function JobsPageInner() {
       setFeedGateOpen(true);
       return;
     }
-    if (!sessionResolved) return;
+    // The bootstrap timer starts on mount, not once the session is known (28 Dec 2026). The session read takes the
+    // cross-tab refresh lock, and gating this timer on `sessionResolved` let a slow lock keep page one from being issued
+    // at all: 4 of 61 real /jobs sessions hit supabase_lock_timeout and one died inside 0.9s with the lock firing after
+    // the timeout. A page that fetches and reconciles when the session lands is a page; a page that waits for a lock is
+    // not. The fetch itself already carries whatever identity the context has when it runs.
     const timer = setTimeout(() => setFeedGateOpen(true), FEED_BOOTSTRAP_GATE_MS);
     return () => clearTimeout(timer);
-  }, [accessContextReady, sessionResolved, feedGateOpen]);
+  }, [accessContextReady, feedGateOpen]);
+
+  // Keep `userRef` ahead of every read of it: declared before the fetch effect, so on the commit where the identity
+  // lands this runs first and the fetch that follows in the same commit already sees it.
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  // The reconcile (28 Dec 2026). The first fetch no longer waits for the session, so a signed-in reader can be holding a
+  // guest page - masked companies, no personalisation - the moment the identity lands. Re-issue the feed once, and only
+  // while the reader has not started reading: a replace under a scrolled reader jumps the list and loses their place,
+  // which is the worse of the two failures. A scrolled reader keeps the page they are reading, and the identity lands on
+  // their next fetch.
+  useEffect(() => {
+    if (!user) return;
+    if (!firstPageIssuedAsGuestRef.current) return;
+    if (identityReconciledRef.current) return;
+    identityReconciledRef.current = true;
+    const scrolled = typeof window !== "undefined" ? window.scrollY : 0;
+    if (scrolled > FEED_RECONCILE_TOP_PX) return;
+    setRetryNonce((n) => n + 1);
+  }, [user]);
 
   // Owner, 20 Dec 2026: "back to jobs me tap hoga to /jobs me jahan tap kiya tha wahan aana chahiye". The feed saves
   // itself on the way out - one cleanup rather than a call at every exit - and the back control's link carries
@@ -2440,6 +2484,11 @@ function JobsPageInner() {
     hasNextPageRef.current = false;
 
     const startedAt = Date.now();
+    // Whether THIS page is a guest page, read from the identity as it stands when the request goes out. Not `!user`:
+    // this closure's `user` is from the render that last ran this effect, and the identity can land between that render
+    // and this line - which made a signed-in request look like a guest one and bought a second full query for the same
+    // rows (see `userRef`).
+    firstPageIssuedAsGuestRef.current = !userRef.current;
     setFeedRequestStartedAt(startedAt);
     getLiveJobs({
       page: 1,
