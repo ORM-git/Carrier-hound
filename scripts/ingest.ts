@@ -99,6 +99,7 @@ import {
 } from '../src/lib/ingest/aiEnrichment';
 import { cleanupExitCode, runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
+  BoardSeenStampedBoard,
   IngestionRunSummary,
   NormalizedJob,
   SourceConfig,
@@ -1823,6 +1824,64 @@ export function boardSeenPlanFor(entry: BoardSeenEntry): { write: boolean; expir
     return { write: true, expire: false, jobCount, reason: `read not provably whole (${verdictReason(check.closeVerdict)})` };
   }
   return { write: true, expire: true, jobCount, reason: 'judged' };
+}
+
+/**
+ * The reasons a run carries about boards it stamped instead of shielding (28 Dec 2026).
+ *
+ * The board-seen pass already decides, per board, WHY it declined: `judged`, `shield only`, `complete and empty`,
+ * `read not provably whole (verdict)`, `listing was incomplete`, `no canonical source id`, or a failed write. Until
+ * now the flush used that reason to choose a path and then dropped it, so the run said a board was stamped and never
+ * why. A board that stopped being shielded therefore read exactly like a board that stopped being read, and both
+ * read like a board that had died.
+ *
+ * The cap is a bound on the JSONB, not on the decision: past two hundred boards the reasons stop and the count is
+ * still exact, which is the trade the report's expiry table already makes.
+ */
+export const BOARD_SEEN_STAMPED_CAP = 200;
+
+export function boardSeenStampedEntry(check: DisappearanceCheck, reason: string): BoardSeenStampedBoard {
+  return { source_key: `${check.atsType}:${check.target}`, type: check.atsType, reason };
+}
+
+/**
+ * What the flush records for one board's outcome: the reason when the pass stamped, nothing when it shielded.
+ *
+ * One function so the decision is testable without a database, and so both flush sites (the ATS loop and the
+ * non-ATS pass) cannot drift apart in what they record.
+ */
+export function boardSeenStampRecord(
+  list: readonly BoardSeenStampedBoard[] | undefined,
+  check: DisappearanceCheck,
+  outcome: BoardSeenOutcome
+): BoardSeenStampedBoard[] | undefined {
+  // The list is returned unchanged when the pass shielded the board, and it is never mutated in place: `addBoardSeenStamped`
+  // copies. The cast says that, so the shield path does not pay for a copy per board.
+  if (outcome.mode !== 'stamp') return list as BoardSeenStampedBoard[] | undefined;
+  return addBoardSeenStamped(list, boardSeenStampedEntry(check, outcome.reason));
+}
+
+/** Append one board's stamp reason, stopping at the cap. Pure, so the cap and the shape are testable without a DB. */
+export function addBoardSeenStamped(
+  list: readonly BoardSeenStampedBoard[] | undefined,
+  entry: BoardSeenStampedBoard
+): BoardSeenStampedBoard[] {
+  const current = list ? [...list] : [];
+  if (current.length >= BOARD_SEEN_STAMPED_CAP) return current;
+  current.push(entry);
+  return current;
+}
+
+/**
+ * The one line the artifact prints for these reasons, or null when there are none.
+ *
+ * Null rather than a zero on purpose: a run with no stamp reasons must not print "0 boards stamped", because that
+ * reads as "the pass found nothing to stamp" when the pass may not have run at all.
+ */
+export function boardSeenStampedLine(entries: readonly BoardSeenStampedBoard[] | undefined): string | null {
+  const list = entries ?? [];
+  if (list.length === 0) return null;
+  return `- board seen: ${list.length} board(s) stamped per job instead of one liveness row - the reason each one declined is below`;
 }
 
 /**
@@ -4198,6 +4257,7 @@ export function runCoverageRecord(input: {
   shardProgress?: ShardProgress | null;
   sources: readonly SourceStats[];
   expirySkipped?: readonly ExpirySkippedBoard[];
+  boardSeenStamped?: readonly BoardSeenStampedBoard[];
   watchdog?: WatchdogCoverage | null;
 }): Record<string, any> {
   const fromShard = input.shardProgress?.blocked ?? [];
@@ -4212,6 +4272,9 @@ export function runCoverageRecord(input: {
     // log line. Absent means the run had nothing to decline; an empty array would be indistinguishable from a run
     // that could not say, which is the trap `blocked_boards` already documents.
     ...(input.expirySkipped && input.expirySkipped.length > 0 ? { expiry_skipped: input.expirySkipped } : {}),
+    // Same rule, same reason: absent means the run stamped nothing, and an empty array would be indistinguishable
+    // from a run that could not say.
+    ...(input.boardSeenStamped && input.boardSeenStamped.length > 0 ? { board_seen_stamped: input.boardSeenStamped } : {}),
     // Present only when the watchdog fired: a clean run carries no key at all, so "absent" never has to be read as
     // "did not fire" against a value that means something else.
     ...(input.watchdog ? { watchdog: input.watchdog } : {}),
@@ -4331,6 +4394,7 @@ export async function recordIngestRun(
       shardProgress: opts.shardProgress,
       sources: summary.sources,
       expirySkipped: summary.expirySkipped,
+      boardSeenStamped: summary.boardSeenStamped,
       watchdog: opts.watchdog ?? null,
     });
     // One composed summary, used for the printed line and for the row. The blocked payload is the same array the
@@ -4538,6 +4602,10 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
     // The boards expiry declined to judge (22 Dec): declining is correct, and a run that declined four hundred of
     // them must not read as a clean one in the artifact either.
     const expirySkipped = summary.expirySkipped ?? [];
+    // The boards stamped per job instead of shielded, with why (28 Dec 2026): declining is correct and must still be
+    // visible, or a run that stopped shielding two hundred boards reads as a clean one.
+    const boardSeenStamped = summary.boardSeenStamped ?? [];
+    const boardSeenLine = boardSeenStampedLine(boardSeenStamped);
     const report = {
       cycle_id: CYCLE_ID,
       shard_id: SHARD_INDEX,
@@ -4584,6 +4652,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       `- write contention: ${contended} row(s) hit a lock timeout and were retried after the source loop${stillContended > 0 ? `, ${stillContended} still contended and left` : ''} - contention on our own table, not counted as errors`,
       `- attempted with no rows: ${zeroRows.length} board(s) ran and returned nothing`,
       `- expiry declined: ${expirySkipped.length} board(s) not judged for disappearance (listing capped, partial or failed) - no stored row was expired against them`,
+      ...(boardSeenLine ? [boardSeenLine] : []),
       '',
       '| source | type | fetched | written | unchanged | skipped | warnings | errors | blocked |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -4618,6 +4687,11 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
            '| source | type | reason |', '| --- | --- | --- |',
            ...expirySkipped.slice(0, 200).map((row) => `| ${row.source_key} | ${row.type} | ${row.reason} |`),
            ...(expirySkipped.length > 200 ? [`| ... ${expirySkipped.length - 200} more | | |`] : [])]
+        : []),
+      ...(boardSeenStamped.length
+        ? ['', '## Board seen declined (stamped per job, so no liveness row was written for these)', '', '| source | type | reason |', '| --- | --- | --- |',
+           ...boardSeenStamped.slice(0, BOARD_SEEN_STAMPED_CAP).map((row) => `| ${row.source_key} | ${row.type} | ${row.reason} |`),
+           ...(boardSeenStamped.length >= BOARD_SEEN_STAMPED_CAP ? [`| ... reasons stop at ${BOARD_SEEN_STAMPED_CAP}; the count above is exact | | |`] : [])]
         : []),
       ...(zeroRows.length
         ? ['', '## Attempted and returned nothing (ran, no rows, no error)', '', '| source | type | fetched | written |', '| --- | --- | --- | --- |',
@@ -4983,6 +5057,9 @@ async function main() {
         if (outcome.mode === 'board') {
           summary.cleanup.markedExpired += outcome.expired;
         } else {
+          // The reason was computed and then dropped until 28 Dec: without this, a board that stopped being shielded
+          // and a board that stopped being read both arrive as "stamped", and neither can be found by query.
+          summary.boardSeenStamped = boardSeenStampRecord(summary.boardSeenStamped, c, outcome);
           legacyChecks.push(c);
         }
       } catch (err: any) {
@@ -4999,6 +5076,7 @@ async function main() {
       try {
         const outcome = await applyBoardSeen(supabase, entry);
         if (outcome.mode === 'board') summary.cleanup.markedExpired += outcome.expired;
+        else summary.boardSeenStamped = boardSeenStampRecord(summary.boardSeenStamped, entry.check, outcome);
       } catch (err: any) {
         console.warn(`   \u26a0\ufe0f [Board Seen] ${entry.check.atsType}/${entry.check.target}: ${err?.message || err}; no shield row written.`);
         recordDegradation('board seen', err);
