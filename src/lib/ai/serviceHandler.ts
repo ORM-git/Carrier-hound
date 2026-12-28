@@ -288,6 +288,32 @@ import {
 
 export { _resetSupabaseAdminClientCache };
 
+/**
+ * A short, header-safe name for one PostgREST, GoTrue or Storage call, derived from the URL the client itself built
+ * (28 Dec 2026). Header-safe means [A-Za-z0-9_.-] only: the Server-Timing serializer strips anything else, and a colon
+ * once reached the wire as nothing at all (`skipped:session` arrived as `skippedsession`).
+ *
+ * This exists so a `net` mark names what it measured. A signed-in cache hit made ten of these calls and the header could
+ * only say `net1..net10` - a count with no names, which is the state that lets half of them go unexplained.
+ */
+export function netCallLabel(input: RequestInfo | URL): string {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : String((input as Request).url || "");
+  const path = url.split("?")[0];
+  const after = (marker: string) => (path.includes(marker) ? path.split(marker)[1] : "");
+  const rest = after("/rest/v1/");
+  if (rest) return safe(rest.startsWith("rpc/") ? `rpc-${rest.slice(4).split("/")[0] || "call"}` : rest.split("/")[0] || "rest");
+  const auth = after("/auth/v1/");
+  if (auth) return safe(`auth-${auth.split("/")[0] || "call"}`);
+  const storage = after("/storage/v1/");
+  if (storage) return safe(`storage-${storage.split("/")[0] || "call"}`);
+  return "other";
+}
+
+/** Whatever the path held, the label that reaches the header is [A-Za-z0-9_.-] only. */
+function safe(label: string): string {
+  return label.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 60) || "other";
+}
+
 export function getSupabaseAdminClient(
   envOverrides?: Record<string, any>,
   allowAnonFallback: boolean = false,
@@ -303,7 +329,7 @@ export function getSupabaseAdminClient(
   // no net span, and every question about that route's cold cost had to be answered by analogy from the other one. A
   // caller that wants this span passes onNet - if a third caller appears, give it the same two lines rather than
   // reasoning about connections it cannot see.
-  opts?: { onNet?: (durationMs: number) => void }
+  opts?: { onNet?: (durationMs: number, label?: string) => void }
 ) {
   if (process.env.NODE_ENV === "test" && (globalThis as any).__mockSupabaseClient) {
     return (globalThis as any).__mockSupabaseClient;
@@ -341,7 +367,11 @@ export function getSupabaseAdminClient(
         try {
           return await fetch(input as any, init);
         } finally {
-          onNet(Date.now() - started);
+          // The label, so a `net` mark names what it measured (28 Dec 2026). A search request made ten of these on a
+          // signed-in cache hit and the header could only say `net1..net10`: a count with no names, which is exactly the
+          // state that lets five of them go unexplained. Derived from the URL the client itself built, so every call
+          // gets a name whether or not its call site knows about this instrument.
+          onNet(Date.now() - started, netCallLabel(input));
         }
       }
     : undefined;
