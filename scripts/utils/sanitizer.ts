@@ -1508,9 +1508,26 @@ const PARENTHETICAL_LABEL_PHRASE =
 const PARENTHETICAL_LABEL_WORD =
   /\b(remote|hybrid|wfh|contract|contractor|contractual|temporary|temp|permanent|freelance|casual|seasonal|weekends?|evenings|nights|mornings|flexible|urgent|asap|m\/f\/d|m\/w\/d|all genders)\b/gi;
 
+// A job board's name in a trailing parenthetical is metadata about where the row came from, not a role word and not
+// a specialisation. "Staff Software Engineer (SmartRecruiters)" was landing in hr because the board's name was read
+// as the title's subject.
+const JOB_BOARD_IN_PARENTHETICAL =
+  /\s*\([^()]*\b(?:smartrecruiters|greenhouse|lever|workday|ashby|linkedin|indeed|naukri|foundit|instahyre|cutshort)\b[^()]*\)\s*$/i;
+
+// The buckets a title can name without naming a role. A tag keeps its vote there: "Coordinator" with a Human
+// Resources tag is an HR coordinator, and operations is the generic bucket rather than a named role.
+const GENERIC_TITLE_BUCKETS = new Set(['other', 'hr', 'operations']);
+
+// The department tags this rule is about: the ones that name who hired rather than what the work is.
+const HR_FAMILY_TAG = /\b(hr|human resources|recruit(?:er|ing|ment)?|talent acquisition|people ops|people operations|staffing)\b/i;
+
 export function detectCategory(title: string = '', tags: string[] = []): string {
-  const full = detectCategoryInner(title, tags);
-  const withoutLabels = (title || '')
+  const raw = (title || '').trim();
+  const withoutBoard = JOB_BOARD_IN_PARENTHETICAL.test(raw)
+    ? raw.replace(JOB_BOARD_IN_PARENTHETICAL, ' ').trim()
+    : raw;
+  const full = detectCategoryInner(withoutBoard, tags);
+  const withoutLabels = (withoutBoard || '')
     .replace(/\(([^)]*)\)/g, (whole, inner: string) => {
       const kept = inner
         .replace(PARENTHETICAL_LABEL_PHRASE, ' ')
@@ -1521,7 +1538,21 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     })
     .replace(/\s+/g, ' ')
     .trim();
-  if (withoutLabels && withoutLabels.toLowerCase() !== (title || '').trim().toLowerCase()) {
+  // A department tag cannot outvote a role the title names. Measured on the real function: the customer-success rows
+  // were in hr because the board tagged them "Recruitment", and a Software Engineer tagged "Human Resources" was in
+  // hr for the same reason - the tag was read as the subject. The tag keeps the vote when the title names only a
+  // generic bucket, which is why hr and operations are excluded: Coordinator, Office Manager and People Operations
+  // Lead are operations on the title alone and an HR tag is what makes them HR.
+  // Scoped to HR-family department tags on purpose. The rule as measured is about a board tagging a row with the
+  // department that hired for it - "Recruitment", "Human Resources" - which is not a role and must not decide one.
+  // A tag that names a technical department is a different thing and stays as it was: categoryProvenance pins
+  // "Senior Linux Systems Engineer" in a Platform department as devops, because the tag confirms the IT object the
+  // title already names. Widening this to every tag would silently take that case with it.
+  if (tags.length > 0 && tags.some((tag) => HR_FAMILY_TAG.test(tag))) {
+    const titleRole = detectCategoryInner(withoutLabels || withoutBoard, []);
+    if (!GENERIC_TITLE_BUCKETS.has(titleRole)) return titleRole;
+  }
+  if (withoutLabels && withoutLabels.toLowerCase() !== (withoutBoard || '').trim().toLowerCase()) {
     const fromLabelsDropped = detectCategoryInner(withoutLabels, tags);
     if (fromLabelsDropped !== 'other') return fromLabelsDropped;
   }
