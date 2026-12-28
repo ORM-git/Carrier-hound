@@ -294,6 +294,21 @@ describe("the rows cache says what it did (23 Dec)", () => {
     expect(state((await call()).timing)).toBe("skipped-guest");
   });
 
+  it("a preview deployment never shares an entry with production (28 Dec 2026)", async () => {
+    on();
+    delete process.env.CF_PAGES_BRANCH;
+    expect(state((await call(TOKENS.free1)).timing)).toBe("miss-stored");
+    // Same reader, same query, a preview build: it must miss the production entry rather than read it, and its own
+    // entry must live under its own key.
+    process.env.CF_PAGES_BRANCH = "row-999-preview";
+    try {
+      expect(state((await call(TOKENS.free1)).timing)).toBe("miss-stored");
+      expect(rowsKeys().length).toBeGreaterThan(1);
+    } finally {
+      delete process.env.CF_PAGES_BRANCH;
+    }
+  });
+
   it("a page whose verified order was dropped is not stored, and says so (28 Dec 2026)", async () => {
     on();
     process.env.SEARCH_SKIP_VERIFIED_FIRST_ENABLED = "true";
