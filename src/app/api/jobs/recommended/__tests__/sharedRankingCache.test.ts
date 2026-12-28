@@ -285,6 +285,36 @@ describe("negative control: no network primitive in the changed module (AST)", (
   });
 });
 
+describe("negative control: the one deliberate network call is pinned, not tolerated (#4090 follow-up)", () => {
+  it("route.ts warms the connection exactly once, at module scope, and names nothing else", async () => {
+    // The control above says "no network primitive in this module", and it still passes - the warm is a call to
+    // serviceHandler, not a fetch. But the rule that mattered was "this route does no I/O", and it now permits one
+    // deliberate HEAD. A rule that merely tolerates a warm cannot catch a second one, a warm from inside a handler, or a
+    // warm that grew an argument. So this pins the exact one: a single zero-argument call, at module scope.
+    const ts = await import("typescript");
+    const file = join(__dirname, "..", "route.ts");
+    const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    const warms: Array<{ insideFunction: boolean; args: number; name: string }> = [];
+    const visit = (n: import("typescript").Node, insideFunction: boolean) => {
+      const nowInside =
+        insideFunction ||
+        ts.isFunctionDeclaration(n) ||
+        ts.isFunctionExpression(n) ||
+        ts.isArrowFunction(n) ||
+        ts.isMethodDeclaration(n) ||
+        ts.isConstructorDeclaration(n);
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && /warm/i.test(n.expression.text)) {
+        warms.push({ insideFunction: nowInside, args: n.arguments.length, name: n.expression.text });
+      }
+      ts.forEachChild(n, (child) => visit(child, nowInside));
+    };
+    visit(sf, false);
+    expect(warms.map((w) => w.name)).toEqual(["warmSupabaseConnection"]);
+    expect(warms[0].insideFunction, "the warm is at module scope, not per request").toBe(false);
+    expect(warms[0].args, "the warm takes no argument, so it cannot name another table or another client").toBe(0);
+  });
+});
+
 describe("a zero-row answer is never stored and never served", () => {
   beforeEach(() => Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1" }));
   const rankedSets = () => setsIn(state.redisCalls, RANKING_NAMESPACE);

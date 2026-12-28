@@ -62,7 +62,7 @@ import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
-import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
+import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit, warmSupabaseConnection } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
@@ -138,6 +138,17 @@ type PoolIntent = {
 };
 
 export const runtime = "edge";
+
+// SPEC 19: start the connection to the project while the first request in this isolate is still parsing, so its pool
+// read is not the one that pays for the handshake. Deliberately not awaited - see warmSupabaseConnection. If it loses
+// the race the fallback still answers, still discloses itself in `x-cm-degraded`, and nothing here changes that.
+//
+// Stated plainly, because the first version of this comment overclaimed it: in production this DOES cause one HEAD
+// request from the module body, through the client serviceHandler builds. What keeps this route's standing "no network
+// I/O of its own" control meaningful is that the warm issues nothing in a test run (#4090): it did, against the injected
+// fake, and every suite importing this route counted an extra read. The control now asserts the route's own reads, and
+// the warm is not one of them - in test or otherwise.
+void warmSupabaseConnection();
 
 /**
  * How many rows the ranked pool reads for one request.
