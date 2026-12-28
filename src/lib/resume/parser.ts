@@ -783,7 +783,11 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
   const dateRangeRegex = /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\b\d{4}\b)\s*(?:-|–|to)\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\b\d{4}\b|Present|Current)/i;
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    // A section heading that carries its text on the same line ("WORK EXPERIENCE: Software Engineer, Acme
+    // Systems, 2022 - Present", follow-up to row 534): the label is the heading, not the role, so the line is
+    // read without it. Otherwise the role keeps the label and that role is what the card shows as the headline.
+    const labelledJob = headingWithText(lines[i]);
+    const line = labelledJob ? labelledJob.text : lines[i];
     // Owner report 9 Dec: this loop used to accept a date range on ANY line, so a degree line
     // ("B.Tech, Computer Science and Engineering, VIT Vellore, 2014 - 2018") became a job at the
     // university. A degree line is never a job, and once the resume has headings only the experience
@@ -1027,7 +1031,9 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       open = isObjective ? "objective" : "summary";
       // A heading that carries its text on the same line has no following line to read: the text after the colon is its
       // first line, so it is taken here rather than on the next iteration.
-      if (labelledSummary) found[open] += (found[open] ? " " : "") + labelledSummary.text;
+      // A text that is only another section heading is not the reader's words: "CAREER SUMMARY: WORK EXPERIENCE" must
+      // not put "WORK EXPERIENCE" in the summary (follow-up to row 534).
+      if (labelledSummary && !SECTION_HEADING_ONLY.test(labelledSummary.text)) found[open] += (found[open] ? " " : "") + labelledSummary.text;
     // WORK EXPERIENCE and EMPLOYMENT HISTORY belong in this list, not only in SECTION_HEADING_ONLY (row 533, 28 Dec
     // 2026): that clause is gated on `summaryDone`, which is only set inside this branch, so a resume headed either of
     // them kept the heading and every job line under it in the summary until the 350-character cap.

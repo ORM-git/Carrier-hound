@@ -74,6 +74,26 @@ describe("a heading that carries its text on the same line", () => {
     expect(profile.summary, "a skills line was absorbed into the summary").not.toContain("SQL");
   });
 
+  it("a labelled WORK EXPERIENCE line gives the role without the heading label", () => {
+    // Found by composing rows 533 and 534 (28 Dec 2026). The summary stop was right - the page ended there - but the
+    // same line was then read as a job line with the label still on it, so the card showed the role as
+    // "WORK EXPERIENCE: Software Engineer" and that role became the headline. The label is the heading, not the role.
+    const { headline, summary } = parseResumeText(
+      ["RAVI KUMAR", "ravi@example.invalid", "Professional Summary", SENTENCE, "WORK EXPERIENCE: Software Engineer, Acme Systems, 2022 - Present", ...REST].join("\n")
+    ).profile;
+    expect(summary).toBe(SENTENCE);
+    expect(headline, "the heading label is on the role").toBe("Software Engineer");
+  });
+
+  it("a heading whose text is only another section heading adds nothing to the summary", () => {
+    // The other leak the composition surfaced: the text after the colon was appended whatever it said, so
+    // "CAREER SUMMARY: WORK EXPERIENCE" made the summary the words "WORK EXPERIENCE".
+    const { summary } = parseResumeText(
+      ["RAVI KUMAR", "ravi@example.invalid", "CAREER SUMMARY: WORK EXPERIENCE", ...REST].join("\n")
+    ).profile;
+    expect(summary, "a section name was taken as the reader's own words").not.toBe("WORK EXPERIENCE");
+  });
+
   it("a colon that is not a heading opens nothing", () => {
     // "Note: available from March" is a line of the summary, not a section: it must not end the summary and must not be
     // stripped of its label.
