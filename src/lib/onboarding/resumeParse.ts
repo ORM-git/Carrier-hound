@@ -271,11 +271,68 @@ export async function saveResumeProfile(
  * The onboarding door: the parsed profile for the user's current upload, or null when there is none, when it
  * failed to parse, when it belongs to an older upload, or on any error.
  */
+/**
+ * A deployment whose schema cannot embed the pointer answers PGRST200 here once, and the two-read path below keeps the
+ * old answer for the rest of the isolate's life (28 Dec 2026). Remembered because it is a fact about the schema, not
+ * about the reader - and because a read failure must never become "no resume" for everyone on that deployment.
+ */
+let pointerEmbedUnsupported = false;
+export function _resetPointerEmbedUnsupportedForTests() {
+  pointerEmbedUnsupported = false;
+}
+
+/**
+ * The profile row and the pointer row in ONE read (28 Dec 2026). `onboarding_resume_profiles.user_id` references
+ * `onboarding_resume_uploads(user_id)` (migrations 20261118 and 20261119), so PostgREST embeds the pointer as a
+ * many-to-one object. Measured before this: the two reads sat in the same Promise.all block and the pointer was the
+ * slowest member on two of three reads (179, 51, 349 ms), so the block's cost was that call.
+ *
+ * Returns null when the embed is not available, and the caller falls back to the two reads unchanged.
+ */
+async function readProfileWithEmbeddedPointer(
+  supabaseAdmin: any,
+  userId: string
+): Promise<{ row: any; pointerPath: string | null } | null> {
+  if (pointerEmbedUnsupported) return null;
+  const res = await supabaseAdmin
+    .from(RESUME_PROFILES_TABLE)
+    .select("profile, parse_status, source_storage_path, onboarding_resume_uploads(storage_path)")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (res?.error) {
+    pointerEmbedUnsupported = true;
+    return null;
+  }
+  const row = res?.data;
+  // No profile row at all: there is no resume, and the pointer cannot change that, so the answer needs no second read.
+  if (!row) return { row: null, pointerPath: null };
+  const embedded = row.onboarding_resume_uploads;
+  const pointer = Array.isArray(embedded) ? embedded[0] : embedded;
+  const pointerPath = pointer?.storage_path ?? null;
+  // A row that arrived without its pointer is not an answer. Reading the absence as "this reader has no resume" is the
+  // one outcome that must never happen by accident, so the two reads below answer instead - they are the same two reads
+  // that answered before this change. A schema that cannot embed answers an error above and lands here too.
+  if (!pointerPath) return null;
+  return { row, pointerPath };
+}
+
 async function loadOnboardingProfileForRanking(
   supabaseAdmin: any,
   userId: string
 ): Promise<ResumeDoorAnswer> {
   try {
+    const embedded = await readProfileWithEmbeddedPointer(supabaseAdmin, userId);
+    if (embedded) {
+      // The SAME rule as the two-read path below, on the same two values: the pointer must name the upload the profile
+      // was parsed from, or the reader has no resume. A mismatch is still "no resume", never a stale profile.
+      const row = embedded.row;
+      if (!row || row.parse_status !== "parsed") return { profile: null, failed: false };
+      if (!embedded.pointerPath || embedded.pointerPath !== row.source_storage_path) {
+        return { profile: null, failed: false };
+      }
+      const profile = normalizeStoredProfile(row.profile);
+      return { profile: hasProfileSignal(profile) ? profile : null, failed: false };
+    }
     const [profileRes, pointerRes] = await Promise.all([
       supabaseAdmin
         .from(RESUME_PROFILES_TABLE)
