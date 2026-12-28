@@ -131,7 +131,7 @@ ALTER TABLE public.jobs DROP COLUMN IF EXISTS search_vector;
 
 **How an entry is keyed.** An entry is a `###` heading whose text is the migration's **exact filename**, and the undo statement underneath it. The guard reads those headings; a filename that only appears in prose is not an entry. This is not a way around the rule for new work: every migration that has not been applied yet still has to carry its own in-file section, and the guard enforces that.
 
-**What these three did, in one line each.** `20261228c` adds `job_field_provenance` and the `promote_extraction` function; `20261228d` corrects that function and adds `skill_term_alias`; `20261228e` adds `job_reader_priority` and `refresh_job_reader_priority`.
+**What these four did, in one line each.** `20261228c` adds `job_field_provenance` and the `promote_extraction` function; `20261228d` corrects that function and adds `skill_term_alias`; `20261228e_job_reader_priority` adds `job_reader_priority` and `refresh_job_reader_priority`; `20261228e_jobs_lifecycle_audit` puts the `jobs` audit trail behind two triggers on the table itself.
 
 ### `20261228c_promote_extraction.sql`
 
@@ -198,3 +198,50 @@ DROP TABLE IF EXISTS public.job_reader_priority;
 ```
 
 NOTE: the table is derived entirely from `public.user_events` over the last 30 days, so dropping it loses nothing that a later refresh cannot rebuild. The enrichment queue falls back to its previous ordering (missing_count desc, then first_seen_at) as soon as the table is gone, and that ordering is the behaviour that existed before this migration.
+
+### `20261228e_jobs_lifecycle_audit.sql`
+
+Undo, in this order - the trigger first, or the statements below are themselves audited:
+
+```sql
+-- 1. Drop the triggers before anything else. While they exist, every UPDATE or DELETE on
+--    public.jobs writes an audit row, including the ones steps 5 and 6 would cause.
+DROP TRIGGER IF EXISTS trg_jobs_lifecycle_audit ON public.jobs;
+DROP TRIGGER IF EXISTS trg_jobs_lifecycle_audit_delete ON public.jobs;
+
+-- 2. Then the functions: dropping a trigger does not drop the function it calls.
+DROP FUNCTION IF EXISTS public.jobs_lifecycle_audit();
+DROP FUNCTION IF EXISTS public.jobs_lifecycle_audit_delete();
+
+-- 3. The index the card's question needed.
+DROP INDEX IF EXISTS public.job_lifecycle_events_source_at_idx;
+
+-- 4. Read what the trigger wrote before removing the vocabulary that names it. Rows with
+--    kind = 'closed' and rows with origin = 'trigger' exist only because of this card, and they
+--    are the only record of transitions that no timestamp column kept (154,204 of the 155,043
+--    expired rows carried no expired_at at all).
+SELECT kind, origin, count(*) FROM public.job_lifecycle_events GROUP BY 1, 2 ORDER BY 1, 2;
+
+-- 5. Restore the narrower kind list, after removing the rows that only it allows.
+DELETE FROM public.job_lifecycle_events WHERE kind = 'closed' OR origin = 'trigger';
+ALTER TABLE public.job_lifecycle_events DROP CONSTRAINT IF EXISTS job_lifecycle_events_kind_check;
+ALTER TABLE public.job_lifecycle_events ADD CONSTRAINT job_lifecycle_events_kind_check
+  CHECK (kind = any (array['seen','expired','reposted','reactivated','deleted']));
+
+-- 6. Put the two evidence constraints back to their pre-card form: the card dropped the unnamed
+--    originals (`job_lifecycle_events_check`, `job_lifecycle_events_check1`) and re-added them
+--    widened by `or origin = 'trigger'`. Read the pre-card definition before running these; they
+--    are written here as the widened pair minus that clause, which is the form the card replaced.
+ALTER TABLE public.job_lifecycle_events DROP CONSTRAINT IF EXISTS job_lifecycle_events_expired_evidence;
+ALTER TABLE public.job_lifecycle_events ADD CONSTRAINT job_lifecycle_events_check
+  CHECK (kind <> 'expired' OR cardinality(evidence_fetch_ids) > 0);
+ALTER TABLE public.job_lifecycle_events DROP CONSTRAINT IF EXISTS job_lifecycle_events_deleted_actor;
+ALTER TABLE public.job_lifecycle_events ADD CONSTRAINT job_lifecycle_events_check1
+  CHECK (kind <> 'deleted' OR actor IS NOT NULL);
+
+-- 7. The columns, last: dropping them while the trigger was alive would have been audited too.
+ALTER TABLE public.job_lifecycle_events DROP COLUMN IF EXISTS origin;
+ALTER TABLE public.job_lifecycle_events DROP COLUMN IF EXISTS source_id;
+```
+
+NOTE: step 5's DELETE is the one irreversible statement here. Everything else restores a definition; that one discards rows that exist nowhere else, so run the SELECT in step 4 and keep its output before deciding. Leaving the trigger rows in place and keeping only the widened `kind` constraint is a coherent middle state if the audit trail is wanted but the migration is being withdrawn for another reason.
