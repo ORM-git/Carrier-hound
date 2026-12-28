@@ -154,7 +154,9 @@ describe("the live expiry pass", () => {
     const result = await runJobCleanup(supabase, { dryRun: false, skipUnseenCheck: true });
 
     expect(result.markedExpired).toBe(MAX_EXPIRY_ROWS_PER_RUN);
-    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000 + 1);
+    // Ten reads, no handover read: the run stops when it has read its bound, and a stop at the bound is not a short
+    // page, so the phase never switches. Only a short page costs the extra request.
+    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000);
     expect(updated.flat()).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN);
   });
 
@@ -174,7 +176,9 @@ describe("the dry run", () => {
     const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true });
 
     // Ten pages: the same bound, and therefore the same rows, as a live run.
-    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000 + 1);
+    // Ten reads, no handover read: the run stops when it has read its bound, and a stop at the bound is not a short
+    // page, so the phase never switches. Only a short page costs the extra request.
+    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000);
     expect(result.dryRunFirstPass?.candidates).toBe(MAX_EXPIRY_ROWS_PER_RUN);
     expect(result.dryRunFirstPass?.expireIds).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN);
     expect(result.markedExpired).toBe(MAX_EXPIRY_ROWS_PER_RUN);

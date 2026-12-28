@@ -22,8 +22,11 @@ function fakeClient(opts: { expiryError?: Failure; purgeError?: Failure; deleteE
     { id: "job-9", title: "Old role", company: "Acme", source: "greenhouse", source_id: "greenhouse:acme", last_seen_at: daysAgo(60), status: "expired" },
   ];
   const evidence = { source: "greenhouse", board: "acme", complete: true, completeness_reason: "complete", finished_at: daysAgo(1) };
-  let expiryServed = false;
-  let purgeServed = false;
+  // The expiry read now takes up to two calls - the never-seen phase, then the dated phase - before the purge read
+  // gets the chain, so the fake counts reads rather than remembering one "served" flag. Serving the purge rows to the
+  // dated phase is what made the purge failure disappear from the failures list.
+  let reads = 0;
+  let rangeServed = false;
 
   const supabase: any = {
     from: (table?: string) => {
@@ -47,23 +50,22 @@ function fakeClient(opts: { expiryError?: Failure; purgeError?: Failure; deleteE
           lt: () => chain,
           order: () => chain,
           range: async () => {
-            if (!expiryServed) {
-              expiryServed = true;
+            if (!rangeServed) {
+              rangeServed = true;
               return opts.expiryError ? { data: null, error: opts.expiryError } : { data: expired, error: null };
             }
             return { data: [], error: null };
           },
           limit: async () => {
-            // The purge read is the one that runs after the expiry read has already been served once.
-            if (!expiryServed) {
-              expiryServed = true;
+            reads += 1;
+            if (reads === 1) {
               return opts.expiryError ? { data: null, error: opts.expiryError } : { data: expired, error: null };
             }
-            if (!purgeServed) {
-              purgeServed = true;
-              return opts.purgeError ? { data: null, error: opts.purgeError } : { data: purged, error: null };
-            }
-            return { data: [], error: null };
+            // The dated phase: this corpus has no never-seen rows, so the null phase's short page hands over to an
+            // empty dated page and the set ends there.
+            if (reads === 2) return { data: [], error: null };
+            // The purge read is the one that runs after the expiry drain has finished both phases.
+            return opts.purgeError ? { data: null, error: opts.purgeError } : { data: purged, error: null };
           },
         };
         return chain;
