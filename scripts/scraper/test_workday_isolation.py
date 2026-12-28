@@ -282,7 +282,13 @@ class RotationAndStateTests(Base):
         self.assert_noop(report)
 
     def assert_noop(self, report):
-        """All deferred, nothing written: never a green 'success' that the watchdog would count as fresh."""
+        """All deferred, nothing written: never a green 'success' that the watchdog would count as fresh.
+
+        Changed 28 Dec 2026 (checklist row 555). The aggregate used to call this `degraded`, which is the same red a
+        crashing cohort gets. It now says `deferred`: still not `ok`, so nothing reads it as a completed run that wrote
+        something, and no longer a failure, because a cohort that withheld its writes because nothing was eligible is
+        behaving as designed. The guard's own exit 3 is untouched and still asserted below.
+        """
         self.assertEqual(report["outcome"], "noop_deferred")
         self.assertIn("noop_deferred", report["guard_block_reason"])
         self.assertEqual(report["workday"]["persisted"], 0)
@@ -290,7 +296,10 @@ class RotationAndStateTests(Base):
         self.assertNotEqual(run_ingestion.NOOP_EXIT_CODE, 0)
         s = ingest_report.cohort_summary(report, run_ingestion.NOOP_EXIT_CODE, "workday")
         self.assertEqual(s["status"], "deferred_noop")
-        self.assertEqual(ingest_report.aggregate([{"cohort": "non-workday", "status": "ok"}, s], ["non-workday", "workday"])[0], "degraded")
+        overall = ingest_report.aggregate([{"cohort": "non-workday", "status": "ok"}, s], ["non-workday", "workday"])[0]
+        self.assertEqual(overall, "deferred")
+        # The property the old value carried, kept: never presented as a successful run.
+        self.assertNotEqual(overall, "ok")
         self.assertTrue(any("no-op" in a for a in ingest_report.annotations(s)))
 
     def test_all_deferred_after_a_prior_429_is_a_noop_not_success(self):
