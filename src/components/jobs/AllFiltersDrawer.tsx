@@ -502,7 +502,7 @@ export default function AllFiltersDrawer({
   for (const l of split(draft.level || "")) chips.push({ key: `lvl-${l}`, label: EXPERIENCE_LEVEL_LABELS[l as keyof typeof EXPERIENCE_LEVEL_LABELS] || l, remove: () => toggleMulti("level", l) });
   for (const t of split(draft.jobType || "")) chips.push({ key: `jt-${t}`, label: filterValueLabel(JOB_TYPE_FILTER_LABELS, t), remove: () => toggleMulti("jobType", t) });
   for (const w of split(draft.workModel || "")) chips.push({ key: `wm-${w}`, label: filterValueLabel(WORK_MODEL_FILTER_LABELS, w), remove: () => toggleMulti("workModel", w) });
-  if (draft.datePosted && draft.datePosted !== "all") chips.push({ key: "dp", label: filterValueLabel(DATE_POSTED_FILTER_LABELS, draft.datePosted), remove: () => setDraft((p) => ({ ...p, datePosted: "" })) });
+  if (draft.datePosted && draft.datePosted !== "all") chips.push({ key: "dp", label: filterValueLabel(DATE_POSTED_FILTER_LABELS, draft.datePosted), remove: () => setDraft((p) => ({ ...p, datePosted: "all" })) });
   if (draft.experience && draft.experience !== "all" && draft.experience !== "All Experience") chips.push({ key: "exp", label: draft.experience, remove: () => setDraft((p) => ({ ...p, experience: "" })) });
   if (draft.salaryMin) chips.push({ key: "sal", label: salaryLabel(String(draft.salaryMin), salaryCurrency), remove: () => setDraft((p) => ({ ...p, salaryMin: "" })) });
   if (yearsOn && draft.requiredYears?.mode === "any") chips.push({ key: "yrs", label: "Any years required", remove: () => setDraft((p) => ({ ...p, requiredYears: { mode: "inherit" } })) });
@@ -923,7 +923,7 @@ export default function AllFiltersDrawer({
               <div className={CARD}>
                 <div className="flex items-center justify-between">
                   <span className={LABEL}>Date Posted</span>
-                  {clearBtn("Clear date posted", () => setDraft((p) => ({ ...p, datePosted: "" })))}
+                  {clearBtn("Clear date posted", () => setDraft((p) => ({ ...p, datePosted: "all" })))}
                 </div>
                 <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Date posted">
                   {[

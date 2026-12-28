@@ -1,5 +1,5 @@
 import type { UserPreferences } from "@/lib/auth/types";
-import { stricterDatePosted } from "@/lib/preferences/feedConstraints";
+import { dateWindowClearedByReader, stricterDatePosted } from "@/lib/preferences/feedConstraints";
 
 /** The values a date-posted control sends when the reader means "no window". */
 function isCleared(requested: string | null | undefined): boolean {
@@ -44,6 +44,11 @@ export function effectiveDateWindow(
   selected: string | null | undefined,
   saved: string | null | undefined
 ): { window: string; fromSaved: boolean } {
+  // An explicit "Any time" is a statement about the REQUEST, not only about the control (main, 28 Dec 2026): the
+  // saved window is a default for a session that has expressed nothing, so it must not outlive the reader declining it.
+  // Before this, the control read "Past 3 days" after the click - the fallback filled the empty draft - and the click
+  // looked inert.
+  if (dateWindowClearedByReader(selected)) return { window: "", fromSaved: false };
   const effective = stricterDatePosted(selected || null, saved || null) ?? "";
   const bar = (selected ?? "").trim().toLowerCase();
   const fromSaved = Boolean(saved) && effective === saved && !(bar && bar !== "all" && bar === saved);

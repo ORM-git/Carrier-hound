@@ -59,6 +59,38 @@ export function parseDatePosted(value?: string | null): DatePostedWindow | null 
   return null;
 }
 
+/**
+ * The values a surface writes when the reader has explicitly asked for no date window ("Any time"). One spelling for
+ * every control, so "" keeps its other job: "the session has expressed nothing yet" (main, 28 Dec 2026).
+ */
+export const DATE_WINDOW_CLEARED = "all";
+
+/**
+ * Whether the reader has explicitly asked for no window (main, 28 Dec 2026).
+ *
+ * This is the difference the request was missing: the saved window is a DEFAULT for a session that has expressed
+ * nothing, never an override of one that has. "" is not a statement - it is what the session holds before the reader
+ * touches the control - so it does not count here; every surface writes "all" when it means "no window".
+ */
+export function dateWindowClearedByReader(value?: string | null): boolean {
+  const v = (value ?? "").trim().toLowerCase();
+  return v === DATE_WINDOW_CLEARED || v === "any" || v === "any time";
+}
+
+/**
+ * The window the REQUEST applies from the reader's saved row: none once they have asked for no window.
+ *
+ * The page sends this as `savedFeedScope.datePosted`, and the feed folds it in with the browsing filter. Without it the
+ * reader's most explicit statement - "no date window" - was the one statement the feed could not receive: the saved
+ * window stayed in the request and `stricterDatePosted("all", "3d")` returned "3d".
+ */
+export function savedDateWindowFor(
+  selected: string | null | undefined,
+  saved: string | null | undefined
+): DatePostedWindow | null {
+  return dateWindowClearedByReader(selected) ? null : parseDatePosted(saved);
+}
+
 /** ISO cutoff for posted_at >= cutoff, or null when no window applies. */
 export function datePostedCutoff(value?: string | null, now: number = Date.now()): string | null {
   const w = parseDatePosted(value);

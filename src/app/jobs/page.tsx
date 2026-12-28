@@ -15,6 +15,7 @@ import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapab
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { clearedDateWindowPatch, effectiveDateWindow } from "@/lib/jobs/dateWindowSave";
+import { dateWindowClearedByReader, savedDateWindowFor } from "@/lib/preferences/feedConstraints";
 import { createClient } from "@/lib/supabase/client";
 import { candidateProfileReadFailed, getCandidateProfile } from "@/lib/resume/storage";
 import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
@@ -2244,6 +2245,13 @@ function JobsPageInner() {
     const effectiveSortBy = sortBy;
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
+    // The saved window is a default, never an override (main, 28 Dec 2026). Once the reader has asked for no window it
+    // is dropped from the preferences this request carries, which is where the service folds it in
+    // (`service.ts:847`: stricterDatePosted(browsing, preferences.datePosted)). Every other saved preference is
+    // untouched.
+    const requestPreferences = effectivePreferences && dateWindowClearedByReader(selectedDatePosted)
+      ? { ...effectivePreferences, datePosted: null }
+      : effectivePreferences;
 
     // The Applied, Saved and Liked tabs list what the user already stored (trackedApplications, loaded with the
     // account context above) and resolve card details per id in the effect below. None of them runs the feed
@@ -2273,7 +2281,10 @@ function JobsPageInner() {
     const savedFeedScope = savedFeedConstraintsEnforced() && effectiveSortBy === "match"
       ? {
           level: preferences?.experienceLevel ?? null,
-          datePosted: preferences?.datePosted ?? null,
+          // The saved window is a default, not an override: once the reader has said "Any time" it does not travel
+          // with the request (main, 28 Dec 2026). `stricterDatePosted` could not express this - it returns "3d" for
+          // ("all", "3d"), so the reader's most explicit statement was the one the feed never received.
+          datePosted: savedDateWindowFor(selectedDatePosted, preferences?.datePosted),
           excludedTitles: preferences?.excludedTitles ?? null,
           includedCompanies: preferences?.includedCompanies ?? null,
           excludedCompanies: preferences?.excludedCompanies ?? null,
@@ -2520,7 +2531,7 @@ function JobsPageInner() {
       isPro,
       sortBy: effectiveSortBy,
       candidate: effectiveCandidate,
-      preferences: effectivePreferences,
+      preferences: requestPreferences,
       countryEqualityOnly: countryEqualityRef.current,
       signal: firstPage.signal,
     })
@@ -2812,6 +2823,11 @@ function JobsPageInner() {
     const effectiveSortBy = sortBy;
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
+    // The continuation asks the same question as the first page, so it drops the declined window the same way
+    // (`service.ts:847`); a page 2 that re-applied it would undo the reader's choice halfway down the list.
+    const requestPreferences = effectivePreferences && dateWindowClearedByReader(selectedDatePosted)
+      ? { ...effectivePreferences, datePosted: null }
+      : effectivePreferences;
     // The same identity the first page uses. Without this the load-ahead asks for a second page with no country
     // and no job type while the first page is filtered to the reader's saved ones: page 1 of their jobs, page 2 of
     // everyone's, and nothing on screen would say so.
@@ -2868,7 +2884,7 @@ function JobsPageInner() {
             isPro,
             sortBy: effectiveSortBy,
             candidate: effectiveCandidate,
-            preferences: effectivePreferences,
+            preferences: requestPreferences,
             countryEqualityOnly: countryEqualityRef.current,
             signal,
           }),
@@ -4642,6 +4658,24 @@ function JobsPageInner() {
      rather than showing a Reset that would do nothing. */
   const poolTimeoutNoRetry = isPoolTimeoutEmpty(feedDegradedReason) && (hasActiveFilters || savedNarrowingActive);
 
+  /**
+   * Owner, 20 Dec 2026 (via main): the date-posted control wins - "Any time" clears the window stored in the reader's
+   * preferences, because the feed applies that stored window server-side, so clearing only the control would leave the
+   * list filtered while the control says "Any time".
+   *
+   * One helper for every surface that can say it (main, 28 Dec 2026). Before this, only the bar's own path reached the
+   * clear: the drawer and both sheets applied "Any time" to the session and left the stored window behind, so the same
+   * label did two different things to one preference depending on which control was open.
+   */
+  const clearSavedDateWindowIfDeclined = (requested: string | null | undefined) => {
+    if (!user || !preferences) return;
+    const next = clearedDateWindowPatch(preferences, requested);
+    if (!next) return;
+    saveUserPreferences(next, user.id)
+      .then(() => setPreferences(next))
+      .catch(() => toast.error("Could not clear your saved date filter."));
+  };
+
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
     trackFilterChanged("/jobs");
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
@@ -4660,16 +4694,9 @@ function JobsPageInner() {
     }
     if (patch.datePosted !== undefined) {
       setSelectedDatePosted(patch.datePosted);
-      // Owner, 20 Dec 2026 (via main): the bar wins. "Any time" clears the window stored in the reader's preferences,
-      // because the feed applies that stored window server-side - clearing only the bar would leave the list filtered.
-      if (user && preferences) {
-        const next = clearedDateWindowPatch(preferences, patch.datePosted);
-        if (next) {
-          saveUserPreferences(next, user.id)
-            .then(() => setPreferences(next))
-            .catch(() => toast.error("Could not clear your saved date filter."));
-        }
-      }
+      // The bar's own path, unchanged in behaviour: the clear lives in one helper now so the drawer and the sheets
+      // reach it too.
+      clearSavedDateWindowIfDeclined(patch.datePosted);
     }
     if (patch.experience !== undefined) setSelectedExperience(patch.experience);
     if (patch.salaryMin !== undefined) setSelectedSalaryMin(String(patch.salaryMin));
@@ -4727,6 +4754,9 @@ function JobsPageInner() {
     setSelectedWorkModel(updated.workModel);
     setRemoteOnly(isRemoteOnlyWorkModel(updated.workModel));
     setSelectedDatePosted(updated.datePosted);
+    // The drawer's and the sheets' "Any time" reaches the stored window too (main, 28 Dec 2026): one behaviour
+    // everywhere, so a reload cannot bring back a window the reader has just declined.
+    clearSavedDateWindowIfDeclined(updated.datePosted);
     if (updated.experience !== undefined) setSelectedExperience(updated.experience);
     setSelectedSalaryMin(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
     persistSalaryFloor(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");

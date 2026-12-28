@@ -13,10 +13,20 @@ describe("effectiveDateWindow", () => {
     expect(effectiveDateWindow("7d", null)).toEqual({ window: "7d", fromSaved: false });
   });
 
-  it("names the saved window when the bar says Any time", () => {
-    // The row itself: the reader's preferences hold Past 3 days and the bar reads Any time.
-    expect(effectiveDateWindow("all", "3d")).toEqual({ window: "3d", fromSaved: true });
+  it("names the saved window while the session has expressed nothing", () => {
+    // The row itself: the reader's preferences hold Past 3 days and the session has said nothing yet - "" is not a
+    // statement, it is the state before the reader touches the control. This is the guard on the card that made
+    // "Any time" explicit: the default must survive it.
     expect(effectiveDateWindow("", "3d")).toEqual({ window: "3d", fromSaved: true });
+    expect(effectiveDateWindow(null, "3d")).toEqual({ window: "3d", fromSaved: true });
+  });
+
+  it("names nothing once the reader has asked for no window", () => {
+    // Owner, 20 Dec 2026 (via main): the saved window is a default, never an override, and "Any time" is a session
+    // choice. Before this, this line returned { window: "3d", fromSaved: true } - the saved window outliving the
+    // reader's most explicit statement - and that is the assertion this card amends.
+    expect(effectiveDateWindow("all", "3d")).toEqual({ window: "", fromSaved: false });
+    expect(effectiveDateWindow("any", "3d")).toEqual({ window: "", fromSaved: false });
   });
 
   it("names the stricter of the two, because that is the one the request applies", () => {

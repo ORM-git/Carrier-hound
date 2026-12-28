@@ -411,7 +411,7 @@ export default function PhoneVideoFilters({
           <fieldset className="cm-vf-field">
             <legend>
               Date posted
-              <button type="button" onClick={() => set("datePosted", "")}>
+              <button type="button" onClick={() => set("datePosted", "all")}>
                 Clear all
               </button>
             </legend>

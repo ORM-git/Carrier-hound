@@ -18,6 +18,10 @@ export const WORK_MODEL_FILTER_LABELS: Record<string, string> = {
 };
 
 export const DATE_POSTED_FILTER_LABELS: Record<string, string> = {
+  // The explicit no-window value (main, 28 Dec 2026). It is a value the controls write, so it needs a label like every
+  // other one: without this entry a control that had been cleared read "Date posted filter: all" to a screen reader.
+  // The label lives here rather than in the control, so the control's copy is untouched.
+  all: "Any time",
   "24h": "Past 24 hours",
   "3d": "Past 3 days",
   "7d": "Past week",

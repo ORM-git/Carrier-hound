@@ -503,3 +503,16 @@ describe("the drawer shows the window the request applies", () => {
     expect(option("Past 3 days").checked).toBe(false);
   });
 });
+
+// The other half of the "Any time" card (main, 28 Dec 2026): this control's clear used to write "", which is also what
+// the draft holds before the reader touches it. One spelling cannot mean both "nothing chosen" and "no window", so the
+// saved window had no way to hear the reader decline it. The control writes the explicit value; Confirm carries it.
+describe("the drawer's Any time is an explicit statement", () => {
+  it("sends the explicit no-window value, not an empty one", () => {
+    const onApply = vi.fn();
+    open({ datePosted: "3d" }, onApply, vi.fn());
+    fireEvent.click(screen.getByLabelText("Clear date posted"));
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(onApply).datePosted, "the drawer cleared to a value the request cannot tell from \"nothing chosen\"").toBe("all");
+  });
+});
