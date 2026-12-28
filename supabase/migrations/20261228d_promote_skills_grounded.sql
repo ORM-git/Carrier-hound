@@ -218,3 +218,9 @@ $fn$;
 alter table public.skill_term_alias enable row level security;
 revoke all on table public.skill_term_alias from anon, authenticated;
 grant select on table public.skill_term_alias to service_role;
+
+-- File-local, because a guard reads each migration on its own: this file replaces the function, so it also closes it
+-- again. Revoke from the roles as well as from PUBLIC - PUBLIC is not a superset of the explicit grants.
+revoke execute on function public.promote_extraction(uuid, text) from public;
+revoke execute on function public.promote_extraction(uuid, text) from anon, authenticated;
+grant execute on function public.promote_extraction(uuid, text) to service_role;
