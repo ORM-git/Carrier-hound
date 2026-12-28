@@ -506,6 +506,20 @@ export function splitPositionLine(raw: string): PositionFields {
 const SUMMARY_HEADINGS = "(?:(?:professional|career|executive|profile)\\s+)?summary|(?:professional\\s+)?profile|about(?:\\s+me)?|(?:career\\s+)?objective|personal\\s+statement|introduction";
 const SUMMARY_HEADING_ONLY = new RegExp(`^(?:${SUMMARY_HEADINGS})\\s*:?$`, "i");
 
+/**
+ * A heading that carries its text on the same line ("Career Objective: I want to move into backend work", row 534,
+ * 28 Dec 2026). Resumes write a heading this way as often as on its own line, and requiring the whole line to be the
+ * heading meant such a line opened nothing: it was captured nowhere, and the header block took it as the headline - so
+ * the reader's own aspiration became the title and a generated sentence became the summary. Returns the heading and the
+ * text after the colon, or null when the line is not a heading with text.
+ */
+const headingWithText = (line: string): { heading: string; text: string } | null => {
+  const m = /^([A-Za-z][A-Za-z &/'()-]{0,40}?)\s*:\s*(\S.*)$/.exec(line.trim());
+  if (!m) return null;
+  const heading = m[1].trim();
+  return SECTION_HEADING_ONLY.test(heading) ? { heading, text: m[2].trim() } : null;
+};
+
 /** A line that is only the name of a section ("Summary", "Experience", "Skills:"). Never a headline. */
 const SECTION_HEADING_ONLY = new RegExp(`^(?:${SUMMARY_HEADINGS}|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\\s*:?$`, "i");
 
@@ -711,12 +725,12 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     const line = lines[i];
     // A section heading ends the header block: below it are body lines, and the first of them is not a role. Without
     // this, refusing the phone line above only promoted the skills line to the headline on the same fixture.
-    if (name && (SECTION_HEADING_ONLY.test(line.trim()) || headingSection(line))) break;
+    if (name && (SECTION_HEADING_ONLY.test(line.trim()) || headingSection(line) || headingWithText(line))) break;
     if (!line.includes("@") && !line.match(/\d{5,}/) && line.length < 50 && !name) {
       name = line.replace(/^(name\s*:\s*|resume\s*of\s*)/i, "").trim();
       continue;
     }
-    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim()) && !headingSection(line) && !looksLikeContactLine(line)) {
+    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim()) && !headingSection(line) && !headingWithText(line) && !looksLikeContactLine(line)) {
       headline = line.trim();
       break;
     }
@@ -1000,7 +1014,10 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     const isObjective = /^(career\s+)?objective\b/i.test(line);
     const isWhole = SUMMARY_HEADING_ONLY.test(line);
     // The second test keeps longer lines that open a summary ("Summary of Qualifications").
-    const opens = isWhole || /^(professional\s+summary|summary|profile|about\s+me|objective)\b/i.test(line);
+    const labelled = headingWithText(line);
+    // Only a SUMMARY heading with text opens a text section; "SKILLS: Python, SQL" is a section heading that ends one.
+    const labelledSummary = labelled && SUMMARY_HEADING_ONLY.test(labelled.heading) ? labelled : null;
+    const opens = isWhole || /^(professional\s+summary|summary|profile|about\s+me|objective)\b/i.test(line) || Boolean(labelledSummary);
     // Once a text is read, "About", "Objective" or a sentence ("Summary reports prepared weekly") inside a job is a job
     // line, and "Objective-C" is a skill.
     const jobLine = Boolean(section && (found.summary || found.objective)) && (isWhole
@@ -1008,13 +1025,17 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       : isObjective || (inJob && /\s[a-z]{4}/.test(line)));
     if (opens && !jobLine && (isObjective || !summaryDone)) {
       open = isObjective ? "objective" : "summary";
+      // A heading that carries its text on the same line has no following line to read: the text after the colon is its
+      // first line, so it is taken here rather than on the next iteration.
+      if (labelledSummary) found[open] += (found[open] ? " " : "") + labelledSummary.text;
     // WORK EXPERIENCE and EMPLOYMENT HISTORY belong in this list, not only in SECTION_HEADING_ONLY (row 533, 28 Dec
     // 2026): that clause is gated on `summaryDone`, which is only set inside this branch, so a resume headed either of
     // them kept the heading and every job line under it in the summary until the 350-character cap.
-    } else if (/^(experience|work\s+experience|work\s+history|employment(\s+history)?|skills|education|projects|certifications)\b/i.test(line) || (summaryDone && SECTION_HEADING_ONLY.test(line))) {
+    } else if (/^(experience|work\s+experience|work\s+history|employment(\s+history)?|skills|education|projects|certifications)\b/i.test(line) || (labelled && !labelledSummary) || (summaryDone && SECTION_HEADING_ONLY.test(line))) {
       summaryDone ||= open === "summary" || Boolean(found.summary);
       open = null;
     } else if (open && found[open].length <= 350) {
+      // The label is the heading, not the reader's words: only the text after the colon is kept.
       found[open] += (found[open] ? " " : "") + line;
     }
   }
