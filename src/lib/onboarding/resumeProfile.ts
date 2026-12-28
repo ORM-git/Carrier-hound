@@ -25,6 +25,24 @@ export interface OnboardingResumeEducation {
   year: string;
 }
 
+/**
+ * One role as the onboarding door stores it. `candidate_profiles.experience_json` is the Resume page's format, and the
+ * reader of that column (`loadResumeProfileForRanking`) takes `role`, `startDate` and `endDate` from each entry - so
+ * these are the fields that have to survive, in that shape.
+ *
+ * SPEC 25 (29 Dec 2026): the field exists because the sync's full-fact-set branch copies `parsed.experience` into
+ * `experience_json` and this profile had no such key, so the branch was correct and had nothing to copy - the reader
+ * landed on /profile with "Work Experience 0" after uploading a resume that named their roles.
+ */
+export interface OnboardingResumeExperience {
+  role: string;
+  company: string;
+  startDate: string;
+  endDate: string;
+  location?: string;
+  bullets: string[];
+}
+
 export interface OnboardingResumeProfile {
   jobTitles: string[];
   skills: string[];
@@ -32,6 +50,12 @@ export interface OnboardingResumeProfile {
   education: OnboardingResumeEducation[];
   location: string | null;
   preferredRoles: string[];
+  /**
+   * Optional on purpose: absent means "this parse carried no roles", and an absent key is the honest answer. It is
+   * never written as an empty array - a profile that says `experience: []` is indistinguishable from a parse that
+   * read the section and found nothing, and the card that added this field exists to stop that conflation.
+   */
+  experience?: OnboardingResumeExperience[];
 }
 
 export const PROFILE_LIMITS = {
@@ -39,6 +63,8 @@ export const PROFILE_LIMITS = {
   skills: 40,
   education: 5,
   preferredRoles: 5,
+  experience: 10,
+  bulletsPerRole: 8,
   titleChars: 120,
   skillChars: 60,
   eduChars: 200,
@@ -737,6 +763,40 @@ export function educationForStorage(input: unknown): OnboardingResumeEducation[]
   }));
 }
 
+/**
+ * The parse's roles, cleaned into the stored shape. An entry with neither a role nor an employer is not a job and is
+ * dropped rather than stored as an empty row; everything else keeps the dates the parser read, because the years-of-
+ * experience calculation and the /profile rows both read them.
+ */
+function experienceForStorage(input: unknown): OnboardingResumeExperience[] {
+  if (!Array.isArray(input)) return [];
+  const out: OnboardingResumeExperience[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object") continue;
+    const e = raw as Record<string, unknown>;
+    const role = cleanField(String(e.role || ""), PROFILE_LIMITS.titleChars);
+    const company = cleanField(String(e.company || ""), PROFILE_LIMITS.titleChars);
+    if (!role && !company) continue;
+    const location = typeof e.location === "string" ? cleanField(e.location, PROFILE_LIMITS.locationChars) : "";
+    const bullets = Array.isArray(e.bullets)
+      ? e.bullets
+          .map((b) => cleanField(String(b || ""), PROFILE_LIMITS.eduChars))
+          .filter(Boolean)
+          .slice(0, PROFILE_LIMITS.bulletsPerRole)
+      : [];
+    out.push({
+      role,
+      company,
+      startDate: cleanField(String(e.startDate || ""), 40),
+      endDate: cleanField(String(e.endDate || ""), 40),
+      ...(location ? { location } : {}),
+      bullets,
+    });
+    if (out.length >= PROFILE_LIMITS.experience) break;
+  }
+  return out;
+}
+
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   const out: OnboardingResumeProfile = {
     jobTitles: uniqueCaseless(p.jobTitles.map((t) => cleanField(t, PROFILE_LIMITS.titleChars)), PROFILE_LIMITS.jobTitles),
@@ -751,6 +811,10 @@ function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
     location: placeName(p.location),
     preferredRoles: uniqueCaseless(p.preferredRoles.map((r) => cleanField(r, 80)), PROFILE_LIMITS.preferredRoles),
   };
+  // Only when the parse actually carried roles: no key is the honest "nothing to store", and an empty array would make
+  // a parse that found nothing look like a parse that was asked and answered.
+  const experience = experienceForStorage(p.experience);
+  if (experience.length > 0) out.experience = experience;
   while (JSON.stringify(out).length > PROFILE_LIMITS.maxJsonBytes && out.skills.length > 0) out.skills.pop();
   return out;
 }
@@ -830,6 +894,9 @@ export function profileFromCandidateRow(
     education,
     location: row.location ? String(row.location) : null,
     preferredRoles: [...rolesFromHeadline(headline), ...titles.slice(0, 2)],
+    // The same entries the titles and the years above were read from, so a profile read back out of the row carries
+    // what the row holds. finalize cleans them into the stored shape and omits the key when there are none.
+    experience: experience as OnboardingResumeExperience[],
   });
 }
 
@@ -907,6 +974,9 @@ export function parseResumeProfileRules(text: string, now: Date = new Date()): O
         : (base?.education || []).map((e) => ({ degree: e.degree, institution: e.institution, year: e.year })),
     location: location || base?.location || null,
     preferredRoles,
+    // The same parse the skills above come from (base), not a second extraction: `parseResumeText` already produces
+    // WorkExperienceItem[] and this path was throwing that half away. When the rules read no roles, the key stays absent.
+    experience: base?.experience,
   });
 }
 
@@ -937,6 +1007,9 @@ export function mergeAiProfile(
   const aiYears = yearsFromRanges(aiRanges);
 
   return finalize({
+    // The model's own entries when it returned any, the rules' when it did not - never both merged, because two sources
+    // of the same job would show twice on /profile and count twice in the years calculation.
+    experience: exp.length > 0 ? exp : rules.experience,
     jobTitles: [...aiTitles, ...rules.jobTitles],
     skills: [...aiSkills, ...rules.skills],
     yearsOfExperience: aiYears ?? rules.yearsOfExperience,
