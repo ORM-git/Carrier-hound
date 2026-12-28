@@ -37,5 +37,12 @@ describe("a body that arrives after the row was written", () => {
     // readScoringInputs treats an unsupported version as absent, so a row carrying v:0 is still a row with no usable value.
     const out = scoringInputsForLateBody({ v: 0, skills: [], requiredYearsMin: null }, { title: "Support Worker", description: BODY, category: "other" });
     expect(out.scoring_inputs?.v).toBe(SCORING_INPUTS_VERSION);
+    // The version alone says the value was rewritten, not that the body was read: the stored value was empty, so a
+    // stamp with nothing behind it passed the line above and left the row with no usable value (28 Dec).
+    const derived = out.scoring_inputs!;
+    expect(
+      derived.skills.length > 0 || derived.requiredYearsMin !== null,
+      "the body's own evidence reached the value, not only its version"
+    ).toBe(true);
   });
 });

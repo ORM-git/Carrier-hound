@@ -60,7 +60,9 @@ describe("a real filter still shapes the name", () => {
   });
 
   it("order of parameters does not matter, so two spellings of one request share an entry", () => {
-    expect(sig([["category", "engineering"], ["country_code", "IN"]]))
-      .toBe(sig([["country_code", "IN"], ["category", "engineering"]]));
+    // The literal is the assertion: comparing two sig() calls to each other asserts equality, not the name, and a
+    // function that returned a constant passed that comparison (28 Dec).
+    expect(sig([["category", "engineering"], ["country_code", "IN"]]), "one spelling").toBe("category=engineering&country_code=IN");
+    expect(sig([["country_code", "IN"], ["category", "engineering"]]), "the other spelling").toBe("category=engineering&country_code=IN");
   });
 });
