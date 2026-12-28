@@ -1778,6 +1778,55 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 20000);
 
+    it("a read that answered with no rows is an empty page, not a retry prompt", async () => {
+      // The 503 is right for a read that never answered; it is a lie for one that looked and found nothing, because it
+      // asks the reader to retry a search whose answer is already known (28 Dec 2026). The guard is the cheap read's own
+      // state on the timing mark, `answered-empty`.
+      // The first read ERRORS rather than hangs, so no read is refused for want of budget on the way: a refused read is
+      // a read that never looked, and it keeps its 503 (see the country last-resort cell). This cell is the answered one.
+      const savedJobs = state.tables.jobs;
+      const savedPublic = state.tables.jobs_public;
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      const restore = await hangThenErrorJobsQueries(0, 1);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const body = await res.json();
+        expect(res.status, "an answered-empty page was answered as a failure: " + JSON.stringify(body).slice(0, 200)).toBe(200);
+        expect(body.jobs).toEqual([]);
+        expect(body.hasNextPage).toBe(false);
+        expect(res.headers.get("Retry-After"), "an answered-empty page asked the reader to retry").toBeNull();
+        expect(body.degraded).toBeFalsy();
+      } finally {
+        restore();
+        state.tables.jobs = savedJobs;
+        state.tables.jobs_public = savedPublic;
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 20000);
+
+    it("a read that was cut off still answers the retryable 503", async () => {
+      // The other half of the same rule: a read that never answered must not become an empty state claiming the corpus
+      // has nothing for this reader.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const savedJobs = state.tables.jobs;
+      const savedPublic = state.tables.jobs_public;
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      const restore = await hangFirstJobsQueries(6);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const body = await res.json();
+        expect(res.status, "a cut-off read was answered as an empty page: " + JSON.stringify(body).slice(0, 200)).toBe(503);
+        expect(res.headers.get("Retry-After")).toBe("2");
+      } finally {
+        restore();
+        state.tables.jobs = savedJobs;
+        state.tables.jobs_public = savedPublic;
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 20000);
+
     it("a degraded answer on a later page still serves that page, never an empty page that claims the end", async () => {
       // Measured live 13 Dec (issue #2148): `page=2&pageSize=50` answered 200 with `x-cm-degraded: pool-timeout-fallback`,
       // zero rows and `hasNextPage: false` while thousands of rows sat behind it. The fallbacks fetch one page from the
