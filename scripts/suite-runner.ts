@@ -460,6 +460,8 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-statement-timeouts.ts", command: "npx tsx scripts/test-statement-timeouts.ts", classification: "offline" },
   { name: "scripts/test-lifecycle-cleanup.ts", command: "npx tsx scripts/test-lifecycle-cleanup.ts", classification: "offline" },
   { name: "scripts/test-job-expiry-candidates-board-seen.ts", command: "npx tsx scripts/test-job-expiry-candidates-board-seen.ts", classification: "offline" },
+  { name: "scripts/test-expiry-candidates-paging.ts", command: "npx tsx scripts/test-expiry-candidates-paging.ts", classification: "offline" },
+  { name: "scripts/test-expiry-candidates-paging-sql.ts", command: "npx tsx scripts/test-expiry-candidates-paging-sql.ts", classification: "offline" },
   { name: "scripts/test-audit-sweep-db-fe-1.ts", command: "npx tsx scripts/test-audit-sweep-db-fe-1.ts", classification: "offline" },
   { name: "scripts/test-be-sweep-1.ts", command: "npx tsx scripts/test-be-sweep-1.ts", classification: "offline" },
   { name: "scripts/test-tracing-enablement.ts", command: "npx tsx scripts/test-tracing-enablement.ts", classification: "offline" },
