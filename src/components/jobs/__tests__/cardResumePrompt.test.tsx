@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Owner, 14 Dec, on a live card: "Isme likho ki upload your resume to get the score."
+ * Owner, 14 Dec, on a live card: "Isme likho ki upload your resume to get the score." - the wording is his 28 Dec
+ * line now ("upload your resume to see the score"); the rule below is the one that has not changed.
  *
  * The empty-score state used to be a dead end: the ring said "Not scored yet" and nothing on the card told the reader
  * what would change it. This is a reader with no resume, not a failure, and it is the same state a free reader sees.
@@ -19,7 +20,7 @@ vi.mock("@/components/CookieNotice", () => ({ useCookieNoticeHeight: () => 0 }))
 vi.mock("@/components/CompanyLogo", () => ({ default: () => null }));
 vi.mock("@/components/jobs/JobAiToolsPanel", () => ({ default: () => null }));
 
-const PROMPT = "Upload your resume to get the score.";
+const PROMPT = "Upload your resume to see the score.";
 
 const base = {
   id: "resume-1",
@@ -66,14 +67,76 @@ function renderCard(overrides: Record<string, unknown> = {}, job: LiveJob = base
 afterEach(cleanup);
 
 describe("the empty-score card tells a reader with no resume what to do", () => {
-  it("shows the sentence on a row nobody scored, and keeps the short state in the ring", () => {
+  /* Owner, 28 Dec 2026, verbatim: "resume section ko bhi lock kardo jahan wo preview score b udhar dikhana okk and wo
+     not scored yet wale part me likhna upload your resume to see the score". The slot that only named the empty state
+     now carries the preview number and his line, and the sentence is no longer a link out of the funnel. */
+  it("prints the preview score in the slot, his line under it, and no failure state", () => {
     const { container } = renderCard({ resumeMissing: true });
     expect(screen.getAllByText(PROMPT).length).toBeGreaterThan(0);
-    // The ring keeps a short state; it does not carry the instruction.
-    expect(screen.getAllByText("Not scored yet").length).toBeGreaterThan(0);
+    // "Not scored yet" was the state this slot used to print; the preview number is the answer now.
+    expect(screen.queryByText("Not scored yet")).toBeNull();
+    const panel = container.querySelector('[data-testid="card-score-preview"]');
+    expect(panel).toBeTruthy();
+    // The first card reads the head of the demo's ladder - the existing preview mechanism, not a new number.
+    expect(panel!.querySelector('[data-testid="card-score-preview-number"]')!.textContent).toBe("95%");
+    expect(panel!.textContent).toContain("PREVIEW SCORE");
     // The sentence is one unbroken line of text, never cut with an ellipsis by the markup itself.
     const line = container.querySelector('[data-testid="card-resume-prompt"]');
     expect(line).toBeTruthy();
+    expect(line!.textContent?.trim()).toBe(PROMPT);
+  });
+
+  it("lets a Pro reader with no resume reach upload on desktop and mobile", () => {
+    renderCard({ isPro: true, resumeMissing: true });
+    for (const id of ["card-resume-prompt", "card-resume-prompt-mobile"]) {
+      const link = screen.getByTestId(id).querySelector("a");
+      expect(link?.getAttribute("href"), id).toBe("/resume");
+    }
+  });
+
+  /* The lock: this chip was the last control on the card that led out of the funnel to the free /resume page, while
+     the card body and Apply open the payment page. It keeps its place and its sentence and stops being a link.
+
+     Both widths are checked here because the two states draw the chip in different places: the laptop's line lives in
+     the score panel and its chip is not drawn at all, while the phone's chip is drawn - so the phone is the only card
+     body in this state that could still carry the door, and this is the cell that fails if it comes back. */
+  it("does not link to the resume page from a free reader's card", () => {
+    const { container } = renderCard({ resumeMissing: true });
+    expect(container.querySelector('a[href="/resume"]')).toBeNull();
+    // The phone chip is drawn in this state, so pin the element itself as well as the absence of a link.
+    const phone = container.querySelector('[data-testid="card-resume-prompt-mobile"]');
+    expect(phone).toBeTruthy();
+    expect(phone!.querySelector("a")).toBeNull();
+  });
+
+  /* The other state that draws the laptop chip: while the demo's example score is on the page the panel names the
+     resume instead of carrying the preview, so the chip is what the reader sees - and it is locked there too. */
+  it("locks the laptop chip while the example score is on the page", () => {
+    const { container } = renderCard({
+      resumeMissing: true,
+      scoreDescription: "Example score: what your match will look like once your resume is in.",
+    });
+    const chip = container.querySelector('[data-testid="card-resume-prompt"]');
+    expect(chip).toBeTruthy();
+    expect(chip!.textContent?.trim()).toBe("Add your resume for your own score.");
+    expect(chip!.querySelector("a")).toBeNull();
+  });
+
+  /* The ladder is read by the card's position in the list, so a card further down reads its own rung rather than the
+     same number every card. */
+  it("reads the ladder by position", () => {
+    const { container } = renderCard({ resumeMissing: true, index: 1 });
+    expect(container.querySelector('[data-testid="card-score-preview-number"]')!.textContent).toBe("92%");
+  });
+
+  /* The phone has no panel to carry the sentence, so the same locked line stays in the card body - and the same
+     number, drawn by the gauge the phone already uses for a score. */
+  it("shows the same number and the same line on the phone card", () => {
+    const { container } = renderCard({ resumeMissing: true });
+    const phone = container.querySelector('[data-testid="mobile-card-score-preview"]');
+    expect(phone).toBeTruthy();
+    expect(phone!.getAttribute("aria-label")).toContain("95%");
+    const line = container.querySelector('[data-testid="card-resume-prompt-mobile"]');
     expect(line!.textContent?.trim()).toBe(PROMPT);
   });
 
@@ -92,13 +155,23 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(screen.queryByText(PROMPT)).toBeNull();
   });
 
-  /* The boundary: past the demo there is no example on the page, so the original sentence is the accurate one and
-     must not move. */
-  it("keeps the original failure-free sentence when no example score is on the page", () => {
+  /* The boundary: past the demo there is no example on the page, so the card's own preview is what the slot carries
+     and the example wording must not appear. */
+  it("keeps the card's own preview wording when no example score is on the page", () => {
     renderCard({ resumeMissing: true });
-    expect(screen.getAllByText("Not scored yet").length).toBeGreaterThan(0);
     expect(screen.getAllByText(PROMPT).length).toBeGreaterThan(0);
     expect(screen.queryByText("Score needs your resume")).toBeNull();
+    expect(screen.queryByText("Add your resume for your own score.")).toBeNull();
+  });
+
+
+  it("never shows a Pro reader the preview number, and puts the link in the card body", () => {
+    const { container } = renderCard({ isPro: true, resumeMissing: true });
+    expect(container.querySelector('[data-testid="card-score-preview"]')).toBeNull();
+    expect(container.querySelector('[data-testid="mobile-card-score-preview"]')).toBeNull();
+    const chip = container.querySelector('[data-testid="card-resume-prompt"]');
+    expect(chip!.closest('[data-testid="card-score-preview"]')).toBeNull();
+    expect(chip!.querySelector("a")!.getAttribute("href")).toBe("/resume");
   });
 
   it("says nothing to a reader who has a resume", () => {

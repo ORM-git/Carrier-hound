@@ -15,6 +15,7 @@ import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
 import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
+import { demoDummyScore } from "@/lib/demo/demoScore";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
@@ -154,7 +155,35 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
      example on the page, keeps the original sentence, because for them it is accurate. */
   const exampleScoreFraming = Boolean(scoreDescription);
   const unscoredLabel = scoreUnavailable ? "Plan unconfirmed" : exampleScoreFraming && !resumeReadFailed ? "Score needs your resume" : "Not scored yet";
-  const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to get the score.";
+  /* Owner, 28 Dec 2026 (app chat, verbatim): "resume section ko bhi lock kardo jahan wo preview score b udhar dikhana
+     okk and wo not scored yet wale part me likhna upload your resume to see the score". Two changes in one sentence:
+     the slot that only named the empty state now carries the preview number, and the line under it is his wording.
+     The number is the demo's own ladder (src/lib/demo/demoScore.ts) read by the card's position in the list, so this
+     is the preview the demo already prints and not a number invented for the slot; it keeps the PREVIEW SCORE label
+     for the same reason. Two states are deliberately outside it - an unconfirmed plan and a failed resume read - and
+     so is a row that carries a computed score: a preview cannot answer any of those. */
+  // Free readers only. A Pro reader has paid, so the slot keeps its real empty state and the body chip is the upload link.
+  const showPreviewScore = showResumePrompt && !exampleScoreFraming && !isPro;
+  const previewScore = demoDummyScore(index);
+  const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to see the score.";
+  // Keep upload taps separate from the feed row's click handler.
+  const resumeLink = (className: string) => (
+    <Link
+      href="/resume"
+      className={className}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      {resumePromptText}
+    </Link>
+  );
+  const resumeChipClass = "inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]";
+  const resumeChip = isPro ? resumeLink(resumeChipClass) : (
+    <span className={resumeChipClass}>
+      <Lock className="w-3 h-3" aria-hidden="true" />
+      {resumePromptText}
+    </span>
+  );
   // The phone chip holds 115px of text at 360; "Ahmedabad, Gujarat, India" needs 183px and was cut to "Ahmedabad, G...".
   // The chip prints the city and the detail keeps the full place (Main, 14 Dec). Never blank: the city, then the
   // country the row carries, then the row's own first place, then facts.location's "Unlisted".
@@ -504,14 +533,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     sentence. Only the side padding differs from a fact chip: its 4px exists because a 1fr
                                     grid column clipped a longer label, and this line has no column to fit. Copy, the link
                                     target and the score logic are untouched. */}
-                                {showResumePrompt && (
+                                {/* The desktop preview panel already carries the prompt. Only free readers see a lock. */}
+                                {showResumePrompt && !showPreviewScore && (
                                   <p data-testid="card-resume-prompt" className="mt-2">
-                                    <Link
-                                      href="/resume"
-                                      className="inline-flex items-center h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]"
-                                    >
-                                      {resumePromptText}
-                                    </Link>
+                                    {resumeChip}
                                   </p>
                                 )}
 
@@ -610,6 +635,29 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 // A computed 0 is an answer and prints 0%; only a row the scorer never saw keeps the
                                 // placeholder, and the wire's scoreBasis is what says which one this is.
                                 if (!scoreIsComputed(cardScore, job.scoreBasis)) {
+                                  // Owner, 28 Dec 2026: the slot a reader with no resume was shown read "NOT SCORED
+                                  // YET" - a state, with no number. It now carries the preview number and his line, so
+                                  // the card answers the question the feed exists for while still saying the number is
+                                  // not theirs yet. Same panel, same shape and same dark treatment as the scored slot.
+                                  if (showPreviewScore) {
+                                    return (
+                                      <div
+                                        data-testid="card-score-preview"
+                                        data-tour={index === 0 ? "tour-score" : undefined}
+                                        className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
+                                      >
+                                        <span data-testid="card-score-preview-number" className="text-[34px] font-bold leading-none">
+                                          {formatWholeNumber(previewScore)}%
+                                        </span>
+                                        <span data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-200 mt-2">
+                                          PREVIEW SCORE
+                                        </span>
+                                        <p data-testid="card-resume-prompt" className="mt-3 text-[11px] font-semibold text-slate-300 leading-snug">
+                                          {resumePromptText}
+                                        </p>
+                                      </div>
+                                    );
+                                  }
                                   return (
                                     <div
                                       data-testid="card-score-unavailable"
@@ -738,6 +786,24 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     // Same rule as the desktop panel: a computed 0 prints 0%, and the placeholder is
                                     // only for a row nobody scored (scoreIsComputed).
                                     if (!scoreIsComputed(cardScore, job.scoreBasis)) {
+                                      // Owner, 28 Dec 2026: same number as the laptop slot, drawn by the same gauge
+                                      // the phone already uses for a score, so the two widths cannot disagree. The
+                                      // band says PREVIEW for the same reason the laptop panel does.
+                                      if (showPreviewScore) {
+                                        return (
+                                          <div
+                                            data-testid="mobile-card-score-preview"
+                                            data-tour={index === 0 ? "tour-score" : undefined}
+                                            className="flex flex-col items-center gap-1 shrink-0"
+                                            role="img"
+                                            title={`Preview score: ${formatWholeNumber(previewScore)}%, not your own yet`}
+                                            aria-label={`Preview score: ${formatWholeNumber(previewScore)}%, not your own yet`}
+                                          >
+                                            <CircularMatchRing score={previewScore} size={44} strokeWidth={3.5} shape="circle" glow />
+                                            <span className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW</span>
+                                          </div>
+                                        );
+                                      }
                                       return (
                                         <span
                                           data-testid="mobile-card-score-unavailable"
@@ -869,12 +935,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                               {/* Same box as the laptop line, and the same one the fact chips above it use. */}
                               {showResumePrompt && (
                                 <p data-testid="card-resume-prompt-mobile" className="mt-2">
-                                  <Link
-                                    href="/resume"
-                                    className="inline-flex items-center h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]"
-                                  >
-                                    {resumePromptText}
-                                  </Link>
+                                  {resumeChip}
                                 </p>
                               )}
 

@@ -91,7 +91,7 @@ describe("a degraded feed answer that carries rows", () => {
     expect(line.textContent).not.toMatch(/could not be ranked in time/i);
     expect(line.textContent).toMatch(/match score needs your resume/i);
     expect(document.body.textContent).not.toMatch(/could not be ranked in time/i);
-    expect(document.body.textContent).toMatch(/Upload your resume to get the score/i);
+    expect(document.body.textContent).toMatch(/Upload your resume to see the score/i);
     // Recovery is not what changes: the retry is still offered on that page.
     expect(screen.getByTestId("feed-degraded-retry")).not.toBeNull();
   });
@@ -206,6 +206,12 @@ describe("a degraded feed answer that carries rows", () => {
     // Owner, 13 Dec: the card never prints 0, and never a prompt. A row nobody scored gets the honest sentence.
     expect(document.body.textContent).not.toContain("0%");
     expect(screen.queryAllByTestId("card-score-unavailable").length).toBeGreaterThan(0);
+    // Duet, 28 Dec 2026: the preview number belongs to a Free reader's empty slot. `showPreviewScore` carries `!isPro`,
+    // and this cell's reader is a Pro account, so the preview must be absent here rather than present.
+    expect(screen.queryAllByTestId("card-score-preview").length).toBe(0);
+    expect(document.body.textContent).not.toContain("PREVIEW SCORE");
+    // Duet: the owner's "Pro keeps the upload link" is pinned on this path too.
+    expect(document.querySelector('a[href="/resume"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("Scored on your preferences");
     expect(document.body.textContent).not.toContain("+Score");
   });

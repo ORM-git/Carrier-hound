@@ -15,6 +15,8 @@ import JobCardContent from "@/components/jobs/JobCardContent";
 const page = readFileSync("src/app/jobs/page.tsx", "utf8");
 const card = readFileSync("src/components/jobs/JobCardContent.tsx", "utf8");
 const ring = card.slice(card.indexOf("function CircularMatchRing("));
+// The preview adds another gauge and label. Use the layout boundary to isolate each score block.
+const mobileStart = card.indexOf('data-testid="mobile-reference-card"');
 
 // The card's own salary gate: `salaryVisible ?? isPro`, and a masked row stays masked even when visible.
 const job: any = {
@@ -94,11 +96,9 @@ describe("mobile card score weight (item 19)", () => {
 
   it("renders the real matchScore in the phone gauge with an accessible label", () => {
     const at = card.indexOf('data-testid="mobile-card-score"');
-    expect(at).toBeGreaterThan(0);
-    // 14 Dec: the guard that decides whether a number is drawn sits further up than it used to, so the slice has to
-    // reach it. Widened rather than the assertion loosened.
-    // 14 Dec: the gauge block is taller than the pill it replaced, so the window reaches further back to the guard.
-    const block = card.slice(at - 2400, at + 900);
+    expect(mobileStart).toBeGreaterThan(0);
+    expect(at).toBeGreaterThan(mobileStart);
+    const block = card.slice(mobileStart, card.indexOf('data-testid="mobile-card-score-band"', at));
     // 14 Dec: this line is the guard contract from #2230 - the block has to hold its own cardScore, whatever shape
     // the pill around it takes. It is asserted here so the two changes cannot drift apart again.
     expect(block).toContain("const cardScore = matchScore;");
@@ -134,7 +134,7 @@ describe("mobile card score weight (item 19)", () => {
   });
 
   it("desktop (laptop-only) match panel: full circle with a real-score lime arc; the phone card carries the same gauge", () => {
-    const panel = card.slice(card.indexOf("Desktop Match Panel"), card.indexOf("PREVIEW SCORE"));
+    const panel = card.slice(card.indexOf("Desktop Match Panel"), mobileStart);
     expect(panel).toContain("<CircularMatchRing");
     expect(panel).toContain('shape="circle"');
     expect(panel).not.toMatch(/^\s*gradient\s*$/m);
