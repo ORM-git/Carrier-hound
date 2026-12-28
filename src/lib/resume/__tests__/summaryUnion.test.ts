@@ -35,6 +35,19 @@ describe("the model's summary adds to the parser's, it does not replace it", () 
     expect(merged).toContain("Adds on-call ownership.");
   });
 
+  it("drops a model sentence the parser's text already carries, even when it is not a sentence of it", () => {
+    // The `includes` half of the repeat rule, on its own (28 Dec 2026). `seen` holds whole parser sentences, so a model
+    // fragment that sits inside one of them - the reader's own wording, cut down to a phrase - is not in `seen`, and
+    // only the substring test stops it being appended as a sentence of its own. Delete that line alone and this cell is
+    // the only one in the file that reds.
+    const parsed = "Backend engineer with eight years building payment systems for a payments platform.";
+    const fragment = "eight years building payment systems for a payments platform";
+    const merged = mergeResumeSummary(parsed, fragment);
+    expect(merged, "the model's fragment was appended as its own sentence").toBe(parsed);
+    // And a genuinely new sentence still lands, so this cannot pass by dropping everything the model says.
+    expect(mergeResumeSummary(parsed, "Comfortable owning on-call.")).toContain("Comfortable owning on-call.");
+  });
+
   it("respects the summary cap", () => {
     const long = "Sentence one is here. ".repeat(200);
     const merged = mergeResumeSummary(long, "Another sentence from the model.");

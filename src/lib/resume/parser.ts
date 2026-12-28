@@ -1028,6 +1028,9 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       // A heading that carries its text on the same line has no following line to read: the text after the colon is its
       // first line, so it is taken here rather than on the next iteration.
       if (labelledSummary) found[open] += (found[open] ? " " : "") + labelledSummary.text;
+    // WORK EXPERIENCE and EMPLOYMENT HISTORY belong in this list, not only in SECTION_HEADING_ONLY (row 533, 28 Dec
+    // 2026): that clause is gated on `summaryDone`, which is only set inside this branch, so a resume headed either of
+    // them kept the heading and every job line under it in the summary until the 350-character cap.
     } else if (/^(experience|work\s+experience|work\s+history|employment(\s+history)?|skills|education|projects|certifications)\b/i.test(line) || (labelled && !labelledSummary) || (summaryDone && SECTION_HEADING_ONLY.test(line))) {
       summaryDone ||= open === "summary" || Boolean(found.summary);
       open = null;

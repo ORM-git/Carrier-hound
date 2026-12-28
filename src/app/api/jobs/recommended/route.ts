@@ -3172,6 +3172,9 @@ async function getHandler(
           // there is not even CHEAP_RETRY_MIN_MS of room to ask in. The smaller floor is what lets it run at all here:
           // see the note on withQueryBudget.
           if (cheapOutcome.kind === "ok" && cheapOutcome.result?.error) {
+            // Named on its own mark: the retry below replaces `cheapOutcome`, so an error that the retry then fixed would
+            // otherwise leave no trace of why the cheap read cost two queries (28 Dec 2026).
+            serverTiming.push(`cheapfirst;dur=${Date.now() - cheapStart};desc="state=error"`);
             const retryCeiling = responseDeadline - CHEAP_RETRY_SEND_RESERVE_MS;
             const retryRoomMs = retryCeiling - Date.now();
             if (retryRoomMs >= CHEAP_RETRY_MIN_MS) {
@@ -3195,11 +3198,28 @@ async function getHandler(
             ? cheapOutcome.result.data
             : [];
         }
-        // The cheap read's outcome, in the same shape `markPoolShape` gives the pool read (27 Dec 2026): `kind` and
-        // `rows`. Without them `cheap;dur=273` is the same mark whether the query was cut off at 273 ms or answered
-        // with zero rows in 273 ms, and those are two different facts - one is a read that never looked, the other is a
-        // read that looked and found nothing. A night was spent on a mechanism that mark could not confirm.
-        serverTiming.push(`cheap;dur=${Date.now() - cheapStart};desc="kind=${cheapOutcome.kind},rows=${cheap.length}"`);
+        // The cheap read's outcome in one word (28 Dec 2026). Neither `kind` nor `rows` can carry it on its own, which
+        // is why 27 Dec added them and a night still went on a mark that could not confirm a mechanism:
+        // `kind=ok` with `rows=0` is the same mark for a read that looked and found nothing and for one that came back
+        // with an error, and a read cut off at its budget leaves zero rows too. Three different facts decide the answer
+        // below - an empty corpus is the reader's answer, a cut-off or an error is ours to retry - so the mark names the
+        // state instead of leaving each reader to infer it from two fields that cannot separate them.
+        // A zero-length row list is an answer; an ABSENT one is not (28 Dec 2026, keeper). `kind=ok` with zero rows was
+        // the whole test, and a read that came back with no row list at all passed it: rows 195/323 is the cell that
+        // reds when that read is called answered-empty, because the guard then serves an empty feed where the 503
+        // belongs. The row list is therefore checked before the count, not after it.
+        const cheapRows = cheapOutcome.kind === "ok" && Array.isArray(cheapOutcome.result?.data) ? cheapOutcome.result.data : null;
+        const cheapState =
+          cheapOutcome.kind !== "ok"
+            ? "cut-off"
+            : cheapOutcome.result?.error
+              ? "error"
+              : cheapRows === null
+                ? "no-row-list"
+                : cheapRows.length === 0
+                  ? "answered-empty"
+                  : "answered";
+        serverTiming.push(`cheap;dur=${Date.now() - cheapStart};desc="state=${cheapState},kind=${cheapOutcome.kind},rows=${cheap.length}"`);
         if (cheap.length > 0 && cheapOutcome.kind === "ok") {
           poolOutcome = cheapOutcome;
           cheapReadRows = cheap;

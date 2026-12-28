@@ -84,6 +84,32 @@ describe("a heading that carries its text on the same line", () => {
   });
 });
 
+describe("a resume headed WORK EXPERIENCE stops the summary there", () => {
+  // Row 533 (28 Dec 2026): the heading stop that the summary reader uses names EXPERIENCE and WORK HISTORY but not WORK
+  // EXPERIENCE or EMPLOYMENT HISTORY, and the SECTION_HEADING_ONLY clause that would catch them is gated on
+  // `summaryDone`, which is only set inside the same branch - so the heading and every job line under it were absorbed
+  // into the summary until the 350-character cap. The cells above miss it because their fixture says EXPERIENCE.
+  const JOBS = ["Software Engineer, Acme Systems, 2022 - Present", "Built the billing service that handles 40k requests a day."];
+  const parseHeaded = (heading: string) =>
+    parseResumeText(["RAVI KUMAR", "ravi@example.invalid", "Professional Summary", SENTENCE, heading, ...JOBS, "SKILLS", "Python, SQL"].join("\n")).profile;
+
+  it.each(["WORK EXPERIENCE", "WORK EXPERIENCE:", "Work Experience", "EMPLOYMENT HISTORY", "Employment History:", "employment history"])(
+    "the jobs under %s are not in the summary",
+    (heading) => {
+      const { summary } = parseHeaded(heading);
+      expect(summary, "a job line was absorbed into the summary").not.toContain("Acme Systems");
+      expect(summary, "the heading itself was absorbed into the summary").not.toMatch(/work experience|employment history/i);
+      expect(summary).toBe(SENTENCE);
+    }
+  );
+
+  it("the reader still gets the jobs as experience, not only as lost summary text", () => {
+    // The fix moves the heading out of the summary; it must not also stop the experience reader from seeing it.
+    const profile = parseHeaded("WORK EXPERIENCE");
+    expect(JSON.stringify(profile.experience ?? [])).toContain("Acme");
+  });
+});
+
 describe("a resume with a summary heading and an objective heading", () => {
   const OBJECTIVE = "To lead a platform team that builds reliable tools for people who look for work.";
   const long = (text: string) => Array(6).fill(text);

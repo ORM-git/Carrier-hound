@@ -15,7 +15,10 @@ const h = vi.hoisted(() => ({ extract: vi.fn(), save: vi.fn() }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...p }: any) => <a href={href} {...p}>{children}</a> }));
-vi.mock("@/lib/ai/groq", () => ({ getGroqApiKey: () => null, extractResumeFactsWithGroq: vi.fn() }));
+// The key is a mock, not a constant: the three file cells and the paste cell all run with it nulled, and the Pro cell
+// below turns it on to take the branch where the model's answer is merged (28 Dec 2026).
+const gq = vi.hoisted(() => ({ key: vi.fn(() => null as string | null), extract: vi.fn() }));
+vi.mock("@/lib/ai/groq", () => ({ getGroqApiKey: gq.key, extractResumeFactsWithGroq: gq.extract }));
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: true, isDefinitive: true }) }));
 vi.mock("@/lib/resume/storage", () => ({
   getCandidateProfile: async () => null,
@@ -56,6 +59,8 @@ MBA Marketing, Symbiosis, 2019; BA English, Delhi University, 2017`;
 const pick = () => new File(["resume"], "resume.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", lastModified: 1_700_000_000_000 });
 
 beforeEach(() => {
+  gq.key.mockReturnValue(null);
+  gq.extract.mockReset();
   h.extract.mockReset().mockResolvedValue(WALK_TEXT);
   h.save.mockReset().mockResolvedValue(undefined);
   Object.values(ph).forEach((f) => f.mockReset());
@@ -120,6 +125,28 @@ describe("the Resume page keeps the skills the document lists", () => {
     const skills: string[] = (saved.skills || []).map((s: string) => s.toLowerCase());
     for (const skill of ["brand strategy", "paid social", "seo", "content marketing", "email", "analytics", "copywriting"]) {
       expect(skills, `"${skill}" is in the pasted text's SKILLS line`).toContain(skill);
+    }
+  });
+
+  it("keeps the document's skills when the model answers with a shorter list (Pro, pasted text)", async () => {
+    // The Pro branch on the paste door (28 Dec 2026). Every cell above runs with `getGroqApiKey` nulled, so the merge at
+    // ResumeUploadAndConfirm's paste path - `unionSectionSkills(await extractResumeFactsWithGroq(...), text)` - was
+    // code-correct and unpinned. The model here answers with two of the document's seven skills, the shape a real answer
+    // takes when it summarises rather than lists.
+    gq.key.mockReturnValue("test-key");
+    gq.extract.mockImplementation(async (_text: string, base: any) => ({ ...base, skills: ["brand strategy", "seo"] }));
+    render(<Upload isPro />);
+    fireEvent.click(await screen.findByRole("button", { name: /Paste plain text/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Paste your resume contents here/i), { target: { value: WALK_TEXT } });
+    fireEvent.click(screen.getByRole("button", { name: /Parse Pasted Text/i }));
+    await screen.findByText("Review resume details");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm & save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalled());
+    expect(gq.extract, "the Pro branch was not taken, so nothing was merged").toHaveBeenCalled();
+    const saved = h.save.mock.calls.at(-1)![0];
+    const skills: string[] = (saved.skills || []).map((s: string) => s.toLowerCase());
+    for (const skill of ["brand strategy", "paid social", "seo", "content marketing", "email", "analytics", "copywriting"]) {
+      expect(skills, `"${skill}" is in the pasted text's SKILLS line and the model dropped it`).toContain(skill);
     }
   });
 
