@@ -312,6 +312,14 @@ async function getHandler(
   marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean; reasons?: string[] } = { server: [], stage: [], on: false },
 ) {
   let responseStatus = 500;
+  /** Set when the cheap read ANSWERED with no rows, and read by the zero-row answer below (28 Dec 2026). */
+  let cheapAnsweredEmpty = false;
+  /**
+   * Set when a read this request would have used was refused before it was sent - the budget floor said no, so the query
+   * never went out (28 Dec 2026). A refusal is not an answer: the read that was refused might have found rows, so the
+   * page cannot say the list is empty. Every such request keeps its 503 and its retry prompt.
+   */
+  let aReadWasRefused = false;
   // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
   // whichever deadline is sooner - its own budget or the room left under this ceiling - so the stages cannot add up
   // past the answer the reader waits for. The margin covers formatting and assembling the response.
@@ -2547,7 +2555,12 @@ async function getHandler(
     // case it was written for. A caller that has nowhere else to go passes its own smaller floor.
     const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal, floorMs = CONTINUATION_QUERY_FLOOR_MS): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
       const remaining = deadline - Date.now();
-      if (remaining < floorMs) return { kind: "timeout" };
+      if (remaining < floorMs) {
+        // The read is refused, not attempted: nothing was consulted about the corpus, so no answer below may claim the
+        // corpus is empty on the strength of the reads that did run (28 Dec 2026).
+        aReadWasRefused = true;
+        return { kind: "timeout" };
+      }
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
       const askedAt = Date.now();
       // Owner, 19 Dec 2026, on the feed that took 3.5-6.2s while the database answered in 130ms: a read the budget
@@ -3220,6 +3233,11 @@ async function getHandler(
                   ? "answered-empty"
                   : "answered";
         serverTiming.push(`cheap;dur=${Date.now() - cheapStart};desc="state=${cheapState},kind=${cheapOutcome.kind},rows=${cheap.length}"`);
+        // Read off the mark's own state rather than inferred from a row count (28 Dec 2026): `answered-empty` is a read
+        // that looked and found nothing, and it is the only one of the four states that is the reader's answer. Only an
+        // unnarrowed read is authoritative about the corpus: with a category pick the cheap read answering nothing means
+        // "none in this category at this depth", which the owner has ruled is the 503 below, not an empty page.
+        cheapAnsweredEmpty = cheapState === "answered-empty" && !categoryParam && !aReadWasRefused;
         if (cheap.length > 0 && cheapOutcome.kind === "ok") {
           poolOutcome = cheapOutcome;
           cheapReadRows = cheap;
@@ -5117,6 +5135,31 @@ async function getHandler(
       // read it. That is the false "no jobs found" again, so this stays a 503 with a retry prompt. Do not turn this into
       // an empty state: the last-resort read above is the only thing allowed to rescue this page, and only when it
       // actually brings rows back.
+      // An ANSWERED-EMPTY read is not a failure (28 Dec 2026). The 503 below is right for a read that never answered -
+      // a retry prompt for something that might work next time. It is wrong for a read that looked and found nothing,
+      // because it asks the reader to retry a search whose answer is already known, which is the false-empty's mirror
+      // image. The guard is the cheap read's own state, `answered-empty`, not a row count: a count cannot tell that
+      // apart from a read cut off at its budget or one that came back with an error.
+      if (cheapAnsweredEmpty) {
+        log.warn("Degraded answer composed to zero rows from a read that answered; serving an empty page, not a retry", { reason: degradedReason });
+        serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
+        return respond(
+          {
+            jobs: [],
+            totalCount: null,
+            nextCursor: null,
+            hasNextPage: false,
+            personalized: isPersonalized || hasResume,
+            isPro,
+            page,
+            pageSize,
+            referenceInstant: new Date().toISOString(),
+          },
+          // The same shape the branch above answers an honest end of the list with: no degraded notice, because there is
+          // nothing here to retry and nothing behind the page. What happened is in the log line and the timing mark.
+          { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
+        );
+      }
       log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
       logPoolDegradedAnswer(503, 0);
       serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
