@@ -22087,7 +22087,15 @@ COMMENT ON TABLE public.index_maintenance_log IS
 --
 -- BEFORE APPLYING, capture the definition this file replaces, because the rollback is only exact with it:
 --   select pg_get_functiondef('public.jobs_search_vector_update'::regproc);
--- The guard below also raises it as a notice on apply, so it is in the editor output either way.
+-- That SELECT is the ONLY way to get it. The management API returns no notices, so the guard's raise notice below does
+-- not reach the operator: run the SELECT by hand before applying and keep its output with the apply record. A comment
+-- in an earlier draft of this file said the notice was enough. It is not.
+--
+-- Measured in the 28 Dec 2026 production rehearsal: jobs_search_vector_location_gaps() reports 849,630 of 888,422 rows
+-- (95.6%) missing their location lexemes, with empty_vector at 3 and unchanged. So the backfill's work set is about 425
+-- batches of 2,000, not the whole table. That function is a full scan costing about 22 seconds per call, which is why
+-- it is not a progress meter: the backfill reports the rows it fixed, and the verification runs at the start and at the
+-- end only.
 --
 -- ROLLBACK (in order):
 --   1. Re-execute the captured pg_get_functiondef text for public.jobs_search_vector_update.
@@ -22107,7 +22115,8 @@ COMMENT ON TABLE public.index_maintenance_log IS
 -- ============================================================================
 -- It fails the migration rather than replacing a body it does not recognise. Three setweight arms and no 'D' weight is
 -- the shape production has today; anything else means the body has changed under this file and a blind replace would
--- silently drop whatever was added.
+-- silently drop whatever was added. The notice it raises is for a client that displays notices; the Supabase management
+-- API does not, so the header's SELECT is the record and this is only a second pair of eyes.
 do $guard$
 declare
   v_def text;
@@ -22152,6 +22161,12 @@ begin
   return new;
 end;
 $function$;
+
+-- This expression is built TWICE in this file: here with NEW, and again in the backfill below with j. They are
+-- byte-identical today and share nothing. An edit to one has to be made to the other, or the trigger and the backfill
+-- drift apart silently - a backfill writing a different vector than the trigger would leave rows that look fixed and
+-- are not. There is no single definition because the trigger reads NEW and the backfill reads a row it is updating, and
+-- a helper function would add a call per row on the hottest write path in the table.
 
 -- A trigger function is never called directly - EXECUTE is checked when the trigger is created, not when it fires - so
 -- these two statements change no behaviour. They are here because the repo's grant policy requires every function this
@@ -22209,6 +22224,8 @@ begin
        order by j.ctid
        limit greatest(coalesce(p_batch_size, 2000), 1)
     )
+    -- Same expression as the trigger's, built with j instead of NEW. See the note under the function above: the two are
+    -- duplicated on purpose and must be edited together.
     update public.jobs j
        set search_vector =
                 setweight(to_tsvector('english', coalesce(j.title, '')), 'A')
