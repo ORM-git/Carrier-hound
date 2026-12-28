@@ -13,7 +13,7 @@ import {
   mergeAiProfile,
   parseResumeProfileRules,
   profileFromCandidateRow,
-  trimToByteCap,
+  trimProfileForTest,
   type OnboardingResumeProfile,
 } from "../resumeProfile";
 import { syncParsedResumeFactsAtCommit } from "@/lib/auth/onboarding";
@@ -168,7 +168,7 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
     const profile = mergeAiProfile({ experience: roles } as any, EMPTY_RESUME_PROFILE);
     expect(profile.experience?.length).toBe(8);
 
-    trimToByteCap(profile, 900);
+    trimProfileForTest(profile, 900);
     expect(JSON.stringify(profile).length).toBeLessThanOrEqual(900);
     // Roles were dropped from the oldest end, so what survives is the newest few, in order and whole. The fixture's
     // dates ascend with the index, so the stored order is the reverse of the source order.
@@ -181,6 +181,50 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
       expect(e.role).toMatch(/^Role \d+$/);
       expect(e.company).toMatch(/^Company \d+$/);
     }
+  });
+
+  it("(j) the production path trims at the default cap - nothing outside the module can lower it", () => {
+    // The cap is a required argument of the private trim and finalize passes the constant, so this cell is the guard
+    // that the production path really uses 32,768: seven roles of quote-heavy bullets sit just under it, and the
+    // production path must keep every one of them. A production call site that passed a smaller cap would trim here.
+    expect(PROFILE_LIMITS.maxJsonBytes).toBe(32768);
+    const quoteHeavy = '"'.repeat(PROFILE_LIMITS.eduChars);
+    const roles = Array.from({ length: 7 }, (_, i) => ({
+      role: `Role ${i}`,
+      company: `Company ${i}`,
+      startDate: `20${String(10 + i).padStart(2, "0")}-01`,
+      endDate: `20${String(11 + i).padStart(2, "0")}-01`,
+      bullets: Array.from({ length: PROFILE_LIMITS.bulletsPerRole }, () => quoteHeavy),
+    }));
+    const profile = mergeAiProfile({ experience: roles } as any, EMPTY_RESUME_PROFILE);
+    expect(JSON.stringify(profile).length).toBeLessThanOrEqual(PROFILE_LIMITS.maxJsonBytes);
+    expect(profile.experience?.length).toBe(7);
+    expect(profile.experience!.flatMap((e) => e.bullets).length).toBe(7 * PROFILE_LIMITS.bulletsPerRole);
+  });
+
+  it("(k) the order key is total: same month, title and employer still order deterministically", () => {
+    // Without the end date and the place in the key, two such entries fall through to Array.sort's stability, which
+    // preserves the input order - and the input order is what this sort exists to stop depending on.
+    const tied = [
+      { role: "Engineer", company: "Acme", startDate: "Jan 2020", endDate: "Dec 2021", bullets: [] },
+      { role: "Engineer", company: "Acme", startDate: "Jan 2020", endDate: "Mar 2024", bullets: [] },
+    ];
+    const first = mergeAiProfile({ experience: tied } as any, EMPTY_RESUME_PROFILE);
+    const again = mergeAiProfile({ experience: [...tied].reverse() } as any, EMPTY_RESUME_PROFILE);
+    // Later end date first, and the same order whichever way the entries arrive.
+    expect(first.experience?.map((e) => e.endDate)).toEqual(["Mar 2024", "Dec 2021"]);
+    expect(again.experience?.map((e) => e.endDate)).toEqual(first.experience?.map((e) => e.endDate));
+  });
+
+  it("(l) a role whose start cannot be read sorts LAST, even when its end date is recent", () => {
+    // Falling back to the end date would let a broken-start role outrank a genuinely older one, and the trim drops from
+    // the end - so the broken entry would be protected and the real older role dropped.
+    const roles = [
+      { role: "Undated", company: "Acme", startDate: "", endDate: "Mar 2024", bullets: [] },
+      { role: "Older", company: "Acme", startDate: "Jan 2019", endDate: "Dec 2020", bullets: [] },
+    ];
+    const profile = mergeAiProfile({ experience: roles } as any, EMPTY_RESUME_PROFILE);
+    expect(profile.experience?.map((e) => e.role)).toEqual(["Older", "Undated"]);
   });
 
   it("(h) the stored order is newest first, whatever order the source used, so the trim's 'oldest' is true", () => {

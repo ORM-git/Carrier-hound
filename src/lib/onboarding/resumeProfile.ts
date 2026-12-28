@@ -805,7 +805,15 @@ function experienceForStorage(input: unknown): OnboardingResumeExperience[] {
     if (ka !== kb) return kb - ka;
     const byRole = (a.role || "").localeCompare(b.role || "");
     if (byRole !== 0) return byRole;
-    return (a.company || "").localeCompare(b.company || "");
+    const byCompany = (a.company || "").localeCompare(b.company || "");
+    if (byCompany !== 0) return byCompany;
+    // The key has to be TOTAL, or the order falls through to Array.sort's stability - which preserves the input order,
+    // and the input order is the thing this sort exists to stop depending on. Two entries an AI emitted with the same
+    // month, title and employer are narrow but possible, so the end date and the place finish the key.
+    const ea = experienceMonthKey(a.endDate, Number.NEGATIVE_INFINITY);
+    const eb = experienceMonthKey(b.endDate, Number.NEGATIVE_INFINITY);
+    if (ea !== eb) return eb - ea;
+    return (a.location || "").localeCompare(b.location || "");
   });
   return out;
 }
@@ -813,12 +821,19 @@ function experienceForStorage(input: unknown): OnboardingResumeExperience[] {
 /**
  * The sort key for one stored role: the month its start date names, or -Infinity when the date cannot be read, so an
  * undated role sorts last rather than claiming to be the newest.
+ *
+ * Deliberately NO fallback to the end date: a role whose start could not be read would then sort by its end and could
+ * outrank a genuinely older role, which also protects it from the trim while the older real role is dropped. A broken
+ * start means "we do not know how old this is", and unknown sorts last.
  */
 function experienceStartKey(e: OnboardingResumeExperience): number {
-  const start = candidateMonthIndex(e.startDate || "", new Date());
-  if (start !== null) return start;
-  const end = candidateMonthIndex(e.endDate || "", new Date());
-  return end !== null ? end : Number.NEGATIVE_INFINITY;
+  return experienceMonthKey(e.startDate, Number.NEGATIVE_INFINITY);
+}
+
+/** One stored date as a month index, or `fallback` when it cannot be read. */
+function experienceMonthKey(date: string | undefined, fallback: number): number {
+  const month = candidateMonthIndex(String(date || ""), new Date());
+  return month !== null ? month : fallback;
 }
 
 /**
@@ -833,7 +848,7 @@ function experienceStartKey(e: OnboardingResumeExperience): number {
  * Never a truncated string: half a bullet reads as a sentence that stops mid-word, and a role with a chopped title is
  * worse than no role. A unit is either there in full or gone.
  */
-export function trimToByteCap(out: OnboardingResumeProfile, maxBytes: number = PROFILE_LIMITS.maxJsonBytes): void {
+function trimToByteCap(out: OnboardingResumeProfile, maxBytes: number): void {
   const size = () => JSON.stringify(out).length;
   const experience = out.experience ?? [];
   if (size() <= maxBytes) return;
@@ -854,6 +869,18 @@ export function trimToByteCap(out: OnboardingResumeProfile, maxBytes: number = P
   while (out.skills.length > 0 && size() > maxBytes) out.skills.pop();
 }
 
+/**
+ * The byte cap, for a cell that has to reach the whole-role branch without raising a production cap.
+ *
+ * `trimToByteCap` itself is unexported and takes its cap as a required argument, so the only production call site is
+ * finalize, which passes `PROFILE_LIMITS.maxJsonBytes`. This seam exists because the branch that drops whole roles
+ * cannot fire at the production cap (the sum is in trimToByteCap) and a branch no cell reaches is a branch nobody has
+ * run. Nothing in src calls it.
+ */
+export function trimProfileForTest(profile: OnboardingResumeProfile, maxBytes: number): void {
+  trimToByteCap(profile, maxBytes);
+}
+
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   const out: OnboardingResumeProfile = {
     jobTitles: uniqueCaseless(p.jobTitles.map((t) => cleanField(t, PROFILE_LIMITS.titleChars)), PROFILE_LIMITS.jobTitles),
@@ -872,7 +899,7 @@ function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   // a parse that found nothing look like a parse that was asked and answered.
   const experience = experienceForStorage(p.experience);
   if (experience.length > 0) out.experience = experience;
-  trimToByteCap(out);
+  trimToByteCap(out, PROFILE_LIMITS.maxJsonBytes);
   return out;
 }
 
