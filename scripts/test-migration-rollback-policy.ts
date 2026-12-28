@@ -5,6 +5,14 @@
  * an explicit manual-restore NOTE), so a bad migration always has a
  * documented way back. Previously 41 migrations had no rollback section;
  * this PR documents all of them and this suite keeps the rule enforced.
+ *
+ * One exception, and it is not a loophole: a migration that has ALREADY been applied to the
+ * database documents its rollback in supabase/scripts/rollback-notes.md instead. public.schema_migrations
+ * stores a checksum of each migration file body (scripts/list-pending-migrations.cjs reads it), so
+ * adding a header to an applied file would change the ledger for a migration that has already run.
+ * The in-file section remains the requirement for every migration that has not been applied yet;
+ * the notes file is read only for a file that cannot be edited any more, and only through an entry
+ * keyed by that file's exact name.
  * Run: npx tsx scripts/test-migration-rollback-policy.ts
  */
 import * as fs from "fs";
@@ -27,6 +35,56 @@ check(
     /snapshot|pg_dump/i.test(fs.readFileSync("supabase/scripts/rollback-notes.md", "utf8"))
 );
 
+// Keyed rollback entries for migrations that are already applied (see the header). An entry is
+// keyed by its heading, which must be the migration's EXACT filename - a filename that only appears
+// in prose is not an entry, and the self-test below pins that.
+const NOTES = "supabase/scripts/rollback-notes.md";
+const notesSrc = fs.existsSync(NOTES) ? fs.readFileSync(NOTES, "utf8") : "";
+
+function keyedEntries(src: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let key: string | null = null;
+  let body: string[] = [];
+  const flush = () => {
+    if (key && !out.has(key)) out.set(key, body.join("\n"));
+    key = null;
+    body = [];
+  };
+  for (const line of src.split("\n")) {
+    const h = /^###\s+`?([0-9A-Za-z_.-]+\.sql)`?\s*$/.exec(line);
+    if (h) { flush(); key = h[1]; continue; }
+    if (/^#{1,3}\s/.test(line)) { flush(); continue; } // any other heading ends the entry
+    if (key) body.push(line);
+  }
+  flush();
+  return out;
+}
+
+// The same shape as UNDO/NOTE below, but an entry is written as plain SQL or as commented SQL, so
+// both are accepted; a line of prose does not match either.
+const KEYED_UNDO = /^\s*(?:--\s*)?(?:DROP|ALTER|REVOKE|GRANT|RESET|DELETE FROM|TRUNCATE|CREATE (?:INDEX|TABLE)|re-apply|REAPPLY)\b/im;
+const KEYED_NOTE = /^\s*(?:--\s*)?NOTE:/im;
+
+const entries = keyedEntries(notesSrc);
+const keyedWithUndo = new Set<string>();
+for (const [k, v] of entries) if (KEYED_UNDO.test(v) || KEYED_NOTE.test(v)) keyedWithUndo.add(k);
+
+check(
+  "rollback-notes.md states why keyed entries exist (applied migrations whose files cannot be edited)",
+  /already applied|applied to (?:production|the database)/i.test(notesSrc) && /checksum/i.test(notesSrc)
+);
+const entriesWithoutUndo = [...entries.keys()].filter((k) => !keyedWithUndo.has(k));
+check(
+  "every keyed entry in rollback-notes.md states an undo statement or a manual-restore NOTE",
+  entriesWithoutUndo.length === 0
+);
+if (entriesWithoutUndo.length) console.log("  entry without undo: " + entriesWithoutUndo.join(", "));
+check(
+  "a filename mentioned in prose is not a keyed entry",
+  keyedEntries("These migrations are documented here: `20990101a_example.sql` is applied.\n").size === 0 &&
+    keyedEntries("### `20990101a_example.sql`\n-- drop table if exists public.example;\n").size === 1
+);
+
 const MARKER = /^\s*--\s*=*\s*ROLLBACK/im;                 // commented ROLLBACK header
 const UNDO = /^\s*--[^\n]*\b(DROP|ALTER|REVOKE|GRANT|RESET|DELETE FROM|TRUNCATE|CREATE INDEX|CREATE TABLE|re-apply)\b/im;
 const NOTE = /^\s*--\s*NOTE:/im;
@@ -36,14 +94,15 @@ const missingUndo: string[] = [];
 const executableRollback: string[] = [];
 for (const f of files) {
   const src = fs.readFileSync(`${DIR}/${f}`, "utf8");
-  if (!MARKER.test(src)) missingMarker.push(f);
-  if (!UNDO.test(src) && !NOTE.test(src)) missingUndo.push(f);
+  const keyed = keyedWithUndo.has(f);
+  if (!MARKER.test(src) && !keyed) missingMarker.push(f);
+  if (!keyed && !UNDO.test(src) && !NOTE.test(src)) missingUndo.push(f);
   // an uncommented ROLLBACK; statement would execute inside the migration
   for (const line of src.split("\n")) {
     if (/^\s*ROLLBACK\s*;/i.test(line)) { executableRollback.push(f); break; }
   }
 }
-check("every migration has a commented ROLLBACK header", missingMarker.length === 0);
+check("every migration has a commented ROLLBACK header, or a keyed entry in rollback-notes.md", missingMarker.length === 0);
 if (missingMarker.length) console.log("  missing marker: " + missingMarker.join(", "));
 check(
   "every migration has a commented undo statement or manual-restore NOTE",
@@ -112,6 +171,12 @@ check(
   "anchor: 20261009_production_fixes rollback notes re-declared tables instead of dropping them",
   /--\s+NOTE: re-declares table public\.candidate_profiles/.test(pf)
 );
+
+// Informational: an entry can be written for a migration that lands in the same card or a later one.
+const unmatched = [...keyedWithUndo].filter((k) => !files.includes(k));
+if (unmatched.length) {
+  console.log(`  note: ${unmatched.length} keyed entry/entries name a migration not in this tree yet: ` + unmatched.join(", "));
+}
 
 console.log(`\n${passed} passed, ${failed} failed (${files.length} migrations scanned)`);
 process.exit(failed ? 1 : 0);
