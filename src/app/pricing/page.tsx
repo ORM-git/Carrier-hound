@@ -309,7 +309,13 @@ export default function PricingPage() {
     let ownedPlanLive = true;
     if (authReady) {
       void getOwnedPlan(accessToken).then((state) => {
-        if (ownedPlanLive) setOwnedPlanState(state);
+        if (!ownedPlanLive) return;
+        setOwnedPlanState(state);
+        // The failed read is reader-facing - it tells them to reload before they buy - and it was counted nowhere
+        // (main, 28 Dec 2026). Same shape as the offer's own failure, so the two can be read side by side.
+        if (state.status === "error") {
+          phCapture("pricing_entitlement_unavailable", { status: state.failure ?? "unknown" });
+        }
       });
     }
     document.addEventListener("cm:offer-claimed", onClaimed);

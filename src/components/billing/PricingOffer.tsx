@@ -781,10 +781,17 @@ export default function PricingOffer({
      * so in one line and drops any displayed discount: showing 40% off that the charge will not honour is worse
      * than showing no offer, because the customer only finds out on the Razorpay sheet.
      */
-    function showOfferState(kind: "expired" | "used" | "unavailable") {
+    /**
+     * `failure` carries why the read failed, for the one state that is a failure rather than an answer (main, 28 Dec
+     * 2026): "network" for a throw, "http_<status>" for a non-OK answer. The banner was invisible in analytics - the
+     * page said "we could not load your discount" and nothing counted it - so nobody could say whether a reader
+     * arriving from a job saw full price rarely or always.
+     */
+    function showOfferState(kind: "expired" | "used" | "unavailable", failure?: string) {
       lockedRef.current = true;
       setOfferLocked(true);
       if (kind === "unavailable") {
+        phCapture("pricing_offer_unavailable", { status: failure ?? "unknown" });
         offerUnavailableRef.current = true;
         setOfferUnavailable(true);
         // A timer already running is a countdown over an offer nobody read: it stops here, not at zero.
@@ -1141,13 +1148,13 @@ export default function PricingOffer({
             headers: { Authorization: `Bearer ${accessToken}` },
           });
         } catch {
-          showOfferState("unavailable");
+          showOfferState("unavailable", "network");
           return;
         }
         if (!res.ok) {
           // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE. A signed-in page never falls back to the local
           // guest offer: that displayed 40% off while the order, fail-closed, charged the list price.
-          showOfferState("unavailable");
+          showOfferState("unavailable", `http_${res.status}`);
           return;
         }
         const body = await res.json().catch(() => ({}));

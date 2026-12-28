@@ -18,7 +18,9 @@ export type OwnedPlan = OwnedPlanCode | null;
 export type OwnedPlanState =
   | { status: "none"; plan: null; expiresAt: null }
   | { status: "owned"; plan: OwnedPlanCode; expiresAt: string | null }
-  | { status: "error"; plan: null; expiresAt: null };
+  /** `failure` says why the read failed: "network", or "http_<status>". Optional so every existing caller and cell
+   * that only reads `status` is unchanged (main, 28 Dec 2026: the failed read was reader-facing and uncounted). */
+  | { status: "error"; plan: null; expiresAt: null; failure?: string };
 
 export const OWNED_PLAN_RANK: Record<OwnedPlanCode, number> = {
   weekly: 1,
@@ -32,7 +34,7 @@ interface PlanEligibilityResponse {
 }
 
 const NOTHING_OWNED: OwnedPlanState = { status: "none", plan: null, expiresAt: null };
-const LOOKUP_FAILED: OwnedPlanState = { status: "error", plan: null, expiresAt: null };
+const lookupFailed = (failure: string): OwnedPlanState => ({ status: "error", plan: null, expiresAt: null, failure });
 
 export async function getOwnedPlan(accessToken: string | null): Promise<OwnedPlanState> {
   // Nobody to ask about: no session is "nothing owned", not a failed read.
@@ -42,7 +44,7 @@ export async function getOwnedPlan(accessToken: string | null): Promise<OwnedPla
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
     });
-    if (!res.ok) return LOOKUP_FAILED;
+    if (!res.ok) return lookupFailed(`http_${res.status}`);
     const body = (await res.json()) as PlanEligibilityResponse;
     const code = body?.currentPlan?.code;
     const expiresAt = body?.currentPlan?.expiresAt ?? null;
@@ -51,6 +53,6 @@ export async function getOwnedPlan(accessToken: string | null): Promise<OwnedPla
     }
     return NOTHING_OWNED;
   } catch {
-    return LOOKUP_FAILED;
+    return lookupFailed("network");
   }
 }
