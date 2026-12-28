@@ -908,12 +908,15 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // .then. Calling .catch on it throws TypeError. The route must assimilate it first.
       const { createClient } = await import("@supabase/supabase-js");
       const db: any = (createClient as any)();
+      // Every hop is re-wrapped: the first version returned `v.bind(t)`, so the first chained call handed back the real
+      // builder - which has .catch - and the shape this cell is named for never survived past one call. The regression
+      // could be reintroduced at the pool site and the cell stayed green (28 Dec).
       const thenableOnly = (b: any): any =>
         new Proxy(b, {
           get(t, p) {
             if (p === "catch" || p === "finally") return undefined;
             const v = (t as any)[p];
-            return typeof v === "function" ? v.bind(t) : v;
+            return typeof v === "function" ? (...args: any[]) => thenableOnly(v.apply(t, args)) : v;
           },
         });
       (globalThis as any).__mockSupabaseClient = { ...db, from: (table: string) => thenableOnly(db.from(table)) };
