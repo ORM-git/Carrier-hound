@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
-import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { resolveRadarCity } from "@/lib/geo/radarCityBucket";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
@@ -121,18 +121,28 @@ export async function GET(req: Request) {
       // Optional viewer: a paying subscriber gets the real company, location and salary the
       // jobs_public view would have shown them; everyone else gets the masked row.
       let isPaid = false;
+      let planUnknown = false;
       const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
       if (authHeader && authHeader.startsWith("Bearer ")) {
         const token = authHeader.replace("Bearer ", "").trim();
         try {
           const { data: { user } } = await supabaseAdmin.auth.getUser(token);
           if (user) {
-            const entitlement = await getServerEntitlement(user.id);
-            isPaid = Boolean(entitlement.isPro);
+            // OrNull (28 Dec 2026): a failed read is not "not paid". The rows this route serves are shaped by the
+            // viewer, so answering a paying reader the masked shape on a read that failed is the same wrong statement
+            // the detail page was making - it now answers the retryable 503 instead.
+            const entitlement = await getServerEntitlementOrNull(user.id);
+            if (entitlement === null) planUnknown = true;
+            else isPaid = Boolean(entitlement.isPro);
           }
         } catch {
           isPaid = false;
         }
+      }
+      if (planUnknown) {
+        // A read that did not answer is not "not paid": the rows below are shaped by the viewer, so the honest answer is
+        // the retryable one, with the sentence the per-job route already uses for this same fact.
+        return createErrorResponse(503, "We could not check your plan just now. Please try again.", { code: "PLAN_UNKNOWN" });
       }
 
       const from = (page - 1) * pageSize;
