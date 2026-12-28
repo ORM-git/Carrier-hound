@@ -62,3 +62,9 @@ $fn$;
 revoke execute on function public.refresh_job_reader_priority(int) from public;
 revoke execute on function public.refresh_job_reader_priority(int) from anon, authenticated;
 grant execute on function public.refresh_job_reader_priority(int) to service_role;
+
+-- ROLLBACK (run manually, in order)
+--   drop function if exists public.refresh_job_reader_priority(int);
+--   drop table if exists public.job_reader_priority;
+--   NOTE: the table is derived entirely from user_events, so dropping it loses no source data; a re-apply rebuilds it
+--   with one refresh.

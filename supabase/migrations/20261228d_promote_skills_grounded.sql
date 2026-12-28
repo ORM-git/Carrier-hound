@@ -224,3 +224,9 @@ grant select on table public.skill_term_alias to service_role;
 revoke execute on function public.promote_extraction(uuid, text) from public;
 revoke execute on function public.promote_extraction(uuid, text) from anon, authenticated;
 grant execute on function public.promote_extraction(uuid, text) to service_role;
+
+-- ROLLBACK (run manually, in order)
+--   -- the function reverts to the 20261228c version: re-apply 20261228c_promote_extraction.sql
+--   drop table if exists public.skill_term_alias;
+--   NOTE: the revert restores summary -> description promotion, which this file removed on purpose; that is the
+--   previous state, not a fix.

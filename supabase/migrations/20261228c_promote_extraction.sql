@@ -210,3 +210,9 @@ grant usage, select on sequence public.job_field_provenance_id_seq to service_ro
 revoke execute on function public.promote_extraction(uuid, text) from public;
 revoke execute on function public.promote_extraction(uuid, text) from anon, authenticated;
 grant execute on function public.promote_extraction(uuid, text) to service_role;
+
+-- ROLLBACK (run manually, in order; the function first, then the table)
+--   drop function if exists public.promote_extraction(uuid, text);
+--   drop table if exists public.job_field_provenance;
+--   NOTE: public.jobs.experience_years_source pre-dates this migration in production, so it is left in place here -
+--   dropping it would delete a column this file did not create. The `add column if not exists` is a no-op there.
