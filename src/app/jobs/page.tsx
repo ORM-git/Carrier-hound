@@ -5146,6 +5146,7 @@ function JobsPageInner() {
                   triggerRef={filtersTriggerRef}
                   isPro={isPro}
                   planUnknown={planUnknown}
+                  salaryCurrency={salaryFloorCurrency}
                   onLockedFilterTap={handleLockedFilterTap}
                 />
               </div>

@@ -103,3 +103,25 @@ export function salaryFloorLadder(currency?: string | null): SalaryFloorLadder {
   const max = 250_000;
   return { min: 0, max, step: 10_000, topLabel: salaryFloorLabel(max, code).replace("/year", "") };
 }
+
+export type SalaryFloorBand = { val: string; label: string };
+
+const SALARY_FLOOR_BAND_VALUES: Record<string, string[]> = {
+  USD: ["50000", "80000", "100000", "120000", "150000", "200000"],
+  INR: ["500000", "800000", "1200000", "1500000", "2000000", "3000000"],
+};
+
+/**
+ * Per-currency quick-select salary floor bands for the mobile filter sheet.
+ * Values are raw numeric strings in the same currency unit the desktop slider stores in salaryMin.
+ */
+export function salaryFloorBands(currency?: string | null): SalaryFloorBand[] {
+  const code = (currency || "USD").trim().toUpperCase() || "USD";
+  const known = Object.prototype.hasOwnProperty.call(SALARY_FLOOR_BAND_VALUES, code);
+  const labelCurrency = known ? code : "USD";
+  return SALARY_FLOOR_BAND_VALUES[labelCurrency].map((val) => ({
+    val,
+    label: salaryFloorLabel(val, labelCurrency).replace("/year", ""),
+  }));
+}
+
