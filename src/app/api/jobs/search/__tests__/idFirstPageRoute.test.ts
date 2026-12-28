@@ -84,6 +84,12 @@ const AUTH = { Authorization: "Bearer tok-free" };
 const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: AUTH }));
 const ids = async (res: Response) => ((await res.json()).jobs as any[]).map((j) => j.id);
 const QS = "country=IN&jobType=full-time&workModel=remote";
+// The same filters minus the country (SPEC 23, 29 Dec 2026). The two-read pass needs an active filter AND no in-memory
+// authority: a country in the request now activates the eligibility authority for every reader, saved locations or not,
+// and that authority decides on the row's own columns (country, location text, remote_scope), so an id-only pass cannot
+// apply it. The country shape therefore takes the scan every other in-memory filter takes, and it is pinned in its own
+// cell below rather than asserted as the two-read shape.
+const QS_NO_COUNTRY = "jobType=full-time&workModel=remote";
 
 describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
   beforeEach(() => {
@@ -112,7 +118,7 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
 
   it("flag ON: id-only pass first, then a full-column fetch by id; rows and order identical", async () => {
     process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
-    const res = await get(QS);
+    const res = await get(QS_NO_COUNTRY);
     expect(res.status).toBe(200);
     const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
     expect(jobsSelects.length).toBe(2);
@@ -122,6 +128,30 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     expect(inF.length).toBe(1);
     expect(inF[0].col).toBe("id");
     expect(inF[0].vals).toEqual(state.tables.jobs.map((r) => r.id));
+    expect(await ids(res)).toEqual(state.tables.jobs.map((r) => r.id));
+  });
+
+  it("flag ON and a country in the request: ONE full-column read, because eligibility decides on the row", async () => {
+    // SPEC 23 (29 Dec 2026): a country in the request is the eligibility scope whether or not the reader has saved
+    // locations, so this request now runs the eligibility authority - and that authority decides on the row's own
+    // columns (`isJobEligible` reads country_code, country, location text, remote, remote_scope, remote_eligibility).
+    // An id-only pass cannot apply it: the pass would return ids, the hydrate would fetch the rows, and the page would
+    // then be short by however many the authority rejected - which is the short-page defect the scan exists to avoid.
+    // So the read is the scan every in-memory filter on this route already takes (`scanSize = max(pageSize, 100)`, five
+    // windows at most), not a new shape invented for this card.
+    //
+    // The cost, as work rather than as a stopwatch: this request used to be two round trips fetching 26 ids and then 26
+    // full rows; it is now one round trip fetching up to 101 full rows per window. Fewer round trips, more rows, and the
+    // wall-clock comparison needs the deployed build - the number is the keeper's to take, on the same protocol as the
+    // measurement that justified the two-read pass in the first place.
+    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+    const res = await get(QS);
+    expect(res.status).toBe(200);
+    const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
+    expect(jobsSelects.length, "the eligibility scan reads once per window").toBe(1);
+    expect(jobsSelects[0].cols).toContain("country_code");
+    expect(jobsSelects[0].cols).not.toBe("id");
+    // Same rows and same order as the two-read shape would have returned for the same request.
     expect(await ids(res)).toEqual(state.tables.jobs.map((r) => r.id));
   });
 
@@ -183,7 +213,7 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     // between walking the list index past every row it is not looking for and sorting the matches. The order was never
     // read either - orderSurvivors restores it from the ids the pass returned.
     process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
-    const res = await get(QS);
+    const res = await get(QS_NO_COUNTRY);
     expect(res.status).toBe(200);
     const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
     expect(jobsSelects.length, "the filtered shape still takes the id-only pass").toBe(2);
