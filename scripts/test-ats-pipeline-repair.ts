@@ -218,10 +218,14 @@ async function runTests() {
   globalThis.fetch = async (url: any) => {
     lastRequestByDomain.clear();
     const urlStr = String(url);
+    // The adapter asks for 1,000 a page (28 Dec 2026). Read the size it asks for instead of assuming 100:
+    // a fake that always returns 100 makes the adapter see a short page and stop, which looks like a
+    // pagination defect when it is only the fake disagreeing with the request.
+    const requestedLimit = Number(new URL(urlStr).searchParams.get('limit') ?? '1000');
     if (urlStr.includes('skip=0')) {
       return new Response(
         JSON.stringify(
-          Array.from({ length: 100 }, (_, i) => ({
+          Array.from({ length: requestedLimit }, (_, i) => ({
             id: `lever-job-${i + 1}`,
             text: `Lever Job ${i + 1}`,
             createdAt: 1729000000000,
@@ -236,7 +240,7 @@ async function runTests() {
         { status: 200, headers: { 'content-type': 'application/json' } }
       );
     }
-    if (urlStr.includes('skip=100')) {
+    if (urlStr.includes(`skip=${requestedLimit}`)) {
       return new Response(
         JSON.stringify(
           Array.from({ length: 25 }, (_, i) => ({
@@ -255,7 +259,7 @@ async function runTests() {
   };
 
   const leverPaginatedJobs = await mockLeverAdapter.fetchJobs(mockLeverConfig);
-  assert(leverPaginatedJobs.length === 125, `Lever paginates beyond 100 with skip (actual: ${leverPaginatedJobs.length})`);
+  assert(leverPaginatedJobs.length === 1025, `Lever paginates past its own page size with skip (actual: ${leverPaginatedJobs.length}, page size 1,000 + 25)`);
   assert(
     leverPaginatedJobs[0].location.includes('Bengaluru, India'),
     'Lever preserves secondary locations from categories.allLocations'
