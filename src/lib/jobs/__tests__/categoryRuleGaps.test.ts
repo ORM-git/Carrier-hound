@@ -103,6 +103,16 @@ describe("the false friends each guard exists for", () => {
     expect(detectCategory("Project Lead (Silicon Engineering, Job Fair)")).toBe("engineering");
   });
 
+  it("records that a real recruitment role keeps hr when an event label is present", () => {
+    // This pins the current answer; it does not guard the label stripping, and it cannot. Both paths reach hr - with
+    // the label dropped the title reads "Recruitment Manager", with it kept "(Recruitment Event)" is itself an hr
+    // word - so no change to the stripping makes this cell fail. Four mutations tried (removing the recruitment-event
+    // alternation, broadening the phrase list, stripping the whole title, dropping "recruitment" from the hr keyword
+    // list) all leave it green. The cell that does bite on that is the "Customer Success Manager (Recruitment Event)"
+    // assertion above; lean on that one, and read this one as a record of the answer rather than as protection.
+    expect(detectCategory("Recruitment Manager (Recruitment Event)")).toBe("hr");
+  });
+
   it("a taxi driver is not a tax role", () => {
     // \btax\b is a whole word for exactly this reason.
     expect(detectCategory("Taxi Driver")).not.toBe("finance");

@@ -589,10 +589,10 @@ async function runHermeticTests() {
     ["Event and Venue General Manager", "hospitality"],
     ["Associate Director Congresses and Events", "hospitality"],
     ["Manager Projects and Events", "hospitality"],
-    // 26 Dec 2026: KNOWN CLASSIFIER DEFECT, fixture left as the correct expectation. "Customer Success Manager" alone
-    // returns customer-support; the "(Recruitment Event)" suffix - an event label a board appended to the title, not a
-    // role word - moves it to hr, because "recruitment" is read out of the parenthetical. The fixture is right and the
-    // classifier is wrong, so this line stays red until the classifier ignores an event label in a title suffix.
+    // 26 Dec 2026: this was a KNOWN CLASSIFIER DEFECT. The "(Recruitment Event)" suffix - an event label a board
+    // appended to the title, not a role word - moved the title to hr because "recruitment" was read out of the
+    // parenthetical. The fix (PARENTHETICAL_LABEL_PHRASE in scripts/utils/sanitizer.ts) now drops an event label
+    // whole, so this line is green and the expectation below is the live behaviour rather than a wish.
     ["Customer Success Manager (Recruitment Event)", "customer-support"],
     ["Game Producer Cosmetics & Events", "other"],
     ["Logistics Security & Loss Prevention Manager", "logistics"],
