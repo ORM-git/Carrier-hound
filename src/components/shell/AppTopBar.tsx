@@ -44,6 +44,14 @@ interface AppTopBarProps {
    * avatar (audit, 13 Dec: that flash was still on screen at 2.1s with the session live).
    */
   authResolved: boolean;
+  /**
+   * A public page's conversion path (main, 28 Dec 2026): "a logged-out visitor must still see the sign-in link on
+   * /pricing at first paint". On a page a guest can read without a session, a null user is a guest until the session
+   * says otherwise, so the guest pair renders while `authResolved` is still false and is replaced by the account the
+   * moment the read settles as signed in. Default false: a page behind the session keeps the strict reading above,
+   * where an unresolved session shows neither the pair nor an avatar (the 13 Dec flash).
+   */
+  guestPairBeforeSession?: boolean;
   /** Jobs feed only: below sm, the bar becomes one compact hamburger + these tabs row (no page label,
    * search or account controls; those stay in the hamburger drawer). sm and up are unchanged. */
   mobileTabs?: TopBarTab[];
@@ -65,12 +73,15 @@ export default function AppTopBar({
   isPro,
   hidePlanPill = false,
   authResolved,
+  guestPairBeforeSession = false,
   mobileTabs,
   hasOwnPageHeading = false,
   prefetchMode = "eager",
 }: AppTopBarProps) {
   // Elements replaced by the compact mobile tab row are hidden below sm.
   const mobileHide = mobileTabs ? "hidden sm:flex" : "flex";
+  // Who the bar draws in the account slot. Settled is the normal case; a public page opens on the guest reading.
+  const guestPairVisible = authResolved || guestPairBeforeSession;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -156,7 +167,7 @@ export default function AppTopBar({
           )}
           {/* Guests: the Log in / Get started pair lives here, not only in the sticky bar. On /jobs the bar
               becomes the compact tabs row, which hides that cluster below sm and left guests with no way in. */}
-          {!user && authResolved && (
+          {!user && guestPairVisible && (
             <>
               <Link prefetch={false}
                 href="/login"
@@ -409,8 +420,9 @@ export default function AppTopBar({
                 </button>
               )}
 
-              {/* Guest Action Buttons: Log in + Get started. Not rendered while the session is still unknown. */}
-              {authResolved && (<>
+              {/* Guest Action Buttons: Log in + Get started. Not rendered while the session is still unknown, unless
+                  the page is public and asked for the guest reading first (see guestPairBeforeSession). */}
+              {guestPairVisible && (<>
               <Link prefetch={false}
                 href="/login"
                 className="inline-flex items-center justify-center h-9 px-3.5 sm:px-4 rounded-full text-[13px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-all duration-200 min-h-[44px] sm:min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"

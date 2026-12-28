@@ -1068,7 +1068,9 @@ export default function PricingPage() {
   return (
     // Replay text masking: /pricing is public marketing plus checkout, with no personal text of the visitor's on it
     // (the paywall's email line masks itself). Opting out keeps plan names, prices and buttons readable.
-    <LoggedInAppShell pageLabel="PRICING" user={user} authResolved={authReady} isPro={isPro} hasOwnPageHeading maskContent={false}>
+    // The guest pair is public too (main, 28 Dec 2026): a logged-out visitor must see the sign-in link at first paint,
+    // so the bar draws the guest reading until the session says otherwise rather than withholding it until authReady.
+    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro} authResolved={authReady} guestPairBeforeSession hasOwnPageHeading maskContent={false}>
       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
       {pricingContent}
       <PricingOffer authReady={authReady} accessToken={accessToken} ownsPlan={ownedPlanState?.status === "owned"} />

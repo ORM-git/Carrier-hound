@@ -23,6 +23,12 @@ interface LoggedInAppShellProps {
    * user asynchronously, so every page has a moment where this is false; pass the flag, do not assume it.
    */
   authResolved: boolean;
+  /**
+   * The page is public and keeps its sign-in link while the session is still being read (main, 28 Dec 2026): a
+   * logged-out visitor must see it at first paint. Forwarded to the bar; default false, so every page behind the
+   * session keeps the strict reading where an unresolved session paints neither the pair nor an avatar.
+   */
+  guestPairBeforeSession?: boolean;
   isPro?: boolean;
   mainClassName?: string;
   hideFooter?: boolean;
@@ -52,6 +58,7 @@ export default function LoggedInAppShell({
   searchPlaceholder,
   user,
   authResolved,
+  guestPairBeforeSession = false,
   isPro,
   mainClassName,
   hideFooter = false,
@@ -97,6 +104,7 @@ export default function LoggedInAppShell({
             searchPlaceholder={searchPlaceholder}
             user={user}
             authResolved={authResolved}
+            guestPairBeforeSession={guestPairBeforeSession}
             isPro={isPro}
             hasOwnPageHeading={hasOwnPageHeading}
           />
