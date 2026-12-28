@@ -9,13 +9,14 @@ describe("the demo's dummy score", () => {
     // One value per id a guest page can hold, so a full page still reads as a ladder rather than as one number
     // repeated from row ten.
     expect([...DEMO_DUMMY_SCORES]).toHaveLength(30);
-    expect([...DEMO_DUMMY_SCORES].slice(0, 10)).toEqual([86, 81, 78, 74, 71, 69, 66, 63, 61, 58]);
+    // Owner, 28 Dec 2026: "Preview score should be 95 92 89 84 ese doo" - his four numbers head the ladder.
+    expect([...DEMO_DUMMY_SCORES].slice(0, 10)).toEqual([95, 92, 89, 84, 81, 78, 74, 71, 69, 66]);
     expect(new Set(DEMO_DUMMY_SCORES).size).toBe(30);
     for (let i = 1; i < DEMO_DUMMY_SCORES.length; i += 1) {
       expect(DEMO_DUMMY_SCORES[i]).toBeLessThan(DEMO_DUMMY_SCORES[i - 1]);
     }
-    expect(demoDummyScore(0)).toBe(86);
-    expect(demoDummyScore(9)).toBe(58);
+    expect(demoDummyScore(0)).toBe(95);
+    expect(demoDummyScore(9)).toBe(66);
     expect(demoDummyScore(29)).toBe(DEMO_DUMMY_SCORES[29]);
   });
 
@@ -30,7 +31,7 @@ describe("the demo's dummy score", () => {
     expect(demoDummyScore(99)).toBe(last);
     expect(demoDummyScore(-1)).toBe(last);
     expect(demoDummyScore(Number.NaN)).toBe(last);
-    expect(demoDummyScore(2.7)).toBe(78);
+    expect(demoDummyScore(2.7)).toBe(89);
   });
 });
 

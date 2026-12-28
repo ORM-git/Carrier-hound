@@ -91,7 +91,7 @@ describe("a degraded feed answer that carries rows", () => {
     expect(line.textContent).not.toMatch(/could not be ranked in time/i);
     expect(line.textContent).toMatch(/match score needs your resume/i);
     expect(document.body.textContent).not.toMatch(/could not be ranked in time/i);
-    expect(document.body.textContent).toMatch(/Upload your resume to get the score/i);
+    expect(document.body.textContent).toMatch(/Upload your resume to see the score/i);
     // Recovery is not what changes: the retry is still offered on that page.
     expect(screen.getByTestId("feed-degraded-retry")).not.toBeNull();
   });
@@ -189,8 +189,9 @@ describe("a degraded feed answer that carries rows", () => {
   });
 
   // The one numberless wider set left is the emergency deadline read: it answers without the reader's answers, so
-  // nothing was scored. That row shows the explicit unavailable state, never the add-a-resume prompt, because a resume
-  // cannot change a list that was never ranked against the reader.
+  // nothing was scored. A reader with no scorable resume now sees the preview number in that slot (owner, 28 Dec:
+  // "jahan wo preview score b udhar dikhana"), labelled PREVIEW SCORE with his line under it - it is still not a score
+  // presented as theirs, and still never 0.
   it("says so honestly, never 0 and never a prompt, when a wider set carries no number", async () => {
     // Owner, 13 Dec, verbatim: "Score dikhaoo sabka dikhao ... only 3 dikhao overall jitna ata he and baki 3 jisme
     // jyada hoane". The unavailable tile and the add-a-resume prompt are both gone: a row the server could not score
@@ -203,9 +204,11 @@ describe("a degraded feed answer that carries rows", () => {
     await flush();
 
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
-    // Owner, 13 Dec: the card never prints 0, and never a prompt. A row nobody scored gets the honest sentence.
+    // Owner, 13 Dec: the card never prints 0, and never a score it cannot stand behind.
     expect(document.body.textContent).not.toContain("0%");
-    expect(screen.queryAllByTestId("card-score-unavailable").length).toBeGreaterThan(0);
+    // Owner, 28 Dec 2026: the slot carries the preview number, and says so.
+    expect(screen.queryAllByTestId("card-score-preview").length).toBeGreaterThan(0);
+    expect(document.body.textContent).toContain("PREVIEW SCORE");
     expect(document.body.textContent).not.toContain("Scored on your preferences");
     expect(document.body.textContent).not.toContain("+Score");
   });

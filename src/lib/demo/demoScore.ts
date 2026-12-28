@@ -16,11 +16,15 @@
  * A ladder rather than one number repeated: ten cards reading "78% match" looks like a broken screen, and the owner
  * asked for a dummy score, not a visibly broken one. The values are fixed per position in the tour, so the same tour
  * shows the same numbers to everyone.
+ *
+ * Owner, 28 Dec 2026 (app chat, via Main): "Preview score should be 95 92 89 84 ese doo". The head is his four
+ * numbers in his order; the tail below 84 is the ladder this file already carried, so the shape past the first four
+ * cards is unchanged. Still a constant: nothing here is derived from a row, a reader or the clock.
  */
 export const DEMO_DUMMY_SCORES = [
-  86, 81, 78, 74, 71, 69, 66, 63, 61, 58,
-  56, 54, 52, 50, 48, 46, 44, 42, 40, 38,
-  37, 36, 35, 34, 33, 32, 31, 30, 29, 28,
+  95, 92, 89, 84, 81, 78, 74, 71, 69, 66,
+  63, 61, 58, 56, 54, 52, 50, 48, 46, 44,
+  42, 40, 38, 37, 36, 35, 34, 33, 32, 31,
 ] as const;
 
 /**
