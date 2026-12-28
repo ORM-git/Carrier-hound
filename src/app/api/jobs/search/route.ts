@@ -177,7 +177,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[]; limiterBasis?: string; sessionMs?: number; mapMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[]; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -1734,6 +1734,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // skipped. Hyphens, never colons: the Server-Timing serializer strips anything outside [A-Za-z0-9 _.-] from a desc,
     // so `skipped:session` reached the wire as `skippedsession` on the first run. A cache whose writes all fail and a cache whose keys never match both used to read as "miss" from the
     // outside, and nothing on the wire could tell them apart.
+    // Everything the handler did before it reached the rows cache, as one number (28 Dec). `handler` starts at this
+    // same clock but wraps the whole run, and every other mark begins after this point, so without this span the work
+    // between handler entry and the cache read - params, the display answers read, prefs, the session binding - is
+    // inside `handler` and outside every other mark. Measured from the handler's own clock, so it is a little smaller
+    // than `handler` by the cost of getting into the handler at all.
+    dbTiming.precacheMs = Date.now() - handlerStartedAt;
     const rowsCacheStarted = Date.now();
     let rowsCache: Awaited<ReturnType<typeof signedInRowsCache>>;
     if (sessionServed !== null) {
@@ -3772,7 +3778,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[]; limiterBasis?: string; sessionMs?: number; mapMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[]; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // The handler's own wall time (28 Dec 2026). This span used to be called `serialized`, and it never measured
   // serialization: it starts here, before the handler is invoked, and stops when the handler's response exists - so it
   // brackets the whole handler and contains `db` and `rowscache` rather than sitting beside them. Measured live on
@@ -3843,6 +3849,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   appendServerTiming(res, "ratelimit", timing.rateLimitMs, timing.limiterBasis);
   // The rows cache's own answer, in words: `hit`, `miss-stored`, `store-failed`, or `skipped:<reason>`. Absent means the
   // request never reached the cache at all, which is itself a state worth being able to see.
+  if (timing.precacheMs !== undefined) appendServerTiming(res, "precache", Math.round(timing.precacheMs));
   if (timing.rowsCacheState) appendServerTiming(res, "rowscache", timing.rowsCacheMs ?? 0, timing.rowsCacheState);
   // The two stages inside the handler that the marks above could not separate (28 Dec). Absent, not zero, when the step
   // never ran: a request that answered before reaching the payload map has no map time, and a zero there would read as
