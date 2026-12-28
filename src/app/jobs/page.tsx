@@ -2476,6 +2476,10 @@ function JobsPageInner() {
       signal: firstPage.signal,
     })
       .then((res) => {
+        // A request the page itself abandoned is not an answer (28 Dec 2026). The abort came from here - a filter change
+        // or a re-render replaced this request - so the previous page stays, nothing is recorded, and no failure is
+        // painted over rows that were fine. The newer request owns the screen from here.
+        if (res.aborted) return;
         // Row 250: a press on Try again that fails must not take the list away. "No positions" is not its answer.
         const failed = res.jobs.length === 0 && Boolean(res.isDegraded || (res.error && res.error !== "unknown-category" && res.error !== "forbidden"));
         if (isCurrentAttempt() && failed && keptRowsAnswerThisQuestion) {
