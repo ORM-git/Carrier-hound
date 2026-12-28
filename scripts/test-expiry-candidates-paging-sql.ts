@@ -128,9 +128,19 @@ async function main(): Promise<void> {
   for (const block of blocks) await db.exec(block);
 
   // ---------------------------------------------------------------------------------------------
-  // 1. The reference set: one call, no cursor, a limit larger than the corpus.
+  // 1. The reference set: every candidate in (last_seen_at, id) order, never-seen rows first. A two-phase
+  //    function cannot return that in one call by design - one call with nullsDone false stops at the end of the
+  //    never-seen block - so the reference walks phase 1 and then phase 2 and concatenates. Reading only the first
+  //    phase here is the stale expectation this cell was corrected for: it got [2, 3, 8] and called [1, 4, 9, 7]
+  //    missing.
   // ---------------------------------------------------------------------------------------------
-  const reference = await callFunction(db, { limit: 1000, afterLastSeenAt: null, afterId: null, nullsDone: false }, true);
+  const referenceNulls = await callFunction(db, { limit: 1000, afterLastSeenAt: null, afterId: null, nullsDone: false }, true);
+  const referenceDated = await callFunction(db, { limit: 1000, afterLastSeenAt: null, afterId: null, nullsDone: true }, true);
+  assert.ok(referenceNulls.length > 0, 'the never-seen phase returns rows');
+  assert.ok(referenceDated.length > 0, 'the dated phase returns rows');
+  assert.ok(referenceNulls.every((r) => r.last_seen_at === null), 'phase 1 returns only never-seen rows');
+  assert.ok(referenceDated.every((r) => r.last_seen_at !== null), 'phase 2 returns only dated rows');
+  const reference = [...referenceNulls, ...referenceDated];
   const referenceIds = reference.map((r) => r.id);
   assert.deepStrictEqual(
     referenceIds,
