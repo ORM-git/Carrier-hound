@@ -158,7 +158,11 @@ class FailureHeadingTests(unittest.TestCase):
         workflow = Path(".github/workflows/python-ingest.yml").read_text(encoding="utf-8")
         self.assertIn("code=$?", workflow)
         self.assertIn('if [ "$code" -eq 3 ]', workflow)
-        self.assertIn("exit 0", workflow)
+        # The notice is the unique half: `exit 0` appears elsewhere in a 300-line workflow, so asserting on it would
+        # pass with the deferral branch deleted - the same failure mode as every other check today that asserted the
+        # thing it wanted rather than the thing the code does.
+        self.assertIn("::notice title=Deferred no-op::", workflow)
+        self.assertNotIn("exit 3", workflow.split('if [ "$code" -eq 3 ]')[1].split("exit $code")[0])
 
     def test_exit_codes_and_clean_success_keep_their_status(self):
         clean = workday_report("", failed=[], persisted={"inserted": 12, "updated": 28, "unchanged": 0})
