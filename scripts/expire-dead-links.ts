@@ -22,7 +22,7 @@
  */
 import * as fs from "fs";
 import { checkJobs, type ApplyJob, type CheckResult, type CheckerDeps, type FetchFn } from "./lib/apply-link-checker";
-import { planExpiries, safetyVerdict, type ExpiryPlan } from "./lib/deadLinkPolicy";
+import { CONTROL_SHARE, STALE_SHARE_CAP, planExpiries, passVerdict, type ExpiryPlan } from "./lib/deadLinkPolicy";
 import { BOARD_SEEN_WINDOW_DAYS } from "../src/lib/ingestion/boardSeenWindow";
 
 /** The direct-page families the row names as carrying the same rot. */
@@ -30,8 +30,17 @@ export const DEFAULT_SOURCES = ["htmllist", "careerspage", "jsonld", "jsonapi", 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 /** A pass that would expire more than this share of what it read stops, unless it is told not to. */
-const SAFETY_SHARE = 0.05;
 const SAMPLE_SIZE = 10;
+/**
+ * The control sample (28 Dec 2026): how many recently-seen rows are probed per run, and the pool they are drawn from.
+ *
+ * Recently-seen rows are rows a board listed inside the board-seen window, so their dead rate measures the checker,
+ * not the corpus. Fifty out of the newest five hundred is enough to catch a checker that has started inventing 404s
+ * (two dead in fifty is 4%, three is 6%) without adding a minute to the pass: at the checker's own pace that is
+ * fifty requests, a fifth of what the stale arm already issues.
+ */
+const CONTROL_SIZE = 50;
+const CONTROL_POOL = 500;
 
 class NotRun extends Error {}
 function notRun(reason: string): never {
@@ -106,7 +115,7 @@ async function loadFreshBoards(client: any, nowIso: string): Promise<Set<string>
   return fresh;
 }
 
-async function loadDb(sources: string[], limit: number): Promise<UniverseRow[]> {
+async function loadDb(sources: string[], limit: number): Promise<{ rows: UniverseRow[]; client: any }> {
   const dotenv = await import("dotenv");
   dotenv.config({ path: ".env.local" });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -163,11 +172,51 @@ async function loadDb(sources: string[], limit: number): Promise<UniverseRow[]> 
       );
     }
   }
-  return rows;
+  return { rows, client };
+}
+
+/** A small deterministic shuffle: the same day picks the same rows, so a rerun reproduces a report. */
+function seededShuffle<T>(items: T[], seed: string): T[] {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0;
+    const j = h % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/**
+ * The control sample: recently-seen active rows, drawn from the newest pool.
+ *
+ * Read separately from the stale arm on purpose. The stale arm asks "what should be expired"; this asks "is the
+ * instrument still telling the truth", and the only population that can answer that is one where a high dead rate
+ * would be surprising.
+ */
+async function loadControlSample(client: any, sources: string[], size: number, nowIso: string): Promise<UniverseRow[]> {
+  const { data, error } = await client
+    .from("jobs")
+    .select(DB_COLUMNS)
+    .eq("is_active", true)
+    .in("source", sources)
+    .not("apply_url", "is", null)
+    .not("last_seen_at", "is", null)
+    .order("last_seen_at", { ascending: false })
+    .order("id", { ascending: true })
+    .limit(CONTROL_POOL);
+  if (error) notRun(`control sample query failed: ${error.message}`);
+  const pool = (data ?? []) as UniverseRow[];
+  if (pool.length === 0) return [];
+  return seededShuffle(pool, nowIso.slice(0, 10)).slice(0, size);
 }
 
 function loadFixture(path: string): UniverseRow[] {
-  let fx: { jobs?: UniverseRow[] };
+  let fx: { jobs?: UniverseRow[]; control?: UniverseRow[] };
   try {
     fx = JSON.parse(fs.readFileSync(path, "utf8"));
   } catch (e) {
@@ -175,6 +224,21 @@ function loadFixture(path: string): UniverseRow[] {
   }
   if (!Array.isArray(fx.jobs)) notRun(`fixture ${path} has no "jobs" array`);
   return fx.jobs.map((j) => ({
+    source: j.source ?? "htmllist",
+    last_seen_at: j.last_seen_at ?? null,
+    posted_at: j.posted_at ?? null,
+    first_seen_at: j.first_seen_at ?? null,
+    id: j.id,
+    title: j.title,
+    company: j.company,
+    apply_url: j.apply_url,
+  }));
+}
+
+/** The fixture's control sample, if it carries one. Absent means the guard has nothing to check the checker against. */
+function loadControlFixture(path: string): UniverseRow[] {
+  const fx = JSON.parse(fs.readFileSync(path, "utf8")) as { control?: UniverseRow[] };
+  return (fx.control ?? []).map((j) => ({
     source: j.source ?? "htmllist",
     last_seen_at: j.last_seen_at ?? null,
     posted_at: j.posted_at ?? null,
@@ -255,7 +319,9 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.fixture && args.db) notRun("choose one of --fixture or --db, not both.");
   if (!args.fixture && !args.db) notRun("no input mode. Pass --fixture <file.json> (offline) or --db (needs .env.local).");
-  const rows = args.fixture ? loadFixture(args.fixture) : await loadDb(args.sources, args.limit);
+  const loaded = args.fixture ? { rows: loadFixture(args.fixture), client: null as any } : await loadDb(args.sources, args.limit);
+  const rows = loaded.rows;
+  const dbClient = loaded.client;
   if (rows.length === 0) notRun("selection universe is empty.");
 
   const base = args.fixture
@@ -281,6 +347,25 @@ async function main() {
     results.map((r, i) => ({ ...r, apply_url: rows[i]?.apply_url, last_seen_at: rows[i]?.last_seen_at, posted_at: rows[i]?.posted_at } as any))
   );
 
+  // The control arm (28 Dec 2026), probed with the same checker in the same run: a high dead rate here is a broken
+  // checker, not rot, because these are rows a board listed recently.
+  const controlRows = args.fixture
+    ? loadControlFixture(args.fixture)
+    : await loadControlSample(dbClient, args.sources, CONTROL_SIZE, new Date().toISOString());
+  const controlResults: CheckResult[] = controlRows.length > 0 ? await checkJobs(controlRows, deps) : [];
+  const controlPlan = planExpiries(
+    controlResults.map((r, i) => ({ ...r, apply_url: controlRows[i]?.apply_url, last_seen_at: controlRows[i]?.last_seen_at, posted_at: controlRows[i]?.posted_at } as any))
+  );
+
+  // The verdict is reached before anything is printed as applied and before anything is written: a run that stops
+  // must never have written first and reported after.
+  const verdict = passVerdict({
+    controlExpire: controlPlan.expire.length,
+    controlRead: controlRows.length,
+    staleExpire: plan.expire.length,
+    staleRead: rows.length,
+  });
+
   printPlan(plan, rows.length, args.apply);
   console.log(`Requests issued:  ${requestsIssued}  (one per row checked, plus any retry the checker made)`);
 
@@ -294,19 +379,29 @@ async function main() {
     }
   }
 
+  // The two-arm guard, printed in both modes so a dry run says what an apply would do.
+  console.log(
+    `Control sample:   ${controlRows.length} recently-seen row(s) probed, ${controlPlan.expire.length} confirmed gone ` +
+      `(${controlRows.length > 0 ? ((controlPlan.expire.length / controlRows.length) * 100).toFixed(1) : "0.0"}%; the share is ${(CONTROL_SHARE * 100).toFixed(0)}%)`
+  );
+  console.log(`Safety:           ${verdict.allowed ? "ALLOWED" : "STOPPED"} - ${verdict.reason}`);
+  if (args.allowOver) {
+    console.log("                  note: --allow-over-5pct no longer lifts anything; the control share and the stale ceiling are what a run reports, not what it overrides.");
+  }
+
   if (!args.apply) {
     console.log("\nNo writes. Exit 0.");
     return;
   }
 
-  const verdict = safetyVerdict(plan.expire.length, rows.length, SAFETY_SHARE);
-  if (!verdict.allowed && !args.allowOver) {
-    notRun(`refusing to write: ${verdict.reason}. Re-run with --allow-over-5pct if that is really the corpus.`);
+  if (!verdict.allowed) {
+    notRun(`refusing to write: ${verdict.reason}`);
   }
   const dotenv = await import("dotenv");
   dotenv.config({ path: ".env.local" });
   const { createClient } = await import("@supabase/supabase-js");
-  const client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+  const client =
+    dbClient ?? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
   const { expired, failed } = await applyExpiries(client, plan.expire.map((r) => r.id));
   console.log(`\nExpired ${expired} row(s); ${failed} failed.`);
   if (failed > 0) process.exitCode = 1;
