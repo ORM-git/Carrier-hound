@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import fs from "fs";
 import path from "path";
 import {
@@ -15,6 +15,7 @@ import {
   yearsFromRanges,
 } from "../onboarding/resumeProfile";
 import {
+  _resetPointerEmbedUnsupportedForTests,
   loadResumeProfileForRanking,
   parseOnboardingResume,
   saveResumeProfile,
@@ -293,14 +294,26 @@ function fakeAdmin(opts: {
       return { data: null, error: { message: "unknown rpc" } };
     }),
     from: vi.fn((table: string) => ({
-      select: () => ({
+      select: (cols: string) => ({
         eq: () => ({
           maybeSingle: async () => {
             if (opts.throws) throw new Error("reset");
             if (table === "onboarding_resume_uploads") {
               return { data: currentPointer ? { storage_path: currentPointer } : null, error: opts.readError ?? null };
             }
-            return { data: opts.profileRow ?? null, error: null };
+            // The embedded shape (28 Dec 2026): one read returns the profile row with its pointer attached. A fake that
+            // answered only the profile would make the embed path look like "no resume" for every reader. The failure
+            // is keyed on the SELECT asking for the embed, so the fallback's plain read still works.
+            const wantsEmbed = String(cols).includes("onboarding_resume_uploads(");
+            if (wantsEmbed && opts.embedError) return { data: null, error: { code: "PGRST200", message: "no relationship" } };
+            const profileRow = opts.profileRow ?? null;
+            if (!profileRow) return { data: null, error: null };
+            return {
+              data: wantsEmbed
+                ? { ...profileRow, onboarding_resume_uploads: currentPointer ? { storage_path: currentPointer } : null }
+                : profileRow,
+              error: null,
+            };
           },
         }),
       }),
@@ -431,6 +444,7 @@ describe("saveResumeProfile", () => {
 
 describe("loadResumeProfileForRanking", () => {
   const row = { parse_status: "parsed", source_storage_path: PATH, profile: { jobTitles: ["Data Analyst"], skills: ["SQL"] } };
+  beforeEach(() => _resetPointerEmbedUnsupportedForTests());
 
   it("returns the current parsed profile", async () => {
     const p = await loadResumeProfileForRanking(fakeAdmin({ pointer: PATH, profileRow: row }), UID);
@@ -442,6 +456,39 @@ describe("loadResumeProfileForRanking", () => {
     expect(await loadResumeProfileForRanking(fakeAdmin({ pointer: PATH, profileRow: { ...row, parse_status: "failed" } }), UID)).toBeNull();
     expect(await loadResumeProfileForRanking(fakeAdmin({ pointer: PATH, profileRow: null }), UID)).toBeNull();
     expect(await loadResumeProfileForRanking(fakeAdmin({ throws: true }), UID)).toBeNull();
+  });
+
+  // 28 Dec 2026: the pointer now arrives embedded in the profile read. The rule it enforces is the reason the read
+  // exists at all - a profile parsed from an older upload must never be scored - so it is asserted on the embed path by
+  // name, not left to the two-read cell above to cover by accident.
+  it("the embedded pointer still refuses a profile parsed from an older upload", async () => {
+    const stale = await loadResumeProfileForRanking(
+      fakeAdmin({ pointer: `${UID}/onboarding/new.pdf`, profileRow: row }),
+      UID,
+    );
+    expect(stale).toBeNull();
+  });
+
+  it("falls back to the two reads when the schema cannot embed, and answers the same", async () => {
+    const admin = fakeAdmin({ pointer: PATH, profileRow: row, embedError: true });
+    expect((await loadResumeProfileForRanking(admin, UID))?.jobTitles).toEqual(["Data Analyst"]);
+    // The fallback keeps the freshness rule too: same profile row, different current pointer.
+    expect(await loadResumeProfileForRanking(fakeAdmin({ pointer: `${UID}/onboarding/new.pdf`, profileRow: row, embedError: true }), UID)).toBeNull();
+  });
+
+  it("one read on the embed path, two on the fallback", async () => {
+    const embedded = fakeAdmin({ pointer: PATH, profileRow: row });
+    await loadResumeProfileForRanking(embedded, UID);
+    // The uploads table is the one that disappears: the candidate door is a separate read and stays.
+    const embedTables = embedded.from.mock.calls.map((c: any[]) => c[0]);
+    expect(embedTables).toContain("onboarding_resume_profiles");
+    expect(embedTables).not.toContain("onboarding_resume_uploads");
+
+    _resetPointerEmbedUnsupportedForTests();
+    const fallback = fakeAdmin({ pointer: PATH, profileRow: row, embedError: true });
+    await loadResumeProfileForRanking(fallback, UID);
+    const fallbackTables = fallback.from.mock.calls.map((c: any[]) => c[0]);
+    expect(fallbackTables).toContain("onboarding_resume_uploads");
   });
 });
 
