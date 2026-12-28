@@ -29,7 +29,7 @@ afterEach(() => {
 
 describe.each([new GreenhouseAdapter(), new AshbyAdapter()])("$type board response", (adapter) => {
   const type = adapter.type;
-  const source = { id: "acme", name: "Acme", target: "Acme", type, enabled: true };
+  const source = { id: "acme", name: "Acme", target: "Acme", type, enabled: true } as const;
 
   function freshStats(): SourceStats {
     return {
