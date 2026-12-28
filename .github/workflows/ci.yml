@@ -130,6 +130,9 @@ jobs:
       - name: Sanitizer Property-Based Tests
         run: npm run test:pbt
 
+      - name: Landing Page Contract Checks
+        run: npm run test:landing
+
       - name: Sub-processor Inventory Check
         run: npx tsx scripts/test-subprocessor-inventory.ts
 
