@@ -208,6 +208,7 @@ job_enrichment_queue | v | live | 20261227j_job_enrichment_capture.sql
 job_pool_canary | v | not applied | 20261225f_jobs_pool_canary_view.sql
 job_pool_top_places | v | not applied | 20261225f_jobs_pool_canary_view.sql
 job_postings_public | v | not applied | 20261116b_ten_million_system_design_schema.sql
+job_promotion_gap | v | live | 20261228f_promote_skills_boundary.sql
 jobs_duplicate_roles | v | live | 20261107a_jobs_role_dedupe.sql
 jobs_public | v | live | 20261216c_jobs_public_capture_live.sql
 worldwide_company_counts | m | live | 20261101_lock_scraper_metadata.sql
