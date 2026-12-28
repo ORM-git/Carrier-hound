@@ -26,13 +26,10 @@ function relativeAge(at: number, now: number): string {
   return `${Math.floor(days / 30)} mo ago`;
 }
 
-/**
- * The card's age label: when CareerMonke first saw the job. Nothing when the arrival is unknown,
- * unparseable or in the future (a future arrival is a bad clock, never "Just now").
- */
-export function arrivalAgeLabel(
+function formatArrivalAge(
   firstSeenAt: string | null | undefined,
-  now: number = Date.now()
+  now: number,
+  surface: "tag" | "footer"
 ): string {
   if (!firstSeenAt) return "";
   const raw = String(firstSeenAt).trim();
@@ -40,16 +37,23 @@ export function arrivalAgeLabel(
   const at = new Date(raw).getTime();
   if (!Number.isFinite(at)) return "";
   if (at > now + CLOCK_SKEW_MS) return "";
-  // Owner request, 21 Dec 2026: keep the card's arrival-time tag through day five, then omit
-  // the text without changing whether or where the job itself appears.
+  // Only the tag expires after day five. The footer keeps the age of every valid arrival.
   const ageDays = Math.floor(Math.max(now - at, 0) / 86_400_000);
-  if (ageDays > 5) return "";
+  if (surface === "tag" && ageDays > 5) return "";
   // Labelled as arrival, not as the employer's posting date (main, 23 Dec 2026). The detail page shows posted_at, so
   // the same job read "3 days ago" on the card and "2 mo ago" on the page it opened, which reads as the product
   // contradicting itself: a posting the employer published two months ago that CareerMonke first saw three days ago
   // is two true facts, and only the label tells them apart.
   const age = relativeAge(at, now);
   return age === "Just now" ? "Added today" : `Added ${age}`;
+}
+
+export function arrivalAgeLabel(firstSeenAt: string | null | undefined, now = Date.now()): string {
+  return formatArrivalAge(firstSeenAt, now, "tag");
+}
+
+export function arrivalFooterLabel(firstSeenAt?: string, now = Date.now()): string {
+  return formatArrivalAge(firstSeenAt, now, "footer");
 }
 
 /** Feed literals that are not timestamps. Main printed "Posted recently" for these; the owner kept it. */

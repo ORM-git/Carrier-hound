@@ -133,7 +133,7 @@ const FEED_RECONCILE_TOP_PX = 120;
 const FEED_SHORT_FALLBACK_REFILL_MS = 4000;
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { filtersLocked } from "@/lib/jobs/filterLock";
-import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
+import { arrivalAgeLabel, arrivalFooterLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { salaryFloorAfterSave, savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -5702,7 +5702,7 @@ function JobsPageInner() {
                               postedRelative={postedRelative}
                               companyPills={companyPills}
                               getTagColorClass={getTagColorClass}
-                              formatRelativeTime={arrivalAgeLabel}
+                              formatRelativeTime={arrivalFooterLabel}
                               handleToggleApplied={handleToggleApplied}
                               isApplied={appliedJobIds.includes(job.id)}
                               handleSaveJob={handleSaveJob}

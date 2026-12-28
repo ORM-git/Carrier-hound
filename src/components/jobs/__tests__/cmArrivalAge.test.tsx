@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import JobCardContent, { cmArrivalAt } from "../JobCardContent";
-import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
+import { arrivalAgeLabel, arrivalFooterLabel } from "@/lib/jobs/cardAge";
 import type { LiveJob } from "@/lib/jobs/service";
 
 const NOW = Date.parse("2026-11-26T12:00:00Z");
@@ -22,7 +22,6 @@ const base = {
   directSource: true,
   applyUrl: "",
 } as unknown as LiveJob;
-const fmt = (d?: string) => arrivalAgeLabel(d, NOW);
 const card = (job: Partial<LiveJob>) =>
   render(
     <JobCardContent
@@ -35,14 +34,20 @@ const card = (job: Partial<LiveJob>) =>
       postedRelative={arrivalAgeLabel(job.firstSeenAt, NOW) || null}
       companyPills={[]}
       getTagColorClass={() => ""}
-      formatRelativeTime={fmt}
+      formatRelativeTime={arrivalFooterLabel}
       handleToggleApplied={noop}
       handleSaveJob={noop as any}
       handleSelectJob={noop as any}
       handleLockedAction={noop as any}
     />
   );
-afterEach(cleanup);
+beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("CM arrival age (first_seen_at), never employer posting time", () => {
   it("valid arrival: normalized ISO", () => {
@@ -77,7 +82,7 @@ describe("CM arrival age (first_seen_at), never employer posting time", () => {
     expect(age).toBe("Added 2 hours ago");
     expect(age).not.toContain("2026-10-01");
   });
-  it("five-day tag is shown on the card; six-day tag disappears while the card remains", () => {
+  it("keeps the relative age in the footer after the five-day tag expires", () => {
     card({ firstSeenAt: new Date(NOW - 5 * 86_400_000).toISOString() });
     expect(screen.getByTestId("job-card-posted-tag").textContent).toContain("Added 5 days ago");
     expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Added 5 days ago");
@@ -85,15 +90,19 @@ describe("CM arrival age (first_seen_at), never employer posting time", () => {
     cleanup();
     card({ firstSeenAt: new Date(NOW - 6 * 86_400_000).toISOString() });
     expect(screen.queryByTestId("job-card-posted-tag")).toBeNull();
-    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("");
+    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Added 6 days ago");
     expect(screen.getAllByText("Analyst").length).toBeGreaterThan(0);
   });
-  it("no arrival: footer is empty even when postedAt exists (no fallback, no invented date)", () => {
+  it("shows Recently for a missing arrival even when postedAt exists", () => {
     card({ postedAt: "2026-10-01T00:00:00Z" });
-    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("");
+    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Recently");
   });
-  it("invalid arrival: footer is empty", () => {
+  it("shows Recently for an arrival more than five minutes in the future", () => {
+    card({ firstSeenAt: new Date(NOW + 5 * 60_000 + 1).toISOString() });
+    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Recently");
+  });
+  it("shows Recently for an unparseable arrival", () => {
     card({ firstSeenAt: "garbage", postedAt: "2026-10-01T00:00:00Z" });
-    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("");
+    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Recently");
   });
 });

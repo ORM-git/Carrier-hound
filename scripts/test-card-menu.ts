@@ -65,14 +65,12 @@ function run() {
   // -------------------------------------------------------------------------
   // 2. TOP ROW PILL TAGS (POSTED TIME & EARLY APPLICANT) & REMOTE ELIGIBLE
   // -------------------------------------------------------------------------
-  // Posted time pill (owner decision 9 Dec): one renderer feeds both viewports, and that renderer is
-  // arrivalAgeLabel(firstSeenAt) from src/lib/jobs/cardAge.ts. The card no longer formats posted_at,
-  // and it invents no age: the pill renders only when the renderer returned a label.
+  // The pill renders only when arrivalAgeLabel returns a label for firstSeenAt.
   const hasPostedPill = cardCode.includes("data-testid=\"job-card-posted-tag\"") &&
     cardCode.includes("{postedRelative ? (") &&
     cardCode.includes("<Clock className=\"w-3 h-3 text-[#2563EB]") &&
     cardCode.includes("bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]") &&
-    jobsPageCode.includes('import { arrivalAgeLabel } from "@/lib/jobs/cardAge"') &&
+    jobsPageCode.includes('import { arrivalAgeLabel, arrivalFooterLabel } from "@/lib/jobs/cardAge"') &&
     jobsPageCode.includes("arrivalAgeLabel(job.firstSeenAt)") &&
     !jobsPageCode.includes("formatDesktopPillTime") &&
     !cardCode.includes("formatDesktopPillTime");
@@ -117,19 +115,16 @@ function run() {
     jobsPageCode.includes("bg-emerald-50 text-emerald-800") &&
     jobsPageCode.includes("bg-violet-50 text-violet-800") &&
     jobsPageCode.includes("bg-amber-50 text-amber-800");
-  // One fact, both viewports (owner decision 9 Dec): the desktop pill and the mobile footer both come
-  // from the card's cmArrivalAt(job) through the same arrivalAgeLabel renderer, and the page carries
-  // no fallback age string of its own. This replaces the old "formatRelativeTime preserved for
-  // mobile" clause, which pinned two renderers for one fact.
+  // Both surfaces use firstSeenAt. Only the tag expires after day five.
   const hasNoAnyOrUnused = !jobsPageCode.includes("(job as any)") &&
     !jobsPageCode.includes("_contractEarly") &&
     cardCode.includes("const arrivalAt = cmArrivalAt(job);") &&
-    cardCode.includes("arrivalAt ? formatRelativeTime(arrivalAt) : null") &&
-    jobsPageCode.includes("formatRelativeTime={arrivalAgeLabel}") &&
+    cardCode.includes('arrivalAt ? formatRelativeTime(arrivalAt) : "Recently"') &&
+    jobsPageCode.includes("formatRelativeTime={arrivalFooterLabel}") &&
     !jobsPageCode.includes("Recently posted") &&
     !jobsPageCode.includes("Just now");
   if (!hasCompanyPills || !hasNoAnyOrUnused) {
-    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash from the job's taxonomy section, falling back to its taxonomy category, and never from the legacy job.category column, with no (job as any), and the card's age must come from the single cardAge renderer (cmArrivalAt + arrivalAgeLabel) on both viewports with no invented fallback string in the page.");
+    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash from the job's taxonomy section, falling back to its taxonomy category, and never from the legacy job.category column, with no (job as any). The footer must use arrivalFooterLabel for a valid arrival and Recently otherwise.");
   } else {
     console.log("  [PASS] Category pills: taxonomy label with soft tints by stable hash, legacy category refused, zero (job as any); card age from the single cardAge renderer on both viewports");
   }
