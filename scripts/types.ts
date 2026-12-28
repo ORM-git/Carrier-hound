@@ -223,6 +223,13 @@ export interface SourceStats {
   blockKind?: 'declared' | 'inferred';
 }
 
+/** One board the board-seen pass stamped per job instead of writing a liveness row, and why (28 Dec 2026). */
+export interface BoardSeenStampedBoard {
+  source_key: string;
+  type: string;
+  reason: string;
+}
+
 export interface IngestionRunSummary {
   startedAt: string;
   completedAt: string;
@@ -261,6 +268,13 @@ export interface IngestionRunSummary {
    * behaviour and must still be visible - a run that skips four hundred boards otherwise reads as a clean success.
    */
   expirySkipped?: Array<{ source_key: string; type: string; target: string; reason: 'incomplete' }>;
+  /**
+   * Boards this run handed to the per-job stamping path instead of writing one liveness row (28 Dec 2026), with the
+   * reason the board-seen pass gave for declining. That reason was computed and then thrown away, so a board that
+   * stopped being shielded was indistinguishable from one that stopped being read. Same shape and same rule as
+   * `expirySkipped`: absent means the run had nothing to record, never that it could not say.
+   */
+  boardSeenStamped?: BoardSeenStampedBoard[];
   /** Ingest-side AI enrichment (category only): rows the model covered, rows left on rules, and why it stopped. */
   aiEnrichment?: AiEnrichmentSummary;
   /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
