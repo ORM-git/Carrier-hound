@@ -118,8 +118,11 @@ describe("row 120: Min Salary shows the saved floor that filters the feed", () =
   });
 });
 
-/** What the browser sends to the server: the real request builder runs, and only the network is a stand-in. */
-function watchTheWire() {
+/**
+ * What the browser sends to the server: the real request builder runs, and only the network is a stand-in. A delay makes
+ * each request leave that much later, as on a slow machine; a request the page replaces before then never leaves.
+ */
+function watchTheWire(leavesAfterMs = 0) {
   const sent: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: any) => {
     const url = new URL(String(input), "https://site.invalid");
@@ -130,24 +133,60 @@ function watchTheWire() {
     return new Response(JSON.stringify({ jobs: [fixtureJob(1)], totalCount: 1, hasNextPage: false, nextCursor: null }));
   }));
   h.transport = async (options: any) => {
+    if (leavesAfterMs) await new Promise((resolve) => setTimeout(resolve, leavesAfterMs));
     const service = await vi.importActual<typeof import("@/lib/jobs/service")>("@/lib/jobs/service");
     return service.getLiveJobs(options);
   };
   return sent;
 }
 
+const OPENING = "/api/jobs/recommended 800000 INR";
+const CHANGED = "/api/jobs/recommended 1200000 INR";
+const REMOVED = "/api/jobs/recommended no floor";
+
+/** Waits until `count` requests like this one have left the page, and gives up after two seconds. */
+async function untilSent(sent: string[], request: string, count = 1) {
+  const deadline = Date.now() + 2000;
+  while (sent.filter((line) => line === request).length < count) {
+    if (Date.now() > deadline) throw new Error(`waited 2 seconds for ${count} of "${request}", but only these left: ${JSON.stringify(sent)}`);
+    await act(async () => { await flush(); });
+  }
+}
+
+/** The order claim: the change was sent, and the request with no floor is the last one. */
+function expectChangedThenRemoved(sent: string[]) {
+  expect(sent).toContain(CHANGED);
+  expect(sent[sent.length - 1], "the last request names no floor").toBe(REMOVED);
+}
+
 describe("row 120: the accepted change to the request (27 Dec 2026)", () => {
-  it("a floor changed in the sheet, then removed, is what the next request sends, without a reload", async () => {
+  // 120 is longer than the settles in a save, so a settle() cannot stand in for the wait there.
+  it.each([20, 120])("a floor changed in the sheet, then removed, is what the next request sends, without a reload, when requests leave %i ms late", async (late) => {
+    const sent = watchTheWire(late);
+    await mount();
+    await untilSent(sent, OPENING);
+    await fetch("/api/jobs/search?salaryMin=1"); // a request this cell is not about: it must not matter here
+    await saveInTheSheet(saved(1200000, "2"));
+    await untilSent(sent, CHANGED);
+    await saveInTheSheet(saved(undefined, "3"));
+    await untilSent(sent, REMOVED);
+    expectChangedThenRemoved(sent);
+    expect(floor.save).not.toHaveBeenCalled();
+  });
+
+  it("the order check fails when the floor is removed first and changed after", async () => {
     const sent = watchTheWire();
     await mount();
-    await saveInTheSheet(saved(1200000, "2"));
-    await saveInTheSheet(saved(undefined, "3"));
-    expect(sent).toEqual([
-      "/api/jobs/recommended 800000 INR",
-      "/api/jobs/recommended 1200000 INR",
-      "/api/jobs/recommended no floor",
-    ]);
-    expect(floor.save).not.toHaveBeenCalled();
+    await untilSent(sent, OPENING);
+    await saveInTheSheet(saved(undefined, "2"));
+    await untilSent(sent, REMOVED);
+    await saveInTheSheet(saved(1200000, "3"));
+    await untilSent(sent, CHANGED);
+    expect(() => expectChangedThenRemoved(sent)).toThrow("the last request names no floor");
+  });
+
+  it("the wait for a request ends, and names the count it waited for", async () => {
+    await expect(untilSent([CHANGED], CHANGED, 2)).rejects.toThrow(`waited 2 seconds for 2 of "${CHANGED}"`);
   });
 });
 
