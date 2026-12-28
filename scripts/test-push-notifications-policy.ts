@@ -16,7 +16,9 @@ const adapter = fs.readFileSync("src/lib/notifications/webPush.ts", "utf8");
 const migration = fs.readFileSync("supabase/migrations/20261106i_push_subscriptions.sql", "utf8");
 
 check("doc marked INTERNAL", doc.includes("INTERNAL"));
-check("migration NOT APPLIED with record command", migration.includes("NOT APPLIED") && migration.includes("record-migration.cjs 20261106i_push_subscriptions"));
+// 2026-12-28: production has public.push_subscriptions and its indexes (SQL lane read). The header
+// said NOT APPLIED; it says APPLIED now. Asserts the header and its evidence line, not the stale claim.
+check("migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(migration) && /production evidence/.test(migration));
 check("migration has rollback", migration.includes("Rollback:") && migration.includes("DROP TABLE IF EXISTS public.push_subscriptions"));
 check("migration stores the Web Push keys", migration.includes("endpoint") && migration.includes("p256dh") && migration.includes("auth") && migration.includes("endpoint    text not null unique"));
 check("migration enables RLS with owner policies", migration.includes("enable row level security") && (migration.match(/create policy/g) || []).length >= 4);

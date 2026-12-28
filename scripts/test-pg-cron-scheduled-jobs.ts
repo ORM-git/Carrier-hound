@@ -19,7 +19,9 @@ const FILE = "20261108a_pg_cron_scheduled_jobs.sql";
 const sql = fs.readFileSync("supabase/migrations/" + FILE, "utf8");
 const code = sql.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n");
 
-check("header: NOT APPLIED and record-migration command", /STATUS: NOT APPLIED/.test(sql) && /record-migration\.cjs 20261108a_pg_cron_scheduled_jobs/.test(sql));
+// 2026-12-28: production has both pg_cron jobs at their exact schedules (SQL lane read). The header
+// said NOT APPLIED; it says APPLIED now. Asserts the header and its evidence line, not the stale claim.
+check("header: APPLIED with its production evidence", /Status:\s+APPLIED/.test(sql) && /production evidence/.test(sql));
 check("header: rollback block names both jobs", /ROLLBACK/.test(sql) && /purge-operational-logs-weekly/.test(sql) && /refresh-worldwide-counts-daily/.test(sql));
 check("enables pg_cron idempotently", /create\s+extension\s+if\s+not\s+exists\s+pg_cron/i.test(code));
 

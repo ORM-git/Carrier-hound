@@ -2,15 +2,22 @@
 -- Migration: 20261106h_soft_delete_tombstones.sql
 -- Status:    APPLIED - exact apply date not recorded.
 --            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
---            production evidence (function purge_soft_deleted_account_data exists). Its applied_at
---            is the backfill time, not the apply time.
+--            production evidence (public.purge_soft_deleted_account_data() exists, and
+--            public.deleted_account_tombstones exists with RLS and both of its indexes). Its
+--            applied_at is the backfill time, not the apply time.
+--            Every object this file declares is in production. Five of the ALTERs target tables
+--            production does not have - job_applications, search_alerts, user_roles, user_consents,
+--            ai_usage_ledger - and each is guarded by IF to_regclass(...) IS NOT NULL, so they are
+--            skipped by design; no migration in the tree creates those five. The absent columns are
+--            the file working as written, not the file falling short.
+--            Those five names also appear in src/lib/account/deleteHandler.ts as user tables to
+--            purge. Whether that list tolerates tables that do not exist is a separate question,
+--            and not one this header answers.
 --            Its checksum, sha256 629a9cec120e2c37e7844305a130ad415fcc60e0b7df61acbdc775dc440161d5,
 --            is this file's hash at backfill time. Correcting this header changed the file's
 --            sha256, so the two no longer match; the edit is comment-only and no executable line
 --            changed.
---            The earlier header said the file was not applied. The evidence above says otherwise,
---            so it was either written before the apply or never updated; either way it is wrong
---            now.
+--
 --
 -- Database rows #1 (Soft Deletes), #5 (Anonymization on delete),
 -- #26 (deleted_at tombstones).

@@ -2,7 +2,7 @@
  * Offline test for Backend sheet rank 98 (dedup of ingested jobs).
  * Covers: scripts/utils/crossSourceDedupe.ts behavior (fake Supabase), the
  * scripts/ingest.ts wiring, and static checks on migration
- * 20261107a_jobs_role_dedupe.sql (NOT APPLIED; live SQL behavior is unproven
+ * 20261107a_jobs_role_dedupe.sql (applied in part 2026-12-28; live SQL behavior is unproven
  * here - owner applies it and runs the dry-run function first).
  * Run: npx tsx scripts/test-cross-source-dedupe.ts
  */
@@ -124,7 +124,11 @@ async function main() {
   const mp = "supabase/migrations/20261107a_jobs_role_dedupe.sql";
   check("migration exists", fs.existsSync(mp));
   const sql = fs.readFileSync(mp, "utf8");
-  check("marked NOT APPLIED with record command", sql.includes("STATUS: NOT APPLIED") && sql.includes("record-migration.cjs 20261107a_jobs_role_dedupe"));
+  // 2026-12-28: production has jobs_slug(), jobs_role_key(), jobs_duplicate_roles and
+  // dedupe_jobs_by_role() (SQL lane read). The header used to say NOT APPLIED; it says APPLIED IN
+  // PART now, because jobs_role_key_active_idx is needed, was meant to be run by hand, and has not
+  // been run. This asserts the header and its evidence line rather than the stale claim.
+  check("migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(sql) && /production evidence/.test(sql));
   check("role key mirrors board-ingest roleKey (unspecified fallback)", /coalesce\(nullif\(p_location, ''\), 'unspecified'\)/.test(sql));
   check("slug and role key functions are IMMUTABLE", (sql.match(/IMMUTABLE/g) || []).length >= 2);
   check("plain non-unique partial expression index", /CREATE INDEX IF NOT EXISTS jobs_role_key_active_idx[\s\S]*WHERE is_active IS TRUE;/.test(sql) && !/CREATE UNIQUE INDEX[^;]*jobs_role_key/.test(sql));

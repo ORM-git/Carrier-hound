@@ -78,7 +78,9 @@ async function main() {
   const sql = fs.readFileSync("supabase/migrations/20261107d_row_version_optimistic_lock.sql", "utf8");
   const code = sql.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n");
   const tables = Object.keys(VERSIONED_TABLES);
-  check("migration: NOT APPLIED header + record-migration command", /STATUS: NOT APPLIED/.test(sql) && /record-migration\.cjs 20261107d_row_version_optimistic_lock/.test(sql));
+  // 2026-12-28: production has public.bump_row_version (SQL lane read). The header said NOT APPLIED;
+  // it says APPLIED now. Asserts the header and its evidence line, not the stale claim.
+  check("migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(sql) && /production evidence/.test(sql));
   check("migration: every helper table gets the column and a BEFORE UPDATE trigger", tables.every((t) => new RegExp(`ALTER TABLE public\\.${t}\\s+ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1`).test(code) && new RegExp(`create trigger trg_row_version_${t}\\s+before update on public\\.${t}`).test(code)));
   check("migration: no table outside the helper set is altered", (code.match(/ALTER TABLE public\.(\w+)/g) || []).length === tables.length);
   check("migration: trigger function bumps by exactly one, pinned search_path, revoked, service_role grant", /NEW\.row_version := OLD\.row_version \+ 1/.test(code) && /SET search_path = ''/.test(code) && /REVOKE ALL ON FUNCTION public\.bump_row_version\(\) FROM PUBLIC, anon, authenticated/.test(code) && /GRANT EXECUTE ON FUNCTION public\.bump_row_version\(\) TO service_role/.test(code));
