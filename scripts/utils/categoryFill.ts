@@ -85,15 +85,16 @@ export interface CategoryFillResult extends CategoryFillPlan {
 /**
  * Read a bounded page of unclassified active rows, classify them, and write.
  *
- * The frame is two populations in one query: rows with no category at all (the Python writer no longer sets one), and
- * rows that carry a value with no `category_source` - the 55,000 the old writer left behind. Measured 26 Dec: zero
- * active rows have a NULL category today, so without the second half of this predicate the legacy rows would never be
- * read and would only stop growing, never heal.
+ * The frame is `category IS NULL` and nothing else. It used to be two populations in one query - rows with no category,
+ * and rows carrying a value with no `category_source`. 28 Dec 2026: that second half is a re-derivation, not a fill.
+ * `planCategoryFill` classifies from the title and never reads the stored value, so a row that already carried a
+ * category had it replaced by a title-only answer - and the classifier runs with `tags: []`, so it is less informed
+ * than the writer that produced the original. On the 60 most recent unstamped rows, 15 of 60 (25%) would change
+ * category, which extrapolates to roughly 30,000 live rows. A repair that rewrites 30,000 categories is not a repair;
+ * it is a re-derivation, and it needs its own pre-check, sample and rollback. Until that card exists this pass fills
+ * only the rows that have nothing, and the 118,626 unstamped-but-valued rows are left exactly as they are.
  *
- * Oldest first: the legacy rows have been wrong longest, and a newest-first order would starve them behind the steady
- * trickle of new NULLs. The write is guarded by `category_source is null`, so a row classified between the read and
- * the write is never overwritten - the guard covers both populations, and it is the provenance, not the value, that
- * says whether this pass owns the row.
+ * The write guard is the same condition as the read, so a row classified between the two is never overwritten.
  */
 export async function fillMissingCategories(
   supabase: any,
@@ -103,7 +104,7 @@ export async function fillMissingCategories(
   const { data, error } = await supabase
     .from("jobs")
     .select("id, title")
-    .or("category.is.null,category_source.is.null")
+    .or("category.is.null")
     .eq("is_active", true)
     .not("title", "is", null)
     // Ordered by `id`, not `created_at`. 28 Dec 2026: the repair pass read oldest-first and the gateway killed it -
@@ -180,7 +181,7 @@ export async function fillCategoriesForRun(
   const { data, error } = await supabase
     .from("jobs")
     .select("id, title")
-    .or("category.is.null,category_source.is.null")
+    .or("category.is.null")
     .eq("is_active", true)
     .not("title", "is", null)
     .gte("created_at", since)
@@ -227,7 +228,7 @@ async function applyCategoryPlan(
             .from("jobs")
             .update({ category, category_source: "rules" })
             .in("id", chunk)
-            .or("category.is.null,category_source.is.null")
+            .or("category.is.null")
             .select("id"),
         { rows: chunk.length }
       );

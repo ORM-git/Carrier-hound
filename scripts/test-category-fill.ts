@@ -67,8 +67,8 @@ async function run() {
   check('the read is limited to the requested page', fake.log.limit === 5, fake.log);
   check('a smaller page than the default is honoured', (fake.log.limit ?? 0) < CATEGORY_FILL_DEFAULT_LIMIT, fake.log);
   check(
-    'the frame is both populations: no category, or a category with no provenance',
-    fake.log.frame === 'category.is.null,category_source.is.null',
+    'the frame is a null category and nothing else - a row with a value is not re-derived',
+    fake.log.frame === 'category.is.null',
     fake.log.frame
   );
   await fillMissingCategories(fake.client, { limit: 100000 });
@@ -193,6 +193,18 @@ async function run() {
     pythonWorkflow.includes('scripts/classify-run-rows.ts'),
     'no step in python-ingest.yml runs scripts/classify-run-rows.ts'
   );
+
+  // ---- 8b. The repair must not re-derive a category that exists -----------------------------------------
+  //
+  // 28 Dec 2026: 1,130 rows have no category, 119,756 have one with no provenance. The pass classified from the title
+  // and never read the stored value, so the second population would have had its category replaced by a title-only
+  // answer - 15 of the 60 most recent (25%) came out different on a sample. The frame is now the nulls only.
+  const guarded = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
+  await fillMissingCategories(guarded.client, { limit: 10 });
+  check('the repair write is guarded by the same null-only frame as its read', guarded.log.updateFrame === 'category.is.null', guarded.log.updateFrame);
+  const runGuard = makeFakeClient([{ id: 'p1', title: 'Registered Nurse - ICU' }]);
+  await fillCategoriesForRun(runGuard.client, { since: RUN_SINCE });
+  check('and the run fill carries the same guard, so neither can clobber a value', runGuard.log.updateFrame === 'category.is.null', runGuard.log.updateFrame);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
