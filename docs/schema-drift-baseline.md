@@ -205,7 +205,7 @@ job_pool_canary | v | not applied | 20261225f_jobs_pool_canary_view.sql
 job_pool_top_places | v | not applied | 20261225f_jobs_pool_canary_view.sql
 job_postings_public | v | not applied | 20261116b_ten_million_system_design_schema.sql
 jobs_duplicate_roles | v | live | 20261107a_jobs_role_dedupe.sql
-jobs_public | v | live | 20261225g_jobs_public_experience_columns.sql
+jobs_public | v | live | 20261228y_jobs_public_paid_city.sql
 worldwide_company_counts | m | live | 20261101_lock_scraper_metadata.sql
 ```
 
