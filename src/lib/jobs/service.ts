@@ -292,6 +292,13 @@ export interface GetJobsResult {
   hasNextPage?: boolean;
   isDegraded?: boolean;
   /**
+   * The caller aborted this request before it could answer (28 Dec 2026). Not a failure and not an answer: the page
+   * asked, then changed its mind - a filter change or a re-render replaced the request - so the previous page stays
+   * and nothing is recorded. Only an abort that is OURS is reported this way; a rejection while the caller's signal is
+   * still live came from somewhere else and keeps the failure path.
+   */
+  aborted?: boolean;
+  /**
    * A degraded answer that still carried rows: the list is real but wider than the reader's filters (the server
    * served its cheap corpus-wide fallback because the filtered query ran long). The page says so above the cards
    * instead of presenting a broader set as the reader's own feed.
@@ -523,6 +530,17 @@ export { capJobsPerCompany };
  * not get slower, so a 503 that already burned more than this is answered degraded instead of retried.
  */
 const SEARCH_503_RETRY_BUDGET_MS = 3000;
+
+// An abort is the caller changing its mind, so there is nothing to report and nothing to retry (28 Dec 2026). It is
+// deliberately NOT the degraded result: the page paints "couldn't load jobs" over rows that were fine for a failure,
+// and an abort is not a failure of the feed.
+const ABORTED_JOBS_RESULT: GetJobsResult = {
+  jobs: [],
+  totalCount: null,
+  nextCursor: null,
+  hasNextPage: false,
+  aborted: true,
+};
 
 const DEGRADED_JOBS_RESULT: GetJobsResult = {
   jobs: [],
@@ -1008,6 +1026,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               ? await withStallGuardRetry(options.signal, fetchRecommended)
               : await withStallGuard(options.signal, fetchRecommended);
           } catch {
+            // An abort is the caller changing its mind, not a failure of the feed (28 Dec 2026). A filter change or a
+            // re-render aborts the request it replaced; read as a failure it sent the page through a second dead
+            // attempt and then painted "couldn't load jobs" over a list that was fine. Only an abort that is OURS is
+            // treated this way: the caller's own signal is the one that fired. A rejection with that signal still live
+            // came from somewhere else, and that failure keeps today's path.
+            if (options.signal?.aborted) return { retryable: false, result: ABORTED_JOBS_RESULT };
             recRes = null;
           }
           if (!recRes) return { retryable: true };
@@ -1172,8 +1196,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // it keeps). It is not worth a second request: a pool that ran out of budget does not get cheaper because the
         // reader pressed Retry, and spending the press on it is what turned a slow pool into "couldn't load more".
         if (firstRecommended.degradedEmpty) return firstRecommended.degradedEmpty;
-        // A parent abort is the caller changing its mind: no retry, and no second request.
-        if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
+        // A parent abort is the caller changing its mind: no retry, no second request, and no failure to report.
+        if (options.signal?.aborted) return ABORTED_JOBS_RESULT;
         // Rate limited: wait out a short limit, and do not spend a second request on a long one.
         if (firstRecommended.rateLimited) {
           const wait = firstRecommended.retryAfterMs;
@@ -1186,7 +1210,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             return rateLimitedResult(wait);
           }
           if (typeof wait === "number") await waitFor(wait, options.signal);
-          if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
+          if (options.signal?.aborted) return ABORTED_JOBS_RESULT;
         }
         const secondRecommended = await attemptRecommended(false);
         if (!secondRecommended.retryable) return secondRecommended.result;
