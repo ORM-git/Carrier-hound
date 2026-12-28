@@ -15031,7 +15031,9 @@ end $$;
 -- Purpose:   touch_job_last_seen and merge_job_by_dedupe_priority are trigger functions that anon and authenticated
 --            could execute directly (2 Dec 2026 audit, block C). Trigger functions cannot be called as RPC, so the
 --            exposure was low, but nothing needs the grant.
--- Status:    ALREADY APPLIED on prod by the owner on 2 Dec 2026 (same statement). Idempotent: re-running changes nothing.
+-- Status:    APPLIED on prod 2026-12-24 12:04, and verified: before that the grant was still present, so the 2 Dec
+--            run recorded here did not land. Idempotent: re-running changes nothing. The function
+--            merge_job_by_dedupe_priority() still exists; dropping it is the owner's call (20261221c, 27 Dec batch).
 -- Effect:    Postgres checks EXECUTE only when a trigger is created, not when it fires, so writes to public.jobs keep
 --            working. Only functions that RETURN trigger are touched.
 -- Rollback:  GRANT EXECUTE ON FUNCTION public.touch_job_last_seen() TO PUBLIC, anon, authenticated;
