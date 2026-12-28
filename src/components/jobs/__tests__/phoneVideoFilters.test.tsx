@@ -219,3 +219,69 @@ describe("Owner-gated list filters (excludeTitle / includeCompany / excludeCompa
     }
   });
 });
+
+// The phone sheet had no salary floor at all (main, 28 Dec 2026, live build 24e84ca9f at 390px): the sheet opened on a
+// real phone offered job type, work model, country, city, level, date posted, excluded title, areas of interest and
+// company insights - and no salary. The ladder itself was already right and live in MobileFilterSheet, which is the
+// 640-1023px sheet, so a phone reader could not express a floor at all.
+describe("the phone sheet carries the salary floor", () => {
+  it("offers the reader's own currency bands and writes the same salaryMin the request carries", () => {
+    const { onApply } = setup({ ...base, countryCode: "IN" } as JobFilterValues);
+    fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
+    // The bands come from the shared module in the reader's currency: an INR floor, not a USD one.
+    expect(screen.getByText("Minimum Base Salary")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("₹8L+"));
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect(onApply).toHaveBeenCalledOnce();
+    expect((onApply.mock.calls[0][0] as JobFilterValues).salaryMin).toBe("800000");
+  });
+
+  it("names a saved floor in its own currency on the chip, not in dollars", () => {
+    // A floor set on the tablet sheet (or by an earlier phone session) shows on this sheet's chips. It used to print
+    // "USD 800,000+" for an INR floor; the chip now reads the same formatter the bands use.
+    const { container } = setup({ ...base, countryCode: "IN", salaryMin: "800000" } as JobFilterValues);
+    const chip = container.textContent || "";
+    expect(chip).toContain("₹8L+");
+    expect(chip, "an INR floor was printed in dollars").not.toContain("USD");
+  });
+
+  it("a reader who cannot use it gets the same locked row every other field draws", () => {
+    const onLockedFilterTap = vi.fn();
+    render(
+      <PhoneVideoFilters isOpen filters={base} onApply={vi.fn()} onClose={vi.fn()} isPro={false} onLockedFilterTap={onLockedFilterTap} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
+    const row = screen.getByLabelText("Minimum Base Salary: Pro feature");
+    fireEvent.click(row);
+    expect(onLockedFilterTap).toHaveBeenCalledWith("Minimum Base Salary");
+  });
+});
+
+// Row 205 on this surface (main, 28 Dec 2026): the sheet's Date posted group read the session's own value, so a saved
+// window the request was applying never reached it. Shown as the selected option only - not written into the draft.
+describe("the phone sheet shows the window the request applies", () => {
+  const open = (filters: Partial<JobFilterValues>, extra: Record<string, unknown> = {}) => {
+    const onApply = vi.fn();
+    render(<PhoneVideoFilters isOpen filters={{ ...base, ...filters }} onApply={onApply} onClose={vi.fn()} {...extra} />);
+    fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
+    return onApply;
+  };
+
+  it("selects the saved window when the session has none", () => {
+    open({ datePosted: "" }, { savedDateWindow: "3d" });
+    expect((screen.getByLabelText("Past 3 days") as HTMLInputElement).checked).toBe(true);
+    for (const label of ["Past 24 hours", "Past week", "Past month"]) expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("and does not turn it into a session filter on Update", () => {
+    const onApply = open({ datePosted: "" }, { savedDateWindow: "3d" });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect((onApply.mock.calls[0][0] as JobFilterValues).datePosted).toBe("");
+  });
+
+  it("a session choice still wins over it", () => {
+    open({ datePosted: "7d" }, { savedDateWindow: "3d" });
+    expect((screen.getByLabelText("Past week") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Past 3 days") as HTMLInputElement).checked).toBe(false);
+  });
+});

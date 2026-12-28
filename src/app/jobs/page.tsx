@@ -119,6 +119,8 @@ import {
 } from "@/lib/jobs/feedFailureReason";
 import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS, TIER_SETTLE_RACE_MS } from "@/lib/jobs/feedBootstrapGate";
+/** How far down the page a reader can be and still have the list replaced under them without losing their place. */
+const FEED_RECONCILE_TOP_PX = 120;
 
 /**
  * How long a short fallback page waits before it re-asks once, when the server named no wait of its own.
@@ -780,6 +782,17 @@ function JobsPageInner() {
   // usable list, and says what happened instead of offering a Retry that can never work.
   const [rejectedCategory, setRejectedCategory] = useState<string>("");
   const [retryNonce, setRetryNonce] = useState<number>(0);
+  // The session can land after page one was issued (28 Dec 2026: the first fetch no longer waits for the auth lock).
+  // These three refs make the reconcile happen once, and only for a reader the replace will not disturb.
+  const firstPageIssuedAsGuestRef = useRef(false);
+  const identityReconciledRef = useRef(false);
+  // The identity as it stands NOW, for the fetch to read when it is issued rather than as it was when the effect that
+  // issues it last ran (28 Dec 2026). The fetch effect is keyed on the feed's question, not on `user`, so its closure
+  // holds whatever `user` was at that render: a page whose identity landed while the feed gate was still closed then
+  // issued a signed-in request believing it was a guest one, and reconciled a page that needed no reconciling - a second
+  // full feed query for rows identical to the ones on screen. That is the shape
+  // `feedIdenticalReattemptExemption.test.tsx` > "does not re-ask the question that just succeeded" pins.
+  const userRef = useRef(user);
   // One automatic re-ask per filter key for a fallback that served less than a page. See the short-fallback block in
   // the first-page effect: a cold pool is exactly what the next request gets, so the re-ask is worth one timer, and
   // the key guard means a pool that stays cold can never turn it into a loop.
@@ -1757,6 +1770,13 @@ function JobsPageInner() {
         }
         hasUser = Boolean(u);
         if (!cancelled) setSessionResolved(true);
+        // The identity lands here, not after the preferences read (28 Dec 2026). `setUser` used to sit below the
+        // preferences await, which made the reader's identity hostage to a read that has nothing to do with it: page one
+        // went out with no identity whenever preferences were slow, and the landing then looked like a re-key of the
+        // same question. The two are different events and the page now holds them apart - the identity as soon as the
+        // auth read answers, the preferences when they answer. `accessContextReady` still waits for both: it is the
+        // signal that the context is settled, and the feed no longer depends on it.
+        if (!cancelled) setUser(u);
         if (!u) {
           // Nothing the request carries is still in flight. Open the gate now and let the profile read settle on
           // its own (it is drained so a rejection cannot surface as unhandled).
@@ -1831,7 +1851,6 @@ function JobsPageInner() {
           setIsProDefinitive(Boolean(answer?.isDefinitive));
         };
 
-        setUser(u);
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         hasResumeRowRef.current = Boolean(cp);
@@ -2170,10 +2189,35 @@ function JobsPageInner() {
       setFeedGateOpen(true);
       return;
     }
-    if (!sessionResolved) return;
+    // The bootstrap timer starts on mount, not once the session is known (28 Dec 2026). The session read takes the
+    // cross-tab refresh lock, and gating this timer on `sessionResolved` let a slow lock keep page one from being issued
+    // at all: 4 of 61 real /jobs sessions hit supabase_lock_timeout and one died inside 0.9s with the lock firing after
+    // the timeout. A page that fetches and reconciles when the session lands is a page; a page that waits for a lock is
+    // not. The fetch itself already carries whatever identity the context has when it runs.
     const timer = setTimeout(() => setFeedGateOpen(true), FEED_BOOTSTRAP_GATE_MS);
     return () => clearTimeout(timer);
-  }, [accessContextReady, sessionResolved, feedGateOpen]);
+  }, [accessContextReady, feedGateOpen]);
+
+  // Keep `userRef` ahead of every read of it: declared before the fetch effect, so on the commit where the identity
+  // lands this runs first and the fetch that follows in the same commit already sees it.
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  // The reconcile (28 Dec 2026). The first fetch no longer waits for the session, so a signed-in reader can be holding a
+  // guest page - masked companies, no personalisation - the moment the identity lands. Re-issue the feed once, and only
+  // while the reader has not started reading: a replace under a scrolled reader jumps the list and loses their place,
+  // which is the worse of the two failures. A scrolled reader keeps the page they are reading, and the identity lands on
+  // their next fetch.
+  useEffect(() => {
+    if (!user) return;
+    if (!firstPageIssuedAsGuestRef.current) return;
+    if (identityReconciledRef.current) return;
+    identityReconciledRef.current = true;
+    const scrolled = typeof window !== "undefined" ? window.scrollY : 0;
+    if (scrolled > FEED_RECONCILE_TOP_PX) return;
+    setRetryNonce((n) => n + 1);
+  }, [user]);
 
   // Owner, 20 Dec 2026: "back to jobs me tap hoga to /jobs me jahan tap kiya tha wahan aana chahiye". The feed saves
   // itself on the way out - one cleanup rather than a call at every exit - and the back control's link carries
@@ -2440,6 +2484,11 @@ function JobsPageInner() {
     hasNextPageRef.current = false;
 
     const startedAt = Date.now();
+    // Whether THIS page is a guest page, read from the identity as it stands when the request goes out. Not `!user`:
+    // this closure's `user` is from the render that last ran this effect, and the identity can land between that render
+    // and this line - which made a signed-in request look like a guest one and bought a second full query for the same
+    // rows (see `userRef`).
+    firstPageIssuedAsGuestRef.current = !userRef.current;
     setFeedRequestStartedAt(startedAt);
     getLiveJobs({
       page: 1,
@@ -2476,6 +2525,15 @@ function JobsPageInner() {
       signal: firstPage.signal,
     })
       .then((res) => {
+        // A request the page itself abandoned is not an answer (28 Dec 2026). The abort came from here - a filter change
+        // or a re-render replaced this request - so the previous page stays, nothing is recorded, and no failure is
+        // painted over rows that were fine. The newer request owns the screen from here.
+        // The early return leaves `loadingJobs` alone on purpose, and this is the assumption it rests on (28 Dec 2026):
+        // an abort always comes from the effect that immediately re-issues - a filter change, a re-render, or unmount -
+        // so the replacement attempt owns the flag and clears it when it answers. Anything that ever aborts WITHOUT
+        // issuing a replacement must clear `loadingJobs` itself, or the page sits on a spinner for ever, which gets
+        // reported as "the site is broken" and takes a day to find.
+        if (res.aborted) return;
         // Row 250: a press on Try again that fails must not take the list away. "No positions" is not its answer.
         const failed = res.jobs.length === 0 && Boolean(res.isDegraded || (res.error && res.error !== "unknown-category" && res.error !== "forbidden"));
         if (isCurrentAttempt() && failed && keptRowsAnswerThisQuestion) {
@@ -4441,8 +4499,14 @@ function JobsPageInner() {
     const all = savedControlDisplay(preferences);
     const out: Partial<Record<SavedControlKey, string>> = {};
     for (const k of SAVED_CONTROL_KEYS) if (all[k] && !dismissedSaved.includes(k)) out[k] = all[k];
+    // Row 205: every other key here ranks, so showing it cannot mislead about what the list contains. The date window
+    // FILTERS (the request applies the stricter of the bar's choice and the saved one), so the control gets the window
+    // the request actually applies - the same value the Current filters panel prints - and gets nothing when the
+    // request applies none (browse tab, or the constraint flag off). The saved row alone is not that value.
+    if (appliedDateWindow.fromSaved) out.datePosted = appliedDateWindow.window;
+    else delete out.datePosted;
     return out;
-  }, [user, preferences, activeTab, dismissedSaved]);
+  }, [user, preferences, activeTab, dismissedSaved, appliedDateWindow.fromSaved, appliedDateWindow.window]);
 
   // Saved preferences are filters now (owner, 11 Dec 15:16), so an empty list can be their doing. When it is,
   // the page must name what narrowed it instead of saying "No positions currently found": that sentence tells
@@ -5064,7 +5128,7 @@ function JobsPageInner() {
                   categoryTier={categoryTier}
                   salaryCurrency={salaryFloorCurrency}
                   onLockedFilterTap={handleLockedFilterTap}
-                />
+                  />
 
                 <AllFiltersDrawer
                   isOpen={allFiltersDrawerOpen && !isPhone}
@@ -5078,6 +5142,7 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   salaryCurrency={salaryFloorCurrency}
+                  savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode) }}
                   categoryTier={categoryTier}
@@ -5132,6 +5197,10 @@ function JobsPageInner() {
                   // is where they are set. `user` alone is not evidence of a guest (see hasStoredSession): a cold
                   // navigation can answer null for a signed-in reader, and the line must not flip while it does.
                   signedIn={Boolean(user) || hasStoredSession()}
+                  // The same currency the tablet sheet takes (main, 28 Dec 2026): the phone sheet had no salary floor
+                  // at all, so the bands had nothing to be expressed in.
+                  salaryCurrency={salaryFloorCurrency}
+                savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}
@@ -5856,7 +5925,17 @@ function JobsPageInner() {
 
                   <section className="space-y-1.5 text-xs text-[#475569]" aria-labelledby="listing-help-title">
                     <h3 id="listing-help-title" className="font-bold text-sm text-[#0F172A]">Using this list</h3>
-                    <p>Use All Filters to narrow by location, job type and work model.</p>
+                    {/* The summary names only what THIS reader can use. For a Free or demo session the drawer's
+                        location, job type and work model controls are locked (filtersLocked below), so the old sentence
+                        pointed a reader at three controls they could not touch - in the one place on the page meant to
+                        help them narrow a list that is too wide. The two sentences are written out separately rather
+                        than one string behind a conditional, so the next person adding a filter edits a sentence a
+                        reader can actually see. Which filters are locked is a product decision and is untouched here. */}
+                    {isPro && !demo ? (
+                      <p>Use All Filters to narrow by location, job type and work model.</p>
+                    ) : (
+                      <p>Narrow this list by category, the city box or a search term.</p>
+                    )}
                     <p>Open a job to read its listed requirements before you apply.</p>
                   </section>
                 </div>

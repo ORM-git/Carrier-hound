@@ -126,6 +126,14 @@ interface AllFiltersDrawerProps {
   categoryTier?: CategoryTier;
   /** The request's salary-floor currency, so the drawer's salary chip prints the same reading as the chip and the row. */
   salaryCurrency?: string | null;
+  /**
+   * The date window the REQUEST applies when the session has none - the reader's saved one (main, 28 Dec 2026, the
+   * same fix as the desktop bar's row 205). The drawer's draft is the session's own value, which the saved window
+   * never writes, so a saved "Past 3 days" left this control reading "Any time" over a filtered list. Shown as the
+   * selected option only: it is not written into the draft, so it is not counted, not sent, and Confirm cannot turn
+   * it into a session filter.
+   */
+  savedDateWindow?: string;
 }
 
 export default function AllFiltersDrawer({
@@ -148,6 +156,7 @@ export default function AllFiltersDrawer({
   savedFallback,
   categoryTier,
   salaryCurrency,
+  savedDateWindow = "",
 }: AllFiltersDrawerProps) {
   // An explicit choice always wins; the saved country fills the control only when the reader has not set one.
   const seedDraft = (f: JobFilterValues): JobFilterValues => ({
@@ -927,7 +936,7 @@ export default function AllFiltersDrawer({
                       <input
                         type="radio"
                         name="af-date-posted"
-                        checked={draft.datePosted === item.id}
+                        checked={(draft.datePosted || savedDateWindow) === item.id}
                         onChange={() => setDraft((p) => ({ ...p, datePosted: item.id }))}
                         className="w-[18px] h-[18px] accent-[#1C41BA] cursor-pointer"
                       />

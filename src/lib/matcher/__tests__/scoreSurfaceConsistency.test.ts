@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { clampMatchScore, displayMatchScore, displaySumScore, scoreInputRevision } from "@/lib/matcher/scoring";
+import { sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { reconcileFeedWithDetail, scoreRevisionCheck } from "@/lib/matcher/scoreCache";
 import { getFlagDefinition } from "@/lib/flags/flags";
 import { getMatchThresholdLabel, panelOverallScore } from "@/components/dashboard/WhyMatchPanel";
@@ -104,20 +105,54 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     expect(scoreInputRevision(row, true, t)).toContain(".p.");
   });
 
-  it("search list and Pro detail call the same score and revision functions at one reference instant", () => {
-    const search = src("src/app/api/jobs/search/route.ts"), pro = src("src/app/api/jobs/pro/route.ts");
-    // 21 Dec 2026 (#3068): the revision is now stamped only where the row carries a score, so the literal this check
-    // used to look for no longer exists. The property it guards is unchanged - one number and one revision from the
-    // same inputs at one instant - so the assertion follows the call site: whitespace is flattened and the gate itself
-    // is what has to be there, on both routes. Dropping the check would have made this file pass by checking nothing.
+  it("search list and Pro detail print one number from one instant, proven by calling their functions", () => {
+    // Main, 28 Dec: this cell used to pin the exact text of the route's score stamps, and a dedupe in the search payload
+    // map - one score per row instead of two - broke it while the property it names was untouched. A substring cannot
+    // prove "one number at one instant": two surfaces can both contain a string and still compute at different instants,
+    // and a renamed variable proves nothing at all. So the property is proven by CALLING the functions the two surfaces
+    // call, and the source half is narrowed to the two things text can actually show - one reference instant per
+    // request, and one computed value feeding both the number and its revision.
+    const answers = {
+      roles: ["Backend Engineer"],
+      resumeProfile: { jobTitles: ["Backend Engineer"], skills: ["Go", "Postgres"], yearsOfExperience: 4 },
+    } as any;
+    // The list prints sharedDisplayScore; the Pro detail composes sharedRawScore with displaySumScore. At one instant
+    // those are the same number, and this equality is what a reader sees when a card and a detail disagree. Two rows,
+    // because one is not enough: a row that scores above the floor maps to itself, so the equality would hold for an
+    // implementation that never applied the display transform at all.
+    const fixtures: Array<[string, any]> = [
+      ["a row that scores above the floor", row],
+      ["a row that shares nothing with the resume, where the transform moves the number", { ...row, title: "Warehouse Operative", category: "logistics", skills: [], description: "" }],
+    ];
+    for (const [name, candidate] of fixtures) {
+      const listNumber = sharedDisplayScore(candidate, answers, true, t);
+      const raw = sharedRawScore(candidate, answers, true, t);
+      // A fixture that produces no number would pass this cell while proving nothing, so the number is asserted first.
+      expect(listNumber, name).not.toBeNull();
+      expect(listNumber, name).toBe(raw == null ? null : displaySumScore(raw));
+    }
+    // The teeth: the second fixture's raw score is not its own display value, so the equality above can fail. Without
+    // this line the loop is satisfied by any implementation that returns the raw number unchanged.
+    const zeroRaw = sharedRawScore(fixtures[1][1], answers, true, t) as number;
+    expect(zeroRaw).not.toBe(displaySumScore(zeroRaw));
+    // The revision both surfaces stamp is a function of the row and that same instant, so two surfaces at one instant
+    // cannot describe two different computations.
+    expect(scoreInputRevision(row, true, t)).toBe(scoreInputRevision({ ...row }, true, t));
+
     const flat = (t: string) => t.replace(/\s+/g, " ");
-    // Two sites in this route, and both are asserted: the single/detail branch, whose row is `jobRow` and whose lane
-    // comes from `isPro`, and the widened Pro row, which takes the one-line form. The first version of this assertion
-    // named a shape the route no longer had, which is exactly the brittleness the comment below warns about - the fix
-    // is to follow every call site, not to loosen the check.
-    expect(flat(search)).toContain("scoreRevision: (isPro || userId) && sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) !== null ? scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers) : null,");
-    expect(flat(search)).toContain("scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
-    expect(flat(search)).toContain("matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,");
+    const search = flat(src("src/app/api/jobs/search/route.ts"));
+    // One reference instant per request. A second `Date.now()` beside a stamp is the defect this file exists to catch,
+    // and it is invisible to a substring check.
+    expect(search.match(/scoredAt = Date\.now\(\)/g) ?? []).toHaveLength(1);
+    // The widened row's number and its revision come from ONE computation (28 Dec): the same value stamps both fields,
+    // so the pair cannot sit either side of an instant. This is the shape the old pins could not tell apart from two
+    // calls that happened to be present.
+    expect(search).toContain("const rowScore = isPro || userId ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null;");
+    expect(search).toContain("matchScore: rowScore,");
+    expect(search).toContain("scoreRevision: rowScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    // The single/detail branch keeps its own pair, on the same instant variable and the same lane.
+    expect(search).toContain("scoreRevision: (isPro || userId) && sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) !== null ? scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers) : null,");
+    const pro = src("src/app/api/jobs/pro/route.ts");
     // Score issue, 25 Dec 2026: the detail scores the resolved body (`scoredRow`), as both list branches do.
     expect(flat(pro)).toContain("scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(scoredRow, true, scoredAt, displayAnswers),");
     expect(flat(pro)).toContain("...scoreFields,");

@@ -1214,8 +1214,10 @@ async function runTests() {
         if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
         if (u.startsWith('https://api.lever.co/v0/postings/')) {
           leverCalls++;
-          const skip = Number(new URL(u).searchParams.get('skip') || '0');
-          const page = Array.from({ length: 100 }, (_, i) => ({ id: `lev-${skip + i}`, text: `Job ${skip + i}`, hostedUrl: `https://jobs.lever.co/acme/lev-${skip + i}` }));
+          const params = new URL(u).searchParams;
+          const skip = Number(params.get('skip') || '0');
+          const limit = Number(params.get('limit') || '100');
+          const page = Array.from({ length: limit }, (_, i) => ({ id: `lev-${skip + i}`, text: `Job ${skip + i}`, hostedUrl: `https://jobs.lever.co/acme/lev-${skip + i}` }));
           return new Response(JSON.stringify(page), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         return new Response('not mocked', { status: 404 });
@@ -1224,10 +1226,45 @@ async function runTests() {
       lev.pageCeiling = 3;
       const levCtx: any = {};
       const levJobs = await lev.fetchJobs({ id: 'acme', name: 'Acme (Lever)', type: 'lever' as any, target: 'acme', enabled: false }, levCtx);
-      assert(levJobs.length === 300 && leverCalls >= 3, 'lever: the ceiling bounds the walk at 3 full pages', [levJobs.length, leverCalls]);
+      assert(levJobs.length === 3000 && leverCalls >= 3, 'lever: the ceiling bounds the walk at 3 full pages of the page size it asks for', [levJobs.length, leverCalls]);
       assert(!!levCtx.report && levCtx.report.pages[levCtx.report.pages.length - 1].status === 'error', 'lever: a board stopped at the ceiling is recorded as an error page', levCtx.report);
       const levVerdict = evaluateBoardCompleteness({ pages: levCtx.report.pages, reportedTotal: levCtx.report.reportedTotal, mappedJobs: levJobs.length });
       assert(levVerdict.complete === false && levVerdict.reason === 'page_error', 'lever: a truncated board is never complete', levVerdict);
+
+      // (c2) lever: the page size is what decides whether a real board fits the per-source budget. `lever:tsmg` lists
+      // 4,688 postings, measured live on 28 Dec 2026; at the old limit of 100 that is 47 paced pages and the board
+      // never finished inside the 60s timeout, which is why every fire recorded a page-0 error and nothing else.
+      const TSMG_TOTAL = 4688;
+      let tsmgCalls = 0;
+      const tsmgSkips: number[] = [];
+      globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+        const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+        if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+        if (u.startsWith('https://api.lever.co/v0/postings/')) {
+          tsmgCalls++;
+          const params = new URL(u).searchParams;
+          const skip = Number(params.get('skip') || '0');
+          const limit = Number(params.get('limit') || '100');
+          tsmgSkips.push(skip);
+          const n = Math.max(0, Math.min(limit, TSMG_TOTAL - skip));
+          const page = Array.from({ length: n }, (_, i) => ({ id: `tsmg-${skip + i}`, text: `Job ${skip + i}`, hostedUrl: `https://jobs.lever.co/tsmg/tsmg-${skip + i}` }));
+          return new Response(JSON.stringify(page), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('not mocked', { status: 404 });
+      };
+      const tsmg = new LeverAdapter();
+      const tsmgCtx: any = {};
+      const tsmgJobs = await tsmg.fetchJobs({ id: 'tsmg', name: 'TSMG (Lever)', type: 'lever' as any, target: 'tsmg', enabled: false }, tsmgCtx);
+      assert(tsmgJobs.length === TSMG_TOTAL, 'lever: a 4,688-posting board is walked in full', tsmgJobs.length);
+      assert(tsmgCalls === 5, 'lever: and in 5 requests, not 47, so it fits the per-source budget', { tsmgCalls, tsmgSkips });
+      assert(tsmgSkips.join(',') === '0,1000,2000,3000,4000', 'lever: paging steps by the page size it asks for', tsmgSkips);
+      // The adapter publishes its page log only when the CEILING stopped the walk, so a full read of a big board
+      // records no page evidence at all and the ingest falls back to one aggregate page with no total. That is why a
+      // 4,688-posting board that reads perfectly still records `total_unknown` and stays shielded from expiry, which is
+      // the conservative outcome and also the reason the timed-out fires had nothing in them but a page-0 error.
+      assert(tsmgCtx.report === undefined, 'lever: a full read publishes no page evidence, only the ceiling path does', tsmgCtx.report);
+      const tsmgVerdict = evaluateBoardCompleteness({ pages: [{ index: 0, status: 'ok', httpStatus: null, jobsReturned: tsmgJobs.length }], reportedTotal: null, mappedJobs: tsmgJobs.length });
+      assert(tsmgVerdict.complete === false && tsmgVerdict.reason === 'total_unknown', 'lever: no provider total, so the read still never certifies complete', tsmgVerdict);
 
       // (d) rippling: totalPages names a board bigger than the ceiling, and the run stops as soon as it knows.
       let rpCalls = 0;

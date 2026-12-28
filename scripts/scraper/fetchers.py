@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import math
 import os
 import random
@@ -144,6 +144,74 @@ def _resolve_named_zone(raw: str) -> str | None:
     return f"{raw[: match.start(1)].rstrip()}{offset}"
 
 
+# Workday CXS states a RELATIVE posting age, not a date: `postedOn` is "Posted Today", "Posted Yesterday",
+# "Posted 3 Days Ago" or "Posted 30+ Days Ago" (28 Dec 2026, measured against the live CXS endpoint). The row build
+# hardcoded posted_at=None and never read the field, which is why 98.3% of 7,026 workday rows carried no date.
+#
+# Only the exact ages convert. "Posted 30+ Days Ago" is a FLOOR, not a date - it says the posting is at least 30 days
+# old and cannot say how old - so it stays null. A guessed date is worse than no date: it would enter the feed as a
+# real posting time and be wrong by an unknown amount, and the feed orders by this column.
+_WORKDAY_POSTED_ON = re.compile(r"^posted\s+(?:(?P<today>today)|(?P<yesterday>yesterday)|(?P<days>\d+)\s+days?\s+ago)$", re.I)
+
+
+def _parse_workday_posted_on(raw: Any, now_iso: str | None = None) -> str | None:
+    """The date a relative `postedOn` states, as midnight UTC, or None when it states no exact date."""
+    if not isinstance(raw, str):
+        return None
+    m = _WORKDAY_POSTED_ON.match(raw.strip())
+    if not m:
+        return None
+    clock = now_iso or _iso_now()
+    try:
+        base = datetime.fromisoformat(clock.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if base.tzinfo is None:
+        base = base.replace(tzinfo=timezone.utc)
+    days = 0 if m.group("today") else 1 if m.group("yesterday") else int(m.group("days"))
+    day = (base.astimezone(timezone.utc) - timedelta(days=days)).date()
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).isoformat()
+
+
+_MONTH_NAMES: dict[str, int] = {
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
+    "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "jun": 6, "jul": 7, "aug": 8,
+    "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+# A stated calendar date with the month written out: "December 28, 2026", "Dec 28, 2026", "28 December 2026",
+# "28 Dec 2026". Amazon's jobs API sends exactly the first of these and it is a complete date - day, month and year -
+# so refusing it was never a judgement about the value, only about the parser (28 Dec 2026: 6,372 active rows had no
+# posted_at for this reason alone, and every amazon fire added more).
+_NAMED_MONTH_DATE = re.compile(
+    r"^(?:(?P<day1>\d{1,2})\s+(?P<month1>[A-Za-z]{3,9})\s*,?\s+(?P<year1>\d{4})"
+    r"|(?P<month2>[A-Za-z]{3,9})\s+(?P<day2>\d{1,2})\s*,\s*(?P<year2>\d{4}))$"
+)
+
+
+def _parse_named_month_date(raw: str) -> datetime | None:
+    """A date with the month spelled out, as midnight UTC. Anything less than a full date stays unknown.
+
+    Deliberately strict: no partial dates ("December 2026", "28 December"), no relative strings ("Posted Today",
+    "Posted 30+ Days Ago" - a floor is not a date), no out-of-range day, no extra words. A wrong date is worse than
+    a null one, and the null is what the feed already treats as "unknown".
+    """
+    m = _NAMED_MONTH_DATE.match(raw.strip())
+    if not m:
+        return None
+    month_name = (m.group("month1") or m.group("month2") or "").lower()
+    day_text = m.group("day1") or m.group("day2") or ""
+    year_text = m.group("year1") or m.group("year2") or ""
+    month = _MONTH_NAMES.get(month_name)
+    if month is None or not day_text or not year_text:
+        return None
+    try:
+        return datetime(int(year_text), month, int(day_text), tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
 def _normalize_iso_date(raw: Any, *, missing_as_now: bool = False) -> str | None:
     # A missing/invalid source date stays unknown (None): ingestion time is not a posting date (#38).
     if raw is None or raw == "" or isinstance(raw, bool):
@@ -170,6 +238,10 @@ def _normalize_iso_date(raw: Any, *, missing_as_now: bool = False) -> str | None
             # unknown abbreviation, and any format fromisoformat still cannot read, stays null: never guessed.
             rewritten = _resolve_named_zone(s)
             if rewritten is None:
+                # A month written out with a full day and year is a stated date, not an invalid one (28 Dec 2026).
+                named = _parse_named_month_date(s)
+                if named is not None:
+                    return named.isoformat()
                 return _iso_now() if missing_as_now else None
             try:
                 dt = datetime.fromisoformat(rewritten)
@@ -1296,7 +1368,9 @@ async def fetch_workday_cxs(
                         # used to store is not a description and passed every 60-character body gate.
                         description_raw=body,
                         description_fallback=False,
-                        posted_at=None,
+                        # `postedOn` is a relative age, not a date: Today/Yesterday/N Days Ago convert exactly,
+                        # and "Posted 30+ Days Ago" stays null because a floor is not a date (28 Dec 2026).
+                        posted_at=_parse_workday_posted_on(item.get("postedOn")),
                         source_layer="layer2",
                         source_priority=1,
                     )

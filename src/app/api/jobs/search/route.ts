@@ -31,7 +31,7 @@ import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationCl
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import {
   cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
-import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { salaryForDisplay } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
@@ -41,6 +41,7 @@ import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 // about the same request (see the module header).
 import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
+import { limiterMarkMs } from "@/lib/jobs/limiterMark";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { canonicalJobFunctionNames } from "@/lib/jobs/jobFunctionTaxonomy";
@@ -73,7 +74,7 @@ import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/li
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, unknownWorkModelToken, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { rankByCompany } from "@/lib/jobs/companyOrder";
-import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
+import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts, LEGACY_FIELDS } from "@/lib/jobs/searchFts";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
@@ -176,7 +177,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -186,6 +187,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   // not see, because it is not a list query (21 Dec: a warm one-row page spent 1.4s in the route, of which the list
   // query was 0.7s, and nothing said where the rest went). Diagnostic only - nothing branches on it.
   if (dbTiming.rateLimitMs === undefined) dbTiming.rateLimitMs = 0;
+  // A run that never reads the limiter - a revalidation, the legacy in-process limiter, a load-test caller - still emits
+  // `ratelimit;dur=0`, and a bare zero there reads as an instant limiter. `none` says what is true instead: no read
+  // happened, so there is no measurement to report (28 Dec).
+  if (dbTiming.limiterBasis === undefined) dbTiming.limiterBasis = "none";
+  // The limiter's mark is computed where it is read, after the await below, and not here: a snapshot taken at handler
+  // entry reports the wait whenever the call settles during that await, which is a worse fact than the one sitting
+  // there a few lines later. Nothing about it lies, but the point of the mark is to report the best truth it has at the
+  // moment it is read (28 Dec).
   if (dbTiming.dbQueries === undefined) dbTiming.dbQueries = 0;
   const withDbTiming = async <T,>(pending: T): Promise<Awaited<T>> => {
     const stop = startTiming();
@@ -218,11 +227,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // The promise the caller already started (the flag read is running under it), or one started here for a caller
       // that has none. Either way this is the only place the verdict is read, and it is read before the scan.
       const ipLimit = await (opts.limiterPromise ?? startSearchIpLimit(req));
+      // After the await, not at entry: a limiter that settled during it reports its call, and one that has not settled
+      // still says `wait` rather than reporting a number it did not measure (28 Dec).
+      const limiterMark = limiterMarkMs(opts.limiterCall, opts.limiterStartedAt);
+      // With a shared promise the mark's basis is whichever the record supports; with none to share, the mark is this
+      // call's own elapsed time, so its basis is the call itself.
+      dbTiming.limiterBasis = opts.limiterPromise ? limiterMark.basis : "call";
       // The mark is the limiter's own cost, not what was left of it here: with the promise started above, the await returns
       // in a few milliseconds while the round trip took hundreds, and a mark reporting the remainder would say the limiter
       // is cheap exactly when the overlap works (21 Dec, measured on 9548a28974b0 before this line existed).
       dbTiming.rateLimitMs = (dbTiming.rateLimitMs ?? 0)
-        + (opts.limiterPromise && opts.limiterStartedAt ? Date.now() - opts.limiterStartedAt : stopRateLimit());
+        + (opts.limiterPromise ? limiterMark.ms : stopRateLimit());
 
       if (!ipLimit.allowed) {
         return NextResponse.json(
@@ -334,9 +349,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // recommended route had one, and this is the route with the measured cold-read 503s - so the one span nobody could
     // see sat on the route where the failures were. One duration per PostgREST call, in the order the calls were made;
     // `net1` against `db` separates a TLS handshake from a cold plan and page cache.
-    const netDurations: number[] = [];
+    // One entry per PostgREST/GoTrue call, with the name of what it read (28 Dec 2026). The marks used to be bare
+    // durations: `net1..net10` on a signed-in cache hit, ten calls and no way to say which was which. The label comes from
+    // the URL the client built, so every call is named even when its call site knows nothing about this instrument.
+    const netDurations: Array<{ ms: number; label: string }> = [];
     dbTiming.net = netDurations;
-    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number) => netDurations.push(ms) });
+    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number, label?: string) => netDurations.push({ ms, label: label ?? "other" }) });
     debugMark(opts.debug, "t_client_created", Date.now() - clientStartedAt);
 
     const hasServiceKey = Boolean(
@@ -405,8 +423,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // The preferences read is deliberately NOT settled on its own. Today a preferences read that rejects reaches
           // the catch below and marks the entitlement unknown, while one that resolves with an error object is
           // swallowed; running it inside this Promise.all keeps both of those behaviours exactly as they are.
+          // The OrNull reader (28 Dec 2026): `getServerEntitlement` is fail-closed, so a subscriptions read that ERRORED
+          // - or missing service credentials - came back as Free and a paying reader was served the masked rows with
+          // nothing said. `entitlementUnknown` is the state this route already has for exactly this ("the request
+          // carried a session, so 'not Pro' is a claim about the reader that this path cannot make"); a failed read now
+          // reaches it instead of quietly landing in the Free branch.
           const [entitlement, prefsResult, resumeProfile] = await Promise.all([
-            getServerEntitlement(user.id),
+            getServerEntitlementOrNull(user.id),
             supabaseAdmin
               .from("user_preferences")
               .select(prefsSelect)
@@ -415,6 +438,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             resumePromise,
           ]);
           isPro = Boolean(entitlement?.isPro);
+          if (entitlement === null) entitlementUnknown = true;
           const { data: prefs, error: prefsErr } = (prefsResult ?? {}) as { data: any; error: any };
           // Hand it over only when the read actually succeeded. A failed read must keep today's behaviour, where the
           // builder makes its own attempt, rather than being papered over with an empty row.
@@ -741,7 +765,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         matchScore: (isPro || userId) ? sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) : null,
         matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(jobRow, displayAnswers, isPro, scoredAt) : null,
         skills: isPro ? (jobRow.skills || []) : [],
-        postedAt: jobRow.posted_at || jobRow.created_at,
+        postedAt: jobRow.posted_at ?? null,
         firstSeenAt: jobRow.first_seen_at ?? null,
         isExpired: isInactive,
         status: isInactive ? "expired" : (jobRow.status || "active"),
@@ -1550,7 +1574,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // the description identity oracle, privacyIdentityMatrix F2).
         const legacyOr = (term: string) =>
           isPro
-            ? `title.ilike.%${term}%,company.ilike.%${term}%,location.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`
+            // One field list with the FTS clause above (28 Dec 2026). This fallback used to OR `category` and
+            // `description` too, and neither column has an index: a branch with no index means the planner cannot
+            // build a BitmapOr across the clause, so it falls back to filtering every active row while its estimate
+            // (153 matches) makes the ordered walk look cheap. Measured on production: 'kubernetes' plans as a
+            // BitmapOr over the vector and the three trigram indexes at cost 1,805 on the indexed field list, and as
+            // a walk of the whole posted_at index on this one. The normal Pro path (ftsOrClause) already matches
+            // these three fields only, so the fallback now matches the path it stands in for instead of being both
+            // slower and wider than it. Nothing is lost that a working Pro search returns today: description is
+            // matched as lexemes through search_vector, and category is not matched on the FTS path at all.
+            ? LEGACY_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(",")
             : `title.ilike.%${term}%,location.ilike.%${term}%`;
         if (isPro && shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length + (industryActive ? 1 : 0), ftsDisabled })) {
           // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate
@@ -1704,6 +1737,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // skipped. Hyphens, never colons: the Server-Timing serializer strips anything outside [A-Za-z0-9 _.-] from a desc,
     // so `skipped:session` reached the wire as `skippedsession` on the first run. A cache whose writes all fail and a cache whose keys never match both used to read as "miss" from the
     // outside, and nothing on the wire could tell them apart.
+    // Everything the handler did before it reached the rows cache, as one number (28 Dec). `handler` starts at this
+    // same clock but wraps the whole run, and every other mark begins after this point, so without this span the work
+    // between handler entry and the cache read - params, the display answers read, prefs, the session binding - is
+    // inside `handler` and outside every other mark. Measured from the handler's own clock, so it is a little smaller
+    // than `handler` by the cost of getting into the handler at all.
+    dbTiming.precacheMs = Date.now() - handlerStartedAt;
     const rowsCacheStarted = Date.now();
     let rowsCache: Awaited<ReturnType<typeof signedInRowsCache>>;
     if (sessionServed !== null) {
@@ -2152,7 +2191,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // and this gate changes nothing.
       const idFirstPage =
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
-        !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead &&
+        !excludedSkillKeys.length && !industryActive && !sessionRead &&
         hasActiveFilter;
       const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
         // Timed like every other statement on this route (22 Dec). Until the id-first gate this branch only ran with the
@@ -2920,6 +2959,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // the session, so it costs one in-memory sort and no extra scan; page 1 then fetches its ids by primary key.
     // Session page 1: freeze the membership (page 1's rows as served, then the rest of the same query).
     let sessionOpened: OpenedSearchSession | null = null;
+    // The page-1 ordering step's own wall time (28 Dec). Two list queries can run here on a request whose rows came
+    // from the cache, so the region needs a name: without it those reads are visible only as part of `db`, and a cache
+    // hit that reads the database looks like a cache hit that did not. The mark covers the whole chain below, including
+    // the single-page re-rank when no session is opened, because both arms are the same step.
+    const sessionStartedAt = Date.now();
     if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
       try {
         const memberCols = `id, company_id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}${needsSkillsForExclusion ? ", skills" : ""}`;
@@ -2965,6 +3009,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // should.
       rows = rankByCompany(rows as any[]);
     }
+    dbTiming.sessionMs = Date.now() - sessionStartedAt;
 
     // The cursor is the row the SORT ends on, not the row the display ends on (22 Dec). The page is displayed
     // company-diversified (guest rule: at most 3 rows per company), so its last displayed row is not the last row of the
@@ -3096,7 +3141,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // as well. Same helper, same count, one place.
     const openRowIdSet = new Set<string>(openRowIdsForPage(rows as any[], { enabled: Boolean(userId) && !isPro, page, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
 
+    // The payload map's own wall time (28 Dec). ~15 synchronous callees per row, the score path among them, and nothing
+    // in the header could tell this apart from the cache read or the database work before it. Timed around the map
+    // only: the count enforcement and the sort below are their own steps and are not folded in here.
+    const mapStartedAt = Date.now();
     let formattedJobs = rows.map((row: any) => {
+      // One score per row, not two (28 Dec). The map asked for the same number twice with identical arguments - the
+      // revision's null test and the field itself - and every call is a full scoreJobRecommendation pass
+      // (displayScore.ts:138), so the second was pure waste. Output-identical: same row, same answers, same `scoredAt`,
+      // and the map body is synchronous, so nothing can change what the scorer reads between the two uses. The
+      // breakdown below still runs its own pass (displayScore.ts:215); folding that in needs a displayScore API that
+      // returns the number and its parts from one call, which is a separate change.
+      const rowScore = isPro || userId ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null;
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
       const originalSalary = salaryForDisplay(row);
@@ -3137,7 +3193,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatPostedDate(row.posted_at || row.created_at),
+          date: formatPostedDate(row.posted_at),
           salary: displaySalary || originalSalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -3161,15 +3217,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           descriptionState: row.descriptionState ?? null,
           ...leanProListFields(row),
-          scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
+          scoreRevision: rowScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
           // A widened row prints its number too. Owner, 13 Dec, in his own words: "har time har job ke liye dikhna
           // chahiye" - the score should show for every job. Since the formula computes a real number for a relaxed
           // row rather than a fabricated zero, printing it is honest; the tier still decides the position and the
           // "Broader match" pill still marks it.
-          matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          matchScore: rowScore,
           // The card's "why this job matches" block reads these parts. Same call and inputs as the detail's.
           matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
-          postedAt: row.posted_at || row.created_at,
+          postedAt: row.posted_at ?? null,
           firstSeenAt: row.first_seen_at ?? null,
           sponsorLikely: row.work_authorization_requirements?.sponsorship?.status === "stated_yes",
           applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
@@ -3190,7 +3246,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatPostedDate(row.posted_at || row.created_at),
+        date: formatPostedDate(row.posted_at),
         // The same rule as the single-job branch, from the same function. This builder is only reached when isPro is
         // false, so the condition reduces to "no user": !isPro is already true here. It is written the long way anyway,
         // so the two branches cannot disagree if that ever stops being true.
@@ -3220,18 +3276,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // Same gate, masked shape (#3068): a guest carries no score and a Free reader with no parsed resume carries
         // none, so neither carries a revision either.
         scoreRevision:
-          (isPro || userId) && sharedDisplayScore(row, displayAnswers, isPro, scoredAt) !== null
+          rowScore !== null
             ? scoreInputRevision(row, false, scoredAt, displayAnswers)
             : null,
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row prints
         // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
         // row, which is what the surface parity exists to prevent.
-        matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
+        matchScore: rowScore,
         // The parts behind that number travel with the row, from the same module the pro list reads, so a card opened
         // from the feed and the same job fetched by id cannot say different things. Guests get neither the number nor
         // the parts; a signed-in Free reader's parts are built from the non-paid inputs their score already used.
         matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt) : null,
-        postedAt: row.posted_at || row.created_at,
+        postedAt: row.posted_at ?? null,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
@@ -3256,6 +3312,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         comp_masked: false,
       };
     });
+    dbTiming.mapMs = Date.now() - mapStartedAt;
 
     // The count is the rule, not this builder's opinion: for a signed-in Free reader exactly OPEN_ROWS_PER_CATEGORY
     // rows of page one stay open and every other row is masked, whatever the map above decided. Pro is untouched and a
@@ -3637,7 +3694,8 @@ async function withSearchDeadline(
   );
   // The server's own half of the gap a reader feels: this line is written at the instant the response is handed back, so
   // a client number far above it belongs to the platform or the connection, and a client number close to it belongs to
-  // us. Paired with the `serialized` Server-Timing mark, which is when the body existed (18 Dec).
+  // us. Paired with the `handler` Server-Timing mark (called `serialized` until 28 Dec 2026), which is when the response
+  // existed.
   if (outcome.kind === "handler") {
     requestLog(req).info("search response handed back", { path: "handler", elapsedMs: Date.now() - requestStartedAt, deadlineMs });
     return withDebugTiming(outcome.res, debug);
@@ -3689,7 +3747,22 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // The legacy in-process limiter (tests only) and a load-test caller skip the shared call entirely, exactly as the
   // handler does - so a request that never made this call still makes none.
   const limiterStartedAt = Date.now();
-  const limiterPromise = isLegacyLimiter() || loadTestBypass(req) ? null : startSearchIpLimit(req);
+  // How long the limiter CALL took, as opposed to how long the handler took to reach it (28 Dec 2026). The mark used to
+  // be `Date.now() - limiterStartedAt` measured inside the handler, so it included every millisecond of handler work
+  // between starting the limiter and awaiting it - 250-545 ms live, which cannot be told apart from a slow limiter.
+  // This records the call's own settle time; the wait stays available as `limiterStartedAt` for anyone who wants it.
+  // `null` until the call settles - never 0. A default of 0 is a fabricated measurement, and this mark's whole defect
+  // was reporting a plausible number that was not the one asked for.
+  const limiterCall: { ms: number | null } = { ms: null };
+  const limiterPromise = isLegacyLimiter() || loadTestBypass(req)
+    ? null
+    : (() => {
+        const started = Date.now();
+        const p = startSearchIpLimit(req);
+        const settle = () => { limiterCall.ms = Date.now() - started; };
+        p.then(settle, settle);
+        return p;
+      })();
   // A promise nothing awaits (a revalidation, or a caller that skips the limiter) must not surface as an unhandled
   // rejection: the handler awaits it when it is used, and this only marks it as handled when it is not.
   limiterPromise?.catch(() => {});
@@ -3708,10 +3781,16 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
-  // And the point the handler returns a response whose body already exists, so route work can be told apart from what
-  // happens to the response afterwards (15 Dec).
-  const stopSerialized = startTiming();
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  // The handler's own wall time (28 Dec 2026). This span used to be called `serialized`, and it never measured
+  // serialization: it starts here, before the handler is invoked, and stops when the handler's response exists - so it
+  // brackets the whole handler and contains `db` and `rowscache` rather than sitting beside them. Measured live on
+  // 0d7bc78e: `serialized` equalled `db` within 6 ms on every cold read and `db + ratelimit` on every warm one, while
+  // the JSON for an 8-40 KB payload cost 0-6 ms. A name that answers a question with the wrong number, and a card was
+  // built on it. There is no true serialization span to put in its place from here - the handler returns a Response
+  // whose body already exists, so the only work left after it is the runtime writing it out, which this route cannot
+  // time - and a fake replacement would be worse than an honest absence.
+  const stopHandler = startTiming();
   // The handler answers its own deadline, held back by the send reserve so the response has time to go out. The
   // wrapper's timer stays as the backstop, and it firing is now a bug worth an alert rather than the normal answer on
   // the slow path (18 Dec): every bound inside the handler could be outlived by a single statement or by an await above
@@ -3727,7 +3806,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt, limiterCall }))
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
@@ -3767,15 +3846,21 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // recommended route uses (`x-cm-timing: full`), so an ordinary reader's header is unchanged and a measuring client
   // asks for it explicitly.
   if ((req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full") {
-    (timing.net ?? []).forEach((ms, i) => appendServerTiming(res, `net${i + 1}`, Math.round(ms)));
+    (timing.net ?? []).forEach((call, i) => appendServerTiming(res, `net${i + 1}`, Math.round(call.ms), call.label));
   }
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
-  appendServerTiming(res, "ratelimit", timing.rateLimitMs);
+  appendServerTiming(res, "ratelimit", timing.rateLimitMs, timing.limiterBasis);
   // The rows cache's own answer, in words: `hit`, `miss-stored`, `store-failed`, or `skipped:<reason>`. Absent means the
   // request never reached the cache at all, which is itself a state worth being able to see.
+  if (timing.precacheMs !== undefined) appendServerTiming(res, "precache", Math.round(timing.precacheMs));
   if (timing.rowsCacheState) appendServerTiming(res, "rowscache", timing.rowsCacheMs ?? 0, timing.rowsCacheState);
-  // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
-  appendServerTiming(res, "serialized", stopSerialized());
+  // The two stages inside the handler that the marks above could not separate (28 Dec). Absent, not zero, when the step
+  // never ran: a request that answered before reaching the payload map has no map time, and a zero there would read as
+  // a fast map rather than a step that did not happen.
+  if (timing.sessionMs !== undefined) appendServerTiming(res, "session", Math.round(timing.sessionMs));
+  if (timing.mapMs !== undefined) appendServerTiming(res, "map", Math.round(timing.mapMs));
+  // Route work ends here: both marks above are inside the handler, and `handler` is the point its response exists.
+  appendServerTiming(res, "handler", stopHandler());
   const middlewareMs = middlewareTimingFrom(req.headers);
   if (middlewareMs !== null) appendServerTiming(res, "middleware", middlewareMs, "pre-handler");
   appendServerTiming(res, "app", stopApp());

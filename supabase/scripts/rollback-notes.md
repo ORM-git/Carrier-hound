@@ -122,3 +122,79 @@ ALTER TABLE public.jobs DROP COLUMN IF EXISTS search_vector;
 ### What Cannot Be Undone:
 * Disk I/O and CPU spent building the indexes cannot be recovered.
 * Any temporary queries that relied on the indexes will revert to sequential scans.
+
+---
+
+## 5. Applied migrations whose rollback lives here, not in the file
+
+**Why this section exists.** `scripts/test-migration-rollback-policy.ts` requires every file in `supabase/migrations` to carry a commented `ROLLBACK` section of its own. That rule applies to a migration *before* it is applied. Three migrations are already applied to production, and `public.schema_migrations` stores a checksum of each migration file body (`scripts/list-pending-migrations.cjs` reads that column), so editing one of those files to add a header would change the ledger for a migration that has already run. Their rollback statements live here instead.
+
+**How an entry is keyed.** An entry is a `###` heading whose text is the migration's **exact filename**, and the undo statement underneath it. The guard reads those headings; a filename that only appears in prose is not an entry. This is not a way around the rule for new work: every migration that has not been applied yet still has to carry its own in-file section, and the guard enforces that.
+
+**What these three did, in one line each.** `20261228c` adds `job_field_provenance` and the `promote_extraction` function; `20261228d` corrects that function and adds `skill_term_alias`; `20261228e` adds `job_reader_priority` and `refresh_job_reader_priority`.
+
+### `20261228c_promote_extraction.sql`
+
+Undo, one autocommit statement each, in this order:
+
+```sql
+-- 1. Stop the promotion running: drop the function first, or a call between steps can re-promote.
+DROP FUNCTION IF EXISTS public.promote_extraction(uuid, text);
+
+-- 2. Before dropping the provenance table, read it: it is the only record of WHICH job columns this
+--    migration filled. Rows with outcome = 'promoted' name the job_id and column_name that were written
+--    while the target was empty, so nulling those back is a query, not a guess.
+SELECT job_id, column_name, value_text, promoted_at
+FROM public.job_field_provenance
+WHERE outcome = 'promoted';
+
+-- 3. Clear the values it promoted (review the SELECT above first - this overwrites live job columns).
+UPDATE public.jobs j
+   SET description = NULL
+  FROM public.job_field_provenance p
+ WHERE p.job_id = j.id AND p.outcome = 'promoted' AND p.column_name = 'description';
+-- repeat for skills, job_type, seniority_level, salary (salary_min/salary_max/currency/salary_period),
+-- experience_years (experience_years_min/experience_years_max/experience_years_source).
+
+-- 4. Drop the table (this drops its two indexes and the owned sequence with it).
+DROP TABLE IF EXISTS public.job_field_provenance;
+
+-- 5. Drop the column this migration added to public.jobs.
+ALTER TABLE public.jobs DROP COLUMN IF EXISTS experience_years_source;
+```
+
+NOTE: `jobs.experience_years_source` did not exist in any migration before this one; it exists in production, and step 5 removes it. If anything else has started writing it, keep the column and drop only steps 1-4.
+
+### `20261228d_promote_skills_grounded.sql`
+
+Undo:
+
+```sql
+-- 1. Put the previous function back: re-apply the promote_extraction definition from
+--    20261228c_promote_extraction.sql (it is a `create or replace`, so this is the whole revert).
+--    Do not re-run the rest of that file - it would re-create objects step 3 below is removing.
+
+-- 2. Nothing else in the database depends on the alias table; it holds seed data only.
+DROP TABLE IF EXISTS public.skill_term_alias;
+
+-- 3. The function is the only caller of the table, so 1 must precede 2. Revoke after replacing:
+REVOKE EXECUTE ON FUNCTION public.promote_extraction(uuid, text) FROM public;
+REVOKE EXECUTE ON FUNCTION public.promote_extraction(uuid, text) FROM anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.promote_extraction(uuid, text) TO service_role;
+```
+
+NOTE: rows this migration already wrote into `job_field_provenance` as `refused` ('term not stated in the posting') are history, not state, and can stay.
+
+### `20261228e_job_reader_priority.sql`
+
+Undo:
+
+```sql
+-- 1. Drop the refresh function, so nothing refills the table while it is being removed.
+DROP FUNCTION IF EXISTS public.refresh_job_reader_priority(int);
+
+-- 2. Drop the table (this drops job_reader_priority_score_idx with it).
+DROP TABLE IF EXISTS public.job_reader_priority;
+```
+
+NOTE: the table is derived entirely from `public.user_events` over the last 30 days, so dropping it loses nothing that a later refresh cannot rebuild. The enrichment queue falls back to its previous ordering (missing_count desc, then first_seen_at) as soon as the table is gone, and that ordering is the behaviour that existed before this migration.

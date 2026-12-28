@@ -69,21 +69,23 @@ describe("Settings layout matches the reference view", () => {
     expect(screen.getByText("S", { selector: "div[aria-hidden='true']" })).toBeTruthy();
     const tablist = screen.getByRole("tablist", { name: "Settings sections" });
     const tabs = Array.from(tablist.querySelectorAll("[role='tab']"));
-    expect(tabs.map((t) => t.textContent)).toEqual(["Profile & Preferences", "Notifications", "Billing & Plans", "Privacy & Data"]);
+    // Main, 27 Dec 2026: the Notifications tab was removed. It was empty, said there was nothing to manage, and the
+    // page subtitle promised notifications that do not exist. The tab returns when there is a setting to put in it.
+    expect(tabs.map((t) => t.textContent)).toEqual(["Profile & Preferences", "Billing & Plans", "Privacy & Data"]);
     expect(tabs[0].getAttribute("aria-selected")).toBe("true");
     expect(tabs[0].className).toContain("bg-[#1C41BA]");
     expect(tabs[1].className).not.toContain("bg-[#1C41BA]");
   });
 
-  it("panes are 24px cards; notifications and billing/privacy use the boxed reference patterns", async () => {
+  it("panes are 24px cards; billing and privacy use the boxed reference patterns", async () => {
     render(<SettingsPage />);
     await waitFor(() => screen.getByRole("heading", { level: 1, name: "Settings" }));
     const prefsPane = screen.getByRole("heading", { name: "Target Job Preferences" }).closest("form")!;
     expect(prefsPane.className).toContain("rounded-[24px]");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Notifications" }));
-    const emptyBox = screen.getByText("There are no notification settings to manage right now.").closest("div")!;
-    expect(emptyBox.className).toContain("bg-[#F5F6F9]");
+    // The notifications pane is gone with its tab, so the boxed reference pattern is checked on billing instead.
+    fireEvent.click(screen.getByRole("tab", { name: "Billing & Plans" }));
+    expect(screen.queryByRole("tab", { name: "Notifications" })).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Privacy & Data" }));
     const exportRow = screen.getByText("Export All Account Data").closest("div")!.parentElement!;

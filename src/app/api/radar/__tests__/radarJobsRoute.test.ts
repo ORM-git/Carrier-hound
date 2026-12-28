@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   eqs: [] as Array<[string, any]>,
   range: null as any,
   isPro: false,
+  planUnknown: false,
   user: { id: "user-1" } as any,
 }));
 
@@ -54,6 +55,7 @@ vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({
 }));
 vi.mock("@/lib/billing/serverEntitlement", () => ({
   getServerEntitlement: async () => ({ isPro: h.isPro }),
+  getServerEntitlementOrNull: async () => (h.planUnknown ? null : { isPro: h.isPro }),
 }));
 
 import { GET } from "../jobs/route";
@@ -168,7 +170,7 @@ describe("the paid gate on the logo fields", () => {
   it("a free reader gets neither field, so the gate cannot be dropped without this going red", async () => {
     h.rows = [withLogos];
     h.isPro = false;
-    const res = await call("city=sf-bay");
+    const res = await call("city=sf-bay", "tok-reader");
     expect(res.status).toBe(200);
     const body = await res.json();
     const job = body.jobs.find((j: any) => j.id === "job-1");
@@ -339,5 +341,32 @@ describe("GET /api/radar/jobs", () => {
     expect(body.error.length).toBeGreaterThan(0);
     expect(body).not.toHaveProperty("jobs");
     expect(body).not.toHaveProperty("degraded");
+  });
+});
+
+// 28 Dec 2026. The rows this route serves are shaped by the viewer, so a failed entitlement read used to answer a paying
+// reader the masked shape - the same wrong statement the per-job detail page was making ("Details are locked" over their
+// own paid data). A read that did not answer is not a verdict: it is the retryable answer, with the sentence the per-job
+// route already uses for the same fact.
+describe("a failed entitlement read is not a verdict about the viewer", () => {
+  it("answers the retryable 503 instead of the masked shape", async () => {
+    h.planUnknown = true;
+    try {
+      // A token, because the viewer block only runs for a signed-in request: a guest has no plan to check.
+      const res = await call("city=sf-bay", "tok-reader");
+      expect(res.status, "a failed read answered a payload shaped as if the reader were not paid").toBe(503);
+      const body = await res.json();
+      expect(String(body.error ?? ""), "the sentence does not say the check failed").toContain("could not check your plan");
+      expect(body).not.toHaveProperty("jobs");
+    } finally {
+      h.planUnknown = false;
+    }
+  });
+
+  it("and a read that answered 'not paid' still serves the masked rows, unchanged", async () => {
+    h.isPro = false;
+    const res = await call("city=sf-bay");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toHaveProperty("jobs");
   });
 });

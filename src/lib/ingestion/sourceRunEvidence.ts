@@ -21,9 +21,43 @@ import { buildFetchEvidence, type FetchEvidence, type PageAttempt } from "./fetc
 /** Mapping version for the TS ingestion pipeline. Bump when the job mapping changes. */
 export const TS_INGEST_MAPPING_VERSION = "ts-ingest-map-v1";
 
+/**
+ * The class of a failed fetch, in the page-status vocabulary that already exists.
+ *
+ * 28 Dec 2026: a failed source run used to be recorded as one page with `status: 'error'` and nothing else, so a
+ * board that timed out every fire for a week left evidence that said an error happened and could not say which kind.
+ * The reason is derived from the status by `evaluateBoardCompleteness` (`page_${status}`), so naming the class here is
+ * what puts it in the record.
+ */
+export type FetchErrorClass = "timeout" | "rate_limited" | "error";
+
 export type SourceRunOutcome =
   | { ok: true; fetched: number; mapped: number }
-  | { ok: false };
+  | { ok: false; errorClass?: FetchErrorClass; httpStatus?: number | null };
+
+/**
+ * What went wrong, as far as the error itself can say.
+ *
+ * Deliberately conservative: an error nobody can place is `error`, never `timeout`, because the class decides whether
+ * the source-health gate counts the board as failing and a wrong `timeout` would be a quiet lie about a board.
+ */
+export function classifyFetchError(err: unknown): { errorClass: FetchErrorClass; httpStatus: number | null } {
+  const e = (err ?? {}) as { message?: string; name?: string; httpStatus?: number; cause?: { code?: string } };
+  const status = typeof e.httpStatus === "number" && Number.isFinite(e.httpStatus) ? e.httpStatus : null;
+  const text = `${e.name ?? ""} ${e.message ?? ""} ${e.cause?.code ?? ""}`;
+  if (status === 429 || /rate.?limit|too many requests|HTTP error 429/i.test(text)) {
+    return { errorClass: "rate_limited", httpStatus: status ?? 429 };
+  }
+  if (
+    status === 408 ||
+    e.name === "TimeoutError" ||
+    e.name === "AbortError" ||
+    /timeout|timed out|aborted|ETIMEDOUT|UND_ERR_HEADERS_TIMEOUT/i.test(text)
+  ) {
+    return { errorClass: "timeout", httpStatus: status };
+  }
+  return { errorClass: "error", httpStatus: status };
+}
 
 export interface SourceRunEvidenceInput {
   source: string;
@@ -49,7 +83,12 @@ export function buildSourceRunEvidence(input: SourceRunEvidenceInput): FetchEvid
     ? reportedPages
     : input.outcome.ok
     ? [{ index: 0, status: "ok" as const, httpStatus: null, jobsReturned: input.outcome.fetched }]
-    : [{ index: 0, status: "error" as const, httpStatus: null, jobsReturned: 0 }];
+    : [{
+        index: 0,
+        status: (input.outcome.errorClass ?? "error") as PageAttempt["status"],
+        httpStatus: input.outcome.httpStatus ?? null,
+        jobsReturned: 0,
+      }];
   return buildFetchEvidence({
     source: input.source,
     board: input.board,

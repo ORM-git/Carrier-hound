@@ -508,8 +508,10 @@ async function getHandler(
     // client is built, so the instrument lands in the same place without the route naming one. Guarded by marks.on, so
     // an anonymous read still gets one number.
     let netSeq = 0;
-    const onNet = (durationMs: number) => {
-      if (marks.on) marks.stage.push(`net${++netSeq};dur=${Math.round(durationMs)}`);
+    // The same label the search route carries (28 Dec 2026): a bare `net3;dur=120` says a call happened and nothing
+    // about what it read, which is how five unnamed calls survived a whole investigation on the sibling route.
+    const onNet = (durationMs: number, label?: string) => {
+      if (marks.on) marks.stage.push(`net${++netSeq};dur=${Math.round(durationMs)}${label ? `;desc="${label}"` : ""}`);
     };
     const hasServiceKey = Boolean(
       getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
@@ -4764,8 +4766,8 @@ async function getHandler(
         page,
         roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }),
         compare: (a: any, b: any) => compareByRecommendedRanking(
-          { ...a, matchScore: sharedDisplayScore(a, displayAnswersFor(a), isPro, scoredAt), postedAt: a.posted_at || a.created_at || null, tierProvenance: tierProvenance?.get(a.id) },
-          { ...b, matchScore: sharedDisplayScore(b, displayAnswersFor(b), isPro, scoredAt), postedAt: b.posted_at || b.created_at || null, tierProvenance: tierProvenance?.get(b.id) },
+          { ...a, matchScore: sharedDisplayScore(a, displayAnswersFor(a), isPro, scoredAt), postedAt: a.posted_at ?? null, tierProvenance: tierProvenance?.get(a.id) },
+          { ...b, matchScore: sharedDisplayScore(b, displayAnswersFor(b), isPro, scoredAt), postedAt: b.posted_at ?? null, tierProvenance: tierProvenance?.get(b.id) },
           null,
         ),
       },
@@ -4923,7 +4925,7 @@ async function getHandler(
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
+          date: formatPostedDate(row.posted_at),
           salary: displaySalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -4951,7 +4953,7 @@ async function getHandler(
           // asserts this field, which is why it caught it.
           descriptionState: row.descriptionState ?? null,
           ...leanProListFields(row),
-          postedAt: row.posted_at || row.created_at,
+          postedAt: row.posted_at ?? null,
           firstSeenAt: row.first_seen_at ?? null,
           companyDomain: row.companies?.domain || null,
           companyLogoUrl: row.companies?.logo_url || null,
@@ -4989,7 +4991,7 @@ async function getHandler(
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
+        date: formatPostedDate(row.posted_at),
         salary: isSignedIn ? (displaySalary || "") : "",
         salary_display: isSignedIn ? displaySalary : null,
         salary_original: isSignedIn ? originalSalary : null,
@@ -5013,7 +5015,7 @@ async function getHandler(
         // "0+ years" on every row even once the pair was on the row. One derivation (experienceFact), both shapes.
         experience: experienceFact(row),
         skills: [],
-        postedAt: row.posted_at || row.created_at,
+        postedAt: row.posted_at ?? null,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,

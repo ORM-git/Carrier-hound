@@ -18,8 +18,12 @@ from scripts.scraper.fetch_aggregators_and_india import normalize_aggregator_job
 CLOCK_1 = "2026-11-25T08:00:00+00:00"
 CLOCK_2 = "2026-11-26T08:00:00+00:00"
 
+# "November 20, 2026" used to sit in this list, and it was there because the parser could not read a month written
+# out, not because the value is unusable: it states a day, a month and a year. Amazon sends exactly this shape and
+# 6,372 active rows had no posted_at because of it (28 Dec 2026). It moved to the valid cases below; everything that
+# states LESS than a full date still belongs here.
 MISSING_OR_INVALID: list[Any] = [
-    None, "", "   ", True, False, "not-a-date", "November 20, 2026", math.nan, math.inf, -math.inf,
+    None, "", "   ", True, False, "not-a-date", "December 2026", "28 December", "Posted Today", math.nan, math.inf, -math.inf,
     float("1e300"), ["2026-11-20"], {"date": "2026-11-20"},
 ]
 
@@ -54,6 +58,10 @@ def test_missing_or_invalid_source_date_is_null_not_ingestion_time(raw: Any) -> 
         ("2026-11-19T21:00:00-08:00", "2026-11-19T21:00:00-08:00"),
         (1763634600, "2025-11-20T10:30:00+00:00"),  # epoch seconds
         (1763634600000, "2025-11-20T10:30:00+00:00"),  # epoch milliseconds
+        # A month written out with a full day and year is a stated date (28 Dec 2026, amazon's posted_date shape).
+        ("November 20, 2026", "2026-11-20T00:00:00+00:00"),
+        ("Nov 20, 2026", "2026-11-20T00:00:00+00:00"),
+        ("20 November 2026", "2026-11-20T00:00:00+00:00"),
     ],
 )
 def test_valid_explicit_source_dates_are_preserved(raw: Any, expected: str) -> None:

@@ -1,5 +1,6 @@
 import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import golden from "./fixtures/prepoolGolden.json";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
@@ -8625,4 +8626,63 @@ describe("row 187: a slow pool read serves the healthy page, not another one", (
     // Inside the request's own 6.5s deadline, so the wait never turns this page into the deadline page.
     expect(Date.now() - started).toBeLessThan(6200);
   }, 20000);
+});
+
+// The narrowed arrival-order card (28 Dec 2026). The row's original claim - "the list is not monotonic" - was
+// withdrawn: a ladder handover admits newer rows by design (the rung is entered at its own top), so
+// monotonic-by-arrival cannot hold across one whatever the route does with `posted_at`. What survives is the cause
+// that no handover explains: a row with NO `posted_at` was placed and labelled from `created_at` / `first_seen_at` -
+// our clock - inside a list ordered by the employer's. Both halves are asserted here, and each fails if the
+// truthiness fallback is put back.
+describe("a row with no posting date carries no posting clock", () => {
+  const row = (id: string, o: Record<string, unknown> = {}) => ({
+    id, title: `Role ${id}`, company: `Company ${id}`, company_id: `co_${id}`, category: "engineering",
+    job_type: "full-time", location: "Bengaluru, India", country_code: "IN", country: "India", remote: false,
+    remote_scope: "onsite", remote_eligibility: null, status: "active", is_active: true, verified: true,
+    posted_at: null as string | null, created_at: new Date().toISOString(),
+    salary_min: 90000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$90k - $120k",
+    apply_url: `https://careers.example.com/${id}`, description: `Description ${id}`, skills: ["Python"],
+    logo_url: `https://cdn.example.com/${id}.png`, ...o,
+  });
+  const tenDaysAgo = new Date(Date.now() - 10 * 864e5).toISOString();
+  const byId = (body: any): Map<string, any> => new Map<string, any>(body.jobs.map((j: any) => [String(j.id), j] as [string, any]));
+
+  it("places an undated row by no clock at all, on the shape a Free reader's cards read", async () => {
+    const token = "tok-user-no-answers";
+    state.tables.jobs = [row("dated", { posted_at: tenDaysAgo, created_at: tenDaysAgo }), row("undated")];
+    state.tables.jobs_public = state.tables.jobs;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", token));
+    expect(res.status).toBe(200);
+    const rows = byId(await res.json());
+    // The wire field the page orders by: an undated row carries no posting clock, so nothing downstream can place it
+    // by ours. With `posted_at || created_at` back in place this is our clock again.
+    expect(rows.get("undated")?.postedAt ?? null, "an undated row carried our clock as its posting date").toBeNull();
+    expect(rows.get("dated")?.postedAt, "a dated row lost the clock it does have").toBe(tenDaysAgo);
+  });
+
+  it("and does not print an age from it", async () => {
+    const token = "tok-user-no-answers";
+    state.tables.jobs = [row("dated", { posted_at: tenDaysAgo, created_at: tenDaysAgo }), row("undated")];
+    state.tables.jobs_public = state.tables.jobs;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", token));
+    const rows = byId(await res.json());
+    // "Just now" on a row nobody said was just posted is a claim about the employer's clock that we cannot make. The
+    // label falls back to the wording this codebase already uses for a missing posting date.
+    expect(rows.get("undated")?.date, "an undated row printed an age read from our own clock").toBe("Recently");
+    expect(rows.get("undated")?.date).not.toBe("Just now");
+    // And a row that does have one still prints it, so the fix cannot be "stop labelling rows".
+    expect(rows.get("dated")?.date).toBe("10d ago");
+  });
+
+  it("no row shape keeps a fallback to our clock, including the Pro shape this fixture cannot serve", async () => {
+    // The Pro shape filters by the reader's own answers, so this fixture serves it no rows and a behaviour cell cannot
+    // reach its two expressions. The guard is therefore at the source: the fallback is the defect, and it must not
+    // survive in any shape - including a third one added later.
+    const route = readFileSync(resolve(__dirname, "../route.ts"), "utf8");
+    expect(route, "a label still reads our clock when the posting clock is missing").not.toMatch(/formatPostedDate\(row\.posted_at \|\|/);
+    expect(route, "a wire posting date still falls back to our clock").not.toMatch(/postedAt: row\.posted_at \|\|/);
+    expect(route, "the picker's comparator still places a row by our clock").not.toMatch(/postedAt: [ab]\.posted_at \|\|/);
+    // And the label is still computed, from the one clock it may claim.
+    expect(route.match(/formatPostedDate\(row\.posted_at\)/g) ?? []).toHaveLength(2);
+  });
 });

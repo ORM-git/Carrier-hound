@@ -90,7 +90,9 @@ describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
     const timing = res.headers.get("server-timing") || "";
     expect(timing).toMatch(/^total;dur=\d+$/);
     expect(timing).not.toContain("middleware;dur");
-    expect(timing).not.toContain("serialized;dur");
+    // The mark is called `handler` since 28 Dec 2026 - it never measured serialization. Assert the name it has now, so
+    // this cell keeps its meaning instead of passing because the old name disappeared.
+    expect(timing).not.toContain("handler;dur");
     expect(timing).not.toContain("app;dur");
   });
 

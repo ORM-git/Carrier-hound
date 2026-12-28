@@ -14,9 +14,13 @@
  *
  * Run: npx tsx scripts/test-category-fill.ts
  */
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import {
   CATEGORY_FILL_DEFAULT_LIMIT,
   CATEGORY_FILL_IDS_PER_STATEMENT,
+  CATEGORY_FILL_RUN_LIMIT,
+  fillCategoriesForRun,
   fillMissingCategories,
   planCategoryFill,
 } from './utils/categoryFill';
@@ -113,6 +117,61 @@ async function run() {
   check('a dry run writes nothing', dry.log.updates.length === 0 && dryOut.filled === 0, dry.log);
   check('but it still reports what it would have written', dryOut.writes.length === 1, dryOut);
 
+  // ---- 6. The rows a Python fire inserted are classified inside that run -------------------------------
+  //
+  // 28 Dec 2026. `384c1e7a4f` took `category` away from the Python writer and nothing took its place on that path, so
+  // every row the Python fetchers insert lands with the column null. Measured at the time: 1,130 active jobs, all
+  // created since that commit, and the repair pass could not reach them because it reads the OLDEST nulls first.
+  //
+  // The fixture below is the shape the Python writer produces: no category, no provenance, created during the run.
+  const PYTHON_ROW = { id: 'p1', title: 'Warehouse Associate', category: null, category_source: null, created_at: '2026-12-28T12:04:00Z' };
+  const RUN_SINCE = '2026-12-28T11:50:00Z';
+  const runFill = makeFakeClient([PYTHON_ROW]);
+  const runOut = await fillCategoriesForRun(runFill.client, { since: RUN_SINCE });
+  check('a row the Python fetcher inserted gets a category in the same run', runOut.filled === 1, runOut);
+  check(
+    'and the value is the TypeScript classifier answer for its title',
+    runFill.log.updates[0]?.category === detectCategory(PYTHON_ROW.title, []),
+    runFill.log.updates[0]
+  );
+  check('the write carries provenance, so the row is attributable', runFill.log.updates[0]?.category_source === 'rules', runFill.log.updates[0]);
+  check(
+    'the read is scoped to the run by created_at, not to the bottom of the table',
+    runFill.log.gte?.[0] === 'created_at' && runFill.log.gte?.[1] === RUN_SINCE,
+    runFill.log.gte
+  );
+  check(
+    'the run fill pages by its own limit, not the repair pass\'s',
+    runFill.log.limit === CATEGORY_FILL_RUN_LIMIT,
+    { limit: runFill.log.limit, runLimit: CATEGORY_FILL_RUN_LIMIT }
+  );
+  check('the run fill keeps the same write guard as the repair pass', runFill.log.updateFrame === runFill.log.frame, runFill.log);
+
+  // A run that wrote more than one pass covers says so rather than reporting a clean fill.
+  const flooded = makeFakeClient(Array.from({ length: CATEGORY_FILL_RUN_LIMIT }, (_, i) => ({ id: `f-${i}`, title: 'Data Analyst' })));
+  const floodedOut = await fillCategoriesForRun(flooded.client, { since: RUN_SINCE });
+  check('hitting the cap is reported as truncated, not hidden', floodedOut.truncated === true, floodedOut.truncated);
+
+  // An unreadable instant is an error, never a silent sweep of the whole table.
+  let refusedSince = false;
+  try {
+    await fillCategoriesForRun(makeFakeClient([]).client, { since: 'not-a-date' });
+  } catch {
+    refusedSince = true;
+  }
+  check('the fill refuses to run without a readable since', refusedSince);
+
+  // ---- 7. The Python workflow runs it, in the same run ------------------------------------------------
+  //
+  // The script is only half of it: if no step calls it, the rows are exactly as unclassified as they are today. This
+  // cell fails until the workflow change lands, on purpose - the two halves ship together.
+  const pythonWorkflow = readFileSync(join('.github', 'workflows', 'python-ingest.yml'), 'utf8');
+  check(
+    'the Python ingest workflow classifies the rows its own run inserted',
+    pythonWorkflow.includes('scripts/classify-run-rows.ts'),
+    'no step in python-ingest.yml runs scripts/classify-run-rows.ts'
+  );
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }
@@ -128,7 +187,9 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
     selects: number;
     /** Rows carried by each write statement, in order. The grouped-write cells read this. */
     statements: number[];
-  } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, updateGuard: null, selects: 0, statements: [] };
+    /** The `>=` scope the read carried, as [column, value]. The run-scoped cells read this. */
+    gte: [string, string] | null;
+  } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, updateGuard: null, selects: 0, statements: [], gte: null };
   const client = {
     from() {
       const q: any = {
@@ -144,6 +205,10 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
         },
         eq: () => q,
         not: () => q,
+        gte: (col: string, value: string) => {
+          log.gte = [col, value];
+          return q;
+        },
         in: () => q,
         order: () => q,
         limit: (n: number) => {

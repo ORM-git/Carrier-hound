@@ -2,7 +2,7 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { NextResponse } from "next/server";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { createClient } from "@supabase/supabase-js";
-import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
 import { hasResumeSignals, scoreJobRecommendation } from "@/lib/jobs/recommendations";
@@ -130,7 +130,16 @@ export async function POST(req: Request) {
     }
 
     // 2. Server-Managed Pro Entitlement Check (Single Source of Truth)
-    const entitlement = await getServerEntitlement(user.id);
+    // OrNull (28 Dec 2026): a subscriptions read that failed is not a verdict about the reader. Fail-closed is right
+    // for a gate on an ACTION; this decides what to SHOW, so a failed read answers the retryable 503 the per-job route
+    // already uses for the same fact, and only a row that was actually read can answer 403.
+    const entitlement = await getServerEntitlementOrNull(user.id);
+    if (entitlement === null) {
+      return NextResponse.json(
+        { error: "We could not check your plan just now. Please try again." },
+        { status: 503 }
+      );
+    }
     if (!entitlement.isPro) {
       return NextResponse.json(
         {

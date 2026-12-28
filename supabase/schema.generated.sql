@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-28
--- Migrations Count: 177
+-- Migrations Count: 181
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -19971,6 +19971,168 @@ grant select on table public.job_pool_top_places to service_role;
 
 
 -- ------------------------------------------------------------------------------
+-- Migration: 20261225g0_jobs_experience_years_columns.sql
+-- ------------------------------------------------------------------------------
+-- 20261225g0_jobs_experience_years_columns.sql
+--
+-- The base under 20261225g_jobs_public_experience_columns.sql.
+--
+-- The years pair every feed path now reads (experienceFact, poolSelect's PUBLIC_COLUMNS, the Free card's chip) is
+-- `jobs.experience_years_min` / `experience_years_max`. Production carries them; the repository chain never created
+-- them. 20261116b declares the OLD pair (`min_experience_years`, `max_experience_years`) and no migration in the chain
+-- mentions the new one, so the view applied cleanly to production and failed on every database built from the repo
+-- with `column jobs.experience_years_min does not exist`. That is the opposite of what a migration is for: it is the
+-- reason a fresh rehearsal, preview, local build or CI replay could not reach the schema production runs.
+--
+-- Shapes, read from production's catalog on 25 Dec 2026 rather than chosen here:
+--   experience_years_min  numeric(4,1)  nullable  no default  ordinal 65
+--   experience_years_max  numeric(4,1)  nullable  no default  ordinal 66
+-- Not integer, and no index on either. Production also carries two validated check constraints, repeated below:
+--   jobs_experience_years_ordered    min IS NULL OR max IS NULL OR min <= max
+--   jobs_experience_years_plausible  each, when not null, >= 0 and <= 60
+--
+-- Both constraints are added VALIDATED OUTRIGHT, not NOT VALID and then VALIDATE: both columns are new and nullable, so
+-- at the moment each constraint is added every row holds NULL and both predicates pass trivially. There is nothing to
+-- validate, and NOT VALID plus VALIDATE would be two statements doing the work of one. Production's convalidated is
+-- true on both, which says how they came to be there, not what a fresh chain needs - a fresh chain needs them present
+-- and enforced from the start. Written here so the next reader does not take it for an oversight when they meet the
+-- same constraints added NOT VALID elsewhere in the chain.
+--
+-- Idempotent, because this file is also the record of what production already holds: ADD COLUMN IF NOT EXISTS, and each
+-- constraint guarded on pg_constraint, so applying it to a database that already carries them changes nothing.
+--
+-- ROLLBACK (the view selects both columns, so restore its previous definition first, then drop in this order):
+--   -- re-apply supabase/migrations/20261216c_jobs_public_capture_live.sql
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_experience_years_plausible;
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_experience_years_ordered;
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS experience_years_max;
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS experience_years_min;
+--
+-- A second hole, named here and deliberately not fixed here: 20261116b declares the OLD pair as `integer`, and
+-- production holds them as `numeric`. Changing an existing column's type is a different operation with a different
+-- risk, and it should not ride along with the fix that gets a fresh database to build. Tracked separately.
+
+ALTER TABLE public.jobs
+  ADD COLUMN IF NOT EXISTS experience_years_min numeric(4,1),
+  ADD COLUMN IF NOT EXISTS experience_years_max numeric(4,1);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'jobs_experience_years_ordered'
+       AND conrelid = 'public.jobs'::regclass
+  ) THEN
+    ALTER TABLE public.jobs
+      ADD CONSTRAINT jobs_experience_years_ordered
+      CHECK (
+        experience_years_min IS NULL
+        OR experience_years_max IS NULL
+        OR experience_years_min <= experience_years_max
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'jobs_experience_years_plausible'
+       AND conrelid = 'public.jobs'::regclass
+  ) THEN
+    ALTER TABLE public.jobs
+      ADD CONSTRAINT jobs_experience_years_plausible
+      CHECK (
+        (experience_years_min IS NULL OR (experience_years_min >= 0 AND experience_years_min <= 60))
+        AND (experience_years_max IS NULL OR (experience_years_max >= 0 AND experience_years_max <= 60))
+      );
+  END IF;
+END
+$$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261225g_jobs_public_experience_columns.sql
+-- ------------------------------------------------------------------------------
+-- 20261225g_jobs_public_experience_columns.sql
+-- Adds experience_years_min and experience_years_max to public.jobs_public.
+-- Applied to production 2026-12-25T16:15:45Z with CREATE OR REPLACE VIEW; verified by catalog read.
+-- Generated from the live pg_get_viewdef at 16:12:46Z, with two columns appended before the FROM
+-- clause and nothing else changed. No CASE arm: years are not paywalled, the view's masked
+-- fields are location, salary_text, salary_min, salary_max, currency and salary_period only.
+-- Rollback: re-apply supabase/migrations/20261216c_jobs_public_capture_live.sql (the previous definition, verbatim).
+
+CREATE OR REPLACE VIEW public.jobs_public AS
+ SELECT jobs.id,
+    jobs.title,
+        CASE
+            WHEN viewer.is_paid THEN jobs.location
+            ELSE ''::text
+        END AS location,
+    jobs.remote,
+    jobs.remote_scope,
+    jobs.remote_eligibility,
+    jobs.job_type,
+    jobs.category,
+    jobs.country,
+    jobs.country_code,
+    jobs.seniority,
+    jobs.verified,
+    jobs.source_type,
+    jobs.first_seen_at,
+    jobs.last_seen_at,
+    jobs.discovered_at,
+    jobs.posted_at,
+    jobs.created_at,
+    jobs.status,
+    jobs.is_active,
+    'Verified Employer'::text AS company,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_text
+            ELSE NULL::text
+        END AS salary_text,
+    NULL::text AS description,
+    NULL::text AS apply_url,
+    '{}'::text[] AS skills,
+    jobs.role_category,
+    COALESCE(jobs.top_keywords, '{}'::text[]) AS top_keywords,
+    COALESCE(jobs.is_remote, jobs.remote, false) AS is_remote,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_min
+            ELSE NULL::numeric
+        END AS salary_min,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_max
+            ELSE NULL::numeric
+        END AS salary_max,
+        CASE
+            WHEN viewer.is_paid THEN jobs.currency
+            ELSE NULL::text
+        END AS currency,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_period
+            ELSE NULL::text
+        END AS salary_period,
+    jobs.city,
+    jobs.city_source,
+    jobs.city_metro,
+    jobs.city_status,
+    jobs.experience_years_min,
+    jobs.experience_years_max
+   FROM jobs
+     CROSS JOIN LATERAL ( SELECT COALESCE(( SELECT auth.role() AS role), ''::text) = 'service_role'::text OR COALESCE(( SELECT s.status = 'in_grace_period'::text AND s.grace_period_end > now() OR (s.status = ANY (ARRAY['active'::text, 'trialing'::text])) AND (s.current_period_end IS NULL OR s.current_period_end > now())
+                   FROM subscriptions s
+                  WHERE s.user_id = (( SELECT auth.uid() AS uid))
+                  ORDER BY s.created_at DESC
+                 LIMIT 1), false) AS is_paid) viewer
+  WHERE jobs.is_active = true
+;
+
+-- The chain's other definitions of this view all carry this grant (20261001, 20261010, 20261116d, 20261203a,
+-- 20261216c). CREATE OR REPLACE VIEW keeps the grants on an object that already exists, so production is
+-- unaffected either way - but a database built from the migrations would end with a view anon and authenticated
+-- cannot read, and the whole reader surface goes through this view.
+GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+
+
+-- ------------------------------------------------------------------------------
 -- Migration: 20261226a_job_function_filter_rpc_bounded.sql
 -- ------------------------------------------------------------------------------
 -- 20261226a_job_function_filter_rpc_bounded.sql
@@ -22105,8 +22267,393 @@ grant execute on function public.promote_extraction(uuid, text) to service_role;
 
 
 -- ------------------------------------------------------------------------------
--- Migration: 20261228d_promote_skills_grounded.sql
+-- Migration: 20261228d_jobs_search_vector_location.sql
 -- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261228d_jobs_search_vector_location.sql
+-- Purpose:   Put location into the search vector as its own lexemes, so the multi-word Pro predicate can stop carrying
+--            a legacy arm that matches place words by ILIKE.
+--
+-- What this card is FOR, in one sentence: the backfill is not a fix in itself. It is what makes it safe to delete the
+-- legacy AND-of-ORs arm from the multi-word Pro search predicate, and that arm is where the 8.8 seconds actually
+-- lives. Read alone this file looks like a search improvement; what it buys is permission for the predicate change
+-- that follows it (the search lane's card), and that card cannot land until
+-- public.jobs_search_vector_location_gaps() reports zero missing location lexemes in production.
+--
+-- Why the vector needs location at all: search_vector carries title at A, company at B and description at C, and no
+-- location. The legacy arm in the predicate ORs a full-text match with an AND-of-ORs over title, company and
+-- location, which adds zero rows and 8.8 seconds of heap recheck - it is the only thing that matches a place word.
+-- A predicate cannot be simplified until a place word is a lexeme.
+--
+-- Shape, decided 28 Dec 2026:
+--   * Raw location, weight D. Raw restores exactly what the legacy arm matched. City would need the alias map applied
+--     on the query side before a reader typing Gurgaon could ever match gurugram.
+--   * Title A, company B, description C are unchanged. This file appends one arm and touches nothing else in the
+--     expression: CREATE OR REPLACE rewrites the whole body, so any difference in coalesce order, config name or
+--     concatenation order would rewrite 888,422 vectors with something that is not what is there now plus one arm.
+--   * The trigger is RE-ISSUED, not only the function body. It is declared BEFORE INSERT OR UPDATE OF title, company,
+--     description, so location has to join that column list or a row whose location alone changes never recomputes and
+--     the backfill drifts from the day after it runs. This is the part that would otherwise be missed.
+--   * The GIN index is not dropped and the trigger is not disabled during the backfill: once the function is replaced
+--     new writes are already correct, so the backfill only has to fix what came before.
+--
+-- Two observations recorded rather than fixed, deliberately:
+--   * The function is not SECURITY DEFINER and has no pinned search_path, so it resolves the 'english' config through
+--     the caller's search_path. Pinning it here would change behaviour for every writer at the same moment as a vector
+--     change, and two changes at once make a rollback guesswork. Separate card.
+--   * The presence check in the verification function can pass without the D weight when the same words also appear in
+--     the description. It verifies presence, which is what "the legacy arm can be deleted" needs; it is not a weight
+--     assertion.
+--
+-- Status:    APPLIED in production on 2026-12-28 at 09:40:31Z. The ledger row exists and its sha is
+--            866150a3600cbcce72c96123e564148b7f2857a806f86094430ad240410ec199. The catalog shows
+--            trg_jobs_search_vector_update as BEFORE INSERT OR UPDATE OF title, company, description, location on
+--            public.jobs, i.e. the column list this file sets, not the three-column one it replaced.
+--
+--            Do not apply it again. The guard below refuses a body that already carries a D arm, so a second run fails
+--            loudly rather than double-applying; that refusal is what a re-run looks like, not a broken migration.
+--
+--            An earlier revision of this header said NOT APPLIED, because the file was written before the SQL lane
+--            applied it. That was true when written and false within the hour, which is why the status line carries the
+--            timestamp and the ledger sha rather than a word.
+--
+-- THE ROLLBACK'S INPUT, and where it comes from now that this is applied: the definition this file replaced is
+--   select pg_get_functiondef('public.jobs_search_vector_update'::regproc);
+-- as it stood BEFORE 09:40:31Z on 28 Dec 2026 - from the apply record or a backup taken before the apply, not from a
+-- query now, which returns this file's body. The management API returns no notices, so the guard's raise notice below
+-- never reached the operator; a comment in an earlier draft claimed it was enough. It is not.
+--
+-- Measured in the 28 Dec 2026 production rehearsal: jobs_search_vector_location_gaps() reports 849,630 of 888,422 rows
+-- (95.6%) missing their location lexemes, with empty_vector at 3 and unchanged. So the backfill's work set is about 425
+-- batches of 2,000, not the whole table. That function is a full scan costing about 22 seconds per call, which is why
+-- it is not a progress meter: the backfill reports the rows it fixed, and the verification runs at the start and at the
+-- end only.
+--
+-- ROLLBACK (in order):
+--   1. Re-execute the captured pg_get_functiondef text for public.jobs_search_vector_update. On a database where the
+--      function did not exist before this file (a chain replay), there is nothing to restore: skip this step and drop
+--      the function in step 3 with `drop function if exists public.jobs_search_vector_update();`.
+--   2. drop trigger if exists trg_jobs_search_vector_update on public.jobs;
+--      create trigger trg_jobs_search_vector_update
+--        before insert or update of title, company, description on public.jobs
+--        for each row execute function public.jobs_search_vector_update();
+--   3. drop function if exists public.jobs_backfill_search_vector_location(integer, integer, integer);
+--      drop function if exists public.jobs_search_vector_location_gaps();
+--   4. The vectors themselves: rows the backfill touched now carry the D arm. Re-running the old function on every row
+--      is a maintenance window, and it is not required for correctness - a vector with an extra lexeme still matches
+--      everything it matched before, and the D weight is the lowest. Leave them, and say so in the rollback note.
+-- ============================================================================
+
+-- ============================================================================
+-- 1. The guard, before anything is replaced
+-- ============================================================================
+-- It fails the migration rather than replacing a body it does not recognise. Three setweight arms and no 'D' weight is
+-- the shape production has today; anything else means the body has changed under this file and a blind replace would
+-- silently drop whatever was added. When the function is ABSENT it does not fail: it says so and lets the
+-- create-or-replace below create it, because a database built from migrations alone has never had it and refusing there
+-- would break every chain-replay suite rather than protect anything. The notice it raises is for a client that displays notices; the Supabase management
+-- API does not, so the header's SELECT is the record and this is only a second pair of eyes.
+do $guard$
+declare
+  v_def text;
+  v_arms integer;
+begin
+  if not exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and p.proname = 'jobs_search_vector_update'
+  ) then
+    -- Absent is not an error. The function lives in production and no migration creates it, so a database built from
+    -- migrations alone has never had it - which is what the chain-replay suites do on every run
+    -- (test-16a-repair-aware, test-resumes-direct-write-block, test-ingest-pglite-integration). The create-or-replace
+    -- below creates it there: there is no body to protect and nothing to replace, so the guard has nothing to say.
+    raise notice 'jobs_search_vector_update is absent: creating it (a database built from migrations alone has never had it)';
+    return;
+  end if;
+
+  v_def := pg_get_functiondef('public.jobs_search_vector_update'::regproc);
+  v_arms := (length(v_def) - length(replace(v_def, 'setweight', ''))) / length('setweight');
+
+  raise notice 'jobs_search_vector_update, the body this migration replaces:%', E'\n' || v_def;
+
+  if v_arms <> 3 then
+    raise exception 'expected 3 setweight arms in jobs_search_vector_update, found %: the body has changed and this file will not guess at it', v_arms;
+  end if;
+  if v_def like '%''D''%' then
+    raise exception 'jobs_search_vector_update already carries a D arm: this migration has been applied, or the body changed';
+  end if;
+end
+$guard$;
+
+-- ============================================================================
+-- 2. The function: the same expression plus one arm
+-- ============================================================================
+-- Attributes are stated exactly as production has them: plpgsql, returns trigger, NOT security definer, and no
+-- search_path pin. Adding either here would change behaviour for every writer, which is not this card.
+create or replace function public.jobs_search_vector_update()
+returns trigger
+language plpgsql
+as $function$
+begin
+  new.search_vector :=
+       setweight(to_tsvector('english', coalesce(new.title, '')), 'A')
+    || setweight(to_tsvector('english', coalesce(new.company, '')), 'B')
+    || setweight(to_tsvector('english', coalesce(new.description, '')), 'C')
+    || setweight(to_tsvector('english', coalesce(new.location, '')), 'D');
+  return new;
+end;
+$function$;
+
+-- This expression is built TWICE in this file: here with NEW, and again in the backfill below with j. They are
+-- byte-identical today and share nothing. An edit to one has to be made to the other, or the trigger and the backfill
+-- drift apart silently - a backfill writing a different vector than the trigger would leave rows that look fixed and
+-- are not. There is no single definition because the trigger reads NEW and the backfill reads a row it is updating, and
+-- a helper function would add a call per row on the hottest write path in the table.
+
+-- A trigger function is never called directly - EXECUTE is checked when the trigger is created, not when it fires - so
+-- these two statements change no behaviour. They are here because the repo's grant policy requires every function this
+-- repo creates to carry its own revoke, and a function left executable by anon is the kind of thing that outlives the
+-- reason it was allowed.
+revoke all on function public.jobs_search_vector_update() from public, anon, authenticated;
+grant  execute on function public.jobs_search_vector_update() to service_role;
+
+-- ============================================================================
+-- 3. The trigger, re-issued with location in its column list
+-- ============================================================================
+-- DROP + CREATE is the only way to change an UPDATE OF list. It takes a brief ACCESS EXCLUSIVE lock on public.jobs,
+-- which is why this file is applied outside a busy ingest window; the backfill below does not need the same window.
+drop trigger if exists trg_jobs_search_vector_update on public.jobs;
+create trigger trg_jobs_search_vector_update
+  before insert or update of title, company, description, location on public.jobs
+  for each row execute function public.jobs_search_vector_update();
+
+-- ============================================================================
+-- 4. The backfill: predicate-driven, not a ctid cursor
+-- ============================================================================
+-- A cursor on ctid can skip rows, because the update moves the tuple to a new ctid: a run would report complete over
+-- rows it never touched. The work-set predicate shrinks as rows are fixed, so repeated calls converge and a stop is
+-- resumable by construction. ctid is used only to order rows inside one batch.
+--
+-- Batches of 2,000 with a 200 ms pause by default, and it returns how many rows it fixed, so an operator calls it until
+-- it returns 0:
+--   select public.jobs_backfill_search_vector_location(10);   -- repeat until 0
+-- It is not run by this migration: 888,422 rows is not a migration step, and this file does not need the window.
+create or replace function public.jobs_backfill_search_vector_location(
+  p_batch_size  integer default 2000,
+  p_pause_ms    integer default 200,
+  p_max_batches integer default 10
+)
+returns bigint
+language plpgsql
+security definer
+set search_path to 'public'
+as $function$
+declare
+  v_total bigint := 0;
+  v_rows  integer := 0;
+  v_batch integer := 0;
+begin
+  loop
+    exit when v_batch >= greatest(coalesce(p_max_batches, 10), 0);
+
+    with batch as (
+      select j.ctid
+        from public.jobs j
+       where j.location is not null
+         and btrim(j.location) <> ''
+         and to_tsvector('english', j.location) <> ''::tsvector
+         and not (j.search_vector @@ plainto_tsquery('english', j.location))
+       order by j.ctid
+       limit greatest(coalesce(p_batch_size, 2000), 1)
+    )
+    -- Same expression as the trigger's, built with j instead of NEW. See the note under the function above: the two are
+    -- duplicated on purpose and must be edited together.
+    update public.jobs j
+       set search_vector =
+                setweight(to_tsvector('english', coalesce(j.title, '')), 'A')
+             || setweight(to_tsvector('english', coalesce(j.company, '')), 'B')
+             || setweight(to_tsvector('english', coalesce(j.description, '')), 'C')
+             || setweight(to_tsvector('english', coalesce(j.location, '')), 'D')
+      from batch
+     where j.ctid = batch.ctid;
+
+    get diagnostics v_rows = row_count;
+    v_total := v_total + v_rows;
+    v_batch := v_batch + 1;
+    exit when v_rows = 0;
+    if p_pause_ms is not null and p_pause_ms > 0 then
+      perform pg_sleep(p_pause_ms / 1000.0);
+    end if;
+  end loop;
+
+  return v_total;
+end;
+$function$;
+
+-- ============================================================================
+-- 5. The verification, callable so it is a number rather than a claim
+-- ============================================================================
+--   missing_location_lexemes  rows whose location implies lexemes their vector does not carry. Must fall to 0.
+--   empty_vector              rows with no vector at all. Must not move: it is a property of the row, not of this file.
+-- The column this whole file is about may not exist in a database built from migrations alone: search_vector is added
+-- by 20261001_filter_upgrades.sql, and a replay that skips a migration before it reaches here without one. This
+-- function's body is SQL, so Postgres resolves `j.search_vector` when the function is created - unlike the plpgsql
+-- bodies above, which are only resolved when they run - and the missing column would fail the whole replay rather than
+-- this one statement. There is nothing to verify where there is no vector, so say so and skip.
+do $gate$
+begin
+  if not exists (
+    select 1
+      from information_schema.columns
+     where table_schema = 'public'
+       and table_name = 'jobs'
+       and column_name = 'search_vector'
+  ) then
+    raise notice 'jobs_search_vector_location_gaps not created: public.jobs has no search_vector column in this database';
+    return;
+  end if;
+
+  execute $create$
+create or replace function public.jobs_search_vector_location_gaps()
+returns table (missing_location_lexemes bigint, empty_vector bigint)
+language sql
+stable
+security definer
+set search_path to 'public'
+as $function$
+  select count(*) filter (
+           where j.location is not null
+             and btrim(j.location) <> ''
+             and to_tsvector('english', j.location) <> ''::tsvector
+             and not (j.search_vector @@ plainto_tsquery('english', j.location))
+         )::bigint as missing_location_lexemes,
+         count(*) filter (where j.search_vector is null or j.search_vector = ''::tsvector)::bigint as empty_vector
+    from public.jobs j;
+$function$;
+
+revoke all on function public.jobs_backfill_search_vector_location(integer, integer, integer) from public, anon, authenticated;
+grant  execute on function public.jobs_backfill_search_vector_location(integer, integer, integer) to service_role;
+revoke all on function public.jobs_search_vector_location_gaps() from public, anon, authenticated;
+grant  execute on function public.jobs_search_vector_location_gaps() to service_role;
+  $create$;
+end
+$gate$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261228e_job_reader_priority.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261228e_job_reader_priority.sql
+-- Purpose:   Record, as a migration, the reader-priority table and its refresh
+--            function that are already live in production but exist in neither
+--            the repo nor public.schema_migrations.
+--
+-- PROVENANCE, read this before reviewing:
+--   This file was NOT recovered from an original migration. It was reconstructed
+--   from the production catalog on 2026-12-28 10:30Z, by reading
+--   information_schema.columns, pg_indexes, pg_constraint, pg_class and
+--   pg_get_functiondef for the deployed objects. The definitions below are the
+--   deployed definitions, copied rather than re-invented, so a database built
+--   from this file matches production. There is no applied migration record for
+--   it: public.schema_migrations has no row for this filename, which is the drift
+--   this file closes. Its checksum therefore records what this file contains, not
+--   what was applied.
+--
+-- What it is for: the reader-priority ordering for job rows that a reader has
+--   actually been shown. Order is (clicks * 10 + impressions) over the last 30
+--   days, then jobs.missing_count, then jobs.first_seen_at. This file materialises
+--   only the first component, the reader score; missing_count and first_seen_at
+--   stay on jobs and are applied by the consuming query, which is why the table
+--   carries no column for them.
+--
+-- The number that justifies it: 5,319 active jobs a reader has actually been
+--   shown still have no skills, against about 68 rows a day being filled, which
+--   is 78 days of budget spent on rows someone looked at instead of whichever
+--   rows have the most empty fields.
+--
+-- Deployed state as read on 2026-12-28 10:30Z: 11,487 rows, 1,448 kB total,
+--   score index 120 kB, primary key 528 kB, RLS enabled, ACL postgres and
+--   service_role only.
+--
+-- Known gap in the deployed function, recorded rather than changed: it upserts
+--   rows inside the 30-day window and never deletes rows that fall out of it, so
+--   the table grows monotonically and a job's score decays only when a later
+--   refresh overwrites it. Fixing that is a separate card; this file reproduces
+--   what production actually runs.
+-- ============================================================================
+
+create table if not exists public.job_reader_priority (
+  job_id        uuid        not null,
+  impressions   integer     not null default 0,
+  clicks        integer     not null default 0,
+  last_shown_at timestamptz,
+  refreshed_at  timestamptz not null default now()
+);
+
+alter table public.job_reader_priority
+  add constraint job_reader_priority_pkey primary key (job_id);
+
+alter table public.job_reader_priority
+  add constraint job_reader_priority_job_id_fkey
+  foreign key (job_id) references public.jobs(id) on delete cascade;
+
+create index if not exists job_reader_priority_score_idx
+  on public.job_reader_priority ((((clicks * 10) + impressions)) desc);
+
+alter table public.job_reader_priority enable row level security;
+
+grant all on public.job_reader_priority to service_role;
+
+create or replace function public.refresh_job_reader_priority(p_days integer default 30)
+returns integer
+language plpgsql
+as $function$
+declare
+  v_rows int;
+begin
+  with imp as (
+    select jid::uuid as job_id, count(*) as impressions, max(u.created_at) as last_shown_at
+    from public.user_events u, lateral jsonb_array_elements_text(u.properties->'jobIds') as jid
+    where u.event_type = 'feed_impression'
+      and u.created_at > now() - make_interval(days => p_days)
+    group by 1
+  ), clk as (
+    select (u.properties->>'jobId')::uuid as job_id, count(*) as clicks
+    from public.user_events u
+    where u.event_type = 'job_click'
+      and u.created_at > now() - make_interval(days => p_days)
+      and (u.properties->>'jobId') ~ '^[0-9a-f-]{36}$'
+    group by 1
+  ), merged as (
+    select coalesce(i.job_id, c.job_id) as job_id,
+           coalesce(i.impressions, 0) as impressions,
+           coalesce(c.clicks, 0) as clicks,
+           i.last_shown_at
+    from imp i full outer join clk c on c.job_id = i.job_id
+  )
+  insert into public.job_reader_priority (job_id, impressions, clicks, last_shown_at, refreshed_at)
+  select m.job_id, m.impressions, m.clicks, m.last_shown_at, now()
+  from merged m join public.jobs j on j.id = m.job_id
+  on conflict (job_id) do update
+    set impressions = excluded.impressions,
+        clicks = excluded.clicks,
+        last_shown_at = greatest(public.job_reader_priority.last_shown_at, excluded.last_shown_at),
+        refreshed_at = now();
+  get diagnostics v_rows = row_count;
+  return v_rows;
+end;
+$function$;
+
+revoke all on function public.refresh_job_reader_priority(integer) from public, anon, authenticated;
+grant  execute on function public.refresh_job_reader_priority(integer) to service_role;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261228f_promote_skills_grounded.sql
+-- ------------------------------------------------------------------------------
+-- Renumbered on 28 Dec 2026 from 20261228d: main took 20261228d for 20261228d_jobs_search_vector_location.sql while this branch was open, and two
+-- migrations cannot share a prefix. The content is unchanged; only the name moved, and the order this
+-- file has to keep against its neighbours is preserved (c -> f -> g -> h).
 -- Two corrections to promote_extraction, both from reading what the first sweep produced:
 --
 -- 1. summary is NOT promoted into jobs.description. The promoted descriptions were faithful (95% and 85% of their
@@ -22342,8 +22889,11 @@ grant execute on function public.promote_extraction(uuid, text) to service_role;
 
 
 -- ------------------------------------------------------------------------------
--- Migration: 20261228e_job_reader_priority.sql
+-- Migration: 20261228g_job_reader_priority.sql
 -- ------------------------------------------------------------------------------
+-- Renumbered on 28 Dec 2026 from 20261228e: main took 20261228e for 20261228e_job_reader_priority.sql (a record of the same live table, not this change) while this branch was open, and two
+-- migrations cannot share a prefix. The content is unchanged; only the name moved, and the order this
+-- file has to keep against its neighbours is preserved (c -> f -> g -> h).
 -- The enrichment queue orders by missing_count desc, then first_seen_at: it spends a scarce budget on whichever rows
 -- have the most empty fields, which has nothing to do with what a reader opens. user_events already records what was
 -- served (feed_impression carries properties.jobIds) and what was clicked (job_click carries properties.jobId), so the
@@ -22417,13 +22967,16 @@ grant execute on function public.refresh_job_reader_priority(int) to service_rol
 
 
 -- ------------------------------------------------------------------------------
--- Migration: 20261228f_promote_skills_boundary.sql
+-- Migration: 20261228h_promote_skills_boundary.sql
 -- ------------------------------------------------------------------------------
+-- Renumbered on 28 Dec 2026 from 20261228f: main took 20261228f for 20261228f on this branch while this branch was open, and two
+-- migrations cannot share a prefix. The content is unchanged; only the name moved, and the order this
+-- file has to keep against its neighbours is preserved (c -> f -> g -> h).
 -- Two defects found by reading the first promotion sweep, one in the skills path and one in the queue path.
 --
--- 1. The grounding match in 20261228d compared against the posting with every non-alphanumeric character removed and
+-- 1. The grounding match in 20261228f compared against the posting with every non-alphanumeric character removed and
 --    used position(), which has no term boundary, so it promoted skills the posting never stated: the alias 'js' was
---    satisfied by 'json', 'ts' by 'startups', 'sql' by 'mysql'. A wrong term on a live row is the failure 20261228d
+--    satisfied by 'json', 'ts' by 'startups', 'sql' by 'mysql'. A wrong term on a live row is the failure 20261228f
 --    exists to prevent. The match is now against the posting's tokens: the body is normalised to space-separated
 --    lowercase alphanumerics and padded with a space at each end, and a term matches only as a whole token run
 --    (' ' || term || ' '). 'node js' still matches 'node.js' and 'CI/CD' still matches 'ci cd'; 'js' no longer
@@ -22694,6 +23247,6 @@ grant execute on function public.promote_extraction(uuid, text) to service_role;
 
 -- ROLLBACK (run manually, in order)
 --   drop view if exists public.job_promotion_gap;
---   -- the function reverts to the 20261228d version: re-apply 20261228d_promote_skills_grounded.sql
+--   -- the function reverts to the 20261228f version: re-apply 20261228f_promote_skills_grounded.sql
 --   NOTE: that revert re-opens the substring match this file closes; it is the previous state, not a fix.
 
