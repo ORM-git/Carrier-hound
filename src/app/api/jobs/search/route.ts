@@ -73,7 +73,7 @@ import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/li
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, unknownWorkModelToken, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { rankByCompany } from "@/lib/jobs/companyOrder";
-import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
+import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts, LEGACY_FIELDS } from "@/lib/jobs/searchFts";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
@@ -1550,7 +1550,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // the description identity oracle, privacyIdentityMatrix F2).
         const legacyOr = (term: string) =>
           isPro
-            ? `title.ilike.%${term}%,company.ilike.%${term}%,location.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`
+            // One field list with the FTS clause above (28 Dec 2026). This fallback used to OR `category` and
+            // `description` too, and neither column has an index: a branch with no index means the planner cannot
+            // build a BitmapOr across the clause, so it falls back to filtering every active row while its estimate
+            // (153 matches) makes the ordered walk look cheap. Measured on production: 'kubernetes' plans as a
+            // BitmapOr over the vector and the three trigram indexes at cost 1,805 on the indexed field list, and as
+            // a walk of the whole posted_at index on this one. The normal Pro path (ftsOrClause) already matches
+            // these three fields only, so the fallback now matches the path it stands in for instead of being both
+            // slower and wider than it. Nothing is lost that a working Pro search returns today: description is
+            // matched as lexemes through search_vector, and category is not matched on the FTS path at all.
+            ? LEGACY_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(",")
             : `title.ilike.%${term}%,location.ilike.%${term}%`;
         if (isPro && shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length + (industryActive ? 1 : 0), ftsDisabled })) {
           // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate
