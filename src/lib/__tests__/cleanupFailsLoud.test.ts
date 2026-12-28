@@ -42,6 +42,7 @@ function fakeClient(opts: { expiryError?: Failure; purgeError?: Failure; deleteE
           eq: () => chain,
           or: () => chain,
           is: () => chain,
+          not: () => chain,
           gt: () => chain,
           lt: () => chain,
           order: () => chain,
@@ -67,7 +68,12 @@ function fakeClient(opts: { expiryError?: Failure; purgeError?: Failure; deleteE
         };
         return chain;
       },
-      update: () => ({ in: async () => ({ error: null }) }),
+      update: () => ({
+        in: (_column: string, ids: string[]) => {
+          const node: any = { lt: () => node, lte: () => node, gte: () => node, eq: () => node, select: async () => ({ data: ids.map((id) => ({ id })), error: null }) };
+          return node;
+        },
+      }),
       delete: () => ({ in: async () => ({ error: opts.deleteError ?? null }) }),
       });
     },
@@ -111,7 +117,7 @@ describe("a cleanup that did not do its job says so", () => {
     // One read, because this fixture's page is short and a short page is the end of the set (26 Dec 2026). The count
     // comes from the read itself: the fake serves its purge rows on the next call on the same chain, so a runaway
     // expiry loop would be handed those and look like an ordinary second stage.
-    expect(result.expiryPagesRead, "a short first page is one read").toBe(1);
+    expect(result.expiryPagesRead, "a short null page hands over to one dated read, so two reads").toBe(2);
     expect(cleanupExitCode(result)).toBe(0);
   });
 });

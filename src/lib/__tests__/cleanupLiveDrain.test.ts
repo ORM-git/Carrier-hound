@@ -64,6 +64,9 @@ function fakeCorpus(total: number) {
     },
     or: () => readChain,
     is: () => readChain,
+    // The dated phase asks for `last_seen_at is not null`. The fake has to model that method or it fails on the
+    // chain shape rather than on the read.
+    not: () => readChain,
     gt: () => readChain,
     range: async (from: number, to: number) => page(from, to),
     // The read continues from a keyset cursor, so successive limit() calls have to move through the corpus: a fake
@@ -98,10 +101,21 @@ function fakeCorpus(total: number) {
           }),
         };
       },
+      // The write carries its bucket's guard and asks for the ids it wrote, so the fake has to answer a chain that
+      // ends in .select('id') - not a promise that resolves straight off .in().
       update: () => ({
-        in: async (_column: string, ids: string[]) => {
-          updated.push(ids);
-          return { error: null };
+        in: (_column: string, ids: string[]) => {
+          const node: any = {
+            lt: () => node,
+            lte: () => node,
+            gte: () => node,
+            eq: () => node,
+            select: async () => {
+              updated.push(ids);
+              return { data: ids.map((id) => ({ id })), error: null };
+            },
+          };
+          return node;
         },
       }),
       delete: () => ({ in: async () => ({ error: null }) }),
@@ -116,10 +130,12 @@ describe("the live expiry pass", () => {
     const result = await runJobCleanup(supabase, { dryRun: false, skipUnseenCheck: true });
 
     expect(result.markedExpired).toBe(2_500);
-    expect(calls.map(([from]) => from)).toEqual([0, 1000, 2000]);
+    // Four reads, not three: the null phase is asked first and comes back empty (this corpus is all dated), and only
+    // a dated page may end the set. That handover read is the one extra request the phase protocol costs per run.
+    expect(calls.map(([from]) => from)).toEqual([0, 1000, 2000, 2500]);
     // The same fact from the read's own count rather than the fake's call log (26 Dec 2026): three pages, and the
     // third came back short, so the run stopped because the set ended rather than because the bound did.
-    expect(result.expiryPagesRead, "three pages for 2,500 rows").toBe(3);
+    expect(result.expiryPagesRead, "three dated pages for 2,500 rows, plus the empty null-phase read").toBe(4);
     expect(result.expiryReachedEnd).toBe(true);
     const written = updated.flat();
     expect(written).toHaveLength(2_500);
@@ -138,7 +154,7 @@ describe("the live expiry pass", () => {
     const result = await runJobCleanup(supabase, { dryRun: false, skipUnseenCheck: true });
 
     expect(result.markedExpired).toBe(MAX_EXPIRY_ROWS_PER_RUN);
-    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000);
+    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000 + 1);
     expect(updated.flat()).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN);
   });
 
@@ -158,7 +174,7 @@ describe("the dry run", () => {
     const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true });
 
     // Ten pages: the same bound, and therefore the same rows, as a live run.
-    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000);
+    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000 + 1);
     expect(result.dryRunFirstPass?.candidates).toBe(MAX_EXPIRY_ROWS_PER_RUN);
     expect(result.dryRunFirstPass?.expireIds).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN);
     expect(result.markedExpired).toBe(MAX_EXPIRY_ROWS_PER_RUN);

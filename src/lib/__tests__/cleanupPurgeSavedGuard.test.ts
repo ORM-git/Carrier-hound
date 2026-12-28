@@ -36,6 +36,7 @@ type HoldOpts = {
 function fakeClient(candidates: Array<Record<string, unknown>>, opts: HoldOpts = {}) {
   const deleted: string[] = [];
   const filters: string[] = [];
+  let expiryServed = false;
   const supabase: any = {
     rpc: async () => ({ data: [], error: null }),
     from(table: string) {
@@ -76,15 +77,27 @@ function fakeClient(candidates: Array<Record<string, unknown>>, opts: HoldOpts =
             eq: () => chain,
             or: () => chain,
             is: () => chain,
+            not: () => chain,
             gt: () => chain,
             lt: () => chain,
             order: () => chain,
             range: async () => ({ data: [], error: null }),
-            limit: async () => ({ data: candidates, error: null }),
+            // Served once: the read asks for the null phase and then the dated phase, and a fake that answered the
+            // same candidates twice would hand the same rows to the purge twice.
+            limit: async () => {
+              if (expiryServed) return { data: [], error: null };
+              expiryServed = true;
+              return { data: candidates, error: null };
+            },
           };
           return chain;
         },
-        update: () => ({ in: async () => ({ error: null }) }),
+        update: () => ({
+          in: (_column: string, ids: string[]) => {
+            const node: any = { lt: () => node, lte: () => node, gte: () => node, eq: () => node, select: async () => ({ data: ids.map((id) => ({ id })), error: null }) };
+            return node;
+          },
+        }),
         delete: () => ({
           in: async (_col: string, ids: string[]) => {
             deleted.push(...ids);
@@ -128,7 +141,7 @@ describe("the purge skips jobs a reader holds", () => {
     expect(result.permanentlyDeleted).toBe(1);
     expect(result.purgeSkippedReaderHeld).toBe(1);
     // One expiry read: the fixture's first page is short, and a short page is the end of the set (26 Dec 2026).
-    expect(result.expiryPagesRead, "a short first page is one read").toBe(1);
+    expect(result.expiryPagesRead, "a short null page hands over to one dated read, so two reads").toBe(2);
   });
 
   it("a job the reader applied to survives too, which is the row a SET NULL only half saves", async () => {
