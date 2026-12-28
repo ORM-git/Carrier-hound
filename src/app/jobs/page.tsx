@@ -5127,8 +5127,9 @@ function JobsPageInner() {
                   planUnknown={planUnknown}
                   categoryTier={categoryTier}
                   salaryCurrency={salaryFloorCurrency}
+                  savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
                   onLockedFilterTap={handleLockedFilterTap}
-                />
+                  />
 
                 <AllFiltersDrawer
                   isOpen={allFiltersDrawerOpen && !isPhone}
@@ -5142,6 +5143,7 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   salaryCurrency={salaryFloorCurrency}
+                  savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode) }}
                   categoryTier={categoryTier}
@@ -5196,6 +5198,7 @@ function JobsPageInner() {
                   // is where they are set. `user` alone is not evidence of a guest (see hasStoredSession): a cold
                   // navigation can answer null for a signed-in reader, and the line must not flip while it does.
                   signedIn={Boolean(user) || hasStoredSession()}
+                savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}

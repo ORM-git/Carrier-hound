@@ -80,6 +80,7 @@ export default function PhoneVideoFilters({
   onLockedFilterTap,
   signInHref = `/signup?next=${encodeURIComponent("/jobs")}`,
   signedIn = false,
+  savedDateWindow = "",
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -108,6 +109,13 @@ export default function PhoneVideoFilters({
    * carries, which the demo funnel sets.
    */
   signedIn?: boolean;
+  /**
+   * The date window the REQUEST applies when the session has none - the reader's saved one (main, 28 Dec 2026, the
+   * same fix as the desktop bar's row 205). This sheet's draft is the session's own value, so a saved "Past 3 days"
+   * left the Date posted group reading "Any time" over a filtered list. Shown as the selected option only: not
+   * written into the draft, so it is not counted, not sent, and Update cannot turn it into a session filter.
+   */
+  savedDateWindow?: string;
 }) {
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
   // One locked row shape for every field the reader cannot use: same label it would have had, the same lock note the
@@ -403,7 +411,7 @@ export default function PhoneVideoFilters({
                   <input
                     type="radio"
                     name="phone-filter-date"
-                    checked={draft.datePosted === v}
+                    checked={(draft.datePosted || savedDateWindow) === v}
                     onChange={() => set("datePosted", v)}
                   />
                   {label}
