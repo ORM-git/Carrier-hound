@@ -40,6 +40,9 @@ export default function ProfilePage() {
   // answer as Free, so they get no plan at all until this is true.
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [loading, setLoading] = useState(true);
+  // The session read answers before the profile does, and the bar must not call a null user a guest until it has
+  // (main, 28 Dec 2026): while this is false the bar shows neither the guest pair nor an avatar.
+  const [authResolved, setAuthResolved] = useState(false);
 
   // Active section tab & scroll spy state
   const [activeTab, setActiveTab] = useState<ProfileSection>("personal");
@@ -76,14 +79,17 @@ export default function ProfilePage() {
   }, []);
 
   useEffect(() => {
-    getAuthUser().then((u) => {
-      if (!u) {
-        router.replace("/login?returnTo=/profile");
-        return;
-      }
-      setUser(u);
-      loadProfileData(u.id);
-    });
+    getAuthUser()
+      .then((u) => {
+        setAuthResolved(true);
+        if (!u) {
+          router.replace("/login?returnTo=/profile");
+          return;
+        }
+        setUser(u);
+        loadProfileData(u.id);
+      })
+      .catch(() => setAuthResolved(true));
 
     const handleProfileUpdate = () => {
       getAuthUser().then((u) => {
@@ -213,6 +219,7 @@ export default function ProfilePage() {
     <LoggedInAppShell
       pageLabel="PROFILE"
       user={user}
+      authResolved={authResolved}
       isPro={isProDefinitive ? isPro : undefined}
     >
       <div className="sm:hidden bg-[#F4F5F7] px-3 py-3">

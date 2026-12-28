@@ -16,6 +16,13 @@ interface LoggedInAppShellProps {
   onSearchChange?: (val: string) => void;
   searchPlaceholder?: string;
   user?: User | null;
+  /**
+   * Whether the page's session read has settled. REQUIRED, no default (main, 28 Dec 2026): the bar's copy used to
+   * default to true, so a page that never passed it claimed "settled" without establishing it, and a signed-in reader
+   * saw "Log in / Get started" painted over their own session - /resume did exactly that. Every page here loads its
+   * user asynchronously, so every page has a moment where this is false; pass the flag, do not assume it.
+   */
+  authResolved: boolean;
   isPro?: boolean;
   mainClassName?: string;
   hideFooter?: boolean;
@@ -44,6 +51,7 @@ export default function LoggedInAppShell({
   onSearchChange,
   searchPlaceholder,
   user,
+  authResolved,
   isPro,
   mainClassName,
   hideFooter = false,
@@ -88,6 +96,7 @@ export default function LoggedInAppShell({
             onSearchChange={onSearchChange}
             searchPlaceholder={searchPlaceholder}
             user={user}
+            authResolved={authResolved}
             isPro={isPro}
             hasOwnPageHeading={hasOwnPageHeading}
           />

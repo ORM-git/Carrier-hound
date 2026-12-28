@@ -39,7 +39,7 @@ describe("Mobile Navigation Drawer A11y", () => {
 
   describe("AppTopBar mobile drawer", () => {
     it("renders drawer with role='dialog' and aria-modal='true'", () => {
-      render(<AppTopBar pageLabel="Jobs" />);
+      render(<AppTopBar authResolved pageLabel="Jobs" />);
       const drawer = screen.getByLabelText("Mobile Navigation");
       expect(drawer).toBeDefined();
       expect(drawer.getAttribute("role")).toBe("dialog");
@@ -47,7 +47,7 @@ describe("Mobile Navigation Drawer A11y", () => {
     });
 
     it("is hidden and inert when closed", () => {
-      render(<AppTopBar pageLabel="Jobs" />);
+      render(<AppTopBar authResolved pageLabel="Jobs" />);
       const drawer = screen.getByLabelText("Mobile Navigation");
       expect(drawer.getAttribute("aria-hidden")).toBe("true");
       expect(drawer.hasAttribute("inert") || drawer.getAttribute("inert") === "").toBe(true);
@@ -56,7 +56,7 @@ describe("Mobile Navigation Drawer A11y", () => {
     });
 
     it("is positioned as a left-opening drawer (left-0, slides in from left)", () => {
-      render(<AppTopBar pageLabel="Jobs" />);
+      render(<AppTopBar authResolved pageLabel="Jobs" />);
       const drawer = screen.getByLabelText("Mobile Navigation");
       expect(drawer.className).toContain("left-0");
       expect(drawer.className).toContain("-translate-x-full");
@@ -68,7 +68,7 @@ describe("Mobile Navigation Drawer A11y", () => {
 
     it("moves focus into drawer on open and exposes accessible state", async () => {
       vi.useFakeTimers();
-      render(<AppTopBar pageLabel="Jobs" />);
+      render(<AppTopBar authResolved pageLabel="Jobs" />);
       const menuButton = screen.getByLabelText("Open navigation menu");
       expect(menuButton.getAttribute("aria-expanded")).toBe("false");
 
@@ -88,7 +88,7 @@ describe("Mobile Navigation Drawer A11y", () => {
 
     it("traps Tab and Shift-Tab inside the drawer", async () => {
       vi.useFakeTimers();
-      render(<AppTopBar pageLabel="Jobs" />);
+      render(<AppTopBar authResolved pageLabel="Jobs" />);
       const menuButton = screen.getByLabelText("Open navigation menu");
       fireEvent.click(menuButton);
 
@@ -122,7 +122,7 @@ describe("Mobile Navigation Drawer A11y", () => {
 
     it("closes drawer on Escape and restores focus to menu button", async () => {
       vi.useFakeTimers();
-      render(<AppTopBar pageLabel="Jobs" />);
+      render(<AppTopBar authResolved pageLabel="Jobs" />);
       const menuButton = screen.getByLabelText("Open navigation menu");
       menuButton.focus();
       act(() => {

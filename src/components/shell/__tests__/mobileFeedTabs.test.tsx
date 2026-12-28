@@ -14,7 +14,7 @@ const tabs = [tab("recommended", "Recommended", "1,000", true), tab("saved", "Sa
 
 describe("mobile jobs feed tab row (item 15)", () => {
   it("renders three flexible min-w-0 tabs with counts, an aria-current selection and the menu button", () => {
-    const html = renderToStaticMarkup(<AppTopBar pageLabel="JOBS" tabs={[...tabs, tab("external", "External", 25)]} mobileTabs={tabs} onSearchChange={() => {}} />);
+    const html = renderToStaticMarkup(<AppTopBar authResolved pageLabel="JOBS" tabs={[...tabs, tab("external", "External", 25)]} mobileTabs={tabs} onSearchChange={() => {}} />);
     const nav = html.slice(html.indexOf('data-testid="mobile-feed-tabs"'), html.indexOf("</nav>"));
     expect(nav.match(/<button/g)).toHaveLength(3);
     expect(nav).not.toContain("External");
@@ -28,7 +28,7 @@ describe("mobile jobs feed tab row (item 15)", () => {
   });
 
   it("other pages (no mobileTabs) keep their mobile header", () => {
-    const html = renderToStaticMarkup(<AppTopBar pageLabel="TRACKER" onSearchChange={() => {}} />);
+    const html = renderToStaticMarkup(<AppTopBar authResolved pageLabel="TRACKER" onSearchChange={() => {}} />);
     expect(html).not.toContain("mobile-feed-tabs");
     expect(html).not.toContain("hidden sm:flex items-center");
     expect(html).not.toContain("sr-only sm:not-sr-only");
