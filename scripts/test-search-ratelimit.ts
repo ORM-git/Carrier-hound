@@ -37,6 +37,8 @@ async function runRateLimitTests() {
   if (IS_NEGATIVE_CONTROL) {
     console.log("⚠️ [NEGATIVE CONTROL MODE ACTIVE]: Setting maxRequests = 1000 in memory...");
     _setSearchRateLimitConfig(1000);
+  } else {
+    _setSearchRateLimitConfig(30, 60 * 1000);
   }
 
   const primaryIp = "198.51.100.42";
@@ -44,8 +46,7 @@ async function runRateLimitTests() {
 
   console.log(`Sending 35 consecutive requests from client IP: ${primaryIp}...\n`);
 
-  const statuses: number[] = [];
-  const missingRetryAfter: number[] = [];
+  const statuses: { call: number; status: number; retryAfter?: string; error?: string }[] = [];
 
   for (let i = 1; i <= 35; i++) {
     const event: any = {
@@ -61,11 +62,45 @@ async function runRateLimitTests() {
     };
 
     const res = await searchHandler(event);
-    statuses.push(res.statusCode);
-    if (res.statusCode === 429 && !res.headers?.["Retry-After"]?.trim()) {
-      missingRetryAfter.push(i);
+    let errorMsg: string | undefined;
+    if (res.statusCode === 429) {
+      try {
+        const body = JSON.parse(res.body);
+        errorMsg = body.error;
+      } catch (_) {}
     }
+
+    statuses.push({
+      call: i,
+      status: res.statusCode,
+      retryAfter: new Headers(res.headers).get("Retry-After") ?? undefined,
+      error: errorMsg,
+    });
   }
+
+  // Print results table
+  console.log("SEQUENCE EXECUTION LOG:");
+  console.log("-------------------------------------------------------------------------------");
+  console.log("Call #".padEnd(10) + "Client IP".padEnd(18) + "Status".padEnd(10) + "Retry-After".padEnd(14) + "Notes");
+  console.log("-------------------------------------------------------------------------------");
+
+  for (const s of statuses) {
+    const notes =
+      s.status === 200
+        ? "Allowed (within 30/60s quota)"
+        : s.status === 429
+        ? `Rate Limited (429 Too Many Requests: ${s.error || "Limited"})`
+        : `Unexpected Status: ${s.status}`;
+
+    console.log(
+      `#${s.call}`.padEnd(10) +
+      primaryIp.padEnd(18) +
+      String(s.status).padEnd(10) +
+      (s.retryAfter ? `${s.retryAfter}s` : "-").padEnd(14) +
+      notes
+    );
+  }
+  console.log("-------------------------------------------------------------------------------\n");
 
   // Secondary IP test
   console.log(`Testing secondary client IP: ${secondaryIp} (should not be impacted)...`);
@@ -80,8 +115,8 @@ async function runRateLimitTests() {
   const secRes = await searchHandler(secEvent);
   console.log(`Secondary IP Status: ${secRes.statusCode} (${secRes.statusCode === 200 ? "PASS: Isolated" : "FAIL"})\n`);
 
-  const count200 = statuses.filter((status) => status === 200).length;
-  const count429 = statuses.filter((status) => status === 429).length;
+  const count200 = statuses.filter((s) => s.status === 200).length;
+  const count429 = statuses.filter((s) => s.status === 429).length;
 
   console.log("SUMMARY COUNTS:");
   console.log(`- Total calls:       35`);
@@ -89,13 +124,23 @@ async function runRateLimitTests() {
   console.log(`- 429 Rate Limited:  ${count429}`);
   console.log(`- Secondary IP (200): ${secRes.statusCode === 200 ? "YES" : "NO"}\n`);
 
+  if (IS_NEGATIVE_CONTROL) {
+    if (count429 !== 0 || count200 !== 35 || secRes.statusCode !== 200) {
+      throw new Error("NEGATIVE CONTROL FAILED: Expected all requests to succeed at limit 1000.");
+    }
+    console.error("❌ NEGATIVE CONTROL VERIFIED: Limit set huge (1000) allowed all 35 requests (0 x 429).");
+    console.error("Deliberately exiting with non-zero code (1) to prove rate-limit test fails when unconstrained.");
+    process.exit(1);
+  }
+
+  const missingRetryAfter = statuses.filter((s) => s.status === 429 && !s.retryAfter?.trim()).map((s) => s.call);
   if (missingRetryAfter.length) {
     throw new Error(`Missing Retry-After on calls ${missingRetryAfter.join(", ")}`);
   }
-  const wrongCall = statuses.findIndex((status, i) => status !== (i < 30 ? 200 : 429));
-  if (wrongCall !== -1 || secRes.statusCode !== 200) {
+  const wrongCall = statuses.find((s) => s.status !== (s.call <= 30 ? 200 : 429));
+  if (wrongCall || secRes.statusCode !== 200) {
     console.error(`FAIL: Expected 30 x 200 followed by 5 x 429 and secondary IP 200.`);
-    if (wrongCall !== -1) console.error(`First mismatch at call ${wrongCall + 1}: HTTP ${statuses[wrongCall]}`);
+    if (wrongCall) console.error(`First mismatch at call ${wrongCall.call}: HTTP ${wrongCall.status}`);
     process.exit(1);
   }
 
