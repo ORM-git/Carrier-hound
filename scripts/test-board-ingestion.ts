@@ -84,6 +84,7 @@ export function createMockSupabase(
       let filterEq: { field: string; value: any } | null = null;
       let filterOr: string | null = null;
       let filterLt: { field: string; value: any } | null = null;
+      let filterGte: { field: string; value: any } | null = null;
       let filterIs: { field: string; value: any } | null = null;
       let pendingUpdatePayload: any = null;
       let isDelete = false;
@@ -141,6 +142,12 @@ export function createMockSupabase(
         },
         lt: (field: string, value: any) => {
           filterLt = { field, value };
+          return queryBuilder;
+        },
+        // expiryUpdateGuard (cleanup.ts:660) names lt for every bucket and gte for the max-age bucket. The write chain
+        // answers both; a fake with only lt passes the unseen bucket and throws on max-age.
+        gte: (field: string, value: any) => {
+          filterGte = { field, value };
           return queryBuilder;
         },
 
