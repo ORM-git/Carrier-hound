@@ -3084,7 +3084,7 @@ async function getHandler(
           // below both build this read WITH the eligibility clause and the served one did not, so a country-named
           // request that fell through to the cheap read was served another country's rows with nothing saying so. Two
           // arguments short, not a missing feature: the clause builder and the other two call sites already exist.
-          cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true, eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)), undefined, cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS));
+          cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true), undefined, cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS));
           // An ERRORED read is not an empty one (25 Dec 2026, main). This read is the last thing between the reader and
           // the 503 below, and it used to get exactly one attempt: a transport or PostgREST error came back as "no
           // rows", the branch fell through to the 503, and the route had already given the expensive pool read a hedge
@@ -3102,7 +3102,7 @@ async function getHandler(
             if (retryRoomMs >= CHEAP_RETRY_MIN_MS) {
               const cheapRetryStart = Date.now();
               const retry = await withQueryBudget(
-                buildCheapRecentQuery(true, eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)),
+                buildCheapRecentQuery(true),
                 undefined,
                 Math.min(Date.now() + CHEAP_FALLBACK_BUDGET_MS, retryCeiling),
                 undefined,
