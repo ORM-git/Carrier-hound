@@ -103,14 +103,6 @@
     },
     "why": "Renders only when the auto-renew flag is on. While it is off the route answers 503 AUTORENEW_DISABLED, and the terms page would have to change before the flag could be turned on."
   },
-  "All sales final \u00b7 no refunds. See the": {
-    "backedBy": {
-      "kind": "policy",
-      "path": "src/app/refund-policy/page.tsx",
-      "phrase": "all sales are final"
-    },
-    "why": "The policy's opening rule, restated in one line."
-  },
   "Monthly plan auto-renews at flat ${...}/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration.": {
     "backedBy": {
       "kind": "route",
