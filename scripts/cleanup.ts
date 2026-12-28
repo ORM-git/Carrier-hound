@@ -19,6 +19,13 @@ import {
   freshSighting,
   type BoardSeenIndex,
 } from '../src/lib/ingestion/boardSeenWindow';
+import {
+  buildStalenessWindows,
+  cutoffIso as stalenessCutoffIso,
+  readStalenessWindowConfig,
+  widestWindowHours,
+  type StalenessWindowIndex,
+} from '../src/lib/ingestion/stalenessWindow';
 
 /**
  * Why a row counts as freshly sighted, in words a dry-run log can print.
@@ -759,6 +766,12 @@ export function decideExpiry(
      * (23 Dec). A caller that can look at fetch evidence supplies it.
      */
     readAcceptance?: ReadAcceptanceIndex;
+    /**
+     * Per-source staleness windows (28 Dec 2026). Absent means one cutoff governs every source, which is the pre-flag
+     * behaviour and still the default. A row this index cannot place on a board keeps `unseenCutoff`: a row we cannot
+     * attribute to a board is not judged by a number that came from board health, and that is the conservative side.
+     */
+    stalenessWindows?: StalenessWindowIndex;
   }
 ): ExpiryDecision {
   const keep = { expire: false, reason: "", preserved: false };
@@ -809,13 +822,20 @@ export function decideExpiry(
   //    row is NOT expired on the unseen rule, and it falls through to the age rules below, which judge its dates
   //    instead of its absence - so an unreadable board still drains at the posted_at maximum rather than living
   //    forever.
-  if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < ctx.unseenCutoff) {
+  // 28 Dec 2026: the window this row is judged against is its board's, when a per-source window is configured.
+  // `rowCtx` exists so the freshness shield below moves with the window: a 72-hour rule whose shield still measured
+  // 7 days would preserve every row the window was meant to reach, and the rule would expire nothing at all.
+  const rowWindow = ctx.stalenessWindows ? ctx.stalenessWindows(job) : null;
+  const rowCutoff = rowWindow ? stalenessCutoffIso(ctx.nowIso, rowWindow.hours) : ctx.unseenCutoff;
+  const rowCtx = rowWindow ? { ...ctx, unseenCutoff: rowCutoff } : ctx;
+  if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < rowCutoff) {
     const verdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : 'unread';
     // 24 Dec: a stale STAMP is not the same as an absent job. With board-seen on, a board read completely today
     // leaves its rows' last_seen_at frozen, so this rule would expire live jobs on a stamp the flag stopped moving.
     // A fresh sighting - board liveness first, the stamp second - means the absence proves nothing here.
-    if (unseenExpiryAllowed(verdict) && !freshSighting(job, ctx)) {
-      return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${ctx.unseenCutoff} (${ctx.unseenExpiryDays}d unseen)`, preserved: false };
+    if (unseenExpiryAllowed(verdict) && !freshSighting(job, rowCtx)) {
+      const windowWhy = rowWindow ? `${rowWindow.hours}h ${rowWindow.basis} window` : `${ctx.unseenExpiryDays}d unseen`;
+      return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${rowCutoff} (${windowWhy})`, preserved: false };
     }
     const unseenShield = `source read not accepted (${verdict}): a timed-out or partial read is not a miss (last seen ${job.last_seen_at})`;
     // Both rules can shield the same row. Keep both reasons: a dry-run log that shows only the last one hides which
@@ -968,11 +988,28 @@ export async function runJobCleanup(
   const deleteCutoff = new Date(now.getTime() - permanentDeleteDays * 24 * 60 * 60 * 1000).toISOString();
   const nowIso = now.toISOString();
 
+  // Per-source staleness windows (28 Dec 2026). Off unless the flag is on AND all four numbers are supplied, because
+  // the thresholds have to come from the measured cadence distribution rather than from a constant in this file. An
+  // unusable config is logged and the pass runs exactly as it does today; it is never guessed at.
+  const staleness = readStalenessWindowConfig(process.env);
+  const stalenessConfig = staleness.config;
+  // The candidate read has to reach the WIDEST window any row could be judged by, or a row on a healthy board that is
+  // inside the short window but outside nothing would never be selected and the shorter window would reach no row.
+  const candidateUnseenHours = widestWindowHours(stalenessConfig, unseenExpiryDays * 24);
+  const candidateUnseenCutoff = new Date(now.getTime() - candidateUnseenHours * 60 * 60 * 1000).toISOString();
+
   console.log(`\n🧹 [Cleanup] Running expiration & retention checks...`);
   if (skipUnseenCheck) {
     console.log(`   - Unseen cutoff: SKIPPED (destructive safety active: partial/seed/incomplete run)`);
   } else {
     console.log(`   - Unseen cutoff: ${unseenCutoff} (${unseenExpiryDays} days)`);
+  }
+  if (stalenessConfig) {
+    console.log(
+      `   - Per-source windows: healthy ${stalenessConfig.healthyHours}h (>= ${stalenessConfig.minCompleteReads} complete reads, mean gap <= ${stalenessConfig.maxMeanGapHours}h), slow ${stalenessConfig.slowHours}h; candidates read from ${candidateUnseenCutoff} (${candidateUnseenHours}h)`
+    );
+  } else if (staleness.problem) {
+    console.warn(`   ⚠️ [Cleanup] Per-source windows OFF: ${staleness.problem}. Every source keeps the single cutoff.`);
   }
   console.log(`   - Max age cutoff: ${postedCutoff} (${maxPostedDays} days)`);
   console.log(`   - Usable posted_at floor: ${usablePostedFloor} (${maxUsablePostedDays} days; older dates are ignored, not aged)`);
@@ -992,7 +1029,7 @@ export async function runJobCleanup(
 
   // The window the rules are evaluated against, and the one predicate both paths read from: the live pass and the
   // dry run's backlog count call expiryCandidateQuery, so a dry run cannot describe a set a real run would not read.
-  const window: ExpiryWindow = { nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck };
+  const window: ExpiryWindow = { nowIso, unseenCutoff: candidateUnseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck };
 
   // One order for both paths: (last_seen_at, id) ascending, nulls first. It is a position in a total order rather
   // than an offset into a result set the update keeps changing, and it is also which rows a bounded read reaches:
@@ -1216,8 +1253,9 @@ export async function runJobCleanup(
   // date or on an absence this pass. That is loud on purpose - a cleanup that expires nothing is a number the owner can
   // see, where a cleanup that expires live jobs is one nobody notices until the feed is empty.
   let readAcceptance: ReadAcceptanceIndex | undefined;
+  let stalenessWindows: StalenessWindowIndex | undefined;
   if (expiredJobs && expiredJobs.length > 0) {
-    const reads = await loadBoardReads(supabase, expiredJobs, unseenCutoff);
+    const reads = await loadBoardReads(supabase, expiredJobs, candidateUnseenCutoff);
     if (reads === null) {
       console.warn('   ⚠️ [Cleanup] Fetch evidence unreadable: NO row is expired on a date or on an absence this pass (23 Dec).');
     } else {
@@ -1225,6 +1263,16 @@ export async function runJobCleanup(
       console.log(
         `   - [Cleanup] Read acceptance: ${reads.length} board read(s) inside the unseen window govern ${expiredJobs.length} candidate row(s)`
       );
+      if (stalenessConfig) {
+        // Built from the same rows the verdict is built from, so a board cannot be healthy for the window and unread
+        // for the gate: one evidence read, two questions.
+        stalenessWindows = buildStalenessWindows(reads, stalenessConfig);
+        const healthy = new Set<string>();
+        for (const job of expiredJobs) {
+          if (stalenessWindows(job)?.basis === 'healthy') healthy.add(String(job.source_id ?? ''));
+        }
+        console.log(`   - [Cleanup] Per-source windows: ${healthy.size} candidate board(s) classified healthy (${stalenessConfig.healthyHours}h)`);
+      }
     }
   }
   // Board liveness, loaded once per pass and only when the flag is on (24 Dec 2026). Null on any problem, and null
@@ -1265,6 +1313,7 @@ export async function runJobCleanup(
       // One decision, in one place, exported so the rule can be tested without a database: see decideExpiry.
       const decision = decideExpiry(job, {
         nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck, unseenExpiryDays, maxPostedDays, isUsablePostedAt, readAcceptance,
+        stalenessWindows,
         boardSeen, boardSeenNow: nowIso,
       });
       if (decision.preserved) {
