@@ -157,12 +157,16 @@ class FailureHeadingTests(unittest.TestCase):
         # step that calls the cohort still exits 3.
         workflow = Path(".github/workflows/python-ingest.yml").read_text(encoding="utf-8")
         self.assertIn("code=$?", workflow)
-        self.assertIn('if [ "$code" -eq 3 ]', workflow)
-        # The notice is the unique half: `exit 0` appears elsewhere in a 300-line workflow, so asserting on it would
-        # pass with the deferral branch deleted - the same failure mode as every other check today that asserted the
-        # thing it wanted rather than the thing the code does.
-        self.assertIn("::notice title=Deferred no-op::", workflow)
-        self.assertNotIn("exit 3", workflow.split('if [ "$code" -eq 3 ]')[1].split("exit $code")[0])
+        marker = 'if [ "$code" -eq 3 ]'
+        self.assertIn(marker, workflow)
+        # Assert on the branch itself, not on the file. `exit 0` appears elsewhere in a 300-line workflow, so a
+        # whole-file check would pass with the branch deleted; and a branch that printed the notice and then fell
+        # through to `exit $code` would pass a notice-only check while still failing the run. Both are the regression
+        # this exists to prevent, so the segment has to carry the notice AND leave.
+        branch = workflow.split(marker, 1)[1].split("exit $code", 1)[0]
+        self.assertIn("::notice title=Deferred no-op::", branch)
+        self.assertIn("exit 0", branch)
+        self.assertNotIn("exit 3", branch)
 
     def test_exit_codes_and_clean_success_keep_their_status(self):
         clean = workday_report("", failed=[], persisted={"inserted": 12, "updated": 28, "unchanged": 0})
