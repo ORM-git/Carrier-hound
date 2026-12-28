@@ -2479,6 +2479,9 @@ function JobsPageInner() {
         // A request the page itself abandoned is not an answer (28 Dec 2026). The abort came from here - a filter change
         // or a re-render replaced this request - so the previous page stays, nothing is recorded, and no failure is
         // painted over rows that were fine. The newer request owns the screen from here.
+        // An abort always comes from the same effect that immediately re-issues, so the newer attempt owns `loadingJobs`
+        // and clears it. Anything that changes that - an abort with no replacement request behind it - must clear the
+        // flag here, or the page sits on a spinner, which reads to a reader as a broken site and takes a day to find.
         if (res.aborted) return;
         // Row 250: a press on Try again that fails must not take the list away. "No positions" is not its answer.
         const failed = res.jobs.length === 0 && Boolean(res.isDegraded || (res.error && res.error !== "unknown-category" && res.error !== "forbidden"));
