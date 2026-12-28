@@ -2504,24 +2504,35 @@ async function getHandler(
       );
     };
     /** The reader's own filters that the read above drops, by name. A read that widens names what it widened. */
-    const droppedByCountryRead = (): Relaxation[] => Object.entries({
-      job_type: jobTypeOrClause(strictFilters.jobType),
-      experience: experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv)) && parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)).length > 0,
-      seniority: buildExperienceLevelOrClause(strictFilters.level) || experienceStrictTree(strictFilters.experience),
-      place: strictFilters.location.trim() && strictFilters.location.toLowerCase() !== "all",
-      work_model: strictFilters.remoteOnly || workModelOrClause(strictFilters.workModel),
-      salary: salaryFloorActive,
-      date: datePostedCutoff(strictFilters.date),
-      required_years: isRequiredYearsRangeActive(requiredYears),
-      search: sanitizeSearchQuery(searchParam).trim(),
-      source_type: parseSourceTypeParam(sourceTypeParam).kind === "ok",
-      company: companyFilterAllowed(isPro) && companyParam.toLowerCase() !== "all" && sanitizeSearchQuery(companyParam).trim(),
-      included_companies: feedConstraints.includedCompanies.length,
-      excluded_companies: feedConstraints.excludedCompanies.length,
-      excluded_titles: feedConstraints.excludedTitles.length,
-      industry: industryActive,
-      job_exclusions: preferenceExclusionsActive(prefExclusions),
-    }).filter(([, set]) => Boolean(set)).map(([name]) => name as Relaxation);
+    const droppedByCountryRead = (servedRows: readonly any[] = []): Relaxation[] => {
+      const rawCountry = (strictFilters.countryCode || "").trim();
+      const requestedCodes = rawCountry && rawCountry.toLowerCase() !== "all"
+        ? normalizeEligibleCountries([sanitizeSearchQuery(rawCountry).trim()]).codes.map((c) => c.toUpperCase())
+        : [];
+      const outsideRequestedCountry = requestedCodes.length > 0 && servedRows.some((row) => {
+        const code = typeof row?.country_code === "string" ? row.country_code.trim().toUpperCase() : "";
+        return !code || !requestedCodes.includes(code);
+      });
+      return Object.entries({
+        job_type: jobTypeOrClause(strictFilters.jobType),
+        experience: experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv)) && parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)).length > 0,
+        seniority: buildExperienceLevelOrClause(strictFilters.level) || experienceStrictTree(strictFilters.experience),
+        place: strictFilters.location.trim() && strictFilters.location.toLowerCase() !== "all",
+        work_model: strictFilters.remoteOnly || workModelOrClause(strictFilters.workModel),
+        other_countries: outsideRequestedCountry,
+        salary: salaryFloorActive,
+        date: datePostedCutoff(strictFilters.date),
+        required_years: isRequiredYearsRangeActive(requiredYears),
+        search: sanitizeSearchQuery(searchParam).trim(),
+        source_type: parseSourceTypeParam(sourceTypeParam).kind === "ok",
+        company: companyFilterAllowed(isPro) && companyParam.toLowerCase() !== "all" && sanitizeSearchQuery(companyParam).trim(),
+        included_companies: feedConstraints.includedCompanies.length,
+        excluded_companies: feedConstraints.excludedCompanies.length,
+        excluded_titles: feedConstraints.excludedTitles.length,
+        industry: industryActive,
+        job_exclusions: preferenceExclusionsActive(prefExclusions),
+      }).filter(([, set]) => Boolean(set)).map(([name]) => name as Relaxation);
+    };
     let fallbackWindowDays: number | null = null;
     // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
     // globalThis, set by the test harness before it calls the handler and removed after - so production behaviour is
@@ -3426,7 +3437,7 @@ async function getHandler(
       const admitted = applyEligibilityFilter(applySkillExclusion(countryRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
       if (admitted.length > 0) {
         rawJobs = admitted;
-        countryReadDropped = droppedByCountryRead();
+        countryReadDropped = droppedByCountryRead(admitted);
         log.warn("Degraded answer had nothing in hand; serving the newest rows in the reader's own country", {
           rows: admitted.length,
           read: countryRows.length,

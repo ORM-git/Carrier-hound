@@ -138,4 +138,17 @@ describe("the country-only last resort names each filter it dropped", () => {
     expect(page.header).toBe(names.join(","));
     expect(page.relaxed).toEqual({ rungs: names, labels: name ? ["Job type", label] : ["Job type"] });
   });
+
+  it("reports other_countries when served rows fall outside the explicit country_code filter", async () => {
+    state.jobs = [...IN_INDIA];
+    const res = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=5&country_code=US&locations=India", {
+      headers: { Authorization: "Bearer t" },
+    }));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect((body.jobs ?? []).length).toBeGreaterThan(0);
+    expect((body.jobs ?? []).some((j: any) => String(j.id).startsWith("in-"))).toBe(true);
+    expect(res.headers.get("x-cm-relaxed")).toBe("other_countries");
+    expect(body.relaxed).toEqual({ rungs: ["other_countries"], labels: ["Country"] });
+  });
 });
