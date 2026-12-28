@@ -41,6 +41,7 @@ import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 // about the same request (see the module header).
 import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
+import { limiterMarkMs } from "@/lib/jobs/limiterMark";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { canonicalJobFunctionNames } from "@/lib/jobs/jobFunctionTaxonomy";
@@ -176,7 +177,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -186,6 +187,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   // not see, because it is not a list query (21 Dec: a warm one-row page spent 1.4s in the route, of which the list
   // query was 0.7s, and nothing said where the rest went). Diagnostic only - nothing branches on it.
   if (dbTiming.rateLimitMs === undefined) dbTiming.rateLimitMs = 0;
+  // Computed once per await, with its basis, so the header can say whether the number is the call or the wait.
+  const limiterMark = limiterMarkMs(opts.limiterCall, opts.limiterStartedAt);
+  if (opts.limiterPromise) dbTiming.limiterBasis = limiterMark.basis;
   if (dbTiming.dbQueries === undefined) dbTiming.dbQueries = 0;
   const withDbTiming = async <T,>(pending: T): Promise<Awaited<T>> => {
     const stop = startTiming();
@@ -222,7 +226,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // in a few milliseconds while the round trip took hundreds, and a mark reporting the remainder would say the limiter
       // is cheap exactly when the overlap works (21 Dec, measured on 9548a28974b0 before this line existed).
       dbTiming.rateLimitMs = (dbTiming.rateLimitMs ?? 0)
-        + (opts.limiterPromise && opts.limiterStartedAt ? Date.now() - opts.limiterStartedAt : stopRateLimit());
+        + (opts.limiterPromise ? limiterMark.ms : stopRateLimit());
 
       if (!ipLimit.allowed) {
         return NextResponse.json(
@@ -3637,7 +3641,8 @@ async function withSearchDeadline(
   );
   // The server's own half of the gap a reader feels: this line is written at the instant the response is handed back, so
   // a client number far above it belongs to the platform or the connection, and a client number close to it belongs to
-  // us. Paired with the `serialized` Server-Timing mark, which is when the body existed (18 Dec).
+  // us. Paired with the `handler` Server-Timing mark (called `serialized` until 28 Dec 2026), which is when the response
+  // existed.
   if (outcome.kind === "handler") {
     requestLog(req).info("search response handed back", { path: "handler", elapsedMs: Date.now() - requestStartedAt, deadlineMs });
     return withDebugTiming(outcome.res, debug);
@@ -3689,7 +3694,22 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // The legacy in-process limiter (tests only) and a load-test caller skip the shared call entirely, exactly as the
   // handler does - so a request that never made this call still makes none.
   const limiterStartedAt = Date.now();
-  const limiterPromise = isLegacyLimiter() || loadTestBypass(req) ? null : startSearchIpLimit(req);
+  // How long the limiter CALL took, as opposed to how long the handler took to reach it (28 Dec 2026). The mark used to
+  // be `Date.now() - limiterStartedAt` measured inside the handler, so it included every millisecond of handler work
+  // between starting the limiter and awaiting it - 250-545 ms live, which cannot be told apart from a slow limiter.
+  // This records the call's own settle time; the wait stays available as `limiterStartedAt` for anyone who wants it.
+  // `null` until the call settles - never 0. A default of 0 is a fabricated measurement, and this mark's whole defect
+  // was reporting a plausible number that was not the one asked for.
+  const limiterCall: { ms: number | null } = { ms: null };
+  const limiterPromise = isLegacyLimiter() || loadTestBypass(req)
+    ? null
+    : (() => {
+        const started = Date.now();
+        const p = startSearchIpLimit(req);
+        const settle = () => { limiterCall.ms = Date.now() - started; };
+        p.then(settle, settle);
+        return p;
+      })();
   // A promise nothing awaits (a revalidation, or a caller that skips the limiter) must not surface as an unhandled
   // rejection: the handler awaits it when it is used, and this only marks it as handled when it is not.
   limiterPromise?.catch(() => {});
@@ -3708,10 +3728,16 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
-  // And the point the handler returns a response whose body already exists, so route work can be told apart from what
-  // happens to the response afterwards (15 Dec).
-  const stopSerialized = startTiming();
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[]; limiterBasis?: string } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  // The handler's own wall time (28 Dec 2026). This span used to be called `serialized`, and it never measured
+  // serialization: it starts here, before the handler is invoked, and stops when the handler's response exists - so it
+  // brackets the whole handler and contains `db` and `rowscache` rather than sitting beside them. Measured live on
+  // 0d7bc78e: `serialized` equalled `db` within 6 ms on every cold read and `db + ratelimit` on every warm one, while
+  // the JSON for an 8-40 KB payload cost 0-6 ms. A name that answers a question with the wrong number, and a card was
+  // built on it. There is no true serialization span to put in its place from here - the handler returns a Response
+  // whose body already exists, so the only work left after it is the runtime writing it out, which this route cannot
+  // time - and a fake replacement would be worse than an honest absence.
+  const stopHandler = startTiming();
   // The handler answers its own deadline, held back by the send reserve so the response has time to go out. The
   // wrapper's timer stays as the backstop, and it firing is now a bug worth an alert rather than the normal answer on
   // the slow path (18 Dec): every bound inside the handler could be outlived by a single statement or by an await above
@@ -3727,7 +3753,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt, limiterCall }))
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
@@ -3770,12 +3796,12 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
     (timing.net ?? []).forEach((ms, i) => appendServerTiming(res, `net${i + 1}`, Math.round(ms)));
   }
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
-  appendServerTiming(res, "ratelimit", timing.rateLimitMs);
+  appendServerTiming(res, "ratelimit", timing.rateLimitMs, timing.limiterBasis);
   // The rows cache's own answer, in words: `hit`, `miss-stored`, `store-failed`, or `skipped:<reason>`. Absent means the
   // request never reached the cache at all, which is itself a state worth being able to see.
   if (timing.rowsCacheState) appendServerTiming(res, "rowscache", timing.rowsCacheMs ?? 0, timing.rowsCacheState);
-  // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
-  appendServerTiming(res, "serialized", stopSerialized());
+  // Route work ends here: both marks above are inside the handler, and `handler` is the point its response exists.
+  appendServerTiming(res, "handler", stopHandler());
   const middlewareMs = middlewareTimingFrom(req.headers);
   if (middlewareMs !== null) appendServerTiming(res, "middleware", middlewareMs, "pre-handler");
   appendServerTiming(res, "app", stopApp());
