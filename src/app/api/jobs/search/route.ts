@@ -44,8 +44,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { limiterMarkMs } from "@/lib/jobs/limiterMark";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { canonicalJobFunctionNames } from "@/lib/jobs/jobFunctionTaxonomy";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_LIST_SEPARATOR, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled, unknownJobFunctionPick, unknownJobFunctionRefusal } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, splitYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -123,16 +122,6 @@ type JobFunctionFilterReport =
   | "not-applied:rung"
   | "not-applied:unavailable";
 
-
-
-/** The first name in the job-function category list that the taxonomy does not have, in any case, or null. */
-function unknownJobFunctionCategoryName(raw: string | null): string | null {
-  if (!raw) return null;
-  const { categories } = canonicalJobFunctionNames();
-  // Not read through parseJobFunctionNames: it drops a value over its length cap, and that answered the unfiltered feed.
-  const names = raw.split(raw.includes(JOB_FUNCTION_LIST_SEPARATOR) ? JOB_FUNCTION_LIST_SEPARATOR : ",").map((name) => name.trim().replace(/\s+/g, " "));
-  return names.find((name) => name && name.toLowerCase() !== "all" && !categories.has(name.toLowerCase())) ?? null;
-}
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -268,9 +257,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
     // Row 463: the same rule for the job-function category. An unknown one is a predicate that no row can match, so it
     // answered an empty 200. It is refused and not resolved, because a guess is a mapping decision of the taxonomy owner.
-    const unknownJobFunctionCategory = unknownJobFunctionCategoryName(searchParams.get(JOB_FUNCTION_CATEGORY_PARAM));
-    if (unknownJobFunctionCategory) {
-      return NextResponse.json({ error: `Unknown job function category: ${unknownJobFunctionCategory}`, code: "UNKNOWN_JOB_FUNCTION_CATEGORY", category: unknownJobFunctionCategory, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
+    // 28 Dec 2026, row 442: the section and pill levels were answering it too - a slug (`design-ux`) and the sheet's own
+    // name (`Design & UX`) each answered 200 with zero rows and `jobFunctionFilter: applied`, while the column's name
+    // (`UI/UX Design`) answered 25. One rule, three levels: the check now reads all three through the same helper.
+    const unknownJobFunction = unknownJobFunctionPick({
+      category: searchParams.get(JOB_FUNCTION_CATEGORY_PARAM),
+      section: searchParams.get(JOB_FUNCTION_SECTION_PARAM),
+      pill: searchParams.get(JOB_FUNCTION_PILL_PARAM),
+    });
+    if (unknownJobFunction) {
+      return NextResponse.json(unknownJobFunctionRefusal(unknownJobFunction), { status: 400 });
     }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";

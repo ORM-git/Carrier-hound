@@ -74,7 +74,7 @@ const ROW = {
   salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null,
   // The stamp the filter reads. There is no `job_function` column on public.jobs at all.
   job_function_category: "Consulting",
-  job_function_section: "Strategy & Consulting",
+  job_function_section: "Business Strategy & Management Consulting",
   companies: { name: "HRtechX", logo_url: null },
 };
 
@@ -132,7 +132,7 @@ describe("row 403: the job-function filter narrows an id lookup", () => {
   });
 
   it("narrows by section on the same read", async () => {
-    const inSection = await (await lookup(`id=${ROW.id}&jobFunctionSection=Strategy%20%26%20Consulting`)).json() as any;
+    const inSection = await (await lookup(`id=${ROW.id}&jobFunctionSection=Business%20Strategy%20%26%20Management%20Consulting`)).json() as any;
     expect((inSection.jobs || []).length).toBe(1);
     const outSection = await (await lookup(`id=${ROW.id}&jobFunctionSection=Inside%20Sales`)).json() as any;
     expect(outSection.jobs).toEqual([]);
@@ -164,7 +164,7 @@ describe("row 403: the pill pick, which an id lookup cannot carry", () => {
   it("serves the row and names the reason rather than dropping it silently", async () => {
     // The sheet writes category, section and pill together, so a specific-role pick arrives with a pill and
     // `idJobFunctionColumnArgs` is null: the relation function is what a pill needs and an id lookup does not call it.
-    const res = await lookup(`id=${ROW.id}&jobFunctionPill=Registered%20Nurse`);
+    const res = await lookup(`id=${ROW.id}&jobFunctionPill=Clinical%20Research%20Associate`);
     const body: any = await res.json();
     expect(res.status).toBe(200);
     expect((body.jobs || []).length, "the row is still served").toBe(1);

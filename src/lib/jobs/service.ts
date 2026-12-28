@@ -56,6 +56,7 @@ import {
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
 import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
+import { UNKNOWN_JOB_FUNCTION_CODE_SET } from "@/lib/jobs/jobFunctionRefusalCodes";
 
 export interface LiveJob {
   id: string;
@@ -1420,8 +1421,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           };
         }
         // Row 463: only an old or typed link carries a job-function name that the taxonomy does not have. That page keeps
-        // the empty card it had. "bad-request" would show "a temporary issue" and a retry that cannot succeed.
-        if (badBody?.code === "UNKNOWN_JOB_FUNCTION_CATEGORY") {
+        // the empty card it had. "bad-request" would show "a temporary issue" and a retry that cannot succeed. Row 442
+        // (28 Dec 2026) extended the refusal to the section and pill levels, so the set is read rather than one code.
+        if (UNKNOWN_JOB_FUNCTION_CODE_SET.has(String(badBody?.code ?? ""))) {
           return { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false };
         }
         // A 400 that is not an unknown category is a caller error too: the request the page built is malformed (an

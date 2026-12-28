@@ -259,3 +259,58 @@ describe("a category that the taxonomy does not have is refused by name", () => 
     expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
   });
 });
+
+// Row 442, 28 Dec 2026, measured on the served build c1fc0226fc6d: `jobFunctionSection=design-ux` (a slug) and
+// `jobFunctionSection=Design & UX` (the sheet's own name) each answered 200 with zero rows and
+// `jobFunctionFilter: applied`, while the column's own name `UI/UX Design` answered 25 on the same query. Row 463 had
+// already decided what an unknown job-function name gets - a refusal that names it - but only for the category level,
+// so the other two levels went on answering a page that reads as "nothing matched" rather than "that is not a name".
+// These cells pin the same rule at those levels. The catalog the picker reads (/api/jobs/job-functions) serves the
+// column's names only, so nothing the panel sends is refused here; what arrives with a slug or a sheet name is a saved
+// value, a shared link or a hand-built request.
+describe("a section or a pill the taxonomy does not have is refused by name, like the category", () => {
+  it.each([
+    ["a slug", "jobFunctionSection=design-ux", "UNKNOWN_JOB_FUNCTION_SECTION", "section", "design-ux"],
+    ["the sheet's own name", "jobFunctionSection=Design%20%26%20UX", "UNKNOWN_JOB_FUNCTION_SECTION", "section", "Design & UX"],
+    [
+      "the sheet's name on the clinical side",
+      "jobFunctionSection=Clinical%20%26%20Practice%20Operations",
+      "UNKNOWN_JOB_FUNCTION_SECTION",
+      "section",
+      "Clinical & Practice Operations",
+    ],
+    [
+      "one unknown value beside a real one",
+      "jobFunctionSection=Clinical%20%26%20Regulatory,Design%20%26%20UX",
+      "UNKNOWN_JOB_FUNCTION_SECTION",
+      "section",
+      "Design & UX",
+    ],
+    ["a pill the taxonomy never had", "jobFunctionPill=Registered%20Nurse", "UNKNOWN_JOB_FUNCTION_PILL", "pill", "Registered Nurse"],
+  ])("%s", async (_, qs, code, level, named) => {
+    const res = await get(qs);
+    const body: any = await res.json();
+    expect(res.status).toBe(400);
+    // Code, level and name: an empty 200 and a refusal both carry zero rows, so the status alone would pass a route
+    // that refused with one generic message, and the code alone would pass one that named the wrong level.
+    expect(body).toMatchObject({ code, level, name: named, error: `Unknown job function ${level}: ${named}` });
+    expect(body.jobFunctionFilter, "the response must not claim the filter was applied").toBeUndefined();
+    expect(ids(body)).toEqual([]);
+    expect(state.reads.filter((r) => r.table.startsWith("jobs")), "and no job read runs").toEqual([]);
+  });
+
+  it("refuses none of the taxonomy's own sections", async () => {
+    // The other half of the rule: a blanket refusal would pass every cell above. Every name the sheet can send is a
+    // name the definition has, so every one of them has to answer a page.
+    for (const name of canonicalJobFunctionNames().sections.values()) {
+      expect((await get(`jobFunctionSection=${encodeURIComponent(name)}`)).status, name).toBe(200);
+    }
+  });
+
+  it("keeps a pill whose own name carries a comma", async () => {
+    // Twelve pill names carry a comma ("Machine Learning, Deep Learning"). A check that split on the comma before
+    // asking the whole string would call this two unknown names and refuse a pick the picker can send.
+    const res = await get("jobFunctionPill=Machine%20Learning%2C%20Deep%20Learning");
+    expect(res.status, "a real pill name with a comma in it").toBe(200);
+  });
+});
