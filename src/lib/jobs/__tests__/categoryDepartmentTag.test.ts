@@ -35,6 +35,17 @@ describe("a department label against a technical title", () => {
     expect(category).toBe("engineering");
   });
 
+  it("does not let a recruitment-event label override the role", () => {
+    expect(detectCategory("Customer Success Manager (Recruitment Event)")).toBe("customer-support");
+    expect(detectCategory("Customer Success Manager")).toBe("customer-support");
+  });
+  it("preserves genuine recruitment roles when an event label is removed", () => {
+    expect(detectCategory("Recruiting Coordinator")).toBe("hr");
+    expect(detectCategory("Recruitment Manager (Recruitment Event)")).toBe("hr");
+  });
+  it("preserves a discipline inside a parenthetical containing an event label", () => {
+    expect(detectCategory("Quality Inspector (Welding, Recruitment Event)")).toBe("construction-trades");
+  });
   it("does not treat a community engineer as a marketing role", () => {
     expect(detectCategory("Community Engineer", [])).toBe("engineering");
   });
