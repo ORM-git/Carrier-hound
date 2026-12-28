@@ -2363,6 +2363,23 @@ async function getHandler(
       // 281,855 buffers, 15.3s, against an index scan at total cost 253.48 where the scan costs 312,849.05.
       if (hasServiceKey) query = query.eq("is_active", true);
       query = applyReaderClauses(query, cheapPlan);
+      // The reader's own country, on the read that stands in for the pool (28 Dec 2026). The pool bounds to the country
+      // the request names (:1662-1682); this read carried the reader's SAVED eligibility and never the request's
+      // country, so a country-named request served by the fallback returned other countries' rows with nothing on the
+      // page saying the country had not been honoured. The clause is built by the same two functions the pool uses, so
+      // the two reads cannot drift apart again.
+      if (strictFilters.countryCode && strictFilters.countryCode.trim() && strictFilters.countryCode.toLowerCase() !== "all") {
+        const rawCountry = sanitizeSearchQuery(strictFilters.countryCode).trim();
+        if (rawCountry) {
+          const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
+          const picked = explicitCountryConstraint(
+            resolvedCodes,
+            rawCountry,
+            countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
+          );
+          query = picked.kind === "or" ? query.or(picked.expr) : query.eq("country_code", picked.code);
+        }
+      }
       // The years band is CARRIED here (25 Dec 2026). This read is the one the reader actually hits: a pool timeout sets
       // degradedReason = "pool-timeout-fallback" from these rows, not from cheapDegradedResponse, which only runs when the
       // whole handler expires. Its plan carries category, salary, job type and location, and the band was not in it - so a
@@ -3058,7 +3075,11 @@ async function getHandler(
           }
         }
         if (cheap.length === 0) {
-          cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true), undefined, cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS));
+          // The reader's country, on the read that is about to be the page (28 Dec 2026). The probe above and the top-up
+          // below both build this read WITH the eligibility clause and the served one did not, so a country-named
+          // request that fell through to the cheap read was served another country's rows with nothing saying so. Two
+          // arguments short, not a missing feature: the clause builder and the other two call sites already exist.
+          cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true, eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)), undefined, cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS));
           // An ERRORED read is not an empty one (25 Dec 2026, main). This read is the last thing between the reader and
           // the 503 below, and it used to get exactly one attempt: a transport or PostgREST error came back as "no
           // rows", the branch fell through to the 503, and the route had already given the expensive pool read a hedge
@@ -3076,7 +3097,7 @@ async function getHandler(
             if (retryRoomMs >= CHEAP_RETRY_MIN_MS) {
               const cheapRetryStart = Date.now();
               const retry = await withQueryBudget(
-                buildCheapRecentQuery(true),
+                buildCheapRecentQuery(true, eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)),
                 undefined,
                 Math.min(Date.now() + CHEAP_FALLBACK_BUDGET_MS, retryCeiling),
                 undefined,
