@@ -58,6 +58,14 @@ export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
     reason: "The corrected years-band behaviour is the default because the pair it reads is being backfilled; an explicit false/0/off/no turns it off without a code change (owner, 25 Dec).",
   },
   {
+    envVar: "SIGNED_IN_SHARED_CACHE_ENABLED",
+    // Owner, 28 Dec 2026: the signed-in row cache goes on before ad traffic. It goes on by deploying code rather than
+    // by editing the Pages env map, for the same reason as the guest demo below. The kill switch is false, 0, off or no,
+    // and it needs no deploy; any OTHER value leaves the cache on, including "1" and "TRUE", because the ship-on
+    // allowlist requires off_by_explicit_false. Set the variable to one of those four to stop it, not to "1".
+    reason: "The signed-in row cache is on when nothing is set, so the flip is a reviewed deploy; the kill switch is false/0/off/no, and any other value leaves it on (owner, 28 Dec 2026).",
+  },
+  {
     envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED",
     // Owner, 14 Dec: the demo goes live by deploying code, not by editing the Pages env map, because a PATCH there
     // round-trips sixteen secret_text entries that come back empty. Unset = on; "0" is the kill switch.
@@ -129,8 +137,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/search: first pages (and their date-only cursors) of match-sort requests with an unindexed filter (job type, work model, location text, company, source, experience) skip the slow verified-first query and run in date order, then put verified rows first inside the returned window. Same as the existing timeout fallback, without the ~15 s wait. A verified row older than the window is no longer pulled to the top. OFF = verified-first query with the timeout fallback, as before." },
   { envVar: "SEARCH_ID_FIRST_PAGE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/search: the plain list query runs in two passes - pass 1 runs the identical filtered/ordered query selecting only id (index-only scan), pass 2 fetches the page's rows by id with the full column list and re-sorts them into the id order. Rows, order, cursor, hasNextPage and count are unchanged. For sparse filter shapes (e.g. country IN + job type + work model over ~489k rows) that would otherwise heap-fetch every candidate and hit the 15 s statement timeout. Never applies to multi-word keyword queries, the excluded-skills/industry RPC paths, stable-pagination session pages, or the eligibility-windowed branch. OFF = single 26-column query, as before." },
-  { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
+  { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
+    description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash. Ships ON through SHIP_ON_FLAGS since 28 Dec 2026 (owner: turn it on before ad traffic); false/0/off/no is the kill switch and needs no deploy. The rule is off_by_explicit_false, not strict_true, because the registry requires every ship-on flag to be switched off by an explicit value rather than by an unrecognised one." },
   { envVar: "LOCK_LOCATION_SALARY_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Owner decision 5 Dec: /api/jobs/search and /api/jobs/recommended withhold location and salary (location \"\", salary \"\", salary_display/salary_original null, comp_masked true) from guests and Free; Pro keeps real values (comp_masked false). OFF = payloads unchanged. Guest shared cache entries are keyed by this state." },
   { envVar: "JOB_FUNCTION_FILTER_V2_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
