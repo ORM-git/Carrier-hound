@@ -213,6 +213,26 @@ describe("a request's country is the eligibility scope with or without saved loc
     expect(j.jobs.some((r: any) => r.country === "United States")).toBe(false);
   });
 
+  it("a row with no country CODE but India location text is served, not dropped", async () => {
+    // Card A from #4088. The comment above says a row carrying "Bengaluru, India" in its location is an India row
+    // whatever its code says, and no cell covered that case - so the argument that the fix is safe for such a reader
+    // rested on the feed already behaving that way rather than on evidence. The authority matches on the location text
+    // as well as the code (matchCountryWithStrictFallback is handed both), so a null-code India row survives the
+    // narrowing. If that ever stops being true this cell reds, which is what pins the claim the comment makes.
+    const indiaTextNoCode = {
+      ...mk(4, "IN"),
+      id: "00000000-0000-4000-9000-000000000004",
+      country: "",
+      country_code: null,
+      location: "Bengaluru, India",
+    };
+    const rows = [indiaTextNoCode, mk(5, "US")];
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+    const j = await ask("country_code=IN&page=1&pageSize=10");
+    expect(j.jobs.map((r: any) => r.id)).toEqual([indiaTextNoCode.id]);
+  });
+
   it("the 19 Dec case still holds: a reader with saved India who asks for US is scoped to US, not India", async () => {
     state.users = { "tok-saved": { id: "u_in", email: "in@example.com", user_metadata: {} } };
     const rows = [mk(11, "IN"), mk(12, "US")];
