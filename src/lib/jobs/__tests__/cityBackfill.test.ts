@@ -33,8 +33,9 @@ function row(over: Partial<CityBackfillRow> & { id: string }): CityBackfillRow {
   };
 }
 
-function fakeTable(rows: CityBackfillRow[]) {
+function fakeTable(rows: CityBackfillRow[], opts: { ignoreCursor?: boolean } = {}) {
   const writes: Array<{ id: string; patch: Record<string, unknown> }> = [];
+  const cursors: string[] = [];
   const supabase = {
     from() {
       let after: string | null = null;
@@ -42,7 +43,8 @@ function fakeTable(rows: CityBackfillRow[]) {
         select: () => api,
         eq: () => api,
         gt: (_col: string, value: string) => {
-          after = value;
+          cursors.push(value);
+          if (!opts.ignoreCursor) after = value;
           return api;
         },
         order: () => api,
@@ -60,7 +62,7 @@ function fakeTable(rows: CityBackfillRow[]) {
       return api;
     },
   };
-  return { supabase, writes };
+  return { supabase, writes, cursors };
 }
 
 describe("backfill-city: what each row is written as", () => {
@@ -127,6 +129,37 @@ describe("backfill-city: what each row is written as", () => {
     expect(writes[0].patch).toMatchObject({ city: null, city_status: "unresolved" });
     expect(summary.nonIndia).toBe(1);
     expect(summaryLines(summary, true).join("\n")).toMatch(/India only - 1 non-India row/);
+  });
+});
+
+describe("backfill-city: the loop cannot outlive its cursor", () => {
+  // Not a fix for the #4089 shard hang - that has not reproduced here and the card's own file runs in about a second.
+  // These are right on their own terms: keyset paging assumes `gt("id", lastId)` moves, and a corpus (or a fake) that
+  // answers the same full page forever turns the loop into a microtask storm that starves every timer in the process.
+  // Without the guard in the runner, the first cell below does not fail - it hangs, which is the worst way for a cell
+  // to be wrong.
+
+  it("a fake that ignores the cursor stops the run instead of paging forever", async () => {
+    const rows = Array.from({ length: 600 }, (_, i) => row({ id: `j${String(i).padStart(4, "0")}`, location: "Pune, Maharashtra" }));
+    const { supabase, writes } = fakeTable(rows, { ignoreCursor: true });
+    const summary = await runCityBackfill(supabase, { apply: true, limit: 10000 });
+
+    expect(summary.stalled).toBe(true);
+    expect(summary.reasons.some((r) => /did not advance the cursor/.test(r.reason))).toBe(true);
+    expect(summary.pages).toBe(2); // page 1, then the same page again: the second one is what the guard catches
+    expect(writes).toHaveLength(500); // the first page was written; nothing was written twice
+  });
+
+  it("a corpus larger than one batch pages through the cursor and reads every row once", async () => {
+    const rows = Array.from({ length: 600 }, (_, i) => row({ id: `j${String(i).padStart(4, "0")}`, location: "Pune, Maharashtra" }));
+    const { supabase, cursors } = fakeTable(rows);
+    const summary = await runCityBackfill(supabase, { apply: true });
+
+    expect(summary.stalled).toBe(false);
+    expect(summary.scanned).toBe(600);
+    expect(summary.pages).toBe(2);
+    // The cursor was actually used: the second page asked for ids after the 500th row, not for the first page again.
+    expect(cursors).toEqual(["j0499"]);
   });
 });
 

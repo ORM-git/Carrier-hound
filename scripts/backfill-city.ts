@@ -70,6 +70,10 @@ export interface CityBackfillSummary {
   failed: number;
   byStatus: Record<string, number>;
   nonIndia: number;
+  /** Pages read. A run that pages forever is the failure this and `stalled` exist to make visible. */
+  pages: number;
+  /** The cursor stopped advancing, or the page cap was reached. The run stopped itself rather than looping. */
+  stalled: boolean;
   reasons: Array<{ id: string; reason: string }>;
 }
 
@@ -81,6 +85,8 @@ export function emptySummary(): CityBackfillSummary {
     failed: 0,
     byStatus: { resolved: 0, unresolved: 0, remote: 0, multi: 0 },
     nonIndia: 0,
+    pages: 0,
+    stalled: false,
     reasons: [],
   };
 }
@@ -133,6 +139,7 @@ export function summaryLines(summary: CityBackfillSummary, apply: boolean): stri
     `scanned ${summary.scanned}, ${apply ? "written" : "would write"} ${summary.written}, unchanged ${summary.unchanged}, failed ${summary.failed}`,
     `statuses: resolved ${status.resolved || 0}, unresolved ${status.unresolved || 0}, remote ${status.remote || 0}, multi ${status.multi || 0}`,
     `coverage: India only - ${summary.nonIndia} non-India row(s) were marked unresolved, not guessed. That is the resolver's scope, not a bug in this run.`,
+    `pages ${summary.pages}${summary.stalled ? " - STOPPED: the cursor stopped advancing (or the page cap was reached). Re-run with --start-after the last id it printed." : ""}`,
   ];
 }
 
@@ -144,9 +151,12 @@ export async function runCityBackfill(
     startAfter?: string | null;
     csv?: string | null;
     resolve?: (row: CityBackfillRow) => RowResolution;
+    /** A hard stop on pages read. The stalled-cursor guard below is the real defence; this is the belt. */
+    maxPages?: number;
   } = {}
 ): Promise<CityBackfillSummary> {
   const apply = Boolean(opts.apply);
+  const maxPages = opts.maxPages ?? 10000;
   const limit = opts.limit ?? Infinity;
   const resolve = opts.resolve ?? resolveRow;
   const summary = emptySummary();
@@ -164,6 +174,23 @@ export async function runCityBackfill(
     if (error) throw new Error(`read failed: ${error.message}`);
     const rows = (data || []) as CityBackfillRow[];
     if (rows.length === 0) break;
+    summary.pages += 1;
+
+    // A page that does not advance the cursor is the one failure this loop cannot survive on its own: keyset paging
+    // assumes `gt("id", lastId)` moves, and a corpus (or a fake) that answers the same full page forever turns the loop
+    // into a microtask storm that starves every timer in the process. Stop and say so instead - the run is resumable
+    // from the id it reached, and a caller can see why it stopped rather than watching a hang.
+    const pageLastId = rows[rows.length - 1].id;
+    if (lastId !== null && pageLastId === lastId) {
+      summary.stalled = true;
+      summary.reasons.push({ id: pageLastId, reason: "the page did not advance the cursor" });
+      break;
+    }
+    if (summary.pages > maxPages) {
+      summary.stalled = true;
+      summary.reasons.push({ id: lastId ?? "", reason: `page cap reached (${maxPages})` });
+      break;
+    }
 
     for (const row of rows) {
       summary.scanned += 1;
