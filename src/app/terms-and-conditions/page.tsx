@@ -22,7 +22,7 @@ export default function TermsPage() {
           <h1 className="text-2xl sm:text-3xl font-bold text-[#09090B] tracking-tight">
             Terms and Conditions
           </h1>
-        <p className="text-xs text-gray-500 font-mono">Last updated: November 10, 2026</p>
+        <p className="text-xs text-gray-500 font-mono">Last updated: December 28, 2026</p>
 
         <p className="mb-2">
           Welcome to Career Monke. These Terms and Conditions (&quot;Terms&quot;) constitute a legally binding agreement made between you, whether personally or on behalf of an entity (&quot;you&quot;, &quot;user&quot;, &quot;subscriber&quot;), and Olive Ridley Media Private Limited (&quot;the Company&quot;, &quot;we&quot;, &quot;us&quot;, or &quot;our&quot;), concerning your access to and use of the Career Monke website and platform tools.
@@ -76,7 +76,7 @@ export default function TermsPage() {
                 <strong>Monthly:</strong> 30 days of premium access for a one-time payment of ₹799, including 60 resume + 60 cover letter sets per 30-day period (60 AI resume tailorings and 60 AI cover letters per 30-day period). Nothing renews automatically; access ends at the end of the 30 days unless another plan is bought.
               </li>
               <li>
-                <strong>Quarterly:</strong> 90 days of premium access for a one-time payment of ₹1,799, including 60 resume + 60 cover letter sets per 30-day period (60 AI resume tailorings and 60 AI cover letters per 30-day period). Nothing renews automatically; access ends at the end of the 90 days unless another plan is bought.
+                <strong>Quarterly:</strong> 90 days of premium access for a one-time payment of ₹1,799, including 60 resume + 60 cover letter sets in each 30-day period of the 90 days (60 AI resume tailorings and 60 AI cover letters every 30 days, resetting at the start of each 30-day period: 180 of each across the plan). Nothing renews automatically; access ends at the end of the 90 days unless another plan is bought.
               </li>
             </ul>
           </li>
@@ -85,7 +85,7 @@ export default function TermsPage() {
             <Link href="/pricing" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">
               Pricing page
             </Link>
-            . Payments will open soon; once enabled, prices are confirmed at checkout before you pay.
+            . Prices are confirmed at checkout before you pay.
           </li>
           <li>
             One AI generation set is consumed when you run the AI resume tailoring or AI cover letter features, subject to a fair-use limit of 30 generations per day on every plan.
@@ -94,10 +94,10 @@ export default function TermsPage() {
             <strong>Add-on packs:</strong> additional generation sets can only be added for additional usage on an active subscription; add-on sets are used only after your plan quota is exhausted and expire together with the subscription.
           </li>
           <li>
-            <strong>Plans and renewal:</strong> Weekly, Monthly and Quarterly plans are prepaid for a fixed period and do not renew automatically. Plan prices: {PREPAID_PRICE_SUMMARY}.
+            <strong>Plans and renewal:</strong> Weekly, Monthly and Quarterly plans are prepaid for a fixed period and do not renew automatically. If you buy another plan while one is still active, the new period is added to the end of your current one instead of replacing it. Plan prices: {PREPAID_PRICE_SUMMARY}.
           </li>
           <li>
-            <strong>Payment gateway:</strong> Payments will open soon. When active, all transactions are processed in Indian Rupees (INR) through Razorpay, supporting UPI, NetBanking, and cards. We do not collect or store your complete card numbers, UPI PINs, or netbanking credentials.
+            <strong>Payment gateway:</strong> All transactions are processed in Indian Rupees (INR) through Razorpay, supporting UPI, NetBanking, and cards. We do not collect or store your complete card numbers, UPI PINs, or netbanking credentials.
           </li>
           <li>
             <strong>Price changes:</strong> we reserve the right to modify subscription fees upon providing at least 30 days of advance notice to active subscribers via email.

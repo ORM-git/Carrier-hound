@@ -1027,7 +1027,7 @@ export default function PricingPage() {
       {/* Final-sale note and policy links */}
       <div className="w-full max-w-3xl min-[0px]:max-w-[520px] mx-auto text-center space-y-3 min-[0px]:space-y-0 text-xs leading-[18px] text-[#64748B] dark:text-slate-400">
         <p className="font-semibold min-[0px]:font-bold text-[13px] min-[0px]:text-[#0F172A] text-[#090E34] dark:text-white min-[0px]:mb-2">
-          All sales final · no refunds. See the{" "}
+          All sales final. A duplicate or failed-but-debited payment is reviewed and refunded. See the{" "}
           <Link href="/refund-policy" className="underline underline-offset-2 hover:text-[#2563EB]">
             Cancellation &amp; Refund Policy
           </Link>

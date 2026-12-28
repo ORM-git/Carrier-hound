@@ -20,7 +20,7 @@ export default function PrivacyPolicyPage() {
           <h1 className="text-2xl sm:text-3xl font-bold text-[#09090B] tracking-tight">
             Privacy Policy
           </h1>
-        <p className="text-xs text-gray-500 font-mono">Last updated: November 10, 2026</p>
+        <p className="text-xs text-gray-500 font-mono">Last updated: December 28, 2026</p>
 
         <p className="mb-2">
           Welcome to Career Monke. This Privacy Policy explains how Olive Ridley Media Private Limited (&quot;the Company&quot;, &quot;we&quot;, &quot;us&quot;, or &quot;our&quot;) collects, protects, uses, discloses, and processes your personal information when you use our website and platform tools.
@@ -58,7 +58,7 @@ export default function PrivacyPolicyPage() {
             <strong>To Provide Services:</strong> Activating premium job feeds, personalizing job matches, processing AI resume scores, and managing active member portals.
           </li>
           <li>
-            <strong>To Process Payments Securely:</strong> Payments will open soon. When active, all transactions are processed in Indian Rupees (INR) through Razorpay Software Private Limited, a PCI-DSS compliant payment gateway, via UPI, local cards, and netbanking networks.
+            <strong>To Process Payments Securely:</strong> All transactions are processed in Indian Rupees (INR) through Razorpay Software Private Limited, a PCI-DSS compliant payment gateway, via UPI, local cards, and netbanking networks.
           </li>
           <li>
             <strong>Customer Support:</strong> Communicating updates, service notifications, and resolving incoming technical issues sent to{" "}

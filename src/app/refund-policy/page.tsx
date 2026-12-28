@@ -22,7 +22,7 @@ export default function RefundPolicyPage() {
           <h1 className="text-2xl sm:text-3xl font-bold text-[#09090B] tracking-tight">
             Cancellation &amp; Refund Policy
           </h1>
-        <p className="text-xs text-gray-500 font-mono">Last updated: November 6, 2026</p>
+        <p className="text-xs text-gray-500 font-mono">Last updated: December 28, 2026</p>
 
         <p className="mb-2">
           Career Monke is operated by Olive Ridley Media Private Limited. All purchases are prepaid fixed-duration plans and add-on packs. As digital services, all sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded to the original payment method within 5-7 business days.
