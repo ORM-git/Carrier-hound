@@ -14,7 +14,7 @@ import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, 
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
-import { clearedDateWindowPatch, effectiveDateWindow } from "@/lib/jobs/dateWindowSave";
+import { dateWindowPatch, effectiveDateWindow } from "@/lib/jobs/dateWindowSave";
 import { dateWindowClearedByReader, savedDateWindowFor } from "@/lib/preferences/feedConstraints";
 import { createClient } from "@/lib/supabase/client";
 import { candidateProfileReadFailed, getCandidateProfile } from "@/lib/resume/storage";
@@ -4690,13 +4690,19 @@ function JobsPageInner() {
    * clear: the drawer and both sheets applied "Any time" to the session and left the stored window behind, so the same
    * label did two different things to one preference depending on which control was open.
    */
-  const clearSavedDateWindowIfDeclined = (requested: string | null | undefined) => {
+  const saveDateWindowChoice = (requested: string | null | undefined) => {
     if (!user || !preferences) return;
-    const next = clearedDateWindowPatch(preferences, requested);
+    const next = dateWindowPatch(preferences, requested);
     if (!next) return;
     saveUserPreferences(next, user.id)
       .then(() => setPreferences(next))
-      .catch(() => toast.error("Could not clear your saved date filter."));
+      .catch(() =>
+        toast.error(
+          dateWindowClearedByReader(requested)
+            ? "Could not clear your saved date filter."
+            : "Could not save your preferences. Your changes are still here, please try again."
+        )
+      );
   };
 
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
@@ -4719,7 +4725,7 @@ function JobsPageInner() {
       setSelectedDatePosted(patch.datePosted);
       // The bar's own path, unchanged in behaviour: the clear lives in one helper now so the drawer and the sheets
       // reach it too.
-      clearSavedDateWindowIfDeclined(patch.datePosted);
+      saveDateWindowChoice(patch.datePosted);
     }
     if (patch.experience !== undefined) setSelectedExperience(patch.experience);
     if (patch.salaryMin !== undefined) setSelectedSalaryMin(String(patch.salaryMin));
@@ -4779,7 +4785,7 @@ function JobsPageInner() {
     setSelectedDatePosted(updated.datePosted);
     // The drawer's and the sheets' "Any time" reaches the stored window too (main, 28 Dec 2026): one behaviour
     // everywhere, so a reload cannot bring back a window the reader has just declined.
-    clearSavedDateWindowIfDeclined(updated.datePosted);
+    saveDateWindowChoice(updated.datePosted);
     if (updated.experience !== undefined) setSelectedExperience(updated.experience);
     setSelectedSalaryMin(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
     persistSalaryFloor(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
