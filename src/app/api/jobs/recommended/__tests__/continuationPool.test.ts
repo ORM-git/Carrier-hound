@@ -248,24 +248,36 @@ describe("a salary floor survives the pool timing out", () => {
       salary_min: salary, salary_max: salary + 20000, currency: "USD", salary_period: "year", salary_text: `$${salary}`,
       posted_at: new Date(base + ageHours * hour).toISOString(),
     });
-    const below = Array.from({ length: 40 }, (_, i) => mk(`low-${i}`, 50000, i + 1));       // newest, all below the floor
-    const above = Array.from({ length: 40 }, (_, i) => mk(`high-${i}`, 150000, i + 100));   // older, all above it
+    // The wrong rows outnumber the cheap read's window (pageSize 50, so range(0, 51) - 52 rows). With 40 of them the
+    // read returned 40 wrong rows and 12 right ones, the JS filter removed the 40, and the page still filled - so the
+    // cell stayed green with the floor removed from the read (row 532, measured by mutation). 60 wrong rows cannot fill
+    // that window at all, so the page can only fill if the READ asked for the floor.
+    const below = Array.from({ length: 60 }, (_, i) => mk(`low-${i}`, 50000, i + 100));     // newest, all below the floor
+    const above = Array.from({ length: 40 }, (_, i) => mk(`high-${i}`, 150000, i + 1));     // older, all above it
     const rows = [...below, ...above];
     state.tables = {
       jobs: rows, jobs_public: rows, subscriptions: [],
       user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
     };
-    state.poolDelayMs = 4500;
+    // Past the whole request, not only past the pool's cap (row 187): a pool that answers at 4.5s is SERVED, and with
+    // it served none of these cells ever reaches the cheap read it names - the page they assert on was the pool's own
+    // answer, which carries every filter, so removing the filter from the backup read changed nothing (row 532,
+    // measured by mutation: served ids identical with the clause removed). The location cell above already waits 20s.
+    state.poolDelayMs = 20000;
     try {
       const { status, body } = await call("&salaryMin=100000&salaryMinCurrency=USD");
       expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
       expect(body.jobs.length).toBeGreaterThan(0);
       const served = body.jobs.map((j: any) => j.id);
       expect(served.filter((id: string) => id.startsWith("low-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
+      // And the page is filled from the rows the floor admits: the read has to carry the floor for this to be possible,
+      // because the newest 60 rows are all below it. This is the half that fails when the clause is removed.
+      expect(served.length, JSON.stringify(served.slice(0, 5))).toBeGreaterThanOrEqual(20);
+      expect(served.every((id: string) => id.startsWith("high-")), JSON.stringify(served.slice(0, 5))).toBe(true);
     } finally {
       state.poolDelayMs = 0;
     }
-  });
+  }, 15000);
 });
 
 describe("a job-type filter survives the pool timing out", () => {
@@ -281,24 +293,32 @@ describe("a job-type filter survives the pool timing out", () => {
       location: "Chicago, IL", country_code: "US", country: "US",
       job_type: type, posted_at: new Date(base + ageHours * hour).toISOString(),
     });
-    const contract = Array.from({ length: 40 }, (_, i) => mk(`ctr-${i}`, "contract", i + 1));      // newest, wrong type
-    const fullTime = Array.from({ length: 40 }, (_, i) => mk(`ft-${i}`, "full-time", i + 100));    // older, right type
+    // 60 wrong rows against a 52-row read window (row 532): an unfiltered read cannot fill the page, so a green page
+    // is evidence the READ carried the job type rather than evidence the JS filter removed what it fetched.
+    const contract = Array.from({ length: 60 }, (_, i) => mk(`ctr-${i}`, "contract", i + 100));    // newest, wrong type
+    const fullTime = Array.from({ length: 40 }, (_, i) => mk(`ft-${i}`, "full-time", i + 1));      // older, right type
     const rows = [...contract, ...fullTime];
     state.tables = {
       jobs: rows, jobs_public: rows, subscriptions: [],
       user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Chicago, IL"] }],
     };
-    state.poolDelayMs = 4500;
+    // Past the whole request, not only past the pool's cap (row 187): a pool that answers at 4.5s is SERVED, and with
+    // it served none of these cells ever reaches the cheap read it names - the page they assert on was the pool's own
+    // answer, which carries every filter, so removing the filter from the backup read changed nothing (row 532,
+    // measured by mutation: served ids identical with the clause removed). The location cell above already waits 20s.
+    state.poolDelayMs = 20000;
     try {
       const { status, body } = await call("&jobType=full-time");
       expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
       expect(body.jobs.length).toBeGreaterThan(0);
       const served = body.jobs.map((j: any) => j.id);
       expect(served.filter((id: string) => id.startsWith("ctr-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
+      expect(served.length, JSON.stringify(served.slice(0, 5))).toBeGreaterThanOrEqual(20);
+      expect(served.every((id: string) => id.startsWith("ft-")), JSON.stringify(served.slice(0, 5))).toBe(true);
     } finally {
       state.poolDelayMs = 0;
     }
-  });
+  }, 15000);
 });
 
 describe("a years band survives the pool timing out", () => {
@@ -317,14 +337,19 @@ describe("a years band survives the pool timing out", () => {
       experience_years_min: lo, experience_years_max: hi,
       posted_at: new Date(base + ageHours * hour).toISOString(),
     });
-    const senior = Array.from({ length: 40 }, (_, i) => mk(`sen-${i}`, 6, null, i + 1));   // newest, states 6+: outside 0-1
-    const junior = Array.from({ length: 40 }, (_, i) => mk(`jun-${i}`, 0, 1, i + 100));    // older, states 0-1
+    // 60 out-of-band rows against a 52-row read window (row 532), for the same reason as the two cells above.
+    const senior = Array.from({ length: 60 }, (_, i) => mk(`sen-${i}`, 6, null, i + 100)); // newest, states 6+: outside 0-1
+    const junior = Array.from({ length: 40 }, (_, i) => mk(`jun-${i}`, 0, 1, i + 1));      // older, states 0-1
     const rows = [...senior, ...junior];
     state.tables = {
       jobs: rows, jobs_public: rows, subscriptions: [],
       user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
     };
-    state.poolDelayMs = 4500;
+    // Past the whole request, not only past the pool's cap (row 187): a pool that answers at 4.5s is SERVED, and with
+    // it served none of these cells ever reaches the cheap read it names - the page they assert on was the pool's own
+    // answer, which carries every filter, so removing the filter from the backup read changed nothing (row 532,
+    // measured by mutation: served ids identical with the clause removed). The location cell above already waits 20s.
+    state.poolDelayMs = 20000;
     try {
       const { status, body } = await call("&yearsBands=0-1");
       expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
@@ -332,10 +357,12 @@ describe("a years band survives the pool timing out", () => {
       // The assertion is on the rows' own stated range, not on a flag: a row that states 6+ was not asked for.
       const served = body.jobs.map((j: any) => j.id);
       expect(served.filter((id: string) => id.startsWith("sen-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
+      expect(served.length, JSON.stringify(served.slice(0, 5))).toBeGreaterThanOrEqual(20);
+      expect(served.every((id: string) => id.startsWith("jun-")), JSON.stringify(served.slice(0, 5))).toBe(true);
     } finally {
       state.poolDelayMs = 0;
     }
-  });
+  }, 15000);
 });
 
 describe("a row with no computed score carries no revision", () => {
@@ -381,6 +408,7 @@ describe("a page from the pool-timeout fallback is not the end of the list (row 
       user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
     };
     const cursor = await signFeedTailCursor({ at: anchor.posted_at as string, id: "t0-anchor" }, "test-secret");
+    // Past the whole request, not only past the pool's cap: a pool that answers at 4.5s is served now (row 187).
     state.poolDelayMs = 4500;
     try {
       const { status, body } = await call(`&country=IN&jobType=full-time&workModel=remote&level=senior&cursor=${encodeURIComponent(cursor)}`);
