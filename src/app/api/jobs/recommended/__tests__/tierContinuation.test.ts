@@ -306,6 +306,11 @@ describe("the empty-page ladder is suppressed only by a pool timeout", () => {
   // `lean-text-skip` made it wrong: a Pro free-text search that skipped its re-read and composed to zero rows answered
   // a 503 with "jobs are taking too long" instead of walking the ladder - an error page for a reader whose page one was
   // merely empty, which is the one outcome the owner's rule forbids.
+  //
+  // 28 Dec 2026: the pins cannot tell a working gate from a broken one, and a fixture can drive this block after all. The
+  // lean-text-skip cell drives the reason that must walk. The pool-timeout cell drives the one that must not: the 503 is
+  // honest there, and a gate that walks for every reason would answer a slow read with rows from a relaxed rung. The pins
+  // stay as a cheap alarm on the gate's shape, not as the proof.
   const ROUTE = readFileSync(resolve(__dirname, "../route.ts"), "utf8");
   const start = ROUTE.indexOf("if (\n        !rungWalk &&");
   const gate = ROUTE.slice(start, ROUTE.indexOf("shortPageFill = true;", start));
@@ -364,6 +369,28 @@ describe("the empty-page ladder is suppressed only by a pool timeout", () => {
       else process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = prevStep2;
       if (prevCaches === undefined) delete (globalThis as { caches?: unknown }).caches;
       else (globalThis as { caches?: unknown }).caches = prevCaches;
+    }
+  });
+
+  it("answers 503 and does not walk the ladder when strict page one is empty after a pool timeout", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "4000";
+    process.env.RECOMMENDED_STRICT_CAP_MS = "400";
+    state.hangJobsQueryNo = 1; // the strict read never answers, so the plain pool read stands in for it
+    try {
+      // No row is a contract role, so the plain pool is empty. The job-type rung has rows: a walk would answer 200.
+      const res = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=50&jobType=contract", {
+        headers: { Authorization: "Bearer tok-user-no-answers" },
+      }));
+      const body = await res.json();
+      expect(res.status).toBe(503);
+      expect(body.jobs).toEqual([]);
+      expect(state.jobQueries, "the strict read and its stand-in, and no rung").toBe(2);
+      expect(body.degradedReason).toBe("pool-timeout");
+      expect(res.headers.get("x-cm-degraded-reason")).toBe("pool-timeout");
+    } finally {
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      delete process.env.RECOMMENDED_STRICT_CAP_MS;
     }
   });
 });
