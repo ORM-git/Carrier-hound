@@ -94,7 +94,14 @@ jobs:
     # extra 30 minutes costs is runner time on a genuinely hung job. At 150 minutes a fire, eight slots a day cannot
     # all run, which is what the concurrency block is for: a run that arrives while one is in flight waits its turn
     # instead of doubling the fleet.
-    timeout-minutes: 150
+    # 150 for every source except the two that cannot finish inside it (28 Dec 2026). Oracle and careerplug walk
+    # their whole board list at one detail request per second per domain, so the wall lands mid-walk and a cancel
+    # prints no summary: in run 52203406135 (28 Dec) oracle was at "Inspira Health: 145 fetched" 2h10m in and had
+    # never reached its row cap. That is a slow source, not a leg doing too much per run, so the budget moves per
+    # source instead of the whole fleet being given a longer wall. 240 is the longest GitHub allows without a
+    # self-hosted runner; a fire that reaches those two holds the concurrency group past the next 3-hour slot and
+    # that slot is dropped, which this file already prefers to a cancel that leaves no record.
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       # One slow source must not cancel the others; a failure stays visible on its own job.
       fail-fast: false
@@ -106,8 +113,19 @@ jobs:
       # at 1 req/s (2 s for paylocity), and each matrix entry is a different domain.
       max-parallel: 10
       matrix:
-        # Detail sources first: they hold the rows with no body at all.
-        source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy, softgarden]
+        # Detail sources first: they hold the rows with no body at all. Each entry carries its own wall - 150 by
+        # default, 240 for the two that are slow by construction rather than by doing too much.
+        include:
+          - { source: oracle, timeout: 240 }
+          - { source: careerplug, timeout: 240 }
+          - { source: paylocity, timeout: 150 }
+          - { source: bamboohr, timeout: 150 }
+          - { source: rippling, timeout: 150 }
+          - { source: successfactors, timeout: 150 }
+          - { source: smartrecruiters, timeout: 150 }
+          - { source: workable, timeout: 150 }
+          - { source: breezy, timeout: 150 }
+          - { source: softgarden, timeout: 150 }
     steps:
       - uses: actions/checkout@v7
 
