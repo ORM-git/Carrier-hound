@@ -124,7 +124,17 @@ export function createMockSupabase(
           filterIn = { field, values };
           if (pendingUpdatePayload) {
             updateCalls.push({ payload: pendingUpdatePayload, ids: values });
-            return Promise.resolve({ data: null, error: null });
+            // The write does not end at in(). expiryUpdateGuard adds its bucket's ops (lt, and gte for max-age) and the
+            // tally asks for select('id'), so returning a resolved Promise here makes those calls land on a Promise -
+            // `query[clause.op] is not a function`. The node stays chainable and resolves when it is awaited.
+            const write: any = {
+              lt: () => write,
+              gte: () => write,
+              eq: () => write,
+              select: async () => ({ data: values.map((id) => ({ id })), error: null }),
+              then: (resolve: (value: any) => unknown) => resolve({ data: null, error: null }),
+            };
+            return write;
           }
           if (isDelete) {
             deleteCalls.push({ ids: values });
