@@ -312,8 +312,19 @@ export interface ExpiryDrain {
   truncated: boolean;
 }
 
-/** One page of candidates: a cursor (null for the first page) and how many rows to ask for. */
-export type ExpiryPageReader = (cursor: ExpiryCursor | null, limit: number) => Promise<{ data: any[] | null; error: any }>;
+/**
+ * The walk has two phases, because a single nullable cursor cannot express the move from the never-seen rows to the
+ * dated ones: `nulls` is last_seen_at IS NULL in id order, `dated` is the rest in (last_seen_at, id) order. A walk that
+ * only carries a cursor pages to the end of the null head, gets a short page, and reads that as the end of the set.
+ */
+export type ExpiryPhase = 'nulls' | 'dated';
+
+/** One page of candidates: a cursor (null at the start of a phase), a row count, and which phase to read. */
+export type ExpiryPageReader = (
+  cursor: ExpiryCursor | null,
+  limit: number,
+  phase: ExpiryPhase
+) => Promise<{ data: any[] | null; error: any }>;
 
 /**
  * Drain pages until the set ends or the run's bound is reached (28 Dec 2026).
@@ -332,14 +343,17 @@ export async function drainExpiryPages(
     pageSize = EXPIRY_PAGE_SIZE,
     maxRows,
     resume,
-  }: { pageSize?: number; maxRows: number; resume?: { rows?: any[]; pagesRead?: number } }
+  }: {
+    pageSize?: number;
+    maxRows: number;
+    /** A first page the caller already read, and the phase to continue in. A short page there means the caller has
+     *  already advanced the phase, which is why `phase` is passed rather than inferred. */
+    resume?: { rows?: any[]; pagesRead?: number; phase?: ExpiryPhase };
+  }
 ): Promise<ExpiryDrain> {
   const rows: any[] = [...(resume?.rows ?? [])];
   let pagesRead = resume?.pagesRead ?? 0;
-  if (resume?.rows && rows.length < Math.min(pageSize, maxRows)) {
-    // The first page was short, so the set ended there and there is nothing to continue.
-    return { rows, error: null, pagesRead, reachedEnd: true, truncated: false };
-  }
+  let phase: ExpiryPhase = resume?.phase ?? 'nulls';
   let cursor: ExpiryCursor | null = null;
   if (rows.length > 0) {
     const last = rows[rows.length - 1];
@@ -347,7 +361,7 @@ export async function drainExpiryPages(
   }
   while (rows.length < maxRows) {
     const requested = Math.min(pageSize, maxRows - rows.length);
-    const { data, error } = await readPage(cursor, requested);
+    const { data, error } = await readPage(cursor, requested, phase);
     // No error and no rows array is an answer nobody gave, not an empty set (row 327).
     if (error || !Array.isArray(data)) {
       return { rows, error: error ?? { message: NO_ROWS_ANSWER }, pagesRead, reachedEnd: false, truncated: false };
@@ -355,8 +369,17 @@ export async function drainExpiryPages(
     const page = data as any[];
     rows.push(...page);
     pagesRead += 1;
-    // A short page is the end of the set, whatever the bound says.
-    if (page.length < requested) return { rows, error: null, pagesRead, reachedEnd: true, truncated: false };
+    if (page.length < requested) {
+      // A short page ends a PHASE, not necessarily the set. The never-seen rows come first, so their end is where the
+      // dated rows begin; a walk that stopped here would report a clean end over rows it never read (28 Dec 2026,
+      // found by the job-write lane running both migrations). Only a short page in the dated phase ends the set.
+      if (phase === 'nulls') {
+        phase = 'dated';
+        cursor = null;
+        continue;
+      }
+      return { rows, error: null, pagesRead, reachedEnd: true, truncated: false };
+    }
     const last = page[page.length - 1];
     cursor = { lastSeenAt: last?.last_seen_at ?? null, id: String(last?.id ?? '') };
   }
@@ -370,12 +393,15 @@ export async function readExpiryCandidates(
   { pageSize = EXPIRY_PAGE_SIZE, maxRows }: { pageSize?: number; maxRows: number }
 ): Promise<ExpiryDrain> {
   return drainExpiryPages(
-    async (cursor, requested) => {
+    async (cursor, requested, phase) => {
       let query = buildPage();
-      if (cursor) {
-        query = cursor.lastSeenAt
-          ? query.or(expiryCursorFilter(cursor))
-          : query.is('last_seen_at', null).gt('id', cursor.id);
+      if (phase === 'nulls') {
+        // The never-seen rows, in id order. No cursor is the start of the phase.
+        query = cursor ? query.is('last_seen_at', null).gt('id', cursor.id) : query.is('last_seen_at', null);
+      } else {
+        query = query.not('last_seen_at', 'is', null);
+        // No dated cursor is the start of the dated phase, which is what a short null phase hands over.
+        if (cursor?.lastSeenAt) query = query.or(expiryCursorFilter(cursor));
       }
       const { data, error } = await query.limit(requested);
       return { data: (data ?? null) as any[] | null, error };
@@ -1163,7 +1189,7 @@ export async function runJobCleanup(
     // because the API returns at most API_MAX_ROWS_PER_RESPONSE rows per response and the function took a limit but no
     // cursor - so a run could only ever act on the first 1,000 candidates. The first page is made here rather than
     // inside the drain, so "the function is not applied" can be told apart from "the read failed" before paging starts.
-    const readFunctionPage: ExpiryPageReader = async (cursor, limit) => {
+    const readFunctionPage: ExpiryPageReader = async (cursor, limit, phase) => {
       const rpc = await supabase.rpc('job_expiry_candidates', {
         p_now: nowIso,
         p_unseen_cutoff: unseenCutoff,
@@ -1175,6 +1201,9 @@ export async function runJobCleanup(
         // timestamp with no id is the start. Collapsing them would restart the read at the first page forever.
         p_after_last_seen_at: cursor?.lastSeenAt ?? null,
         p_after_id: cursor?.id ?? null,
+        // The phase flag is what moves the walk from the never-seen rows to the dated ones. Without it a null head
+        // longer than a page ends the read early and reports a clean end.
+        p_nulls_done: phase === 'dated',
       });
       // No error and no rows array is an answer nobody gave, not an empty set (row 327), same as the query path.
       if (!rpc.error && !Array.isArray(rpc.data)) {
@@ -1182,12 +1211,15 @@ export async function runJobCleanup(
       }
       return { data: (rpc.data ?? null) as any[] | null, error: rpc.error };
     };
-    const firstPage = await readFunctionPage(null, Math.min(EXPIRY_PAGE_SIZE, expiryBound));
+    const firstRequest = Math.min(EXPIRY_PAGE_SIZE, expiryBound);
+    const firstPage = await readFunctionPage(null, firstRequest, 'nulls');
     if (!firstPage.error) {
+      // A short first page ends the null phase rather than the set, so the drain continues in the dated phase.
+      const firstRows = firstPage.data ?? [];
       expiryDrain = await drainExpiryPages(readFunctionPage, {
         pageSize: EXPIRY_PAGE_SIZE,
         maxRows: expiryBound,
-        resume: { rows: firstPage.data ?? [], pagesRead: 1 },
+        resume: { rows: firstRows, pagesRead: 1, phase: firstRows.length < firstRequest ? 'dated' : 'nulls' },
       });
       res = { data: expiryDrain.rows, error: null };
       console.log(

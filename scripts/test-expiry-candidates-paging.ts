@@ -89,23 +89,39 @@ async function main(): Promise<void> {
   console.log('  [PASS] the chunk update carries its bucket\'s rule and reports what it wrote');
 
   // ---------------------------------------------------------------------------------------------
-  // 3. The shared drain: page accounting, the truncation rule, and the cursor shape.
+  // 3. The shared drain: two phases, page accounting, the truncation rule, and the cursor shape.
+  //
+  //    The corpus is deliberately a never-seen head LONGER THAN ONE PAGE (three null rows at page size two). That is
+  //    the shape that broke the first version of this walk: with a single nullable cursor the read paged to the end of
+  //    the null head, got a short page, read it as the end of the set, and reported reachedEnd true with the dated rows
+  //    never read. The job-write lane found it by running both migrations; this cell is the guard for it.
   // ---------------------------------------------------------------------------------------------
-  const corpus = [1, 2, 3, 4, 5].map((n) => ({ id: id(n), last_seen_at: n <= 2 ? null : iso(n) }));
-  const seen: Array<{ cursor: any; limit: number }> = [];
-  const readAll = async (cursor: any, limit: number) => {
-    seen.push({ cursor, limit });
-    const start = cursor ? corpus.findIndex((r) => r.id === cursor.id) + 1 : 0;
-    return { data: corpus.slice(start, start + limit), error: null };
+  const nulls = [1, 2, 3].map((n) => ({ id: id(n), last_seen_at: null as string | null }));
+  const dated = [4, 5, 6].map((n) => ({ id: id(n), last_seen_at: iso(n) }));
+  const corpus = [...nulls, ...dated];
+
+  const seen: Array<{ cursor: any; limit: number; phase: string }> = [];
+  const readAll = async (cursor: any, limit: number, phase: 'nulls' | 'dated') => {
+    seen.push({ cursor, limit, phase });
+    const pool = phase === 'nulls' ? nulls : dated;
+    // A cursor whose id is not in this phase's pool is the start of the phase, which is what a phase switch hands over.
+    const start = cursor ? pool.findIndex((r) => r.id === cursor.id) + 1 : 0;
+    return { data: pool.slice(start, start + limit), error: null };
   };
+
   const drained = await drainExpiryPages(readAll, { pageSize: 2, maxRows: MAX_EXPIRY_ROWS_PER_RUN });
-  assert.deepStrictEqual(drained.rows.map((r) => r.id), corpus.map((r) => r.id), 'the drain reads the set once, in order');
-  assert.strictEqual(drained.pagesRead, 3, 'two full pages and a short one');
-  assert.strictEqual(drained.reachedEnd, true, 'a short page ends the set');
+  assert.deepStrictEqual(
+    drained.rows.map((r) => r.id),
+    corpus.map((r) => r.id),
+    'a null head longer than a page does not end the walk: every dated row is read after it'
+  );
+  assert.strictEqual(drained.reachedEnd, true, 'the set ends only at the end of the dated phase');
   assert.strictEqual(drained.truncated, false, 'the end of the set is not a truncation');
-  assert.deepStrictEqual(seen[1].cursor, { lastSeenAt: null, id: id(2) }, 'the cursor carries a null timestamp with its id');
-  assert.strictEqual(seen[0].limit, 2, 'the first page asks for the page size');
-  console.log('  [PASS] drain: order, page count, end of set, and the null-timestamp cursor');
+  assert.strictEqual(drained.pagesRead, 4, 'two pages of nulls (2 + 1) and two of dated rows (2 + 1)');
+  assert.deepStrictEqual(seen.map((s) => s.phase), ['nulls', 'nulls', 'dated', 'dated'], 'the walk crosses the phase boundary once');
+  assert.deepStrictEqual(seen[1].cursor, { lastSeenAt: null, id: id(2) }, 'inside the null phase the cursor carries a null timestamp with its id');
+  assert.strictEqual(seen[2].cursor, null, 'the dated phase starts with no dated cursor');
+  console.log('  [PASS] drain: a null head longer than a page is crossed, not treated as the end of the set');
 
   // ---------------------------------------------------------------------------------------------
   // 4. Stopping at the bound is a truncation and says so; it is not the end of the set.
@@ -117,40 +133,30 @@ async function main(): Promise<void> {
   console.log('  [PASS] the bound is a truncation, not the end of the set');
 
   // ---------------------------------------------------------------------------------------------
-  // 5. The resume path: the caller makes the first page itself, so a short first page must not
-  //    trigger a second call. That is what keeps the "is the function applied" check from costing a
-  //    duplicate read.
+  // 5. The resume path: the caller reads the first page itself, so it must tell the drain which phase to continue in.
+  //    A short first page in the null phase hands over to the dated phase; it is not the end of the set.
   // ---------------------------------------------------------------------------------------------
-  let resumedCalls = 0;
-  const resumed = await drainExpiryPages(
-    async () => {
-      resumedCalls += 1;
-      return { data: [], error: null };
-    },
-    { pageSize: 1000, maxRows: MAX_EXPIRY_ROWS_PER_RUN, resume: { rows: corpus.slice(0, 3), pagesRead: 1 } }
-  );
-  assert.strictEqual(resumedCalls, 0, 'a short first page is the end of the set, so the drain asks for nothing more');
-  assert.strictEqual(resumed.reachedEnd, true, 'a resumed short page reports the end');
-  assert.strictEqual(resumed.pagesRead, 1, 'the resumed page is counted');
+  const firstPage = await readAll(null, 2, 'nulls');
+  const resumed = await drainExpiryPages(readAll, {
+    pageSize: 2,
+    maxRows: MAX_EXPIRY_ROWS_PER_RUN,
+    resume: { rows: firstPage.data, pagesRead: 1, phase: firstPage.data.length < 2 ? 'dated' : 'nulls' },
+  });
+  assert.deepStrictEqual(resumed.rows.map((r) => r.id), corpus.map((r) => r.id), 'a resumed walk still reads the whole set');
 
-  const resumedCursors: any[] = [];
-  const continued = await drainExpiryPages(
-    async (cursor: any, limit: number) => {
-      resumedCursors.push(cursor);
-      const start = cursor ? corpus.findIndex((r) => r.id === cursor.id) + 1 : 0;
-      return { data: corpus.slice(start, start + limit), error: null };
-    },
-    { pageSize: 2, maxRows: MAX_EXPIRY_ROWS_PER_RUN, resume: { rows: corpus.slice(0, 3), pagesRead: 1 } }
-  );
+  const shortFirst = await readAll({ lastSeenAt: null, id: id(2) }, 2, 'nulls');
+  const resumedShort = await drainExpiryPages(readAll, {
+    pageSize: 2,
+    maxRows: MAX_EXPIRY_ROWS_PER_RUN,
+    resume: { rows: shortFirst.data, pagesRead: 1, phase: shortFirst.data.length < 2 ? 'dated' : 'nulls' },
+  });
   assert.deepStrictEqual(
-    resumedCursors[0],
-    { lastSeenAt: iso(3), id: id(3) },
-    'a full first page continues from the last row it was given'
+    resumedShort.rows.map((r) => r.id),
+    [id(3), id(4), id(5), id(6)],
+    'a short first null page hands over to the dated phase rather than ending the read'
   );
-  assert.deepStrictEqual(resumedCursors[1], { lastSeenAt: iso(5), id: id(5) }, 'and then from the last row of the page it read');
-  assert.strictEqual(continued.rows.length, 5, 'the resumed drain reads the rest of the set without repeating the first page');
-  assert.strictEqual(continued.pagesRead, 3, 'the resumed page counts toward the pages read');
-  console.log('  [PASS] resume: short first page ends the set, full first page continues from its cursor');
+  assert.strictEqual(resumedShort.reachedEnd, true, 'and the read ends only after the dated rows');
+  console.log('  [PASS] resume: a short null page hands over to the dated phase');
 
   console.log('\nAll expiry paging caller cells passed.');
 }

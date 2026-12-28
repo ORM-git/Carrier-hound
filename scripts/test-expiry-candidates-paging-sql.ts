@@ -87,6 +87,8 @@ async function seed(db: PGlite): Promise<void> {
     [5, iso(1), iso(2), iso(-6), 'board-e', false], // alive: nothing expired, seen today
     [6, iso(40), iso(41), iso(33), 'board-f', false], // unseen BUT the board was read yesterday: shielded
     [7, iso(1), iso(60), iso(53), 'board-g', true], // max-age arm on a recently seen row
+    [8, null, iso(60), iso(53), 'board-h', true], // never seen, max-age arm - makes the null head three rows
+    [9, iso(5), iso(50), iso(43), 'board-i', true], // dated, past the posted ceiling
   ];
   for (const [n, lastSeen, posted, expires, sourceId] of rows) {
     await db.query(
@@ -103,14 +105,14 @@ type Row = { id: string; last_seen_at: string | null };
 
 async function callFunction(
   db: PGlite,
-  args: { limit: number; afterLastSeenAt: string | null; afterId: string | null },
+  args: { limit: number; afterLastSeenAt: string | null; afterId: string | null; nullsDone: boolean },
   paged: boolean
 ): Promise<Row[]> {
   const sql = paged
-    ? `select id, last_seen_at from public.job_expiry_candidates($1, $2, $3, $4, false, $5, $6, $7)`
+    ? `select id, last_seen_at from public.job_expiry_candidates($1, $2, $3, $4, false, $5, $6, $7, $8)`
     : `select id, last_seen_at from public.job_expiry_candidates($1, $2, $3, $4, false, $5)`;
   const params = paged
-    ? [NOW, UNSEEN, POSTED, FLOOR, args.limit, args.afterLastSeenAt, args.afterId]
+    ? [NOW, UNSEEN, POSTED, FLOOR, args.limit, args.afterLastSeenAt, args.afterId, args.nullsDone]
     : [NOW, UNSEEN, POSTED, FLOOR, args.limit];
   const res = await db.query<Row>(sql, params);
   return res.rows;
@@ -128,11 +130,11 @@ async function main(): Promise<void> {
   // ---------------------------------------------------------------------------------------------
   // 1. The reference set: one call, no cursor, a limit larger than the corpus.
   // ---------------------------------------------------------------------------------------------
-  const reference = await callFunction(db, { limit: 1000, afterLastSeenAt: null, afterId: null }, true);
+  const reference = await callFunction(db, { limit: 1000, afterLastSeenAt: null, afterId: null, nullsDone: false }, true);
   const referenceIds = reference.map((r) => r.id);
   assert.deepStrictEqual(
     referenceIds,
-    [id(2), id(3), id(1), id(4), id(7)],
+    [id(2), id(3), id(8), id(1), id(4), id(9), id(7)],
     'the reference set is every candidate in (last_seen_at, id) order, never-seen rows first'
   );
   console.log(`  [PASS] reference read: ${referenceIds.length} candidate(s) in (last_seen_at, id) order, nulls first`);
@@ -142,35 +144,51 @@ async function main(): Promise<void> {
   //    Page size 1 puts a boundary between the two never-seen rows, which is where a single nullable
   //    timestamp cursor cannot tell "start" from "at the head of the null block".
   // ---------------------------------------------------------------------------------------------
+  //    The null head is three rows, so at page size 1 and 2 it is LONGER THAN ONE PAGE. That is the shape the first
+  //    version of this walk got wrong: it paged to the end of the null head, got a short page, read it as the end of
+  //    the set and reported reachedEnd true with the dated rows never read. Found by the job-write lane running both
+  //    migrations; this cell is the guard for it.
   for (const pageSize of [1, 2]) {
     const collected: string[] = [];
     let afterLastSeenAt: string | null = null;
     let afterId: string | null = null;
+    let nullsDone = false;
     let pages = 0;
     for (;;) {
-      const page = await callFunction(db, { limit: pageSize, afterLastSeenAt, afterId }, true);
+      const page = await callFunction(db, { limit: pageSize, afterLastSeenAt, afterId, nullsDone }, true);
       pages += 1;
       collected.push(...page.map((r) => r.id));
-      if (page.length < pageSize) break;
+      if (page.length < pageSize) {
+        // A short page ends a PHASE, not the set: the never-seen rows come first, so their end is where the dated rows
+        // begin. This is the rule the function's p_nulls_done flag exists for.
+        if (!nullsDone) {
+          nullsDone = true;
+          afterLastSeenAt = null;
+          afterId = null;
+          continue;
+        }
+        break;
+      }
       const last = page[page.length - 1];
       afterLastSeenAt = last.last_seen_at;
       afterId = last.id;
-      assert.ok(pages <= 10, 'paging terminates');
+      assert.ok(pages <= 20, 'paging terminates');
     }
     assert.deepStrictEqual(collected, referenceIds, `page size ${pageSize}: the paged read equals the reference set in order`);
     assert.strictEqual(new Set(collected).size, collected.length, `page size ${pageSize}: no row is returned twice`);
-    console.log(`  [PASS] page size ${pageSize}: ${collected.length} row(s) over ${pages} page(s), same order, no repeat, no skip`);
+    assert.strictEqual(collected.length, referenceIds.length, `page size ${pageSize}: every row is read, including the dated ones after a long null head`);
+    console.log(`  [PASS] page size ${pageSize}: ${collected.length} row(s) over ${pages} page(s) across the phase boundary`);
   }
 
   // ---------------------------------------------------------------------------------------------
   // 3. The never-seen block specifically: the first page's last row has a null last_seen_at, and the
   //    next page must continue on id alone rather than restart at the head.
   // ---------------------------------------------------------------------------------------------
-  const firstNullPage = await callFunction(db, { limit: 1, afterLastSeenAt: null, afterId: null }, true);
+  const firstNullPage = await callFunction(db, { limit: 1, afterLastSeenAt: null, afterId: null, nullsDone: false }, true);
   assert.strictEqual(firstNullPage[0].last_seen_at, null, 'the head of the order is a never-seen row');
   const secondNullPage = await callFunction(
     db,
-    { limit: 1, afterLastSeenAt: firstNullPage[0].last_seen_at, afterId: firstNullPage[0].id },
+    { limit: 1, afterLastSeenAt: firstNullPage[0].last_seen_at, afterId: firstNullPage[0].id, nullsDone: false },
     true
   );
   assert.notStrictEqual(secondNullPage[0]?.id, firstNullPage[0].id, 'a null-timestamp cursor advances instead of restarting');
@@ -181,8 +199,8 @@ async function main(): Promise<void> {
   // 4. Control: the 6-argument wrapper is one page and cannot move. This is the ceiling the card
   //    exists to remove, kept as a cell so the wrapper's behaviour is a fact and not an assumption.
   // ---------------------------------------------------------------------------------------------
-  const wrapperA = await callFunction(db, { limit: 1, afterLastSeenAt: null, afterId: null }, false);
-  const wrapperB = await callFunction(db, { limit: 1, afterLastSeenAt: null, afterId: null }, false);
+  const wrapperA = await callFunction(db, { limit: 1, afterLastSeenAt: null, afterId: null, nullsDone: false }, false);
+  const wrapperB = await callFunction(db, { limit: 1, afterLastSeenAt: null, afterId: null, nullsDone: false }, false);
   assert.strictEqual(wrapperA[0].id, wrapperB[0].id, 'the 6-argument wrapper returns the same first page every call');
   console.log('  [PASS] control: the 6-argument signature is one page, so two calls read the same row');
 
