@@ -2437,8 +2437,30 @@ async function getHandler(
         q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(0, pageSize),
         LAST_RESORT_BUDGET_MS,
         cappedBy(Date.now() + LAST_RESORT_BUDGET_MS),
+        undefined,
+        // Its own floor: the default 1,500ms floor is above this read's 900ms, so the read was refused before it started.
+        CHEAP_RETRY_MIN_MS,
       );
     };
+    /** The reader's own filters that the read above drops, by name. A read that widens names what it widened. */
+    const droppedByCountryRead = (): Relaxation[] => Object.entries({
+      job_type: jobTypeOrClause(strictFilters.jobType),
+      experience: experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv)) && parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)).length > 0,
+      seniority: buildExperienceLevelOrClause(strictFilters.level) || experienceStrictTree(strictFilters.experience),
+      place: strictFilters.location.trim() && strictFilters.location.toLowerCase() !== "all",
+      work_model: strictFilters.remoteOnly || workModelOrClause(strictFilters.workModel),
+      salary: salaryFloorActive,
+      date: datePostedCutoff(strictFilters.date),
+      required_years: isRequiredYearsRangeActive(requiredYears),
+      search: sanitizeSearchQuery(searchParam).trim(),
+      source_type: parseSourceTypeParam(sourceTypeParam).kind === "ok",
+      company: companyFilterAllowed(isPro) && companyParam.toLowerCase() !== "all" && sanitizeSearchQuery(companyParam).trim(),
+      included_companies: feedConstraints.includedCompanies.length,
+      excluded_companies: feedConstraints.excludedCompanies.length,
+      excluded_titles: feedConstraints.excludedTitles.length,
+      industry: industryActive,
+      job_exclusions: preferenceExclusionsActive(prefExclusions),
+    }).filter(([, set]) => Boolean(set)).map(([name]) => name as Relaxation);
     let fallbackWindowDays: number | null = null;
     // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
     // globalThis, set by the test harness before it calls the handler and removed after - so production behaviour is
@@ -3226,6 +3248,8 @@ async function getHandler(
     // pool-site work's, not this branch's. No new query, nothing here runs on a healthy page, and the degraded marker
     // below already says the list is wider because the answer was slow.
     let lastResortWidened = false;
+    // Set only by the country read below: its rows, `relaxed` and the header all carry this one list.
+    let countryReadDropped: Relaxation[] = [];
     if (rawJobs.length === 0 && degradedReason && (rawPoolRows?.length ?? 0) > 0) {
       const widened = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
       if (widened.length > 0) {
@@ -3309,7 +3333,7 @@ async function getHandler(
       const admitted = applyEligibilityFilter(applySkillExclusion(countryRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
       if (admitted.length > 0) {
         rawJobs = admitted;
-        lastResortWidened = true;
+        countryReadDropped = droppedByCountryRead();
         log.warn("Degraded answer had nothing in hand; serving the newest rows in the reader's own country", {
           rows: admitted.length,
           read: countryRows.length,
@@ -3427,7 +3451,9 @@ async function getHandler(
     let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = storedProvenanceIsMarked
       ? new Map(cachedProvenance!.map((p) => [String(p.id), { tier: p.tier, relaxations: (p.relaxations ?? []) as Relaxation[] }]))
       : null;
-    if (belowFloor) {
+    if (countryReadDropped.length > 0) {
+      tierProvenance = new Map((cappedJobs as any[]).map((j) => [String(j.id), { tier: 1, relaxations: countryReadDropped }]));
+    } else if (belowFloor) {
       const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), floorCurrencyOf());
       const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
       for (const j of cappedJobs as any[]) {
@@ -4978,7 +5004,7 @@ async function getHandler(
     // rungs keeps them: a relaxed row's own reason is more specific than this one.
     // Put back into ladder order: the page is served in score order, so the order rows arrive in says nothing about
     // which filter gave way first, and this summary must never claim the country opened before the category.
-    const servedRelaxations = orderRelaxations(Array.from(new Set(
+    const servedRelaxations = countryReadDropped.length > 0 ? countryReadDropped : orderRelaxations(Array.from(new Set(
       paginatedJobs.map((j: any) => tierProvenance?.get(j.id)?.relaxations?.[0]).filter((r): r is Relaxation => Boolean(r)),
     )));
     // A (owner, 13 Dec): a degraded answer with no rows is a failure dressed as a success. Measured live on build
