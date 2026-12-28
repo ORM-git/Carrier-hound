@@ -38,7 +38,8 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "order") return (c: string) => (state.orders.push({ table, col: c }), b);
         if (prop === "limit") return (n: number) => (state.limits.push({ table, n }), b);
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
-        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
+        if (prop === "maybeSingle" || prop === "single")
+          return async () => ({ data: (state.tables[table] || [])[0] ?? null, error: null });
         return () => b;
       },
     });
@@ -305,5 +306,40 @@ describe("precache split", () => {
     expect(find(res, "preent"), st).toBe('preent;dur=0;desc="none"');
     expect(find(res, "predisp"), st).toMatch(/^predisp;dur=\d+$/);
     expect(find(res, "preexcl"), st).toMatch(/^preexcl;dur=\d+$/);
+  });
+});
+
+// 28 Dec 2026: the eligibility filter is on for every reader - no UI turns it off and no caller passes `eligibility=off` -
+// so the window loop's iteration count is what the filter costs per request. It rides on the answer as `windows;dur=0;
+// desc="iters N"`, a fact in a mark that cannot be mistaken for a duration.
+describe("the eligibility window count is reported", () => {
+  beforeEach(() => {
+    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    state.selects = [];
+    state.inFilters = [];
+    state.orders = [];
+    state.limits = [];
+    state.shuffleOnIn = false;
+    state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
+    state.tables = {
+      jobs: [mk(1), mk(2), mk(3)],
+      jobs_public: [mk(1), mk(2), mk(3)],
+      subscriptions: [],
+      // The reader's saved locations put the eligibility windowed branch in play; without them the filter has nothing to
+      // apply and the loop never runs.
+      user_preferences: [{ user_id: "u_free", locations: ["India"], eligibility_filter: true, salary_currency: null }],
+    };
+  });
+
+  it("says how many windows it took, and never reports the count as a duration", async () => {
+    const res = await search(new Request(`http://localhost/api/jobs/search?${QS}`, {
+      headers: { ...AUTH, "x-cm-timing": "full" },
+    }));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    const mark = /windows;dur=0;desc="iters (\d+)"/.exec(timing);
+    expect(mark, `windows mark missing from: ${timing}`).toBeTruthy();
+    expect(Number(mark![1])).toBeGreaterThanOrEqual(1);
   });
 });

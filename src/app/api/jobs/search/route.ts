@@ -194,7 +194,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   return Promise.resolve({ ...local, source: "memory" as const });
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null }; windowIters?: number } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -1982,6 +1982,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           );
         }
         windowCount++;
+        // The eligibility window loop's iteration count, reported on the answer (28 Dec 2026). The filter is on for every
+        // reader - there is no UI that turns it off and no caller that passes `eligibility=off` - so this is what the
+        // filter costs per request: one window means the first read filled the page, five means the route asked the
+        // database five times to find rows the filter would keep.
+        dbTiming.windowIters = windowCount;
         const isFirst = windowCount === 1;
         const countMode = isFirst ? initialCountMode : null;
         const winLimit = scanSize + 1; // +1 to determine if raw rows have more
@@ -3863,7 +3868,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; windowIters?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // The handler's own wall time (28 Dec 2026). This span used to be called `serialized`, and it never measured
   // serialization: it starts here, before the handler is invoked, and stops when the handler's response exists - so it
   // brackets the whole handler and contains `db` and `rowscache` rather than sitting beside them. Measured live on
@@ -3923,6 +3928,11 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // what" - the question this whole investigation started from - and the shape was already computed here; it was only
   // being written to a log line. `reads 2 hydrate-by-id` says both things in one mark.
   appendServerTiming(res, "db", timing.dbMs, [dbReadCountDesc(timing.dbQueries), timing.shape].filter(Boolean).join(" ") || undefined);
+  // `dur=0` carries a fact rather than a duration, the same shape as `skipverified` and `flags`. It is named `windows` so
+  // it cannot be read as another timing.
+  if (timing.windowIters !== undefined) {
+    appendServerTiming(res, "windows", 0, `iters ${timing.windowIters}`);
+  }
   // One mark per PostgREST call, in call order: `net1;dur=...` is the first call's whole span - DNS, TLS, the request
   // and the response - and the difference from `db` is the part Postgres cannot see. Gated on the same header the
   // recommended route uses (`x-cm-timing: full`), so an ordinary reader's header is unchanged and a measuring client
