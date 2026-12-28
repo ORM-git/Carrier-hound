@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdminClient, getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
 import { decideUploadAdmission } from "@/lib/onboarding/uploadAdmission";
+import { UPLOAD_LIMITS, uploadRateLimitOptions } from "@/lib/onboarding/uploadRateLimit";
 import {
   BodyTooLargeError,
   MAX_MULTIPART_OVERHEAD_BYTES,
@@ -215,13 +216,34 @@ export async function POST(req: Request) {
     // 30 uploads an hour is ordinary traffic, and the refusal read as the reader's own file failing. First uploads are
     // bounded instead by a separate, larger per-IP budget, so one address still cannot farm accounts without limit.
     const ip = getClientIpFromRequest(req);
-    const userLimit = await checkSharedRateLimitStrict(`onboarding_resume:user:${user.id}`, 10, 3600, { env: cfEnv });
+    // Each of the three opts in to this isolate's counter while the store cannot answer (28 Dec 2026). They used to be
+    // strict with no budget and no fallback, so an outage was read by `decideUploadAdmission` as the account's own
+    // ceiling - a first-ever upload answered "Too many uploads. Please try again later."
+    const userKey = `onboarding_resume:user:${user.id}`;
+    const userLimit = await checkSharedRateLimitStrict(
+      userKey,
+      UPLOAD_LIMITS.user.maxRequests,
+      UPLOAD_LIMITS.user.windowSeconds,
+      uploadRateLimitOptions(cfEnv, "user", userKey)
+    );
     let ipLimit: Awaited<ReturnType<typeof checkSharedRateLimitStrict>> | null = null;
     let firstUploadLimit: Awaited<ReturnType<typeof checkSharedRateLimitStrict>> | null = null;
     if (userLimit.allowed) {
-      ipLimit = await checkSharedRateLimitStrict(`onboarding_resume:ip:${ip}`, 30, 3600, { env: cfEnv });
+      const ipKey = `onboarding_resume:ip:${ip}`;
+      ipLimit = await checkSharedRateLimitStrict(
+        ipKey,
+        UPLOAD_LIMITS.ip.maxRequests,
+        UPLOAD_LIMITS.ip.windowSeconds,
+        uploadRateLimitOptions(cfEnv, "ip", ipKey)
+      );
       if (!ipLimit.allowed && userLimit.currentCount <= 1) {
-        firstUploadLimit = await checkSharedRateLimitStrict(`onboarding_resume:ip-first:${ip}`, 60, 3600, { env: cfEnv });
+        const firstKey = `onboarding_resume:ip-first:${ip}`;
+        firstUploadLimit = await checkSharedRateLimitStrict(
+          firstKey,
+          UPLOAD_LIMITS.ipFirst.maxRequests,
+          UPLOAD_LIMITS.ipFirst.windowSeconds,
+          uploadRateLimitOptions(cfEnv, "ipFirst", firstKey)
+        );
       }
     }
     const admission = decideUploadAdmission({
@@ -233,6 +255,12 @@ export async function POST(req: Request) {
       firstUploads: firstUploadLimit,
     });
     if (!admission.allowed) {
+      // An outage is not a verdict on the reader: the same 503 this route already answers when its own storage is
+      // unavailable, never "Too many uploads" (28 Dec 2026).
+      if (admission.reason === "store") {
+        log.warn("[onboarding/resume] upload refused: rate limit store unavailable");
+        return json({ error: "Service unavailable" }, 503);
+      }
       log.warn("[onboarding/resume] upload refused by a rate limit", {
         reason: admission.reason,
         userCount: userLimit.currentCount,
