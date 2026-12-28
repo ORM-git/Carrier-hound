@@ -15,6 +15,7 @@
     "cron:digest": "tsx scripts/daily-digest-cron.ts",
     "cron:digest:dry": "tsx scripts/daily-digest-cron.ts --dry",
     "test:filters": "tsx scripts/test-filters.ts",
+    "test:pbt": "tsx scripts/test-pbt-sanitizers.ts",
     "test:10m-rehearsal": "tsx scripts/test-10m-schema-step1-rehearsal.ts",
     "test:10m-postgres": "tsx scripts/test-10m-schema-step1-postgres.ts",
     "test:deadlock-retry-postgres": "tsx scripts/test-deadlock-retry-postgres.ts",
