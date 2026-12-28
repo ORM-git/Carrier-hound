@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { handleAccountDeleteRequest } from "@/lib/account/deleteHandler";
 import { createFakeSupabase, seedCompletedAccount } from "@/lib/auth/__tests__/fakeSupabase";
+import { createHandler as createNetlifyDeleteHandler } from "../../../../netlify/functions/account-delete";
 
 /**
  * A cached "setup is done" answer must not outlive the state it describes (main, 28 Dec 2026).
@@ -56,6 +57,27 @@ describe("a path that resets onboarding clears the gate's cached answer", () => 
     expect(res.status).toBe(200);
     const cookies = clearedCookie(res);
     expect(cookies.length, "the deleted identity's cached 'done' survived").toBeGreaterThan(0);
+  });
+
+  it("Netlify clears cm_onb_done after successful account deletion", async () => {
+    const db = createFakeSupabase();
+    const user = db.signUp("netlify@example.test");
+    seedCompletedAccount(db, user.id);
+    const handler = createNetlifyDeleteHandler({ getSupabaseAdmin: () => db.client });
+
+    const res = await handler({
+      httpMethod: "POST",
+      headers: { authorization: `Bearer ${user.id}`, cookie: "cm_onb_done=1" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).success).toBe(true);
+    expect(db.hasUser(user.id)).toBe(false);
+
+    const cookie = new Headers(res.headers).get("set-cookie") ?? "";
+    expect(cookie, "Netlify left cm_onb_done in the browser after deletion").toMatch(/^cm_onb_done=;/);
+    expect(cookie.split(/;\s*/)).toEqual(expect.arrayContaining([
+      "Max-Age=0", "Path=/", "HttpOnly", "SameSite=Lax", "Secure",
+    ]));
   });
 
   it("clears the same cookie name the gate reads", () => {

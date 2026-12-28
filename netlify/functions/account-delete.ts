@@ -360,7 +360,11 @@ export function createHandler(deps: AccountDeleteDeps = {}) {
 
     return {
       statusCode: 200,
-      headers,
+      headers: {
+        ...headers,
+        // Match clearOnboardingCache in src/lib/account/deleteHandler.ts after the identity is gone.
+        "Set-Cookie": "cm_onb_done=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure",
+      },
       body: JSON.stringify({
         success: true,
         billingReconciled,

@@ -163,6 +163,8 @@ export async function DELETE(req: Request) {
   }
 
   log.info("Resume deleted", { userId, document: Boolean(storagePath) });
+  // Deliberately keep ONBOARDING_DONE_COOKIE. Clearing it here would send a reader
+  // back through setup just for deleting a resume.
   return json({ deleted: true, document: Boolean(storagePath) });
 }
 
