@@ -74,6 +74,20 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(applied(onApply).countryCode).toBe("US");
   });
 
+  it("SPEC 20 (b): a category carried in from the reader's setup is labelled, and removable like any other chip", () => {
+    // Defect 2: the carried filter arrived unlabelled, so it read as something the reader had set on this screen.
+    open({ category: "engineering" }, vi.fn(), vi.fn(), { setupCategory: "engineering" });
+    expect(screen.getByText(/From your setup/)).toBeTruthy();
+    // Removable: the chip's own remove control is there, named after the label it removes.
+    expect(screen.getByRole("button", { name: /Remove .*From your setup/ })).toBeTruthy();
+  });
+
+  it("SPEC 20 (b): a category the reader picks themselves carries no setup label", () => {
+    // The same category value, but nothing was carried in: the label is about where it came from, not what it is.
+    open({ category: "engineering" }, vi.fn(), vi.fn(), { setupCategory: "" });
+    expect(screen.queryByText(/From your setup/)).toBeNull();
+  });
+
   it("close button and Escape close without applying", () => {
     const { onApply, onClose } = open();
     fireEvent.click(screen.getByLabelText("Close all filters drawer"));

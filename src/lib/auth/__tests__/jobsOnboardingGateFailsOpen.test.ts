@@ -8,6 +8,7 @@
 // The source-text assertion in jobsOnboardingGateWiring.test.ts guards the shape; this file guards
 // the behaviour, so a refactor that keeps the shape but closes the gate fails here.
 import { NextRequest } from "next/server";
+import { DEMO_CATEGORY_NO_PICK } from "@/lib/demo/demoCategoryCookie";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const READER = {
@@ -169,6 +170,21 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
     expect(res.status).toBeLessThan(300);
     const set = res.headers.get("set-cookie") || "";
     expect(set).toContain("cm_demo_window=1");
+  });
+
+  // SPEC 20 (29 Dec 2026): the no-pick sentinel is the reason that cell above still has a reader in it. The skip button
+  // records "the step was answered, nothing was picked", and the gate must treat that exactly like a known category -
+  // serve the page and mark the arrival - because the alternative is the reader who just continued being sent back to
+  // the picker they just left, which is the dead end the button exists to prevent.
+  it("serves the page for a reader who answered the category step without picking", async () => {
+    db.mode = "empty";
+    const request = signedInRequest("/jobs");
+    request.cookies.set("cm_demo_category", DEMO_CATEGORY_NO_PICK);
+    const { middleware } = await import("@/middleware");
+    const res = await middleware(request);
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+    expect(res.headers.get("set-cookie") || "").toContain("cm_demo_window=1");
   });
 
   // The failure mode worth losing sleep over: a gate that redirects a page into itself. The target of

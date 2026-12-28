@@ -156,6 +156,7 @@ import {
   DEMO_DEFAULT_CATEGORY,
   clearDemoWindowMarker,
   demoCategoryOrDefault,
+  demoCategoryPick,
   hasDemoWindowMarker,
   readCookieValue,
   writeDemoCategoryCookie,
@@ -392,6 +393,9 @@ function JobsPageInner() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
+  // The category the cookie seeded on this visit, if it did (SPEC 20). The drawer names it as coming from setup, and
+  // the label stops applying the moment the reader picks something else.
+  const [categoryFromSetup, setCategoryFromSetup] = useState("");
   /**
    * Job function for the phone sheet (18 Dec structure: category, section, pill). Empty strings mean unset, so every request built
    * before this existed is unchanged. A pill is always sent with its section, so a pill that no longer exists
@@ -1368,8 +1372,13 @@ function JobsPageInner() {
     // and is never combined with this one - the bar treats them as alternatives (JobFilterBar.tsx:588) - so nothing is
     // seeded when one is set. A reader who cleared the category on the bar keeps it cleared for this visit.
     else if (!qJobFunctionCategory && !qJobFunctionSection && !qJobFunctionPill && !categoryClearedRef.current) {
-      const pickedCategory = readCookieValue(typeof document !== "undefined" ? document.cookie : "", DEMO_CATEGORY_COOKIE).trim();
-      if (pickedCategory) setSelectedCategory(pickedCategory);
+      // demoCategoryPick, not the raw value: the step stores a no-pick sentinel when the reader continued without
+      // choosing (SPEC 20), and a sentinel must never be seeded as a filter - that is the badge-says-one defect again.
+      const pickedCategory = demoCategoryPick(readCookieValue(typeof document !== "undefined" ? document.cookie : "", DEMO_CATEGORY_COOKIE));
+      if (pickedCategory) {
+        setSelectedCategory(pickedCategory);
+        setCategoryFromSetup(pickedCategory);
+      }
     }
     // A shared link's job-function pick is a filter, not decoration: it goes back into state here so the request
     // carries it and the sync effect keeps it in the address bar.
@@ -4963,9 +4972,11 @@ function JobsPageInner() {
                 type="button"
                 data-testid="demo-category-skip"
                 onClick={() => {
-                  // Owner, 19 Dec: a reader who just continues gets the default category, recorded the same way a pick
-                  // is, so /jobs opens their window instead of asking again. "default me computer science rakhdo".
-                  writeDemoCategoryCookie(DEMO_DEFAULT_CATEGORY);
+                  // Owner, 19 Dec: a reader who just continues gets the default category, so /jobs opens their window
+                  // instead of asking again. "default me computer science rakhdo". SPEC 20 (29 Dec): the step records
+                  // that it was ANSWERED, not that engineering was picked - the window still opens on the default
+                  // (demoCategoryOrDefault), and the feed is not seeded with a filter nobody chose.
+                  writeDemoCategoryCookie("");
                   if (leaveToPickedDestination()) return;
                   setDemoCategory("");
                   setDemoPhase("tour");
@@ -5202,6 +5213,7 @@ function JobsPageInner() {
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   salaryCurrency={salaryFloorCurrency}
                   savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
+                  setupCategory={categoryFromSetup}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode) }}
                   categoryTier={categoryTier}
