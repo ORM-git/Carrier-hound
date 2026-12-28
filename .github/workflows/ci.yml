@@ -207,6 +207,12 @@ jobs:
         # Every scripts/scraper/test_*.py (engine, CLI safety, source fixes); test:all only runs the identity contract.
         run: python -m pytest -q scripts/scraper/ scripts/analysis/
 
+      - name: Python/TypeScript Greenhouse transition check
+        # The Python ingest path and the TypeScript ingest path must agree on an existing row: same source_job_id,
+        # no insert, and no apply-URL conflict. The suite drives fetch_greenhouse through a MockTransport, so it needs
+        # the scraper requirements installed (above) and no network.
+        run: npm run test:python-greenhouse-transition
+
   build:
     name: Build & Budgets
     runs-on: ubuntu-latest
