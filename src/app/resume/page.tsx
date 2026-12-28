@@ -41,9 +41,9 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 
-function ResumeSkeleton({ user, isPro }: { user?: User | null; isPro?: boolean }) {
+function ResumeSkeleton({ user, isPro, authResolved }: { user?: User | null; isPro?: boolean; authResolved?: boolean }) {
   return (
-    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isPro}>
+    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isPro} authResolved={authResolved}>
       <MobileResumeDesktopNotice />
       <div className="hidden sm:contents" data-testid="desktop-resume-tools">
       <div className="max-w-[1176px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
@@ -101,6 +101,13 @@ export default function ResumePage() {
   // parsed onboarding upload counts as a resume we have fields for.
   const [onboardingResumeUsable, setOnboardingResumeUsable] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  /**
+   * Whether the session read has settled (main, 28 Dec 2026). Distinct from `loading`, which is the PROFILE read: the
+   * header needs to know whether a null user is "a guest" or "not answered yet", and the two reads are separate. Until
+   * this is true the shell shows neither the guest pair nor an avatar, so a signed-in reader is never told to log in on
+   * their own resume page.
+   */
+  const [sessionResolved, setSessionResolved] = useState(false);
 
   // Resume card state
   const [resumeTitle, setResumeTitle] = useState<string>("Master Resume");
@@ -187,6 +194,7 @@ export default function ResumePage() {
 
   useEffect(() => {
     getAuthUser().then((u) => {
+      setSessionResolved(true);
       if (!u) {
         router.replace("/login?returnTo=/resume");
         return;
@@ -201,6 +209,9 @@ export default function ResumePage() {
       setUser(u);
       loadData(u.id);
     }).catch(() => {
+      // A lookup that rejects is not a guest either, but it is an answer: the header stops waiting, so a reader whose
+      // session read failed is not left with no account controls at all.
+      setSessionResolved(true);
       // A lookup that rejects starts no read, so nothing else can clear the flag: without this the page stays in its
       // skeleton for ever (25 Dec 2026). Same reason the update handler below catches.
       setLoading(false);
@@ -303,7 +314,7 @@ export default function ResumePage() {
   // Own Resume page, upload and manual entry are open to every signed-in user (Free and Pro).
   // Pro stays only for the AI extras (isPro is still passed to them).
   if (loading) {
-    return <ResumeSkeleton user={user} isPro={isProDefinitive ? isPro : undefined} />;
+    return <ResumeSkeleton user={user} isPro={isProDefinitive ? isPro : undefined} authResolved={sessionResolved} />;
   }
 
   const isConfirmed = Boolean(candidate && candidate.confirmedAt);
@@ -325,7 +336,7 @@ export default function ResumePage() {
   ).toUpperCase();
 
   return (
-    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isProDefinitive ? isPro : undefined} hasOwnPageHeading>
+    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isProDefinitive ? isPro : undefined} hasOwnPageHeading authResolved={sessionResolved}>
       <MobileResumeDesktopNotice />
       <div className="hidden sm:contents" data-testid="desktop-resume-tools">
       <div className="w-full max-w-[1176px] mx-auto px-4 lg:px-0 py-6 sm:py-8 space-y-6">

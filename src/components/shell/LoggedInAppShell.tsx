@@ -16,6 +16,13 @@ interface LoggedInAppShellProps {
   onSearchChange?: (val: string) => void;
   searchPlaceholder?: string;
   user?: User | null;
+  /**
+   * Whether the session read has settled (main, 28 Dec 2026). `AppTopBar` already knows how to render while it has
+   * not - neither the guest pair nor an avatar - but it defaults to "settled", so a page that says nothing tells the
+   * bar that a null user is a guest. /resume is a client page whose user starts null, so a signed-in reader saw
+   * "Log in / Get started" over their own resume for the whole first auth read.
+   */
+  authResolved?: boolean;
   isPro?: boolean;
   mainClassName?: string;
   hideFooter?: boolean;
@@ -44,6 +51,7 @@ export default function LoggedInAppShell({
   onSearchChange,
   searchPlaceholder,
   user,
+  authResolved,
   isPro,
   mainClassName,
   hideFooter = false,
@@ -82,6 +90,7 @@ export default function LoggedInAppShell({
       >
         {!hideTopBar && (
           <AppTopBar
+            authResolved={authResolved}
             pageLabel={pageLabel}
             tabs={tabs}
             searchValue={searchValue}
