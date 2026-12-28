@@ -563,7 +563,10 @@ async function main() {
     assert.strictEqual(dryRun.backlogCandidates, 7, 'the backlog comes from job_expiry_candidate_count');
     const call = working.rpcCalls.find((c) => c.name === 'job_expiry_candidates');
     assert.ok(call, 'the candidates function was called');
-    assert.strictEqual(call!.args.p_limit, 10_000, 'bounded by one run, like the read it replaces');
+    // The read pages the function now: p_limit is one page (EXPIRY_PAGE_SIZE = 1,000), and the run's 10,000 bound is
+    // what the loop reaches across pages. The old single call asked for 10,000 and could only ever act on the first
+    // 1,000, because the API answers at most 1,000 rows per response.
+    assert.strictEqual(call!.args.p_limit, 1_000, 'one page per call; the run bound is reached by paging');
     check(typeof call!.args.p_unseen_cutoff === 'string' && typeof call!.args.p_now === 'string', 'the window is passed as the same instants cleanup computed');
     const countCall = working.rpcCalls.find((c) => c.name === 'job_expiry_candidate_count');
     assert.ok(countCall, 'the count function was called');

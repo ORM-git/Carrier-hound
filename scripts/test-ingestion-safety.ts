@@ -451,7 +451,16 @@ async function runTests() {
       },
       update: () => {
         updateCalled = true;
-        return { in: async () => ({ error: null }) };
+        // The write carries its bucket's guard and asks for the ids it wrote: in('id', chunk), then the guard's ops,
+        // then select('id'). expiryUpdateGuard (cleanup.ts:660) names lt for every bucket and gte for max-age, and
+        // nothing else - so those are the two the chain has to answer.
+        const node: any = {
+          in: () => node,
+          lt: () => node,
+          gte: () => node,
+          select: async () => ({ data: [], error: null }),
+        };
+        return node;
       },
       delete: () => {
         deleteCalled = true;
