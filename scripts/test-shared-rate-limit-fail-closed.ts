@@ -17,6 +17,7 @@ process.env.NODE_ENV = "test";
 
 import assert from "assert";
 import { executeAiCore, _resetAiRateLimitStore } from "../src/lib/ai/serviceHandler";
+import type { ProAccessStatus } from "../src/lib/billing/types";
 import {
   checkSharedRateLimit,
   checkSharedRateLimitStrict,
@@ -84,7 +85,10 @@ export async function runSharedRateLimitFailClosedSuite() {
 
   const createTestDeps = () => ({
     getSupabaseAdmin: () => mockApprovedUserDb,
-    getServerEntitlement: async () => ({ isPro: true, status: "active" }),
+    // The real signature returns ProAccessStatus, which requires inGracePeriod. The fixture was the
+    // thing that was wrong, not the type: a Pro entitlement with no grace flag is not a shape the app
+    // can produce, so the stub supplies the field rather than casting the object away.
+    getServerEntitlement: async (): Promise<ProAccessStatus> => ({ isPro: true, status: "active", inGracePeriod: false }),
     callGroq: async () => {
       groqCalls++;
       return "Simulated AI generated output";
@@ -115,17 +119,38 @@ export async function runSharedRateLimitFailClosedSuite() {
     rpc: async () => ({ data: null, error: new Error("PostgreSQL connection pool exhausted") }),
   };
 
-  const resA = await executeAiCore("192.168.1.1", "Bearer valid-token", payload, createTestDeps());
-  assert.strictEqual(resA.statusCode, 503, `Expected status 503, got ${resA.statusCode}`);
-  assert.strictEqual(resA.headers?.["Retry-After"], "30", `Expected Retry-After: 30, got ${resA.headers?.["Retry-After"]}`);
-  assert.strictEqual(
-    resA.body?.error,
-    "Service temporarily unavailable. Please retry in a moment.",
-    `Expected generic unavailable error, got: ${resA.body?.error}`
+  // CHANGED 28 Dec 2026: /api/ai no longer answers 503 when the store merely cannot answer. A store that is down is
+  // not a verdict on the caller, and the burst limiter now falls back to this isolate's own counter. What still fails
+  // closed - and what this assertion now pins - is that the fall-through is the LOCAL COUNTER's decision, not an
+  // unmetered allow: the request proceeds only because the counter allowed it, and it would be a 429 past the ceiling.
+  // A key of its own: (a) now SUCCEEDS, so a shared idempotency key would let (b) replay this answer instead of
+  // calling Groq, and the Groq assertion below would be measuring the cache.
+  const payloadA = { ...payload, idempotencyKey: "p1-idem-fallback-key" };
+  const resA = await executeAiCore("192.168.1.1", "Bearer valid-token", payloadA, createTestDeps());
+  assert.notStrictEqual(
+    resA.statusCode,
+    503,
+    "a store that cannot answer must not take AI out for every user - the local counter decides (28 Dec 2026)"
   );
-  assert.strictEqual(groqCalls, 0, "callGroq MUST NOT be called when rate limiter is unavailable!");
-  assert.strictEqual(consumeSetCalls, 0, "consumeSet MUST NOT be called when rate limiter is unavailable!");
-  console.log("  [PASS-LOCAL] (a) RPC error: 503 returned with Retry-After: 30; Groq and consumeSet never called.\n");
+  assert.strictEqual(resA.body?.error, undefined, `Expected no unavailable error, got: ${resA.body?.error}`);
+  console.log(`  [PASS-LOCAL] (a) RPC error: ${resA.statusCode} from the local counter, no limiter 503.`);
+
+  // And the ceiling is real: the same IP past its own budget is refused by the LOCAL counter, as a 429, not a 503.
+  (globalThis as any).__mockRateLimitClient = {
+    rpc: async () => ({ data: null, error: new Error("PostgreSQL connection pool exhausted") }),
+  };
+  let lastStatus = 0;
+  for (let i = 0; i < 40; i += 1) {
+    const r = await executeAiCore("192.168.1.1", "Bearer valid-token", payloadA, createTestDeps());
+    lastStatus = r.statusCode;
+    if (lastStatus === 429) break;
+  }
+  assert.strictEqual(lastStatus, 429, `Expected the local counter to refuse with 429 past its ceiling, got ${lastStatus}`);
+  console.log("  [PASS-LOCAL] (a2) past the local ceiling the answer is 429, never a 503 from the limiter.\n");
+  // The loop above spent this IP's budget and the Groq mock's calls; both are reset so (b) starts clean.
+  _resetAiRateLimitStore();
+  groqCalls = 0;
+  consumeSetCalls = 0;
 
   // ---------------------------------------------------------------------------
   // (b) RPC allows -> request proceeds normally (200 OK, Groq & consumeSet called)

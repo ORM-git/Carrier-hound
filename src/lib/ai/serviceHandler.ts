@@ -49,6 +49,32 @@ export const AI_RATE_LIMIT = {
   userWindowMs: 60 * 1000,
 };
 
+/**
+ * How long `/api/ai` waits for the shared limiter before treating it as unavailable (28 Dec 2026).
+ *
+ * Sized from a measurement rather than a round number: `check_rate_limit` has been measured at **1440 ms warm and
+ * 5545 ms cold** in this repo, and the route was failing against a 250 ms default - the budget was smaller than the
+ * thing it times. 2000 ms sits above the warm figure with room for a slower isolate and well under the route's 30 s
+ * budget. Re-size it from preview samples (`AI_LIMIT_RPC_TIMEOUT_MS` overrides) when they exist; this constant is the
+ * fallback, not a guess that should outlive them.
+ */
+export const AI_LIMIT_RPC_TIMEOUT_MS_DEFAULT = 2000;
+
+function aiLimitRpcTimeoutMs(env?: Record<string, any>): number {
+  const raw = Number((env as any)?.AI_LIMIT_RPC_TIMEOUT_MS ?? (typeof process !== "undefined" ? process.env?.AI_LIMIT_RPC_TIMEOUT_MS : undefined));
+  return Number.isFinite(raw) && raw > 0 ? raw : AI_LIMIT_RPC_TIMEOUT_MS_DEFAULT;
+}
+
+/**
+ * The local counter a slow store falls back to: the per-isolate maps this module already keeps, with the same key and
+ * the same ceiling the shared call uses. Keyed by the caller's own key so the two can never disagree about identity.
+ */
+function aiLocalCounter(kind: "ip" | "user", key: string) {
+  return kind === "ip"
+    ? () => checkRateLimit(key, ipRateLimitStore, AI_RATE_LIMIT.ipMaxRequests, AI_RATE_LIMIT.ipWindowMs)
+    : () => checkRateLimit(key, userRateLimitStore, AI_RATE_LIMIT.userMaxRequests, AI_RATE_LIMIT.userWindowMs);
+}
+
 export function _resetAiRateLimitStore() {
   ipRateLimitStore.clear();
   userRateLimitStore.clear();
@@ -432,7 +458,16 @@ export async function executeAiCore(
           `${ipRateLimitPrefix}${clientIp}`,
           AI_RATE_LIMIT.ipMaxRequests,
           AI_RATE_LIMIT.ipWindowMs / 1000,
-          { client: activeDeps.rateLimitClient, env: activeDeps.env }
+          {
+            client: activeDeps.rateLimitClient,
+            env: activeDeps.env,
+            // A slow store must not take AI out for everyone (28 Dec 2026). The burst limit falls back to this
+            // isolate's own counter, and the daily quota, the global budget reserve and the concurrency gate below
+            // all still fail closed on the same database before a token is spent.
+            onStoreUnavailable: "use_local_counter",
+            localCounter: aiLocalCounter("ip", `${ipRateLimitPrefix}${clientIp}`),
+            timeoutMs: aiLimitRpcTimeoutMs(activeDeps.env),
+          }
         );
     if (!ipLimit.allowed) {
       if (ipLimit.source === "unavailable") {
@@ -516,7 +551,13 @@ export async function executeAiCore(
           `ai:user:${user.id}`,
           AI_RATE_LIMIT.userMaxRequests,
           AI_RATE_LIMIT.userWindowMs / 1000,
-          { client: activeDeps.rateLimitClient, env: activeDeps.env }
+          {
+            client: activeDeps.rateLimitClient,
+            env: activeDeps.env,
+            onStoreUnavailable: "use_local_counter",
+            localCounter: aiLocalCounter("user", `ai:user:${user.id}`),
+            timeoutMs: aiLimitRpcTimeoutMs(activeDeps.env),
+          }
         );
     if (!userLimit.allowed) {
       if (userLimit.source === "unavailable") {

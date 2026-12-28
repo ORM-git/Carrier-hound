@@ -77,6 +77,23 @@ export interface CheckSharedRateLimitOptions {
   shareDecisionAs?: string;
   /** How long a reused decision lives. Defaults to SHARED_DECISION_REUSE_MS. */
   shareDecisionReuseMs?: number;
+  /**
+   * What a STRICT caller does when the shared store cannot answer (28 Dec 2026).
+   *
+   * Strict exists so a costly operation cannot be made unmetered by taking the store down - a refusal must not be
+   * convertible into an allow by breaking the store. It was never meant to mean that a store which is merely SLOW
+   * takes the feature out for every user, which is what it meant in practice: `/api/ai` answered 503 to every caller
+   * from ~24 Dec because the RPC lost a 250 ms race against a call this repo has measured at 1440 ms warm.
+   *
+   * `fail_closed` (the default) is today's behaviour, byte for byte, for every existing strict caller. With
+   * `use_local_counter` a store that cannot answer falls back to the caller's own per-isolate counter and reports
+   * `source: "memory"` - the shape the non-strict path already returns - and never `source: "unavailable"`.
+   */
+  onStoreUnavailable?: "fail_closed" | "use_local_counter";
+  /** The per-isolate counter used by `use_local_counter`. Required for that policy; ignored otherwise. */
+  localCounter?: () => { allowed: boolean; retryAfter: number; currentCount: number };
+  /** How long to wait for the store before treating it as unavailable. Defaults to RATE_LIMIT_RPC_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 /**
@@ -269,6 +286,9 @@ export async function checkSharedRateLimit(
 ): Promise<SharedLimitResult> {
   const isStrict = Boolean(options?.failClosed || !memoryFallback);
   const client = getRateLimitClient(options?.client, options?.env);
+  // The budget is the caller's to size (28 Dec 2026): one 250 ms default applied to every route is what took /api/ai
+  // down, because the call it times has been measured at 1440 ms warm. Unset keeps the old constant exactly.
+  const budgetMs = options?.timeoutMs ?? RATE_LIMIT_RPC_TIMEOUT_MS;
 
   // A decision the store already gave this identity moments ago, reused instead of buying a second round trip.
   const shareAs = options?.shareDecisionAs;
@@ -332,7 +352,7 @@ export async function checkSharedRateLimit(
       const raced = await Promise.race([
         call.then((result: any) => ({ kind: "settled" as const, result })),
         new Promise<{ kind: "timeout" }>((resolve) => {
-          timeoutHandle = setTimeout(() => resolve({ kind: "timeout" }), RATE_LIMIT_RPC_TIMEOUT_MS);
+          timeoutHandle = setTimeout(() => resolve({ kind: "timeout" }), budgetMs);
         }),
       ]);
 
@@ -344,12 +364,12 @@ export async function checkSharedRateLimit(
         recordSharedStoreFailure(
           key,
           "rpc_timeout",
-          `check_rate_limit did not answer within ${RATE_LIMIT_RPC_TIMEOUT_MS}ms (elapsed ${elapsedMs}ms)`,
+          `check_rate_limit did not answer within ${budgetMs}ms (elapsed ${elapsedMs}ms)`,
           { alert: false },
         );
         log.warn("[rate-limit] check_rate_limit timed out, falling back to the local counter", {
           keyClass: getKeyClass(key),
-          budgetMs: RATE_LIMIT_RPC_TIMEOUT_MS,
+          budgetMs,
           elapsedMs,
         });
       }
@@ -387,6 +407,11 @@ export async function checkSharedRateLimit(
 
   // If we reach here, shared store is unavailable or failed
   if (isStrict) {
+    // A store that cannot answer is not a verdict on the caller (28 Dec 2026). Only a caller that has said so gets the
+    // local counter, and it says what it is: `source: "memory"`, never `unavailable`. The default stays fail-closed so
+    // no existing strict caller changes behaviour by accident.
+    const local = options?.onStoreUnavailable === "use_local_counter" ? options.localCounter?.() : undefined;
+    if (local) return { ...local, source: "memory" };
     return {
       allowed: false,
       retryAfter: 30,
