@@ -508,8 +508,10 @@ async function getHandler(
     // client is built, so the instrument lands in the same place without the route naming one. Guarded by marks.on, so
     // an anonymous read still gets one number.
     let netSeq = 0;
-    const onNet = (durationMs: number) => {
-      if (marks.on) marks.stage.push(`net${++netSeq};dur=${Math.round(durationMs)}`);
+    // The same label the search route carries (28 Dec 2026): a bare `net3;dur=120` says a call happened and nothing
+    // about what it read, which is how five unnamed calls survived a whole investigation on the sibling route.
+    const onNet = (durationMs: number, label?: string) => {
+      if (marks.on) marks.stage.push(`net${++netSeq};dur=${Math.round(durationMs)}${label ? `;desc="${label}"` : ""}`);
     };
     const hasServiceKey = Boolean(
       getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||

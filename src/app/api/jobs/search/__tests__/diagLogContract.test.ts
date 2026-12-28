@@ -26,13 +26,19 @@ describe("/api/jobs/search skip-verified mark", () => {
 // The connection span (26 Dec 2026). This route had no `net` mark while the recommended route had one, and this is the
 // route with the measured cold-read 503s, so the span nobody could see sat where the failures were.
 describe("/api/jobs/search net marks", () => {
-  it("times every PostgREST call where the client is built", () => {
-    expect(SRC).toContain("getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number) => netDurations.push(ms) })");
+  // 28 Dec 2026: these two cells pinned the exact call shape and broke when the marks gained a name - the property they
+  // name ("every PostgREST call is timed, and the marks reach the header in call order") was untouched. They are written
+  // against the property now: the client is built with a callback that receives a duration AND a label, the callback
+  // collects both, and the header emitter passes the label as the mark's description. What a source check cannot prove is
+  // that the callback fires - `netCallLabel.test.ts` proves the naming, and the live header proves the emission.
+  it("times every PostgREST call where the client is built, and takes its name", () => {
+    expect(SRC).toMatch(/getSupabaseAdminClient\(cfEnv, true, \{\s*onNet: \(ms: number, label\?: string\)/);
+    expect(SRC).toContain("netDurations.push({ ms, label: label ?? \"other\" })");
   });
 
   it("emits them in call order, gated on the same header the recommended route uses", () => {
     expect(SRC).toContain('(req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full"');
-    expect(SRC).toContain("appendServerTiming(res, `net${i + 1}`, Math.round(ms))");
+    expect(SRC).toMatch(/appendServerTiming\(res, `net\$\{i \+ 1\}`, Math\.round\(call\.ms\), call\.label\)/);
   });
 });
 
