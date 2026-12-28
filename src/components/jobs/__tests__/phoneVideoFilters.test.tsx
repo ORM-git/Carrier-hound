@@ -256,3 +256,32 @@ describe("the phone sheet carries the salary floor", () => {
     expect(onLockedFilterTap).toHaveBeenCalledWith("Minimum Base Salary");
   });
 });
+
+// Row 205 on this surface (main, 28 Dec 2026): the sheet's Date posted group read the session's own value, so a saved
+// window the request was applying never reached it. Shown as the selected option only - not written into the draft.
+describe("the phone sheet shows the window the request applies", () => {
+  const open = (filters: Partial<JobFilterValues>, extra: Record<string, unknown> = {}) => {
+    const onApply = vi.fn();
+    render(<PhoneVideoFilters isOpen filters={{ ...base, ...filters }} onApply={onApply} onClose={vi.fn()} {...extra} />);
+    fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
+    return onApply;
+  };
+
+  it("selects the saved window when the session has none", () => {
+    open({ datePosted: "" }, { savedDateWindow: "3d" });
+    expect((screen.getByLabelText("Past 3 days") as HTMLInputElement).checked).toBe(true);
+    for (const label of ["Past 24 hours", "Past week", "Past month"]) expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("and does not turn it into a session filter on Update", () => {
+    const onApply = open({ datePosted: "" }, { savedDateWindow: "3d" });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect((onApply.mock.calls[0][0] as JobFilterValues).datePosted).toBe("");
+  });
+
+  it("a session choice still wins over it", () => {
+    open({ datePosted: "7d" }, { savedDateWindow: "3d" });
+    expect((screen.getByLabelText("Past week") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Past 3 days") as HTMLInputElement).checked).toBe(false);
+  });
+});
