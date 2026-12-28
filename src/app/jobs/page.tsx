@@ -4116,6 +4116,9 @@ function JobsPageInner() {
             ...current,
             descriptionState: "unavailable",
             ...(result.status === "masked" ? { proUnlockError: current.proUnlockError ?? {} } : {}),
+            // A read that did not answer is not a withheld row (28 Dec 2026): the row keeps the fields the list gave it
+            // and says the check failed, instead of borrowing the lock banner for a statement no read made.
+            ...(result.status === "unverified" ? { proCheckFailed: true } : {}),
           } : current));
         }
       } catch {} finally {

@@ -125,7 +125,9 @@ function makeClient(opts: { failFolded?: boolean } = {}) {
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({ auth: { getUser: getUserMock }, from: (table: string) => { fromMock(table); return holder.client.from(table); } }),
 }));
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock }));
+// The route reads the OrNull form since 28 Dec 2026 (a failed read is not a Free verdict), so the same mock answers
+// both names: these cells are about the gate, not about which reader the route uses.
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock, getServerEntitlementOrNull: entitlementMock }));
 vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: banMock }));
 
 import { GET } from "../route";

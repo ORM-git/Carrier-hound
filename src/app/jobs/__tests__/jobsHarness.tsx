@@ -37,6 +37,8 @@ export const h = {
   byId: (async () => null) as (id: string, isPro: boolean) => Promise<LiveJob | null>,
   /** When true, a null from byId reads as "masked" (withheld) instead of "missing". */
   byIdMasked: false,
+  /** When true a null from byId reads as "the read did not answer" (unverified), not as withheld or missing. */
+  byIdUnverified: false,
   calls: [] as any[],
   /** The resume profile read. Default resolves null; a test can make it hang to prove the gate does not wait. */
   candidateProfile: (async () => null) as () => Promise<any>,
@@ -63,6 +65,7 @@ export function resetHarness() {
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
   h.byId = async () => null;
   h.byIdMasked = false;
+  h.byIdUnverified = false;
   h.calls = [];
   h.candidateProfile = async () => null;
   h.session = null;
@@ -95,6 +98,7 @@ export const jobsServiceMock = async () => {
     readLiveJobById: async (id: string, isPro: boolean) => {
       const job = await h.byId(id, isPro);
       if (job) return { status: "found" as const, job };
+      if (h.byIdUnverified) return { status: "unverified" as const };
       return h.byIdMasked ? { status: "masked" as const } : { status: "missing" as const };
     },
   };

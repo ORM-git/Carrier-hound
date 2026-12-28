@@ -1340,6 +1340,38 @@ export default function JobDetailView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start max-md:order-1">
         {/* Left Column: Short summary + tags, Responsibilities, Qualification, Benefits, Company */}
         <div className={`${job.trackerNotes ? "lg:col-span-7" : "lg:col-span-12"} space-y-4 min-w-0`}>
+          {/* A read that did not answer is not a lock (28 Dec 2026). The sentence is the one the per-job route already
+              uses for the same fact - we could not check the plan - so nothing new enters the product, and the fields
+              above are NOT blurred: the list gave this reader their own values and no read contradicted them. */}
+          {job.proCheckFailed && !job.proUnlockError && (
+            <div
+              data-testid="pro-check-failed-banner"
+              role="alert"
+              className="p-4 rounded-[14px] border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-left"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#EFF6FF] border border-[#BFDBFE] text-[#2563EB]">
+                  <RotateCw className="w-4 h-4" />
+                </div>
+                <div className="text-sm font-semibold text-[#0F172A]">
+                  We could not check your plan just now. Please try again.
+                </div>
+              </div>
+              {onRetryUnlock && (
+                <button
+                  type="button"
+                  data-testid="pro-check-retry-btn"
+                  onClick={onRetryUnlock}
+                  disabled={isRetryingUnlock}
+                  className="px-3.5 py-1.5 min-h-[36px] rounded-full text-xs font-semibold border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#0F172A] transition cursor-pointer flex items-center gap-1.5 shrink-0 self-end sm:self-center"
+                >
+                  <RotateCw className={`w-3.5 h-3.5 ${isRetryingUnlock ? "animate-spin" : ""}`} />
+                  <span>{isRetryingUnlock ? "Retrying..." : "Retry"}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Pro Unlock Error Retry Banner */}
           {job.proUnlockError && (
             <div

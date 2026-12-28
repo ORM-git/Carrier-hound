@@ -71,7 +71,9 @@ vi.mock("@supabase/supabase-js", () => ({
     return { auth: { getUser: getUserMock }, from: fromMock };
   },
 }));
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock }));
+// The route reads the OrNull form since 28 Dec 2026 (a failed read is not a Free verdict), so the same mock answers
+// both names: these cells are about the gate, not about which reader the route uses.
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock, getServerEntitlementOrNull: entitlementMock }));
 vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: banMock }));
 
 import { POST } from "../route";

@@ -9,7 +9,7 @@ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { NextResponse } from "next/server";
 import { displaySumScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
-import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
 import { salaryForDisplay } from "@/lib/salary/parser";
@@ -119,10 +119,14 @@ async function verifyProUser(req: Request) {
   // inside the budget becomes the retryable 503, which is a new outcome rather than a reinterpretation of an old one.
   const PRO_ENTITLEMENT_TIMEOUT = Symbol("pro-entitlement-timeout");
   let entitlementTimer: ReturnType<typeof setTimeout> | undefined;
-  let entitlementOrTimeout: Awaited<ReturnType<typeof getServerEntitlement>> | typeof PRO_ENTITLEMENT_TIMEOUT;
+  // The read that FAILED must not become a verdict (28 Dec 2026). `getServerEntitlement` is the fail-closed wrapper:
+  // a subscriptions read that errored, or missing service credentials, comes back as Free - and this route is deciding
+  // what to SHOW, not what to allow, so "Free" here is a statement about a paying reader's own account. The OrNull
+  // reader answers null for a failed read, and null takes the same retryable 503 a timeout already takes.
+  let entitlementOrTimeout: Awaited<ReturnType<typeof getServerEntitlementOrNull>> | typeof PRO_ENTITLEMENT_TIMEOUT;
   try {
     entitlementOrTimeout = await Promise.race([
-      getServerEntitlement(user.id, supabaseAdmin),
+      getServerEntitlementOrNull(user.id, supabaseAdmin),
       new Promise<typeof PRO_ENTITLEMENT_TIMEOUT>((resolve) => {
         entitlementTimer = setTimeout(() => resolve(PRO_ENTITLEMENT_TIMEOUT), entitlementBudgetMs);
       }),
@@ -132,7 +136,10 @@ async function verifyProUser(req: Request) {
     // and so the lifecycle-cleanup guard can see the pair (it reads scopes, not promise chains).
     clearTimeout(entitlementTimer);
   }
-  if (entitlementOrTimeout === PRO_ENTITLEMENT_TIMEOUT) {
+  if (entitlementOrTimeout === PRO_ENTITLEMENT_TIMEOUT || entitlementOrTimeout === null) {
+    // A read that did not answer and a read that FAILED are the same fact to the reader: we do not know their plan.
+    // Both answer the retryable 503 with the sentence this route already had; neither may answer 403, which would tell
+    // a paying reader they are not Pro.
     return {
       error: "We could not check your plan just now. Please try again.",
       status: 503,

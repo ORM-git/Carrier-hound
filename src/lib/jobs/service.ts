@@ -138,6 +138,12 @@ export interface LiveJob {
   firstSeenAt?: string | null;
   trackerNotes?: string;
   proUnlockError?: ProUnlockError;
+  /**
+   * The reader's own detail read did not answer, so their plan could not be checked for this job (28 Dec 2026). Not a
+   * lock: the fields are not blurred and the page says the check failed. Distinct from `proUnlockError`, which means the
+   * server answered that this row is withheld.
+   */
+  proCheckFailed?: boolean;
   applicantCount?: number;
   /** The posting states visa sponsorship is available (work_authorization_requirements.sponsorship.status ===
    *  "stated_yes"). Pro rows only, and only when the posting says so: 378 of 689k active rows on 14 Dec. */
@@ -2494,6 +2500,11 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
 export type JobReadResult =
   | { status: "found"; job: LiveJob }
   | { status: "masked" }
+  // The reader's own detail read failed (28 Dec 2026). NOT `masked`: masked means the server answered that this row is
+  // withheld, and a failed read answered nothing. A Pro reader's failed read used to fall through to the search read,
+  // which masks, so a 500, a 503 and a 403 all arrived at the page as the same "withheld" state and the page drew
+  // "Details are locked" - a statement about the reader's plan that no read had made.
+  | { status: "unverified" }
   | { status: "missing" };
 
 const detailInFlight = new Map<string, Promise<JobReadResult>>();
@@ -2736,6 +2747,12 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
         proUnlockError = { isNetworkError: true, message: "Network error unlocking Pro job details." };
       }
     }
+    // A Pro viewer's failed read stops here (28 Dec 2026). The search fallback below answers `masked` for a row this
+    // tier cannot see, and `masked` is the one state that means "the server withheld this from you" - so a 500, a 503
+    // and a 403 all became the same withheld state and the page drew "Details are locked" over a paying reader's own
+    // detail. We asked the paid read and it did not answer: the honest result is that we do not know, not that the row
+    // is locked. The fallback keeps serving every other viewer, which is what it exists for.
+    if (proUnlockError) return { status: "unverified" };
   }
 
   // 2. Query server search endpoint for single job (works for both active and inactive/expired roles)

@@ -8,7 +8,9 @@ const { getUserMock, fromMock, entitlementMock, banMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@supabase/supabase-js", () => ({ createClient: () => ({ auth: { getUser: getUserMock }, from: fromMock }) }));
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock }));
+// The route reads the OrNull form since 28 Dec 2026 (a failed read is not a Free verdict), so the same mock answers
+// both names: these cells are about the gate, not about which reader the route uses.
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock, getServerEntitlementOrNull: entitlementMock }));
 vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: banMock }));
 
 import { GET, POST } from "../route";
@@ -99,5 +101,36 @@ describe("Pro company profile endpoint gate", () => {
       expect(entitlementMock).not.toHaveBeenCalled();
       expect(fromMock).not.toHaveBeenCalled();
     });
+  });
+});
+
+// 28 Dec 2026. The route was calling the fail-closed wrapper, so a subscriptions read that ERRORED (or missing service
+// credentials) came back as Free and the route answered 403 - "Pro subscription required" - to a paying reader. That is
+// the state that drew "Details are locked" over a Pro reader's own job detail.
+describe("a failed entitlement read is not a verdict about the reader", () => {
+  beforeEach(() => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-only-service-key";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://unit-test.supabase.co";
+    getUserMock.mockReset(); fromMock.mockReset(); entitlementMock.mockReset(); banMock.mockReset();
+    banMock.mockResolvedValue({ isBlocked: false });
+    getUserMock.mockResolvedValue({ data: { user: { id: "paying-reader", user_metadata: {} } }, error: null });
+  });
+
+  it("answers the retryable 503, never a 403, when the read did not answer", async () => {
+    // null is the OrNull reader's answer for a read that failed: an error on the subscriptions row, or no service
+    // credentials at all. The reader's plan is unknown, which is not the same fact as "not Pro".
+    entitlementMock.mockResolvedValueOnce(null);
+    const response = await GET(new Request("https://careermonke.test/api/jobs/pro?id=job-1", { headers: { authorization: "Bearer test-session" } }));
+    expect(response.status, "a failed read answered a verdict about the reader's plan").toBe(503);
+    const body = await response.json();
+    expect(String(body.error ?? ""), "the sentence does not say the check failed").toContain("could not check your plan");
+    expect(String(body.error ?? "")).not.toContain("Pro subscription required");
+  });
+
+  it("still answers 403 when a row was read and it says this reader is not Pro", async () => {
+    // The other direction: a definitive answer from a row that exists must keep the gate. Only the failed read changed.
+    entitlementMock.mockResolvedValueOnce({ isPro: false, status: "none", planName: "Free Tier", inGracePeriod: false });
+    const response = await GET(new Request("https://careermonke.test/api/jobs/pro?id=job-1", { headers: { authorization: "Bearer test-session" } }));
+    expect(response.status).toBe(403);
   });
 });
