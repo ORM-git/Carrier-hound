@@ -20,10 +20,12 @@ const migrationPath = "supabase/migrations/20261106p_security_definer_search_pat
 check("migration file exists", fs.existsSync(migrationPath));
 const sql = fs.readFileSync(migrationPath, "utf8");
 
+// 2026-12-28: production carries the pinned search_path on its SECURITY DEFINER functions (SQL lane
+// read). The header said NOT APPLIED; it says APPLIED now, so this asserts the header and its evidence
+// line rather than the stale claim - the guard is corrected, not removed.
 check(
-  "migration marked NOT APPLIED with record command",
-  sql.includes("STATUS: NOT APPLIED") &&
-    sql.includes("record-migration.cjs 20261106p_security_definer_search_path")
+  "migration: header says APPLIED with its production evidence",
+  /Status:\s+APPLIED/.test(sql) && /production evidence/.test(sql)
 );
 check(
   "pins dynamically over pg_proc (catches overloads)",
