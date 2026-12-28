@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AshbyAdapter } from "../../../../scripts/adapters/ashby";
 import { GreenhouseAdapter } from "../../../../scripts/adapters/greenhouse";
 import type { FetchContext } from "../../../../scripts/adapters/types";
-import { recordSourceOutcome } from "../../../../scripts/ingest";
+import {
+  __getDegradedFeaturesForTests, __setDegradedFeatureForTests, recordSourceOutcome, reportSourceRow,
+} from "../../../../scripts/ingest";
 import type { SourceStats } from "../../../../scripts/types";
-import { lastRequestByDomain } from "../../../../scripts/utils/polite-fetch";
+import { lastRequestByDomain, UnreadableBodyError } from "../../../../scripts/utils/polite-fetch";
 import { createRawCapture } from "../../../../scripts/utils/rawSnapshotCapture";
 import { buildSourceRunEvidence, classifyFetchError } from "../sourceRunEvidence";
 
@@ -20,6 +22,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  __setDegradedFeatureForTests("unreadable board", null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -27,6 +30,13 @@ afterEach(() => {
 describe.each([new GreenhouseAdapter(), new AshbyAdapter()])("$type board response", (adapter) => {
   const type = adapter.type;
   const source = { id: "acme", name: "Acme", target: "Acme", type, enabled: true };
+
+  function freshStats(): SourceStats {
+    return {
+      sourceId: source.id, sourceName: source.name, type,
+      fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0,
+    };
+  }
 
   async function visit(body: string, contentType = "application/json", status = 200) {
     vi.stubGlobal("fetch", async (input: string) => input.endsWith("/robots.txt")
@@ -40,16 +50,14 @@ describe.each([new GreenhouseAdapter(), new AshbyAdapter()])("$type board respon
     ["HTML", "<html>Sign in</html>", "text/html"],
     ["missing jobs", '{"meta":{"total":0}}', "application/json"],
     ["non-array jobs", '{"jobs":{}}', "application/json"],
-  ])("200 with %s fails the visit before any rows are accepted", async (_, body, contentType) => {
-    const stats: SourceStats = {
-      sourceId: source.id, sourceName: source.name, type,
-      fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0,
-    };
+  ])("200 with %s degrades the visit with zero rows and no complete read", async (_, body, contentType) => {
+    const stats = freshStats();
     const err = await visit(body, contentType).catch((error: unknown) => error);
-    expect(err).toBeInstanceOf(Error);
     expect(recordSourceOutcome(stats, err)).toBe("failed");
+    expect(__getDegradedFeaturesForTests().get("unreadable board")).toBe(`${type}: expected a JSON board with a jobs array`);
+    expect(err).toBeInstanceOf(UnreadableBodyError);
     expect(stats.warnings).toBe(1);
-    expect(stats.error).toBe(`${type}: expected a JSON board with a jobs array`);
+    expect(reportSourceRow(stats).read_complete).toBeNull();
     const evidence = buildSourceRunEvidence({
       source: type, board: source.target, startedAt: now, finishedAt: now,
       outcome: { ok: false, ...classifyFetchError(err) },
@@ -60,19 +68,23 @@ describe.each([new GreenhouseAdapter(), new AshbyAdapter()])("$type board respon
   });
 
   it("keeps HTTP failures distinct from an unreadable 200", async () => {
-    await expect(visit("Gone", "text/html", 404)).rejects.toMatchObject({ httpStatus: 404 });
+    const err = await visit("Gone", "text/html", 404).catch((error: unknown) => error);
+    expect(err).toMatchObject({ httpStatus: 404 });
+    expect(recordSourceOutcome(freshStats(), err)).toBe("failed");
+    expect(__getDegradedFeaturesForTests().size).toBe(0);
   });
 
   it("still captures the original bytes when the JSON parser rejects HTML", async () => {
     const capture = createRawCapture();
     const html = "<html>Sign in</html>";
-    await expect(capture.run(() => visit(html, "text/html"))).rejects.toThrow("jobs array");
+    await expect(capture.run(() => visit(html, "text/html"))).rejects.toThrow(UnreadableBodyError);
     expect(capture.captured).toHaveLength(1);
     expect(capture.captured[0].body).toEqual(new TextEncoder().encode(html));
   });
 
   it("accepts an empty jobs array", async () => {
     await expect(visit('{"jobs":[]}')).resolves.toStrictEqual([]);
+    expect(__getDegradedFeaturesForTests().size).toBe(0);
   });
 
   it("preserves every field of a valid posting", async () => {
@@ -80,6 +92,7 @@ describe.each([new GreenhouseAdapter(), new AshbyAdapter()])("$type board respon
       ? { id: 7, title, absolute_url: url, location: { name: "Austin, TX" }, content: "<p>Build tools.</p>", first_published: posted }
       : { id: "7", title, jobUrl: url, location: "Austin, TX", workplaceType: "Hybrid", descriptionPlain: "Build tools.", publishedAt: posted };
     const rows = await visit(JSON.stringify({ jobs: [job], meta: { total: 1 } }));
+    expect(__getDegradedFeaturesForTests().size).toBe(0);
     expect(rows).toStrictEqual([{
       source: type, source_type: "ats", source_job_id: "acme-7", title, company: "Acme", company_slug: "acme",
       location: "Austin, TX", country_code: "US", remote: false, remote_eligibility: "unknown",

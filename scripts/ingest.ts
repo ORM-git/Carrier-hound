@@ -16,6 +16,7 @@ import { buildRunCoverage, cycleShardCount, readCycleProgress, type ShardSource 
 import { fillMissingCategories, CATEGORY_FILL_DEFAULT_LIMIT } from './utils/categoryFill';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
+import { UnreadableBodyError } from './utils/polite-fetch';
 import { detailReuseWindowMs } from './utils/ingestWindows';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
@@ -2454,6 +2455,7 @@ export function recordSourceOutcome(stats: SourceStats, err: unknown): 'blocked'
     recordSourceBlocked(stats, err);
     return 'blocked';
   }
+  if (err instanceof UnreadableBodyError) recordDegradation('unreadable board', err);
   recordSourceFailure(stats, err);
   return 'failed';
 }

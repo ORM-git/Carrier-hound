@@ -1,6 +1,6 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
-import { invalidJsonAsNull, politeFetchJson } from '../utils/polite-fetch';
+import { invalidJsonAsNull, politeFetchJson, UnreadableBodyError } from '../utils/polite-fetch';
 import {
   DESCRIPTION_STORE_CHARS,
   cleanText,
@@ -67,7 +67,7 @@ export class GreenhouseAdapter implements SourceAdapter {
     const data = await politeFetchJson<GreenhouseResponse>(url).catch((err) => invalidJsonAsNull(err));
 
     if (!data || !Array.isArray(data.jobs)) {
-      throw new Error('greenhouse: expected a JSON board with a jobs array');
+      throw new UnreadableBodyError('greenhouse: expected a JSON board with a jobs array');
     }
 
     // Row 78: the boards API returns the whole board in one response with meta.total. Report it only when

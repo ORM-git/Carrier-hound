@@ -1139,6 +1139,10 @@ export async function politeFetchJson<T>(url: string, options?: PoliteFetchOptio
   return JSON.parse(new TextDecoder().decode(body)) as T;
 }
 
+export class UnreadableBodyError extends Error {
+  readonly name = 'UnreadableBodyError';
+}
+
 // Only callers that reject a null response may fold malformed JSON into their shape check.
 // HTTP failures, timeouts and blocks must keep their original classification.
 export function invalidJsonAsNull(err: unknown): null {
