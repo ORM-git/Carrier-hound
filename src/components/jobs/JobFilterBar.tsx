@@ -1028,7 +1028,7 @@ export default function JobFilterBar({
                   <span className="font-bold text-[13px] text-[#0F172A]">Date Posted</span>
                   <button
                     type="button"
-                    onClick={() => handleReset("datePosted", "")}
+                    onClick={() => handleReset("datePosted", "all")}
                     className="text-[11px] text-[#2563EB] hover:underline font-semibold"
                   >
                     Clear
@@ -1037,7 +1037,9 @@ export default function JobFilterBar({
 
                 <div className="space-y-1.5">
                   {[
-                    { id: "", label: "Any time" },
+                    // The explicit "no window" value (main, 28 Dec 2026): "" is what the session holds before the reader
+                    // touches this control, so the two cannot share a spelling any more.
+                    { id: "all", label: "Any time" },
                     { id: "24h", label: "Past 24 hours" },
                     { id: "3d", label: "Past 3 days" },
                     { id: "7d", label: "Past week" },
@@ -1046,7 +1048,7 @@ export default function JobFilterBar({
                     <label
                       key={item.id || "any"}
                       className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg cursor-pointer transition text-[13px] ${
-                        draftFilters.datePosted === item.id
+                        (draftFilters.datePosted || "all") === item.id
                           ? "bg-[#EFF6FF] text-[#1D4ED8] font-semibold"
                           : "text-[#334155] hover:bg-slate-50"
                       }`}
@@ -1054,7 +1056,7 @@ export default function JobFilterBar({
                       <input
                         type="radio"
                         name="date_posted_preset"
-                        checked={draftFilters.datePosted === item.id}
+                        checked={(draftFilters.datePosted || "all") === item.id}
                         onChange={() => setDraftFilters((prev) => ({ ...prev, datePosted: item.id }))}
                         className="w-3.5 h-3.5 text-[#2563EB] focus:ring-[#93C5FD]"
                       />
@@ -1066,7 +1068,7 @@ export default function JobFilterBar({
                 <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">
                   <button
                     type="button"
-                    onClick={() => handleReset("datePosted", "")}
+                    onClick={() => handleReset("datePosted", "all")}
                     className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 transition"
                   >
                     Reset
@@ -1585,7 +1587,7 @@ export default function JobFilterBar({
               <span>{filterValueLabel(DATE_POSTED_FILTER_LABELS, chipFilters.datePosted)}</span>
               <button
                 type="button"
-                onClick={() => onChange({ datePosted: "" })}
+                onClick={() => onChange({ datePosted: "all" })}
                 aria-label={`Remove date posted filter ${chipFilters.datePosted}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >

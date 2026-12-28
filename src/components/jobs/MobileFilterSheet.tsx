@@ -354,7 +354,7 @@ export default function MobileFilterSheet({
                 <span>{draft.datePosted}</span>
                 <button
                   type="button"
-                  onClick={() => setDraft((p) => ({ ...p, datePosted: "" }))}
+                  onClick={() => setDraft((p) => ({ ...p, datePosted: "all" }))}
                   aria-label="Remove date posted"
                   className="hover:text-rose-600 transition"
                 >
@@ -562,7 +562,7 @@ export default function MobileFilterSheet({
                   <label className="text-xs font-bold text-[#0F172A] block">Date Posted</label>
                   <div className="grid grid-cols-2 gap-2">
                     {[
-                      { id: "", label: "Any time" },
+                      { id: "all", label: "Any time" },
                       { id: "24h", label: "Past 24 hours" },
                       { id: "3d", label: "Past 3 days" },
                       { id: "7d", label: "Past week" },
@@ -573,7 +573,10 @@ export default function MobileFilterSheet({
                         type="button"
                         onClick={() => setDraft((p) => ({ ...p, datePosted: item.id }))}
                         className={`p-3 rounded-xl border text-xs font-semibold transition text-center cursor-pointer min-h-[44px] ${
-                          (draft.datePosted || savedDateWindow) === item.id
+                          // "" is what the draft holds before the reader touches this control, so the Any time option
+                          // carries the explicit value (main, 28 Dec 2026); the saved window still draws when the
+                          // session has expressed nothing, which is the display card's rule and this card keeps it.
+                          (draft.datePosted || savedDateWindow || "all") === item.id
                             ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
                             : "bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]"
                         }`}

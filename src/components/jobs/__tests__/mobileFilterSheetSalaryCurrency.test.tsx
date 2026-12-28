@@ -212,3 +212,24 @@ describe("the sheet shows the window the request applies", () => {
     expect(chosen.length).toBeGreaterThan(0);
   });
 });
+
+// Same statement on this surface (main, 28 Dec 2026): the Any time option used to write "", the value the draft already
+// holds when nothing is chosen, so the request could not tell the two apart.
+describe("the sheet's Any time is an explicit statement", () => {
+  it("sends the explicit no-window value, not an empty one", () => {
+    const onApply = vi.fn();
+    render(
+      <MobileFilterSheet isOpen onClose={() => {}} filters={{ ...baseFilters, datePosted: "3d" }} onApply={onApply} onResetAll={() => {}} activeCount={0} />
+    );
+    // The sheet draws the option in more than one place (the compact row and the expanded grid); the claim is about
+    // the value the control writes, so tap every one of them and let the last write win.
+    for (const b of screen.getAllByRole("button", { name: "Any time" })) fireEvent.click(b);
+    // The sheet draws Apply more than once; click the ones that are enabled until the draft is applied.
+    for (const b of screen.getAllByRole("button", { name: "Apply" })) {
+      if (!(b as HTMLButtonElement).disabled) fireEvent.click(b);
+      if (onApply.mock.calls.length) break;
+    }
+    expect(onApply, "no Apply on the sheet reached the page").toHaveBeenCalled();
+    expect((onApply.mock.calls[0][0] as JobFilterValues).datePosted).toBe("all");
+  });
+});

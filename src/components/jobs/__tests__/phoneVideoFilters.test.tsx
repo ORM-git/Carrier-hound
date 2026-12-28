@@ -285,3 +285,37 @@ describe("the phone sheet shows the window the request applies", () => {
     expect((screen.getByLabelText("Past 3 days") as HTMLInputElement).checked).toBe(false);
   });
 });
+
+// Same statement on the phone sheet (main, 28 Dec 2026), whose Date posted group clears through its own "Clear all".
+describe("the phone sheet's Any time is an explicit statement", () => {
+  it("sends the explicit no-window value, not an empty one", () => {
+    const onApply = vi.fn();
+    render(<PhoneVideoFilters isOpen filters={{ ...base, datePosted: "3d" }} onApply={onApply} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
+    // The sheet renders a "Clear all" per fieldset and the Date posted group sits inside a collapsed section, so this
+    // reads the DOM rather than the accessible tree: the claim is about the value the control writes, not its reach.
+    const clearAll = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Clear all" && Boolean(b.closest("fieldset")?.querySelector("legend")?.textContent?.includes("Date posted"))
+    )!;
+    fireEvent.click(clearAll);
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect((onApply.mock.calls[0][0] as JobFilterValues).datePosted).toBe("all");
+  });
+});
+
+// Reviewer note (main, 28 Dec 2026): the concern was that this sheet's date chip has no exclusion for "all", so giving
+// "all" a label would change visible copy on the phone. The exclusion is in the chip loop itself
+// (`PhoneVideoFilters.tsx:261`: `if (!raw || raw === "all") continue;`), which covers every key including datePosted, so
+// a cleared window draws no chip and the label entry can only reach an accessible name. This cell pins that.
+describe("a cleared date window draws no chip on the phone sheet", () => {
+  it("shows neither a chip reading the label nor one reading the raw value", () => {
+    render(<PhoneVideoFilters isOpen filters={{ ...base, datePosted: "all" }} onApply={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
+    // The sheet's selected-filter strip (`.cm-vf-summary`), not the whole panel: the date GROUP legitimately draws an
+    // "Any time" option, so the claim is about the strip, which is what would show a cleared window back to the reader.
+    const strip = document.querySelector(".cm-vf-summary");
+    expect(strip, "the fixture must draw the strip at all, or this cell asserts nothing").not.toBeNull();
+    expect((strip!.textContent || "").toLowerCase()).not.toContain("any time");
+    expect((strip!.textContent || "").toLowerCase()).not.toContain("all");
+  });
+});
