@@ -5128,7 +5128,7 @@ function JobsPageInner() {
                   categoryTier={categoryTier}
                   salaryCurrency={salaryFloorCurrency}
                   onLockedFilterTap={handleLockedFilterTap}
-                />
+                  />
 
                 <AllFiltersDrawer
                   isOpen={allFiltersDrawerOpen && !isPhone}
@@ -5142,6 +5142,7 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   salaryCurrency={salaryFloorCurrency}
+                  savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode) }}
                   categoryTier={categoryTier}
@@ -5199,6 +5200,7 @@ function JobsPageInner() {
                   // The same currency the tablet sheet takes (main, 28 Dec 2026): the phone sheet had no salary floor
                   // at all, so the bands had nothing to be expressed in.
                   salaryCurrency={salaryFloorCurrency}
+                savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}
