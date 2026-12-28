@@ -11,6 +11,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { DEMO_CATEGORY_NO_PICK, demoCategoryOrDefault } from "@/lib/demo/demoCategoryCookie";
 
 const getPrefs = vi.fn(async (): Promise<any> => null);
 
@@ -107,9 +108,14 @@ describe("row 406: the handoff records a category the feed can open on", () => {
     expect(categoryCookie()).toBe("healthcare");
   });
 
-  it("falls back to the product's stated default when the role implies nothing", async () => {
+  it("records that the step was answered without a pick when the role implies nothing", async () => {
+    // SPEC 20 (29 Dec 2026): this cell asserted `engineering` here, and that was the defect - the product's default
+    // stored as if the reader had chosen it, so the next visit seeded it into the feed as a filter nobody set. The
+    // outcome the original cell protected is unchanged and asserted on the second line: the feed still opens on the
+    // default, because demoCategoryOrDefault answers it when nothing was picked. Only what is STORED changed.
     await finishAs(["Chief of Staff"]);
-    expect(categoryCookie()).toBe("engineering");
+    expect(categoryCookie()).toBe(DEMO_CATEGORY_NO_PICK);
+    expect(demoCategoryOrDefault(categoryCookie())).toBe("engineering");
   });
 
   it("never overwrites a category the reader picked on the step", async () => {

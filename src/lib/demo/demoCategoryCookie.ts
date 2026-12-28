@@ -39,10 +39,34 @@ export const DEMO_WINDOW_COOKIE_MAX_AGE_SECONDS = 60 * 30;
  */
 export const DEMO_DEFAULT_CATEGORY = "engineering";
 
+/**
+ * The stored "the category step was answered without a pick" value.
+ *
+ * Defect it closes (SPEC 20, 29 Dec 2026): the skip button wrote `DEMO_DEFAULT_CATEGORY` "the same way a pick is", so a
+ * default nobody chose was stored as an answer and the next visit seeded it into the feed as a filter - the badge said
+ * one filter while the reader had chosen nothing. A default must never be readable as a choice.
+ *
+ * Why a sentinel and not an absent cookie: the gate (`src/middleware.ts:911`) splits on the cookie's PRESENCE. No
+ * cookie means "this reader has not answered the category step" and it redirects them there, which is exactly the dead
+ * end the skip button exists to avoid. So the step has to leave a cookie behind, and that cookie has to be able to say
+ * "answered, nothing picked".
+ *
+ * It is deliberately not a taxonomy value: no category in the catalog can produce it, and a cell asserts that, so a
+ * future category cannot collide with it. Nothing may ever show it - every reader goes through demoCategoryPick below,
+ * which answers "" for it.
+ */
+export const DEMO_CATEGORY_NO_PICK = "__none__";
+
+/** The reader's actual pick, or "" when the cookie is absent or holds the no-pick sentinel. */
+export function demoCategoryPick(raw: string | null | undefined): string {
+  const value = (raw || "").trim();
+  if (!value || value === DEMO_CATEGORY_NO_PICK) return "";
+  return value;
+}
+
 /** The category to open the window on: the reader's pick when there is one, the default otherwise. */
 export function demoCategoryOrDefault(raw: string | null | undefined): string {
-  const picked = (raw || "").trim();
-  return picked || DEMO_DEFAULT_CATEGORY;
+  return demoCategoryPick(raw) || DEMO_DEFAULT_CATEGORY;
 }
 
 /** Read a cookie from a `Cookie:` header or `document.cookie`. One parser for both sides. */
@@ -70,10 +94,16 @@ export function hasDemoWindowMarker(cookieHeader: string | null | undefined): bo
   return readCookieValue(cookieHeader, DEMO_WINDOW_COOKIE) === "1";
 }
 
-/** Record the reader's pick. Client-side only: the pick happens in the browser. */
+/**
+ * Record the category step's answer. Client-side only: the step happens in the browser.
+ *
+ * It does NOT coerce: handed no real category it stores `DEMO_CATEGORY_NO_PICK`, so a caller passing a default can
+ * never turn that default into a stored pick. The default is applied where it is read (demoCategoryOrDefault), which is
+ * the only place it belongs.
+ */
 export function writeDemoCategoryCookie(category: string): void {
   if (typeof document === "undefined") return;
-  const value = encodeURIComponent(demoCategoryOrDefault(category));
+  const value = encodeURIComponent(demoCategoryPick(category) || DEMO_CATEGORY_NO_PICK);
   document.cookie = `${DEMO_CATEGORY_COOKIE}=${value}; path=/; max-age=${CATEGORY_COOKIE_MAX_AGE_SECONDS}; samesite=lax; secure`;
 }
 

@@ -30,7 +30,7 @@ import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
 import { fetchOnboardingResumePresence } from "@/lib/resume/presence";
 import { decideStoredResumeStep } from "@/lib/resume/presenceRules";
 import { getCandidateProfile } from "@/lib/resume/storage";
-import { DEMO_CATEGORY_COOKIE, DEMO_DEFAULT_CATEGORY, readCookieValue, writeDemoCategoryCookie } from "@/lib/demo/demoCategoryCookie";
+import { DEMO_CATEGORY_COOKIE, readCookieValue, writeDemoCategoryCookie } from "@/lib/demo/demoCategoryCookie";
 import { categoryForRoles } from "@/lib/demo/categoryFromRole";
 
 /**
@@ -533,7 +533,10 @@ function OnboardingPageInner() {
       // Only when the cookie is absent, so a reader who picked on the step keeps that pick. At Finish and not on arrival:
       // a new account has no role until step 1 is answered, so an earlier write is always the default.
       if (!readCookieValue(document.cookie, DEMO_CATEGORY_COOKIE)) {
-        writeDemoCategoryCookie(categoryForRoles(roles) ?? DEMO_DEFAULT_CATEGORY);
+        // SPEC 20 (29 Dec): the role-derived category is a real inference and is still recorded, but when the roles
+        // imply nothing the handoff records that the step was answered rather than storing the product default as if
+        // the reader had chosen it.
+        writeDemoCategoryCookie(categoryForRoles(roles) ?? "");
       }
 
       /* Straight to the feed, by replacing the document rather than by a client-side route change. A soft navigation

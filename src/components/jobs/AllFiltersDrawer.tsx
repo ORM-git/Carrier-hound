@@ -134,6 +134,12 @@ interface AllFiltersDrawerProps {
    * it into a session filter.
    */
   savedDateWindow?: string;
+  /**
+   * The category this visit's feed was seeded with from the reader's setup (SPEC 20). The chip names where it came
+   * from, because a filter the reader did not set on this screen otherwise arrives unlabelled and reads as their own
+   * mistake. "" when nothing was seeded, and it stops matching as soon as the reader picks something else.
+   */
+  setupCategory?: string;
 }
 
 export default function AllFiltersDrawer({
@@ -157,6 +163,7 @@ export default function AllFiltersDrawer({
   categoryTier,
   salaryCurrency,
   savedDateWindow = "",
+  setupCategory = "",
 }: AllFiltersDrawerProps) {
   // An explicit choice always wins; the saved country fills the control only when the reader has not set one.
   const seedDraft = (f: JobFilterValues): JobFilterValues => ({
@@ -498,7 +505,17 @@ export default function AllFiltersDrawer({
   const split = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
   if (draft.countryCode) chips.push({ key: "cc", label: `Country: ${draft.countryCode}`, remove: () => setDraft((p) => ({ ...p, countryCode: "" })) });
   if (draft.location) chips.push({ key: "loc", label: draft.location, remove: () => setDraft((p) => ({ ...p, location: "" })) });
-  if (draft.category) chips.push({ key: "cat", label: jobFunctionLabel(draft.category), remove: () => setDraft((p) => ({ ...p, category: "" })) });
+  if (draft.category) {
+    // SPEC 20, defect 2: a category carried in from the reader's setup is labelled with where it came from, and it
+    // stays removable like every other chip. One sentence for both origins (a pick and a role-derived inference),
+    // because nothing stored distinguishes them on a later visit.
+    const carried = setupCategory && draft.category === setupCategory;
+    chips.push({
+      key: "cat",
+      label: carried ? `${jobFunctionLabel(draft.category)} \u00b7 From your setup` : jobFunctionLabel(draft.category),
+      remove: () => setDraft((p) => ({ ...p, category: "" })),
+    });
+  }
   for (const l of split(draft.level || "")) chips.push({ key: `lvl-${l}`, label: EXPERIENCE_LEVEL_LABELS[l as keyof typeof EXPERIENCE_LEVEL_LABELS] || l, remove: () => toggleMulti("level", l) });
   for (const t of split(draft.jobType || "")) chips.push({ key: `jt-${t}`, label: filterValueLabel(JOB_TYPE_FILTER_LABELS, t), remove: () => toggleMulti("jobType", t) });
   for (const w of split(draft.workModel || "")) chips.push({ key: `wm-${w}`, label: filterValueLabel(WORK_MODEL_FILTER_LABELS, w), remove: () => toggleMulti("workModel", w) });

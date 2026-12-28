@@ -24,6 +24,7 @@ vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).sup
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
 import JobsPage from "@/app/jobs/page";
+import { DEMO_CATEGORY_NO_PICK } from "@/lib/demo/demoCategoryCookie";
 
 const setPickedCategory = (value: string) => {
   document.cookie = `cm_demo_category=${encodeURIComponent(value)}; path=/`;
@@ -78,6 +79,37 @@ describe("the category the demo's category step recorded", () => {
     await mount("/jobs?category=sales");
     await waitFor(() => expect(h.calls.some((c: any) => c.category === "sales")).toBe(true), { timeout: 4000 });
     expect(h.calls.every((c: any) => c.category !== "engineering")).toBe(true);
+  });
+
+  it("SPEC 20 (a): a default is not a choice - the step answered without a pick seeds no filter", async () => {
+    // The skip button now stores the no-pick sentinel instead of the default. The reader still lands on /jobs (the
+    // gate needs a cookie to serve it) and the demo window still opens on the default, but the feed carries no
+    // category and the control does not claim one: the badge-says-one-over-All defect, closed at the source.
+    setPickedCategory(DEMO_CATEGORY_NO_PICK);
+    await mount("/jobs");
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(h.calls.every((c: any) => !c.category)).toBe(true);
+    expect(screen.getByLabelText(/job category filter/i).textContent).not.toMatch(/engineering/i);
+  });
+
+  it("SPEC 20 (c): the picker and the non-picker, side by side", async () => {
+    // One cell for the pair, because the decision is a difference and two separate cells cannot disagree with each
+    // other. First the picker: the request carries it. Then the reader who only continued: nothing is carried.
+    setPickedCategory("engineering");
+    await mount("/jobs");
+    await waitFor(() => expect(h.calls.some((c: any) => c.category === "engineering")).toBe(true), { timeout: 4000 });
+
+    cleanup();
+    resetHarness();
+    installBrowserStandIns();
+    h.desktop = true;
+    h.user = { id: "seed-user", email: "fixture@example.invalid" };
+    h.prefs = { countryCode: "IN" };
+    h.transport = async () => page([fixtureJob(1)], false, 1);
+    setPickedCategory(DEMO_CATEGORY_NO_PICK);
+    await mount("/jobs");
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(h.calls.every((c: any) => !c.category)).toBe(true);
   });
 
   it("a taxonomy pick is never combined with the recorded category", async () => {
