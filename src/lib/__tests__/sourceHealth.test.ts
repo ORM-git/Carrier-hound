@@ -528,7 +528,7 @@ describe("coverage records what a fire actually covered, and what that costs", (
   it("a one-shard fire of twelve says what is left and when the cycle lands", () => {
     const cov = buildRunCoverage({
       cycleId: "cycle-1", shardId: 3, totalShards: 12, isScheduledRun: true,
-      coveredShards: [3], shardStartedAt: started,
+      coveredShards: [3], shardStartedAt: started, shardComplete: true,
     });
     expect(cov.shard_id).toBe(3);
     expect(cov.expected_shards).toBe(1); // this fire's own claim
@@ -538,6 +538,30 @@ describe("coverage records what a fire actually covered, and what that costs", (
     expect(cov.cycle_completes_at_estimate).toBe(new Date(Date.parse(started) + 11 * 64.1 * 60_000).toISOString());
     expect(cov.board_freshness_hours_estimate).toBeCloseTo(12.8, 1);
     expect(cov.shard_started_at).toBe(started);
+  });
+
+  it("counts only the shards that finished, so the row a fire writes when it starts still reads twelve", () => {
+    // The same fire, written when it starts: it has covered shard 3 and finished nothing. The counter is completions
+    // (28 Dec 2026), and a start row that claimed coverage for work in flight is what made a deadline-bound pipeline
+    // report a complete cycle with nothing covered.
+    const atStart = buildRunCoverage({
+      cycleId: "cycle-1b", shardId: 3, totalShards: 12, isScheduledRun: true,
+      coveredShards: [3], shardStartedAt: started,
+    });
+    expect(atStart.covered_shards).toEqual([3]);
+    expect(atStart.completed_shards).toEqual([]);
+    expect(atStart.shards_completed).toBe(0);
+    expect(atStart.shards_remaining).toBe(12);
+  });
+
+  it("does not advance for a fire that stopped on the deadline", () => {
+    const stopped = buildRunCoverage({
+      cycleId: "cycle-1c", shardId: 3, totalShards: 12, isScheduledRun: true,
+      coveredShards: [3], shardStartedAt: started, shardComplete: false,
+    });
+    expect(stopped.covered_shards).toEqual([3]);
+    expect(stopped.completed_shards).toEqual([]);
+    expect(stopped.shards_remaining).toBe(12);
   });
 
   it("a full fire has nothing left to run and still states the freshness it buys", () => {
