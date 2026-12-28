@@ -59,7 +59,21 @@ function expiryCandidatesFromFixture(rows: Row[], args: any) {
     if (bp === null) return 1;
     return ap < bp ? -1 : 1;
   });
-  const page = matched.slice(0, Number(args?.p_limit ?? matched.length));
+  // Two phases, the same as the function: the never-seen rows first, then the dated ones, and p_nulls_done says which
+  // phase this call is in. Without it the fixture answered every call with the same rows, the drain paged to its own
+  // bound, and a cell that counted calls was counting a fake that never advanced.
+  const nullsDone = Boolean(args?.p_nulls_done);
+  const afterLastSeenAt = args?.p_after_last_seen_at ?? null;
+  const afterId = args?.p_after_id ?? null;
+  const phase = nullsDone
+    ? matched.filter((r) => {
+        if (r.last_seen_at === null || r.last_seen_at === undefined) return false;
+        if (afterLastSeenAt === null) return true;
+        if (r.last_seen_at > afterLastSeenAt) return true;
+        return r.last_seen_at === afterLastSeenAt && r.id > afterId;
+      })
+    : matched.filter((r) => (r.last_seen_at ?? null) === null && (afterId === null || r.id > afterId));
+  const page = phase.slice(0, Number(args?.p_limit ?? phase.length));
   return { data: page, error: null };
 }
 
@@ -270,8 +284,11 @@ describe("the expiry read moves through its candidate set", () => {
     const result = await runJobCleanup(client, {});
 
     expect(result.expiryReadSource).toBe('function');
-    expect(rpcCalls.filter((c) => c.name === 'job_expiry_candidates').length).toBe(1);
-    // One call, not ten pages: the function's bound is the run's bound.
+    // Three calls: the never-seen phase is asked first and this corpus has none, so it comes back empty and hands
+    // over; then the dated rows take two pages at 1,000 (one full, one short). The read pages the function now - the
+    // comment here used to say the function returned the set in one call, and that stopped being true with the phase
+    // protocol.
+    expect(rpcCalls.filter((c) => c.name === 'job_expiry_candidates').length).toBe(3);
     expect(reads.filter((r) => r.or.some((o) => o.includes('and(posted_at.lt.'))).length).toBe(0);
     expect(result.markedExpired).toBe(500);
   });
