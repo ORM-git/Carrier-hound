@@ -22082,14 +22082,23 @@ COMMENT ON TABLE public.index_maintenance_log IS
 --     the description. It verifies presence, which is what "the legacy arm can be deleted" needs; it is not a weight
 --     assertion.
 --
--- Status:    NOT APPLIED - the SQL lane applies it in the Supabase SQL editor and records it with
---            node scripts/record-migration.cjs 20261228d_jobs_search_vector_location
+-- Status:    APPLIED in production on 2026-12-28 at 09:40:31Z. The ledger row exists and its sha is
+--            866150a3600cbcce72c96123e564148b7f2857a806f86094430ad240410ec199. The catalog shows
+--            trg_jobs_search_vector_update as BEFORE INSERT OR UPDATE OF title, company, description, location on
+--            public.jobs, i.e. the column list this file sets, not the three-column one it replaced.
 --
--- BEFORE APPLYING, capture the definition this file replaces, because the rollback is only exact with it:
+--            Do not apply it again. The guard below refuses a body that already carries a D arm, so a second run fails
+--            loudly rather than double-applying; that refusal is what a re-run looks like, not a broken migration.
+--
+--            An earlier revision of this header said NOT APPLIED, because the file was written before the SQL lane
+--            applied it. That was true when written and false within the hour, which is why the status line carries the
+--            timestamp and the ledger sha rather than a word.
+--
+-- THE ROLLBACK'S INPUT, and where it comes from now that this is applied: the definition this file replaced is
 --   select pg_get_functiondef('public.jobs_search_vector_update'::regproc);
--- That SELECT is the ONLY way to get it. The management API returns no notices, so the guard's raise notice below does
--- not reach the operator: run the SELECT by hand before applying and keep its output with the apply record. A comment
--- in an earlier draft of this file said the notice was enough. It is not.
+-- as it stood BEFORE 09:40:31Z on 28 Dec 2026 - from the apply record or a backup taken before the apply, not from a
+-- query now, which returns this file's body. The management API returns no notices, so the guard's raise notice below
+-- never reached the operator; a comment in an earlier draft claimed it was enough. It is not.
 --
 -- Measured in the 28 Dec 2026 production rehearsal: jobs_search_vector_location_gaps() reports 849,630 of 888,422 rows
 -- (95.6%) missing their location lexemes, with empty_vector at 3 and unchanged. So the backfill's work set is about 425
