@@ -64,27 +64,53 @@ check("rollback documented", /ROLLBACK[\s\S]*DROP FUNCTION IF EXISTS public\.rei
 
 const cron = fs.readFileSync("scripts/retention-cron.ts", "utf8");
 check(
-  "retention cron calls reindex_bloated_indexes",
-  cron.includes('"reindex_bloated_indexes"')
+  "retention cron no longer calls reindex_bloated_indexes",
+  !cron.includes('"reindex_bloated_indexes"')
 );
 check(
-  "retention cron skips reindex when migration missing",
-  /not applied yet \(migration 20261106m/.test(cron)
-);
-check(
-  "retention cron reindex is fail-open (non-fatal)",
-  /Index maintenance RPC error \(non-fatal\)/.test(cron)
-);
-check(
-  "retention cron logs reindex_maintenance to cron_run_logs",
-  cron.includes('job_type: "reindex_maintenance"')
+  "retention cron says where index maintenance moved",
+  /scripts\/reindex-concurrently\.ts/.test(cron) && /REINDEX CONCURRENTLY/.test(cron)
 );
 
+// The rebuild moved out of the function because REINDEX CONCURRENTLY cannot run inside one, and because the plain
+// REINDEX it issued took ACCESS EXCLUSIVE on the table and was cancelled by the role's statement timeout every week.
+const reindex = fs.readFileSync("scripts/reindex-concurrently.ts", "utf8");
 check(
-  "per-index failures drive the run-log status, message and counts",
-  cron.includes("const summary = summarizeReindexResults(rrows)") &&
-    /job_type: "reindex_maintenance",\s*status: summary.status,\s*error_message: summary.errorMessage/.test(cron) &&
-    cron.includes("reindexed: summary.reindexed, failed: summary.failed")
+  "the concurrent runner asks the function for candidates only (dry_run)",
+  reindex.includes('"reindex_bloated_indexes"') && /dry_run:\s*true/.test(reindex)
+);
+check(
+  "the concurrent runner issues one REINDEX INDEX CONCURRENTLY per psql call",
+  /reindexStatement\(candidate\)/.test(reindex) &&
+    /spawnSync\("psql", \[dbUrl, "-v", "ON_ERROR_STOP=1", "-c", statement\]/.test(reindex)
+);
+check(
+  "the concurrent runner sets its own per-statement timeout, not the role's",
+  /PGOPTIONS: `-c statement_timeout=\$\{REINDEX_STATEMENT_TIMEOUT\}`/.test(reindex) &&
+    /const REINDEX_STATEMENT_TIMEOUT = "300s"/.test(reindex)
+);
+check(
+  "the concurrent runner is fail-closed: a failed rebuild exits non-zero",
+  // The exit has to be tied to the branch, not present somewhere in the file (reviewer, 28 Dec 2026). There are four
+  // `process.exit(1)` calls in the runner; this assertion used to pass on any of them, so deleting the one that makes a
+  // failed rebuild non-zero left it green - a guard on the text of the fix rather than on the behaviour. Reading the
+  // FAILED branch and its exit as one unit reds when that exit goes, and the next best thing to running the failure
+  // path is asserting the pair that runs it.
+  /Index maintenance FAILED[\s\S]{0,400}?process\.exit\(1\)/.test(reindex)
+);
+check(
+  "the concurrent runner logs reindex_maintenance to cron_run_logs and the rebuilt index to index_maintenance_log",
+  reindex.includes('job_type: "reindex_maintenance"') &&
+    reindex.includes('from("index_maintenance_log")') &&
+    /last_reindexed_at/.test(reindex)
+);
+check(
+  "the workflow runs the concurrent rebuild as its own step, with the DSN in the environment",
+  /Rebuild one index concurrently[\s\S]*scripts\/reindex-concurrently\.ts/.test(
+    fs.readFileSync(".github/workflows/retention-cron.yml", "utf8")
+  ) && /SUPABASE_DB_URL: \$\{\{ secrets\.SUPABASE_DB_URL \}\}/.test(
+    fs.readFileSync(".github/workflows/retention-cron.yml", "utf8")
+  )
 );
 
 const health = fs.readFileSync("scripts/db-health.sql", "utf8");
