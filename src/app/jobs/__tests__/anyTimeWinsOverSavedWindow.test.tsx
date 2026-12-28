@@ -98,10 +98,9 @@ describe("an explicit Any time wins over the saved window", () => {
 
     // Cell 1: the request no longer applies the window the reader just declined.
     expect(sentWindow(), "the request still applied a window the reader had declined").toBeNull();
-    // Cell 2: the control says so on the click, not on the next preferences read. The LABEL is cosmetic and stays the
-    // raw value the control carries (`all`): the reviewer's rule on this card is that the label must not be changed
-    // with the value, and a presentation change belongs in its own card.
-    expect(control().getAttribute("aria-label")).toBe("Date posted filter: all");
+    // Cell 2: the control says so on the click, not on the next preferences read.
+    // row 205 supersedes the earlier no-label-change rule on this card; `all` was a raw-value fallback, not a label.
+    expect(control().getAttribute("aria-label")).toBe("Date posted filter: Any time");
     expect(control().getAttribute("data-saved-preference")).toBeNull();
     // And the stored row goes with it, so a reload cannot bring it back.
     expect(session.save).toHaveBeenCalled();
@@ -134,7 +133,8 @@ describe("an explicit Any time wins over the saved window", () => {
     // Cell 5, the unification: the stored row is cleared from this path as well, exactly as from the bar.
     expect(session.save, "the drawer's Any time did not clear the stored window").toHaveBeenCalled();
     expect((session.save.mock.calls[session.save.mock.calls.length - 1][0] as any).datePosted).toBeNull();
-    expect(control().getAttribute("aria-label")).toBe("Date posted filter: all");
+    // row 205 supersedes the earlier no-label-change rule on this card; `all` was a raw-value fallback, not a label.
+    expect(control().getAttribute("aria-label")).toBe("Date posted filter: Any time");
   });
 
   it("and the default survives when the session has said nothing - the guard", async () => {

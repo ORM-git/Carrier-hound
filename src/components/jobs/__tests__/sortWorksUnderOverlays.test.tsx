@@ -254,7 +254,8 @@ describe("nothing else moves", () => {
     const names = Array.from(document.querySelectorAll(".job-filter-bar-container button")).map((el) => el.getAttribute("aria-label") ?? el.textContent);
     expect(names).toEqual([
       "Location filter: All", "Job category filter: All", "Level filter: All", "Job type filter: All", "Sort by: Recommended",
-      "Work model filter: All", "Date posted filter: all", "Experience filter: All", "Min Salary filter: All", "Source filter: All",
+      // row 205 supersedes the earlier no-label-change rule on this card; `all` was a raw-value fallback, not a label.
+      "Work model filter: All", "Date posted filter: Any time", "Experience filter: All", "Min Salary filter: All", "Source filter: All",
       "Company filter: All", "Open all filters drawer",
     ]);
   });
