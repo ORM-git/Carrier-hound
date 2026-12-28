@@ -106,7 +106,13 @@ export async function fillMissingCategories(
     .or("category.is.null,category_source.is.null")
     .eq("is_active", true)
     .not("title", "is", null)
-    .order("created_at", { ascending: true })
+    // Ordered by `id`, not `created_at`. 28 Dec 2026: the repair pass read oldest-first and the gateway killed it -
+    // `category fill read failed: upstream request timeout` at 10:21Z - because ordering by a mutable timestamp over
+    // 119,756 unclassified rows is a sort the statement cannot afford, and the run reported a warning while nothing
+    // was repaired for five hours. `id` is the primary key, so this read walks an index and stops at the page with no
+    // sort at all. Ordering by id is arbitrary rather than oldest-first, and that costs nothing here: every row this
+    // reads has a title, so every row it reads is written and leaves the frame, which is what turns the page.
+    .order("id", { ascending: true })
     .limit(limit);
   if (error) throw new Error(`category fill read failed: ${error.message}`);
 

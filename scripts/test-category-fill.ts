@@ -161,6 +161,28 @@ async function run() {
   }
   check('the fill refuses to run without a readable since', refusedSince);
 
+  // ---- 6c. The read order, which is the defect that made the repair fail silently -------------------------
+  //
+  // 28 Dec 2026, `ingest_runs` at 10:21Z: "degraded: category fill: category fill read failed: upstream request
+  // timeout". The pass read oldest-first, which is a sort over 119,756 unclassified rows, and the gateway killed the
+  // statement; the run reported a warning and nothing was repaired for five hours. Ordering by the primary key walks
+  // an index and stops at the page, so the page turns without a sort. These cells hold the order, not the latency:
+  // a regression to `created_at` here is the timeout coming back.
+  const orderRepair = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
+  await fillMissingCategories(orderRepair.client, { limit: 10 });
+  check(
+    'the repair pass reads by id, so the page turns without sorting the backlog',
+    orderRepair.log.order?.[0] === 'id' && orderRepair.log.order?.[1] === true,
+    orderRepair.log.order
+  );
+  const orderRun = makeFakeClient([{ id: 'p1', title: 'Registered Nurse - ICU' }]);
+  await fillCategoriesForRun(orderRun.client, { since: RUN_SINCE });
+  check(
+    'the run fill keeps its created_at order, which is bounded by the run window',
+    orderRun.log.order?.[0] === 'created_at',
+    orderRun.log.order
+  );
+
   // ---- 7. The Python workflow runs it, in the same run ------------------------------------------------
   //
   // The script is only half of it: if no step calls it, the rows are exactly as unclassified as they are today. This
@@ -189,7 +211,9 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
     statements: number[];
     /** The `>=` scope the read carried, as [column, value]. The run-scoped cells read this. */
     gte: [string, string] | null;
-  } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, updateGuard: null, selects: 0, statements: [], gte: null };
+    /** The `order` the read carried, as [column, ascending]. The read-order cells read this. */
+    order: [string, boolean | undefined] | null;
+  } = { limit: null, updates: [], guards: [], frame: null, updateFrame: null, updateGuard: null, selects: 0, statements: [], gte: null, order: null };
   const client = {
     from() {
       const q: any = {
@@ -210,7 +234,10 @@ function makeFakeClient(rows: Array<{ id: string; title: string | null }>, opts:
           return q;
         },
         in: () => q,
-        order: () => q,
+        order: (col: string, opts?: { ascending?: boolean }) => {
+          log.order = [col, opts?.ascending];
+          return q;
+        },
         limit: (n: number) => {
           log.limit = n;
           return Promise.resolve({ data: rows, error: null });
