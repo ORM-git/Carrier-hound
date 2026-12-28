@@ -350,6 +350,17 @@ describe("masking", () => {
     expect(screen.queryByTestId("mobile-match-resume-nudge")).toBeNull();
   });
 
+
+  it("tells a Free reader why the four part tiles are masked, and says nothing to a Pro reader", () => {
+    // The owner's own shape: an overall number on screen and four "••%" under it, with nothing saying why.
+    show({ isPro: false, job: { ...job, matchScore: 62.4, scoreRevision: "v.f.abc" } });
+    expect(screen.getByTestId("part-scores-paid-plan").textContent).toBe("Part scores come with a paid plan.");
+    cleanup();
+
+    show({ isPro: true, job: { ...job, matchScore: 62.4, scoreRevision: "v.f.abc" } });
+    expect(screen.queryByTestId("part-scores-paid-plan"), "a Pro reader's parts are visible; the sentence would be false").toBeNull();
+  });
+
   it("Free without a resume and no preference breakdown (no saved answers): the masked four-tile row and the nudge, nothing invented", () => {
     show({ isPro: false, candidate: null, job: { ...job, matchScore: 62, scoreRevision: "v.f.abc" } });
     const section = screen.getByTestId("mobile-match-score");

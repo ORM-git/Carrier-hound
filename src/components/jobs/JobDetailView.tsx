@@ -169,6 +169,14 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
           </div>
         ))}
       </dl>
+      {/* Main, 27 Dec 2026: a Free reader saw the overall number and four "••%" under it with nothing saying why the
+          parts were hidden - the mask is the paid boundary and stays, the explanation was the missing part. One
+          sentence, only where the parts are actually masked, and nothing else about the row changed. */}
+      {!isUnlocked ? (
+        <p data-testid="part-scores-paid-plan" className="text-[11px] leading-tight text-[#94A3B8]">
+          Part scores come with a paid plan.
+        </p>
+      ) : null}
       {floored ? <FloorMark testId="mobile-floor-mark" /> : null}
     </section>
   );
