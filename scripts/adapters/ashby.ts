@@ -1,7 +1,7 @@
 import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { FetchContext, SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
-import { politeFetchJson } from '../utils/polite-fetch';
+import { invalidJsonAsNull, politeFetchJson } from '../utils/polite-fetch';
 import {
   DESCRIPTION_STORE_CHARS,
   cleanText,
@@ -84,10 +84,10 @@ export class AshbyAdapter implements SourceAdapter {
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     const url = `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true`;
-    const data = await politeFetchJson<AshbyResponse>(url);
+    const data = await politeFetchJson<AshbyResponse>(url).catch((err) => invalidJsonAsNull(err));
 
     if (!data || !Array.isArray(data.jobs)) {
-      return [];
+      throw new Error('ashby: expected a JSON board with a jobs array');
     }
 
     // What the response listed, and what this adapter then dropped (23 Dec). Ashby marks a posting unlisted with

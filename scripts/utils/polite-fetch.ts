@@ -1139,6 +1139,13 @@ export async function politeFetchJson<T>(url: string, options?: PoliteFetchOptio
   return JSON.parse(new TextDecoder().decode(body)) as T;
 }
 
+// Only callers that reject a null response may fold malformed JSON into their shape check.
+// HTTP failures, timeouts and blocks must keep their original classification.
+export function invalidJsonAsNull(err: unknown): null {
+  if (err instanceof SyntaxError) return null;
+  throw err;
+}
+
 /** Row 25: keeps the exact response bytes for a raw snapshot (body, response URL and Content-Type only). */
 async function readCapturedBody(res: Response, url: string): Promise<Uint8Array> {
   const body = new Uint8Array(await res.arrayBuffer());

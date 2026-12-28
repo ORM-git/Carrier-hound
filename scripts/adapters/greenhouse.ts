@@ -1,6 +1,6 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
-import { politeFetchJson } from '../utils/polite-fetch';
+import { invalidJsonAsNull, politeFetchJson } from '../utils/polite-fetch';
 import {
   DESCRIPTION_STORE_CHARS,
   cleanText,
@@ -64,10 +64,10 @@ export class GreenhouseAdapter implements SourceAdapter {
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     const url = `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true&pay_transparency=true`;
-    const data = await politeFetchJson<GreenhouseResponse>(url);
+    const data = await politeFetchJson<GreenhouseResponse>(url).catch((err) => invalidJsonAsNull(err));
 
     if (!data || !Array.isArray(data.jobs)) {
-      return [];
+      throw new Error('greenhouse: expected a JSON board with a jobs array');
     }
 
     // Row 78: the boards API returns the whole board in one response with meta.total. Report it only when
