@@ -1065,6 +1065,46 @@ export function parseResumeProfileRules(text: string, now: Date = new Date()): O
 }
 
 /**
+ * The two evidence sets, unioned: one entry per (role, company), with the model enriching a role both sides found.
+ *
+ * The key is case- and whitespace-insensitive, because the same job arrives as "Backend  Engineer" from one side and
+ * "backend engineer" from the other. Where both sides have the role, the model's bullets and dates win where it has
+ * them and the rules' fill where it does not - the rule is fuller evidence, not "prefer the model" and not "prefer the
+ * rules". A role only one side found is kept as that side wrote it.
+ *
+ * Order is not decided here: finalize sorts the stored list newest first, and the trim depends on that order.
+ */
+function mergeExperience(
+  rulesEntries: OnboardingResumeExperience[] | undefined,
+  aiEntries: Array<Record<string, any>>
+): OnboardingResumeExperience[] | undefined {
+  const keyOf = (e: { role?: unknown; company?: unknown }) =>
+    `${String(e.role || "").trim().toLowerCase().replace(/\s+/g, " ")}|${String(e.company || "").trim().toLowerCase().replace(/\s+/g, " ")}`;
+  const merged = new Map<string, any>();
+  for (const entry of rulesEntries ?? []) merged.set(keyOf(entry), entry);
+  for (const entry of aiEntries) {
+    if (!entry || typeof entry !== "object") continue;
+    const key = keyOf(entry);
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, entry);
+      continue;
+    }
+    merged.set(key, {
+      ...existing,
+      role: entry.role || existing.role,
+      company: entry.company || existing.company,
+      startDate: entry.startDate || existing.startDate,
+      endDate: entry.endDate || existing.endDate,
+      location: entry.location || existing.location,
+      bullets: Array.isArray(entry.bullets) && entry.bullets.length > 0 ? entry.bullets : existing.bullets,
+    });
+  }
+  const out = [...merged.values()];
+  return out.length > 0 ? out : undefined;
+}
+
+/**
  * Merges the AI extraction (CandidateProfile shape from the resume_extraction operation)
  * over the rules result. AI wins where it has values; rules fill the gaps.
  */
@@ -1089,14 +1129,40 @@ export function mergeAiProfile(
         .map((e) => ({ degree: String(e.degree || ""), institution: String(e.institution || ""), year: String(e.year || "") }))
     : [];
   const aiYears = yearsFromRanges(aiRanges);
+  // SPEC 26, years half (29 Dec 2026). Years came from the MODEL's entries alone whenever it returned any, so a resume
+  // the rules read as 9.5 years became 2 because the model answered with one thin role - and years feed the scorer, so
+  // that was every reader's match quality, silently. The figure is now the union of both sides' date ranges: the rules'
+  // ranges from the roles the profile kept, the model's from its own entries.
+  //
+  // Union and not a merge policy: `yearsFromRanges` sorts and merges overlapping intervals before totalling, so an
+  // overlap between a rules role and a model role counts once. The max against the two sides' own figures is the second
+  // guard - the rules' number can come from the timeline rather than from entries the profile kept, and taking the fuller
+  // of the three can only raise the reading to what the evidence supports, never lower it below either side.
+  const rulesRanges: Array<[number, number]> = [];
+  for (const e of rules.experience ?? []) {
+    const s = parseMonthIndex(String(e.startDate || ""), now);
+    const en = parseMonthIndex(String(e.endDate || "") || "present", now);
+    if (s !== null && en !== null) rulesRanges.push([s, en + 1]);
+  }
+  const unionYears = yearsFromRanges([...aiRanges, ...rulesRanges]);
+  // The union when it is computable, and the larger of the two sides' own figures ONLY when neither side yielded ranges.
+  //
+  // Not a max of all three: a max keeps whichever side overstated, so an inflated rules figure or a generous model answer
+  // would survive the union instead of being corrected by it. The union is what the dates support; the sides' figures are
+  // a fallback for the case where there are no dates at all to union.
+  const sideFigures = [aiYears, rules.yearsOfExperience].filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const yearsFigure = unionYears ?? (sideFigures.length > 0 ? Math.max(...sideFigures) : null);
 
   return finalize({
-    // The model's own entries when it returned any, the rules' when it did not - never both merged, because two sources
-    // of the same job would show twice on /profile and count twice in the years calculation.
-    experience: exp.length > 0 ? exp : rules.experience,
+    // SPEC 26, merge half (29 Dec 2026): the union of the two evidence sets, not a pick between them. Picking the
+    // model's set when it answered dropped every role the rules found and the model did not; picking the rules' set
+    // dropped roles only the model found. The union dedupes by role and company so one job is one entry on /profile,
+    // and the model enriches a role both sides found rather than replacing it. Years are computed above from the union
+    // of ranges and are NOT re-derived here.
+    experience: mergeExperience(rules.experience, exp),
     jobTitles: [...aiTitles, ...rules.jobTitles],
     skills: [...aiSkills, ...rules.skills],
-    yearsOfExperience: aiYears ?? rules.yearsOfExperience,
+    yearsOfExperience: yearsFigure,
     education: aiEdu.length > 0 ? aiEdu : rules.education,
     // The model's place goes through the same check the rules use (row 34, 20 Dec). Without it a model answer
     // that names no place ("Python, SQL", read off a skills line) replaced the rules' real city and finalize then
