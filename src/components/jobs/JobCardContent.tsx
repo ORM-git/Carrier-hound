@@ -646,8 +646,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         data-tour={index === 0 ? "tour-score" : undefined}
                                         className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
                                       >
-                                        <span data-testid="card-score-preview-number" className="text-[34px] font-bold leading-none">
-                                          {formatWholeNumber(previewScore)}%
+                                        {/* Owner, 28 Dec 2026 (app chat, verbatim): "preview score ko bhi ese round me rakho and
+                                            'upload your resume to see the score' uskoo hata doo uskoo niche dikhaoo jiska blurred
+                                            he". So the preview number sits in the same round badge a real score uses - the same
+                                            ring, the same size, the same lime arc - the PREVIEW SCORE label keeps its place under
+                                            it exactly as a real verdict does, and his line moves out of the badge to sit below
+                                            it on the card. Nothing new is drawn: the ring is the card's own component, and the
+                                            phone list already put its preview in it. */}
+                                        <span data-testid="card-score-preview-number" className="flex items-center justify-center">
+                                          <CircularMatchRing score={previewScore} size={76} strokeWidth={4} shape="circle" />
                                         </span>
                                         <span data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-200 mt-2">
                                           PREVIEW SCORE
