@@ -119,12 +119,16 @@ async function main(): Promise<void> {
     failureSummary,
   };
 
+  // The issue is now one per workflow and lives for as long as the workflow keeps failing, so it can be older than the
+  // newest page of the repo's issues. The lookup filters to the alerter's own label and reads a hundred of them: a
+  // rolling issue that has fallen out of the newest fifty would otherwise be missed and a duplicate created beside it.
   const findExistingIssue = async (title: string): Promise<ExistingIssueSummary | null> => {
     if (!token) return null;
     try {
-      const res = await fetch(`https://api.github.com/repos/${repo}/issues?state=all&per_page=50`, {
-        headers,
-      });
+      const res = await fetch(
+        `https://api.github.com/repos/${repo}/issues?state=all&labels=cron-failure&per_page=100&sort=updated&direction=desc`,
+        { headers }
+      );
       if (!res.ok) return null;
       const issues = (await res.json()) as Array<{ number: number; title: string; body: string; state: string }>;
       const match = issues.find((i) => i.title === title);
@@ -168,10 +172,24 @@ async function main(): Promise<void> {
     return { number: issueNumber };
   };
 
+  const closeIssue = async (issueNumber: number): Promise<void> => {
+    if (!token) return;
+    const res = await fetch(`https://api.github.com/repos/${repo}/issues/${issueNumber}`, {
+      method: "PATCH",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ state: "closed", state_reason: "completed" }),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to close issue #${issueNumber}: HTTP ${res.status}`);
+    }
+    console.log(`[workflow-failure-alert] Closed issue #${issueNumber}: the workflow succeeded.`);
+  };
+
   const result = await processWorkflowAlert(event, {
     findExistingIssue,
     createIssue,
     updateIssue,
+    closeIssue,
   });
 
   console.log(`[workflow-failure-alert] Result:`, JSON.stringify(result, null, 2));
