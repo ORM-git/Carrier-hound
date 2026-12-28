@@ -187,16 +187,13 @@ export async function POST(req: Request) {
     const { searchParams } = new URL(req.url);
     const eligibilityParam = searchParams.get("eligibility") || body.eligibility;
     let isEligibilityActive = userEligibilityPref;
+    // Scope only, never a write (28 Dec 2026). This route persisted the parameter too, so a GET could change a reader's
+    // saved filter - see the same change in /api/jobs/search. The settings path owns the preference; a feed request only
+    // says what it wants for itself.
     if (eligibilityParam === "off") {
       isEligibilityActive = false;
-      try {
-        await supabaseAdmin.from("user_preferences").update({ eligibility_filter: false }).eq("user_id", user.id);
-      } catch {}
     } else if (eligibilityParam === "on") {
       isEligibilityActive = true;
-      try {
-        await supabaseAdmin.from("user_preferences").update({ eligibility_filter: true }).eq("user_id", user.id);
-      } catch {}
     }
 
     const preferredCurrency = searchParams.get("currency") || body.currency || userSalaryCurrency || undefined;
