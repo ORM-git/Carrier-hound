@@ -12,7 +12,7 @@ import {
   selfHealEnabled,
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
-import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage, type ShardSource } from '../src/lib/observability/sourceHealth';
+import { buildRunCoverage, cycleShardCount, readCycleProgress, type ShardSource } from '../src/lib/observability/sourceHealth';
 import { fillMissingCategories, CATEGORY_FILL_DEFAULT_LIMIT } from './utils/categoryFill';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
@@ -3941,7 +3941,8 @@ export async function insertRunStart(
         shardStartedAt: opts.startedAt,
         githubRunId: fireRunId(),
         githubRunAttempt: fireRunAttempt(),
-        previousCoverage: await readPreviousRunCoverage(
+        // No shardComplete on a start row: this fire has not finished its slice yet, and "not yet" is not "no".
+        previousCycle: await readCycleProgress(
           supabase,
           opts.startedAt,
           cycleShardCount(TOTAL_SHARDS, opts.isScheduledRun)
@@ -4383,7 +4384,11 @@ export async function recordIngestRun(
       githubRunAttempt: fireRunAttempt(),
       // The fire's own start, so the cycle's completion estimate is anchored to a time the record can show.
       shardStartedAt: summary.startedAt,
-      previousCoverage: await readPreviousRunCoverage(
+      // The one fact the counter is built from, taken from the record this row is about to carry: did this visit finish
+      // its slice? A fire that stopped on the deadline covered its shard and did not finish it, and the counter must
+      // not advance on that - which is what it did while it counted declarations instead (28 Dec 2026).
+      shardComplete: opts.shardProgress ? opts.shardProgress.complete === true : null,
+      previousCycle: await readCycleProgress(
         supabase,
         summary.startedAt,
         cycleShardCount(TOTAL_SHARDS, opts.isScheduledRun)

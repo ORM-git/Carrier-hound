@@ -18,6 +18,18 @@ export interface IngestRunCoverage {
    *  so its cycle is complete with two rows. Absent means the cycle claims every id in
    *  0..expected_shards-1 (a full run). */
   covered_shards?: number[] | null;
+  /** Shard ids this cycle's fires recorded as FINISHED - `shard_progress.complete: true` on the row the fire wrote when
+   *  it ended. This is the set the counter is derived from: a fire that set out to cover a shard and stopped on the
+   *  deadline has covered it and has not finished it, and only one of those two facts is coverage (28 Dec 2026). */
+  completed_shards?: number[] | null;
+  /** `completed_shards.length`, written so a reader does not have to count it. */
+  shards_completed?: number | null;
+  /** Where the visit stopped, written by the fire that ran the shard. `complete` is the only field in the row that says
+   *  a shard finished its slice, and it is what `completed_shards` is built from. */
+  shard_progress?: { complete?: boolean | null; [key: string]: unknown } | null;
+  /** Set on the row that OPENED a new cycle when the cycle before it closed with shards that never finished. The
+   *  counter resets per cycle, and without this the reset would be the only trace of a cycle that never got there. */
+  cycle_closed_incomplete?: boolean | null;
   /** When this shard started. A cycle's start is the earliest of these in it, not a guess. */
   shard_started_at?: string | null;
   /** The machine's shard count for this cycle, which is what the freshness number is measured against. */
@@ -89,11 +101,18 @@ export interface RunCoverageInput {
   /** When this fire started, for the completion estimate. Absent leaves the estimate null rather than invented. */
   shardStartedAt?: string | null;
   /**
-   * The coverage the previous fire wrote, when the caller has it. A fire continues that fire's cycle if it covers a
-   * shard the cycle has not covered yet; otherwise it starts a new one. Without this every fire carries its own run
-   * id as the cycle id and recomputes "11 remaining", so the counter and the completion estimate never advance.
+   * What the previous fires of this cycle recorded, when the caller has read it. A fire continues that cycle if it
+   * covers a shard the cycle has not covered yet; otherwise it starts a new one. Without this every fire carries its
+   * own run id as the cycle id and recomputes "11 remaining", so the counter and the completion estimate never
+   * advance. Read with `readCycleProgress`, which also keeps other lanes' cycles out.
    */
-  previousCoverage?: IngestRunCoverage | null;
+  previousCycle?: CycleProgress | null;
+  /**
+   * Whether THIS fire's shard finished its slice, as the fire recorded it in `shard_progress.complete`. Null or absent
+   * on the row a run writes when it starts, because nothing has finished yet - a different statement from "it finished
+   * and did not complete", which is false.
+   */
+  shardComplete?: boolean | null;
   /**
    * The GitHub run writing this row (27 Dec 2026). Not the cycle id: the cycle spans about eleven fires, so this is the
    * only field that says which fire a row belongs to. Absent outside Actions, and never invented.
@@ -132,17 +151,41 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   // Continue the previous fire's cycle when this fire adds a shard it has not covered. Owner, 14 Dec: the shard-8 and
   // shard-9 fires both said "11 remaining" because the cycle id was `<run_id>-1`, so the counter could never show a
   // cycle advancing and the completion estimate was per-fire arithmetic that never moved.
-  const previous = input.previousCoverage ?? null;
-  const previousCovered = previous ? normalizeShardIds(previous.covered_shards ?? []) : [];
+  //
+  // What continues a cycle and what counts as covered are two different questions, and until 28 Dec 2026 this answered
+  // both with the declared set. `covered_shards` stays what the cycle's fires SET OUT to cover - it is the set the
+  // health gate judges a cycle's expected shards against, so it keeps that meaning - while the counter is now built
+  // from `shard_progress.complete`. A fire that set out to cover a shard and stopped on the deadline covered it and did
+  // not finish it, and only the second of those is coverage. With every fire ending at 101-105 minutes the old counter
+  // reached "0 remaining" on a cycle in which no shard had finished, which is the one reading a coverage number must
+  // never give.
+  const previous = input.previousCycle ?? null;
+  const previousAttempted = previous ? normalizeShardIds(previous.attempted) : [];
+  const previousCompleted = previous ? normalizeShardIds(previous.completed) : [];
   const continuesCycle =
-    isSameCycleScheme(previous, cycleShards) &&
-    previousCovered.length > 0 &&
-    previousCovered.length < cycleShards &&
+    previous !== null &&
+    previousAttempted.length > 0 &&
+    previousAttempted.length < cycleShards &&
     declared.length > 0 &&
-    declared.every((id) => !previousCovered.includes(id));
-  const cycleId = continuesCycle ? (previous as IngestRunCoverage).cycle_id : input.cycleId;
-  const accumulated = continuesCycle ? normalizeShardIds([...previousCovered, ...declared]) : declared;
+    declared.every((id) => !previousAttempted.includes(id));
+  const cycleId = continuesCycle ? previous!.cycleId : input.cycleId;
+  const accumulated = continuesCycle ? normalizeShardIds([...previousAttempted, ...declared]) : declared;
+  // A shard counts as covered only when its own run said it finished. A start row carries no `shardComplete`, because
+  // the fire has not finished anything yet.
+  const completed = continuesCycle
+    ? normalizeShardIds([...previousCompleted, ...(input.shardComplete === true ? declared : [])])
+    : input.shardComplete === true ? declared : [];
+  // A cycle that closed with shards still unfinished says so on the row that opened the next one: the counter resets
+  // per cycle by design, and without this the reset would be the only trace of a cycle that never got there.
+  const closedIncomplete =
+    previous !== null &&
+    !continuesCycle &&
+    previousAttempted.length >= cycleShards &&
+    previousCompleted.length < cycleShards;
   if (declared.length === 0) {
+    // A full run is its own claim over every shard of its cycle, so its row counts them all unless the run says it
+    // stopped short. There is no carry to be honest about here: no other row wrote shards for this cycle.
+    const full = input.shardComplete === false ? [] : Array.from({ length: cycleShards }, (_, i) => i);
     return {
       ...fire,
       cycle_id: cycleId,
@@ -151,7 +194,10 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
       expected_shards: cycleShards,
       total_shards_in_cycle: cycleShards,
       shard_started_at: input.shardStartedAt ?? null,
-      ...coverageTiming(input.shardStartedAt, cycleShards, cycleShards),  // a full run covers every shard it claims
+      completed_shards: full,
+      shards_completed: full.length,
+      ...(closedIncomplete ? { cycle_closed_incomplete: true } : {}),
+      ...coverageTiming(input.shardStartedAt, cycleShards, full.length),
     };
   }
   return {
@@ -163,13 +209,17 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
     covered_shards: accumulated,
     total_shards_in_cycle: cycleShards,
     shard_started_at: input.shardStartedAt ?? null,
-    ...coverageTiming(input.shardStartedAt, cycleShards, accumulated.length),
+    completed_shards: completed,
+    shards_completed: completed.length,
+    ...(closedIncomplete ? { cycle_closed_incomplete: true } : {}),
+    ...coverageTiming(input.shardStartedAt, cycleShards, completed.length),
   };
 }
 
-/** How many earlier rows the predecessor read looks through. Two lanes interleave at most one row per fire, so a
- *  page of ten is several cycles of slack; the read stays one small query. */
-const PREVIOUS_COVERAGE_PAGE = 10;
+/** How many earlier rows the cycle read looks through. One cycle is twelve fires, the two lanes interleave at most one
+ *  row per fire, and the read walks back through the newest cycle only, so two cycles plus slack is 30; 40 keeps it a
+ *  single small page rather than a scan. */
+const CYCLE_PROGRESS_PAGE = 40;
 
 /** The cycle id the Python pipeline mints for its own rows (`<run_id>-python`, scripts/scraper/run_ingestion.py). */
 const PYTHON_LANE_CYCLE = /-python$/i;
@@ -196,11 +246,11 @@ export function isSameCycleScheme(coverage: IngestRunCoverage | null | undefined
 }
 
 /**
- * The coverage the previous fire wrote, so this fire can continue its cycle instead of starting a new one.
+ * What the previous fires of this cycle recorded: which shards they set out to cover, and which of them finished.
  *
  * Owner, 14 Dec: the shard-8 fire and the shard-9 fire that followed each reported `shards_remaining: 11`, because the
  * cycle id is `<run_id>-1` - every fire looked like the first of a brand new cycle. The rotation was right; the counter
- * could not see across fires. One row read at start and at finish is cheaper than a counter nobody can trust.
+ * could not see across fires. One small read at start and at finish is cheaper than a counter nobody can trust.
  *
  * Owner, 15 Dec: that first fix still read the newest row by `started_at`, and at finish the newest row is the fire's
  * OWN start row - the one it wrote with `in_flight: true` before it did any work. Its `covered_shards` already holds
@@ -208,27 +258,55 @@ export function isSameCycleScheme(coverage: IngestRunCoverage | null | undefined
  * remaining". The two fires after that merge show it in production: 696060fc (21:08Z, cycle 49393052399-1, covered
  * [11]) and 1a0ee361 (00:08Z, cycle 49426091074-1, covered [0]). `beforeStartedAt` is this run's own start, and the
  * read takes rows strictly earlier than it: a fire sees its predecessor and never itself.
+ *
+ * 28 Dec: it returns the whole cycle, not one row's coverage, because the counter is now built from what each of the
+ * cycle's runs recorded about its own shard. `attempted` is what the cycle set out to cover, which decides whether a
+ * fire continues it; `completed` is the shards whose run recorded `shard_progress.complete: true`, which is the only
+ * thing that counts as coverage. A cycle is anchored on the newest same-scheme row and walked back while the cycle id
+ * matches, so the previous cycle's completions can never be counted into this one.
  */
-export async function readPreviousRunCoverage(
+export interface CycleProgress {
+  /** The cycle id of the newest same-scheme row: the cycle this fire would continue. */
+  cycleId: string;
+  /** Shards the cycle's fires declared, whether or not they finished. */
+  attempted: number[];
+  /** Shards whose own run recorded that it finished its slice. */
+  completed: number[];
+}
+
+export async function readCycleProgress(
   supabase: any,
   beforeStartedAt: string | null | undefined,
   cycleShards: number
-): Promise<IngestRunCoverage | null> {
+): Promise<CycleProgress | null> {
   if (!supabase) return null;
   try {
     let query = supabase
       .from('ingest_runs')
       .select('per_source_counts')
       .order('started_at', { ascending: false })
-      .limit(PREVIOUS_COVERAGE_PAGE);
+      .limit(CYCLE_PROGRESS_PAGE);
     if (beforeStartedAt) query = query.lt('started_at', beforeStartedAt);
     const { data } = await query;
     const rows: any[] = Array.isArray(data) ? data : data ? [data] : [];
-    for (const run of rows) {
-      const coverage = run?.per_source_counts?.coverage;
-      if (isSameCycleScheme(coverage, cycleShards)) return coverage as IngestRunCoverage;
+    const sameScheme = rows
+      .map((run) => run?.per_source_counts?.coverage)
+      .filter((cov) => isSameCycleScheme(cov, cycleShards)) as IngestRunCoverage[];
+    const anchor = sameScheme[0];
+    if (!anchor) return null;
+    const cycleId = String(anchor.cycle_id);
+    const attempted: number[] = [];
+    const completed: number[] = [];
+    for (const cov of sameScheme) {
+      if (String(cov.cycle_id) !== cycleId) continue;
+      const shard = typeof cov.shard_id === 'number' ? cov.shard_id : null;
+      const declared = normalizeShardIds(cov.covered_shards);
+      attempted.push(...(declared.length > 0 ? declared : shard !== null ? [shard] : []));
+      // The row's own record of whether its shard finished. A row written before `shard_progress` existed cannot say,
+      // and an absent record is not a completion.
+      if (shard !== null && cov.shard_progress?.complete === true) completed.push(shard);
     }
-    return null;
+    return { cycleId, attempted: normalizeShardIds(attempted), completed: normalizeShardIds(completed) };
   } catch {
     return null;
   }

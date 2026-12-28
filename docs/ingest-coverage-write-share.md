@@ -51,6 +51,31 @@ Nothing automated. No workflow, script or alert computes a write-share today: `s
 alert. **If a write-share alert is ever added, it must read the promotion count too**, or it will fire on
 healthy catch-up visits and teach everyone to ignore it.
 
+## The cycle counter, and what it counts (28 Dec 2026)
+
+`coverage.shards_remaining` used to be arithmetic on `covered_shards`: the shards a cycle's fires set out to
+cover, carried forward from fire to fire. Every fire on 27 Dec ended at the deadline at 101.5-104.9 minutes, so
+no shard finished its slice - and the counter advanced on every one of them and read `0 remaining` on a cycle in
+which nothing had been covered. A declaration is not coverage.
+
+It is now derived from `shard_progress.complete`, the field the fire itself writes when it ends:
+
+| Field | Means |
+| --- | --- |
+| `covered_shards` | Shards this cycle's fires **set out** to cover. Unchanged: the health gate judges a cycle's expected shards against it. |
+| `completed_shards` | Shards whose own run recorded `shard_progress.complete: true`. This is the set the counter counts. |
+| `shards_completed` | `completed_shards.length`, so a reader does not count it. |
+| `shards_remaining` | `total_shards_in_cycle - completed_shards.length`. |
+| `cycle_closed_incomplete` | Set on the row that **opened** the next cycle when the one before it closed with shards that never finished. The counter resets per cycle; this is the trace of a cycle that did not get there. |
+
+A row written before the field existed carries no `shard_progress`, and an absent record counts as nothing rather
+than as a completion. A start row carries no `shardComplete` either: nothing has finished yet, which is a
+different statement from "it finished and did not complete".
+
+The read behind it is `readCycleProgress` (`src/lib/observability/sourceHealth.ts`): one small page of recent
+rows, the newest row of this lane's cycle scheme as the anchor, then walked back while the cycle id matches, so
+the previous cycle's completions can never be counted into this one.
+
 ## What would make this measurable without reading logs
 
 A `sources_with_write` field beside `sources_with_rows` in `coverage.shard_progress`, computed the same way the
