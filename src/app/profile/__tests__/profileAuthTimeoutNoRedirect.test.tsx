@@ -21,6 +21,8 @@ vi.mock("@/lib/auth/session", () => ({
   getAuthUser: async () => authUser,
   resolveAuthUser: async () => auth.resolution,
 }));
+const spanSpy = vi.hoisted(() => vi.fn((_name: string, _op: string, fn: () => unknown) => fn()));
+vi.mock("@/lib/monitoring/clientSpan", () => ({ withClientSpan: spanSpy }));
 vi.mock("@/lib/resume/storage", () => ({ getCandidateProfile: async () => null, saveConfirmedCandidateProfile: vi.fn() }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({
   default: ({ children }: any) => <div>{children}</div>,
@@ -50,6 +52,12 @@ describe("/profile does not read a failed auth read as a sign-out", () => {
     render(<ProfilePage />);
     await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith("/login?returnTo=/profile"));
     expect(screen.queryByTestId("profile-session-unavailable")).toBeNull();
+  });
+
+  it("names the profile load in a span once the reader is resolved", async () => {
+    auth.resolution = { status: "user", user: authUser };
+    render(<ProfilePage />);
+    await waitFor(() => expect(spanSpy).toHaveBeenCalledWith("profile.loadProfileData", "ui.load", expect.any(Function)));
   });
 
   it("renders the profile when the reader is resolved", async () => {

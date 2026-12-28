@@ -72,6 +72,14 @@ async function initSentryClient(): Promise<SentryModule | null> {
         // Low traces sample rate to minimize client bundle and network impact
         tracesSampleRate: process.env.NODE_ENV === "production" ? 0.05 : 1.0,
 
+        // Browser tracing, asked for explicitly (28 Dec 2026). The SDK's default integration list does not include it -
+        // enumerated on the installed @sentry/browser 11.10.0: EventFilters, FunctionToString, ConversationId,
+        // BrowserApiErrors, Breadcrumbs, Console, GlobalHandlers, LinkedErrors, Dedupe, HttpContext, CultureContext,
+        // BrowserSession - so `tracesSampleRate` above had nothing to sample and the client created no pageload or
+        // navigation transaction at all. A performance config that reports nothing looks exactly like one that works,
+        // which is why this went unnoticed. The rate stays where it is; the route's sample rate is a separate decision.
+        integrations: (defaults) => [...defaults, Sentry.browserTracingIntegration()],
+
         // The SDK populates user.* from instrumentation unless this is off (its
         // default is on), which is where user.ip_address comes from. Off at the
         // source; the scrubber below is the second layer, for every copy the SDK
@@ -112,6 +120,17 @@ function flushQueue(Sentry: SentryModule | null): void {
       noteDrop("captureException failed");
     }
   }
+}
+
+/**
+ * The browser SDK if it has already been fetched, and `null` if it has not (28 Dec 2026).
+ *
+ * The client SDK is loaded lazily - after idle, on first interaction, or on first error - so most of a first load runs
+ * before it exists. A caller that wants to wrap client work in a span must not wait for the SDK to arrive: that would
+ * delay the work behind a download and defeat the lazy load. It asks here, and runs untouched when the answer is null.
+ */
+export function peekSentryClient(): SentryModule | null {
+  return loaded;
 }
 
 /** Fetches and initialises the SDK once. Safe to call from anywhere, any number of times. */

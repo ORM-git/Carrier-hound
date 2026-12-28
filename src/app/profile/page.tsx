@@ -11,6 +11,7 @@ import ProfileDrawers, { ProfileSection } from "@/components/profile/ProfileDraw
 import { getCandidateProfile, saveConfirmedCandidateProfile } from "@/lib/resume/storage";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getAuthUser, resolveAuthUser } from "@/lib/auth/session";
+import { withClientSpan } from "@/lib/monitoring/clientSpan";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import {
   User as UserIcon,
@@ -98,7 +99,9 @@ export default function ProfilePage() {
       }
       setSessionUnavailable(false);
       setUser(resolution.user);
-      loadProfileData(resolution.user.id);
+      // Named, so the next slow cold load says which phase it was in instead of leaving a gap between the last child span
+      // and the paint. A no-op when the lazily loaded SDK is not there yet - see withClientSpan.
+      withClientSpan("profile.loadProfileData", "ui.load", () => loadProfileData(resolution.user.id));
     });
 
     const handleProfileUpdate = () => {
