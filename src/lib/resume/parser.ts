@@ -1008,7 +1008,10 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       : isObjective || (inJob && /\s[a-z]{4}/.test(line)));
     if (opens && !jobLine && (isObjective || !summaryDone)) {
       open = isObjective ? "objective" : "summary";
-    } else if (/^(experience|work\s+history|skills|education|projects|certifications)\b/i.test(line) || (summaryDone && SECTION_HEADING_ONLY.test(line))) {
+    // WORK EXPERIENCE and EMPLOYMENT HISTORY belong in this list, not only in SECTION_HEADING_ONLY (row 533, 28 Dec
+    // 2026): that clause is gated on `summaryDone`, which is only set inside this branch, so a resume headed either of
+    // them kept the heading and every job line under it in the summary until the 350-character cap.
+    } else if (/^(experience|work\s+experience|work\s+history|employment(\s+history)?|skills|education|projects|certifications)\b/i.test(line) || (summaryDone && SECTION_HEADING_ONLY.test(line))) {
       summaryDone ||= open === "summary" || Boolean(found.summary);
       open = null;
     } else if (open && found[open].length <= 350) {
