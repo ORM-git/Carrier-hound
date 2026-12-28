@@ -822,7 +822,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                             aria-label={`Preview score: ${formatWholeNumber(previewScore)}%, not your own yet`}
                                           >
                                             <CircularMatchRing score={previewScore} size={44} strokeWidth={3.5} shape="circle" glow />
-                                            <span className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW</span>
+                                            {/* Same label the laptop panel carries, and the same testid, so the two widths cannot
+                                                disagree about what the number is (owner, 28 Dec 2026: "preview score ko bhi ese
+                                                round me rakho"). */}
+                                            <span data-testid="card-score-verdict" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW SCORE</span>
                                           </div>
                                         );
                                       }
@@ -863,6 +866,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
 
                                 </div>
                               </div>
+
+                              {/* His line, out of the badge block and full width under the top row: the badge keeps the ring's
+                                  own width, so the sentence cannot widen it into the card's edge (390px walk, 29 Dec 2026).
+                                  The body chip below is gated off whenever the badge renders, so it appears once. */}
+                              {showPreviewScore && (
+                                <p data-testid="card-resume-prompt-mobile" className="text-[11px] font-semibold text-[#475569] leading-snug">
+                                  {resumePromptText}
+                                </p>
+                              )}
 
                               {/* Title: 16px/700 below the top row */}
                               <h2 className="text-[16px] font-bold text-[#0F172A] leading-snug line-clamp-2 mt-1">
@@ -954,8 +966,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                               {openingsList("openings-list-mobile")}
                               {whyBlock}
 
-                              {/* Same box as the laptop line, and the same one the fact chips above it use. */}
-                              {showResumePrompt && (
+                              {/* Same box as the laptop line, and the same one the fact chips above it use. Gated off when the
+                                  preview badge above already carries his line, so the sentence cannot render twice. */}
+                              {showResumePrompt && !showPreviewScore && (
                                 <p data-testid="card-resume-prompt-mobile" className="mt-2">
                                   {resumeChip}
                                 </p>

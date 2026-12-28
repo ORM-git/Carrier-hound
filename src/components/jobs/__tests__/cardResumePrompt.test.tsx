@@ -129,8 +129,8 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(container.querySelector('[data-testid="card-score-preview-number"]')!.textContent).toBe("92%");
   });
 
-  /* The phone has no panel to carry the sentence, so the same locked line stays in the card body - and the same
-     number, drawn by the gauge the phone already uses for a score. */
+  /* The phone carries the sentence under its badge now (owner, 28 Dec 2026: "uskoo niche dikhaoo jiska blurred he"),
+     and the same number, drawn by the gauge the phone already uses for a score. */
   it("shows the same number and the same line on the phone card", () => {
     const { container } = renderCard({ resumeMissing: true });
     const phone = container.querySelector('[data-testid="mobile-card-score-preview"]');
