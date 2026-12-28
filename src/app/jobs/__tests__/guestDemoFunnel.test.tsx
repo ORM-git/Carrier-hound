@@ -489,6 +489,42 @@ describe("the controls around the tour", () => {
     expect(pushed.some((url) => url.startsWith("/pricing"))).toBe(false);
   });
 
+  it("after the five steps a guest's Save goes to the payment page, and the sign-up door here is closed on purpose", { timeout: 30000 }, async () => {
+    // Owner, 28 Dec 2026 (app chat): "5 steps over hone ke baad ... if they tap on any part of the card they should be
+    // redirected to Payment page." Save is part of the card. Before this the post-tour guest still took the funnel's
+    // sign-up door, which is right DURING the tour (the cell above) and wrong after it.
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    render(<JobsPage />);
+    const saves = await screen.findAllByRole("button", { name: "Save job" }, { timeout: 8000 });
+    fireEvent.click(saves[0]);
+    await flush();
+    const pushed = (h.router.push as unknown as { mock: { calls: [string][] } }).mock.calls.map((c) => c[0]);
+    expect(pushed.some((url) => url.startsWith("/pricing?next="))).toBe(true);
+    // The absence is the assertion, and it is the one a future change is most likely to break: if someone reopens a
+    // sign-up door on the card after the tour, this cell is what should fail, and this comment is why failing is right.
+    // Owner, 28 Dec 2026: after the five steps, any part of the card goes to the payment page. During the tour the
+    // sign-up door stays (the cells above assert it), so the two halves together pin the boundary.
+    expect(pushed.some((url) => url.startsWith("/signup"))).toBe(false);
+  });
+
+  it("after the five steps a guest's Apply goes to the payment page carrying the job, and must not reopen the sign-up door", { timeout: 30000 }, async () => {
+    // Same instruction, on the control the owner names first in practice. The destination keeps the job it was about,
+    // so paying still opens the card the reader tapped.
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    render(<JobsPage />);
+    const applies = await screen.findAllByRole("button", { name: /^Apply$/ }, { timeout: 8000 });
+    fireEvent.click(applies[0]);
+    await flush();
+    const pushed = (h.router.push as unknown as { mock: { calls: [string][] } }).mock.calls.map((c) => c[0]);
+    const pricing = pushed.filter((url) => url.startsWith("/pricing?next="));
+    expect(pricing.length).toBeGreaterThan(0);
+    expect(pricing.some((url) => decodeURIComponent(url).includes("/jobs?id="))).toBe(true);
+    // Same absence, same reason: post-tour the card's own controls must not fall back to the funnel's sign-up door.
+    expect(pushed.some((url) => url.startsWith("/signup"))).toBe(false);
+  });
+
   it("the phone filter sheet hands a guest on the demo the funnel's entry, not /jobs", { timeout: 25000 }, async () => {
     // The third control of the same class (row 157): at phone width the Filters tap opens this sheet for a guest, and
     // its "Sign in" link is the only way to an account from there. Live on d1ff6df167c3 it carried

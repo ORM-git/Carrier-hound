@@ -3935,8 +3935,13 @@ function JobsPageInner() {
   const handleSaveJob = async (job: LiveJob) => {
     if (!user) {
       toast.info("Please create a free account or sign in to like and track jobs.");
-      // Same destination as every other guest control on the demo (row 157): a guest who taps Save on a demo card
-      // used to be dropped on /jobs after signing up, with no category and no demo behind them.
+      // Owner, 28 Dec 2026: after the five steps, any part of the card goes to the payment page, and Save is part of
+      // the card. During the tour a guest keeps the sign-up door the funnel gives them (row 157: the destination
+      // carries the demo's entry, so a guest who signs up is not dropped on /jobs with no demo behind them).
+      if (demo && typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1") {
+        router.push(`/pricing?next=${encodeURIComponent("/jobs")}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`);
+        return;
+      }
       router.push(demo ? demoGuestSignupHref() : `/signup?next=${encodeURIComponent("/jobs")}`);
       return;
     }
@@ -4267,7 +4272,17 @@ function JobsPageInner() {
       //
       // A guest is the only reader who reaches this branch, and /demo is the only public surface with cards, so this
       // is the demo's Apply. A reader with a session keeps the branch below untouched.
-      router.push(`/signup?next=${encodeURIComponent(target)}`);
+      // Owner, 28 Dec 2026 (app chat): "5 steps over hone ke baad ... if they tap on any part of the card they should
+      // be redirected to Payment page." Apply is part of the card, so once the tour is over a guest's Apply goes to
+      // the payment page like the card body already does, carrying the job it was about. During the tour nothing
+      // changes: the five steps still end on the feed, and a guest inside them keeps the sign-up door.
+      const demoTourOver =
+        demo && typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1";
+      router.push(
+        demoTourOver
+          ? `/pricing?next=${encodeURIComponent(target)}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`
+          : `/signup?next=${encodeURIComponent(target)}`
+      );
     } else {
       // Owner, 14 Dec: applying to a job opens the payment screen. /pricing is the one place a plan is paid for
       // (offer, promo code, Razorpay), and it takes the job as ?next so a confirmed payment comes back here.
