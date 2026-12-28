@@ -17,6 +17,7 @@ process.env.NODE_ENV = "test";
 
 import assert from "assert";
 import { executeAiCore, _resetAiRateLimitStore } from "../src/lib/ai/serviceHandler";
+import type { ProAccessStatus } from "../src/lib/billing/types";
 import {
   checkSharedRateLimit,
   checkSharedRateLimitStrict,
@@ -84,7 +85,10 @@ export async function runSharedRateLimitFailClosedSuite() {
 
   const createTestDeps = () => ({
     getSupabaseAdmin: () => mockApprovedUserDb,
-    getServerEntitlement: async () => ({ isPro: true, status: "active" }),
+    // The real signature returns ProAccessStatus, which requires inGracePeriod. The fixture was the
+    // thing that was wrong, not the type: a Pro entitlement with no grace flag is not a shape the app
+    // can produce, so the stub supplies the field rather than casting the object away.
+    getServerEntitlement: async (): Promise<ProAccessStatus> => ({ isPro: true, status: "active", inGracePeriod: false }),
     callGroq: async () => {
       groqCalls++;
       return "Simulated AI generated output";
