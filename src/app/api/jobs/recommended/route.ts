@@ -82,9 +82,9 @@ import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
-import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, DEGRADED_RELAXATION, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { negateClause } from "@/lib/jobs/clauseNegation";
-import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
+import { clausesOf, droppedFilters, markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
@@ -515,8 +515,15 @@ async function getHandler(
      */
     const feedSource = () =>
       jobFunctionRelation
-        ? (supabaseAdmin as any).rpc(JOB_FUNCTION_FILTER_RPC, jobFunctionRelation)
-        : supabaseAdmin.from(targetTable);
+        ? feedDb().rpc(JOB_FUNCTION_FILTER_RPC, jobFunctionRelation)
+        : feedDb().from(targetTable);
+    // A recorder stands in for the database while droppedByCheapRead() asks what a query says. Nothing awaits meanwhile.
+    let recorder: any = null;
+    const feedDb = (): any => recorder ?? supabaseAdmin;
+    const readClauses = (build: () => unknown) => clausesOf((db) => {
+      recorder = db;
+      try { build(); } finally { recorder = null; }
+    });
     /**
      * The section and category picks, applied as plain column predicates on whatever relation this read is using.
      *
@@ -1571,7 +1578,7 @@ async function getHandler(
     // RPC, i.e. one query at ten times the cost, and it sometimes runs to its budget ceiling instead of finishing.
     const relationRpc = industryActive || Boolean(jobFunctionRelation);
     let query = (industryActive
-      ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
+      ? feedDb().rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
       : feedSource())
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
@@ -2026,6 +2033,8 @@ async function getHandler(
     // those rows are exactly the admissible ones the cheap fallback needs - re-reading them would be a second query
     // for an answer already in hand.
     let probedRows: any[] = [];
+    // The rows the cheap read put in hand: the only rows that name the filters it dropped.
+    let cheapReadRows: any[] = [];
     let totalCount = 0;
 
     // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
@@ -2341,6 +2350,7 @@ async function getHandler(
       const slug = sanitizeSearchQuery(categoryParam).toLowerCase().trim();
       return slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     })();
+    let cheapCarries: string[] = [];
     const buildCheapRecentQuery = (withCategory: boolean, eligibilityFilter?: string) => {
       // The plan, not a list of ifs: which of the reader's filters this read carries, and in what order, is decided
       // in readerClauses.ts and recorded there (cheap: seniority, work model and date are dropped and named). The
@@ -2354,6 +2364,7 @@ async function getHandler(
         job_type: jobTypeOrClause(strictFilters.jobType) ? (q: any) => q.or(jobTypeOrClause(strictFilters.jobType) as string) : undefined,
         location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
       });
+      cheapCarries = cheapPlan.steps.map((step) => (step.filter === "location" ? "place" : step.filter));
       let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       query = applyJobFunctionDirect(query);
       // is_active is not a reader filter, and it must NOT ride in a reader clause slot (25 Dec 2026): it used to be
@@ -2412,6 +2423,48 @@ async function getHandler(
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
       // corpus sat behind it (issue #2148, measured live 13 Dec).
       return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
+    };
+
+    /**
+     * The filters the reader set and the cheap read dropped, from the two queries themselves: what the strict pool asks
+     * for and the cheap read does not. Nothing is sent. The eligibility rule and the saved countries are left out: they
+     * are applied to the returned rows, so they do not give way.
+     */
+    const droppedByCheapRead = (): Relaxation[] | null => {
+      try {
+        const strictClauses = (filters: typeof strictFilters) => readClauses(() => buildPoolQuery(
+          answers, true, false, undefined, filters, false, undefined, undefined, { ...poolIntent, savedCountryCodes: [], relevanceOrClause: null },
+          false, undefined, false, true,
+        ));
+        const strict = strictClauses(strictFilters);
+        const without = (off: Partial<typeof strictFilters>) => {
+          const rest = strictClauses({ ...strictFilters, ...off });
+          return strict.filter((clause) => !rest.includes(clause));
+        };
+        const noList = { ...feedConstraints, excludedTitles: [], includedCompanies: [], excludedCompanies: [] };
+        return droppedFilters(strict, readClauses(() => buildCheapRecentQuery(true)), cheapCarries, {
+          // First: its cutoff is a clock time, so each list below can hold it too.
+          date: without({ date: "" }),
+          category: without({ category: "" }),
+          job_type: without({ jobType: "" }),
+          seniority: without({ level: "", experience: "" }),
+          place: without({ location: "" }),
+          work_model: without({ workModel: "", remoteOnly: false }),
+          other_countries: without({ countryCode: "" }),
+          salary: without({ salaryMin: "" }),
+          required_years: clausesOf((db) => applyRequiredYears(db, requiredYears)),
+          search: strict.filter((clause) => /^i?(or|like)\(\["title[.i"]/.test(clause)),
+          excluded_titles: clausesOf((db) => applyFeedConstraints(db, { ...noList, excludedTitles: feedConstraints.excludedTitles })),
+          included_companies: clausesOf((db) => applyFeedConstraints(db, { ...noList, includedCompanies: feedConstraints.includedCompanies })),
+          excluded_companies: clausesOf((db) => applyFeedConstraints(db, { ...noList, excludedCompanies: feedConstraints.excludedCompanies })),
+          industry: industryActive ? strict.filter((clause) => clause.startsWith("rpc(")) : [],
+          job_exclusions: preferenceExclusionsActive(prefExclusions) ? clausesOf((db) => applyPreferenceExclusions(db, prefExclusions)) : [],
+        }) as Relaxation[];
+      } catch (err) {
+        // The page is worth more than its labels. Null says "not known", so the rows are still never strict.
+        log.error("Could not name the filters the cheap read dropped", { error: err });
+        return null;
+      }
     };
 
     /**
@@ -3149,6 +3202,7 @@ async function getHandler(
         serverTiming.push(`cheap;dur=${Date.now() - cheapStart};desc="kind=${cheapOutcome.kind},rows=${cheap.length}"`);
         if (cheap.length > 0 && cheapOutcome.kind === "ok") {
           poolOutcome = cheapOutcome;
+          cheapReadRows = cheap;
           degradedReason = "pool-timeout-fallback";
           poolWindowServed = true;
           log.warn("Served the cheap recent read after the pool budget expired", { reason: degradedReason, rows: cheap.length });
@@ -3203,6 +3257,7 @@ async function getHandler(
         poolArmsPartial = Boolean((late as any).result.armsPartial);
         poolDegraded = false;
         poolWindowServed = false;
+        cheapReadRows = [];
         degradedReason = null;
         fallbackWindowDays = null;
         await scoreFromLeanInputs();
@@ -3297,7 +3352,7 @@ async function getHandler(
       // First choice: the probe's own rows, already narrowed and already fetched. When the probe came up short but not
       // empty it left exactly the admissible rows behind, so this costs nothing.
       if (probedRows.length > 0) {
-        rawJobs = admitRows(probedRows);
+        rawJobs = cheapReadRows = admitRows(probedRows);
         serverTiming.push(`cheaptopup;dur=0;desc="probe"`);
         log.info("Cheap fallback topped up from the probe's own rows", { rows: rawJobs.length, candidates: probedRows.length });
       } else {
@@ -3311,7 +3366,7 @@ async function getHandler(
         serverTiming.push(`cheaptopup;dur=${Date.now() - topUpStart}`);
         // Same two filters as every other door: the narrowed read is a narrower SELECT, never a bypass.
         if (topUpRows.length > 0) {
-          rawJobs = admitRows(topUpRows);
+          rawJobs = cheapReadRows = admitRows(topUpRows);
           log.info("Cheap fallback topped up from the eligibility-narrowed read", { rows: rawJobs.length, candidates: topUpRows.length });
         }
       }
@@ -4603,7 +4658,9 @@ async function getHandler(
     }
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
-    tierProvenance = markDegradedRows(paginatedJobs as any[], tierProvenance, degradedReason);
+    tierProvenance = markDegradedRows(paginatedJobs as any[], tierProvenance, degradedReason, cheapReadRows.length > 0
+      ? { ids: new Set(cheapReadRows.map((j) => String(j.id))), dropped: droppedByCheapRead() }
+      : undefined);
     // What the boundary is drawn from, per row. A bridged chip (cyber-security, mobile-dev) is answered entirely by
     // title terms because ingestion never writes those slugs, so its rows are stored devops, engineering or other and
     // no value set can name them - the fact is per row, not per request. The stamp comes from the same spec the query
@@ -5005,7 +5062,10 @@ async function getHandler(
     // Put back into ladder order: the page is served in score order, so the order rows arrive in says nothing about
     // which filter gave way first, and this summary must never claim the country opened before the category.
     const servedRelaxations = countryReadDropped.length > 0 ? countryReadDropped : orderRelaxations(Array.from(new Set(
-      paginatedJobs.map((j: any) => tierProvenance?.get(j.id)?.relaxations?.[0]).filter((r): r is Relaxation => Boolean(r)),
+      paginatedJobs.flatMap((j: any) => {
+        const reasons = tierProvenance?.get(j.id)?.relaxations ?? [];
+        return (reasons[0] as string) === DEGRADED_RELAXATION ? reasons : reasons.slice(0, 1);
+      }),
     )));
     // A (owner, 13 Dec): a degraded answer with no rows is a failure dressed as a success. Measured live on build
     // 0b3a67ed: 2 of 5 sequential and 4 of 8 concurrent personalized requests answered 200 with jobs: [] and
@@ -5506,8 +5566,9 @@ async function getHandler(
       // A last-resort answer names the rung that gave way, and only that rung: the location filter is on the ladder, so
       // it is named when the reader had one. Skill exclusions are not a rung and are not named; the x-cm-degraded
       // marker is what says this answer is a slow one either way.
+      // The filters that the cheap read dropped are named beside it.
       "x-cm-relaxed": lastResortWidened
-        ? (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "none")
+        ? [locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "", ...(servedRelaxations.length > 1 ? servedRelaxations : [])].filter(Boolean).join(",") || "none"
         : servedRelaxations.length > 0 ? servedRelaxations.join(",") : ladderExhausted ? "exhausted" : "none",
       ...(degradedReason ? { "x-cm-degraded": degradedReason } : {}),
       // A rung read that did not answer already names itself in the body (`degraded: tail-unavailable`, `degradedRead:
