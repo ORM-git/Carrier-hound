@@ -307,3 +307,34 @@ describe("precache split", () => {
     expect(find(res, "preexcl"), st).toMatch(/^preexcl;dur=\d+$/);
   });
 });
+
+// 28 Dec 2026: `db` is one number over the page reads, so it cannot say which of them carries the seconds. Each named
+// stage now reports its own duration and row count beside it. The cell asserts the marks exist and carry a row count -
+// what they measure is the point; what they say is for the live read.
+describe("the db stages name themselves", () => {
+  beforeEach(() => {
+    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    state.selects = [];
+    state.inFilters = [];
+    state.orders = [];
+    state.limits = [];
+    state.shuffleOnIn = false;
+    state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
+    state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
+  });
+
+  it("reports the id read and the hydrate as their own marks, with row counts", async () => {
+    const res = await search(new Request(`http://localhost/api/jobs/search?${QS}`, {
+      headers: { ...AUTH, "x-cm-timing": "full" },
+    }));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    const idMark = /dbid;dur=\d+;desc="rows \d+"/.exec(timing);
+    const hydrateMark = /dbhydrate;dur=\d+;desc="rows \d+"/.exec(timing);
+    expect(idMark, `dbid mark missing from: ${timing}`).toBeTruthy();
+    expect(hydrateMark, `dbhydrate mark missing from: ${timing}`).toBeTruthy();
+    // And they are stages of `db`, not a replacement for it: the total is still reported.
+    expect(timing).toMatch(/db;dur=\d+/);
+  });
+})
