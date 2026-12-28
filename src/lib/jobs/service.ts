@@ -624,7 +624,7 @@ async function readErrorBody(res: Response): Promise<{ error: string | null; deg
  * account rather than the list (`entitlement-unknown`) does not belong here, and neither do the empty answers: those
  * carry no rows, and the error block above the list already owns them.
  */
-const NOTICE_DEGRADED_REASONS = new Set([
+export const NOTICE_DEGRADED_REASONS: ReadonlySet<string> = new Set([
   "deadline-fallback",
   "pool-timeout",
   "pool-timeout-fallback",

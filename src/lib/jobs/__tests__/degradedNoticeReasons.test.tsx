@@ -12,7 +12,7 @@
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { raisesDegradedNotice } from "../service";
+import { NOTICE_DEGRADED_REASONS, raisesDegradedNotice } from "../service";
 import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 
 afterEach(() => cleanup());
@@ -38,6 +38,29 @@ describe("which degraded reasons owe the reader a line", () => {
     // answer with no reason named has nothing the notice could honestly say.
     for (const reason of ["entitlement-unknown", "", null, undefined, "something-new"]) {
       expect(raisesDegradedNotice(reason), String(reason)).toBe(false);
+    }
+  });
+});
+
+describe("the set and the sentences cannot drift apart", () => {
+  /** The reasons whose truth IS "wider than your filters": a pool fallback serves the reader's filters from a wider pool. */
+  const WIDER_IS_TRUE = new Set(["pool-timeout-fallback", "lean-text-skip"]);
+  const DEFAULT_SENTENCE = /wider than your filters/i;
+
+  it("(c) every reason in the notice set reaches a sentence that is true for it", () => {
+    // Not a list-equality assertion - that breaks every time a reason is added. This renders each member and fails if it
+    // falls through to the default sentence without being one of the reasons the default is true of. So a reason added
+    // to the set and not to a branch reds here, which is this card's bug wearing the opposite mask: the reader told the
+    // list is wider when the truth is that it stopped short.
+    for (const reason of NOTICE_DEGRADED_REASONS) {
+      const { unmount, container } = render(<FeedDegradedNotice reason={reason} />);
+      const text = container.textContent ?? "";
+      if (WIDER_IS_TRUE.has(reason)) {
+        expect(text, `${reason} may say it is wider`).toMatch(DEFAULT_SENTENCE);
+      } else {
+        expect(text, `${reason} must not take the default sentence`).not.toMatch(DEFAULT_SENTENCE);
+      }
+      unmount();
     }
   });
 });
