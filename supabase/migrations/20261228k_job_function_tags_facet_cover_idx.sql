@@ -1,0 +1,50 @@
+-- ============================================================================
+-- Migration: 20261228k_job_function_tags_facet_cover_idx.sql
+-- STATUS: NOT APPLIED - apply this one statement standalone, in autocommit mode,
+-- outside BEGIN/COMMIT, DO blocks, functions or a transactional migration runner.
+-- After applying, record it:
+--   node scripts/record-migration.cjs 20261228k_job_function_tags_facet_cover_idx
+--
+-- Apply this standalone; it is independent of 20261228j_facet_functions_null_array_guards.sql and the two can land in
+-- either order. The function bodies are correct without this index, but the null-argument shape stays a sequential
+-- scan until it exists, and the verification bar for that patch is an Index Only Scan on public.job_function_tags.
+--
+-- WHAT THIS IS FOR
+--   public.job_function_facet_counts aggregated the whole tag table on every call whose array parameters were null,
+--   which is the canonical (NULL, NULL) call. Measured 28 Dec 2026, EXPLAIN without ANALYZE:
+--
+--     GroupAggregate  cost=127767.08..134550.99
+--       -> Sort (Sort Key: category, section, pill, job_id)
+--            -> Hash Join (t.job_id = j.id)
+--                 -> Seq Scan on job_function_tags (599,462 rows)
+--                 -> Hash -> Index Only Scan on jobs (732,220 rows)
+--
+--   The jobs side was already an index-only scan - rewriting the join as a semi-join produces the identical plan and
+--   the identical cost, so the join was never the problem. Two things cost: the sequential scan of job_function_tags,
+--   because no index carries the aggregated columns, and the Sort before GroupAggregate, because no index carries
+--   them in group order.
+--
+--   This index carries them in exactly the group order, so the null shape reads the index alone and needs no sort.
+--   The table is 597,975 rows / 191 MB total; the comparable two-column index job_function_tags_cat_sec_idx is 46 MB.
+--
+--   SIZE ESTIMATE, not a measurement: four columns (text, text, text, uuid) against the comparable index's two (text,
+--   text) - expect roughly 120-200 MB, and budget the disk before the build, not after. The index adds to every write
+--   to job_function_tags, which ingest drives continuously.
+--   TIME ESTIMATE, not a measurement: the nearest measured build on this database is jobs_radar_location_groups_idx at
+--   48,378.9 ms on a wider 889k-row table. On 597,975 narrow rows expect somewhere in the tens of seconds, possibly
+--   more once the size above is real - do not treat this as a promise.
+--
+-- CONCURRENTLY is not optional: public.job_function_tags is written by ingest continuously, and a plain CREATE INDEX
+-- takes ACCESS EXCLUSIVE and blocks those writes for the duration of the build.
+-- ============================================================================
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS job_function_tags_facet_cover_idx
+  ON public.job_function_tags (category, section, pill, job_id);
+-- ============================================================================
+-- ROLLBACK
+-- -------
+-- UNDO: drop index concurrently if exists public.job_function_tags_facet_cover_idx;
+--   CONCURRENTLY so the drop does not block ingest either. Safe to run at any
+--   time: the index is an optimisation for the null-argument shape only, and
+--   every query that uses it still plans correctly without it.
+-- ============================================================================
