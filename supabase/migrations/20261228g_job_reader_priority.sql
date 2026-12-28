@@ -1,3 +1,6 @@
+-- Renumbered on 28 Dec 2026 from 20261228e: main took 20261228e for 20261228e_job_reader_priority.sql (a record of the same live table, not this change) while this branch was open, and two
+-- migrations cannot share a prefix. The content is unchanged; only the name moved, and the order this
+-- file has to keep against its neighbours is preserved (c -> f -> g -> h).
 -- The enrichment queue orders by missing_count desc, then first_seen_at: it spends a scarce budget on whichever rows
 -- have the most empty fields, which has nothing to do with what a reader opens. user_events already records what was
 -- served (feed_impression carries properties.jobIds) and what was clicked (job_click carries properties.jobId), so the

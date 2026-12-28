@@ -1,3 +1,6 @@
+-- Renumbered on 28 Dec 2026 from 20261228d: main took 20261228d for 20261228d_jobs_search_vector_location.sql while this branch was open, and two
+-- migrations cannot share a prefix. The content is unchanged; only the name moved, and the order this
+-- file has to keep against its neighbours is preserved (c -> f -> g -> h).
 -- Two corrections to promote_extraction, both from reading what the first sweep produced:
 --
 -- 1. summary is NOT promoted into jobs.description. The promoted descriptions were faithful (95% and 85% of their

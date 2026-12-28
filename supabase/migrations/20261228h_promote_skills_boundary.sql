@@ -1,8 +1,11 @@
+-- Renumbered on 28 Dec 2026 from 20261228f: main took 20261228f for 20261228f on this branch while this branch was open, and two
+-- migrations cannot share a prefix. The content is unchanged; only the name moved, and the order this
+-- file has to keep against its neighbours is preserved (c -> f -> g -> h).
 -- Two defects found by reading the first promotion sweep, one in the skills path and one in the queue path.
 --
--- 1. The grounding match in 20261228d compared against the posting with every non-alphanumeric character removed and
+-- 1. The grounding match in 20261228f compared against the posting with every non-alphanumeric character removed and
 --    used position(), which has no term boundary, so it promoted skills the posting never stated: the alias 'js' was
---    satisfied by 'json', 'ts' by 'startups', 'sql' by 'mysql'. A wrong term on a live row is the failure 20261228d
+--    satisfied by 'json', 'ts' by 'startups', 'sql' by 'mysql'. A wrong term on a live row is the failure 20261228f
 --    exists to prevent. The match is now against the posting's tokens: the body is normalised to space-separated
 --    lowercase alphanumerics and padded with a space at each end, and a term matches only as a whole token run
 --    (' ' || term || ' '). 'node js' still matches 'node.js' and 'CI/CD' still matches 'ci cd'; 'js' no longer
@@ -273,5 +276,5 @@ grant execute on function public.promote_extraction(uuid, text) to service_role;
 
 -- ROLLBACK (run manually, in order)
 --   drop view if exists public.job_promotion_gap;
---   -- the function reverts to the 20261228d version: re-apply 20261228d_promote_skills_grounded.sql
+--   -- the function reverts to the 20261228f version: re-apply 20261228f_promote_skills_grounded.sql
 --   NOTE: that revert re-opens the substring match this file closes; it is the previous state, not a fix.
