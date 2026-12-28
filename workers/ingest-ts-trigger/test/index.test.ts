@@ -17,6 +17,19 @@ const run = (id: number, minAgo: number, status = "completed", conclusion: strin
 });
 
 describe("decide", () => {
+  it("treats an empty runs read as unknown regardless of elapsed time", () => {
+    const staleMinutes = 270;
+    for (const elapsedMinutes of [0, staleMinutes, 24 * 60]) {
+      expect(decide([], new Set(), NOW + elapsedMinutes * 60000, staleMinutes)).toEqual({
+        action: "none",
+        reason: "the runs list came back empty, so the run state is unknown; not dispatching",
+      });
+    }
+  });
+  it("does nothing when the only real run is still in progress past the stale threshold", () => {
+    const active = run(1, 400, "in_progress", null);
+    expect(decide([active], new Set([active.id]), NOW, 270).action).toBe("none");
+  });
   it("does nothing when a run is queued or in progress", () => {
     expect(decide([run(1, 10, "in_progress", null), run(2, 600)], new Set([2]), NOW, 270).action).toBe("none");
     expect(decide([run(1, 10, "queued", null)], new Set(), NOW, 270).action).toBe("none");
@@ -24,9 +37,9 @@ describe("decide", () => {
   it("does nothing when the last real run is recent", () => {
     expect(decide([run(1, 100)], new Set([1]), NOW, 270).action).toBe("none");
   });
-  it("dispatches when the last real run is old", () => {
+  it("dispatches when the last real run is stale and completed", () => {
     const d = decide([run(1, 400)], new Set([1]), NOW, 270);
-    expect(d.action).toBe("dispatch");
+    expect(d).toMatchObject({ action: "dispatch", ageMinutes: 400 });
   });
   it("a green run whose ingest jobs were skipped is not fresh", () => {
     expect(decide([run(2, 30), run(1, 400)], new Set([1]), NOW, 270).action).toBe("dispatch");
