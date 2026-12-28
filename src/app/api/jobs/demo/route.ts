@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
-import { verifyDemoSession } from "@/lib/demo/demoSession";
+import { verifyDemoSession, DEMO_GUEST_OPEN_IDS } from "@/lib/demo/demoSession";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
 import { createLogger } from "@/lib/observability/logger";
 import { demoSampleAnswers } from "@/lib/jobs/demoSampleResume";
@@ -459,7 +459,12 @@ async function readDemo(request: Request, marks: Marks): Promise<Response> {
     const sample = await timed(marks, "sample", async () => readDemoSample(cfEnv));
     if (!sample) return json(NOT_FOUND, 404);
     const stored = new Map(sample.rows.map((row) => [row.id, row]));
-    const openCardsForGuest = typeof session.openCards === "number" ? session.openCards : wanted.length;
+    // SPEC 22 (29 Dec 2026): a token minted before the field existed carries no window, and the old fallback opened
+    // every card in the request - so a stale cookie saw the whole demo unmasked, in the one place the product promises
+    // a guest three-ish open cards. The fallback is the guest window the mint would have written, never the size of
+    // the request. A token that carries a number is honoured exactly, including 0: the mint never writes 0, so a 0
+    // that arrives is a narrow window and not a request for everything.
+    const openCardsForGuest = typeof session.openCards === "number" ? session.openCards : Math.min(DEMO_GUEST_OPEN_IDS, wanted.length);
     const guestJobs = wanted
       .filter((id) => stored.has(id))
       .map((id) => {
@@ -537,7 +542,7 @@ async function readDemo(request: Request, marks: Marks): Promise<Response> {
   // The token's order is the tour's order, so the window is a position in that order. A single-row read is the
   // post-pricing return, where the one row the demo leaves open is the row it asked for: never masked.
   const singleRow = Boolean(wantedId);
-  const openCards = typeof session.openCards === "number" ? session.openCards : wanted.length;
+  const openCards = typeof session.openCards === "number" ? session.openCards : Math.min(DEMO_GUEST_OPEN_IDS, wanted.length);
   const jobs = wanted.filter((id) => byId.has(id)).map((id, index) => {
     const open = singleRow || isDemoWindowOpen(index, openCards);
     const card: any = withLockedFields(toDemoCard(byId.get(id)), true, open);

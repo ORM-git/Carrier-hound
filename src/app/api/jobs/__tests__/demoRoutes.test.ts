@@ -1295,3 +1295,50 @@ describe("the guest corpus pages", () => {
     expect(recovered.status).toBe(200);
   });
 });
+
+// SPEC 22 (29 Dec 2026): a token minted before the open-card field existed carried no window, and the read fell back
+// to `wanted.length` - every card in the request open. That is the one place the product promises a guest a short
+// window of open cards, so a stale cookie saw the whole demo unmasked.
+describe("the demo read honours the guest window on a token that carries none", () => {
+  async function tokenWithoutWindow(ids: string[]) {
+    const { mintDemoSession } = await import("@/lib/demo/demoSession");
+    const { demoSigningSecret } = await import("@/lib/demo/demoFlag");
+    return mintDemoSession({ ids, category: "engineering", secret: demoSigningSecret()! });
+  }
+
+  it("a token with no window opens at most the guest count, and the response says which rows are open", async () => {
+    const { DEMO_GUEST_OPEN_IDS } = await import("@/lib/demo/demoSession");
+    db.jobRows = IDS.map(jobRow);
+    const token = await tokenWithoutWindow(IDS);
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${token}`));
+    expect(res.status).toBe(200);
+    const payload = await res.json();
+    // The rows are all still served: the window is what opens them, not what lists them.
+    expect(payload.jobs.map((j: any) => j.id)).toEqual(IDS);
+    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual(
+      payload.jobs.map((_: any, index: number) => index >= DEMO_GUEST_OPEN_IDS)
+    );
+  });
+
+  it("a fresh token is unchanged: the minted window is honoured exactly", async () => {
+    db.jobRows = IDS.map(jobRow);
+    const { body } = await mintSession();
+    const { GET } = await import("../demo/route");
+    const payload = await (await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`))).json();
+    const { DEMO_GUEST_OPEN_IDS } = await import("@/lib/demo/demoSession");
+    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual(
+      payload.jobs.map((_: any, index: number) => index >= DEMO_GUEST_OPEN_IDS)
+    );
+  });
+
+  it("a token carrying 0 opens nothing, rather than everything", async () => {
+    db.jobRows = IDS.map(jobRow);
+    const { mintDemoSession } = await import("@/lib/demo/demoSession");
+    const { demoSigningSecret } = await import("@/lib/demo/demoFlag");
+    const token = await mintDemoSession({ ids: IDS, category: "engineering", secret: demoSigningSecret()!, openCards: 0 });
+    const { GET } = await import("../demo/route");
+    const payload = await (await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${token}`))).json();
+    expect(payload.jobs.every((j: any) => j.comp_masked === true)).toBe(true);
+  });
+});
