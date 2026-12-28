@@ -91,12 +91,17 @@ const FIXED = [
   "20261101_lock_page_views_insert", "20261101_lock_scraper_metadata",
   "20261106b_early_access_attribution",
 ];
+// 2026-12-28: some of these five are APPLIED now (production read), so their record line is gone by
+// design - a header telling a reader to record a migration that is already recorded is the defect
+// this policy exists to prevent. The rule still binds whichever of them is still pending.
 const stillBad = FIXED.filter((id) => {
   const header = fs.readFileSync(`${DIR}/${id}.sql`, "utf8").split("\n").slice(0, HEADER_LINES).join("\n");
+  if (APPLIED.test(header)) return false;
+  if (!MARKER.test(header)) return false;
   const r = header.match(RECORD_RE);
   return !r || r[1] !== id;
 });
-check(`all ${FIXED.length} previously malformed markers now carry self-referencing record commands`, stillBad.length === 0);
+check(`every previously malformed marker still pending carries its self-referencing record command (${FIXED.length} checked)`, stillBad.length === 0);
 if (stillBad.length) console.log("  still bad: " + stillBad.join(", "));
 
 console.log(`\n${passed} passed, ${failed} failed (${files.length} migrations scanned, ${pending.length} pending)`);

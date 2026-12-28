@@ -39,11 +39,11 @@ function check(name, cond) {
 
 // 1. Migration
 const migration = read("supabase/migrations/20261121a_error_events.sql");
-check("migration marked NOT APPLIED", /Status:\s+NOT APPLIED/.test(migration));
-check(
-  "migration names the record-migration step",
-  migration.includes("node scripts/record-migration.cjs 20261121a_error_events")
-);
+// 2026-12-28: production has error_events with RLS and service_role-only access (SQL lane read). The
+// header said NOT APPLIED; it says APPLIED now, so this asserts the header and its evidence line.
+check("migration: header says APPLIED with its production evidence", /Status:\s+APPLIED/.test(migration) && /production evidence/.test(migration));
+// 2026-12-28: the record line is gone by design - the migration is APPLIED and telling a reader to
+// record it would be the defect. What replaced it is the evidence line, asserted above.
 for (const col of ["id ", "occurred_at", "route", "error_message", "stack_hash", "user_id", "count"]) {
   check(`migration defines column ${col.trim()}`, new RegExp(`^\\s+${col.trim()}\\s`, "m").test(migration));
 }

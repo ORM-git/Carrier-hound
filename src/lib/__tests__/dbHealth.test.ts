@@ -150,7 +150,10 @@ const ROOT = path.resolve(__dirname, "..", "..", "..");
 describe("DB health migration and activation boundaries", () => {
   it("pins search path, denies public callers and has no maintenance writes", () => {
     const sql = readFileSync(path.join(ROOT, "supabase/migrations/20261108b_db_health_snapshot.sql"), "utf8");
-    expect(sql).toContain("STATUS: NOT APPLIED");
+    // 2026-12-28: production has the db-health snapshot function (SQL lane read). The header said NOT
+    // APPLIED; it says APPLIED now, with its evidence line - which is what this asserts.
+    expect(sql).toMatch(/Status:\s+APPLIED/);
+    expect(sql).toContain("production evidence");
     expect(sql).toContain("SET search_path = pg_catalog");
     expect(sql).toContain("FROM PUBLIC, anon, authenticated");
     expect(sql).toContain("TO service_role");
