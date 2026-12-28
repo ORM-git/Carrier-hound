@@ -22124,6 +22124,13 @@ begin
 end;
 $fn$;
 
+-- The ACL, stated in the file rather than left to whatever the database already had. A CREATE OR
+-- REPLACE does not reset a function's privileges, so production already reads
+-- {postgres=X/postgres,service_role=X/postgres} for this function and anon/authenticated cannot
+-- execute it - these two statements say that where the migration can be read, and are a no-op there.
+revoke all on function public.jobs_lifecycle_audit() from public, anon, authenticated;
+grant execute on function public.jobs_lifecycle_audit() to service_role;
+
 -- ROLLBACK: restore the previous body, saved at
 --   supabase/scripts/rollback-20261228i-prev-function-body.sql (md5 803990ac7fa6eb9b3e7f31c1ab816e77)
 --
