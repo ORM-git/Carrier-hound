@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import worker, {
+  checkAll,
   checkAndDispatch,
   decide,
   decideWorkflow,
@@ -156,6 +157,117 @@ describe("decideWorkflow", () => {
     const ingestRule = rule({ key: "ingest", workflow: "ingest.yml", cadenceMinutes: 120, slackMinutes: 30, realRun: "ingest-jobs" });
     expect(decideWorkflow(ingestRule, [run(2, 30), run(1, 400)], new Set([1]), NOW).action).toBe("dispatch");
     expect(decideWorkflow(ingestRule, [run(1, 60)], new Set([1]), NOW).action).toBe("none");
+  });
+});
+
+// Row 502: an empty runs read looked like "nothing is running", so the worker dispatched ingest.yml over a live run and
+// GitHub cancelled the pending one. The cron runs checkAll; checkAndDispatch and decide() are the older single-workflow
+// entry with the same rule. Every read here is made up: no cell calls GitHub.
+describe("ingest.yml when the runs list cannot be trusted", () => {
+  const env = { GITHUB_TOKEN: "tok" };
+  const ingest = FALLBACK_WORKFLOWS.filter((r) => r.key === "ingest");
+  const digest = FALLBACK_WORKFLOWS.filter((r) => r.key === "daily-digest");
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** One GitHub: the workflow is enabled, every run's jobs are real, and `runsRead` answers the runs list. */
+  function github(runsRead: () => Response | Promise<Response>) {
+    const posts: { url: string; body: unknown }[] = [];
+    const fn = (async (url: unknown, init: RequestInit = {}) => {
+      const u = String(url);
+      if (init.method === "POST") {
+        posts.push({ url: u, body: JSON.parse(String(init.body)) });
+        return new Response(null, { status: 204 });
+      }
+      if (u.includes("/jobs?")) return Response.json({ jobs: okJob });
+      return u.includes("/runs?") ? runsRead() : Response.json({ state: "active" });
+    }) as typeof fetch;
+    return { fn, posts };
+  }
+  const listing = (...runs: unknown[]) => github(() => Response.json({ workflow_runs: runs }));
+
+  it("an empty runs read does not dispatch, and says the run state is unknown", async () => {
+    const live = listing();
+    const [outcome] = await checkAll(env, live.fn, NOW, ingest);
+    expect(live.posts, "the cron dispatched ingest.yml on an empty runs read").toEqual([]);
+    expect(outcome.dispatched).toBe(false);
+    expect(outcome.decision.action).toBe("none");
+    expect(outcome.decision.reason).toContain("unknown");
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("the run state is unknown"));
+
+    const single = listing();
+    const decision = await checkAndDispatch(env, single.fn, NOW);
+    expect(single.posts, "the single-workflow entry dispatched on an empty runs read").toEqual([]);
+    expect(decision.action).toBe("none");
+    expect(decision.reason).toContain("unknown");
+  });
+
+  it("decides again on the next tick, once the list can be read", async () => {
+    let tick = 0;
+    const { fn, posts } = github(() => Response.json({ workflow_runs: tick++ === 0 ? [] : [run(1, 400)] }));
+    await checkAll(env, fn, NOW, ingest);
+    expect(posts, "the empty tick dispatched").toHaveLength(0);
+    await checkAll(env, fn, NOW, ingest);
+    expect(posts, "the readable tick did not dispatch a late workflow").toHaveLength(1);
+  });
+
+  it.each<[string, () => Response | Promise<Response>, RegExp]>([
+    ["throws", () => Promise.reject(new Error("socket closed")), /socket closed/],
+    ["answers HTTP 500", () => new Response("no", { status: 500 }), /list runs failed: HTTP 500/],
+    ["has no runs list in its body", () => Response.json({ message: "try later" }), /unexpected response shape/],
+    ["is not JSON", () => new Response("<html>"), /JSON/],
+  ])("a runs read that %s does not dispatch, and says why", async (_how, runsRead, why) => {
+    const live = github(runsRead);
+    const outcomes = await checkAll(env, live.fn, NOW, [...ingest, ...digest]);
+    expect(live.posts, "a failed runs read dispatched a workflow").toEqual([]);
+    for (const outcome of outcomes) {
+      expect(outcome.decision.action).toBe("none");
+      expect(outcome.decision.reason, "the outcome does not say that the read failed").toMatch(why);
+    }
+    const single = github(runsRead);
+    await expect(checkAndDispatch(env, single.fn, NOW)).rejects.toThrow(why);
+    expect(single.posts).toEqual([]);
+  });
+
+  it.each(["queued", "in_progress", "waiting", "pending"])("a run that is %s suppresses the dispatch", async (status) => {
+    const runs = [run(2, 5, status, null), run(1, 400)];
+    const live = listing(...runs);
+    const [outcome] = await checkAll(env, live.fn, NOW, ingest);
+    expect(live.posts, `the cron dispatched over a run that is ${status}`).toEqual([]);
+    expect(outcome.decision.reason).toBe(`run 2 is ${status}`);
+    expect(decide(runs, new Set([1]), NOW, 270)).toEqual({ action: "none", reason: `run 2 is ${status}` });
+  });
+
+  it("a quiet window with a stale real run still dispatches, once, on main", async () => {
+    const wanted = [{ url: expect.stringMatching(/\/workflows\/ingest\.yml\/dispatches$/), body: { ref: "main" } }];
+    const live = listing(run(1, 400));
+    await checkAll(env, live.fn, NOW, ingest);
+    expect(live.posts, "the cron no longer starts a late ingest").toEqual(wanted);
+    const single = listing(run(1, 400));
+    await checkAndDispatch(env, single.fn, NOW);
+    expect(single.posts, "the single-workflow entry no longer starts a late ingest").toEqual(wanted);
+  });
+
+  it("a list with runs but no real ingest run still dispatches", async () => {
+    const { fn, posts } = listing(run(2, 30, "completed", "cancelled"), run(1, 60, "completed", "cancelled"));
+    const [outcome] = await checkAll(env, ((url: unknown, init?: RequestInit) =>
+      String(url).includes("/jobs?") ? Promise.resolve(Response.json({ jobs: [] })) : fn(url as string, init)) as typeof fetch, NOW, ingest);
+    expect(posts).toHaveLength(1);
+    expect(outcome.decision.reason).toBe("no real ingest run in the recent window");
+  });
+
+  it("an unreadable run timestamp still does not dispatch", async () => {
+    const bad = { ...run(1, 400), created_at: "bad" };
+    const live = listing(bad);
+    const outcomes = await checkAll(env, live.fn, NOW, [...ingest, ...digest]);
+    expect(live.posts, "a bad timestamp was read as a stale run").toEqual([]);
+    for (const { decision } of outcomes) expect(decision.reason).toBe("unreadable run timestamp; not dispatching");
+    expect(decide([bad], new Set([1]), NOW, 270).action, "a bad timestamp was read as a stale run").toBe("none");
   });
 });
 

@@ -16,10 +16,14 @@
  *
  * Why: GitHub's own `schedule:` trigger is best effort and has skipped most 4-hourly fires. This worker
  * checks every 30 minutes and calls workflow_dispatch on main only when
- *   1. no ingest.yml run is queued or in progress, and
+ *   1. the runs list was read, it holds at least one run, and no ingest.yml run in it is queued, in progress, waiting
+ *      or pending, and
  *   2. the newest REAL run (one whose "Ingest Jobs" matrix jobs ran and succeeded, or are still running) is older than
  *      STALE_MINUTES (default 270 = 4h cadence + 30 min slack).
  * A run that the workflow's own guard skipped has a green conclusion but no ingest jobs, so it never counts as fresh.
+ * An empty or failed runs list is unknown, not idle: ingest.yml is not dispatched, the log says why, and the next tick
+ * decides again. A dispatch on an empty read lands on top of a live run, and GitHub then cancels the pending one. For
+ * every other workflow an empty list still dispatches, because that is how a new workflow gets its first run.
  *
  * Safety: there is no HTTP surface (fetch returns 404). The only write is one workflow_dispatch with ref main and
  * no inputs (workflow defaults: scheduled mode, writes on, same as the cron). A failed or ambiguous dispatch is never
@@ -52,6 +56,8 @@ export type Decision =
   | { action: "dispatch"; reason: string; ageMinutes: number | null };
 
 const INGEST_JOB_PREFIX = "Ingest Jobs";
+/** The runs read has no time window: it returns the newest runs however old they are, so a quiet spell never empties it. */
+const EMPTY_RUNS_READ = "the runs list came back empty, so the run state is unknown; not dispatching";
 
 /** A run is "real" when at least one Ingest Jobs matrix job is running/queued or finished successfully. */
 export function runIsReal(jobs: JobInfo[]): boolean {
@@ -66,6 +72,7 @@ export function runIsReal(jobs: JobInfo[]): boolean {
 export function decide(runs: RunInfo[], realRunIds: Set<number>, nowMs: number, staleMinutes: number): Decision {
   const active = runs.find((r) => r.status === "queued" || r.status === "in_progress" || r.status === "waiting" || r.status === "pending");
   if (active) return { action: "none", reason: `run ${active.id} is ${active.status}` };
+  if (runs.length === 0) return { action: "none", reason: EMPTY_RUNS_READ };
   const lastReal = runs.find((r) => realRunIds.has(r.id));
   if (!lastReal) return { action: "dispatch", reason: "no real ingest run in the recent window", ageMinutes: null };
   const age = Math.floor((nowMs - Date.parse(lastReal.created_at)) / 60000);
@@ -252,6 +259,7 @@ export function decideWorkflow(
   if (active) return { ...base, action: "none", reason: `run ${active.id} is ${active.status}` };
   const threshold = rule.cadenceMinutes + rule.slackMinutes;
   if (runs.length === 0) {
+    if (rule.realRun === "ingest-jobs") return { ...base, action: "none", reason: EMPTY_RUNS_READ };
     return { ...base, action: "dispatch", reason: "no run in the recent window", ageMinutes: null };
   }
   const lastFresh = runs.find((r) => freshRunIds.has(r.id));
