@@ -1,5 +1,5 @@
 import type { UserPreferences } from "@/lib/auth/types";
-import { dateWindowClearedByReader, stricterDatePosted } from "@/lib/preferences/feedConstraints";
+import { dateWindowClearedByReader, parseDatePosted, stricterDatePosted } from "@/lib/preferences/feedConstraints";
 
 /** The values a date-posted control sends when the reader means "no window". */
 function isCleared(requested: string | null | undefined): boolean {
@@ -30,6 +30,31 @@ export function clearedDateWindowPatch(
   if (!isCleared(requested)) return null;
   if (!preferences.datePosted) return null;
   return { ...preferences, datePosted: null };
+}
+
+/**
+ * The write for a date-posted choice, from whichever control the reader used (main, 28 Dec 2026).
+ *
+ * The clear half is above and shipped: owner, 20 Dec 2026, "the date-posted bar wins - tapping Any time clears a saved
+ * window". The CHOOSE half was missing. `date_posted` is written only when the saved row carries `datePosted`
+ * (`session.ts:862`), and no caller ever set it - the only writer was the clear - so a window the reader picked lived
+ * in the URL and the session and died on reload, while their country and job type came back.
+ *
+ * Returns null when there is nothing to write: no loaded row, a value that is not a window, or the value already
+ * stored. Spreads the row for the reason above `clearedDateWindowPatch`: a save carrying only `datePosted` would erase
+ * roles, locations, categories, the salary floor and the rest.
+ */
+export function dateWindowPatch(
+  preferences: UserPreferences | null | undefined,
+  requested: string | null | undefined
+): UserPreferences | null {
+  if (!preferences) return null;
+  const cleared = clearedDateWindowPatch(preferences, requested);
+  if (cleared) return cleared;
+  const chosen = parseDatePosted(requested);
+  if (!chosen) return null;
+  if (parseDatePosted(preferences.datePosted) === chosen) return null;
+  return { ...preferences, datePosted: chosen };
 }
 
 /**
