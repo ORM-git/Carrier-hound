@@ -93,6 +93,9 @@ describe("the false friends each guard exists for", () => {
     // the row, which is the defect. A work-model or shift label is deleted word by word and the rest of the
     // parenthetical is kept, because a mixed parenthetical carries the discipline the row belongs to.
     expect(detectCategory("Customer Success Manager (Recruitment Event)")).toBe("customer-support");
+    // The other direction, which nothing else asserted: dropping an event label must not take a real recruitment
+    // role out of hr. A future edit to the alternation could break this while every other cell here stayed green.
+    expect(detectCategory("Recruitment Manager (Recruitment Event)")).toBe("hr");
     expect(detectCategory("Quality Inspector (Remote, Welding)")).toBe("construction-trades");
     expect(detectCategory("Project Lead (Silicon Engineering, Remote)")).toBe("engineering");
     expect(detectCategory("Quality Inspector (Welding)")).toBe("construction-trades");
