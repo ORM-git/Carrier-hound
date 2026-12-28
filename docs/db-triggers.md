@@ -8,7 +8,7 @@ in the same PR. Atomic quota mutations intentionally use RPC functions
 as one atomic statement per call; triggers below are for audit, derived
 data, and normalization only.
 
-Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for `20261107d_row_version_optimistic_lock.sql` (not applied): 11 triggers across 5 migration files. Updated for `20261107g_touch_updated_at_triggers.sql` (not applied): 16 triggers across 6 migration files. Updated 30 Nov 2026 for `20261130a_raw_source_snapshots.sql` (not applied): 19 triggers. Updated 25 Dec 2026 for `20261225e_jobs_pool_sync_trigger.sql` (not applied; the job_pool projection's sync trigger): 21 triggers. Updated 27 Dec 2026 for `20261224f_job_function_tags.sql` (live in production since 24 Dec; the tag row that keeps the filter and the facet counts in step with the category column) and `20261227u_job_function_tag_on_write.sql` (not applied; attaches a writer to UPDATE of the category and section so a batch stamp cannot write the column without the tag): 23 triggers.
+Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for `20261107d_row_version_optimistic_lock.sql` (not applied): 11 triggers across 5 migration files. Updated for `20261107g_touch_updated_at_triggers.sql` (not applied): 16 triggers across 6 migration files. Updated 30 Nov 2026 for `20261130a_raw_source_snapshots.sql` (not applied): 19 triggers. Updated 25 Dec 2026 for `20261225e_jobs_pool_sync_trigger.sql` (not applied; the job_pool projection's sync trigger): 21 triggers. Updated 27 Dec 2026 for `20261224f_job_function_tags.sql` (live in production since 24 Dec; the tag row that keeps the filter and the facet counts in step with the category column) and `20261227u_job_function_tag_on_write.sql` (not applied; attaches a writer to UPDATE of the category and section so a batch stamp cannot write the column without the tag): 23 triggers. Updated 28 Dec 2026 for `20261228e_jobs_lifecycle_audit.sql` (applied; the audit trail on the jobs table itself - one row per real transition and one per delete, at most two per UPDATE): 25 triggers.
 
 | Trigger | Table | Timing / event | Function | Purpose |
 | --- | --- | --- | --- | --- |
@@ -35,11 +35,15 @@ Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for
 | `trg_job_pool_sync` | `jobs` | AFTER INSERT OR UPDATE OF <the columns job_pool copies>, OR DELETE | `job_pool_sync_row()` | Keeps the narrow `job_pool` row in step with `jobs` (migration `20261225e`, not applied): copies the columns the feed reads, deletes the narrow row when a posting stops being a candidate on `status` or `is_active`, and on a delete of the job itself. |
 | `trg_job_function_tag_on_insert` | `jobs` | AFTER INSERT | `job_function_tag_on_insert()` | Writes the rank-1 `job_function_tags` row that agrees with the category column (migration `20261224f`). Before it, the card read the column while the filter read the tag table. |
 | `trg_job_function_tag_on_update` | `jobs` | AFTER UPDATE OF job_function_category, job_function_section, WHEN either value actually changed | `job_function_tag_on_update()` | Closes the update path: a batch stamp or a manual fix writes the tag in the same statement, and clearing the column deletes the rank-1 tag (migration `20261227u`, not applied). |
+| `trg_jobs_lifecycle_audit` | `jobs` | AFTER UPDATE OF is_active, status, closed_at, WHEN the flags actually changed | `jobs_lifecycle_audit()` | Writes the transition a row made - `expired`, `reactivated` or `closed` - with `source_id` and the before/after snapshot. The column list plus the WHEN clause is the cost control: an ordinary ingest touch sets `last_seen_at` only and does not fire it (migration `20261228e`, applied). |
+| `trg_jobs_lifecycle_audit_delete` | `jobs` | AFTER DELETE | `jobs_lifecycle_audit_delete()` | Writes the `deleted` row with the same before-snapshot and `actor = 'trigger:jobs_lifecycle_audit'`, so a row leaving the table is not the one path with no record (migration `20261228e`, applied). |
 
 <!-- guard-entries: one per line, parsed by dbTriggersDoc.test.ts -->
 ```guard
 trigger: trg_job_function_tag_on_insert | 20261224f_job_function_tags.sql | jobs
 trigger: trg_job_function_tag_on_update | 20261227u_job_function_tag_on_write.sql | jobs
+trigger: trg_jobs_lifecycle_audit | 20261228e_jobs_lifecycle_audit.sql | jobs
+trigger: trg_jobs_lifecycle_audit_delete | 20261228e_jobs_lifecycle_audit.sql | jobs
 trigger: tr_prevent_admin_audit_log_mutation | 20261020_admin_audit_log.sql | admin_audit_log
 trigger: trigger_refresh_worldwide_company_counts | 20261101_lock_scraper_metadata.sql | ingest_runs
 trigger: trg_email_suppressions_lowercase | 20261105b_email_suppressions.sql | email_suppressions
