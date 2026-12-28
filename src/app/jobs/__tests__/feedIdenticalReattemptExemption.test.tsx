@@ -63,13 +63,31 @@ async function landFirstPage() {
 
 describe("the identical re-attempt exemption", () => {
   it("does not re-ask the question that just succeeded when a late preferences read re-keys the feed", async () => {
-    // The live shape of the duplicate, and the only shape that reaches the exemption: the context read runs past the
-    // bootstrap cap, so page 1 leaves without it; the read then lands with a newer version marker and the same
-    // values. Fails if the exemption is removed - the second call appears.
+    // The live shape of the duplicate, and the only shape that reaches the exemption: page one leaves, and a
+    // preferences read then lands with a newer version marker and the same values.
+    //
+    // 28 Dec 2026 (#3958). This cell used to hold the preferences read open BEFORE page one went out, which in this
+    // harness also held the identity: the page's context read resolves both from the same place, so the cell exercised
+    // two events at once - "a version marker landed late" and "page one was served as a guest page and the identity then
+    // landed". The old gate made the second impossible (the feed could not be issued before the session resolved), which
+    // is why the cell never had to tell them apart; the first-fetch card creates it on purpose, and the two events have
+    // opposite right answers: a version marker with the same values must NOT re-ask, and a guest page MUST be replaced.
+    // This cell now isolates the first event - the identity lands on its own, then only the preferences read lands - and
+    // the guest-page shape is covered by
+    // `firstPageBeforeSession.test.tsx` > "does not leave the reader on the guest page: the reconcile asks again".
+    //
+    // Fails either way it should: delete the exemption and the second call appears; make page one a guest page and the
+    // reconcile adds the second call. Both were run.
     const prefsGate = deferred<any>();
     h.prefsRead = () => prefsGate.promise;
 
     render(<JobsPage />);
+    // The identity lands without the preferences read: the auth event is the page's own recovery path, and it is what a
+    // real session delivers while the context read is still open.
+    await act(async () => {
+      h.authCallback?.("SIGNED_IN", { user: USER, access_token: "fixture-token" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
     await waitFor(() => expect(h.calls.length).toBe(1), { timeout: 4000 });
     await flush();
 
