@@ -172,14 +172,36 @@ export class CompanyGroupSecretMissingError extends Error {
  * companyGroupId = first 12 hex chars of HMAC-SHA256(company_id, secret).
  * Same company -> same id, different companies -> different ids, and the real id cannot be recovered
  * without the server-only secret. Uses Web Crypto so it works on Cloudflare edge and Node.
+ *
+ * The imported key is cached per secret (28 Dec 2026). The import used to sit inside this function, so a 25-row page
+ * imported the SAME key 25 times before signing six bytes with it, one id at a time in a sequential loop: measured at
+ * 671 ms of an 879 ms signed-in Free cache hit where `db`, `map` and `session` were all 0. Keyed by the secret, so two
+ * secrets never share a key, and capped, so a rotated secret cannot leave its predecessor's key in the isolate forever.
  */
-export async function computeCompanyGroupId(companyId: string, secret: string): Promise<string> {
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(companyId)));
+const importedHmacKeys = new Map<string, CryptoKey>();
+const MAX_IMPORTED_HMAC_KEYS = 4;
+
+async function importCompanyGroupKey(secret: string): Promise<CryptoKey> {
+  const cached = importedHmacKeys.get(secret);
+  if (cached) return cached;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  if (importedHmacKeys.size >= MAX_IMPORTED_HMAC_KEYS) {
+    const oldest = importedHmacKeys.keys().next().value;
+    if (oldest !== undefined) importedHmacKeys.delete(oldest);
+  }
+  importedHmacKeys.set(secret, key);
+  return key;
+}
+
+async function signCompanyGroupId(key: CryptoKey, companyId: string): Promise<string> {
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(companyId)));
   let hex = "";
   for (let i = 0; i < 6; i++) hex += sig[i].toString(16).padStart(2, "0");
   return hex;
+}
+
+export async function computeCompanyGroupId(companyId: string, secret: string): Promise<string> {
+  return signCompanyGroupId(await importCompanyGroupKey(secret), companyId);
 }
 
 /**
@@ -196,8 +218,11 @@ export async function buildCompanyGroupIdMap(
   const map = new Map<string, string>();
   if (ids.length === 0) return map;
   if (!secret || !secret.trim()) throw new CompanyGroupSecretMissingError();
-  for (const id of ids) {
-    if (!map.has(id)) map.set(id, await computeCompanyGroupId(id, secret));
-  }
+  // One import for the page, and the signs run together: the page is a set of independent HMACs, and awaiting them one
+  // at a time made a 25-row page 25 round trips through an async boundary for no ordering benefit.
+  const key = await importCompanyGroupKey(secret);
+  const unique = Array.from(new Set(ids));
+  const signed = await Promise.all(unique.map(async (id) => [id, await signCompanyGroupId(key, id)] as const));
+  for (const [id, groupId] of signed) map.set(id, groupId);
   return map;
 }
