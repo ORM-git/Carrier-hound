@@ -161,6 +161,30 @@ async function run() {
   }
   check('the fill refuses to run without a readable since', refusedSince);
 
+  // ---- 6b. The ordering, which was the actual defect --------------------------------------------------
+  //
+  // 28 Dec 2026, measured: 1,130 active rows with `category` NULL and 119,756 with a value and no provenance. The
+  // repair pass reads the OLDEST unclassified rows, so a row written today queued behind all 119,756 and would have
+  // been classified in about ten days. Capacity was never the problem - 1,000 rows a run over twelve fires is 12,000
+  // a day - so these cells assert the scope that makes the run fill independent of the backlog, not a bigger number.
+  const mixed = makeFakeClient([
+    { id: 'legacy', title: 'Senior Backend Engineer' },
+    { id: 'today', title: 'Registered Nurse - ICU' },
+  ]);
+  await fillCategoriesForRun(mixed.client, { since: RUN_SINCE });
+  check(
+    'the run fill reads from the run start, so no legacy row can be in its page',
+    mixed.log.gte?.[0] === 'created_at' && mixed.log.gte?.[1] === RUN_SINCE,
+    mixed.log.gte
+  );
+  const repairOnly = makeFakeClient([{ id: 'legacy', title: 'Senior Backend Engineer' }]);
+  await fillMissingCategories(repairOnly.client, { limit: 10 });
+  check(
+    'the repair pass still reads from the bottom of the table, so it stays the safety net and not the mechanism',
+    repairOnly.log.gte === null,
+    repairOnly.log.gte
+  );
+
   // ---- 7. The Python workflow runs it, in the same run ------------------------------------------------
   //
   // The script is only half of it: if no step calls it, the rows are exactly as unclassified as they are today. This
@@ -171,6 +195,14 @@ async function run() {
     pythonWorkflow.includes('scripts/classify-run-rows.ts'),
     'no step in python-ingest.yml runs scripts/classify-run-rows.ts'
   );
+
+  // ---- 8. The reclass CSV carries the stamp its hand-applied update must write -------------------------
+  //
+  // 28 Dec 2026: the CSV is applied by hand in SQL, so a header without `category_source` produces exactly the
+  // unprovable rows this whole lane exists to remove. The column travels with the move instead.
+  const reclassSrc = readFileSync(join('scripts', 'reclassify-from-export.ts'), 'utf8');
+  check('the reclass CSV names category_source in its header', reclassSrc.includes('id,old_category,new_category,category_source,title'));
+  check('and carries a value distinct from an ingest classification', reclassSrc.includes('rules:reclass'));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

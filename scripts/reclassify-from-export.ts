@@ -11,8 +11,13 @@
  * Input: JSON array (or JSONL) of { id, title, tags?, category }. `category` is the stored value; `tags` is optional
  * but the classifier reads it, so export it when the column exists.
  *
- * Output: CSV of id, old_category, new_category, title - appended before anything is written, so the moves can be
- * audited and reversed from the record.
+ * Output: CSV of id, old_category, new_category, category_source, title - appended before anything is written, so the
+ * moves can be audited and reversed from the record.
+ *
+ * The `category_source` column is not decoration. This script cannot write the database, so the CSV is applied by hand
+ * in SQL, and a hand-applied `update` that sets `category` alone leaves a row that carries a value nobody can
+ * attribute - the exact state 119,756 rows were in on 28 Dec. The column carries the stamp the update must write
+ * (`rules:reclass`), so the provenance travels with the move instead of being remembered by whoever runs it.
  *
  * Safe by construction:
  *  - a row is emitted only when the classifier disagrees with the stored category;
@@ -28,6 +33,13 @@
 
 import * as fs from "fs";
 import { detectCategory } from "./utils/sanitizer";
+
+/**
+ * The provenance a hand-applied reclass writes. Distinct from `rules` on purpose: an ingest classification and a
+ * batch re-derived from an export are different claims about the same column, and only one of them came from a run
+ * that saw the posting.
+ */
+export const RECLASS_CATEGORY_SOURCE = "rules:reclass";
 import { planMoves, type ReclassRow } from "@/lib/jobs/categoryReclass";
 
 const args = process.argv.slice(2);
@@ -68,7 +80,10 @@ for (const [k, n] of [...pairs.entries()].sort((a, b) => b[1] - a[1])) {
 
 if (CSV) {
   const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
-  const lines = ["id,old_category,new_category,title", ...moves.map((m) => [m.id, m.from, m.to, esc(m.title)].join(","))];
+  const lines = [
+    "id,old_category,new_category,category_source,title",
+    ...moves.map((m) => [m.id, m.from, m.to, RECLASS_CATEGORY_SOURCE, esc(m.title)].join(",")),
+  ];
   fs.writeFileSync(CSV, lines.join("\n") + "\n");
   console.log("");
   console.log(`wrote ${moves.length} rows to ${CSV}`);
