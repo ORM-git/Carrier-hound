@@ -3131,6 +3131,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // only: the count enforcement and the sort below are their own steps and are not folded in here.
     const mapStartedAt = Date.now();
     let formattedJobs = rows.map((row: any) => {
+      // One score per row, not two (28 Dec). The map asked for the same number twice with identical arguments - the
+      // revision's null test and the field itself - and every call is a full scoreJobRecommendation pass
+      // (displayScore.ts:138), so the second was pure waste. Output-identical: same row, same answers, same `scoredAt`,
+      // and the map body is synchronous, so nothing can change what the scorer reads between the two uses. The
+      // breakdown below still runs its own pass (displayScore.ts:215); folding that in needs a displayScore API that
+      // returns the number and its parts from one call, which is a separate change.
+      const rowScore = isPro || userId ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null;
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
       const originalSalary = salaryForDisplay(row);
@@ -3195,12 +3202,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           descriptionState: row.descriptionState ?? null,
           ...leanProListFields(row),
-          scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
+          scoreRevision: rowScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
           // A widened row prints its number too. Owner, 13 Dec, in his own words: "har time har job ke liye dikhna
           // chahiye" - the score should show for every job. Since the formula computes a real number for a relaxed
           // row rather than a fabricated zero, printing it is honest; the tier still decides the position and the
           // "Broader match" pill still marks it.
-          matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          matchScore: rowScore,
           // The card's "why this job matches" block reads these parts. Same call and inputs as the detail's.
           matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
@@ -3254,13 +3261,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // Same gate, masked shape (#3068): a guest carries no score and a Free reader with no parsed resume carries
         // none, so neither carries a revision either.
         scoreRevision:
-          (isPro || userId) && sharedDisplayScore(row, displayAnswers, isPro, scoredAt) !== null
+          rowScore !== null
             ? scoreInputRevision(row, false, scoredAt, displayAnswers)
             : null,
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row prints
         // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
         // row, which is what the surface parity exists to prevent.
-        matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
+        matchScore: rowScore,
         // The parts behind that number travel with the row, from the same module the pro list reads, so a card opened
         // from the feed and the same job fetched by id cannot say different things. Guests get neither the number nor
         // the parts; a signed-in Free reader's parts are built from the non-paid inputs their score already used.
