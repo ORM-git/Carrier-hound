@@ -1646,3 +1646,95 @@ describe("row 543: a tier-continuation page that has nothing more says so", () =
     expect(pageTwo.retryRead ?? null).toBeNull();
   }, 25000);
 });
+
+// A page that could not walk the ladder names the budget, not a rung (28 Dec 2026).
+//
+// Row 279 (route.ts:3881-3887) already reports this state: when the tier budget is spent before the continuation
+// decides, it sets `rungReadFailed`, which keeps the list open (`hasNextPage: true`, cursor in hand) and marks the
+// answer `degraded: "tail-unavailable"`. So the page was never silent - but it named a RUNG READ that never ran, and
+// the field is the only thing a reader (or a probe) has to tell "this rung's read failed" from "this request had no
+// budget left to look". Measured before the change: 0 rows, `hasNextPage: true`, cursor kept,
+// `degradedRead: "rung"`.
+//
+// Reaching the state needs the test-only `RECOMMENDED_TIER_BUDGET_MS` override, which overrides what is LEFT of the
+// tier budget rather than the deadline the reads use: with the production arithmetic a read slow enough to spend the
+// budget also runs into its own cap or floor and answers as a failed read instead.
+describe("row: a page that could not walk the ladder names the budget", () => {
+  beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
+  afterEach(() => { delete process.env.RECOMMENDED_TIER_BUDGET_MS; });
+  const uuid = (i: number) => `00000000-0000-4000-c000-${String(i).padStart(12, "0")}`;
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const qs = "&category=engineering&location=Coimbatore&jobType=contract&level=lead";
+  // A full page (8 of 8), so page one mints no rung and its cursor is a strict continuation - the shape the live
+  // responses have.
+  const url = (cursor?: string | null, pageSize = 8) =>
+    `http://localhost:3000/api/jobs/recommended?pageSize=${pageSize}&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}&cb=${Math.random()}`;
+  const rows = (n = 8) => Array.from({ length: n }, (_, i) => job(uuid(i), {
+    title: "Sitecore CMS Architect Lead", category: "engineering", location: "Coimbatore, India",
+    country_code: "IN", country: "IN", job_type: "contract", posted_at: rowAt(i), created_at: rowAt(i),
+  }));
+  const walk = async (pageSize = 8, n = 8) => {
+    state.tables.jobs = rows(n);
+    state.tables.jobs_public = [...rows(n)];
+    const first = await GET(new Request(url(null, pageSize), { headers: { Authorization: "Bearer tok-user-no-answers" } }));
+    const pageOne: any = await first.json();
+    const second = await GET(new Request(url(pageOne.nextCursor, pageSize), { headers: { Authorization: "Bearer tok-user-no-answers" } }));
+    return { pageOne, pageTwo: await second.json() };
+  };
+
+  it("names the budget when the budget is why nothing was read", async () => {
+    process.env.RECOMMENDED_TIER_BUDGET_MS = "0";
+    const { pageOne, pageTwo } = await walk();
+    expect(pageOne.jobs).toHaveLength(8);
+    expect(pageTwo.jobs).toHaveLength(0);
+    // Row 279's job is untouched: the list stays open and the cursor stays in hand.
+    expect(pageTwo.degraded).toBe("tail-unavailable");
+    expect(pageTwo.hasNextPage).toBe(true);
+    expect(pageTwo.nextCursor).toBe(pageOne.nextCursor);
+    // And the field names what actually happened. Before this change it said "rung" - a read that never ran.
+    expect(pageTwo.degradedRead, "a page that could not look named a read that never ran").toBe("budget");
+    expect(pageTwo.retryRead).toBe("budget");
+    // Nothing was walked, so nothing may claim the ladder was walked to its end.
+    expect(pageTwo.ladder ?? null).toBeNull();
+  }, 25000);
+
+  it("and a rung read that really did fail still says rung", async () => {
+    // The other side of the same field, staged through the ladder's own seam: page one hands on a rung, and the rung
+    // read does not answer. The two states must not collapse into each other - that is the whole value of the field.
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const strict = [uuid(1), uuid(2)].map((id, i) => job(id, {
+      title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN",
+      posted_at: at(i), created_at: at(i),
+    }));
+    const design = [uuid(3), uuid(4)].map((id, i) => job(id, {
+      title: "Designer", category: "design", location: "Bengaluru, India", country_code: "IN", country: "IN",
+      posted_at: at(10 + i), created_at: at(10 + i),
+    }));
+    state.tables.jobs = [...strict, ...design];
+    state.tables.jobs_public = state.tables.jobs;
+    const base_ = "http://localhost/api/jobs/recommended?pageSize=50&page=1&category=engineering";
+    const first: any = await (await GET(new Request(base_, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(parseFeedTailCursor(String(first.nextCursor))?.rung).toBe("category");
+    ladderTail.fail = true;
+    let failed: any;
+    try {
+      failed = await (await GET(new Request(`${base_}&cursor=${encodeURIComponent(first.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    } finally {
+      ladderTail.fail = false;
+    }
+    expect(ladderTail.calls, "the rung read this case is about was never reached").toBeGreaterThan(0);
+    expect(failed.degraded).toBe("tail-unavailable");
+    expect(failed.degradedRead, "a failed rung read was reported as a budget skip").toBe("rung");
+    expect(failed.retryRead).toBe("rung");
+  }, 25000);
+
+  it("a ladder that WAS walked and found nothing still names the end, and is not degraded", async () => {
+    // The guard: the corrected name may not swallow the real end.
+    const { pageTwo } = await walk();
+    expect(pageTwo.jobs).toHaveLength(0);
+    expect(pageTwo.ladder).toBe("exhausted");
+    expect(pageTwo.ladderRungs?.length).toBeGreaterThan(0);
+    expect(pageTwo.degraded ?? null).toBeNull();
+    expect(pageTwo.degradedRead ?? null).toBeNull();
+  }, 25000);
+});

@@ -3599,7 +3599,15 @@ async function getHandler(
     // meant a slow query both lost its personalised pool and stopped filling. The rows it did return are kept.
     // What is actually left of this request's tier budget, not a slice computed from scratch: the deadline above already
     // accounts for the total budget and any clamp the request picked up.
-    const tierBudgetLeftMs = Math.max(0, tierDeadline - Date.now());
+    // Test-only override (28 Dec 2026), same shape and same rule as RECOMMENDED_QUERY_BUDGET_MS: prod never sets it.
+    // It overrides what is LEFT of the tier budget - the number every skip decision below reads - and not the deadline
+    // the reads use, so a test can say "this request has no tier budget left" without making its reads look slow. That
+    // state is what a slow request reaches; with the production arithmetic no test could reach it, because a read slow
+    // enough to spend the budget also runs into its own cap or floor and answers as a failed read instead.
+    const TIER_BUDGET_LEFT_OVERRIDE_MS = parseInt(getRuntimeEnv("RECOMMENDED_TIER_BUDGET_MS", cfEnv) || "", 10);
+    const tierBudgetLeftMs = Number.isFinite(TIER_BUDGET_LEFT_OVERRIDE_MS) && TIER_BUDGET_LEFT_OVERRIDE_MS >= 0
+      ? TIER_BUDGET_LEFT_OVERRIDE_MS
+      : Math.max(0, tierDeadline - Date.now());
     let skipTierContinuation = dbPaging || cappedJobs.length > to + 1 || tierBudgetLeftMs <= 0;
     // Owner, 14 Dec: "ek engineering catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho ... filters halki
     // halki loose karte hue". The strict pool is a CAP, not an ending: it is the newest RECOMMENDED_POOL_SIZE rows that
@@ -5495,6 +5503,12 @@ async function getHandler(
     // apart - which is how the live shape was found (build c53e1b142180: 200, 0 rows, `x-cm-relaxed: none`).
     const ladderExhausted = formattedJobs.length === 0 && !degradedReason && !rungReadFailed
       && ladderRungsWalked.length > 0;
+    // A ladder that was never walked because the budget was gone is reported as a RUNG read that failed (row 279,
+    // route.ts:3881-3887 sets `rungReadFailed` for exactly this), which keeps the list open and the cursor in hand -
+    // but it names a read that was never attempted (28 Dec 2026, measured). The page is not silent; the field is
+    // wrong. When the budget is why nothing ran, no rung read can have failed - the walk is gated on
+    // `skipTierContinuation` - so this is unambiguous and the name can be corrected without touching row 279's job.
+    const tierSkippedForBudget = tierBudgetLeftMs <= 0 && !dbPaging;
     const payload: Record<string, any> = {
       // Owner, 25 Dec 2026 (feed order: "PAGE re-sort now"): the page goes out in the order of the number each card
       // prints, inside the runs the route already decided (exact category, tier). The cursors above read paginatedJobs,
@@ -5519,18 +5533,20 @@ async function getHandler(
       ...(ladderExhausted ? { ladder: "exhausted", ladderRungs: ladderRungsWalked } : {}),
       // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
       // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
-      ...(tailFailed || cursorTerminalFailed || rungReadFailed
+      ...(tailFailed || cursorTerminalFailed || rungReadFailed || tierSkippedForBudget
         ? {
             // The string stays (a client may key on it); one marker for three reads is why a failed RUNG read read as
             // "the tail again" when the tail never ran (owner, 17 Dec, via main). The field says which read it was.
             degraded: "tail-unavailable",
-            degradedRead: rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
+            // The budget comes first: when the tier budget was spent, no rung read was attempted, so a `rung` here
+            // would name a read that never ran (28 Dec 2026). Every other name is a read that did run.
+            degradedRead: tierSkippedForBudget ? "budget" : rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
             // "Retry this read" said explicitly (22 Dec). Until now the only way to say it was to hand back nothing
             // while promising more, and the client's own stall check reads that shape as the end of the list - two rules
             // that each looked right alone and together stop the feed with no Load More and no end marker. A field
             // cannot be mistaken for a stall, so this is the signal now.
             // Release-lane work, preserved through the 22 Dec port: this route was cut from main, which does not carry it.
-            retryRead: rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
+            retryRead: tierSkippedForBudget ? "budget" : rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
           }
         : {}),
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
@@ -5604,6 +5620,14 @@ async function getHandler(
       // marker and the page's own notice (26 Dec) are the notice there, and minting a cursor from a fallback read is a
       // separate question this row does not answer.
       ...(degradedReason === "pool-timeout-fallback" && searchParams.get("cursor") ? { hasNextPage: true } : {}),
+      // A ladder that was never walked because the budget was gone keeps the promise and the cursor, so the reader's own
+      // press asks the same question again with a fresh budget (28 Dec 2026). Measured: without this the page came back
+      // with no cursor at all, which is the "promise with nothing to ask with" shape this route already refuses
+      // elsewhere. Nothing auto-fetches on it: a page that answered without growing pauses the client's automatic chain
+      // (page.tsx:3008) and both observers are registered only when it is not paused (:3156-3179).
+      ...(tierSkippedForBudget && searchParams.get("cursor")
+        ? { hasNextPage: true, nextCursor: searchParams.get("cursor") as string }
+        : {}),
       // Last word on the flag, and it belongs to the reads that did not answer: a tail, terminal or rung read that
       // failed is not evidence that the list ended, so nothing below may dress it as one (owner, 15 Dec). The answer is
       // still marked degraded; the client keeps its cursor and asks again.
