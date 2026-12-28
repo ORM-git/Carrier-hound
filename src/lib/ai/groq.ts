@@ -5,7 +5,7 @@ import {
   formatContactHeader,
 } from "../resume/tailor";
 import { validateAndSanitizeAiOutput } from "./security";
-import { mergeResumeSummary } from "@/lib/resume/summaryUnion";
+import { mergeResumeSummary, resolveResumeHeadline } from "@/lib/resume/summaryUnion";
 import { stripHtmlAndExecutableMarkup } from "../security/xss";
 import { createClient } from "../supabase/client";
 
@@ -118,7 +118,9 @@ export async function extractResumeFactsWithGroq(
       return {
         ...baseProfile,
         name: parsed.name || baseProfile.name,
-        headline: parsed.headline || baseProfile.headline,
+        // The model's headline must not be a sentence of the summary (row 535, headline half): when it repeats one,
+        // the parser's own headline stands.
+        headline: resolveResumeHeadline(baseProfile.headline, parsed.headline, mergeResumeSummary(baseProfile.summary, parsed.summary)),
         // The model adds to the parser's summary, it does not replace it (row 535): the parser's sentences come
         // first and stay whole, and the model's text follows only where it says something they do not.
         summary: mergeResumeSummary(baseProfile.summary, parsed.summary),

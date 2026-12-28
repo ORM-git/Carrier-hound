@@ -69,3 +69,40 @@ export function mergeResumeSummary(
   const merged = kept.join(" ").trim();
   return merged.length > cap ? merged.slice(0, cap).trimEnd() : merged;
 }
+
+/**
+ * The model's headline must not be a sentence of the summary (row 535's headline half, 28 Dec 2026).
+ *
+ * A summary that opens "Backend engineer at Acme Inc. with four years building payment systems" and a headline of the
+ * same words puts the same sentence on the card twice, once under a heading that says it is a title. The test is on
+ * WHOLE SENTENCES of the summary, not on a full match: a headline carrying one sentence of a three-sentence summary is
+ * a repeat, and so is one carrying two. When the model's headline repeats, the parser's own headline is used; the
+ * repeat test never leaves the card with no headline at all unless the parser's headline is itself a repeat (or there
+ * is none), which is the one case where there is nothing honest left to print.
+ *
+ * Sentence edges are the same rule as the summary merge: a full stop followed by a lower-case word is not an edge, so
+ * "Backend engineer at Acme Inc. with four years" is one sentence and an abbreviation cannot make a role a repeat.
+ */
+const normaliseHeadline = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+export function headlineRepeatsSummary(headline: string | null | undefined, summary: string | null | undefined): boolean {
+  const headlineKey = normaliseHeadline(headline ?? "");
+  if (!headlineKey) return false;
+  return splitSummarySentences(summary).some((sentence) => {
+    const key = normaliseHeadline(sentence);
+    return key.length > 0 && headlineKey.includes(key);
+  });
+}
+
+export function resolveResumeHeadline(
+  parsedHeadline: string | null | undefined,
+  aiHeadline: string | null | undefined,
+  summary: string | null | undefined
+): string {
+  const parsed = (parsedHeadline ?? "").trim();
+  const ai = (aiHeadline ?? "").trim();
+  if (!ai) return parsed;
+  if (!headlineRepeatsSummary(ai, summary)) return ai;
+  // The model's headline is a sentence of the summary: the parser's headline stands, unless it repeats too.
+  return parsed && !headlineRepeatsSummary(parsed, summary) ? parsed : "";
+}
