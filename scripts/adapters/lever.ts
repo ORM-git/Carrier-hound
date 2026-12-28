@@ -60,7 +60,14 @@ export class LeverAdapter implements SourceAdapter {
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     // Lever company slugs are case-sensitive (e.g. CesiumAstro 200, cesiumastro 404): keep the configured case.
     const slug = source.target.trim();
-    const limit = 100;
+    // 1,000, not 100 (28 Dec 2026). Lever honours `limit` on this endpoint, and the page size is what decides whether a
+    // big board fits the per-source budget at all: `lever:tsmg` lists 4,688 postings, which is 47 sequentially paced
+    // pages at 100 and 5 at 1,000. Measured against the live endpoint: limit=100 returns 100 items (542 KB), 500
+    // returns 500 (3.3 MB), 1,000 returns 1,000 (7.5 MB), and the bare endpoint returns all 4,688 in one 36 MB
+    // response. At 47 pages the board could not finish inside the 60s per-source timeout and every fire recorded a
+    // page-0 error with nothing else in it; at 5 it takes about 12s. The page size is also why `skip` matters: it is
+    // honoured too (skip=4600 returns the last 88).
+    const limit = 1000;
     let skip = 0;
     const allJobs: LeverJob[] = [];
     // The lever list endpoint reports no total, so pages cannot be derived the way smartrecruiters' can: the
