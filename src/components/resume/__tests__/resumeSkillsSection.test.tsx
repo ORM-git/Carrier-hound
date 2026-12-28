@@ -105,6 +105,24 @@ describe("the Resume page keeps the skills the document lists", () => {
     }
   });
 
+  it("applies the same union to pasted text: every skill from its SKILLS line is saved", async () => {
+    // Row 536. The paste box is the second door into this screen and it stored parseResumeText's profile as-is, so the
+    // walk's own text pasted instead of uploaded lost the same three skills - five stored against seven listed. No cell
+    // in this directory drove the paste path at all, which is why it never reddened.
+    render(<Upload isPro />);
+    fireEvent.click(await screen.findByRole("button", { name: /Paste plain text/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Paste your resume contents here/i), { target: { value: WALK_TEXT } });
+    fireEvent.click(screen.getByRole("button", { name: /Parse Pasted Text/i }));
+    await screen.findByText("Review resume details");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm & save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalled());
+    const saved = h.save.mock.calls.at(-1)![0];
+    const skills: string[] = (saved.skills || []).map((s: string) => s.toLowerCase());
+    for (const skill of ["brand strategy", "paid social", "seo", "content marketing", "email", "analytics", "copywriting"]) {
+      expect(skills, `"${skill}" is in the pasted text's SKILLS line`).toContain(skill);
+    }
+  });
+
   it("says it could not find a skills list when the file has none", async () => {
     h.extract.mockResolvedValue(NO_SKILLS_TEXT);
     render(<Upload selectedFile={pick()} isPro />);
