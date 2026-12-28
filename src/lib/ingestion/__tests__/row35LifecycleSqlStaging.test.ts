@@ -5,7 +5,11 @@ const SQL = "docs/proposed/executable/20261201f_job_lifecycle_events.sql";
 
 describe("row 35 lifecycle events SQL stays staged, not applied", () => {
   it("is not in supabase/migrations and says NOT APPLIED", () => {
-    expect(fs.readdirSync("supabase/migrations").filter((f) => f.includes("lifecycle"))).toEqual([]);
+    // Pinned to the exact staged filename, not to any name containing "lifecycle": a substring
+    // filter over the whole directory cannot tell this file from a different lifecycle migration
+    // that is legitimately applied (20261228e_jobs_lifecycle_audit.sql alters the table this one
+    // creates), and it fails on the second kind while saying nothing about the first.
+    expect(fs.readdirSync("supabase/migrations").filter((f) => f === "20261201f_job_lifecycle_events.sql")).toEqual([]);
     const sql = fs.readFileSync(SQL, "utf8");
     expect(sql).toMatch(/NOT APPLIED/);
   });
