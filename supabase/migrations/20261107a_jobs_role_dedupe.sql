@@ -1,7 +1,16 @@
 -- ============================================================================
 -- Migration: 20261107a_jobs_role_dedupe.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107a_jobs_role_dedupe
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (view jobs_duplicate_roles exists). Its applied_at is the backfill
+--            time, not the apply time.
+--            Its checksum, sha256 259486ac96cbf33f81a61eab384a52b410469dbbf63cbf5a6e17c083b9bfebd5,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Backend sheet rank 98 (Dedup of ingested jobs): "Ingestion dedupe exists;
 -- cross-board duplicates still possible."

@@ -8,8 +8,17 @@
 --   2. payment_orders uniqueness moves from one-order-per-offer to one-open-order-per-(offer, plan),
 --      so the three discounted plan checkouts can coexist; a second order for the SAME plan from the
 --      same offer is still impossible.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261205b_offer_all_plans
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index payment_orders_one_open_order_per_offer_plan exists). Its
+--            applied_at is the backfill time, not the apply time.
+--            Its checksum, sha256 f19f190d451f0494088b4b86cc229fc8f9b44f028f9d768de6a23afc06052fce,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Safety:    additive/narrowing; existing rows unaffected. Apply BEFORE or WITH the code release.
 
 BEGIN;

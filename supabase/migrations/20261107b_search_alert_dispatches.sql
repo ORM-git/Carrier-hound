@@ -1,7 +1,16 @@
 -- ============================================================================
 -- Migration: 20261107b_search_alert_dispatches.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261107b_search_alert_dispatches
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (table search_alert_dispatches exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 b964cbd4de4c90b90f104586f23bae4c3f8540f21902966df79b9ee3dc0416d8,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Backend sheet rank 83 (Search Alerts): "search_alerts table exists; alert
 -- dispatch not verified." This adds the sent-log the dispatcher

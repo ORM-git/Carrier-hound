@@ -3,8 +3,17 @@
 -- Purpose:   Server-issued, single-per-user pricing-page offer (percent off the first Monthly one-time order).
 --            The server picks the percent and the expiry; the client only displays them. Validated again by
 --            POST /api/billing/razorpay/order before the amount is computed.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261204a_pricing_offers
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (function issue_pricing_offer exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 5b1dcc2644df683ec6c8b7f9a5c6411398c86d1ba80dc8c7e2d26dd6bf11f68f,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 -- Notes:     Additive: one new table and two functions. Service role only (RLS on, no policies, no grants to
 --            anon/authenticated). One offer per user ever (unique user_id). Until applied, the offer route returns
 --            503 and the order route refuses any request that names an offer (it never charges the full price

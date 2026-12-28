@@ -9,8 +9,17 @@
 --      non-failed promo order per user (any code), which makes "first payment only, once" a database guarantee. A failed or
 --      expired order frees the code for a retry.
 --   3. Seeds 6 codes at 40% (names generated once, change them any time in /admin/promo-codes).
--- STATUS: NOT APPLIED - owner applies in the Supabase SQL editor, statement by statement (see PRE/VERIFY), then records:
---   node scripts/record-migration.cjs 20261207c_promo_codes
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (table promo_codes exists). Its applied_at is the backfill time,
+--            not the apply time.
+--            Its checksum, sha256 a9c66525e4b65030a43dee0811e97c87278540211b703d365b332588fb617666,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --          Apply BEFORE the code release that sends promoCode. With no table the promo routes fail closed
 --          (503) and normal checkout and the spin offer are unchanged.
 -- Security: RLS on, no anon/authenticated policies, privileges for service_role only.

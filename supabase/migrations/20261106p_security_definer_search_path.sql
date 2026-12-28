@@ -1,7 +1,16 @@
 -- ============================================================================
 -- Migration: 20261106p_security_definer_search_path.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
---   node scripts/record-migration.cjs 20261106p_security_definer_search_path
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (0 of 69 SECURITY DEFINER functions lack search_path). Its
+--            applied_at is the backfill time, not the apply time.
+--            Its checksum, sha256 a406387ac141cebfc2be10f57847d1b5dd983956ce0685712b1b6c7580f0551a,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- Database row #60 (SECURITY DEFINER search_path pinning).
 --

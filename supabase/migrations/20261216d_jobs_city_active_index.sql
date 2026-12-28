@@ -1,9 +1,16 @@
 -- ============================================================================
 -- Migration: 20261216d_jobs_city_active_index.sql
--- STATUS: NOT APPLIED - apply this one statement standalone, in autocommit mode,
--- outside BEGIN/COMMIT, DO blocks, functions or a transactional migration runner.
--- After applying, record it:
---   node scripts/record-migration.cjs 20261216d_jobs_city_active_index
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index jobs_city_active_idx exists). Its applied_at is the
+--            backfill time, not the apply time.
+--            Its checksum, sha256 f3a69552adf0eaffcfb0bfee83ccd134ad89ad6cdd5ca6d46f312ad2be4dfb68,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- What this is for, in plain terms:
 --   The city filter reads jobs by (country_code, city) for active rows. Production has an index for

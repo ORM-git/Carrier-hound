@@ -1,9 +1,16 @@
 -- ============================================================================
 -- Migration: 20261216e_jobs_active_posted_id_live_view_index.sql
--- STATUS: NOT APPLIED - apply this one statement standalone, in autocommit mode,
--- outside BEGIN/COMMIT, DO blocks, functions or a transactional migration runner.
--- After applying, record it:
---   node scripts/record-migration.cjs 20261216e_jobs_active_posted_id_live_view_index
+-- Status:    APPLIED - exact apply date not recorded.
+--            public.schema_migrations holds a row for this file, backfilled 2026-12-28 from
+--            production evidence (index idx_jobs_active_posted_id_live_view exists). Its applied_at
+--            is the backfill time, not the apply time.
+--            Its checksum, sha256 448522c6c9bb21c27b27d5b40370794889384fd93bc6cdc6cdc42ecab13aac79,
+--            is this file's hash at backfill time. Correcting this header changed the file's
+--            sha256, so the two no longer match; the edit is comment-only and no executable line
+--            changed.
+--            The earlier header said the file was not applied. The evidence above says otherwise,
+--            so it was either written before the apply or never updated; either way it is wrong
+--            now.
 --
 -- What this is for, in plain terms:
 --   The live jobs_public view filters WHERE is_active alone. Every partial index on public.jobs is
