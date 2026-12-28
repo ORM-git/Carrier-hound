@@ -12,7 +12,7 @@
  * Run: npx tsx scripts/test-known-jobs-preload.ts
  */
 import assert from 'assert';
-import { loadKnownJobsForSource, shouldRefreshDetail } from './ingest';
+import { detectSchemaCapabilities, fetchRawJobsRaced, loadKnownJobsForSource, prepareFetchContext, shouldRefreshDetail } from './ingest';
 
 const BODY = 'Responsible for the care and fitting of cabinetry on site. '.repeat(28).slice(0, 1640);
 
@@ -64,8 +64,11 @@ interface JobRow {
  * `from(table).select(...).in('job_id', ids)` are awaited directly, so each chain is thenable.
  */
 function fakeClient(jobRows: JobRow[], descRows: Array<{ job_id: string; description_text: string | null }>) {
+  const reads: string[] = [];
   return {
+    reads,
     from(table: string) {
+      reads.push(table);
       let ids: string[] = [];
       const chain: any = {
         select: () => chain,
@@ -95,6 +98,37 @@ async function main() {
     { id: 'job-2', source_job_id: 'acme-32', salary_min: 1, salary_max: 2, currency: 'USD', salary_period: 'yearly', salary_text: null },
   ];
   const descs = [{ job_id: 'job-1', description_text: BODY }];
+
+  // Probe separately so the only reads counted below are the visit's. Both visits have a
+  // matching stored body and return the same snippet. Only the adapter declaration changes.
+  await detectSchemaCapabilities(fakeClient([], []));
+  async function visit(flags: { preloadsKnownJobs?: boolean }) {
+    const db = fakeClient(jobs, descs);
+    const source = { id: 'acme', name: 'Acme', type: 'bamboohr', target: 'acme', enabled: true } as const;
+    const adapter = {
+      ...flags,
+      fetchJobs: async () => [{
+        source: source.type, source_job_id: 'acme-27', title: 'Fitter', company: source.name,
+        location: 'Austin', remote: false, job_type: null, apply_url: 'https://example.org/27',
+        description: 'Cabinet fitting',
+      }],
+    };
+    const ctx = await prepareFetchContext(adapter, db, source, {
+      sourceId: source.id, sourceName: source.name, type: source.type,
+      fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0,
+    });
+    const [job] = await fetchRawJobsRaced(adapter, source, ctx);
+    return { reads: db.reads, known: ctx.knownJobs, job };
+  }
+
+  const plain = await visit({});
+  assert.deepStrictEqual(plain.reads, [], 'an adapter without preloadsKnownJobs never reads the preload');
+  assert.strictEqual(plain.known, undefined);
+  assert.strictEqual(plain.job.description, 'Cabinet fitting', 'the snippet survives without a preload');
+
+  const optedIn = await visit({ preloadsKnownJobs: true });
+  assert.strictEqual(optedIn.known?.get('acme-27')?.description, BODY);
+  assert.strictEqual(optedIn.job.description, BODY, 'an opted-in visit restores the stored body');
 
   const caps = { sourceIdColumn: true, jobDescriptionsTable: true };
   const { known, degraded } = await loadKnownJobsForSource(
