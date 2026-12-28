@@ -109,12 +109,13 @@ describe("the dry run counts the same candidate set the live run reads", () => {
     const dry = recordingClient();
     await runJobCleanup(dry.supabase, { dryRun: true, skipUnseenCheck: true });
 
-    expect(live.readFilters).toHaveLength(1);
-    expect(dry.readFilters).toHaveLength(1);
-    // The read is the same predicate in both paths...
-    expect(normalise(dry.readFilters[0])).toBe(normalise(live.readFilters[0]));
-    // ...and the backlog count is that same predicate again, not a restatement of the rules.
-    expect(normalise(dry.countFilters[0])).toBe(normalise(live.readFilters[0]));
+    // Two reads, not one: the walk asks for the never-seen phase and then the dated phase, and the base predicate is
+    // the same on both. This is the extra request per run the phase protocol costs, seen from the predicate side.
+    const livePredicate = normalise(live.readFilters[0]);
+    expect(live.readFilters.map(normalise), "one predicate per phase read").toEqual([livePredicate, livePredicate]);
+    expect(dry.readFilters.map(normalise)).toEqual([livePredicate, livePredicate]);
+    // The backlog count is that same predicate again, not a restatement of the rules.
+    expect(normalise(dry.countFilters[0])).toBe(livePredicate);
   });
 
   it("does the same for the purge stage", async () => {
