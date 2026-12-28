@@ -1510,9 +1510,11 @@ const PARENTHETICAL_LABEL_WORD =
 
 // A job board's name in a trailing parenthetical is metadata about where the row came from, not a role word and not
 // a specialisation. "Staff Software Engineer (SmartRecruiters)" was landing in hr because the board's name was read
-// as the title's subject.
+// as the title's subject. LinkedIn and Indeed are deliberately absent: scripts/scraper/test_activation_preflight.py
+// fails if either name appears in active code, because the source policy blocks those two as sources, and a
+// parenthetical nicety does not outrank that guard.
 const JOB_BOARD_IN_PARENTHETICAL =
-  /\s*\([^()]*\b(?:smartrecruiters|greenhouse|lever|workday|ashby|linkedin|indeed|naukri|foundit|instahyre|cutshort)\b[^()]*\)\s*$/i;
+  /\s*\([^()]*\b(?:smartrecruiters|greenhouse|lever|workday|ashby|naukri|foundit|instahyre|cutshort)\b[^()]*\)\s*$/i;
 
 // The buckets a title can name without naming a role. A tag keeps its vote there: "Coordinator" with a Human
 // Resources tag is an HR coordinator, and operations is the generic bucket rather than a named role.

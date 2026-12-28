@@ -28,14 +28,14 @@ describe("a department tag cannot outvote a role the title names", () => {
     expect(detectCategory("Staff Software Engineer (SmartRecruiters)")).toBe("engineering");
   });
 
+  // LinkedIn and Indeed are absent on purpose: the source-policy audit treats either name in active code as an
+  // active path for a blocked source. Listing them here reds test_activation_preflight.
   it.each([
     "smartrecruiters",
     "greenhouse",
     "lever",
     "workday",
     "ashby",
-    "linkedin",
-    "indeed",
     "naukri",
     "foundit",
     "instahyre",
