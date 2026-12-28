@@ -410,6 +410,41 @@ export function savedCountriesSplitArms(codes: string[], equalityOnly: boolean):
  * Null when the clause is a shape with no complement this can express, which the caller reads as "leave the rung as it
  * was" rather than as "exclude nothing in particular".
  */
+/**
+ * The saved-countries split, cut once more by eligibility membership.
+ *
+ * Why this exists (27 Dec 2026). The eligibility prefilter is an OR that carries
+ * remote_eligibility.eq.worldwide and a set of leading-wildcard location ILIKEs, and no index serves it, so a read
+ * that ANDs it onto the country arm cannot be driven from the country index and walks the table instead. It cannot
+ * simply be dropped either: it is applied BEFORE the LIMIT, so dropping it fills the window with ineligible rows and
+ * evicts eligible ones (measured on the production corpus: 1000 eligible rows in a 1000-row window with it, 808
+ * without, 192 ids differing each way and every lost row eligible).
+ *
+ * It CAN be split. The eligibility predicate carries an equality on each eligibility code, which makes the prefilter a
+ * tautology on the codes half of this in-list: on those rows, dropping it cannot change a row by construction rather
+ * than by sample. Only the remaining codes (the remote-anywhere sentinel, in practice) still need it. The two in-lists
+ * partition the one in-list, so a caller that merges the two reads gets exactly the rows the single read returned, and
+ * the large half is index-served.
+ *
+ * The two code sets come from different normalisers at the call site, so they are intersected here rather than assumed
+ * equal: a code present in one and not the other goes down the arm that keeps the prefilter, which costs speed and
+ * never rows. Null when the equality rule does not apply, or when either half would be empty - an empty in-list is not
+ * a partition, and the caller reads null as "keep the single arm".
+ */
+export function savedCountriesEligibilityArms(
+  codes: string[],
+  eligibilityCodes: readonly string[],
+  equalityOnly: boolean,
+): { codes: string[]; sentinels: string[] } | null {
+  const split = savedCountriesSplitArms(codes, equalityOnly);
+  if (!split) return null;
+  const eligible = new Set(eligibilityCodes.map((code) => (code || "").trim().toUpperCase()).filter(Boolean));
+  const codeArm = split.countryCodes.filter((code) => eligible.has(code.trim().toUpperCase()));
+  const sentinelArm = split.countryCodes.filter((code) => !eligible.has(code.trim().toUpperCase()));
+  if (codeArm.length === 0 || sentinelArm.length === 0) return null;
+  return { codes: codeArm, sentinels: sentinelArm };
+}
+
 export function explicitCountryExclusion(codes: string[], raw: string, equalityOnly: boolean): string | null {
   const picked = explicitCountryConstraint(codes, raw, equalityOnly);
   if (picked.kind === "eq") return `country_code.not.eq.${picked.code}`;

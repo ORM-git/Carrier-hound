@@ -69,7 +69,7 @@ import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, capJobsPerCompanyPage, capPageHolding, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesEligibilityArms, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
 import { mergePoolArms } from "@/lib/jobs/poolArms";
 import { schedulePoolFallback } from "@/lib/jobs/schedulePoolFallback";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
@@ -1686,19 +1686,19 @@ async function getHandler(
       // keeps the single or(), which the planner answers with a seq scan.
       const splitArms = countryArm ? savedCountriesSplitArms(savedCodes, equalityOnly) : null;
       if (splitArms) {
-        // 27 Dec 2026: the country arm is read as two disjoint equality arms when the eligibility prefilter is on.
-        // `eligibilityOrFilter` contains `country_code.eq.<c>` for every eligibility code, so on the codes half of
-        // this in-list the prefilter is a TAUTOLOGY - dropping it there cannot change a row by construction, not by
-        // sample - and only the sentinel half (XX, UNKNOWN, ALL, WW) still needs it. The two in-lists partition the
-        // one in-list, so their union is the same row set the single read returned, while the codes half is served
-        // by the country index in list order instead of being walked because of an OR no index can serve.
-        const codeMembership = (code: string) => eligibilityCodes.includes(code);
-        if (countryArm === "countryCodes") {
-          query = query.in("country_code", splitArms.countryCodes.filter(codeMembership));
-        } else if (countryArm === "countrySentinel") {
-          query = query.in("country_code", splitArms.countryCodes.filter((c) => !codeMembership(c)));
+        // 27 Dec 2026: the country arm can be read as two equality halves instead of one, so the eligibility prefilter
+        // is only asked for where it is not a tautology. The halves and the argument live in countries.ts beside the
+        // clause they split (savedCountriesEligibilityArms), because this route is not allowed to spell a country
+        // clause; here the arms are just what that helper hands back.
+        const eligibilityArms = countryArm === "countryCodes" || countryArm === "countrySentinel"
+          ? savedCountriesEligibilityArms(savedCodes, eligibilityCodes, equalityOnly)
+          : null;
+        if (countryArm === "countryCodes" && eligibilityArms) {
+          query = query.in("country_code", eligibilityArms.codes);
+        } else if (countryArm === "countrySentinel" && eligibilityArms) {
+          query = query.in("country_code", eligibilityArms.sentinels);
         } else {
-          query = countryArm === "country"
+          query = countryArm === "country" || countryArm === "countryCodes" || countryArm === "countrySentinel"
             ? query.in("country_code", splitArms.countryCodes)
             : query.or(splitArms.remoteClause);
         }
@@ -2588,14 +2588,15 @@ async function getHandler(
       // ones (measured: 1000 eligible in a 1000-row window with it, 808 without, 192 ids each way). It can be split:
       // on the saved codes the prefilter is a tautology, so those rows are read with no prefilter at all, and only
       // the sentinel codes keep it. Same rows, by construction, and the big half is index-served.
-      const countrySplitCodes = strictPoolArms && !eligibilityOmitted && isEligibilityActive && eligibilityCodes.length > 0
-        ? {
-            codes: strictPoolArms.countryCodes.filter((c) => eligibilityCodes.includes(c)),
-            sentinels: strictPoolArms.countryCodes.filter((c) => !eligibilityCodes.includes(c)),
-          }
+      // The halves come from countries.ts, which returns null when the split would not be a partition (an empty half,
+      // or the equality rule off), and the single arm is used then.
+      const countrySplit = strictPoolArms && !eligibilityOmitted && isEligibilityActive && eligibilityCodes.length > 0
+        ? savedCountriesEligibilityArms(
+            poolIntent.savedCountryCodes,
+            eligibilityCodes,
+            countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }),
+          )
         : null;
-      // A split with an empty half is not a partition: fall back to the single arm rather than send an empty in-list.
-      const countrySplit = countrySplitCodes && countrySplitCodes.codes.length > 0 && countrySplitCodes.sentinels.length > 0 ? countrySplitCodes : null;
       const readCountryArm = (postedAfter?: string) => {
         if (!countrySplit) return readArm("country", postedAfter);
         const armStart = Date.now();
