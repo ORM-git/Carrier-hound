@@ -1,6 +1,3 @@
-import dotenv from "dotenv";
-dotenv.config({ path: ".env.local" });
-
 async function runSecurityTests() {
   console.log("=================================================");
   console.log("AI SECURITY & SERVER-SIDE PROXY VERIFICATION");
@@ -9,7 +6,7 @@ async function runSecurityTests() {
   // Test 1: Check environment variables
   console.log("1. Checking Environment Variables:");
   const hasGroqKey = Boolean(process.env.GROQ_API_KEY);
-  const hasPublicGroqKey = Boolean(process.env.NEXT_PUBLIC_GROQ_API_KEY);
+  const hasPublicGroqKey = process.env.NEXT_PUBLIC_GROQ_API_KEY !== undefined;
   console.log(`- GROQ_API_KEY exists on server: ${hasGroqKey ? "YES" : "NO"}`);
   console.log(`- NEXT_PUBLIC_GROQ_API_KEY is absent: ${!hasPublicGroqKey ? "YES (CLEAN)" : "NO (LEAK)"}`);
 
@@ -35,7 +32,19 @@ async function runSecurityTests() {
 
   // Test 3: Test Netlify function simulation
   console.log("\n3. Testing Netlify function handler auth guard:");
-  const { handler } = await import("../netlify/functions/ai");
+  const { createHandler } = await import("../netlify/functions/ai");
+  const tokens: string[] = [];
+  const handler = createHandler({
+    checkSharedRateLimit: async () => ({ allowed: true, retryAfter: 0, currentCount: 1 }),
+    getSupabaseAdmin: () => ({
+      auth: {
+        async getUser(token: string) {
+          tokens.push(token);
+          return { data: { user: null }, error: new Error("Invalid token") };
+        },
+      },
+    }),
+  });
 
   // Call without Authorization header
   const resNoAuth = await handler({
@@ -45,6 +54,8 @@ async function runSecurityTests() {
   });
   console.log(`- No auth header rejected with HTTP 401: ${resNoAuth.statusCode === 401 ? "PASSED" : "FAILED"}`);
 
+  if (tokens.length) throw new Error("Missing authorization reached Supabase");
+
   // Call with invalid token
   const resBadToken = await handler({
     httpMethod: "POST",
@@ -53,8 +64,11 @@ async function runSecurityTests() {
   });
   console.log(`- Invalid Bearer token rejected with HTTP 401: ${resBadToken.statusCode === 401 ? "PASSED" : "FAILED"}`);
 
+  if (tokens.length !== 1 || tokens[0] !== "invalid_fake_token_xyz") {
+    throw new Error("Expected one lookup for the invalid Bearer token");
+  }
   if (resNoAuth.statusCode !== 401 || resBadToken.statusCode !== 401) {
-    console.error("FAIL: Auth guard did not return 401!");
+    console.error(`FAIL: Expected 401 for both requests, got ${resNoAuth.statusCode} and ${resBadToken.statusCode}.`);
     process.exit(1);
   }
 
