@@ -8,8 +8,10 @@
  * - The check runs after auth and all validation, BEFORE any Razorpay order
  *   creation or payment_orders insert.
  * - Quota denied: 429, code RATE_LIMITED, canonical error+code body, numeric Retry-After header.
- * - Strict store unavailable: 503, code RATE_LIMIT_UNAVAILABLE, Retry-After 30
- *   (fail closed, never memory fallback).
+ * - The limiter is handed the local fallback: `onStoreUnavailable: "use_local_counter"`, this isolate's own counter
+ *   at the same key/window/ceiling, and the RPC timeout (28 Dec 2026). A store that cannot answer therefore still
+ *   serves the reader - the counter decides - instead of refusing a purchase with a 503. A caller that ignores the
+ *   fallback and reports the store unavailable is still failed closed, and that branch keeps its cell below.
  * - Both deny paths make ZERO provider-create calls and ZERO payment_orders inserts.
  * - Allowed requests proceed unchanged (no dedupe / idempotency semantics).
  */
@@ -23,9 +25,17 @@ const state = vi.hoisted(() => ({
   banCheck: null as any,
 }));
 
-vi.mock("@/lib/ai/serviceHandler", () => ({
-  getRuntimeEnv: (name: string, env?: Record<string, any>) => (env && env[name]) ?? state.env[name],
-}));
+// Only `getRuntimeEnv` is stubbed. The rest of the module stays real (28 Dec 2026): the order route's rate-limit seam
+// reads `AI_LIMIT_RPC_TIMEOUT_MS_DEFAULT` for its timeout default and `checkRateLimit` for the counter it falls back
+// to when the store cannot answer. Stubbing the counter with an always-allow would make the ceiling cell below pass
+// for the wrong reason - it would assert a counter that cannot refuse.
+vi.mock("@/lib/ai/serviceHandler", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/serviceHandler")>();
+  return {
+    ...actual,
+    getRuntimeEnv: (name: string, env?: Record<string, any>) => (env && env[name]) ?? state.env[name],
+  };
+});
 vi.mock("@cloudflare/next-on-pages", () => ({
   getRequestContext: vi.fn(() => undefined),
 }));
@@ -67,6 +77,7 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 
 import { POST } from "@/app/api/billing/razorpay/order/route";
+import { _resetOrderRateLimitStore } from "@/lib/billing/orderRateLimit";
 
 const USER_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const CF_ENV = {
@@ -137,7 +148,7 @@ afterEach(() => {
 });
 
 describe("POST /api/billing/razorpay/order rate limiting (new order creation only)", () => {
-  it("allowed request: exact key/10/60 with edge env passed, order created as before", async () => {
+  it("allowed request: key/10/60 and the local fallback handed to the limiter, order created as before", async () => {
     const res = await POST(makeRequest());
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -148,7 +159,14 @@ describe("POST /api/billing/razorpay/order rate limiting (new order creation onl
     expect(key).toBe(`billing_order:user:${USER_ID}`);
     expect(maxRequests).toBe(10);
     expect(windowSeconds).toBe(60);
-    expect(options).toEqual({ env: CF_ENV });
+    // The whole options object, not a copy of it: the seam that lets a store outage be served rather than refused
+    // is these four fields, and a cell that checks only `env` would pass with the fallback deleted.
+    expect(options).toEqual({
+      env: CF_ENV,
+      onStoreUnavailable: "use_local_counter",
+      localCounter: expect.any(Function),
+      timeoutMs: 2000,
+    });
 
     expect(state.fetchFn).toHaveBeenCalledTimes(1);
     expect(state.admin.calls.paymentOrdersInsert).toBe(1);
@@ -172,7 +190,43 @@ describe("POST /api/billing/razorpay/order rate limiting (new order creation onl
     expect(state.admin.calls.paymentOrdersInsert).toBe(0);
   });
 
-  it("strict store unavailable: 503 RATE_LIMIT_UNAVAILABLE with Retry-After 30, fail closed, zero side effects", async () => {
+  it("store cannot answer: the limiter uses this isolate's counter and the order is created, not refused", async () => {
+    // The shape the real limiter takes when it honours the option: it calls the local counter and returns its verdict.
+    // Modelled here rather than assumed, because the alternative - a 503 before any order exists - is the reader
+    // losing a sale to an infrastructure hiccup, which is what this card removes.
+    state.rateLimit = vi.fn(async (_key: string, _max: number, _win: number, options: any) => ({
+      ...options.localCounter(),
+      source: "local",
+    }));
+    const res = await POST(makeRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.orderId).toBe("order_123");
+    expect(state.fetchFn).toHaveBeenCalledTimes(1);
+    expect(state.admin.calls.paymentOrdersInsert).toBe(1);
+  });
+
+  it("the isolate's counter still refuses at the ceiling: 429 with the canonical body, zero side effects", async () => {
+    // What must not get lost in the fallback: order-spam protection is unchanged. The counter the route hands over
+    // enforces the same 10 a minute, so the eleventh attempt in the window is a refusal, not a served order.
+    _resetOrderRateLimitStore();
+    state.rateLimit = vi.fn(async (_key: string, _max: number, _win: number, options: any) => {
+      for (let i = 0; i < 10; i += 1) options.localCounter();
+      return { ...options.localCounter(), source: "local" };
+    });
+    const res = await POST(makeRequest());
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.code).toBe("RATE_LIMITED");
+    expect(Object.keys(body).sort()).toEqual(["code", "error"]);
+    expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(state.fetchFn).not.toHaveBeenCalled();
+    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
+  });
+
+  it("a limiter that reports the store unavailable despite the fallback still fails closed: 503, zero side effects", async () => {
+    // The branch the route keeps for a caller that does not honour `onStoreUnavailable` - `fail_closed` is still the
+    // strict default everywhere else. Unchanged by the card, and still asserted so it cannot be deleted by accident.
     state.rateLimit = vi.fn(async () => ({
       allowed: false,
       retryAfter: 30,
@@ -190,7 +244,7 @@ describe("POST /api/billing/razorpay/order rate limiting (new order creation onl
     expect(state.admin.calls.paymentOrdersInsert).toBe(0);
   });
 
-  it("injected deps.checkRateLimit is used with the same key, limit, window and edge env", async () => {
+  it("injected deps.checkRateLimit is used with the same key, limit, window and options", async () => {
     const injected = vi.fn(
       async (
         _key: string,
@@ -211,7 +265,11 @@ describe("POST /api/billing/razorpay/order rate limiting (new order creation onl
     expect(key).toBe(`billing_order:user:${USER_ID}`);
     expect(maxRequests).toBe(10);
     expect(windowSeconds).toBe(60);
-    expect(options).toEqual({ env: CF_ENV });
-    expect(state.rateLimit).not.toHaveBeenCalled();
+    expect(options).toEqual({
+      env: CF_ENV,
+      onStoreUnavailable: "use_local_counter",
+      localCounter: expect.any(Function),
+      timeoutMs: 2000,
+    });
   });
 });

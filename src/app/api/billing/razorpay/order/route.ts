@@ -8,6 +8,7 @@ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+import { ORDER_LIMIT, orderRateLimitOptions } from "@/lib/billing/orderRateLimit";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
 import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "@/lib/billing/offers";
 import { validatePromoForOrder } from "@/lib/billing/promoCodes";
@@ -437,10 +438,15 @@ export async function POST(req: Request) {
     // Runs after auth and all validation, BEFORE any Razorpay order creation or
     // payment_orders insert. No dedupe/idempotency semantics: allowed requests proceed
     // exactly as before.
+    // A slow store must not refuse a purchase (28 Dec 2026). This call was strict with no budget and no fallback, so a
+    // store that missed its 250 ms budget answered 503 RATE_LIMIT_UNAVAILABLE - before any Razorpay order existed - and
+    // the reader's payment page was broken by a limiter they never reached. Same fix shape as /api/ai (d19a20f8d):
+    // the isolate's own counter decides while the store cannot answer, at the same window and ceiling, so order-spam
+    // protection is unchanged and its refusal is still a 429. `fail_closed` stays the default for every strict caller
+    // that does not opt in, which is what the cell beside this one pins.
+    const orderLimitKey = `billing_order:user:${user.id}`;
     const rateLimitChecker = deps.checkRateLimit || checkSharedRateLimitStrict;
-    const orderRateLimit = await rateLimitChecker(`billing_order:user:${user.id}`, 10, 60, {
-      env: cfEnv,
-    });
+    const orderRateLimit = await rateLimitChecker(orderLimitKey, ORDER_LIMIT.maxRequests, ORDER_LIMIT.windowSeconds, orderRateLimitOptions(cfEnv, orderLimitKey));
     if (!orderRateLimit.allowed) {
       if (orderRateLimit.source === "unavailable") {
         log.error("Order rate limit store unavailable; failing closed");
