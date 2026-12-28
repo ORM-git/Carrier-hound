@@ -2,8 +2,10 @@ name: enrich-worker
 
 # Runs the model pass over the queue. Cron every 30 minutes, and the queue lives in the database, so a run that
 # stops resumes where it left off rather than starting over.
-# SCHEDULE PAUSED 24 Dec 2026 (owner's decision, main agent). The pass is not deleted and the job is unchanged: only
-# the cron is removed, so this file still runs on demand through workflow_dispatch below.
+# SCHEDULE RESTORED 28 Dec 2026 (owner's decision, main agent). It was paused 24 Dec for the reasons below, which
+# still stand and are recorded rather than resolved: the pass produces about 25 usable rows a day against a free tier
+# that cannot keep up with arrivals. Restoring the schedule means the free budget is spent rather than idle; it does
+# not make the pass keep up. The job itself is unchanged.
 #
 # Why: measured over its life it produces about 25 usable rows a day, not the 400-1,000 it was built for - 34% of its
 # attempts validate - and nothing in the site reads its output yet. It shares a Groq organisation with resume parsing
@@ -17,6 +19,8 @@ name: enrich-worker
 #   schedule:
 #     - cron: "*/30 * * * *"
 on:
+  schedule:
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       limit:
