@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_MAX_ROWS_PER_RESPONSE, MAX_EXPIRY_ROWS_PER_RUN, runJobCleanup } from "../../../scripts/cleanup";
+import { API_MAX_ROWS_PER_RESPONSE, EXPIRY_PAGE_SIZE, runJobCleanup } from "../../../scripts/cleanup";
 
 /**
  * A capped response is not the end of the set.
@@ -76,8 +76,9 @@ describe("the expiry read's response ceiling", () => {
     const { supabase, asked } = fakeRpcClient(preservedRows(API_MAX_ROWS_PER_RESPONSE));
     const result = await runJobCleanup(supabase, { dryRun: false, skipUnseenCheck: false });
 
-    // The read asked for the run's own bound; the API is what limits the answer.
-    expect(asked[0].args.p_limit).toBe(MAX_EXPIRY_ROWS_PER_RUN);
+    // The read asks for one page, not for the run's bound: the walk pages the function now, so p_limit is the page size
+    // and the loop is what reaches the bound. The API cap still limits the answer inside that request.
+    expect(asked[0].args.p_limit).toBe(EXPIRY_PAGE_SIZE);
     expect(result.expiryReadSource).toBe("function");
     // A full page at the cap is a cut-off response, so the run is truncated and says so.
     expect(result.truncated).toBe(true);

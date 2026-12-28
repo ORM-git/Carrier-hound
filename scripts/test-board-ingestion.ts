@@ -153,6 +153,9 @@ export function createMockSupabase(
           filterIs = { field, value };
           return queryBuilder;
         },
+        // The cleanup read's dated phase asks for `last_seen_at is not null`. The builder has to answer the method
+        // before the read can get past its first phase at all.
+        not: () => queryBuilder,
         order: () => queryBuilder,
         range: (from: number, to: number) => Promise.resolve({ data: applyJobFilters().slice(from, to + 1), error: null }),
         limit: (n: number) => Promise.resolve({ data: applyJobFilters().slice(0, n), error: null }),

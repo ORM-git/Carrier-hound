@@ -427,6 +427,9 @@ async function runTests() {
             const page: any = {
               order: () => page,
               is: () => page,
+              // The dated phase of the cleanup read asks for `last_seen_at is not null`; the fake answers the same
+              // rows to both phases, and this is the method it needs to answer at all.
+              not: () => page,
               gt: () => page,
               or: () => page,
               limit: async () => ({ data: mockJobs, error: null }),

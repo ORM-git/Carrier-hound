@@ -481,6 +481,7 @@ async function main() {
           neq: () => c,
           in: () => c,
           is: () => c,
+          not: () => c,
           order: () => c,
           limit: () => c,
           range: () => c,
@@ -529,7 +530,7 @@ async function main() {
       from: () => {
         const c: any = {
           select: () => c, eq: () => c, or: () => c, lt: () => c, gt: () => c, gte: () => c, lte: () => c, neq: () => c,
-          is: () => c, order: () => c, limit: () => c, range: () => c, in: () => c,
+          is: () => c, not: () => c, order: () => c, limit: () => c, range: () => c, in: () => c,
           then: (resolve: any) => resolve({ data: [], error: null, count: 0 }),
         };
         return c;
