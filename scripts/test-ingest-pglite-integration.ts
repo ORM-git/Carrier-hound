@@ -416,6 +416,7 @@ function parent() {
     const none = { title: T, body: LONG };
     const cases: Array<[string, NonNullable<Scenario['postings']>[number], null | { list: string[]; years: number | null; from: number }]> = [
       ['a stub on a long stored body', { ...was, text: T, descriptionPlain: STUB }, null],
+      ['a stub with no requirements on a long stored body', { ...was, text: T, descriptionPlain: 'Apply now.' }, null],
       ['a stub on a long stored body with no stored values', { ...none, text: T, descriptionPlain: STUB }, null],
       ['no body in the visit', { ...was, text: T }, null],
       ['the same long body on values from a stub', { ...stubWas, body: LONG, text: T, descriptionPlain: LONG }, null],
@@ -441,14 +442,21 @@ function parent() {
       const v = after.scoring_inputs;
       check(`${name}: ${label}: scoring_inputs is the text's own`, same(sorted(v?.skills), sorted(want.list)) && v.requiredYearsMin === want.years && v.from === want.from, v);
       for (const col of ['skills', 'top_keywords']) check(`${name}: ${label}: ${col} is the text's own`, same(sorted(after[col]), sorted(want.list)), after[col]);
-      check(`${name}: ${label}: the row holds the longer body`, r.out.bodies[after.id]?.length === want.from, r.out.bodies[after.id]?.length);
+      check(`${name}: ${label}: the row holds the expected body`, r.out.bodies[after.id]?.length === want.from, r.out.bodies[after.id]?.length);
     });
+    // Row 492: put a first visit in the same batch as the stubs and richer revisits.
+    // Only the original cases are seeded, so all three values on the last row must come from this visit.
+    const visits: typeof cases = [...cases,
+      ['first visit', { text: T, descriptionPlain: LONG }, { list: ['Python', 'SQL', 'AWS'], years: 5, from: 1400 }],
+    ];
     for (const bulk of [false, true]) {
-      sc = { name: bulk ? 'P8 body-derived columns, bulk update function' : 'P7 body-derived columns, one by one', variant: 'canonical', jobs: cases.length, existing: cases.length, datedEvery: 1, bulk, postings: cases.map((c) => c[1]) };
+      sc = { name: bulk ? 'P8 body-derived columns, bulk update function' : 'P7 body-derived columns, one by one', variant: 'canonical', jobs: visits.length, existing: cases.length, datedEvery: 1, bulk, postings: visits.map((c) => c[1]) };
       r = run(sc);
-      check(`${sc.name}: exit 0, every row written by the ${bulk ? 'bulk call' : 'one-by-one update'}`, r.out.code === 0
+      check(`${sc.name}: exit 0, every existing row written by the ${bulk ? 'bulk call' : 'one-by-one update'}`, r.out.code === 0
         && r.out.shimLog.some((l: ShimEntry) => l.table === 'rpc/jobs_apply_updates' && l.rows === cases.length) === bulk, r.log);
-      body475(sc.name, cases);
+      check(`${sc.name}: first visit writes scoring inputs in the insert`, r.out.scoringWrites.some(
+        (w: any) => w.method === 'POST' && w.key === sjid(cases.length) && w.value?.from === LONG.length));
+      body475(sc.name, visits);
     }
     sc = { name: 'P9 body-derived columns, the stored body read fails', variant: 'canonical', jobs: 1, existing: 1, datedEvery: 1, bodyReadFail: true, postings: [cases[0][1]] };
     r = run(sc);
