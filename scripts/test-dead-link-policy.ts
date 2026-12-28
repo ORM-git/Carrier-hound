@@ -14,9 +14,10 @@
  */
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { decideLinkAction, planExpiries, safetyVerdict } from './lib/deadLinkPolicy';
+import { decideLinkAction, planExpiries, passVerdict, safetyVerdict } from './lib/deadLinkPolicy';
 import { applyExpiries } from './expire-dead-links';
 import type { Category } from './lib/apply-link-checker';
 
@@ -120,7 +121,71 @@ const row = (id: string, category: Category) => ({ id, company: 'Co', title: 'En
     const returnAt = src.indexOf('if (!args.apply) {');
     const callAt = src.indexOf('await applyExpiries(');
     check('applyExpiries is only reached after the dry-run return', returnAt > 0 && callAt > returnAt, { returnAt, callAt });
-    check('the safety share is enforced before any write', src.indexOf('safetyVerdict(') < callAt);
+    check('the guard is enforced before any write', src.indexOf('passVerdict(') > 0 && src.indexOf('passVerdict(') < callAt);
+  }
+
+  // 7. The two-arm guard (28 Dec 2026). One share was asked to catch a broken checker AND stop a mass delete; against
+  //    the stale cohort the pass deliberately reads, 5% can never be met, so it stopped the correction instead of the
+  //    accident. The control arm measures the checker, the stale arm is bounded by a ceiling.
+  check('a control sample over 5% stops the run', passVerdict({ controlExpire: 3, controlRead: 50, staleExpire: 100, staleRead: 500 }).allowed === false,
+    passVerdict({ controlExpire: 3, controlRead: 50, staleExpire: 100, staleRead: 500 }));
+  check('and says which arm stopped it', passVerdict({ controlExpire: 3, controlRead: 50, staleExpire: 100, staleRead: 500 }).stop === 'control',
+    passVerdict({ controlExpire: 3, controlRead: 50, staleExpire: 100, staleRead: 500 }));
+  check('a control sample exactly at 5% is inside the share', passVerdict({ controlExpire: 2, controlRead: 40, staleExpire: 100, staleRead: 500 }).allowed === true,
+    passVerdict({ controlExpire: 2, controlRead: 40, staleExpire: 100, staleRead: 500 }));
+  check('a clean control lets a 20% stale cohort write', passVerdict({ controlExpire: 0, controlRead: 50, staleExpire: 100, staleRead: 500 }).allowed === true,
+    passVerdict({ controlExpire: 0, controlRead: 50, staleExpire: 100, staleRead: 500 }));
+  check('a stale cohort over the 40% ceiling stops the run', passVerdict({ controlExpire: 0, controlRead: 50, staleExpire: 205, staleRead: 500 }).allowed === false,
+    passVerdict({ controlExpire: 0, controlRead: 50, staleExpire: 205, staleRead: 500 }));
+  check('and says the ceiling stopped it', passVerdict({ controlExpire: 0, controlRead: 50, staleExpire: 205, staleRead: 500 }).stop === 'cap');
+  check('no control sample stops the run', passVerdict({ controlExpire: 0, controlRead: 0, staleExpire: 1, staleRead: 500 }).allowed === false);
+  check('and never reads as a pass', passVerdict({ controlExpire: 0, controlRead: 0, staleExpire: 0, staleRead: 500 }).stop === 'control');
+
+  // 8. End to end through the CLI, both arms. A raised share plus a write-first ordering would be the worst of both;
+  //    these two cells prove the verdict is reached before any write and that each arm decides on its own population.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dead-link-'));
+    const build = (name: string, stale: { dead: number; alive: number }, control: { dead: number; alive: number }) => {
+      const jobs: any[] = [];
+      const controlRows: any[] = [];
+      const responses: Record<string, { status: number }> = {};
+      const dns: Record<string, string> = {};
+      const mk = (prefix: string, i: number, dead: boolean) => {
+        const url = `https://${prefix}${i}.example/jobs/${i}`;
+        dns[`${prefix}${i}.example`] = '93.184.216.34';
+        responses[`HEAD ${url}`] = { status: dead ? 404 : 200 };
+        return { id: `${prefix}${i}`, title: 'Role', company: 'Co', apply_url: url, source: 'htmllist',
+          last_seen_at: '2026-12-01T00:00:00Z', posted_at: null, first_seen_at: null };
+      };
+      for (let i = 0; i < stale.dead; i++) jobs.push(mk('s', i, true));
+      for (let i = 0; i < stale.alive; i++) jobs.push(mk('s', stale.dead + i, false));
+      for (let i = 0; i < control.dead; i++) controlRows.push(mk('c', i, true));
+      for (let i = 0; i < control.alive; i++) controlRows.push(mk('c', control.dead + i, false));
+      const file = path.join(dir, `${name}.json`);
+      fs.writeFileSync(file, JSON.stringify({ dns, responses, jobs, control: controlRows }, null, 2));
+      return file;
+    };
+    const run = (file: string, apply: boolean) => {
+      const args = ['tsx', path.join(__dirname, 'expire-dead-links.ts'), '--fixture', file];
+      if (apply) args.push('--apply');
+      const res = spawnSync('npx', args, { encoding: 'utf8', env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '' } });
+      return { status: res.status, out: `${res.stdout}${res.stderr}`, stdout: res.stdout ?? '' };
+    };
+
+    // A clean control with a stale cohort at 20%: the guard must now let it through to the write path.
+    const allowed = run(build('stale20', { dead: 10, alive: 40 }, { dead: 0, alive: 50 }), true);
+    check('a clean control lets a 20% stale cohort reach the write path', /Safety:\s+ALLOWED/.test(allowed.stdout), allowed.stdout.slice(-500));
+    check('and it is not refused by the guard', !/refusing to write/.test(allowed.out), allowed.out.slice(-400));
+
+    // A control sample over 5%: the whole run must stop, and stop before writing anything.
+    const stopped = run(build('controlbreach', { dead: 10, alive: 40 }, { dead: 5, alive: 45 }), true);
+    check('a control sample over 5% stops the run', stopped.status === 3, { status: stopped.status, tail: stopped.out.slice(-400) });
+    check('and says it refused to write', /refusing to write/.test(stopped.out), stopped.out.slice(-400));
+    check('and writes nothing', !/Expired \d+ row/.test(stopped.out), stopped.out.slice(-400));
+
+    // A stale cohort over the ceiling: stop and say so, even with a clean control.
+    const capped = run(build('stale45', { dead: 45, alive: 55 }, { dead: 0, alive: 50 }), true);
+    check('a stale cohort over the ceiling stops the run', capped.status === 3 && /ceiling/.test(capped.out), { status: capped.status, tail: capped.out.slice(-300) });
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
