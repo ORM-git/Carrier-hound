@@ -124,7 +124,21 @@ export default function FeedDegradedNotice({
       </div>
     );
   }
-  if (reason === "budget" || reason === "ladder" || reason === "deadline") {
+  // The timeout family (29 Dec 2026, the degraded-with-rows row). These reasons reach this component now that the
+  // service raises the notice for them, and they are the same fact to a reader as a spent budget: the search stopped at
+  // what it had found. Without them they would fall through to the default sentence and claim the list is WIDER than the
+  // reader's filters, which is the opposite of a list that stopped short.
+  const stoppedShort =
+    reason === "budget" ||
+    reason === "ladder" ||
+    reason === "deadline" ||
+    reason === "query-timeout" ||
+    reason === "continuation-timeout" ||
+    reason === "handler-deadline" ||
+    reason === "wrapper-deadline" ||
+    reason === "deadline-read-timeout" ||
+    reason === "rung-unavailable";
+  if (stoppedShort) {
     // The search route's own cuts (24 Dec): the reader's filters are intact and the list stopped early, so the honest
     // sentence is about the page, not about a wider list. "Wider than your filters" is false here and was the only
     // sentence a partial page could have reached before this branch existed. Three reasons, two sentences: a handler
