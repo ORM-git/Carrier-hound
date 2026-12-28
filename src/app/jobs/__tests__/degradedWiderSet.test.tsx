@@ -189,9 +189,8 @@ describe("a degraded feed answer that carries rows", () => {
   });
 
   // The one numberless wider set left is the emergency deadline read: it answers without the reader's answers, so
-  // nothing was scored. A reader with no scorable resume now sees the preview number in that slot (owner, 28 Dec:
-  // "jahan wo preview score b udhar dikhana"), labelled PREVIEW SCORE with his line under it - it is still not a score
-  // presented as theirs, and still never 0.
+  // nothing was scored. That row shows the explicit unavailable state, never the add-a-resume prompt, because a resume
+  // cannot change a list that was never ranked against the reader.
   it("says so honestly, never 0 and never a prompt, when a wider set carries no number", async () => {
     // Owner, 13 Dec, verbatim: "Score dikhaoo sabka dikhao ... only 3 dikhao overall jitna ata he and baki 3 jisme
     // jyada hoane". The unavailable tile and the add-a-resume prompt are both gone: a row the server could not score
@@ -204,11 +203,15 @@ describe("a degraded feed answer that carries rows", () => {
     await flush();
 
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
-    // Owner, 13 Dec: the card never prints 0, and never a score it cannot stand behind.
+    // Owner, 13 Dec: the card never prints 0, and never a prompt. A row nobody scored gets the honest sentence.
     expect(document.body.textContent).not.toContain("0%");
-    // Owner, 28 Dec 2026: the slot carries the preview number, and says so.
-    expect(screen.queryAllByTestId("card-score-preview").length).toBeGreaterThan(0);
-    expect(document.body.textContent).toContain("PREVIEW SCORE");
+    expect(screen.queryAllByTestId("card-score-unavailable").length).toBeGreaterThan(0);
+    // Duet, 28 Dec 2026: the preview number belongs to a Free reader's empty slot. `showPreviewScore` carries `!isPro`,
+    // and this cell's reader is a Pro account, so the preview must be absent here rather than present.
+    expect(screen.queryAllByTestId("card-score-preview").length).toBe(0);
+    expect(document.body.textContent).not.toContain("PREVIEW SCORE");
+    // Duet: the owner's "Pro keeps the upload link" is pinned on this path too.
+    expect(document.querySelector('a[href="/resume"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("Scored on your preferences");
     expect(document.body.textContent).not.toContain("+Score");
   });
