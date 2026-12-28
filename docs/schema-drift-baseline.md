@@ -251,3 +251,13 @@ that turned out to be stale.
   weeks. `public.analyze_after_ingest()` shows 23 calls at a 6,003ms mean in `pg_stat_statements` over the window from
   24 Dec 00:40:38Z, and `scripts/ingest.ts` skips the call with a warning when the function is absent, so 23 calls is
   proof of presence rather than of a caller that tolerated absence. Corrected 26 Dec 2026.
+
+## 28 Dec 2026: a column, not a table
+
+`20261228c_ingest_runs_completed_boards.sql` adds **`ingest_runs.completed_boards`** - one nullable JSONB column on a
+table that already exists. It creates no table and no view, so the uncovered-table guard count stays at **87** and no
+`table:` line is added here.
+
+This is recorded so the next reader does not have to open the migration to learn why the inventory did not move. A
+column does not enter this file; a table does. If a later migration gives this column a companion table, that table
+belongs in the inventory above with its owning file.
