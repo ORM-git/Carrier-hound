@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from scripts.scraper import ingest_report
 
@@ -101,6 +106,63 @@ class FailureHeadingTests(unittest.TestCase):
         overall, _ = ingest_report.aggregate(
             [summary, ingest_report.cohort_summary(None, "0", "non-workday")], ["workday", "non-workday"])
         self.assertEqual(overall, "failed")
+
+    def test_a_deferral_only_run_is_not_a_failed_workflow(self):
+        # Checklist row 555, python-ingest run 245. The workday cohort selected 74 boards, attempted the four that were
+        # out of cooldown, got HTTP 429 on all four with no Retry-After, deferred the other 70 and wrote nothing - by
+        # design - and its guard exited 3. The record layer already said `warning`; only the workflow said "failed",
+        # the same red as a crash.
+        workday = ingest_report.cohort_summary(NOOP, "3", "workday")
+        clean = ingest_report.cohort_summary(
+            workday_report("", failed=[], persisted={"inserted": 12, "updated": 28, "unchanged": 0}), "0", "non-workday")
+        overall, table = ingest_report.aggregate([workday, clean], ["workday", "non-workday"])
+        self.assertEqual(overall, "deferred")
+        # Distinct from ok on purpose: nothing may read this as a completed run that wrote something.
+        self.assertNotEqual(overall, "ok")
+        self.assertIn("| workday | deferred_noop |", table)
+        self.assertIn("Deferred no-op: workday", table)
+        self.assertIn("Nothing failed and nothing was written.", table)
+
+    def test_a_deferral_does_not_mask_a_real_failure(self):
+        # The other half of the contract: a cohort that attempted boards and failed keeps the run red, whether or not
+        # another cohort deferred.
+        deferred = ingest_report.cohort_summary(NOOP, "3", "workday")
+        failed_non_workday = ingest_report.cohort_summary(ISOLATED, "1", "non-workday")
+        self.assertEqual(ingest_report.aggregate([deferred, failed_non_workday], ["workday", "non-workday"])[0], "failed")
+        ok_non_workday = ingest_report.cohort_summary(
+            workday_report("", failed=[], persisted={"inserted": 1, "updated": 0, "unchanged": 0}), "0", "non-workday")
+        # a deferral beside a clean cohort is the green case ...
+        self.assertEqual(ingest_report.aggregate([deferred, ok_non_workday], ["workday", "non-workday"])[0], "deferred")
+        # ... and a real failure beside a clean cohort is still red, deferral or not
+        failed_workday = ingest_report.cohort_summary(ISOLATED, "1", "workday")
+        self.assertEqual(ingest_report.aggregate([ok_non_workday, failed_workday], ["non-workday", "workday"])[0], "degraded")
+
+    def test_the_aggregate_exit_code_separates_a_deferral_from_a_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            deferral = ingest_report.cohort_summary(NOOP, "3", "workday")
+            clean = ingest_report.cohort_summary(
+                workday_report("", failed=[], persisted={"inserted": 1, "updated": 0, "unchanged": 0}), "0", "non-workday")
+            for summary in (deferral, clean):
+                Path(d, f"python-ingest-summary-{summary['cohort']}.json").write_text(json.dumps(summary), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ingest_report.main(["aggregate", "--dir", d, "--expect", "workday,non-workday"]), 0)
+                # and the same directory still fails when a cohort genuinely fails
+                broken = ingest_report.cohort_summary(ISOLATED, "1", "workday")
+                Path(d, "python-ingest-summary-workday.json").write_text(json.dumps(broken), encoding="utf-8")
+                self.assertEqual(ingest_report.main(["aggregate", "--dir", d, "--expect", "workday,non-workday"]), 1)
+
+    def test_the_workflow_renders_the_guard_exit_three_as_a_deferral(self):
+        # The guard keeps its exit 3 and its message; what changes is the status the workflow renders it as. Until the
+        # workflow half lands this cell is red on purpose - the aggregate alone cannot make the run green while the
+        # step that calls the cohort still exits 3.
+        workflow = Path(".github/workflows/python-ingest.yml").read_text(encoding="utf-8")
+        self.assertIn("code=$?", workflow)
+        self.assertIn('if [ "$code" -eq 3 ]', workflow)
+        # The notice is the unique half: `exit 0` appears elsewhere in a 300-line workflow, so asserting on it would
+        # pass with the deferral branch deleted - the same failure mode as every other check today that asserted the
+        # thing it wanted rather than the thing the code does.
+        self.assertIn("::notice title=Deferred no-op::", workflow)
+        self.assertNotIn("exit 3", workflow.split('if [ "$code" -eq 3 ]')[1].split("exit $code")[0])
 
     def test_exit_codes_and_clean_success_keep_their_status(self):
         clean = workday_report("", failed=[], persisted={"inserted": 12, "updated": 28, "unchanged": 0})

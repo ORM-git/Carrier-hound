@@ -293,6 +293,16 @@ jobs:
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           # stderr carries only the runner's own (redacted) messages / tracebacks
           tail -n 40 "reports/python-ingest-$COHORT-stderr.log"
+          # A deferral-only Workday fire is the guard doing its job, not a failure: every selected board was still
+          # inside its persisted cooldown, so nothing was eligible to fetch and nothing could be written. The
+          # runner's guard is untouched and still exits 3, and exit_code=3 still reaches the job outputs and the
+          # report - but the job is green with a notice, because a false red here is indistinguishable from a
+          # crash and trains everyone to ignore the one signal that means real ingest failure. Every other code,
+          # including a cohort that attempted boards and failed, passes through unchanged.
+          if [ "$code" -eq 3 ]; then
+            echo "::notice title=Deferred no-op::$COHORT deferred every selected board to its cooldown; nothing was fetched and nothing was written. Not a failure."
+            exit 0
+          fi
           exit $code
 
       - name: Workday rate-limit report (reporting only)

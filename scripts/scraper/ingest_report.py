@@ -5,7 +5,8 @@ Per-cohort ingestion reports and the honest aggregate (stdlib only, so CI needs 
     python -m scripts.scraper.ingest_report aggregate --dir reports --expect non-workday,workday
 
 A cohort is "ok" only when the runner exited 0 with a parseable report. The aggregate is "ok" only when
-every expected cohort is ok; a missing report counts as failed, never as zero. Fetched jobs are not newly
+every expected cohort is ok or a deferral no-op (which is reported as `deferred`, never as `ok`); a missing report
+counts as failed, never as zero. Fetched jobs are not newly
 added jobs: only persisted counts from a write run are confirmed writes, dry runs report projections.
 """
 
@@ -244,9 +245,30 @@ def aggregate(summaries: list[dict[str, Any]], expected: list[str]) -> tuple[str
     by_cohort = {s["cohort"]: s for s in summaries}
     states = {c: (by_cohort[c]["status"] if c in by_cohort else "missing") for c in expected}
     ok = [c for c, st in states.items() if st == "ok"]
-    overall = "ok" if len(ok) == len(expected) else ("degraded" if ok else "failed")
+    # A cohort that withheld its writes because nothing was eligible is not a failure (28 Dec 2026, checklist row 555).
+    #
+    # python-ingest run 245: the workday cohort selected 74 boards, attempted the four that were out of cooldown, got
+    # HTTP 429 on all four with no Retry-After, deferred the other 70, wrote nothing - as designed - and its guard
+    # exited 3. The record layer said `warning` and the four boards were named; the workflow said "failed", the same
+    # red as a crash, so the light that has to mean "the ingest is broken" was lit by a night the ingest worked.
+    #
+    # `deferred_noop` therefore stops counting as a failure here, and stays distinct from `ok`: the table still says
+    # `deferred_noop` for the cohort, the heading still says DEFERRED_NOOP, and the annotation is still a warning. What
+    # changes is that it no longer paints the run red. A cohort that genuinely failed - attempted boards, non-429
+    # errors, truncated output, a missing report - is still a failure and still red.
+    deferred = [c for c, st in states.items() if st == "deferred_noop"]
+    failed = [c for c, st in states.items() if st not in ("ok", "deferred_noop")]
+    if failed:
+        overall = "degraded" if ok else "failed"
+    elif deferred:
+        overall = "deferred"
+    else:
+        overall = "ok"
     lines = [f"## Python ingestion overall: {overall.upper()}", "", "| cohort | result |", "|---|---|"]
     lines += [f"| {c} | {st} |" for c, st in states.items()]
+    if deferred:
+        lines += ["", f"Deferred no-op: {', '.join(deferred)} withheld every write because no board was eligible. "
+                      "Nothing failed and nothing was written."]
     return overall, "\n".join(lines)
 
 
@@ -292,7 +314,8 @@ def main(argv: list[str] | None = None) -> int:
     expected = [x for x in args.expect.split(",") if x]
     overall, text = aggregate(summaries, expected)
     _write_summary(text)
-    return 0 if overall == "ok" else 1
+    # `deferred` is green on purpose: a deferral-only run is the cohort behaving as designed, not a broken ingest.
+    return 0 if overall in ("ok", "deferred") else 1
 
 
 if __name__ == "__main__":
