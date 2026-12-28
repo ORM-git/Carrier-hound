@@ -10,6 +10,7 @@
 --            The earlier revision said NOT APPLIED and was true when it was written:
 --            the file was applied afterwards and recorded in public.schema_migrations
 --            under that sha. The only thing wrong here was the header.
+--            Recorded with: node scripts/record-migration.cjs 20261106a_data_retention
 -- Covers:    audit rows DB#4 (retention enforcement), DB#5 (purge jobs for
 --            log tables); the 90-day webhook_events cleanup that previously
 --            existed only as a comment in 20261019_webhook_events.sql.

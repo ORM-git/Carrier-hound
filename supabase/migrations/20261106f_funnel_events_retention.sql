@@ -5,6 +5,7 @@
 --            The earlier revision said NOT APPLIED and was true when it was written:
 --            the file was applied afterwards and recorded in public.schema_migrations
 --            under that sha. The only thing wrong here was the header.
+--            Recorded with: node scripts/record-migration.cjs 20261106f_funnel_events_retention
 -- Apply AFTER 20261106a_data_retention and 20261106e_funnel_events: this replaces
 -- public.purge_operational_logs wholesale and references public.funnel_events.
 -- Scope: Reviewer follow-up on funnel tracking - funnel_events had no retention

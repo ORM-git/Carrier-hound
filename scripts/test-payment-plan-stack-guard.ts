@@ -38,8 +38,11 @@ async function check(name: string, fn: () => void | Promise<void>) {
 // Part 1: migration text
 // ---------------------------------------------------------------------------
 async function textChecks() {
-  await check("1.1 header is NOT APPLIED with the record-migration command", () => {
-    assert.ok(/--\s*Status:\s*NOT APPLIED/.test(sql));
+  await check("1.1 header records APPLIED with the ledger sha, and keeps the record-migration command", () => {
+    // 28 Dec 2026: this migration is in public.schema_migrations, so the header says so. The pin is the
+    // property rather than the word - an APPLIED header must carry a 64-hex ledger sha - and the
+    // record-migration command stays because it is how the row was written.
+    assert.ok(/--\s*Status:\s*APPLIED \d{4}-\d{2}-\d{2} - ledger sha256 [0-9a-f]{64}/.test(sql));
     assert.ok(sql.includes(`node scripts/record-migration.cjs ${MIGRATION}`));
   });
   await check("1.2 per-user advisory lock is taken before the subscription is read", () => {

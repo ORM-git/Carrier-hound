@@ -81,9 +81,11 @@ duplicate insert error is ignored, and both deliveries return 200.
 1. **payment.failed does nothing.** No grace or dunning starts from it. Grace starts only on `subscription.pending`.
    `processFailedRenewalDunning()` (`src/lib/billing/dunning.ts`) would set a 7-day grace period, but nothing calls it.
    Is that intended, or should something call it?
-2. **Migrations marked "NOT APPLIED".** Both `20261115a_autorenew.sql` and `20261120b_autorenew_paused_resumed.sql`
-   say `Status: NOT APPLIED`. Are `fulfil_subscription_renewal` and `handle_subscription_lifecycle_event` live in
-   production? If not, every `subscription.*` webhook with auto-renew on would hit an RPC error (500).
+2. **Migrations marked "NOT APPLIED" - half answered 28 Dec 2026.** `20261115a_autorenew.sql` **is** in
+   `public.schema_migrations` (applied 2026-11-14, ledger sha `ef6bb8b2...`), so the functions it creates are live
+   and its header no longer says NOT APPLIED. `20261120b_autorenew_paused_resumed.sql` has **no ledger row** and
+   still says `Status: NOT APPLIED`; if it really is unapplied, every `subscription.*` webhook with auto-renew on
+   that needs `handle_subscription_lifecycle_event` would hit an RPC error (500). That half is still open.
 3. **past_due cuts paid time.** `subscription.halted` / `past_due` makes the user Free at once, even with
    `current_period_end` in the future. Is that the intended policy?
 4. **Browser `cancelSubscription()`.** It writes `status: "canceled"` straight from the browser client, which would

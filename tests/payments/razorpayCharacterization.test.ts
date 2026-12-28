@@ -239,15 +239,20 @@ describe("payments characterization: owner questions from PR #1081 (current beha
     });
   });
 
-  // TODO(owner-q2): "Migrations marked NOT APPLIED. Both 20261115a_autorenew.sql and
-  // 20261120b_autorenew_paused_resumed.sql say Status: NOT APPLIED. Are fulfil_subscription_renewal and
-  // handle_subscription_lifecycle_event live in production?"
-  describe("q2: auto-renew migrations' Status headers (doc assertion; goes red when the header changes)", () => {
-    for (const file of ["20261115a_autorenew.sql", "20261120b_autorenew_paused_resumed.sql"]) {
-      it(`${file} still says "Status: NOT APPLIED"`, () => {
+  // owner-q2, half answered 28 Dec 2026: 20261115a_autorenew.sql is in public.schema_migrations (applied
+  // 2026-11-14, ledger sha ef6bb8b2...), so the functions it creates are live. 20261120b_autorenew_paused_resumed.sql
+  // has no ledger row and still says NOT APPLIED, so the second half of the question stands as asked.
+  describe("q2: auto-renew migrations' Status headers (doc assertion; goes red when a header changes)", () => {
+    const expectedStatus: Record<string, string> = {
+      "20261115a_autorenew.sql":
+        "APPLIED 2026-11-14 - ledger sha256 ef6bb8b2dd7528e2af8c2bad87ea1bbdd11f73384d78855e0aa54ee5ce39d0a2",
+      "20261120b_autorenew_paused_resumed.sql": "NOT APPLIED",
+    };
+    for (const [file, want] of Object.entries(expectedStatus)) {
+      it(`${file} says "Status: ${want}"`, () => {
         const status = read(`supabase/migrations/${file}`).match(/^--\s*Status:\s*(.+)$/m)?.[1].trim();
-        // If this fails, someone recorded the migration as applied: update docs/payments-flow-map.md Q2 and this pin.
-        expect(status).toBe("NOT APPLIED");
+        // If this fails, a header moved: update docs/payments-flow-map.md Q2 and this pin together.
+        expect(status).toBe(want);
       });
     }
   });
