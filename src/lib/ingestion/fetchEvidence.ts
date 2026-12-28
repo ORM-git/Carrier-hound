@@ -25,6 +25,12 @@ export type IncompleteReason =
 export const FAILED_READ_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
   "page_error",
   "page_rate_limited",
+  // 28 Dec 2026: the failure path records the class it actually met instead of always saying `page_error`, so a
+  // timed-out read is `page_timeout` now. Without this line the source-health gate and the dead-target scan would
+  // stop counting a timed-out board as failing and move it onto the liveness branch, where it goes quiet: a
+  // diagnostic that hides the failure is worse than the blank evidence it replaces. The set is the contract, and the
+  // cell in sourceRunEvidence.test.ts pins that every class the mapper can produce is still counted here.
+  "page_timeout",
 ]);
 
 export type Completeness =
