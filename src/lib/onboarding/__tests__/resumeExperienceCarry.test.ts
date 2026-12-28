@@ -13,6 +13,7 @@ import {
   mergeAiProfile,
   parseResumeProfileRules,
   profileFromCandidateRow,
+  trimToByteCap,
   type OnboardingResumeProfile,
 } from "../resumeProfile";
 import { syncParsedResumeFactsAtCommit } from "@/lib/auth/onboarding";
@@ -152,6 +153,34 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
     expect(keptBullets.length).toBeLessThan(PROFILE_LIMITS.experience * PROFILE_LIMITS.bulletsPerRole);
     // ...and every bullet that is still there is whole, not truncated.
     for (const bullet of keptBullets) expect(bullet.length).toBe(quoteHeavy.length);
+  });
+
+  it("(i) with the cap lowered, whole roles go - the oldest first - and no string is cut", () => {
+    // The production cap cannot reach this branch (the arithmetic is in trimToByteCap), so the cell lowers the cap
+    // rather than raising the caps: the branch has a defined outcome if those caps ever move, and here it is exercised.
+    const roles = Array.from({ length: 8 }, (_, i) => ({
+      role: `Role ${i}`,
+      company: `Company ${i}`,
+      startDate: `20${String(10 + i).padStart(2, "0")}-01`,
+      endDate: `20${String(11 + i).padStart(2, "0")}-01`,
+      bullets: ["A bullet that will have to go because the cap is small."],
+    }));
+    const profile = mergeAiProfile({ experience: roles } as any, EMPTY_RESUME_PROFILE);
+    expect(profile.experience?.length).toBe(8);
+
+    trimToByteCap(profile, 900);
+    expect(JSON.stringify(profile).length).toBeLessThanOrEqual(900);
+    // Roles were dropped from the oldest end, so what survives is the newest few, in order and whole. The fixture's
+    // dates ascend with the index, so the stored order is the reverse of the source order.
+    const newestFirst = [...roles].reverse().map((r) => r.role);
+    const kept = profile.experience ?? [];
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(8);
+    expect(kept.map((e) => e.role)).toEqual(newestFirst.slice(0, kept.length));
+    for (const e of kept) {
+      expect(e.role).toMatch(/^Role \d+$/);
+      expect(e.company).toMatch(/^Company \d+$/);
+    }
   });
 
   it("(h) the stored order is newest first, whatever order the source used, so the trim's 'oldest' is true", () => {

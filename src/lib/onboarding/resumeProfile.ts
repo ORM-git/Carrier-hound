@@ -833,23 +833,25 @@ function experienceStartKey(e: OnboardingResumeExperience): number {
  * Never a truncated string: half a bullet reads as a sentence that stops mid-word, and a role with a chopped title is
  * worse than no role. A unit is either there in full or gone.
  */
-function trimToByteCap(out: OnboardingResumeProfile): void {
+export function trimToByteCap(out: OnboardingResumeProfile, maxBytes: number = PROFILE_LIMITS.maxJsonBytes): void {
   const size = () => JSON.stringify(out).length;
   const experience = out.experience ?? [];
-  if (size() <= PROFILE_LIMITS.maxJsonBytes) return;
+  if (size() <= maxBytes) return;
   // 1. Bullets, newest role last. They are the longest strings and the least load-bearing: the role, the employer and
   // the dates are what /profile shows and what the years calculation reads.
-  for (let i = experience.length - 1; i >= 0 && size() > PROFILE_LIMITS.maxJsonBytes; i--) {
-    while (experience[i].bullets.length > 0 && size() > PROFILE_LIMITS.maxJsonBytes) experience[i].bullets.pop();
+  for (let i = experience.length - 1; i >= 0 && size() > maxBytes; i--) {
+    while (experience[i].bullets.length > 0 && size() > maxBytes) experience[i].bullets.pop();
   }
-  // 2. Skills last, which is the only thing the cap used to cut.
-  //
-  // There is deliberately no branch that drops whole roles, and the arithmetic is why: with every bullet gone the rest
-  // of the profile cannot reach the cap. Experience is at most 10 x (120 + 120 + 40 + 40 + 120) x 2 (escaping) + structure
-  // = about 8,800; skills 40 x 60 x 2 = 4,800; jobTitles 10 x 120 x 2 = 2,400; education 5 x (200 + 200 + 40) x 2 = 4,400;
-  // preferredRoles 5 x 80 x 2 = 800; location 240 - about 21,400 against a cap of 32,768. A branch that cannot be reached
-  // is a branch nobody has run, so it is not here. If any of those caps grows, redo this sum before trusting it.
-  while (out.skills.length > 0 && size() > PROFILE_LIMITS.maxJsonBytes) out.skills.pop();
+  // 2. Whole roles from the end of the list, which the storage order above made the oldest end. At the production cap
+  // this branch cannot fire: with every bullet gone the rest of the profile is about 21,400 against a cap of 32,768
+  // (experience 10 x 620 x 2 + structure = about 8,800; skills 4,800; jobTitles 2,400; education 4,400; preferredRoles
+  // 800; location 240). It is here because that sum depends on every cap holding - raise bullets from 8 to 20, or the
+  // title cap from 120, and the loop can exhaust its bullets and still be over the cap, and the outcome has to be
+  // defined rather than described in a comment. The cell exercises it with a small cap instead of a raised one.
+  while (experience.length > 0 && size() > maxBytes) experience.pop();
+  if (experience.length === 0) delete out.experience;
+  // 3. Skills last, which is the only thing the cap used to cut.
+  while (out.skills.length > 0 && size() > maxBytes) out.skills.pop();
 }
 
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
