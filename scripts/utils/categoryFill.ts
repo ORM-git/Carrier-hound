@@ -111,11 +111,7 @@ export async function fillMissingCategories(
   if (error) throw new Error(`category fill read failed: ${error.message}`);
 
   const plan = planCategoryFill((data || []) as CategoryFillRow[]);
-  const byCategory: Record<string, number> = {};
-  let filled = 0;
-  let failed = 0;
-  let unchanged = 0;
-  if (opts.dryRun) return { ...plan, filled: 0, failed: 0, unchanged: 0, byCategory };
+  if (opts.dryRun) return { ...plan, filled: 0, failed: 0, unchanged: 0, byCategory: {} };
 
   // Grouped writes: one statement per (category, chunk of ids), not one per row.
   //
@@ -134,6 +130,87 @@ export async function fillMissingCategories(
     else idsByCategory.set(w.category, [w.id]);
   }
 
+  return { ...plan, ...(await applyCategoryPlan(supabase, idsByCategory)) };
+}
+
+/**
+ * Rows one run may classify. This is "the rows this run inserted", not a repair sweep: a python fire writes a few
+ * thousand rows, and the cap is only there so an unreadable `--since` cannot turn into a table walk inside an ingest.
+ */
+export const CATEGORY_FILL_RUN_LIMIT = 5000;
+
+export interface CategoryRunFillResult extends CategoryFillResult {
+  /** The instant the read was scoped to: rows created at or after it. */
+  since: string;
+  /** True when the read hit the cap, so rows this run inserted were left unclassified and the caller has to say so. */
+  truncated: boolean;
+}
+
+/**
+ * Fill `jobs.category` for the rows THIS RUN inserted, and nothing else.
+ *
+ * 28 Dec 2026. `384c1e7a4f` took the column away from the Python writer - correctly, it was a second classifier with no
+ * provenance - and the Python path never got the TypeScript classifier in its place. Every row the Python fetchers
+ * insert lands with `category` null, and the only thing healing it was `fillMissingCategories`, which reads the OLDEST
+ * unclassified rows in the table: today's nulls queue behind everything older, so a row written this morning can be
+ * served unclassified for as long as the backlog takes.
+ *
+ * This is the path those rows are meant to take: scoped to the run that inserted them, by `created_at`, so the fill is
+ * part of the run rather than a cron that catches up eventually. The repair pass stays as a safety net for rows written
+ * before the writer was fixed; it is not the mechanism for new rows.
+ *
+ * `since` is required and must parse. An unreadable instant is an error rather than a default, because a silent
+ * fallback to "everything" is the sweep this exists to replace.
+ */
+export async function fillCategoriesForRun(
+  supabase: any,
+  opts: { since: string; limit?: number; dryRun?: boolean }
+): Promise<CategoryRunFillResult> {
+  const since = String(opts.since || "").trim();
+  if (!since || !Number.isFinite(Date.parse(since))) {
+    throw new Error(`category run fill needs a readable --since instant, got ${JSON.stringify(opts.since)}`);
+  }
+  const limit = Math.max(1, Math.min(opts.limit ?? CATEGORY_FILL_RUN_LIMIT, 20000));
+  const { data, error } = await supabase
+    .from("jobs")
+    .select("id, title")
+    .or("category.is.null,category_source.is.null")
+    .eq("is_active", true)
+    .not("title", "is", null)
+    .gte("created_at", since)
+    .order("created_at", { ascending: true })
+    .limit(limit);
+  if (error) throw new Error(`category run fill read failed: ${error.message}`);
+
+  const rows = (data || []) as CategoryFillRow[];
+  const plan = planCategoryFill(rows);
+  const truncated = rows.length >= limit;
+  if (opts.dryRun) {
+    return { ...plan, filled: 0, failed: 0, unchanged: 0, byCategory: {}, since, truncated };
+  }
+  const idsByCategory = new Map<string, string[]>();
+  for (const w of plan.writes) {
+    const ids = idsByCategory.get(w.category);
+    if (ids) ids.push(w.id);
+    else idsByCategory.set(w.category, [w.id]);
+  }
+  return { ...plan, ...(await applyCategoryPlan(supabase, idsByCategory)), since, truncated };
+}
+
+/**
+ * Write a planned batch: one grouped statement per (category, chunk of ids), through the ingest write gate.
+ *
+ * Shared by the repair pass and the per-run fill so the two cannot drift on the guard, the payload or the provenance:
+ * a row this writes is a row that had no category or no provenance, and it comes out with both.
+ */
+async function applyCategoryPlan(
+  supabase: any,
+  idsByCategory: Map<string, string[]>
+): Promise<{ filled: number; failed: number; unchanged: number; byCategory: Record<string, number> }> {
+  let filled = 0;
+  let failed = 0;
+  let unchanged = 0;
+  const byCategory: Record<string, number> = {};
   for (const [category, ids] of idsByCategory) {
     for (let i = 0; i < ids.length; i += CATEGORY_FILL_IDS_PER_STATEMENT) {
       const chunk = ids.slice(i, i + CATEGORY_FILL_IDS_PER_STATEMENT);
@@ -163,5 +240,5 @@ export async function fillMissingCategories(
       unchanged += chunk.length - changed;
     }
   }
-  return { ...plan, filled, failed, unchanged, byCategory };
+  return { filled, failed, unchanged, byCategory };
 }
