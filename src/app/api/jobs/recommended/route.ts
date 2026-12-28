@@ -2368,8 +2368,13 @@ async function getHandler(
       // country, so a country-named request served by the fallback returned other countries' rows with nothing on the
       // page saying the country had not been honoured. The clause is built by the same two functions the pool uses, so
       // the two reads cannot drift apart again.
-      if (strictFilters.countryCode && strictFilters.countryCode.trim() && strictFilters.countryCode.toLowerCase() !== "all") {
-        const rawCountry = sanitizeSearchQuery(strictFilters.countryCode).trim();
+      // The country the REQUEST names, not `strictFilters.countryCode`: the client sends `countryCode`
+      // (service.ts:935/938) and `strictFilters.countryCode` is built from `country_code` alone (:1213 -> :1396), so
+      // keying on it made this clause correct for a form no client sends and dead for the one they do. `queryCountryCode`
+      // (:1082) is the request's own value; `answers.countryCode` would also carry the reader's SAVED country, and
+      // bounding a fallback read by a saved preference is a different change from honouring a filter they set.
+      if (queryCountryCode && queryCountryCode.trim() && queryCountryCode.toLowerCase() !== "all" && !isExplicitClear(queryCountryCode)) {
+        const rawCountry = sanitizeSearchQuery(queryCountryCode).trim();
         if (rawCountry) {
           const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
           const picked = explicitCountryConstraint(

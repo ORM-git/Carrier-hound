@@ -1758,7 +1758,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       state.tables.jobs_public = corpus;
       const restore = await hangFirstJobsQueries(3);
       try {
-        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5&country_code=CA", "tok-user-no-answers"));
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5&countryCode=CA", "tok-user-no-answers"));
         const body = await res.json();
         const served = (body.jobs || []) as any[];
         // The card shape does not carry country_code, so the country is read from the corpus row this id came from -
