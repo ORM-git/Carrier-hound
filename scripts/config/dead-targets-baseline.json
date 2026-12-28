@@ -16,6 +16,10 @@
     "htmllist-scikey-ai",
     "htmllist-superbar-ai",
     "manatal-carrier-johnson-culture",
+    "rippling-duku-ai",
     "wpjobs-www-indusnovateur-com"
-  ]
+  ],
+  "reasons": {
+    "rippling-duku-ai": "28 Dec 2026: GET https://api.rippling.com/platform/api/ats/v1/board/duku-ai/jobs returns 404 RESOURCE_NOT_FOUND, 'Job Board not found'. The board is gone, so the ingest can never succeed and this guard would be red for ever. Probed directly before adding; remove the entry if the board ever answers again."
+  }
 }
