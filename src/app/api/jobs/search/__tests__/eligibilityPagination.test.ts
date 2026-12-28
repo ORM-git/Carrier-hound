@@ -170,3 +170,59 @@ describe("search eligibility filter fills the page", () => {
     expect(second.jobs.every((r: any) => r.country === "IN")).toBe(true);
   });
 });
+
+// SPEC 23 (29 Dec 2026): the country clause is shared with the feed, but the eligibility authority that runs after it
+// was not - search scoped eligibility to the request's country only when the reader had saved locations, so a reader
+// with none asking for country_code=IN had no codes, the authority was off, and the clause's permissive
+// `country_code is null` stood unexamined. The feed drops a no-country row in that case; search admitted it.
+describe("a request's country is the eligibility scope with or without saved locations", () => {
+  // A row the source gave no country for: no code, and no location text to match a country against either - a row
+  // that carries "Bengaluru, India" in its location is an India row whatever its code says.
+  const noCountryRow = (i: number) => ({
+    ...mk(i, "IN"),
+    id: `00000000-0000-4000-9000-${String(i).padStart(12, "0")}`,
+    country: "",
+    country_code: null,
+    location: "",
+  });
+
+  beforeEach(() => {
+    state.users = { "tok-new": { id: "u_new", email: "new@example.com", user_metadata: {} } };
+    const rows = [mk(1, "IN"), noCountryRow(2), mk(3, "US")];
+    state.tables = {
+      jobs: rows,
+      jobs_public: rows,
+      // No saved locations at all: the reader has a session and an eligibility preference, nothing else.
+      user_preferences: [{ user_id: "u_new", locations: [], eligibility_filter: true, salary_currency: null }],
+      subscriptions: [],
+    };
+  });
+
+  const ask = async (qs: string) =>
+    (await (await search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: { Authorization: "Bearer tok-new" } }))).json());
+
+  it("a row with no country is not served by a country-filtered search", async () => {
+    const j = await ask("country_code=IN&page=1&pageSize=10");
+    expect(j.jobs.map((r: any) => r.country)).toEqual(["IN"]);
+    // And the authority that dropped it is the one this route now runs, not a lucky clause.
+    expect(j.appliedEligibility?.countries).toBeTruthy();
+  });
+
+  it("a row whose country does not match is still excluded - the fix does not widen", async () => {
+    const j = await ask("country_code=IN&page=1&pageSize=10");
+    expect(j.jobs.some((r: any) => r.country === "United States")).toBe(false);
+  });
+
+  it("the 19 Dec case still holds: a reader with saved India who asks for US is scoped to US, not India", async () => {
+    state.users = { "tok-saved": { id: "u_in", email: "in@example.com", user_metadata: {} } };
+    const rows = [mk(11, "IN"), mk(12, "US")];
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+    state.tables.user_preferences = [{ user_id: "u_in", locations: ["India"], eligibility_filter: true, salary_currency: null }];
+    const j = await (await search(new Request("http://localhost/api/jobs/search?country_code=US&page=1&pageSize=10", { headers: { Authorization: "Bearer tok-saved" } }))).json();
+    // Exactly the US row is served - not the India one - and the scope the authority ran with is US, not India.
+    expect(j.jobs.length).toBe(1);
+    expect(j.jobs[0].id).toBe(mk(12, "US").id);
+    expect(j.appliedEligibility?.countries).toEqual(["United States"]);
+  });
+});
