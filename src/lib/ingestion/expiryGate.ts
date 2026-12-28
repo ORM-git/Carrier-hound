@@ -9,7 +9,8 @@
  * show were whole, and 6,734 of those are reads whose own arithmetic did not add up.
  *
  * The rule: a read closes rows only when its verdict is complete. Every incomplete reason shields - total_mismatch,
- * page_error, page_rate_limited, page_timeout, page_gap, capped, no_pages, empty_without_reported_total - and so does a
+ * page_error, page_rate_limited, page_timeout, page_gap, capped, no_pages, empty_without_reported_total, mapping_loss
+ * (29 Dec 2026, and deliberately not in the switch below) - and so does a
  * missing verdict. total_unknown is the one reason that is unprovable rather than broken (the board answered, it just
  * publishes no total), so it has its own switch, TOTAL_UNKNOWN_CLOSES, shielding until the owner's browser sample of
  * closures says otherwise.

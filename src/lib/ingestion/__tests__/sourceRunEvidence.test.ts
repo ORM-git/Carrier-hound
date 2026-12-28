@@ -23,10 +23,10 @@ describe("row 78 source-run evidence wiring helper", () => {
   });
 
   it("a successful run without a single-response declaration is honestly incomplete (total_unknown)", () => {
-    const e = buildSourceRunEvidence({ ...base, outcome: { ok: true, fetched: 20, mapped: 18 } });
+    const e = buildSourceRunEvidence({ ...base, outcome: { ok: true, fetched: 20, mapped: 20 } });
     expect(e.pipeline).toBe("ts");
     expect(e.pages).toEqual([{ index: 0, status: "ok", httpStatus: null, jobsReturned: 20 }]);
-    expect(e.mappedJobs).toBe(18);
+    expect(e.mappedJobs).toBe(20);
     expect(e.completeness).toEqual({ complete: false, reason: "total_unknown" });
   });
 
@@ -44,7 +44,7 @@ describe("row 78 source-run evidence wiring helper", () => {
     // fetched and mapped - the opposite of what happened. It falls back to the aggregate single page instead.
     const empty = buildSourceRunEvidence({
       ...base,
-      outcome: { ok: true, fetched: 20, mapped: 18 },
+      outcome: { ok: true, fetched: 20, mapped: 20 },
       report: { pages: [], reportedTotal: null },
     });
     expect(empty.pages).toEqual([{ index: 0, status: "ok", httpStatus: null, jobsReturned: 20 }]);
