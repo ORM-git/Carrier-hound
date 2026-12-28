@@ -127,6 +127,9 @@ jobs:
       - name: Account Deletion Anonymize Checks
         run: npx tsx scripts/test-account-deletion-anonymize.ts
 
+      - name: Sanitizer Property-Based Tests
+        run: npm run test:pbt
+
       - name: Sub-processor Inventory Check
         run: npx tsx scripts/test-subprocessor-inventory.ts
 
