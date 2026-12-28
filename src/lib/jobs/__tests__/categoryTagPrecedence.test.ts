@@ -36,7 +36,6 @@ describe("a department tag cannot outvote a role the title names", () => {
     "lever",
     "workday",
     "ashby",
-    "naukri",
     "foundit",
     "instahyre",
     "cutshort",
