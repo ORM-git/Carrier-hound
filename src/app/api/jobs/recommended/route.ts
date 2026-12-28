@@ -5271,11 +5271,11 @@ async function getHandler(
                 // Earn the promise before making it (owner, 24 Dec): the segment has to have a row for THIS filter, or
                 // the cursor leads nowhere and the client asks again for ever. One bounded probe, only on the last
                 // dated page of a walk. NULL_SEGMENT_HEAD is the max uuid, so id.lt(head) is the whole segment.
-                const nullHead = { cursor: { postedAt: null, id: NULL_SEGMENT_HEAD }, from: 0, to: 0, keyset: true };
+                const nullHead = { cursor: { postedAt: null, id: NULL_SEGMENT_HEAD }, from: 0, to: exclusionOverfetch, keyset: true };
                 const nullSegmentHasRows = await Promise.resolve(
                   buildPoolQuery({} as OnboardingAnswers, true, false, nullHead, strictFilters, false)
                 )
-                  .then((r: any) => (r?.data?.length ?? 0) > 0)
+                  .then((r: any) => admitRows(r?.data).length > 0)
                   .catch(() => false);
                 if (nullSegmentHasRows) {
                   handedNullHead = true;
@@ -5448,6 +5448,25 @@ async function getHandler(
                   mintedAt = stop.at;
                   mintedId = stop.id;
                   served = servedNames(served, paginatedJobs.filter((j: any) => cursorAdvances(stop, position(j))));
+                }
+              }
+              // A strict t1||<id> cursor (null posted_at, no rung, no held rows) must earn its next-page promise on a
+              // short page: otherwise a narrow query whose budget ran out or whose raw window was full of excluded rows
+              // hands out hasNextPage: true with a cursor whose next read returns zero rows.
+              const isStrictNullCursor = !fullPage && !mintedRung && mintedAt === null && heldNames.length === 0
+                && !cursorTerminalFailed && !tailFailed && !rungReadFailed && degradedReason !== "continuation-timeout";
+              if (isStrictNullCursor) {
+                const nullNext = { cursor: { postedAt: null, id: mintedId }, from: 0, to: exclusionOverfetch, keyset: true };
+                const nullNextOutcome = await withQueryBudget(
+                  buildPoolQuery(answers, false, false, nullNext, strictFilters, false),
+                  400,
+                  Date.now() + 400,
+                  undefined,
+                  0,
+                );
+                if (nullNextOutcome.kind === "ok" && !nullNextOutcome.result?.error && admitUnserved(nullNextOutcome.result?.data).length === 0) {
+                  mintedEnd = true;
+                  return {};
                 }
               }
               return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor, served, held: mintedRung || !cursorSecret ? [] : heldNames }, cursorSecret) };
