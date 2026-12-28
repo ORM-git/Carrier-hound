@@ -404,6 +404,9 @@ async function runTests() {
   ];
 
   let updateCalled = false;
+  // The cleanup read asks for the never-seen phase and then the dated phase. A fake that answers the same rows to
+  // both hands every row to the run twice, which is what made markedExpired 2 where the run means 1. One page, once.
+  let expiryPageServed = false;
   let deleteCalled = false;
 
   const mockSupabase: any = {
@@ -432,8 +435,16 @@ async function runTests() {
               not: () => page,
               gt: () => page,
               or: () => page,
-              limit: async () => ({ data: mockJobs, error: null }),
-              range: async () => ({ data: mockJobs, error: null }),
+              limit: async () => {
+                if (expiryPageServed) return { data: [], error: null };
+                expiryPageServed = true;
+                return { data: mockJobs, error: null };
+              },
+              range: async () => {
+                if (expiryPageServed) return { data: [], error: null };
+                expiryPageServed = true;
+                return { data: mockJobs, error: null };
+              },
             };
             return page;
           },
