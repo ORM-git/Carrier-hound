@@ -1394,27 +1394,50 @@ const EXPLICIT_ZONE_SUFFIX = /(?:[zZ]|[+-]\d{1,2}:?\d{2}|[A-Za-z]{2,5})\s*$/;
  * was midnight in the runner's zone, so two scrapers on different machines disagreed about the same posting date.
  * Here it is midnight UTC, matching the naive-ISO rule.
  */
+/**
+ * A trailing bracketed remark on a date: "(Remote)", "[onsite]", "(Night shift)".
+ *
+ * The legacy parse below appends " UTC" to whatever it is handed and lets V8 read it. V8 ignores a parenthetical, so
+ * "Jan 15, 2026 10:30 PST (Remote)" answered 10:30Z: the PST was never resolved, because the zone suffix rule needs the
+ * zone at the end of the string, and the parenthetical was at the end instead. A zone the app knows was discarded and
+ * the wall clock read as UTC, eight hours out (row 435's general case, 28 Dec 2026).
+ */
+const TRAILING_BRACKETED_REMARK = /\s*[(\[{][^)\]}]*[)\]}]\s*,?\s*$/;
+
+/** The string without a trailing bracketed remark, or the string itself when there is none. */
+function withoutTrailingBracketedRemark(input: string): string {
+  return input.replace(TRAILING_BRACKETED_REMARK, "");
+}
+
 function parseLegacyDateInUtc(input: string): Date | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
+  // A zone named before a trailing remark is still the zone this string names, so the remark comes off before the
+  // named-zone rule looks for the token.
+  const unremarked = withoutTrailingBracketedRemark(trimmed) || trimmed;
   // Row 168: a named zone V8 does not know ("… 10:30 IST") is rewritten to the offset it names before
   // parsing. Without this the whole string was Invalid Date and the last resort below was Invalid too, so
   // an India-first board lost posted_at on every row it dated this way. An unknown abbreviation is not
   // resolved here and still ends as null rather than a guessed instant.
-  const namedZone = resolveNamedZone(trimmed);
+  const namedZone = resolveNamedZone(unremarked);
   if (namedZone) {
     const named = new Date(namedZone.rewritten);
     if (!isNaN(named.getTime())) return named;
   }
+  // A string with no year at all is not a date this code can place, and V8 does not answer null for it: it fills the
+  // missing year with 2001, so "Jan 15" became 2001-01-15T00:00:00Z. A posting date in 2001 sorts to the bottom of every
+  // feed and falls outside every date window, so those rows are hidden with nothing in any aggregate to show it. No year
+  // means no date (row 435's general case, 28 Dec 2026).
+  if (!/\d{4}/.test(unremarked)) return null;
   // A one-digit hour in an offset ("+5:30") is padded first: without it the suffix below does not look like a zone,
   // " UTC" is appended, and V8 answers the wall clock while ignoring the offset it was given.
-  const padded = padTrailingOffset(trimmed);
+  const padded = padTrailingOffset(unremarked);
   const withZone = EXPLICIT_ZONE_SUFFIX.test(padded) ? padded : `${padded} UTC`;
   const parsed = new Date(withZone);
   if (!isNaN(parsed.getTime())) return parsed;
   // Last resort: a format V8 reads without a zone suffix but rejects with one. Rebuild the same wall clock in UTC so
   // the answer still does not depend on where the scraper runs.
-  const local = new Date(trimmed);
+  const local = new Date(unremarked);
   if (isNaN(local.getTime())) return null;
   return new Date(
     Date.UTC(
