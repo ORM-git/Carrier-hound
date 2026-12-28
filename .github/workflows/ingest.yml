@@ -389,6 +389,8 @@ jobs:
           # Set them in Settings -> Secrets and variables -> Actions -> Variables. No Cloudflare change is involved.
           INGEST_BOARD_SEEN: ${{ vars.INGEST_BOARD_SEEN || 'false' }}
           INGEST_BULK_UPDATES: ${{ vars.INGEST_BULK_UPDATES || 'false' }}
+          # vars.INGEST_JOB_CITY fills jobs.city. Leave it off until jobs_public hides `city` from a reader who has not paid.
+          INGEST_JOB_CITY: ${{ vars.INGEST_JOB_CITY || 'false' }}
           # AI enrichment (Groq). One secret holds the keys, comma-separated: src/lib/ai/groqKeyPool.ts splits it,
           # trims, dedupes, and falls back to the single GROQ_API_KEY when the list is empty. The pool never logs a
           # key, only its index, because GitHub masks the whole secret value and not each key inside the list.

@@ -34,12 +34,19 @@ export const INSERT_ONLY_JOB_COLUMNS = ["discovered_at", "first_seen_at", "creat
  */
 export const PER_RUN_STAMP_JOB_COLUMNS = ["verified_at"] as const;
 
+/**
+ * Read from the location, the title and the body (src/lib/jobs/jobCity.ts), so they are written with a row that changed and
+ * never cause a write of their own. Without this, the first run with the writer on rewrites each stored row it reads.
+ */
+export const DERIVED_JOB_COLUMNS = ["city", "city_source", "city_metro", "city_status"] as const;
+
 /** The heartbeat and the liveness flags. Handled outside the content comparison. */
 export const LIVENESS_JOB_COLUMNS = ["last_seen_at", "expires_at", "is_active", "status"] as const;
 
 const INSERT_ONLY = new Set<string>(INSERT_ONLY_JOB_COLUMNS);
 const LIVENESS = new Set<string>(LIVENESS_JOB_COLUMNS);
 const PER_RUN_STAMP = new Set<string>(PER_RUN_STAMP_JOB_COLUMNS);
+const DERIVED = new Set<string>(DERIVED_JOB_COLUMNS);
 
 /**
  * The columns a change decision needs: everything the write payload carries except insert-only and
@@ -48,7 +55,7 @@ const PER_RUN_STAMP = new Set<string>(PER_RUN_STAMP_JOB_COLUMNS);
 export function comparableJobColumns(payloadKeys: Iterable<string>): string[] {
   const cols = new Set<string>();
   for (const key of payloadKeys) {
-    if (INSERT_ONLY.has(key) || LIVENESS.has(key) || PER_RUN_STAMP.has(key)) continue;
+    if (INSERT_ONLY.has(key) || LIVENESS.has(key) || PER_RUN_STAMP.has(key) || DERIVED.has(key)) continue;
     cols.add(key);
   }
   cols.add("is_active");
