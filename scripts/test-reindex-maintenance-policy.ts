@@ -91,7 +91,12 @@ check(
 );
 check(
   "the concurrent runner is fail-closed: a failed rebuild exits non-zero",
-  /process\.exit\(1\);/.test(reindex) && /Index maintenance FAILED/.test(reindex)
+  // The exit has to be tied to the branch, not present somewhere in the file (reviewer, 28 Dec 2026). There are four
+  // `process.exit(1)` calls in the runner; this assertion used to pass on any of them, so deleting the one that makes a
+  // failed rebuild non-zero left it green - a guard on the text of the fix rather than on the behaviour. Reading the
+  // FAILED branch and its exit as one unit reds when that exit goes, and the next best thing to running the failure
+  // path is asserting the pair that runs it.
+  /Index maintenance FAILED[\s\S]{0,400}?process\.exit\(1\)/.test(reindex)
 );
 check(
   "the concurrent runner logs reindex_maintenance to cron_run_logs and the rebuilt index to index_maintenance_log",
