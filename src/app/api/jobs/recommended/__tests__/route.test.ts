@@ -8645,7 +8645,7 @@ describe("a row with no posting date carries no posting clock", () => {
     logo_url: `https://cdn.example.com/${id}.png`, ...o,
   });
   const tenDaysAgo = new Date(Date.now() - 10 * 864e5).toISOString();
-  const byId = (body: any) => new Map(body.jobs.map((j: any) => [j.id, j]));
+  const byId = (body: any): Map<string, any> => new Map<string, any>(body.jobs.map((j: any) => [String(j.id), j] as [string, any]));
 
   it("places an undated row by no clock at all, on the shape a Free reader's cards read", async () => {
     const token = "tok-user-no-answers";
