@@ -110,8 +110,13 @@ interface JobFilterBarProps {
    * Onboarding/saved values shown as pre-selected on these controls only. They are NOT in `filters`: they are
    * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
    * Recommended feed; selecting here and confirming makes it an explicit strict filter.
+   *
+   * Row 205: `datePosted` is the exception, and it is why the type carries it. The saved window does not rank - the
+   * request applies the STRICTER of the bar's window and the saved one (service.ts:828) - so the page supplies the
+   * window the request actually applies, the same value its Current filters panel prints, and supplies nothing when
+   * the request applies none. The control cannot derive that from `filters`, which is the session's own value.
    */
-  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
+  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel" | "datePosted">>;
   /**
    * The saved preferences the Current filters panel lists, in the panel's own words (`["Country (saved)", "IN"]`).
    * Live walk, 23 Dec: with saved Country, Job type and Work model narrowing the feed beside one search term, the
@@ -316,11 +321,14 @@ export default function JobFilterBar({
 
   // Controls show an explicit (manual/URL) value first, else the saved preference. An explicit location text also
   // wins over the saved country (otherwise opening/Confirm would submit both and make the saved country strict).
-  const savedKeys = (["countryCode", "jobType", "workModel"] as const).filter((k) => !filters[k] && savedDisplay?.[k] && !(k === "countryCode" && filters.location));
+  const savedKeys = (["countryCode", "jobType", "workModel", "datePosted"] as const).filter((k) => !filters[k] && savedDisplay?.[k] && !(k === "countryCode" && filters.location));
   const shown: JobFilterValues = { ...filters };
   for (const k of savedKeys) shown[k] = savedDisplay![k] as string;
-  const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
+  const isSaved = (k: "countryCode" | "jobType" | "workModel" | "datePosted") => savedKeys.includes(k);
   const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
+  // Row 205: the saved date window is not a ranking hint - it narrows the list - so the control does not borrow the
+  // sentence above, whose second clause would be false on it. This is the first clause of that same sentence.
+  const savedAppliedTitle = "From your saved preferences.";
 
   const cityText = normaliseLocationInput(draftFilters.location);
   // Only new, recognizable prefixes need completion. Keep existing and unlisted free-text places valid.
@@ -986,21 +994,26 @@ export default function JobFilterBar({
           </div>
           )}
           {/* 6. DATE POSTED CHIP & POPOVER */}
+          {/* Row 205: this chip read `filters.datePosted` - the session's own value - so a saved window the request was
+              applying never reached it and the control said "Any time" over a filtered list. It reads `shown`, the same
+              value the Current filters panel prints, and says so when that value came from the saved row. */}
           {locked ? lockedChip('Date posted', 'Date posted filter: Pro feature') : (
-          <div className={`relative chip-date ${filters.datePosted && filters.datePosted !== "all" ? "chip-active" : ""}`}>
+          <div className={`relative chip-date ${shown.datePosted && shown.datePosted !== "all" ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["date"] = el; }}
               type="button"
               onClick={() => handleOpenPopover("date")}
               aria-expanded={activePopover === "date"}
-              aria-label={`Date posted filter: ${filters.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, filters.datePosted) : "Any time"}`}
+              aria-label={`Date posted filter: ${shown.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, shown.datePosted) : "Any time"}`}
+              data-saved-preference={isSaved("datePosted") ? "true" : undefined}
+              title={isSaved("datePosted") ? savedAppliedTitle : undefined}
               className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                filters.datePosted && filters.datePosted !== "all"
-                  ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
+                shown.datePosted && shown.datePosted !== "all"
+                  ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("datePosted") ? "border-dashed" : ""}`
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span className="whitespace-nowrap">{filters.datePosted && filters.datePosted !== "all" ? filterValueLabel(DATE_POSTED_FILTER_LABELS, filters.datePosted) : "Date Posted"}</span>
+              <span className="whitespace-nowrap">{shown.datePosted && shown.datePosted !== "all" ? filterValueLabel(DATE_POSTED_FILTER_LABELS, shown.datePosted) : "Date Posted"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
