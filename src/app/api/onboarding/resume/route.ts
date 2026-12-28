@@ -18,6 +18,7 @@ import {
 } from "@/lib/onboarding/step2Resume";
 import { parseOnboardingResume, saveResumeProfile, saveOnboardingContact, summarizeOutcome, type ResumeParseSummary } from "@/lib/onboarding/resumeParse";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
+import { hasNoCuratedFacts, syncParsedResumeFactsAtCommit, type CandidateProfileFactsRow } from "@/lib/auth/onboarding";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -409,6 +410,23 @@ export async function POST(req: Request) {
       // already has, never stores anything beyond email and phone, and never fails the upload.
       if (outcome.status === "parsed") {
         await saveOnboardingContact(supabaseAdmin, user.id, outcome.contact);
+        // SPEC 21 (29 Dec 2026): the same argument as the contact write above, for the facts. A reader who uploads at
+        // Step 2 and clicks nothing else ends with a contact-only row while /resume reads the parse - one screen says
+        // "your resume is read", the other says 0%. Gated on the shared predicate, so a reader who curated facts by
+        // hand (or confirmed a resume) is never touched here, and "Never at upload" still holds for the replace case.
+        // Its own catch, for the same reason: a missing nicety never fails an upload that already committed.
+        try {
+          const { data: factsRow, error: factsError } = await supabaseAdmin
+            .from("candidate_profiles")
+            .select("confirmed_at, skills, experience_json, education_json, name, headline, summary")
+            .eq("user_id", user.id)
+            .maybeSingle();
+          if (!factsError && hasNoCuratedFacts(factsRow as CandidateProfileFactsRow | null)) {
+            await syncParsedResumeFactsAtCommit(supabaseAdmin, user.id);
+          }
+        } catch (factsErr: any) {
+          log.warn("Resume facts sync at upload threw", { userId: user.id, error: factsErr?.message });
+        }
       }
     } catch (err: any) {
       log.warn("Resume parse step threw after a committed upload", { userId, error: err?.message });

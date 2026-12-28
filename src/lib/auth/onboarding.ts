@@ -447,6 +447,42 @@ export async function markAccountOnboardingCompleted(
  * what the confirming write left (the touch trigger only replaces it when the writer did not set one). So this compares
  * two stored values rather than two client guesses, and only the parse side changed its column name.
  */
+/**
+ * Does this reader have nothing curated to protect? (SPEC 21, 29 Dec 2026.)
+ *
+ * One predicate, two ways to be true: no row at all, or a row that carries no confirmation and none of the six fact
+ * fields. The second half matters because the onboarding door already creates a CONTACT-ONLY row before any facts
+ * exist - `saveOnboardingContact` upserts `user_id, email, phone, updated_at` - so "no row" is false exactly when the
+ * question is asked, and a gate built on it would do nothing while every cell passed.
+ *
+ * It is exported and used by BOTH the upload route's gate and the sync's own branch below. Those two drifting apart is
+ * how the defect survived three fixes: the route would call the sync, and the sync would take its "a row exists" branch
+ * and copy only skills, leaving the profile saying "No work experience listed yet".
+ */
+export interface CandidateProfileFactsRow {
+  confirmed_at?: string | null;
+  skills?: unknown;
+  experience_json?: unknown;
+  education_json?: unknown;
+  name?: string | null;
+  headline?: string | null;
+  summary?: string | null;
+}
+
+export function hasNoCuratedFacts(row: CandidateProfileFactsRow | null | undefined): boolean {
+  if (!row) return true;
+  if (row.confirmed_at) return false;
+  const carries = (value: unknown): boolean => {
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === "string") return value.trim().length > 0;
+    return value != null;
+  };
+  return !(
+    carries(row.skills) || carries(row.experience_json) || carries(row.education_json)
+    || carries(row.name) || carries(row.headline) || carries(row.summary)
+  );
+}
+
 export type ParsedFactsSyncResult =
   | "updated"
   | "skipped-newer-confirmed"
@@ -472,12 +508,18 @@ export async function syncParsedResumeFactsAtCommit(
 
   const { data: confirmed, error: confirmedError } = await supabase
     .from("candidate_profiles")
-    .select("confirmed_at, updated_at")
+    // SPEC 21: the fact fields are read here so this function decides its own branch with the same predicate the
+    // upload route uses. Before that, "confirmed" meant only "a row came back", and the onboarding door creates a
+    // contact-only row, so a correctly gated call still copied skills and nothing else.
+    .select("confirmed_at, updated_at, skills, experience_json, education_json, name, headline, summary")
     .eq("user_id", userId)
     .maybeSingle();
   if (confirmedError) return "skipped-no-parse";
 
-  if (confirmed) {
+  // The one predicate, shared with the route's gate.
+  const nothingCurated = hasNoCuratedFacts(confirmed as CandidateProfileFactsRow | null);
+
+  if (confirmed && !nothingCurated) {
     const confirmedAt = Date.parse(String(confirmed.updated_at || confirmed.confirmed_at || ""));
     if (Number.isFinite(confirmedAt) && parseAt <= confirmedAt) return "skipped-newer-confirmed";
   }
@@ -486,9 +528,10 @@ export async function syncParsedResumeFactsAtCommit(
   if (Array.isArray(parsed.skills)) row.skills = parsed.skills;
   if (typeof parsed.location === "string" && parsed.location.trim()) row.location = parsed.location.trim();
   if (Array.isArray(parsed.education)) row.education_json = parsed.education;
-  if (!confirmed) {
-    // A first resume creates the row, so it needs the confirmation stamp the profile read requires. An existing row
-    // keeps its own - the reader confirmed it once and this is not a second confirmation.
+  if (nothingCurated) {
+    // A reader with nothing curated - no row, or a contact-only row the upload door just wrote - gets the whole fact
+    // set, and the confirmation stamp the profile read requires. A row that carries curated facts keeps its own stamp:
+    // the reader confirmed it once and this is not a second confirmation.
     row.confirmed_at = new Date(parseAt).toISOString();
     // ...and, having nothing curated to protect, the whole fact set the parse carries. `raw_resume_text` stays out on
     // purpose: the onboarding store is built to hold no raw text, and this copies from it.
