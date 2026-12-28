@@ -107,11 +107,43 @@ export function reusableStoredBody(
  * the feed has never seen, a deferred missing-body row is a job a reader cannot judge, and a deferred refresh
  * costs nothing at all because the stored body is still there.
  */
-export function orderDetailCandidates<T>(items: T[], priorityOf: (item: T) => DetailPriority): T[] {
+export function orderDetailCandidates<T>(
+  items: T[],
+  priorityOf: (item: T) => DetailPriority,
+  opts?: { backlogFirst?: boolean; isBacklog?: (item: T) => boolean }
+): T[] {
+  // A backlog turn puts the starving class in front of everything, including new rows (28 Dec 2026). Without it a
+  // board that adds a few new rows every run never reaches the rows already stored, because class 0 always outranks
+  // them: careerplug's undated rows are exactly that, and 28% of them had no date while the board kept producing new
+  // ones. The rank is -1 so the whole class moves ahead as one block and keeps the board's own order inside itself.
+  const rankOf = (item: T): number =>
+    opts?.backlogFirst && opts.isBacklog?.(item) ? -1 : priorityOf(item);
   return items
-    .map((item, index) => ({ item, index, priority: priorityOf(item) }))
+    .map((item, index) => ({ item, index, priority: rankOf(item) }))
     .sort((a, b) => a.priority - b.priority || a.index - b.index)
     .map((entry) => entry.item);
+}
+
+/**
+ * How often a board gives its stored backlog the whole detail budget.
+ *
+ * Three, derived from the fire cadence rather than picked: fires land about 113-114 minutes apart, so a week is
+ * roughly 88 runs, and every third one is about 29 backlog runs per board per week. At 12 detail slots a board
+ * (`maxDetailFetchesPerBoard`) and a few new rows taking some of them, that is on the order of 200-300 backlog rows
+ * cleared per board per week, which drains any per-board backlog this corpus can plausibly hold. The per-board
+ * backlog size itself is not measured here; if the SQL lane shows boards above that figure, this constant is the one
+ * to raise, not the cap.
+ */
+export const DETAIL_BACKLOG_EVERY_NTH_RUN = 3;
+
+/** The 2-hour slot a fire started in, so consecutive fires get consecutive slots rather than colliding. */
+export function detailBacklogTurn(
+  startedAtMs: number,
+  everyNth: number = DETAIL_BACKLOG_EVERY_NTH_RUN
+): boolean {
+  if (!Number.isFinite(startedAtMs) || everyNth < 1) return false;
+  const slot = Math.floor(startedAtMs / (2 * 60 * 60 * 1000));
+  return slot % everyNth === 0;
 }
 
 /** What one board's detail pass did, for the run log. */

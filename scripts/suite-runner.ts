@@ -216,6 +216,7 @@ export const SUITES: SuiteSpec[] = [
   // box. 240 s is 2.7x that and matches the pglite suite's declaration, so the two heaviest suites are capped the same
   // way for the same reason. A fresh CI measurement may replace both numbers; it will not change the rule.
   { name: "scripts/test-ats-adapters.ts", command: "npx tsx scripts/test-ats-adapters.ts", classification: "offline", timeout: 240000 },
+  { name: "scripts/test-detail-backlog-turn.ts", command: "npx tsx scripts/test-detail-backlog-turn.ts", classification: "offline" },
   { name: "scripts/test-known-jobs-preload.ts", command: "npx tsx scripts/test-known-jobs-preload.ts", classification: "offline" },
   { name: "scripts/test-ingest-windows.ts", command: "npx tsx scripts/test-ingest-windows.ts", classification: "offline" },
   { name: "scripts/test-detail-fetch-order.ts", command: "npx tsx scripts/test-detail-fetch-order.ts", classification: "offline" },
