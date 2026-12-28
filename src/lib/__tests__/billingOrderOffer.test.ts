@@ -33,6 +33,12 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/lib/ai/serviceHandler", () => ({
   getRuntimeEnv: (name: string, env?: Record<string, any>) => (env && env[name]) ?? state.env[name],
+  // The order route's rate-limit seam imports these two from the same module (src/lib/billing/orderRateLimit.ts,
+  // 28 Dec 2026). A mock that names only `getRuntimeEnv` leaves the constant undefined - the seam then reads no
+  // timeout and the route answers 500 on every path - and leaves `checkRateLimit` missing, which is the same fault
+  // one call later. Listed here so the fixture says what the module exports, not what this suite happened to use.
+  AI_LIMIT_RPC_TIMEOUT_MS_DEFAULT: 2000,
+  checkRateLimit: () => ({ allowed: true, retryAfter: 0, currentCount: 1 }),
 }));
 vi.mock("@cloudflare/next-on-pages", () => ({
   getRequestContext: vi.fn(() => undefined),
