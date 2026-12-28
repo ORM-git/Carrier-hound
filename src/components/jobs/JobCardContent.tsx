@@ -982,9 +982,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
 
                               {/* Footer divider, posted time on left, existing actions on right with 44px targets */}
                               <div className="flex items-center justify-between pt-3 border-t border-[#E2E8F0] mt-1">
-                                {/* CM arrival age (first_seen_at) only: nothing when unknown, never the employer posting time */}
+                                {/* Use the card's arrival age. An unknown arrival never borrows the employer's date. */}
                                 <span data-testid="cm-arrival-age" className="text-xs text-[#475569] truncate">
-                                  {footerText || (arrivalAt ? formatRelativeTime(arrivalAt) : null)}
+                                  {footerText || (arrivalAt ? formatRelativeTime(arrivalAt) : "Recently")}
                                 </span>
 
                                 {footerActions || <div className="flex items-center gap-1.5">

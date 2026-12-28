@@ -6041,7 +6041,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
 });
 
 // CM arrival (jobs.first_seen_at) travels as firstSeenAt from both feed routes, through getLiveJobs, to the card.
-// postedAt is unchanged; a missing or invalid arrival renders no age (never the posting date).
+// A missing or invalid arrival shows Recently. The card never substitutes postedAt.
 describe("firstSeenAt: search + recommended routes → service → card", () => {
   const ARRIVED = "2026-11-20T08:00:00.000Z";
   const J1 = "11111111-1111-4111-8111-111111111111";
@@ -6090,7 +6090,7 @@ describe("firstSeenAt: search + recommended routes → service → card", () => 
     });
   }
 
-  it("service → card: arrival age from firstSeenAt; missing or invalid shows nothing, never postedAt", async () => {
+  it("service → card: missing or invalid firstSeenAt shows Recently, valid arrivals show their own age", async () => {
     const React = await import("react");
     const { renderToStaticMarkup } = await import("react-dom/server");
     const { default: JobCardContent } = await import("@/components/jobs/JobCardContent");
@@ -6111,9 +6111,9 @@ describe("firstSeenAt: search + recommended routes → service → card", () => 
       const j2 = res.jobs.find((j) => j.id !== J1 && j.id !== J4)!;
       expect(j1.firstSeenAt, label).toBe(ARRIVED);
       expect(footer(j1), label).toBe(`AGE&lt;${ARRIVED}&gt;`);
-      expect(footer(j2), label).toBe("");
-      expect(footer({ ...j2, firstSeenAt: "not-a-date" }), label).toBe("");
-      expect(footer({ ...j1, firstSeenAt: undefined }), label).toBe("");
+      expect(footer(j2), label).toBe("Recently");
+      expect(footer({ ...j2, firstSeenAt: "not-a-date" }), label).toBe("Recently");
+      expect(footer({ ...j1, firstSeenAt: undefined }), label).toBe("Recently");
     }
   });
 });
