@@ -9,7 +9,9 @@ const state: {
   rpcRows: CountRow[] | null;
   rpcError: unknown;
   calls: string[];
-} = { rows: [], error: null, rpcRows: [], rpcError: null, calls: [] };
+  /** The stored-counts row, when a cell wants one. `null` means the snapshot table answered no row. */
+  snapshot: { rows: unknown; computed_at: string } | null;
+} = { rows: [], error: null, rpcRows: [], rpcError: null, calls: [], snapshot: null };
 
 const builder = () => {
   const b: any = {
@@ -22,6 +24,7 @@ const builder = () => {
       state.calls.push(`limit:${n}`);
       return Promise.resolve({ data: state.error ? null : state.rows.slice(0, Math.min(n, 1000)), error: state.error });
     },
+    maybeSingle: () => Promise.resolve({ data: state.snapshot, error: null }),
     range: (from: number, to: number) => {
       state.calls.push(`range:${from}-${to}`);
       const end = Math.min(to + 1, from + 1000);
@@ -56,6 +59,7 @@ const counts = (entries: Array<[string, number]>): CountRow[] => {
 };
 
 afterEach(() => {
+  state.snapshot = null;
   state.rows = [];
   state.error = null;
   state.rpcRows = [];
@@ -163,5 +167,43 @@ describe("the catalog is cached by the route itself", () => {
     const body = await res.json();
     expect(body.degraded).toBe(true);
     expect(put).toEqual([]);
+  });
+});
+
+// 28 Dec 2026. `job_category_counts` with a null country is the case idx_jobs_active_country_category cannot serve, so it
+// is a full scan over the corpus - and null/null is the pair the drawer opens with. The stored counts answer instead, and
+// the RPC stays as the fallback for a row that is absent, unreadable or stale.
+describe("the stored counts answer first, and the RPC is the fallback", () => {
+  const snapshotRow = (computedAt: Date, rows: Array<{ category: string; job_count: number }>) => ({
+    rows,
+    computed_at: computedAt.toISOString(),
+  });
+
+  it("serves the stored counts without calling the function, and says so", async () => {
+    state.snapshot = snapshotRow(new Date(), [{ category: "engineering", job_count: 120 }, { category: "design", job_count: 30 }]);
+    const { status, body } = await call("");
+    expect(status).toBe(200);
+    expect(body.source).toBe("snapshot");
+    const byId = (id: string) => body.categories.find((c: any) => c.id === id)?.count;
+    expect(byId("engineering")).toBe(120);
+    expect(byId("design")).toBe(30);
+    expect(state.calls.filter((c) => c.startsWith("rpc:"))).toEqual([]);
+  });
+
+  it("falls back to the function when there is no stored row, and says which answered", async () => {
+    state.snapshot = null;
+    state.rpcRows = [{ category: "engineering", job_count: 7, total_jobs: 7 }];
+    const { body } = await call("");
+    expect(body.source).toBe("function");
+    expect(body.categories.find((c: any) => c.id === "engineering")?.count).toBe(7);
+    expect(state.calls.some((c) => c.startsWith("rpc:job_category_counts"))).toBe(true);
+  });
+
+  it("ignores a stored row that is past its freshness window", async () => {
+    state.snapshot = snapshotRow(new Date(Date.now() - 7 * 60 * 60 * 1000), [{ category: "engineering", job_count: 999 }]);
+    state.rpcRows = [{ category: "engineering", job_count: 7, total_jobs: 7 }];
+    const { body } = await call("");
+    expect(body.source).toBe("function");
+    expect(body.categories.find((c: any) => c.id === "engineering")?.count).toBe(7);
   });
 });

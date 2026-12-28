@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readCategoryCountSnapshot } from "@/lib/cache/categoryCountSnapshot";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { buildCategoryCatalog } from "@/lib/jobs/categoryCatalog";
@@ -95,16 +96,31 @@ export async function GET(request: Request) {
   let counts: CategoryCounts = {};
   let degraded = false;
   let approximate = false;
-  let source: "function" | "scan" = "function";
+  let source: "snapshot" | "function" | "scan" = "function";
+
+  const tally = (rows: Array<{ category: string | null; job_count: number | string | null }>): CategoryCounts => {
+    const out: CategoryCounts = {};
+    for (const row of rows) {
+      const id = (row.category || "").trim().toLowerCase() || "other";
+      out[id] = (out[id] || 0) + (Number(row.job_count) || 0);
+    }
+    return out;
+  };
 
   try {
     const admin = getSupabaseAdminClient(cfEnv, false) as any;
-    const { data, error } = await admin.rpc(COUNT_FUNCTION, { p_country_code: countryCode, p_job_type: jobType });
-    if (error) throw error;
-    const rows = (data || []) as Array<{ category: string | null; job_count: number | string | null }>;
-    for (const row of rows) {
-      const id = (row.category || "").trim().toLowerCase() || "other";
-      counts[id] = (counts[id] || 0) + (Number(row.job_count) || 0);
+    // The stored counts first (28 Dec 2026). `p_country_code is null` - the pair the drawer opens with - is the case
+    // `idx_jobs_active_country_category` cannot serve, so it is a full scan over the corpus by construction, and the
+    // most common request is the slowest one. The counts are derived and reader-independent, so they are computed once
+    // and stored; the RPC below stays as the answer whenever the row is absent, unreadable or stale.
+    const snapshot = await readCategoryCountSnapshot(admin, countryCode, jobType);
+    if (snapshot) {
+      source = "snapshot";
+      counts = tally(snapshot.rows);
+    } else {
+      const { data, error } = await admin.rpc(COUNT_FUNCTION, { p_country_code: countryCode, p_job_type: jobType });
+      if (error) throw error;
+      counts = tally((data || []) as Array<{ category: string | null; job_count: number | string | null }>);
     }
   } catch (err: any) {
     if (!isMissingFunction(err)) {
@@ -138,6 +154,15 @@ export async function GET(request: Request) {
       { "cache-control": "public, max-age=300, s-maxage=600" },
     ),
   });
+  // Which answer this was (28 Dec 2026). Without it, a snapshot that is never written and a snapshot that is always
+  // stale both look exactly like the RPC path working - the same "a cache that is asked and never answers" problem the
+  // `x-cm-cache-store` header above exists for.
+  const priorTiming = response.headers.get("Server-Timing");
+  response.headers.set(
+    "Server-Timing",
+    `${priorTiming ? `${priorTiming}, ` : ""}counts;dur=${Math.round(dbMs)};desc="${source}"`,
+  );
+
   // A failed read is never stored: a blip must not be served for the rest of the TTL.
   if (cache && !degraded) {
     // Awaited and reported, for the same two measured reasons as the facets route (22 Dec): a write nobody waits on is
