@@ -4441,8 +4441,14 @@ function JobsPageInner() {
     const all = savedControlDisplay(preferences);
     const out: Partial<Record<SavedControlKey, string>> = {};
     for (const k of SAVED_CONTROL_KEYS) if (all[k] && !dismissedSaved.includes(k)) out[k] = all[k];
+    // Row 205: every other key here ranks, so showing it cannot mislead about what the list contains. The date window
+    // FILTERS (the request applies the stricter of the bar's choice and the saved one), so the control gets the window
+    // the request actually applies - the same value the Current filters panel prints - and gets nothing when the
+    // request applies none (browse tab, or the constraint flag off). The saved row alone is not that value.
+    if (appliedDateWindow.fromSaved) out.datePosted = appliedDateWindow.window;
+    else delete out.datePosted;
     return out;
-  }, [user, preferences, activeTab, dismissedSaved]);
+  }, [user, preferences, activeTab, dismissedSaved, appliedDateWindow.fromSaved, appliedDateWindow.window]);
 
   // Saved preferences are filters now (owner, 11 Dec 15:16), so an empty list can be their doing. When it is,
   // the page must name what narrowed it instead of saying "No positions currently found": that sentence tells

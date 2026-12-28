@@ -92,9 +92,13 @@ afterEach(() => {
 });
 
 describe("the jobs bar writes what it says it writes", () => {
-  // Row 205. The bar does not seed from the saved window (it reads "Any time" while the feed is still narrowed by the
-  // stored 24h), so tapping "Any time" is the only way to undo a saved window from this screen - and it has to clear
-  // the STORED window, not just the chip, because the feed applies the stored one server-side.
+  // Row 205. Tapping "Any time" is the only way to undo a saved window from this screen - and it has to clear the
+  // STORED window, not just the chip, because the feed applies the stored one server-side.
+  //
+  // This cell runs with NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS unset, so the saved 24h is not applied to this
+  // request and the control reads "Any time" - which is the value the reader must be able to find here. The same
+  // removal on the enforced side, where the control now reads "Past 3 days", is proved in savedDateWindowRow.test.tsx
+  // (row 205's control half); before that card this cell was the only cover, and it covered the non-enforced path.
   it("clearing the Date posted bar saves the cleared window with the whole row (row 205)", async () => {
     await mountWithSavedPrefs();
     expect(screen.getByRole("button", { name: "Date posted filter: Any time" })).toBeTruthy();
