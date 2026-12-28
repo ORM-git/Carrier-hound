@@ -974,7 +974,24 @@ describe("the guest budget", () => {
     for (let i = 0; i < 11; i += 1) {
       expect((await mintFor("engineering")).res.status).toBe(200);
     }
-  }, 20000);
+    // And the eleven mints cost the reader nothing, which is the half a count of 200s cannot show: the read budget is
+    // forty USED sessions, and if the mint guard shared its key these eleven would already be spent, so the thirtieth
+    // distinct read below would answer 429 instead of 200. Measured before this was added: eleven mints, then thirty
+    // reads, all 200 (28 Dec).
+    sample.rows = Array.from({ length: 31 }, (_, i) => {
+      const category = i === 0 ? "engineering" : `cat-${i}`;
+      const id = `99999999-9999-4999-8999-${String(i).padStart(12, "0")}`;
+      const row: any = { ...jobRow(id), category };
+      delete row.apply_url;
+      return { id, category, postedAt: row.posted_at, row };
+    });
+    for (let i = 0; i <= 30; i += 1) {
+      const category = i === 0 ? "engineering" : `cat-${i}`;
+      const token = (await mintFor(category)).body.token;
+      const read = await readWith(token);
+      expect(read.res.status, `read ${i + 1} of 30 after eleven mints`).toBe(200);
+    }
+  }, 30000);
 
   it("counts a used category once however many times it is read, and refuses a new one past 40", async () => {
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
