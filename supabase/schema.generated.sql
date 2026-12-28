@@ -1,6 +1,6 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-12-27
+-- Freshness Header: Generated on 2026-12-28
 -- Migrations Count: 162
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
@@ -19938,6 +19938,12 @@ CREATE OR REPLACE VIEW public.jobs_public AS
                  LIMIT 1), false) AS is_paid) viewer
   WHERE jobs.is_active = true
 ;
+
+-- The chain's other definitions of this view all carry this grant (20261001, 20261010, 20261116d, 20261203a,
+-- 20261216c). CREATE OR REPLACE VIEW keeps the grants on an object that already exists, so production is
+-- unaffected either way - but a database built from the migrations would end with a view anon and authenticated
+-- cannot read, and the whole reader surface goes through this view.
+GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
 
 
 -- ------------------------------------------------------------------------------
