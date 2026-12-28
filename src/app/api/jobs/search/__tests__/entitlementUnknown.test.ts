@@ -28,8 +28,17 @@ vi.mock("@supabase/supabase-js", () => {
 });
 
 // The entitlement read itself throws: the route cannot know whether this reader is Pro.
+const ent = vi.hoisted(() => ({ failedRead: false }));
 vi.mock("@/lib/billing/serverEntitlement", () => ({
   getServerEntitlement: async () => { throw new Error("entitlement read failed"); },
+  // 28 Dec 2026. The route reads the OrNull form now, and a read that FAILED answers null - it does not throw. Both
+  // shapes are the same fact to the route and must land on the same "unknown" state, so the cell picks which one it
+  // exercises: `failedRead` false keeps the throwing read this file has always used, true is the null a real failed
+  // read answers with.
+  getServerEntitlementOrNull: async () => {
+    if (ent.failedRead) return null;
+    throw new Error("entitlement read failed");
+  },
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
@@ -52,6 +61,20 @@ describe("a signed-in reader whose entitlement read failed", () => {
     expect(body.entitlementUnknown).toBe(true);
     // isPro stays false because nothing paid may be served, but the flag is what tells the card it is not a verdict.
     expect(body.isPro).toBe(false);
+  });
+
+  it("and a read that FAILED rather than threw is the same unknown, not a Free verdict", async () => {
+    // The shape a real failed read answers with: null. `getServerEntitlement` would have turned it into Free before the
+    // route ever saw it, which is how a paying reader was served masked results with nothing said about why.
+    ent.failedRead = true;
+    try {
+      const res = await search(new Request("https://x.test/api/jobs/search?pageSize=5", { headers: { Authorization: "Bearer tok" } }));
+      const body = await res.json();
+      expect(body.entitlementUnknown, "a failed read was reported as a Free verdict").toBe(true);
+      expect(body.isPro).toBe(false);
+    } finally {
+      ent.failedRead = false;
+    }
   });
 
   it("a guest is still plainly Free: no token, no unknown", async () => {

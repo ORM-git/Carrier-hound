@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {}
 // Same entitlement stub the pro route's own tests use (src/app/api/jobs/pro/__tests__), so there is one story about
 // how a Pro reader is faked in this codebase rather than a second one invented here.
 const { entitlementMock } = vi.hoisted(() => ({ entitlementMock: vi.fn() }));
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock }));
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock, getServerEntitlementOrNull: entitlementMock }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {

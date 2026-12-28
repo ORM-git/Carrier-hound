@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
 }));
 
 const { entitlementMock } = vi.hoisted(() => ({ entitlementMock: vi.fn() }));
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock }));
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock, getServerEntitlementOrNull: entitlementMock }));
 
 /** PostgREST returns exactly the columns the select names, so the mock has to do the same for the comparison to mean
  *  anything. The `companies(...)` embed is projected to its own field list. */
