@@ -148,3 +148,44 @@ describe("a listed compound name stays whole", () => {
     expect(cleanJobTitle("OpenAirport")).toBe("Open Airport");
   });
 });
+
+/**
+ * Row 516: the split rule cut compound names that are one word. Measured on the live corpus, 28 Dec 2026: 14,570 of
+ * 734,148 active titles carry a camel-case run (1.98%), and the frequent ones are brand and acronym vocabulary -
+ * DevOps 1,978, PhD 549, SaaS 471, iOS 423, ServiceNow 364, DevSecOps 301, PsyD 301, GenAI 210, DrHouse 200,
+ * eDiscovery 185, SetSales 163, eCommerce 131, HRtechX 131, TikTok 129, NetSuite 128, IoT 121, RevOps 114, SoC 114,
+ * PoC 109, TypeScript 103. "JavaScript" does not reach that cut, so the example that started the row is not one of the
+ * frequent ones and a dictionary built from the head would not have fixed it.
+ *
+ * The rule now requires the LEADING run to be three or more lower-case letters as well as the trailing one, which is
+ * what separates a word that ends and starts again from a one- or two-letter prefix.
+ */
+describe("a compound name is one word, and the rule tells it from two", () => {
+  // The corpus's own frequent shapes, each as it must print.
+  const WHOLE = [
+    "DevOps", "PhD", "SaaS", "iOS", "ServiceNow", "DevSecOps", "PsyD", "GenAI", "DrHouse", "eDiscovery",
+    "SetSales", "eCommerce", "HRtechX", "TikTok", "NetSuite", "IoT", "RevOps", "SoC", "PoC", "TypeScript",
+    "JavaScript", "InDesign", "WordPress", "PowerPoint", "SharePoint", "LinkedIn", "GitHub",
+  ];
+  for (const name of WHOLE) {
+    it(`leaves ${name} whole`, () => {
+      expect(cleanJobTitle(name)).toBe(name);
+    });
+  }
+
+  it("still splits two words that meet, which is the half the rule exists for", () => {
+    expect(cleanJobTitle("TestEngineer")).toBe("Test Engineer");
+    expect(cleanJobTitle("SeniorAssociate")).toBe("Senior Associate");
+    // A listed compound followed by another word splits at the second boundary, not inside the first.
+    expect(cleanJobTitle("JavaScriptDeveloper")).toBe("JavaScript Developer");
+  });
+
+  it("tells a short prefix from a short acronym by which half blocks the split", () => {
+    // "eCommerce" has a one-letter LEADING run: a prefix, so there is no word boundary to find.
+    expect(cleanJobTitle("eCommerce")).toBe("eCommerce");
+    // "iOS" has a one-letter leading run too, and no three-letter trailing run either: both halves refuse it.
+    expect(cleanJobTitle("iOS")).toBe("iOS");
+    // "SoC"/"PoC" have no trailing run at all; "PhD"/"PsyD" no three-letter one. None of them relies on the new half.
+    for (const name of ["SoC", "PoC", "PhD", "PsyD"]) expect(cleanJobTitle(name)).toBe(name);
+  });
+});

@@ -66,10 +66,17 @@ function cutsCompound(run: string, boundary: number): boolean {
 
 /** Split a camel-case run without touching acronyms or existing words. */
 function splitCamel(run: string): string {
-  // The trailing run must be a word of at least four letters: "TestEngineer" splits, "DevOps" ("Ops") does not.
+  // Both halves have to be words, not a prefix. The trailing run must be a word of at least four letters
+  // ("TestEngineer" splits, "DevOps" does not, "Ops" being two), and the leading run must be at least three
+  // ("eCommerce", "eDiscovery", "DrHouse" and "InDesign" are one word each: a one- or two-letter leading run is a
+  // prefix or an abbreviation, never a word that ends and starts again). Measured on the live title corpus, 28 Dec:
+  // those four were the only top-twenty camel words the rule cut that should have stayed whole.
   return run
-    .replace(/([a-z])([A-Z])(?=[a-z]{3,})/g, (pair, before, after, at) =>
-      cutsCompound(run, at + 1) ? pair : `${before} ${after}`)
+    .replace(/([a-z]{3,})([A-Z])(?=[a-z]{3,})/g, (pair, before, after, at) =>
+      // The boundary is the capital's own offset, which is the start of the match plus the leading run - not the start
+      // plus one, which is where a single-character pattern put it and where a longer one would ask cutsCompound about
+      // the wrong letter.
+      cutsCompound(run, at + before.length) ? pair : `${before} ${after}`)
     // A hyphen followed by a capital is the scraper's separator ("Embedded-IoT-Test"); "Co-ordinator" keeps its hyphen.
     .replace(/-([A-Z])/g, " $1");
 }
