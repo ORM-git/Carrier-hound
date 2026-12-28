@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import math
 import os
 import random
@@ -142,6 +142,35 @@ def _resolve_named_zone(raw: str) -> str | None:
     if offset is None:
         return None
     return f"{raw[: match.start(1)].rstrip()}{offset}"
+
+
+# Workday CXS states a RELATIVE posting age, not a date: `postedOn` is "Posted Today", "Posted Yesterday",
+# "Posted 3 Days Ago" or "Posted 30+ Days Ago" (28 Dec 2026, measured against the live CXS endpoint). The row build
+# hardcoded posted_at=None and never read the field, which is why 98.3% of 7,026 workday rows carried no date.
+#
+# Only the exact ages convert. "Posted 30+ Days Ago" is a FLOOR, not a date - it says the posting is at least 30 days
+# old and cannot say how old - so it stays null. A guessed date is worse than no date: it would enter the feed as a
+# real posting time and be wrong by an unknown amount, and the feed orders by this column.
+_WORKDAY_POSTED_ON = re.compile(r"^posted\s+(?:(?P<today>today)|(?P<yesterday>yesterday)|(?P<days>\d+)\s+days?\s+ago)$", re.I)
+
+
+def _parse_workday_posted_on(raw: Any, now_iso: str | None = None) -> str | None:
+    """The date a relative `postedOn` states, as midnight UTC, or None when it states no exact date."""
+    if not isinstance(raw, str):
+        return None
+    m = _WORKDAY_POSTED_ON.match(raw.strip())
+    if not m:
+        return None
+    clock = now_iso or _iso_now()
+    try:
+        base = datetime.fromisoformat(clock.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if base.tzinfo is None:
+        base = base.replace(tzinfo=timezone.utc)
+    days = 0 if m.group("today") else 1 if m.group("yesterday") else int(m.group("days"))
+    day = (base.astimezone(timezone.utc) - timedelta(days=days)).date()
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).isoformat()
 
 
 _MONTH_NAMES: dict[str, int] = {
@@ -1339,7 +1368,9 @@ async def fetch_workday_cxs(
                         # used to store is not a description and passed every 60-character body gate.
                         description_raw=body,
                         description_fallback=False,
-                        posted_at=None,
+                        # `postedOn` is a relative age, not a date: Today/Yesterday/N Days Ago convert exactly,
+                        # and "Posted 30+ Days Ago" stays null because a floor is not a date (28 Dec 2026).
+                        posted_at=_parse_workday_posted_on(item.get("postedOn")),
                         source_layer="layer2",
                         source_priority=1,
                     )
