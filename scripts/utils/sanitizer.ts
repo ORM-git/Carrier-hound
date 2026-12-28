@@ -1432,19 +1432,43 @@ function parseLegacyDateInUtc(input: string): Date | null {
 /**
  * Normalizes a supplied source date. Missing or invalid dates stay null, never ingestion time.
  */
+/**
+ * No posting predates the commercial web, so an instant before this is a placeholder rather than a date.
+ *
+ * Some adapters send a placeholder where a date belongs: Go's zero time (`0001-01-01T00:00:00Z`) from keka, a board's
+ * default epoch from lever (`scripts/cleanup.ts:590-593` names both). Those values are valid ISO instants, so the parse
+ * accepts them and stamps `explicit-offset`: nothing upstream can tell them from a real date. A row that keeps one sorts
+ * to the bottom of every `ORDER BY posted_at DESC` page, so it is invisible in the Newest feed for as long as it is
+ * active, and it falls outside every `datePosted` window. It is not missing - it is at the end, which is why no
+ * aggregate shows it.
+ *
+ * The repo already had this judgement, in the wrong place: `MAX_USABLE_POSTED_DAYS` and `isUsablePostedAt`
+ * (`scripts/cleanup.ts:601`, applied at `:826`) decide whether a row may be EXPIRED on the strength of its date. Nothing
+ * applied a floor where the row is written, so the sentinel was stored and only ignored later. This is that floor, at
+ * the writer.
+ *
+ * 1990 rather than `MAX_USABLE_POSTED_DAYS`: five years back would also drop a genuinely old requisition (production
+ * holds two real 2009 postings), and a posting date from before the web cannot be genuine.
+ */
+export const EARLIEST_REAL_DATE_ISO = "1990-01-01T00:00:00.000Z";
+
 export function normalizeDate(input: string | number | Date | null | undefined): string | null {
   // Row 38: deterministic parsing with explicit timezone provenance (same rule as the
   // Python fetchers' _normalize_iso_date): a naive ISO datetime is assumed UTC, never
   // the runner's local timezone.
   const r = normalizeDateWithProvenance(input);
-  if (r.iso !== null) return r.iso;
-  if (r.tzProvenance === 'unsupported-format' && typeof input === 'string') {
+  let iso: string | null = null;
+  if (r.iso !== null) iso = r.iso;
+  else if (r.tzProvenance === 'unsupported-format' && typeof input === 'string') {
     // Legacy fallback for non-ISO formats (US-style, month names): keep the pre-contract behavior so no
     // currently-accepted source date silently becomes unknown - but resolve it in UTC, never in the runner's zone.
     const parsed = parseLegacyDateInUtc(input);
-    if (parsed) return parsed.toISOString();
+    if (parsed) iso = parsed.toISOString();
   }
-  return null;
+  // A placeholder that parsed cleanly is still not a date: see EARLIEST_REAL_DATE_ISO. Both shapes are compared as
+  // ISO-8601 strings, which order correctly for a fixed-width year and a Z suffix.
+  if (iso !== null && iso < EARLIEST_REAL_DATE_ISO) return null;
+  return iso;
 }
 
 /**
