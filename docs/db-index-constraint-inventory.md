@@ -39,6 +39,7 @@ This document provides a machine-checked inventory and architectural reference o
 | `jobs` | `jobs_apply_url_unique` | unique btree | `apply_url` | WHERE apply_url IS NOT NULL | `20261001_ingestion_pipeline.sql` |
 | `jobs` | `jobs_is_active_idx` | btree | `is_active` | - | `20261001_ingestion_pipeline.sql` |
 | `jobs` | `jobs_last_seen_at_idx` | btree | `last_seen_at` | - | `20261001_ingestion_pipeline.sql` |
+| `jobs` | `jobs_active_last_seen_at_id_idx` | btree | `last_seen_at ASC NULLS FIRST, id ASC` | WHERE is_active | `20261228c_jobs_last_seen_at_expiry_index.sql` |
 | `jobs` | `jobs_posted_at_idx` | btree | `posted_at` | - | `20261001_ingestion_pipeline.sql` |
 | `jobs` | `jobs_active_verified_idx` | btree | `country_code, seniority, job_type` | WHERE is_active = true AND status = 'active' | `20261001_phase1_storage_optimization.sql` |
 | `jobs` | `jobs_company_id_idx` | btree | `company_id` | WHERE is_active = true | `20261001_phase1_storage_optimization.sql` |
