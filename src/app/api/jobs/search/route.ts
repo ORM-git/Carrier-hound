@@ -31,7 +31,7 @@ import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationCl
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import {
   cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
-import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { salaryForDisplay } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
@@ -405,8 +405,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // The preferences read is deliberately NOT settled on its own. Today a preferences read that rejects reaches
           // the catch below and marks the entitlement unknown, while one that resolves with an error object is
           // swallowed; running it inside this Promise.all keeps both of those behaviours exactly as they are.
+          // The OrNull reader (28 Dec 2026): `getServerEntitlement` is fail-closed, so a subscriptions read that ERRORED
+          // - or missing service credentials - came back as Free and a paying reader was served the masked rows with
+          // nothing said. `entitlementUnknown` is the state this route already has for exactly this ("the request
+          // carried a session, so 'not Pro' is a claim about the reader that this path cannot make"); a failed read now
+          // reaches it instead of quietly landing in the Free branch.
           const [entitlement, prefsResult, resumeProfile] = await Promise.all([
-            getServerEntitlement(user.id),
+            getServerEntitlementOrNull(user.id),
             supabaseAdmin
               .from("user_preferences")
               .select(prefsSelect)
@@ -415,6 +420,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             resumePromise,
           ]);
           isPro = Boolean(entitlement?.isPro);
+          if (entitlement === null) entitlementUnknown = true;
           const { data: prefs, error: prefsErr } = (prefsResult ?? {}) as { data: any; error: any };
           // Hand it over only when the read actually succeeded. A failed read must keep today's behaviour, where the
           // builder makes its own attempt, rather than being papered over with an empty row.

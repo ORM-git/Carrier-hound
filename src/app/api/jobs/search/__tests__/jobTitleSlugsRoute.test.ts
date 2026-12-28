@@ -61,7 +61,7 @@ vi.mock("@supabase/supabase-js", () => {
   return { createClient: () => client };
 });
 
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: async () => ({ isPro: false }) }));
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: async () => ({ isPro: false }), getServerEntitlementOrNull: async () => ({ isPro: false }) }));
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
 let search: (r: Request) => Promise<Response>;
