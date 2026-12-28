@@ -1,9 +1,14 @@
 -- ============================================================================
 -- Migration: 20261224g_subscription_gateway_period.sql
--- Status:    APPLIED 2026-12-27 - ledger sha256 None
---            The earlier revision said NOT APPLIED and was true when it was written:
---            the file was applied afterwards and recorded in public.schema_migrations
---            under that sha. The only thing wrong here was the header.
+-- Status:    APPLIED 2026-12-27 - no sha256 recorded for this row, and that is the fact
+--            rather than a gap to fill: the row predates checksum capture, and the
+--            migration was found already applied in production rather than run from
+--            here, so there was never a file hash to store. public.schema_migrations
+--            reads applied_at 2026-12-27 06:32:22Z with checksum NULL.
+--            The proof for this one is the body, not a hash: the deployed function and
+--            the committed file were compared character for character and matched
+--            (2,448 each). The earlier revision said NOT APPLIED and was true when it
+--            was written; the only thing wrong here was the header.
 -- idempotent: one new function, no table, column, constraint or data change.
 --
 -- Why: Razorpay bills monthly and 3-calendar-month subscriptions on calendar
