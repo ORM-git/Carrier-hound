@@ -27,6 +27,7 @@ const DIRECT_EQUALITY_ALLOWED: Record<string, string> = {
   "src/lib/api/jobs.ts": "consumes countryFilter(); script-only searchJobs path",
   "src/app/api/radar/jobs/route.ts": "radar city drawer: one country picker, equality on country_code is the intended shape, no clause is built",
   "src/app/api/jobs/categories/route.ts": "narrows the live per-category counts by country: the same one-code equality the feed applies to rows, so an option's count matches what selecting it would show. No clause is built - the value is a parameter, not a concatenation",
+  "src/lib/cache/categoryCountSnapshot.ts": "reads one stored count row for a (country, job type) pair: one-code equality on the snapshot table, never a clause over jobs",
 };
 
 function walk(dir: string, out: string[] = []): string[] {
