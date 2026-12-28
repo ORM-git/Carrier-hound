@@ -77,6 +77,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | `web_vitals` | Anonymous performance telemetry (no identifiers by design). |
 | `company_token_registry` | Scraper tokens for company boards. Secret-adjacent; service-role only. |
 | `matview_refresh_log` | Materialized-view refresh telemetry (when, duration). Service-role only (20261106d). |
+| `index_maintenance_log` | One row per index rebuilt by the weekly concurrent reindex: the index, its schema and table, when it was rebuilt, its size and how long it took. Append-only, so a failed rebuild followed by a good one leaves both rows and the plan reads the newest row per index. Operational telemetry only - no posting content and nothing about a user. Service-role only, RLS on with no policies, no anon/authenticated grants (20261228a). |
 | `deleted_account_tombstones` | PII-free account-deletion audit anchor (user id, SHA-256 email hash, purge deadline). 30-day undo window, then hard-purged (20261106h). |
 | `supabase_migrations.schema_migrations` | Applied-migration ledger (Supabase-internal schema). |
 | `raw_source_snapshots` | Raw source payload bytes (public job-board responses) kept for parser/dedupe replay (row 25). Internal: service-role only, RLS on with no policies, no anon/authenticated grants and no public API route. Never holds request headers, cookies, URL credentials or user data. Proposed 30-day retention (20261130a, NOT APPLIED; see docs/raw-source-snapshots.md). |
