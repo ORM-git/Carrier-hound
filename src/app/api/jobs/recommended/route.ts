@@ -56,7 +56,7 @@ import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/l
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS, FEED_ANSWERS_CACHE_TTL_SECONDS } from "@/lib/jobs/deadlineFallback";
 import { VIEWER_HEADER, viewerTierOf, type ViewerTier } from "@/lib/jobs/viewerHeader";
-import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
+import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor, salaryFloorUnapplied } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
@@ -5715,7 +5715,17 @@ async function getHandler(
     // a walk, paid to stop the route promising pages it cannot fill.
     payload.hasNextPage = handedNullHead ? true : payload.hasNextPage === true;
     if (degradedReason) logPoolDegradedAnswer(200, formattedJobs.length);
+    // Row 537 (29 Dec 2026): a floor that could not reach a row must not be claimed by the page. Salary-less rows are
+    // served on purpose (82.5% of active jobs carry none, and excluding them emptied the owner's own screen), so the
+    // floor is not "applied" to them - and until now nothing on the wire said so: measured on build f6d195232171,
+    // `?salaryMin=100000000` answered 25 rows, 0 of 25 with any salary, and `x-cm-relaxed: none`.
+    const salaryFloorUnappliedRows = salaryFloorActive && !belowFloor
+      ? (paginatedJobs as any[]).filter((j) => salaryFloorUnapplied(j, salaryMinToUsdYearly(parseInt(salaryMinParam, 10), floorCurrencyOf()))).length
+      : 0;
     return respond(payload, { headers: {
+      // The floor's own disclosure, beside the relaxations: how many rows on THIS page the floor never reached. The card
+      // face stays silent about it (owner, 15 Dec: the reason a row is here is data, not card copy).
+      ...(salaryFloorUnappliedRows > 0 ? { "x-cm-salary-floor": "unapplied", "x-cm-salary-floor-rows": String(salaryFloorUnappliedRows) } : {}),
       // Always set, `none` when nothing relaxed: absence used to mean both "nothing gave way" and "the shared
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
       // A last-resort answer names the rung that gave way, and only that rung: the location filter is on the ladder, so
