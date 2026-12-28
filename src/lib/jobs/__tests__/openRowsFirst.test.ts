@@ -79,7 +79,9 @@ describe("open rows are the first rows a reader sees", () => {
   it("reorders without mutating the list it was given", () => {
     const rows = [masked("a"), open("b")];
     const before = rows.map((r) => r.id);
-    openRowsFirst(rows);
+    // The order is the claim: the name says "reorders without mutating", and this cell asserted only the second half,
+    // so a function that returned its input unchanged passed it (28 Dec).
+    expect(openRowsFirst(rows).map((r) => r.id), "the open row comes first").toEqual(["b", "a"]);
     expect(rows.map((r) => r.id)).toEqual(before);
   });
 
