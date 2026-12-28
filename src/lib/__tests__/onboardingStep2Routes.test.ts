@@ -7,6 +7,13 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/ai/serviceHandler", () => ({
+  // The upload route's rate-limit seam reads these three from the same module (src/lib/onboarding/uploadRateLimit.ts,
+  // 28 Dec 2026): `getRuntimeEnv` for the timeout override, the constant for its default, and `checkRateLimit` for the
+  // local counter it falls back to. A mock that names none of them leaves the seam calling an undefined function and
+  // reading an undefined timeout, so the route answers 500 on every path.
+  getRuntimeEnv: (name: string, env?: Record<string, any>) => (env && env[name]) ?? process.env[name],
+  AI_LIMIT_RPC_TIMEOUT_MS_DEFAULT: 2000,
+  checkRateLimit: () => ({ allowed: true, retryAfter: 0, currentCount: 1 }),
   getSupabaseAdminClient: vi.fn((..._args: unknown[]) => {
     if (state.adminFactoryError) throw state.adminFactoryError;
     return state.admin;

@@ -15,12 +15,16 @@
  * `currentCount` is the store's count AFTER this request was counted (public.check_rate_limit increments, then
  * compares), so a first upload in the window is 1.
  */
-export type UploadCounter = { allowed: boolean; retryAfter: number; currentCount: number };
+/**
+ * `source` is the limiter's own verdict about the STORE, not about the reader: "unavailable" means nobody answered.
+ * An outage is not a ceiling, so it must not reach the reader as "Too many uploads" (28 Dec 2026).
+ */
+export type UploadCounter = { allowed: boolean; retryAfter: number; currentCount: number; source?: string };
 
 export type UploadAdmission = {
   allowed: boolean;
   retryAfter: number;
-  reason: "ok" | "user" | "ip" | "ip-first-uploads";
+  reason: "ok" | "user" | "ip" | "ip-first-uploads" | "store";
 };
 
 export function decideUploadAdmission(input: {
@@ -31,6 +35,11 @@ export function decideUploadAdmission(input: {
   /** The IP's first-upload budget, asked for only when the IP ceiling refused a first upload. */
   firstUploads?: UploadCounter | null;
 }): UploadAdmission {
+  // A store that could not answer is not this account's ceiling (28 Dec 2026). Checked before the ceiling branch,
+  // because an unavailable counter arrives as `allowed: false` and used to be read as "they upload too much".
+  if (input.user.source === "unavailable" || input.ip.source === "unavailable") {
+    return { allowed: false, retryAfter: 30, reason: "store" };
+  }
   if (!input.user.allowed) {
     // The reader's own ceiling: they have uploaded ten times this hour, and no network question changes that.
     return { allowed: false, retryAfter: Math.max(input.user.retryAfter, 1), reason: "user" };
