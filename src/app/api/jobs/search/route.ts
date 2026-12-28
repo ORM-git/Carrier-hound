@@ -2176,7 +2176,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // and this gate changes nothing.
       const idFirstPage =
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
-        !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead &&
+        !excludedSkillKeys.length && !industryActive && !sessionRead &&
         hasActiveFilter;
       const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
         // Timed like every other statement on this route (22 Dec). Until the id-first gate this branch only ran with the

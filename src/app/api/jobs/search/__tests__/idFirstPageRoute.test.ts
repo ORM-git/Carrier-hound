@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   inFilters: [] as Array<{ table: string; col: string; vals: unknown[] }>,
   // Every ORDER BY the route asked for, in order. The id-first hydrate must ask for none (22 Dec).
   orders: [] as Array<{ table: string; col: string }>,
+  // Every LIMIT the route asked for. The id-only pass on the multi-word shape asks for 200 ids, not pageSize+1.
+  limits: [] as Array<{ table: string; n: number }>,
   shuffleOnIn: false,
 }));
 
@@ -34,6 +36,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "select") return (cols: string) => (state.selects.push({ table, cols: String(cols) }), b);
         if (prop === "in") return (c: string, vals: unknown[]) => ((usedIn = true), state.inFilters.push({ table, col: c, vals }), b);
         if (prop === "order") return (c: string) => (state.orders.push({ table, col: c }), b);
+        if (prop === "limit") return (n: number) => (state.limits.push({ table, n }), b);
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
         return () => b;
@@ -90,6 +93,7 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     state.selects = [];
     state.inFilters = [];
     state.orders = [];
+    state.limits = [];
     state.shuffleOnIn = false;
     state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
     state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
@@ -147,6 +151,31 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     delete process.env.SEARCH_ID_FIRST_PAGE_ENABLED;
     const offIds = await ids(await get("page=1&pageSize=25"));
     expect(onIds).toEqual(offIds);
+  });
+
+  it("flag ON with a multi-word q and a filter: the two-pass runs, and pass 1 asks for 200 ids", async () => {
+    // The multi-word shape is the one the pass was built for. Its query is `order posted_at desc limit 200`, so pass 1
+    // reads 200 ids and pass 2 hydrates only the rows the page returns - which is why companies and job_descriptions
+    // stop running once per candidate row. The `!isMultiWord` guard in the gate excluded exactly this shape.
+    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+    state.tables = {
+      jobs: Array.from({ length: 30 }, (_, i) => mk(i + 1)),
+      jobs_public: Array.from({ length: 30 }, (_, i) => mk(i + 1)),
+      subscriptions: [],
+    };
+    const res = await get("q=software%20engineer&page=1&pageSize=25");
+    expect(res.status).toBe(200);
+    const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
+    expect(jobsSelects.length, `selects: ${JSON.stringify(jobsSelects)}`).toBe(2);
+    expect(jobsSelects[0].cols).toBe("id");
+    expect(jobsSelects[1].cols).toContain("title");
+    const idPassLimits = state.limits.filter((l) => l.table.startsWith("jobs"));
+    expect(idPassLimits.length, `limits: ${JSON.stringify(state.limits)}`).toBeGreaterThan(0);
+    expect(idPassLimits[0].n).toBe(200);
+    const onIds = await ids(res);
+    expect(onIds.length).toBeGreaterThan(0);
+    delete process.env.SEARCH_ID_FIRST_PAGE_ENABLED;
+    expect(onIds).toEqual(await ids(await get("q=software%20engineer&page=1&pageSize=25")));
   });
 
   it("the hydrate is a lookup by id: it asks for no ORDER BY", async () => {
