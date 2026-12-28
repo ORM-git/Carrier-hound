@@ -183,6 +183,16 @@ describe("Task 10: flag", () => {
     }
   });
 
+  it("a value the registry does not recognise leaves the cache ON, so an operator who sets '1' has not stopped it", async () => {
+    process.env.RANKING_POOL_VERSION = "wave-1";
+    for (const v of ["1", "TRUE", "yes", "on"]) {
+      process.env[SIGNED_IN_CACHE_FLAG] = v;
+      // off_by_explicit_false, not strict_true: only false/0/off/no stop it. A cell that asserted the opposite shipped
+      // one head ago, so this one pins the direction rather than leaving it to inference.
+      expect(state((await call(TOKENS.pro)).timing), `the cache was off with ${JSON.stringify(v)}`).not.toBe("skipped-flag-off");
+    }
+  });
+
   it("an empty variable is unset at the runtime-env boundary, so it follows the ship-on default", async () => {
     process.env.RANKING_POOL_VERSION = "wave-1";
     process.env[SIGNED_IN_CACHE_FLAG] = "";

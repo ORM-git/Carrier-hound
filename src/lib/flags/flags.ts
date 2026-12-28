@@ -60,9 +60,10 @@ export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
   {
     envVar: "SIGNED_IN_SHARED_CACHE_ENABLED",
     // Owner, 28 Dec 2026: the signed-in row cache goes on before ad traffic. It goes on by deploying code rather than
-    // by editing the Pages env map, for the same reason as the guest demo below, and the kill switch is the same shape:
-    // any explicit value that is not exactly "true" turns it off without a deploy.
-    reason: "The signed-in row cache is on when nothing is set, so the flip is a reviewed deploy; any explicit value other than \"true\" is the kill switch (owner, 28 Dec 2026).",
+    // by editing the Pages env map, for the same reason as the guest demo below. The kill switch is false, 0, off or no,
+    // and it needs no deploy; any OTHER value leaves the cache on, including "1" and "TRUE", because the ship-on
+    // allowlist requires off_by_explicit_false. Set the variable to one of those four to stop it, not to "1".
+    reason: "The signed-in row cache is on when nothing is set, so the flip is a reviewed deploy; the kill switch is false/0/off/no, and any other value leaves it on (owner, 28 Dec 2026).",
   },
   {
     envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED",
