@@ -148,6 +148,17 @@ export interface SourceStats {
    * produces. This is serialisation, not a decision.
    */
   pages?: Array<{ index: number; status: string; httpStatus: number | null; jobsReturned: number }>;
+  /**
+   * The read-acceptance verdict this board's fetch earned this run (28 Dec 2026), taken from the same object the
+   * fetch-evidence row records so the two cannot disagree. Present only when the run built run evidence; absent means
+   * the run cannot say, which must never be read as "not complete".
+   *
+   * This is what the per-source staleness rule needs: which boards were read WHOLE, per run, over time. Nothing else
+   * in the database records the positive half of board coverage.
+   */
+  readComplete?: boolean;
+  /** The completeness reason behind `readComplete` (`all_pages_ok_total_matches`, `total_unknown`, ...). */
+  readReason?: string;
   /** The total the adapter says the board holds, when it reports one. Null for most adapters - see `pages`. */
   reportedTotal?: number | null;
   /**

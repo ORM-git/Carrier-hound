@@ -165,6 +165,11 @@ describe("the ingest report artifact", () => {
       // A statement Postgres aborted as a deadlock loser and the retry then wrote (25 Dec): always present, 0 when no
       // deadlock happened, so the artifact says the run saw none rather than leaving the reader to guess.
       deadlock_retried: 0,
+      // The read verdict this board earned this run (28 Dec 2026): always present, null when the run built no evidence.
+      // Null is not false - "the run could not say" and "the board was not read whole" are different facts, and a
+      // reader that flattened them would count an unjudged board as a failed one.
+      read_complete: null,
+      read_reason: null,
     });
   });
 });
