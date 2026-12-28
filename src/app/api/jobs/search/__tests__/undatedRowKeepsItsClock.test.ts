@@ -113,4 +113,16 @@ describe("no row shape in this file may put another clock behind posted_at", () 
       "const timeB = new Date(b.posted_at || b.created_at || 0).getTime();",
     ]);
   });
+
+  it("and the recommended route, fixed first in #3972, is pinned at none at all", () => {
+    // The same cell on the other file path. It is pinned at empty rather than omitted, so the guard covers the file
+    // this card did not touch: if the fallback ever comes back to the recommended feed, this fails rather than
+    // leaving #3972's fix to be re-discovered by a reader noticing a date.
+    const rec = readFileSync(join(process.cwd(), "src/app/api/jobs/recommended/route.ts"), "utf8");
+    const remaining = rec
+      .split("\n")
+      .map((l, i) => [i + 1, l.trim()] as const)
+      .filter(([, l]) => /posted_at\s*\|\|/.test(l));
+    expect(remaining.map(([, l]) => l), "the recommended feed grew a posted_at fallback back").toEqual([]);
+  });
 });
