@@ -444,6 +444,17 @@ async function main(): Promise<void> {
     });
     await markState(row.job_id, 'ok');
     counts.written++;
+    // Promotion: the accepted fields move into the columns a reader is served, in the same step that records the row,
+    // so an accepted extraction cannot sit unread - 59 did, from 23-24 Dec, because nothing promoted them. The
+    // function promotes only into an empty target and records a conflict otherwise, so a re-run cannot flip a value
+    // under a reader. A promotion failure is logged rather than failing the row: the extraction is already durable
+    // and a promotion can be re-run by (job_id, field_group).
+    {
+      const { error: promoteError } = await db().rpc('promote_extraction', {
+        p_job_id: row.job_id, p_field_group: FIELD_GROUP,
+      });
+      if (promoteError) console.warn(`[worker] promote_extraction failed for ${row.job_id}: ${promoteError.message}`);
+    }
   }
 
   // Anything claimed but never reached goes back to pending, so the next run picks it up instead of it ageing out.
