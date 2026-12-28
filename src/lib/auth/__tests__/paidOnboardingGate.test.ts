@@ -278,62 +278,54 @@ describe("payment before onboarding", () => {
   });
 });
 
-// Owner, 27 Dec 2026: "Matches setup pehele". The plans page stays public for a guest and unchanged for a paying
-// reader; the one state it is not the right screen for is a signed-in reader who has neither finished setup nor paid.
-describe("matches setup before payment", () => {
-  it("turns a signed-in Free reader away from the plans and into setup", async () => {
-    const res = await run("/pricing");
-    const target = new URL(location(res));
-    expect(target.pathname).toBe("/onboarding");
-    expect(target.searchParams.get("next")).toBe("/pricing");
+// Owner, 27 Dec 2026: "Matches setup pehele" put setup before payment, and these four cells asserted the diversion from
+// the plans page into it. Owner, 28 Dec 2026: "onboarding shouldn't be before payment" reverses that, so the diversion
+// is gone and the plans page is served to this reader again. The four states are the same ones; they are asserted in
+// the other direction, positively: the page is served, with its status, and with no redirect - a cell that only said
+// "no longer redirects" would pass on a page that answers 500.
+describe("payment before matches setup (owner, 28 Dec 2026)", () => {
+  it("serves the plans page to a signed-in reader who has neither finished setup nor paid", async () => {
+    // The state the removed gate was about: signed in, unpaid, unfinished, and no positive-answer cookie. Asserted on
+    // the request rather than assumed, because the gate keyed on that cookie being unset.
+    const { ONBOARDING_DONE_COOKIE, middleware } = await import("@/middleware");
+    const request = signedInRequest("/pricing");
+    expect(request.cookies.get(ONBOARDING_DONE_COOKIE), "the diversion this replaces keyed on this cookie being unset").toBeUndefined();
+    const res = await middleware(request);
+    expect(location(res)).toBe("");
+    expect(res.status).toBe(200);
   });
 
-  it("carries the plans page's own query through the detour", async () => {
-    // A demo exit carries demo=1, a locked job carries the job: both have to survive, or the reader pays and lands
-    // somewhere they never asked for.
+  it("serves the plans page with the reader's own query, instead of carrying it through a detour", async () => {
+    // A demo exit carries demo=1, a locked job carries the job. Nothing carries them now: the reader pays on the page
+    // that has the plans, and the page keeps its own query. A rewrite would move the reader with no Location header,
+    // so the absence of one is part of the assertion.
     const res = await run("/pricing?next=%2Fjobs%3Fid%3Djob-7");
-    const target = new URL(location(res));
-    expect(target.pathname).toBe("/onboarding");
-    expect(target.searchParams.get("next")).toBe("/pricing?next=%2Fjobs%3Fid%3Djob-7");
+    expect(location(res)).toBe("");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-middleware-rewrite")).toBeNull();
   });
 
-  it("cannot loop: the setup screen it sends them to is served, not redirected again", async () => {
-    const first = await run("/pricing");
-    const target = new URL(location(first));
-    const second = await run(target.pathname + target.search);
-    expect(second.headers.get("location")).toBeNull();
-    expect(second.status).toBe(200);
-  });
-
-  it("gates the plans page's .html alias as the plans page", async () => {
+  it("serves the plans page's .html alias, because it is the plans page", async () => {
     const res = await run("/pricing.html");
-    expect(new URL(location(res)).pathname).toBe("/onboarding");
+    expect(location(res)).toBe("");
+    expect(res.status).toBe(200);
   });
 
   it("keeps the plans page for a guest", async () => {
+    // The case a reader in production actually takes, and the reason removing the diversion is safe: no session and no
+    // cookies, and the plans page belongs to the public-route branch. Asserted behaviourally here rather than left to
+    // the source contract, which proves only that the diversion is not wired back - not that the page is served.
     const { middleware } = await import("@/middleware");
     const res = await middleware(anonymousRequest("/pricing"));
-    expect(res.headers.get("location")).toBeNull();
+    expect(location(res)).toBe("");
     expect(res.status).toBe(200);
   });
 
-  it("keeps the plans page for a paying reader renewing", async () => {
-    plan.state = "paid";
-    const res = await run("/pricing");
-    expect(res.headers.get("location")).toBeNull();
+  it("leaves a reader already mid-flow on the setup screen instead of throwing them back to the plans page", async () => {
+    // Someone who is on setup today finishes in the order setup-then-payment. The arrival already names the plans page,
+    // so there is nothing to queue behind it and the screen is served: no redirect, in either direction.
+    const res = await run("/onboarding?next=%2Fpricing");
+    expect(location(res)).toBe("");
     expect(res.status).toBe(200);
-  });
-
-  it("keeps the plans page for an account that has finished setup", async () => {
-    db.mode = "completed";
-    const res = await run("/pricing");
-    expect(res.headers.get("location")).toBeNull();
-    expect(res.status).toBe(200);
-  });
-
-  it("fails open when the entitlement read fails", async () => {
-    plan.state = "unknown";
-    const res = await run("/pricing");
-    expect(res.headers.get("location")).toBeNull();
   });
 });
