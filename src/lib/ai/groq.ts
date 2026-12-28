@@ -5,6 +5,7 @@ import {
   formatContactHeader,
 } from "../resume/tailor";
 import { validateAndSanitizeAiOutput } from "./security";
+import { mergeResumeSummary } from "@/lib/resume/summaryUnion";
 import { stripHtmlAndExecutableMarkup } from "../security/xss";
 import { createClient } from "../supabase/client";
 
@@ -118,7 +119,9 @@ export async function extractResumeFactsWithGroq(
         ...baseProfile,
         name: parsed.name || baseProfile.name,
         headline: parsed.headline || baseProfile.headline,
-        summary: parsed.summary || baseProfile.summary,
+        // The model adds to the parser's summary, it does not replace it (row 535): the parser's sentences come
+        // first and stay whole, and the model's text follows only where it says something they do not.
+        summary: mergeResumeSummary(baseProfile.summary, parsed.summary),
         skills: Array.isArray(parsed.skills) && parsed.skills.length > 0 ? parsed.skills : baseProfile.skills,
         experience: Array.isArray(parsed.experience) ? parsed.experience : baseProfile.experience,
         education: Array.isArray(parsed.education) ? parsed.education : baseProfile.education,
