@@ -1064,6 +1064,35 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(res.status === 200 && body.jobs.length === 0 && body.hasNextPage === false).toBe(false);
   }, 20000);
 
+  /* Row 408: a degraded answer that composes to zero rows answers 503, and the two names on it are different things -
+     `degraded`/`x-cm-degraded` name the RULE, `degradedReason`/`x-cm-degraded-reason` name the read that gave way.
+     The pool-path cells for that split already exist (#3511), so re-asserting the pool here would pass without closing
+     anything: this stages a cause that is NOT the pool - the continuation read - which is the gap the row names. */
+  it("a non-pool cause on the zero-row 503: the rule and the cause are named separately and agree", async () => {
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.nextCursor).toBeTruthy();
+
+    state.jobQueries = 0;
+    state.poolQueries = 0;
+    state.hangJobsQueryNo = 2;   // the continuation read never answers
+    state.failJobsQueryNo = 3;   // and the retry fails
+    state.tables = { jobs: [], jobs_public: [], subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    // Measured at this head: 503, zero rows, and the two names saying different things.
+    expect(res.status).toBe(503);
+    expect(body.degraded, "the RULE is named in the body").toBe("pool-timeout-empty");
+    expect(res.headers.get("x-cm-degraded"), "the RULE is named in the header").toBe("pool-timeout-empty");
+    expect(body.degradedReason, "the CAUSE is named in the body").toBe("continuation-timeout");
+    expect(res.headers.get("x-cm-degraded-reason"), "the header carries the same cause as the body").toBe(body.degradedReason);
+  }, 20000);
+
   it("a cursor that never answers after the retry ends marked, never as a 200 with an empty end", async () => {
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
     process.env.TIER_CONTINUATION_ENABLED = "true";
