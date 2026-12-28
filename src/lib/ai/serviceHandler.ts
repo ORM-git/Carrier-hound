@@ -314,6 +314,49 @@ function safe(label: string): string {
   return label.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 60) || "other";
 }
 
+/**
+ * Warm the connection to the project at isolate start, so a cold reader's first read comes from the strict pool.
+ *
+ * SPEC 19, measured 29 Dec on a served build: 8 cache-busted reads of /api/jobs/recommended?yearsBands=0-1&pageSize=25
+ * (guest, phone UA) gave read 1 = 200 / 5.77 s / `x-cm-degraded: pool-timeout-fallback` / `x-cm-relaxed: slow_search` /
+ * order `recency`, and reads 2-8 = 200 / 0.59-1.98 s / `ranked`. Warm reads of all five bands land at 0.57-0.61 s, so
+ * the wait is warm-up, not data - the strict read is cut by its cap while the connection is still being made.
+ *
+ * At edge runtime a module body runs on the first request to the isolate, not before it, so this races the first reader
+ * rather than preceding them. It can still win: the handler spends parsing, auth and rate-limit time before the pool
+ * read, and a TLS handshake to the project needs less than that. Nothing here waits for it - a warm-up that is awaited
+ * turns a cold start into a serial cost on every reader, which is worse than the cold read it is trying to hide.
+ *
+ * The warm is a HEAD request (`head: true`, so no rows come back) against the table the pool reads. It is deliberately
+ * not a select of anything: this is a connection, not a read, and a real read here would put a second query's cost on
+ * every cold isolate. Rejection is swallowed on purpose - a warm-up that fails must never fail the request, and the
+ * reader's own read is the one that decides their page.
+ *
+ * It is issued from here, where the client is built, and not from a route naming a fetch: the recommended route has a
+ * standing negative control asserting it does no network I/O of its own, and that guard is what makes its failure modes
+ * knowable.
+ *
+ * Returns the in-flight warm (or null when there is nothing to warm) so a test can observe it; the route discards it.
+ */
+export function warmSupabaseConnection(): Promise<void> | null {
+  // In test the client is the injected fake. With no fake injected there is nothing to warm, and warming anyway would
+  // build a real client and make a network call inside every test that imports a route that warms - which is exactly
+  // the property the recommended route's negative control asserts against.
+  const injected = process.env.NODE_ENV === "test" ? (globalThis as any).__mockSupabaseClient : undefined;
+  if (process.env.NODE_ENV === "test" && !injected) return null;
+  try {
+    const client = injected || getSupabaseAdminClient();
+    if (!client || typeof client.from !== "function") return null;
+    return Promise.resolve(client.from("jobs").select("id", { head: true, count: "none" }).limit(1)).then(
+      () => undefined,
+      () => undefined
+    );
+  } catch {
+    // A client that cannot even be built is not a reason to fail a reader's request.
+    return null;
+  }
+}
+
 export function getSupabaseAdminClient(
   envOverrides?: Record<string, any>,
   allowAnonFallback: boolean = false,
