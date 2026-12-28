@@ -5,14 +5,25 @@
  * Run negative control: npx tsx scripts/test-search-ratelimit.ts --negative-control
  */
 
-import dotenv from "dotenv";
-dotenv.config({ path: ".env.local" });
-
 import {
-  handler as searchHandler,
+  createHandler,
   _resetSearchRateLimitStore,
   _setSearchRateLimitConfig,
 } from "../netlify/functions/jobs-search";
+
+const emptyPage = { data: [], count: 0, error: null };
+const searchHandler = createHandler({
+  getSupabaseAdmin: () => ({
+    from: () => ({
+      select() { return this; },
+      or() { return this; },
+      eq() { return this; },
+      order() { return this; },
+      limit: () => emptyPage,
+      range: () => emptyPage,
+    }),
+  }),
+});
 
 const IS_NEGATIVE_CONTROL = process.argv.includes("--negative-control");
 
@@ -62,7 +73,7 @@ async function runRateLimitTests() {
     statuses.push({
       call: i,
       status: res.statusCode,
-      retryAfter: res.headers?.["Retry-After"],
+      retryAfter: new Headers(res.headers).get("Retry-After") ?? undefined,
       error: errorMsg,
     });
   }
@@ -114,16 +125,22 @@ async function runRateLimitTests() {
   console.log(`- Secondary IP (200): ${secRes.statusCode === 200 ? "YES" : "NO"}\n`);
 
   if (IS_NEGATIVE_CONTROL) {
-    if (count429 === 0) {
-      console.error("❌ NEGATIVE CONTROL VERIFIED: Limit set huge (1000) allowed all 35 requests (0 x 429).");
-      console.error("Deliberately exiting with non-zero code (1) to prove rate-limit test fails when unconstrained.");
-      process.exit(1);
+    if (count429 !== 0 || count200 !== 35 || secRes.statusCode !== 200) {
+      throw new Error("NEGATIVE CONTROL FAILED: Expected all requests to succeed at limit 1000.");
     }
+    console.error("❌ NEGATIVE CONTROL VERIFIED: Limit set huge (1000) allowed all 35 requests (0 x 429).");
+    console.error("Deliberately exiting with non-zero code (1) to prove rate-limit test fails when unconstrained.");
+    process.exit(1);
   }
 
-  // In normal mode, assert strict contract
-  if (count200 !== 30 || count429 !== 5 || secRes.statusCode !== 200) {
-    console.error(`❌ CONTRACT VIOLATION: Expected exactly 30 x 200, 5 x 429, and secondary IP 200. Got ${count200} x 200, ${count429} x 429.`);
+  const missingRetryAfter = statuses.filter((s) => s.status === 429 && !s.retryAfter?.trim()).map((s) => s.call);
+  if (missingRetryAfter.length) {
+    throw new Error(`Missing Retry-After on calls ${missingRetryAfter.join(", ")}`);
+  }
+  const wrongCall = statuses.find((s) => s.status !== (s.call <= 30 ? 200 : 429));
+  if (wrongCall || secRes.statusCode !== 200) {
+    console.error(`FAIL: Expected 30 x 200 followed by 5 x 429 and secondary IP 200.`);
+    if (wrongCall) console.error(`First mismatch at call ${wrongCall.call}: HTTP ${wrongCall.status}`);
     process.exit(1);
   }
 
