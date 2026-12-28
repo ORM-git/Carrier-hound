@@ -127,7 +127,7 @@ ALTER TABLE public.jobs DROP COLUMN IF EXISTS search_vector;
 
 ## 5. Applied migrations whose rollback lives here, not in the file
 
-**Why this section exists.** `scripts/test-migration-rollback-policy.ts` requires every file in `supabase/migrations` to carry a commented `ROLLBACK` section of its own. That rule applies to a migration *before* it is applied. Three migrations are already applied to production, applied before the rule existed, and `public.schema_migrations` stores a checksum of each migration file body (`scripts/list-pending-migrations.cjs` reads that column), so editing one of those files to add a header would change the ledger for a migration that has already run. Their rollback statements live here instead.
+**Why this section exists.** `scripts/test-migration-rollback-policy.ts` requires every file in `supabase/migrations` to carry a commented `ROLLBACK` section of its own. That rule applies to a migration *before* it is applied. Three migrations are already applied to production, and `public.schema_migrations` stores a checksum of each migration file body (`scripts/list-pending-migrations.cjs` reads that column), so editing one of those files to add a header would change the ledger for a migration that has already run. Their rollback statements live here instead.
 
 **How an entry is keyed.** An entry is a `###` heading whose text is the migration's **exact filename**, and the undo statement underneath it. The guard reads those headings; a filename that only appears in prose is not an entry. This is not a way around the rule for new work: every migration that has not been applied yet still has to carry its own in-file section, and the guard enforces that.
 
