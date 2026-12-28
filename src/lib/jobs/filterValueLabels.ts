@@ -18,6 +18,7 @@ export const WORK_MODEL_FILTER_LABELS: Record<string, string> = {
 };
 
 export const DATE_POSTED_FILTER_LABELS: Record<string, string> = {
+  all: "Any time",
   "24h": "Past 24 hours",
   "3d": "Past 3 days",
   "7d": "Past week",
