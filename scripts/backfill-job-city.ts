@@ -1,5 +1,5 @@
 /**
- * Set city, city_source and city_status on each live job, with the function that the ingest uses (row 296).
+ * Set city, city_source, city_metro and city_status on each live job, with the function that the ingest uses (row 296).
  *
  *   npx tsx scripts/backfill-job-city.ts                         # dry run: counts, writes nothing
  *   npx tsx scripts/backfill-job-city.ts --apply --limit 5000    # stops after 5,000 rows are written
@@ -9,7 +9,8 @@
  * ingest. A row is written only when its answer changed, so a second pass writes nothing, and a stopped run can start
  * again from the top.
  *
- * Do not use --apply before jobs_public hides `city` from a reader who has not paid, as it hides `location`.
+ * Before --apply, verify the paid view migration in preview, apply it, then verify live that a signed-out
+ * reader gets none of the four values and a Pro reader gets them on the same populated job.
  *
  * Cost: one updated row was measured at 48-94 KB of WAL (20261220b), so 5,000 rows are about 240-470 MB. Use --limit.
  * Each statement writes 100 rows at most and commits on its own, and the run pauses between statements.
@@ -23,7 +24,7 @@ const IDS = 100;
 const PAUSE_MS = 250;
 
 type Client = { from: (table: string) => any };
-type Row = { id: string; title: string | null; location: string | null; remote: boolean | null; country_code: string | null; city: string | null; city_source: string | null; city_status: string | null };
+type Row = { id: string; title: string | null; location: string | null; remote: boolean | null; country_code: string | null; city: string | null; city_source: string | null; city_metro: string | null; city_status: string | null };
 type Options = { apply?: boolean; limit?: number; after?: string; pauseMs?: number };
 
 async function rowsOf<T>(query: any): Promise<T[]> {

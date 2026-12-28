@@ -1088,6 +1088,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // caller having reset them: a second detection in the same process would otherwise keep the first
   // run's reason and report a degradation this run does not have.
   schemaDetectionError = null;
+  hasJobCityColumns = false;
   degradedFeatures.clear();
   try {
     const { error: compErr } = await supabase.from('companies').select('id').limit(1);

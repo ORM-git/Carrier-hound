@@ -2,10 +2,11 @@ import { TRUSTED_CITIES } from "@/lib/geo/cities";
 import { normalizeUserCountries } from "@/lib/jobs/eligibility";
 import { normaliseLocationInput, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 
-/** The three columns that go together (20261216b). Null in all three means that no writer has read the row yet. */
+/** The four columns in 20261216b. A null status means that no writer has read the row yet. */
 export interface JobCity {
   city: string | null;
   city_source: "location" | "title" | "description" | null;
+  city_metro: string | null;
   city_status: "resolved" | "unresolved" | "remote" | "multi";
 }
 
@@ -17,9 +18,9 @@ export interface JobCityInput {
   country_code?: string | null;
 }
 
-export const JOB_CITY_COLUMNS = ["city", "city_source", "city_status"] as const;
+export const JOB_CITY_COLUMNS = ["city", "city_source", "city_metro", "city_status"] as const;
 
-/** On in ingest only when this is 'true'. jobs_public shows `city` to a reader who has not paid, and hides `location`. */
+/** Keep off until the paid view gate has been verified on the live database. */
 export const JOB_CITY_FLAG = "INGEST_JOB_CITY";
 
 type City = (typeof TRUSTED_CITIES)[number];
@@ -28,6 +29,19 @@ const namesOf = (city: City) => [city.name, ...(city.aliases ?? [])].map((name) 
 // Every name in the registry of the radar and the location filter. A name on two cities belongs to the first, as in both.
 const BY_NAME = new Map<string, City>();
 for (const city of TRUSTED_CITIES) for (const name of namesOf(city)) if (!BY_NAME.has(name)) BY_NAME.set(name, city);
+
+// The registry lists a member city by its own name among the metro's aliases
+// (Gurugram in Delhi NCR). Keep the city's display name and store the metro's registry id.
+const METRO_BY_CITY = new Map<City, string>();
+for (const metro of TRUSTED_CITIES) {
+  for (const alias of metro.aliases ?? []) {
+    const member = BY_NAME.get(alias.toLowerCase());
+    if (member && member !== metro && member.countryCode === metro.countryCode && member.name.toLowerCase() === alias.toLowerCase()) {
+      METRO_BY_CITY.set(member, metro.id);
+      METRO_BY_CITY.set(metro, metro.id);
+    }
+  }
+}
 
 // Longest first, so "cambridge uk" is read before "cambridge". The edges are the filter's own: no letter or digit beside it.
 const NAME = new RegExp(
@@ -81,7 +95,7 @@ const labelledPlace = (description: string) =>
  * reason to take a city from the text.
  */
 export function deriveJobCity(job: JobCityInput): JobCity {
-  const none = (city_status: JobCity["city_status"]): JobCity => ({ city: null, city_source: null, city_status });
+  const none = (city_status: JobCity["city_status"]): JobCity => ({ city: null, city_source: null, city_metro: null, city_status });
   const location = (job.location ?? "").trim();
   if (job.remote === true || (location && isRemoteText(location))) return none("remote");
 
@@ -90,7 +104,9 @@ export function deriveJobCity(job: JobCityInput): JobCity {
     if (found.length === 0) return none("unresolved");
     // The filter's own rule: a row that states another country is not in this city ("Dublin, OH", US). "XX" states none.
     const country = (job.country_code ?? "").trim().toUpperCase();
-    return country && country !== "XX" && country !== found[0].countryCode ? none("unresolved") : { city: found[0].name, city_source, city_status: "resolved" };
+    const [city] = found;
+    if (country && country !== "XX" && country !== city.countryCode) return none("unresolved");
+    return { city: city.name, city_source, city_metro: METRO_BY_CITY.get(city) ?? null, city_status: "resolved" };
   };
 
   if (location && !/^unspecified$/i.test(location)) {

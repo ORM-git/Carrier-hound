@@ -54,12 +54,12 @@ type Scenario = { name: string; variant: Variant; jobs: number; existing: number
   bulk?: boolean; bodyReadFail?: boolean; city?: boolean };
 
 /** What P6's postings carry, by index, and the city columns each one must store (row 296). */
-const CITY_CASES: Array<{ location?: string; title: string; want: [string | null, string | null, string] }> = [
-  { location: 'Bengaluru, Karnataka, India', title: 'Engineer', want: ['Bengaluru', 'location', 'resolved'] },
-  { title: 'Engineer, Pune', want: ['Pune', 'title', 'resolved'] },
-  { location: 'Remote', title: 'Engineer', want: [null, null, 'remote'] },
-  { location: 'London; Paris', title: 'Engineer', want: [null, null, 'multi'] },
-  { location: 'Hamburg, Germany', title: 'Engineer, Pune', want: [null, null, 'unresolved'] },
+const CITY_CASES: Array<{ location?: string; title: string; want: [string | null, string | null, string | null, string] }> = [
+  { location: 'Gurgaon, Haryana, India', title: 'Engineer', want: ['Gurugram', 'location', 'delhi-ncr', 'resolved'] },
+  { title: 'Engineer, Pune', want: ['Pune', 'title', null, 'resolved'] },
+  { location: 'Remote', title: 'Engineer', want: [null, null, null, 'remote'] },
+  { location: 'London; Paris', title: 'Engineer', want: [null, null, null, 'multi'] },
+  { location: 'Hamburg, Germany', title: 'Engineer, Pune', want: [null, null, null, 'unresolved'] },
 ];
 
 const TARGET = 'example-co';
@@ -384,14 +384,14 @@ function parent() {
       existing.every((x) => x.source_id === r.out.sourceId), existing.map((x) => x.source_id));
     check(`${sc.name}: new rows carry this board's source_id`, fresh.every((x) => x.source_id === r.out.sourceId));
 
-    check(`${sc.name}: with INGEST_JOB_CITY off, no row gets a city or a city status`, r.out.after.every((x: any) => x.city === null && x.city_source === null && x.city_status === null));
+    check(`${sc.name}: with INGEST_JOB_CITY off, no row gets a city or a city status`, r.out.after.every((x: any) => x.city === null && x.city_source === null && x.city_metro === null && x.city_status === null));
 
     sc = { name: 'P6 canonical schema, INGEST_JOB_CITY on, 5 existing + 5 new', variant: 'canonical', jobs: 10, existing: 5, datedEvery: 1, city: true };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.out.code === 0, r.log);
-    const stored = Array.from({ length: 10 }, (_, i) => r.find(r.out.after, 'lever', sjid(i))[0]);
-    check(`${sc.name}: each new and each changed row stores its city, source and status`,
-      stored.every((x, i) => JSON.stringify([x?.city, x?.city_source, x?.city_status]) === JSON.stringify(CITY_CASES[i % 5].want)), stored.map((x) => [x?.location, x?.city, x?.city_source, x?.city_status]));
+    const cityRows = Array.from({ length: 10 }, (_, i) => r.find(r.out.after, 'lever', sjid(i))[0]);
+    check(`${sc.name}: each new and each changed row stores its city, source, metro and status`,
+      cityRows.every((x, i) => JSON.stringify([x?.city, x?.city_source, x?.city_metro, x?.city_status]) === JSON.stringify(CITY_CASES[i % 5].want)), cityRows.map((x) => [x?.location, x?.city, x?.city_source, x?.city_metro, x?.city_status]));
     otherIdentitiesUntouched(sc.name, r);
 
     sc = { name: 'P5 legacy schema + verified, identity lookup fails', variant: 'legacy', jobs: 40, existing: 20, datedEvery: 2, lookupFail: true };

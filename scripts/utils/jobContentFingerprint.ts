@@ -38,7 +38,7 @@ export const PER_RUN_STAMP_JOB_COLUMNS = ["verified_at"] as const;
  * Read from the location, the title and the body (src/lib/jobs/jobCity.ts), so they are written with a row that changed and
  * never cause a write of their own. Without this, the first run with the writer on rewrites each stored row it reads.
  */
-export const DERIVED_JOB_COLUMNS = ["city", "city_source", "city_status"] as const;
+export const DERIVED_JOB_COLUMNS = ["city", "city_source", "city_metro", "city_status"] as const;
 
 /** The heartbeat and the liveness flags. Handled outside the content comparison. */
 export const LIVENESS_JOB_COLUMNS = ["last_seen_at", "expires_at", "is_active", "status"] as const;
