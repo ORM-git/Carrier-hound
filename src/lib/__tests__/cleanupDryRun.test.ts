@@ -48,6 +48,7 @@ function recordingClient() {
   const readChain: any = {
     order: () => readChain,
     is: () => readChain,
+    not: () => readChain,
     gt: () => readChain,
     or: () => readChain,
     limit: async () => empty,

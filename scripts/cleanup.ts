@@ -1400,7 +1400,7 @@ export async function runJobCleanup(
         // the full sentence: the sentence carries the row's own dates and read verdict, so keying writes by it would
         // make every row its own update. The sentence stays in the log, where it already is.
         const chunkSize = 200;
-        const idsByReason = new Map<string, string[]>();
+        const idsByReason = new Map<ExpiryReasonBucket, string[]>();
         for (const j of jobsToExpire) {
           const reason = expiryReasonBucket(String(j.expiration_reason ?? ''));
           const bucket = idsByReason.get(reason);

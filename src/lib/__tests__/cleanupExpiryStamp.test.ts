@@ -30,13 +30,21 @@ function fakeCorpus(total: number, rowsIn?: any[], opts: { deadlocks?: number } 
     expires_at: null,
   }));
 
+  // Served once: the read asks for the null phase first and the dated phase second, and a fake that answered the
+  // same rows to both would hand every row over twice and double the tally these cells assert.
+  let expiryServed = false;
   const readChain: any = {
     order: () => readChain,
     or: () => readChain,
     is: () => readChain,
+    not: () => readChain,
     gt: () => readChain,
     range: async (from: number, to: number) => ({ data: rows.slice(from, to + 1), error: null }),
-    limit: async () => ({ data: rows, error: null }),
+    limit: async () => {
+      if (expiryServed) return { data: [], error: null };
+      expiryServed = true;
+      return { data: rows, error: null };
+    },
   };
 
   // An accepted read for every family in the corpus: complete, and inside the unseen window. Without it the gate
@@ -80,16 +88,26 @@ function fakeCorpus(total: number, rowsIn?: any[], opts: { deadlocks?: number } 
         };
       },
       update: (payload: Record<string, any>) => ({
-        in: async (_column: string, ids: string[]) => {
-          // A deadlock is what Postgres answers when it aborts the loser of two statements walking the same rows in
-          // opposite order: 40P01, and the statement is simply not applied.
-          if ((opts.deadlocks ?? 0) > 0) {
-            opts.deadlocks = (opts.deadlocks ?? 0) - 1;
-            updates.push({ ids, payload });
-            return { error: { code: "40P01", message: "deadlock detected" } };
-          }
-          updates.push({ ids, payload });
-          return { error: null };
+        // The write carries its bucket's guard and asks for the ids it wrote, so the chain ends in .select('id') and
+        // the statement is recorded when it is actually sent, not when .in() is reached.
+        in: (_column: string, ids: string[]) => {
+          const node: any = {
+            lt: () => node,
+            lte: () => node,
+            gte: () => node,
+            eq: () => node,
+            select: async () => {
+              updates.push({ ids, payload });
+              // A deadlock is what Postgres answers when it aborts the loser of two statements walking the same rows
+              // in opposite order: 40P01, and the statement is simply not applied.
+              if ((opts.deadlocks ?? 0) > 0) {
+                opts.deadlocks = (opts.deadlocks ?? 0) - 1;
+                return { data: null, error: { code: "40P01", message: "deadlock detected" } };
+              }
+              return { data: ids.map((id) => ({ id })), error: null };
+            },
+          };
+          return node;
         },
       }),
       delete: () => ({ in: async () => ({ error: null }) }),
@@ -111,7 +129,7 @@ describe("a deadlocked expiry chunk is sent once more", () => {
     expect(result.deadlockRetried).toBe(1);
     // One expiry read: fifty rows is a short page, and a short page is the end of the set (26 Dec 2026). The retry
     // re-sends the same statement, so it is not a second page.
-    expect(result.expiryPagesRead, "a short first page is one read").toBe(1);
+    expect(result.expiryPagesRead, "a short null page hands over to one dated read, so two reads").toBe(2);
     // Two statements for one chunk: the aborted one and the retry, both carrying the stamp.
     expect(updates).toHaveLength(2);
     for (const u of updates) expect(u.payload.expiry_reason).toBe("max-age");
