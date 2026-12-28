@@ -1623,8 +1623,12 @@ describe("row 543: a tier-continuation page that has nothing more says so", () =
     state.tables.jobs = rows;
     state.tables.jobs_public = [...rows];
     const qs = "&category=engineering&location=Coimbatore&jobType=contract&level=lead";
+    // The row's own page size (28 Dec 2026): eight rows is a FULL page here, which is the shape the live responses
+    // have. At pageSize 25 the same eight rows are a short page, the mint block probes the rungs, and the cursor
+    // carries `place` - a shape the live request never produced, and the one that let this cell pass without reaching
+    // the state the row was found in.
     const url = (cursor?: string | null) =>
-      `http://localhost/api/jobs/recommended?pageSize=25&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}&cb=${Math.random()}`;
+      `http://localhost/api/jobs/recommended?pageSize=8&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}&cb=${Math.random()}`;
 
     const first = await GET(new Request(url(), { headers: { Authorization: "Bearer tok-user-no-answers" } }));
     const pageOne: any = await first.json();
@@ -1632,6 +1636,10 @@ describe("row 543: a tier-continuation page that has nothing more says so", () =
     expect(pageOne.hasNextPage).toBe(true);
     // The tier-continuation form the row identified, not the ranked one.
     expect(String(pageOne.nextCursor)).toMatch(/^t1\|/);
+    // ...and WHICH form of it: a full page mints no rung, so the cursor carries none. The prefix alone cannot tell a
+    // rung cursor from a strict one, so a fixture that mints one passes as the cold key while testing a different page
+    // than the row was found on. At pageSize 25 over these eight rows this reds with `place`.
+    expect(parseFeedTailCursor(String(pageOne.nextCursor))?.rung ?? null, "the cold shape's cursor carries no rung").toBeNull();
     expect(first.headers.get("x-cm-relaxed")).toBe("none");
 
     const second = await GET(new Request(url(pageOne.nextCursor), { headers: { Authorization: "Bearer tok-user-no-answers" } }));
