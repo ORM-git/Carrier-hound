@@ -22,17 +22,57 @@ const READER = {
  *   "error" - every query fails, the case where the profile read is broken.
  *   "empty" - every query answers with no row, the case of an account that has done no onboarding.
  */
-const db = vi.hoisted(() => ({ mode: "error" as "error" | "empty" }));
+const db = vi.hoisted(() => ({
+  mode: "error" as "error" | "throw" | "empty" | "completed",
+  gateReports: [] as Array<{ request: Request; reason: string }>,
+}));
 
-function client() {
-  const answer = () =>
-    db.mode === "error"
-      ? { data: null, error: { code: "57P01", message: "terminating connection due to administrator command" } }
-      : { data: null, error: null };
+vi.mock("@/lib/auth/onboardingGateConfig", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/onboardingGateConfig")>();
+  return {
+    ...actual,
+    reportOnboardingGateOpen: (
+      request: Request,
+      reason: "read-failed" | "unconfigured",
+      report?: (r: Request, e: unknown) => void
+    ) => {
+      db.gateReports.push({ request, reason });
+      return actual.reportOnboardingGateOpen(request, reason, report);
+    },
+  };
+});
+
+function client(initialTable?: string) {
+  let currentTable: string | undefined = initialTable;
+  const answer = () => {
+    if (db.mode === "error") {
+      return { data: null, error: { code: "57P01", message: "terminating connection due to administrator command" } };
+    }
+    if (db.mode === "completed") {
+      if (currentTable === "deleted_account_tombstones") return { data: null, error: null };
+      if (currentTable === "user_preferences") {
+        return {
+          data: { user_id: READER.id, onboarding_completed: true, roles: ["Software Engineer"], deleted_at: null },
+          error: null,
+        };
+      }
+      if (currentTable === "onboarding_resume_uploads") {
+        return { data: { storage_path: "resumes/r1.pdf" }, error: null };
+      }
+      if (currentTable === "onboarding_resume_profiles") {
+        return { data: { parse_status: "parsed", source_storage_path: "resumes/r1.pdf" }, error: null };
+      }
+      return { data: { id: "resume-1", user_id: READER.id }, error: null };
+    }
+    return { data: null, error: null };
+  };
+  const resolveAnswer = () =>
+    db.mode === "throw" ? Promise.reject(new Error("db connection dropped")) : Promise.resolve(answer());
   const chain: any = new Proxy(function () {}, {
     get: (_t, p) => {
-      if (p === "then") return (ok: (v: unknown) => void) => ok(answer());
-      if (p === "maybeSingle" || p === "single") return async () => answer();
+      if (p === "from") return (table: string) => { currentTable = table; return chain; };
+      if (p === "then") return (ok: (v: unknown) => void, fail?: (e: unknown) => void) => resolveAnswer().then(ok, fail);
+      if (p === "maybeSingle" || p === "single") return () => resolveAnswer();
       return chain;
     },
     apply: () => chain,
@@ -58,6 +98,7 @@ vi.stubGlobal("fetch", async (u: unknown) => {
 beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "svc-test";
   db.mode = "error";
+  db.gateReports = [];
   (globalThis as any).__mockSupabaseClient = {
     auth: {
       getUser: async (token: string) =>
@@ -143,5 +184,34 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
     // The page is served, not redirected again: that is what makes the loop impossible.
     expect(second.headers.get("location")).toBeNull();
     expect(second.status).toBe(200);
+  });
+
+  it("reports read-failed exactly once and still serves the page when the onboarding read errors", async () => {
+    db.mode = "error";
+    const res = await run();
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+    expect(db.gateReports.map((r) => r.reason)).toEqual(["read-failed"]);
+  });
+
+  it("reports read-failed exactly once and still serves the page when the onboarding read throws", async () => {
+    db.mode = "throw";
+    const res = await run();
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+    expect(db.gateReports.map((r) => r.reason)).toEqual(["read-failed"]);
+  });
+
+  it("reports nothing when the onboarding read succeeds", async () => {
+    db.mode = "completed";
+    const completedRes = await run();
+    expect(completedRes.headers.get("location")).toBeNull();
+    expect(completedRes.status).toBeLessThan(300);
+    expect(db.gateReports).toEqual([]);
+
+    db.mode = "empty";
+    const emptyRes = await run();
+    expect(emptyRes.headers.get("location") || "").toContain("/demo");
+    expect(db.gateReports).toEqual([]);
   });
 });
