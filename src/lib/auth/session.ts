@@ -71,29 +71,29 @@ export async function resolveAuthUser(): Promise<AuthResolution> {
 
   const remaining = () => AUTH_RESOLUTION_DEADLINE_MS - (Date.now() - startedAt);
 
-  const withinDeadline = <T,>(p: Promise<T>, fallback: T): Promise<T> =>
-    new Promise<T>((resolve) => {
-      const ms = remaining();
-      if (ms <= 0) {
-        timedOut = true;
-        resolve(fallback);
-        return;
-      }
-      const timer = setTimeout(() => {
+  const withinDeadline = async <T,>(p: Promise<T>, fallback: T): Promise<T> => {
+    const ms = remaining();
+    if (ms <= 0) {
+      timedOut = true;
+      return fallback;
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<T>((resolve) => {
+      timer = setTimeout(() => {
         timedOut = true;
         resolve(fallback);
       }, ms);
-      Promise.resolve(p).then(
-        (value) => {
-          clearTimeout(timer);
-          resolve(value);
-        },
-        () => {
-          clearTimeout(timer);
-          resolve(fallback);
-        },
-      );
     });
+
+    try {
+      return await Promise.race([p, deadline]);
+    } catch {
+      return fallback;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   const finish = (user: User | null, rejected: boolean): AuthResolution => {
     if (user) {
