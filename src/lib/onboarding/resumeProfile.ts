@@ -797,6 +797,35 @@ function experienceForStorage(input: unknown): OnboardingResumeExperience[] {
   return out;
 }
 
+/**
+ * Keep the stored profile inside `maxJsonBytes`, dropping WHOLE units in order of what a reader and the scorer lose
+ * least by losing.
+ *
+ * The cap used to trim skills only, which was sufficient while the profile had no experience: the other five fields
+ * cannot reach 32,768 characters between them. Experience can - ten roles of eight bullets is up to 16,000 characters of
+ * bullets alone before any escaping, and JSON escaping doubles a quote-heavy string - so the cap needed a second thing
+ * to cut. The order is: bullets from the last role backwards, then whole roles from the oldest end, then skills.
+ *
+ * Never a truncated string: half a bullet reads as a sentence that stops mid-word, and a role with a chopped title is
+ * worse than no role. A unit is either there in full or gone.
+ */
+function trimToByteCap(out: OnboardingResumeProfile): void {
+  const size = () => JSON.stringify(out).length;
+  const experience = out.experience ?? [];
+  if (size() <= PROFILE_LIMITS.maxJsonBytes) return;
+  // 1. Bullets, newest role last. They are the longest strings and the least load-bearing: the role, the employer and
+  // the dates are what /profile shows and what the years calculation reads.
+  for (let i = experience.length - 1; i >= 0 && size() > PROFILE_LIMITS.maxJsonBytes; i--) {
+    while (experience[i].bullets.length > 0 && size() > PROFILE_LIMITS.maxJsonBytes) experience[i].bullets.pop();
+  }
+  // 2. Whole roles from the end of the list, which is the oldest end: a reader's most recent roles are the ones the
+  // feed ranks on.
+  while (experience.length > 0 && size() > PROFILE_LIMITS.maxJsonBytes) experience.pop();
+  if (experience.length === 0) delete out.experience;
+  // 3. Skills last, which is the only thing the cap used to cut.
+  while (out.skills.length > 0 && size() > PROFILE_LIMITS.maxJsonBytes) out.skills.pop();
+}
+
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   const out: OnboardingResumeProfile = {
     jobTitles: uniqueCaseless(p.jobTitles.map((t) => cleanField(t, PROFILE_LIMITS.titleChars)), PROFILE_LIMITS.jobTitles),
@@ -815,7 +844,7 @@ function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   // a parse that found nothing look like a parse that was asked and answered.
   const experience = experienceForStorage(p.experience);
   if (experience.length > 0) out.experience = experience;
-  while (JSON.stringify(out).length > PROFILE_LIMITS.maxJsonBytes && out.skills.length > 0) out.skills.pop();
+  trimToByteCap(out);
   return out;
 }
 

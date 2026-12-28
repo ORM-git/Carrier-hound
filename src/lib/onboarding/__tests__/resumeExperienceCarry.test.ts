@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_RESUME_PROFILE,
+  PROFILE_LIMITS,
   mergeAiProfile,
   parseResumeProfileRules,
   profileFromCandidateRow,
@@ -127,7 +128,31 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
     expect("experience" in withoutRoles).toBe(false);
   });
 
-  it("(e) the AI merge takes the model's roles when it returns them, the rules' when it does not", () => {
+  it("(g) the byte cap holds with ten full roles: whole bullets go, never half a string", () => {
+    // The cap used to trim skills only, which was enough while the profile had no experience. Ten roles of eight
+    // bullets is up to 16,000 characters of bullets before any escaping, and JSON doubles a quote-heavy string - so the
+    // trim had to learn a second thing to cut, in whole units: a bullet that stops mid-word is worse than no bullet.
+    const quoteHeavy = '"'.repeat(PROFILE_LIMITS.eduChars);
+    const roles = Array.from({ length: PROFILE_LIMITS.experience }, () => ({
+      role: "R".repeat(PROFILE_LIMITS.titleChars),
+      company: "C".repeat(PROFILE_LIMITS.titleChars),
+      startDate: "2020-01",
+      endDate: "2021-01",
+      location: "L".repeat(PROFILE_LIMITS.locationChars),
+      bullets: Array.from({ length: PROFILE_LIMITS.bulletsPerRole }, () => quoteHeavy),
+    }));
+
+    const profile = mergeAiProfile({ experience: roles } as any, EMPTY_RESUME_PROFILE);
+    expect(JSON.stringify(profile).length).toBeLessThanOrEqual(PROFILE_LIMITS.maxJsonBytes);
+    // The roles survive and the bullets are what gave way...
+    expect(profile.experience?.length).toBe(PROFILE_LIMITS.experience);
+    const keptBullets = profile.experience!.flatMap((e) => e.bullets);
+    expect(keptBullets.length).toBeLessThan(PROFILE_LIMITS.experience * PROFILE_LIMITS.bulletsPerRole);
+    // ...and every bullet that is still there is whole, not truncated.
+    for (const bullet of keptBullets) expect(bullet.length).toBe(quoteHeavy.length);
+  });
+
+  it("(f) the AI merge takes the model's roles when it returns them, the rules' when it does not", () => {
     const rules = parseResumeProfileRules(RESUME);
     const aiEntries = [{ role: "Staff Engineer", company: "Acme", startDate: "Mar 2019", endDate: "Present", bullets: [] }];
     const merged = mergeAiProfile({ experience: aiEntries } as any, rules);
