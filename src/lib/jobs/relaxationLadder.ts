@@ -131,6 +131,16 @@ export const RUNG_LABEL: Record<LadderRung, string> & { date: string } = {
 /** The label for a relaxation that is not a rung any more. Same rule as NON_RUNG_RELAXATION above. */
 export const NON_RUNG_LABEL: Record<string, string> = {
   work_model: "Work model",
+  // Filters that no rung gives way on. Only a fallback read drops them, and that read names them.
+  required_years: "Required years",
+  search: "Search words",
+  source_type: "Source type",
+  company: "Company",
+  included_companies: "Included companies",
+  excluded_companies: "Excluded companies",
+  excluded_titles: "Excluded title words",
+  industry: "Industry",
+  job_exclusions: "Job exclusions",
 };
 
 /** The filter that never relaxes on its own, and the word used when the reader lifts it themselves. */
@@ -207,7 +217,7 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   // Also not a rung: the work model stopped being one on 13 Dec, but a row can still carry `work_model` (the tail's
   // own reason, a page cached before the change). The reader should read "Work model", not the contract's internal
   // key. That label lives in NON_RUNG_LABEL so the rung maps stay exactly the rungs.
-  byRelaxation.set("work_model", NON_RUNG_LABEL.work_model);
+  for (const [name, label] of Object.entries(NON_RUNG_LABEL)) byRelaxation.set(name, label);
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }
 
