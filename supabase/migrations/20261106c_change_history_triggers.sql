@@ -10,8 +10,10 @@
 --              Provider/customer/subscription/order IDs and metadata are omitted.
 --            - UPDATE operations record changed_columns list.
 --            Includes 90-day retention purge function purge_row_change_history().
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106c_change_history_triggers
+-- Status:    APPLIED 2026-11-09 - ledger sha256 3eaa0d0fdae7ca6416fc2d4bcc4d45635a0ca2e6967ce0660cb71307cbf62c71
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Covers:    audit row DB#10 (change-history triggers). admin_audit_log
 --            (20261020) covers admin actions only; this covers row-level data
 --            changes from any writer. The history insert is fail-open

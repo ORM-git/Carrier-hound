@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Migration: 20261227q_ingest_claims_ttl9000_statement_time.sql
--- STATUS: NOT APPLIED
+-- Status:    APPLIED 2026-12-27 - ledger sha256 ec585bb1d303ad2d9b40a0706fa0de0f657bb0d3fd1399121c3cd3c866fa63c4
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Letter assigned by the keeper 27 Dec 2026 (ledger), after 20261227f was found taken on a branch tip
 -- by 20261227f_job_expiry_candidates_cursor.sql (#3812).
 -- Record after applying, one statement at a time, in order:

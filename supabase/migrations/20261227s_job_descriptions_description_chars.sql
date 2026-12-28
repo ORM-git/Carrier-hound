@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Migration: 20261227s_job_descriptions_description_chars.sql
--- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+-- Status:    APPLIED 2026-12-27 - ledger sha256 22c54053b5b785c143c8c36663ce5984131eeaac64378fc12137a07935b62a5b
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 --   node scripts/record-migration.cjs 20261227s_job_descriptions_description_chars
 --
 -- One column: how long a stored body is, without the body.

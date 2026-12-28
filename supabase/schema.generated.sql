@@ -4766,8 +4766,10 @@ comment on constraint email_suppressions_email_key on public.email_suppressions 
 --            dry_run DEFAULTS TO TRUE (reviewer nit, 2026-11-06): a bare
 --            select public.purge_operational_logs() only reports counts; pass
 --            false explicitly to delete. Safer against SQL-editor fat-finger.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106a_data_retention
+-- Status:    APPLIED 2026-11-09 - ledger sha256 e568cc2ce93f78818cc85bc1ed2ba6f157e9b714afe7b0df30c856e8dc6f8f24
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Covers:    audit rows DB#4 (retention enforcement), DB#5 (purge jobs for
 --            log tables); the 90-day webhook_events cleanup that previously
 --            existed only as a comment in 20261019_webhook_events.sql.
@@ -4872,7 +4874,10 @@ grant execute on function public.purge_operational_logs(boolean) to service_role
 -- ==============================================================================
 -- Migration: Early-access attribution columns (UTM / referrer)
 -- File: supabase/migrations/20261106b_early_access_attribution.sql
--- Status: NOT APPLIED - owner runs in the Supabase SQL editor (additive,
+-- Status:    APPLIED 2026-11-09 - ledger sha256 f9ecb19da187491071db12f68250672add5295ca2f9830bdf0df3b8362a18480
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 --         nullable; safe while code ships first since inserts name columns
 --         explicitly and the route omits them when absent).
 --         Then record:  node scripts/record-migration.cjs 20261106b_early_access_attribution
@@ -4911,8 +4916,10 @@ COMMENT ON COLUMN public.early_access_emails.utm_source IS 'First-touch campaign
 --              Provider/customer/subscription/order IDs and metadata are omitted.
 --            - UPDATE operations record changed_columns list.
 --            Includes 90-day retention purge function purge_row_change_history().
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106c_change_history_triggers
+-- Status:    APPLIED 2026-11-09 - ledger sha256 3eaa0d0fdae7ca6416fc2d4bcc4d45635a0ca2e6967ce0660cb71307cbf62c71
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Covers:    audit row DB#10 (change-history triggers). admin_audit_log
 --            (20261020) covers admin actions only; this covers row-level data
 --            changes from any writer. The history insert is fail-open
@@ -5172,8 +5179,10 @@ grant execute on function public.purge_row_change_history(boolean) to postgres, 
 --            This logs every successful refresh of
 --            public.worldwide_company_counts so scripts/db-health.sql can
 --            report real refresh recency.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106d_matview_refresh_log
+-- Status:    APPLIED 2026-11-10 - ledger sha256 11cb528e7425ec66f8d2a68691454f24d12134e26fa6075c0a434406a5988c72
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Covers:    audit row DB#17 (matview staleness metric).
 -- Notes:     The refresh function keeps its original semantics (concurrent
 --            refresh with non-concurrent fallback) and its pinned search_path.
@@ -5251,8 +5260,10 @@ grant execute on function public.refresh_worldwide_company_counts() to service_r
 -- ==============================================================================
 -- Migration: 20261106e_funnel_events.sql
 -- Date: 2026-11-06
--- Status: NOT APPLIED - owner must run this file in the Supabase SQL editor, then
---         record it with:  node scripts/record-migration.cjs 20261106e_funnel_events
+-- Status:    APPLIED 2026-11-09 - ledger sha256 644a3409b9dd1dca30da0dec2ea80997d5ac1277af735662da9f73ec1f1131d1
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Scope: Backend row "Funnel Tracking" - storage for signup -> onboard -> apply
 --        funnel events. Inserts go through /api/track (eventType: "funnel") with a
 --        server-side allowlist; the table itself is service_role only.
@@ -5313,8 +5324,10 @@ comment on table public.funnel_events is
 -- ==============================================================================
 -- Migration: 20261106f_funnel_events_retention.sql
 -- Date: 2026-11-06
--- Status: NOT APPLIED - owner must run this file in the Supabase SQL editor, then
---         record it with:  node scripts/record-migration.cjs 20261106f_funnel_events_retention
+-- Status:    APPLIED 2026-11-10 - ledger sha256 2e5cac8420ae87b09ed46e2777722a021831ed2b1247edfec70006f2612c73b9
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Apply AFTER 20261106a_data_retention and 20261106e_funnel_events: this replaces
 -- public.purge_operational_logs wholesale and references public.funnel_events.
 -- Scope: Reviewer follow-up on funnel tracking - funnel_events had no retention
@@ -6274,7 +6287,10 @@ $$;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261106q_analyze_after_ingest.sql
--- STATUS: APPLIED (corrected 26 Dec 2026). This line said "NOT APPLIED - apply manually" while the function had been
+-- Status:    APPLIED 2026-12-11 - ledger sha256 89c2d4f6eb467b89de649520545a940b7e5c9d140c62b62108d0dee3415af056
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- running after every ingest for weeks: pg_stat_statements records 23 calls at a 6,003ms mean for
 -- public.analyze_after_ingest() in the window since 24 Dec 00:40:38Z, and a function cannot be called before it
 -- exists. scripts/ingest.ts skips it with a warning until it is applied, so a missing function would have produced no
@@ -7984,7 +8000,10 @@ ALTER FUNCTION public.fulfil_payment_order(text, uuid, text) SET statement_timeo
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261114a_payment_plan_stack_guard.sql
--- Status: NOT APPLIED
+-- Status:    APPLIED 2026-11-14 - ledger sha256 4f92e5b8c7eaefec9a48e51c7ac46c3635cea66b5beb9027aaccfb4c3dad0950
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Record after applying manually in the Supabase SQL editor:
 --   node scripts/record-migration.cjs 20261114a_payment_plan_stack_guard.sql
 --
@@ -8607,7 +8626,10 @@ COMMIT;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261115a_autorenew.sql
--- Status: NOT APPLIED
+-- Status:    APPLIED 2026-11-14 - ledger sha256 ef6bb8b2dd7528e2af8c2bad87ea1bbdd11f73384d78855e0aa54ee5ce39d0a2
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Record after applying manually in the Supabase SQL editor:
 --   node scripts/record-migration.cjs 20261115a_autorenew.sql
 --
@@ -13515,7 +13537,10 @@ COMMIT;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261121a_canonical_job_dedupe_hash.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
+-- Status:    APPLIED 2026-11-22 - ledger sha256 0e6474675a73dfea5e64efab17ad30d46019e6560c87d41e70ff1701738e4df0
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 --   node scripts/record-migration.cjs 20261121a_canonical_job_dedupe_hash
 --
 -- Agent Z: Job Dedupe Hash Contract & Production Transition
@@ -14967,8 +14992,10 @@ COMMENT ON TABLE public.raw_source_snapshots IS
 -- Migration: 20261202a_user_events.sql
 -- Purpose:   Per-user behaviour events for the admin user record: jobs shown per page (impressions), logins, filter and
 --            search choices, job clicks. Written only by POST /api/events for SIGNED-IN users after cookie consent.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261202a_user_events
+-- Status:    APPLIED 2026-12-03 - ledger sha256 837768e2e903e679ffd48221c57143b8d697254d33f8a80fbb67c812ac03e579
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Notes:     Additive: a new table only. Service role only (RLS on, no policies, no grants to anon/authenticated).
 --            Until applied, the API insert fails silently (fail-open) and the admin page shows the section as unavailable.
 --            Deleting an auth user deletes their events.
@@ -15977,8 +16004,10 @@ grant execute on function public.job_category_counts(text, text) to anon, authen
 --            Rules kept: one row per user, 10-minute window, 40 percent, first payment only. A row is only
 --            rewritten when it has lapsed AND the user has no paid order, so a used offer can never come
 --            back. An active row is left exactly as it is.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261212a_pricing_offer_reissue
+-- Status:    APPLIED 2026-12-19 - ledger sha256 0e6489a6211e4e68b355d60769ae30a957bbbdeffe168d2859de33cbae05092e
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Rollback:  re-run the issue_pricing_offer definition from 20261204a_pricing_offers.sql and
 --            revoke update on public.pricing_offers from service_role;
 -- ============================================================================
@@ -19483,7 +19512,10 @@ from public.job_function_facet_counts(null, null);
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261224g_subscription_gateway_period.sql
--- Status: NOT APPLIED — owner runs it (see the unlock list). Additive and
+-- Status:    APPLIED 2026-12-27 - ledger sha256 None
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- idempotent: one new function, no table, column, constraint or data change.
 --
 -- Why: Razorpay bills monthly and 3-calendar-month subscriptions on calendar
@@ -19697,8 +19729,10 @@ GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_pill_count(text[]) T
 --            it. It is kept exactly as it is - `if not exists` means this file adds nothing for that column - and the
 --            column comment below is the only record of where it came from. `expired_at` genuinely did not exist.
 --
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261225c_jobs_expiry_stamp
+-- Status:    APPLIED 2026-12-25 - ledger sha256 f80ae93fb4333830caab5cf086e1824ed95fec8c1018390662cbb4adeb335baa
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Rollback:  drop index if exists public.jobs_expired_at_idx;
 --            alter table public.jobs drop column if exists expired_at;
 --            -- expiry_reason is NOT dropped on rollback: it existed before this migration, and dropping a live column
@@ -20569,7 +20603,10 @@ DROP FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]);
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261227c_jobs_closed_at.sql
--- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+-- Status:    APPLIED 2026-12-27 - ledger sha256 a1a73bb96ddec2df75d2ad0c4da1b7a047add9a7f4680487b33d233cd41268d1
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 --   node scripts/record-migration.cjs 20261227c_jobs_closed_at
 --
 -- One column: when a job closed.
@@ -21089,7 +21126,10 @@ COMMIT;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261227q_ingest_claims_ttl9000_statement_time.sql
--- STATUS: NOT APPLIED
+-- Status:    APPLIED 2026-12-27 - ledger sha256 ec585bb1d303ad2d9b40a0706fa0de0f657bb0d3fd1399121c3cd3c866fa63c4
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Letter assigned by the keeper 27 Dec 2026 (ledger), after 20261227f was found taken on a branch tip
 -- by 20261227f_job_expiry_candidates_cursor.sql (#3812).
 -- Record after applying, one statement at a time, in order:
@@ -21367,7 +21407,10 @@ $$;
 -- ------------------------------------------------------------------------------
 -- ============================================================================
 -- Migration: 20261227s_job_descriptions_description_chars.sql
--- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+-- Status:    APPLIED 2026-12-27 - ledger sha256 22c54053b5b785c143c8c36663ce5984131eeaac64378fc12137a07935b62a5b
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 --   node scripts/record-migration.cjs 20261227s_job_descriptions_description_chars
 --
 -- One column: how long a stored body is, without the body.

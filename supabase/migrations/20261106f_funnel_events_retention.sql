@@ -1,8 +1,10 @@
 -- ==============================================================================
 -- Migration: 20261106f_funnel_events_retention.sql
 -- Date: 2026-11-06
--- Status: NOT APPLIED - owner must run this file in the Supabase SQL editor, then
---         record it with:  node scripts/record-migration.cjs 20261106f_funnel_events_retention
+-- Status:    APPLIED 2026-11-10 - ledger sha256 2e5cac8420ae87b09ed46e2777722a021831ed2b1247edfec70006f2612c73b9
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Apply AFTER 20261106a_data_retention and 20261106e_funnel_events: this replaces
 -- public.purge_operational_logs wholesale and references public.funnel_events.
 -- Scope: Reviewer follow-up on funnel tracking - funnel_events had no retention

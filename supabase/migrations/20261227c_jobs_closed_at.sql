@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Migration: 20261227c_jobs_closed_at.sql
--- STATUS: NOT APPLIED - apply manually in the Supabase SQL editor, then record:
+-- Status:    APPLIED 2026-12-27 - ledger sha256 a1a73bb96ddec2df75d2ad0c4da1b7a047add9a7f4680487b33d233cd41268d1
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 --   node scripts/record-migration.cjs 20261227c_jobs_closed_at
 --
 -- One column: when a job closed.

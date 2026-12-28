@@ -12,8 +12,10 @@
 --            Rules kept: one row per user, 10-minute window, 40 percent, first payment only. A row is only
 --            rewritten when it has lapsed AND the user has no paid order, so a used offer can never come
 --            back. An active row is left exactly as it is.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261212a_pricing_offer_reissue
+-- Status:    APPLIED 2026-12-19 - ledger sha256 0e6489a6211e4e68b355d60769ae30a957bbbdeffe168d2859de33cbae05092e
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Rollback:  re-run the issue_pricing_offer definition from 20261204a_pricing_offers.sql and
 --            revoke update on public.pricing_offers from service_role;
 -- ============================================================================

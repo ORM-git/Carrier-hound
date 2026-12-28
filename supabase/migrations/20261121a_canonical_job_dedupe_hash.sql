@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Migration: 20261121a_canonical_job_dedupe_hash.sql
--- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
+-- Status:    APPLIED 2026-11-22 - ledger sha256 0e6474675a73dfea5e64efab17ad30d46019e6560c87d41e70ff1701738e4df0
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 --   node scripts/record-migration.cjs 20261121a_canonical_job_dedupe_hash
 --
 -- Agent Z: Job Dedupe Hash Contract & Production Transition

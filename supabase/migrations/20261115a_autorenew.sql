@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Migration: 20261115a_autorenew.sql
--- Status: NOT APPLIED
+-- Status:    APPLIED 2026-11-14 - ledger sha256 ef6bb8b2dd7528e2af8c2bad87ea1bbdd11f73384d78855e0aa54ee5ce39d0a2
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Record after applying manually in the Supabase SQL editor:
 --   node scripts/record-migration.cjs 20261115a_autorenew.sql
 --

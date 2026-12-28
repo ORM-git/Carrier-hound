@@ -1,7 +1,10 @@
 -- ==============================================================================
 -- Migration: Early-access attribution columns (UTM / referrer)
 -- File: supabase/migrations/20261106b_early_access_attribution.sql
--- Status: NOT APPLIED - owner runs in the Supabase SQL editor (additive,
+-- Status:    APPLIED 2026-11-09 - ledger sha256 f9ecb19da187491071db12f68250672add5295ca2f9830bdf0df3b8362a18480
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 --         nullable; safe while code ships first since inserts name columns
 --         explicitly and the route omits them when absent).
 --         Then record:  node scripts/record-migration.cjs 20261106b_early_access_attribution

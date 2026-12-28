@@ -1,8 +1,10 @@
 -- ==============================================================================
 -- Migration: 20261106e_funnel_events.sql
 -- Date: 2026-11-06
--- Status: NOT APPLIED - owner must run this file in the Supabase SQL editor, then
---         record it with:  node scripts/record-migration.cjs 20261106e_funnel_events
+-- Status:    APPLIED 2026-11-09 - ledger sha256 644a3409b9dd1dca30da0dec2ea80997d5ac1277af735662da9f73ec1f1131d1
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Scope: Backend row "Funnel Tracking" - storage for signup -> onboard -> apply
 --        funnel events. Inserts go through /api/track (eventType: "funnel") with a
 --        server-side allowlist; the table itself is service_role only.

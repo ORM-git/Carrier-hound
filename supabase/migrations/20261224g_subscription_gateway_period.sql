@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Migration: 20261224g_subscription_gateway_period.sql
--- Status: NOT APPLIED — owner runs it (see the unlock list). Additive and
+-- Status:    APPLIED 2026-12-27 - ledger sha256 None
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- idempotent: one new function, no table, column, constraint or data change.
 --
 -- Why: Razorpay bills monthly and 3-calendar-month subscriptions on calendar

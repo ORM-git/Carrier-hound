@@ -2,8 +2,10 @@
 -- Migration: 20261202a_user_events.sql
 -- Purpose:   Per-user behaviour events for the admin user record: jobs shown per page (impressions), logins, filter and
 --            search choices, job clicks. Written only by POST /api/events for SIGNED-IN users after cookie consent.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261202a_user_events
+-- Status:    APPLIED 2026-12-03 - ledger sha256 837768e2e903e679ffd48221c57143b8d697254d33f8a80fbb67c812ac03e579
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Notes:     Additive: a new table only. Service role only (RLS on, no policies, no grants to anon/authenticated).
 --            Until applied, the API insert fails silently (fail-open) and the admin page shows the section as unavailable.
 --            Deleting an auth user deletes their events.

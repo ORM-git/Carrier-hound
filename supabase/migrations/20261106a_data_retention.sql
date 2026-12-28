@@ -6,8 +6,10 @@
 --            dry_run DEFAULTS TO TRUE (reviewer nit, 2026-11-06): a bare
 --            select public.purge_operational_logs() only reports counts; pass
 --            false explicitly to delete. Safer against SQL-editor fat-finger.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106a_data_retention
+-- Status:    APPLIED 2026-11-09 - ledger sha256 e568cc2ce93f78818cc85bc1ed2ba6f157e9b714afe7b0df30c856e8dc6f8f24
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Covers:    audit rows DB#4 (retention enforcement), DB#5 (purge jobs for
 --            log tables); the 90-day webhook_events cleanup that previously
 --            existed only as a comment in 20261019_webhook_events.sql.

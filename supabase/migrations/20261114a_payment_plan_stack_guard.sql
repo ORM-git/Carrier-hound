@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Migration: 20261114a_payment_plan_stack_guard.sql
--- Status: NOT APPLIED
+-- Status:    APPLIED 2026-11-14 - ledger sha256 4f92e5b8c7eaefec9a48e51c7ac46c3635cea66b5beb9027aaccfb4c3dad0950
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Record after applying manually in the Supabase SQL editor:
 --   node scripts/record-migration.cjs 20261114a_payment_plan_stack_guard.sql
 --

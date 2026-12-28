@@ -5,8 +5,10 @@
 --            This logs every successful refresh of
 --            public.worldwide_company_counts so scripts/db-health.sql can
 --            report real refresh recency.
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261106d_matview_refresh_log
+-- Status:    APPLIED 2026-11-10 - ledger sha256 11cb528e7425ec66f8d2a68691454f24d12134e26fa6075c0a434406a5988c72
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Covers:    audit row DB#17 (matview staleness metric).
 -- Notes:     The refresh function keeps its original semantics (concurrent
 --            refresh with non-concurrent fallback) and its pinned search_path.

@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Migration: 20261106q_analyze_after_ingest.sql
--- STATUS: APPLIED (corrected 26 Dec 2026). This line said "NOT APPLIED - apply manually" while the function had been
+-- Status:    APPLIED 2026-12-11 - ledger sha256 89c2d4f6eb467b89de649520545a940b7e5c9d140c62b62108d0dee3415af056
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- running after every ingest for weeks: pg_stat_statements records 23 calls at a 6,003ms mean for
 -- public.analyze_after_ingest() in the window since 24 Dec 00:40:38Z, and a function cannot be called before it
 -- exists. scripts/ingest.ts skips it with a warning until it is applied, so a missing function would have produced no

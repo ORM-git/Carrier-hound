@@ -19,8 +19,10 @@
 --            it. It is kept exactly as it is - `if not exists` means this file adds nothing for that column - and the
 --            column comment below is the only record of where it came from. `expired_at` genuinely did not exist.
 --
--- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261225c_jobs_expiry_stamp
+-- Status:    APPLIED 2026-12-25 - ledger sha256 f80ae93fb4333830caab5cf086e1824ed95fec8c1018390662cbb4adeb335baa
+--            The earlier revision said NOT APPLIED and was true when it was written:
+--            the file was applied afterwards and recorded in public.schema_migrations
+--            under that sha. The only thing wrong here was the header.
 -- Rollback:  drop index if exists public.jobs_expired_at_idx;
 --            alter table public.jobs drop column if exists expired_at;
 --            -- expiry_reason is NOT dropped on rollback: it existed before this migration, and dropping a live column
