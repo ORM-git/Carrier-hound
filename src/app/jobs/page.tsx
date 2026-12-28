@@ -5127,7 +5127,6 @@ function JobsPageInner() {
                   planUnknown={planUnknown}
                   categoryTier={categoryTier}
                   salaryCurrency={salaryFloorCurrency}
-                  savedDateWindow={appliedDateWindow.fromSaved ? appliedDateWindow.window : ""}
                   onLockedFilterTap={handleLockedFilterTap}
                   />
 
