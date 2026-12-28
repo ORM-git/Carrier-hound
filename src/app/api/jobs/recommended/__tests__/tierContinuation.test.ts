@@ -1598,3 +1598,58 @@ describe("page one of a place with no inventory", () => {
     expect(body.relaxed?.rungs).toEqual(["job_type"]);
   });
 });
+
+// Row 543's other half (28 Dec 2026): "A tier-continuation page promises more and there is nothing more." Measured on
+// the row's own cold key: the probe answered `state=answered` on the place rung with 4.1s of budget left, page two read
+// that rung and served nothing, and adding one row BELOW the reader's anchor made it serve that row. The cause is that
+// the probe asked a different question from the read: it read every rung from its own top, while the read enters a rung
+// with no strict complement (place) at the reader's anchor and walks down.
+//
+// The cell is about the promise, not about the probe: a page that says `hasNextPage: true` must be followed by a page
+// that serves something, or it must not have said it. Pinning the probe's own limit or anchor would pass on a rewrite
+// that reintroduced the false promise by another route.
+describe("row 543: a page does not promise rows the next page cannot serve", () => {
+  beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
+  const uuid = (i: number) => `00000000-0000-4000-c100-${String(i).padStart(12, "0")}`;
+  const at = (minutesAgo: number) => new Date(base - minutesAgo * 60_000).toISOString();
+  const coimbatore = (i: number) => job(uuid(i), {
+    title: "Sitecore CMS Architect Lead", category: "engineering", location: "Coimbatore, India",
+    country_code: "IN", country: "IN", job_type: "contract", posted_at: at(i), created_at: at(i),
+  });
+  // The same role outside the reader's place: the only kind of row the place rung can serve, and it sits BELOW the
+  // anchor page one hands on, which is where the read will look for it.
+  const elsewhere = job(uuid(50), {
+    title: "Sitecore CMS Architect Lead", category: "engineering", location: "Bengaluru, India",
+    country_code: "IN", country: "IN", job_type: "contract", posted_at: at(30), created_at: at(30),
+  });
+  const qs = "&category=engineering&location=Coimbatore&jobType=contract&level=lead";
+  const walk = async (rows: any[]) => {
+    state.tables.jobs = rows;
+    state.tables.jobs_public = [...rows];
+    const url = (cursor?: string | null) =>
+      `http://localhost/api/jobs/recommended?pageSize=25&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}&cb=${Math.random()}`;
+    const first = await GET(new Request(url(), { headers: { Authorization: "Bearer tok-user-no-answers" } }));
+    const pageOne: any = await first.json();
+    const second = await GET(new Request(url(pageOne.nextCursor), { headers: { Authorization: "Bearer tok-user-no-answers" } }));
+    return { pageOne, pageTwo: await second.json() };
+  };
+
+  it("does not promise more when the only rows behind the rung are ones the reader already has", async () => {
+    const { pageOne, pageTwo } = await walk(Array.from({ length: 8 }, (_, i) => coimbatore(i)));
+    expect(pageOne.jobs).toHaveLength(8);
+    // The false promise, as the row recorded it: a page that says there is more, followed by one that has nothing.
+    // Either the page does not say it, or the next page serves something - both are honest; only the pair is not.
+    if (pageOne.hasNextPage) {
+      expect(pageTwo.jobs.length, "the page promised rows and the next page had none").toBeGreaterThan(0);
+    } else {
+      expect(pageOne.nextCursor ?? null, "a page with no promise still handed a cursor on").toBeNull();
+    }
+  }, 25000);
+
+  it("and still promises, and serves, when the rung really does have a row below the anchor", async () => {
+    // The other direction: the fix must not turn a rung with a row into an ended list.
+    const { pageOne, pageTwo } = await walk([...Array.from({ length: 8 }, (_, i) => coimbatore(i)), elsewhere]);
+    expect(pageOne.hasNextPage, "a rung with a real row behind it was not promised").toBe(true);
+    expect(pageTwo.jobs.map((j: any) => j.id), "the promised row was not served").toEqual([elsewhere.id]);
+  }, 25000);
+});

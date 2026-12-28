@@ -1369,6 +1369,9 @@ async function getHandler(
     // step past. Probing below the reader's anchor was the same mistake as reading a rung there, and it is what would
     // still have ended the feed with rows in the corpus.
     let rungProbe: ((rung: Relaxation) => Promise<boolean>) | null = null;
+    // The anchor the cursor this page mints will carry, for the probe to ask its question from (28 Dec 2026, row 543).
+    // Null until the mint block decides it; a rung that excludes its strict dimension ignores it and reads its own top.
+    let mintedProbeAnchor: RungAnchor | null = null;
     let mintedEnd = false;
     // Set only where the dated walk hands over to the null-posted segment: the one place this change adds a promise.
     let handedNullHead = false;
@@ -3968,8 +3971,19 @@ async function getHandler(
       // a rung there: it answers "nothing older than the reader" and the feed ends with rows still in the corpus.
       rungProbe = async (rung: Relaxation) => {
         const probeSpec = relaxTier[rung]!;
+        // The probe asks the question the READ will ask (28 Dec 2026, row 543). It did not: it read every rung from its
+        // own top, while the read enters a rung WITHOUT a strict complement (place) at the reader's anchor and walks
+        // down from there. On the page that MINTS the cursor there is no incoming anchor yet - the anchor is the last
+        // row that page serves - so the probe read the top, counted a row this page had already served above the
+        // anchor, and promised a page the read could not fill. Measured on the row's cold key: the probe answered
+        // `state=answered` on the place rung with 4.1s of budget left, page two served 0 rows, and adding one row BELOW
+        // the anchor made it serve exactly that row.
+        // `probeAnchor` is filled in by the mint block below, before the probe is asked, with the anchor the cursor
+        // will actually carry. A rung that excludes its strict dimension is entered at its own top and keeps null.
+        const probeAnchor: RungAnchor | null = probeSpec.excludeStrict ? null : mintedProbeAnchor;
         const probeOutcome = await readTerminalRead(() => withQueryBudget(
-          buildPoolQuery(tierAnswersFor(rung), false, false, undefined,
+          buildPoolQuery(tierAnswersFor(rung), false, false,
+            probeAnchor ? { cursor: { postedAt: probeAnchor.at, id: probeAnchor.id }, from: 0, to: 0, keyset: true } : undefined,
             { ...strictFilters, ...probeSpec.filters }, Boolean(probeSpec.worldwideOnly), undefined, undefined, undefined, false,
             { excludeStrict: probeSpec.excludeStrict, limit: 1, dropJobFunction: probeSpec.dropJobFunction }),
           Math.max(400, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())),
@@ -5403,6 +5417,14 @@ async function getHandler(
                   return {};
                 }
               }
+              // The anchor this cursor will carry, decided before the probe so the probe can ask its question from the
+              // same place the next read will (28 Dec 2026, row 543). A held page keeps its own; a rung page keeps the
+              // reader's; page one mints the last row it served.
+              let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
+              let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);
+              mintedProbeAnchor = feedCursor
+                ? { at: feedCursor.at, id: String(feedCursor.id) }
+                : { at: mintedAt, id: mintedId };
               // An anchor means the rung is part-way through a full read, which is proof enough: the probe reads the top.
               if (!fullPage && mintedRung && !mintedRungAnchor && rungProbe) {
                 // The page came up short, so the rung it would hand on has to prove it has a row AT ITS TOP: a rung is
@@ -5430,8 +5452,7 @@ async function getHandler(
               const meetsAgain = (j: any) => gaveWay(j).length === 0 || gaveWay(j).includes("place");
               let served = servedNames(feedCursor?.served, namesRows ? paginatedJobs.filter((j: any) => meetsAgain(j) && j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")) : []);
               // A held page keeps it too: its rows are above the anchor, and the names say which of them are left.
-              let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
-              let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);
+              // (`mintedAt` / `mintedId` were decided above, before the probe, so the probe could read from them.)
               // Page one's own limit orders rows and drops none, so the ones it passed over are held from here.
               if (!feedCursor && !mintedRung) {
                 const position = (j: any) => ({ at: j.posted_at ?? null, id: String(j.id) });
