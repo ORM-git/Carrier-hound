@@ -236,7 +236,7 @@ export default function ProfilePage() {
   // signed in and merely slow, and only the auth server's own rejection is a sign-out.
   if (sessionUnavailable) {
     return (
-      <LoggedInAppShell pageLabel="PROFILE" user={user} isPro={isProDefinitive ? isPro : undefined}>
+      <LoggedInAppShell pageLabel="PROFILE" user={user} authResolved={authResolved} isPro={isProDefinitive ? isPro : undefined}>
         <div className="max-w-xl mx-auto px-4 py-16 text-center" data-testid="profile-session-unavailable">
           <h1 className="text-lg font-semibold text-[#111827]">Still checking your session</h1>
           <p className="mt-2 text-sm text-[#4B5563]">
