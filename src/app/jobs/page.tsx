@@ -5920,7 +5920,17 @@ function JobsPageInner() {
 
                   <section className="space-y-1.5 text-xs text-[#475569]" aria-labelledby="listing-help-title">
                     <h3 id="listing-help-title" className="font-bold text-sm text-[#0F172A]">Using this list</h3>
-                    <p>Use All Filters to narrow by location, job type and work model.</p>
+                    {/* The summary names only what THIS reader can use. For a Free or demo session the drawer's
+                        location, job type and work model controls are locked (filtersLocked below), so the old sentence
+                        pointed a reader at three controls they could not touch - in the one place on the page meant to
+                        help them narrow a list that is too wide. The two sentences are written out separately rather
+                        than one string behind a conditional, so the next person adding a filter edits a sentence a
+                        reader can actually see. Which filters are locked is a product decision and is untouched here. */}
+                    {isPro && !demo ? (
+                      <p>Use All Filters to narrow by location, job type and work model.</p>
+                    ) : (
+                      <p>Narrow this list by category, the city box or a search term.</p>
+                    )}
                     <p>Open a job to read its listed requirements before you apply.</p>
                   </section>
                 </div>
