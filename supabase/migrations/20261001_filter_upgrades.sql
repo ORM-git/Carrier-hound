@@ -1,5 +1,12 @@
 -- ============================================================
 -- Migration: Upgrade jobs schema for CareerMonke filters
+-- SUPERSEDED on the search_vector column, 2026-12-28. This file declares search_vector as
+-- GENERATED ALWAYS AS (...) STORED, but production's column is PLAIN and is maintained by the
+-- BEFORE trigger jobs_search_vector_update (title/company/description/location).
+-- ADD COLUMN IF NOT EXISTS skips the WHOLE clause, generated expression included, when the
+-- column already exists - which is why this file reported success and created nothing.
+-- A fresh build is corrected forward by 20261228h_jobs_search_vector_plain_column.sql.
+-- The body below is not edited: an applied file is checksummed, so the correction lives forward.
 -- Run in: Supabase Dashboard → SQL Editor → New query
 -- ============================================================
 
