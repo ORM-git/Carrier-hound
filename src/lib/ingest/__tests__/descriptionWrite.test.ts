@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { shouldReplaceStoredBody } from "../descriptionWrite";
-import { updateExistingJobs } from "../../../../scripts/ingest";
+import type { NormalizedJob, SourceConfig } from "../../../../scripts/types";
+import { fetchRawJobsRaced, insertNewJobs, updateExistingJobs } from "../../../../scripts/ingest";
 
 /**
  * The ingest update path wrote the adapter's text over the stored body, and adapters do send stubs: 873 rows lost
@@ -52,6 +53,7 @@ describe("shouldReplaceStoredBody", () => {
 
 /** A fake Supabase client that records what the update pass would write. */
 function fakeClient(stored: Array<{ job_id: string; description_text: string }>) {
+  const seen: string[] = [];
   const upserts: any[][] = [];
   const rescored: Array<{ id: string; scoring_inputs: any }> = [];
   const client = {
@@ -66,6 +68,10 @@ function fakeClient(stored: Array<{ job_id: string; description_text: string }>)
         };
       }
       return {
+        select: () => ({ in: async () => ({ data: [], error: null }) }),
+        insert: (rows: { source_job_id: string }[]) => ({
+          select: async () => ({ data: rows.map(({ source_job_id }) => ({ id: "row", source_job_id })), error: null }),
+        }),
         update: (payload: any) => ({
           eq: (col: string, val: string) => {
             // The scoring_inputs re-derive is its own keyed update; the row update carries last_seen_at instead.
@@ -73,13 +79,14 @@ function fakeClient(stored: Array<{ job_id: string; description_text: string }>)
               rescored.push({ id: val, scoring_inputs: payload.scoring_inputs });
               return Promise.resolve({ error: null });
             }
+            seen.push(payload.last_seen_at);
             return { lt: () => ({ select: async () => ({ data: [{ id: "row" }], error: null }) }) };
           },
         }),
       };
     },
   };
-  return { client, upserts, rescored };
+  return { client, upserts, rescored, seen };
 }
 
 const stats = () => ({ inserted: 0, updated: 0, failed: 0, writtenSourceJobIds: new Set<string>() }) as any;
@@ -185,5 +192,57 @@ describe("the ingest update pass", () => {
     );
     warn.mockRestore();
     expect(upserts).toEqual([]);
+  });
+});
+
+describe("a visit from the adapter through the description writer (row 505)", () => {
+  const source: SourceConfig = { id: "acme", name: "Acme", type: "bamboohr", target: "acme", enabled: true };
+  const held = "Build and operate Python services for customers around the world. ".repeat(8).trim();
+  const stub = "Apply now at our careers page.";
+  const seenAt = "2026-12-28T10:00:00.000Z";
+
+  async function visit(description: string | null, stored: string | null) {
+    const row = {
+      source: source.name, source_job_id: "s1", title: "Backend Engineer", company: source.name,
+      location: "London", remote: false, job_type: "full-time", apply_url: "https://example.org/jobs/1",
+    } satisfies NormalizedJob;
+    const [original] = await fetchRawJobsRaced(
+      { fetchJobs: async () => [{ ...row, description, descriptionFull: description }] },
+      source,
+      { knownJobs: new Map(stored ? [["s1", {
+        description: stored, salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null,
+      }]] : []) }
+    );
+    const { client, upserts, seen } = fakeClient(stored ? [{ job_id: "row", description_text: stored }] : []);
+    const run = stats();
+    if (stored) {
+      const error = await updateExistingJobs(client, [{ id: "row", item: row, original }], run, true, 0, 1, seenAt);
+      expect(error).toBeNull();
+    } else {
+      await insertNewJobs(client, [row], run, { hasJobDescriptionsTable: true, batchChunk: [original] });
+    }
+    return { original, upserts, seen, run };
+  }
+
+  it.each([stub, null])("restores the stored body for %s and records the sighting", async (answer) => {
+    const { original, upserts, seen, run } = await visit(answer, held);
+    expect(original.description).toBe(held);
+    expect(original.descriptionFull).toBeNull();
+    expect(upserts).toEqual([]); // Identical text stays in place without a redundant write.
+    expect(seen).toEqual([seenAt]);
+    expect(run.writtenSourceJobIds).toEqual(new Set(["s1"]));
+    expect(run.updated).toBe(1);
+  });
+
+  it("replaces the stored body when the source supplies more detail", async () => {
+    const richer = held + " You need five years of experience building SQL pipelines.";
+    const { upserts } = await visit(richer, held);
+    expect(upserts).toEqual([[expect.objectContaining({ job_id: "row", description_text: richer })]]);
+  });
+
+  it("writes even a stub on the first visit", async () => {
+    const { upserts, run } = await visit(stub, null);
+    expect(run.inserted).toBe(1);
+    expect(upserts).toEqual([[expect.objectContaining({ job_id: "row", description_text: stub })]]);
   });
 });
