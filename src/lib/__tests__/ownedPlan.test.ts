@@ -39,9 +39,11 @@ describe("getOwnedPlan (plan-eligibility wiring)", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ error: "x", code: "PLAN_CHECK_UNAVAILABLE" }), { status: 503 })
     ));
-    await expect(getOwnedPlan("tok-1")).resolves.toEqual({ status: "error", plan: null, expiresAt: null });
+    // The failure carries why, so the page can report it (main, 28 Dec 2026). Without it the banner and the alert were
+    // both uncounted, and "how often" could not be answered from analytics at all.
+    await expect(getOwnedPlan("tok-1")).resolves.toEqual({ status: "error", plan: null, expiresAt: null, failure: "http_503" });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
-    await expect(getOwnedPlan("tok-1")).resolves.toEqual({ status: "error", plan: null, expiresAt: null });
+    await expect(getOwnedPlan("tok-1")).resolves.toEqual({ status: "error", plan: null, expiresAt: null, failure: "network" });
   });
 
   it("never calls the endpoint without a token", async () => {
