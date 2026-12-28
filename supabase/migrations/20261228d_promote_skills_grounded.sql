@@ -214,3 +214,7 @@ begin
   return query select v_p, v_c, v_r;
 end;
 $fn$;
+
+alter table public.skill_term_alias enable row level security;
+revoke all on table public.skill_term_alias from anon, authenticated;
+grant select on table public.skill_term_alias to service_role;

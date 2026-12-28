@@ -195,3 +195,18 @@ begin
   return query select v_p, v_c, v_r;
 end;
 $fn$;
+
+-- jobs.experience_years_source exists in production but in no migration in this tree, so a chain-built database fails
+-- on the update below. Created here if absent rather than having the function stop writing provenance it can use.
+alter table public.jobs add column if not exists experience_years_source text;
+
+-- A new table in public is readable and writable by anon and authenticated by default, and a new function is
+-- executable by PUBLIC. Both are closed here in the same migration that creates them.
+alter table public.job_field_provenance enable row level security;
+revoke all on table public.job_field_provenance from anon, authenticated;
+grant select, insert, update, delete on table public.job_field_provenance to service_role;
+revoke all on sequence public.job_field_provenance_id_seq from anon, authenticated;
+grant usage, select on sequence public.job_field_provenance_id_seq to service_role;
+revoke execute on function public.promote_extraction(uuid, text) from public;
+revoke execute on function public.promote_extraction(uuid, text) from anon, authenticated;
+grant execute on function public.promote_extraction(uuid, text) to service_role;
