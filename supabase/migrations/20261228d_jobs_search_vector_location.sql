@@ -59,7 +59,9 @@
 -- end only.
 --
 -- ROLLBACK (in order):
---   1. Re-execute the captured pg_get_functiondef text for public.jobs_search_vector_update.
+--   1. Re-execute the captured pg_get_functiondef text for public.jobs_search_vector_update. On a database where the
+--      function did not exist before this file (a chain replay), there is nothing to restore: skip this step and drop
+--      the function in step 3 with `drop function if exists public.jobs_search_vector_update();`.
 --   2. drop trigger if exists trg_jobs_search_vector_update on public.jobs;
 --      create trigger trg_jobs_search_vector_update
 --        before insert or update of title, company, description on public.jobs
@@ -76,7 +78,9 @@
 -- ============================================================================
 -- It fails the migration rather than replacing a body it does not recognise. Three setweight arms and no 'D' weight is
 -- the shape production has today; anything else means the body has changed under this file and a blind replace would
--- silently drop whatever was added. The notice it raises is for a client that displays notices; the Supabase management
+-- silently drop whatever was added. When the function is ABSENT it does not fail: it says so and lets the
+-- create-or-replace below create it, because a database built from migrations alone has never had it and refusing there
+-- would break every chain-replay suite rather than protect anything. The notice it raises is for a client that displays notices; the Supabase management
 -- API does not, so the header's SELECT is the record and this is only a second pair of eyes.
 do $guard$
 declare
@@ -87,7 +91,12 @@ begin
     select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
      where n.nspname = 'public' and p.proname = 'jobs_search_vector_update'
   ) then
-    raise exception 'jobs_search_vector_update does not exist: this migration replaces it and cannot create it from nothing';
+    -- Absent is not an error. The function lives in production and no migration creates it, so a database built from
+    -- migrations alone has never had it - which is what the chain-replay suites do on every run
+    -- (test-16a-repair-aware, test-resumes-direct-write-block, test-ingest-pglite-integration). The create-or-replace
+    -- below creates it there: there is no body to protect and nothing to replace, so the guard has nothing to say.
+    raise notice 'jobs_search_vector_update is absent: creating it (a database built from migrations alone has never had it)';
+    return;
   end if;
 
   v_def := pg_get_functiondef('public.jobs_search_vector_update'::regproc);
