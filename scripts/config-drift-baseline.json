@@ -15,7 +15,7 @@
     ".github/workflows/ingest-cleanup-cron.yml": "796400841ea843b92eafa50c32ac2b691a359a737cf7cfa51740cee6aac1e7bc",
     ".github/workflows/plan-regression.yml": "75cfd1f4a372306e709ac7d7e0daf282344123ce9973de427b01dd96b3079a8a",
     ".github/workflows/quality-advisory.yml": "52d876e98f668e2110e56876ae77e17be4ee3f526ffd5a2ad6ef2900cc71e7ab",
-    ".github/workflows/retention-cron.yml": "7683c6e28e98c806693322ff70e4ef34d934cb8ee44bb6ad23964f9603e0a9cb",
+    ".github/workflows/retention-cron.yml": "3ec0693ddebdce8119841f5daa4fd707566071e719a1d9780da55992ffe6e462",
     ".github/workflows/security-scan.yml": "b5a97f7a91078f04b8dcebc265ed503416833634f64585c904159719d9354ff4",
     ".github/workflows/backfill-scoring-inputs.yml": "e3249bea9278e50795f89abcb6ac3ba882ac46f8e80a771dccc7cc470952f775",
     ".github/workflows/category-ai-dry-run.yml": "1588fe163ea4b76e30a67f9762bd1b135f7d0e657a01acbe0a0a90f28a6b1f6c",
