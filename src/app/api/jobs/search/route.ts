@@ -509,9 +509,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // who picked United States on the bar was still scoped to their saved India and got an empty list under a bar that
     // said US - the filter reported success while doing nothing. The saved row is untouched; it is simply not the
     // scope of a request that says which country it means.
-    // Only when there is a saved scope to override: a request that names a country and has no saved locations behaves
-    // exactly as it did, which is what keeps this a fix for the conflict rather than a change to eligibility.
-    const explicitCountryScope = countryCodeParam && !/^(all|any)$/i.test(countryCodeParam.trim()) && userLocations.length > 0
+    // SPEC 23 (29 Dec 2026): a request that names a country is the eligibility scope whether or not the reader has
+    // saved locations. It used to be scoped only when there was a saved scope to override, and that guard was the
+    // deviation: a reader with no saved locations asking for country_code=IN got `codes = []`, so
+    // `isEligibilityFilterActive` was false, so the eligibility authority never ran - and the country clause's own
+    // permissive OR (`country_code is null`) stood unexamined. The feed scopes eligibility from the request's own
+    // answers and then drops a no-country row; search admitted it. Search was the side that differed, so it now folds
+    // the request's country into the scope the way the feed does.
+    //
+    // Consequence, stated because it is intended: a country-filtered search for a reader with no saved locations can
+    // return FEWER rows, because rows with no country are now excluded here as they already were in the feed.
+    const explicitCountryScope = countryCodeParam && !/^(all|any)$/i.test(countryCodeParam.trim())
       ? [countryCodeParam.trim()]
       : null;
     const normalizedUserCountries = normalizeUserCountries(explicitCountryScope ?? userLocations);
