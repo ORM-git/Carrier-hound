@@ -11,7 +11,7 @@ WITH repo(name, kind, live, file) AS (VALUES
   ('job_pool_top_places',      'v', false, '20261225f_jobs_pool_canary_view.sql'),
   ('job_postings_public',      'v', false, '20261116b_ten_million_system_design_schema.sql'),
   ('jobs_duplicate_roles',     'v', true,  '20261107a_jobs_role_dedupe.sql'),
-  ('jobs_public',              'v', true,  '20261216c_jobs_public_capture_live.sql'),
+  ('jobs_public',              'v', true,  '20261225g_jobs_public_experience_columns.sql'),
   ('worldwide_company_counts', 'm', true,  '20261101_lock_scraper_metadata.sql')
 ), db AS (
   SELECT c.oid, c.relname::text AS name, c.relkind::text AS kind, pg_get_userbyid(c.relowner) AS owner, c.reloptions AS options
