@@ -136,7 +136,7 @@ export async function POST(req: Request) {
     const entitlement = await getServerEntitlementOrNull(user.id);
     if (entitlement === null) {
       return NextResponse.json(
-        { error: "We could not check your plan just now. Please try again.", isPro: false },
+        { error: "We could not check your plan just now. Please try again." },
         { status: 503 }
       );
     }
