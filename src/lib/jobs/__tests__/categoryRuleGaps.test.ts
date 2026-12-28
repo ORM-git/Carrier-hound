@@ -93,9 +93,6 @@ describe("the false friends each guard exists for", () => {
     // the row, which is the defect. A work-model or shift label is deleted word by word and the rest of the
     // parenthetical is kept, because a mixed parenthetical carries the discipline the row belongs to.
     expect(detectCategory("Customer Success Manager (Recruitment Event)")).toBe("customer-support");
-    // The other direction, which nothing else asserted: dropping an event label must not take a real recruitment
-    // role out of hr. A future edit to the alternation could break this while every other cell here stayed green.
-    expect(detectCategory("Recruitment Manager (Recruitment Event)")).toBe("hr");
     expect(detectCategory("Quality Inspector (Remote, Welding)")).toBe("construction-trades");
     expect(detectCategory("Project Lead (Silicon Engineering, Remote)")).toBe("engineering");
     expect(detectCategory("Quality Inspector (Welding)")).toBe("construction-trades");
@@ -104,6 +101,16 @@ describe("the false friends each guard exists for", () => {
     expect(detectCategory("Quality Inspector (Welding, Recruitment Event)")).toBe("construction-trades");
     expect(detectCategory("Quality Inspector (Welding, m/f/d)")).toBe("construction-trades");
     expect(detectCategory("Project Lead (Silicon Engineering, Job Fair)")).toBe("engineering");
+  });
+
+  it("records that a real recruitment role keeps hr when an event label is present", () => {
+    // This pins the current answer; it does not guard the label stripping, and it cannot. Both paths reach hr - with
+    // the label dropped the title reads "Recruitment Manager", with it kept "(Recruitment Event)" is itself an hr
+    // word - so no change to the stripping makes this cell fail. Four mutations tried (removing the recruitment-event
+    // alternation, broadening the phrase list, stripping the whole title, dropping "recruitment" from the hr keyword
+    // list) all leave it green. The cell that does bite on that is the "Customer Success Manager (Recruitment Event)"
+    // assertion above; lean on that one, and read this one as a record of the answer rather than as protection.
+    expect(detectCategory("Recruitment Manager (Recruitment Event)")).toBe("hr");
   });
 
   it("a taxi driver is not a tax role", () => {
