@@ -155,6 +155,17 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(screen.queryByText(PROMPT)).toBeNull();
   });
 
+  it("suppresses both resume prompts and the resume label when the resume read failed", () => {
+    renderCard(
+      { resumeMissing: true, scoreDescription: "Example score" },
+      { ...base, scoreBasis: "read-failed" },
+    );
+    expect(screen.queryByTestId("card-resume-prompt")).toBeNull();
+    expect(screen.queryByTestId("card-resume-prompt-mobile")).toBeNull();
+    expect(screen.queryAllByText("Score needs your resume")).toHaveLength(0);
+    expect(screen.getAllByText("Not scored yet").length).toBeGreaterThan(0);
+  });
+
   /* The boundary: past the demo there is no example on the page, so the card's own preview is what the slot carries
      and the example wording must not appear. */
   it("keeps the card's own preview wording when no example score is on the page", () => {
