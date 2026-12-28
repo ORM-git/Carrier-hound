@@ -25,5 +25,27 @@ export function shouldReplaceStoredBody(
   return next.length >= current.length;
 }
 
-/** Ids whose stored body text must be read before deciding, in chunks small enough for the query string. */
-export const STORED_BODY_READ_CHUNK = 100;
+/**
+ * The most ids one `job_descriptions` read may carry (row 499, 29 Dec 2026).
+ *
+ * The read exists to compare a stored body before deciding to write, and its ids are already in hand - the visit
+ * fetched them. Paging them at a fixed 100 meant a 400-row visit paid four round trips for a set it already held.
+ * One read now covers a visit's ids up to this bound, and only an array larger than it is paged.
+ *
+ * The bound is the PostgREST `in` list, not a preference: 1,000 uuids is a ~37 KB query string, which is inside every
+ * proxy limit this app sits behind and well under the point where the URL is the slow part. Raising it is a decision
+ * that needs a measurement, not a nudge.
+ */
+export const STORED_BODY_READ_MAX_IDS = 1000;
+
+/**
+ * How the ids are split across reads: one group for anything up to the bound, and equal groups beyond it. Exported so
+ * the count is asserted where it is decided, rather than inferred from how many rows came back - a row-count cell goes
+ * green on the paging version it is meant to replace.
+ */
+export function chunkStoredBodyIds(ids: readonly string[]): string[][] {
+  if (ids.length <= STORED_BODY_READ_MAX_IDS) return ids.length === 0 ? [] : [ids.slice()];
+  const groups: string[][] = [];
+  for (let i = 0; i < ids.length; i += STORED_BODY_READ_MAX_IDS) groups.push(ids.slice(i, i + STORED_BODY_READ_MAX_IDS));
+  return groups;
+}

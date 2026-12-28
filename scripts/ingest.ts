@@ -79,7 +79,7 @@ import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
 import { expiresAtForFetch } from '@/lib/ingest/jobExpiry';
 import { deriveScoringInputs, needsScoringInputsDerivation, readScoringInputs, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
 import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
-import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
+import { shouldReplaceStoredBody, chunkStoredBodyIds } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, classifyFetchError, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import type { Completeness, FetchEvidence } from '@/lib/ingestion/fetchEvidence';
@@ -3332,8 +3332,10 @@ export async function insertNewJobs(
  */
 async function readStoredBodies(supabase: any, ids: string[]): Promise<Map<string, string> | null> {
   const stored = new Map<string, string>();
-  for (let i = 0; i < ids.length; i += STORED_BODY_READ_CHUNK) {
-    const slice = ids.slice(i, i + STORED_BODY_READ_CHUNK);
+  // Row 499 (29 Dec 2026): the ids are already in hand, so a visit's whole set is one read up to the stated bound and
+  // is paged only beyond it. The failure path is unchanged: a read that errors still returns null, and a caller reads
+  // that as "keep every stored body", never as "no stored body".
+  for (const slice of chunkStoredBodyIds(ids)) {
     const { data, error } = await supabase
       .from('job_descriptions')
       .select('job_id, description_text')
