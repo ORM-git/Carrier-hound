@@ -10,7 +10,10 @@ import {
   SOURCE_TYPE_FILTER_LABELS,
   WORK_MODEL_FILTER_LABELS,
   filterValueLabel,
+  salaryFloorBands,
+  salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
+import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import type { JobFilterValues } from "./JobFilterBar";
 import { useSheetPresence } from "./hooks/useSheetPresence";
@@ -80,6 +83,7 @@ export default function PhoneVideoFilters({
   onLockedFilterTap,
   signInHref = `/signup?next=${encodeURIComponent("/jobs")}`,
   signedIn = false,
+  salaryCurrency = null,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -108,6 +112,13 @@ export default function PhoneVideoFilters({
    * carries, which the demo funnel sets.
    */
   signedIn?: boolean;
+  /**
+   * The currency the reader's salary floor is expressed in, the same prop and the same source the tablet sheet takes
+   * (main, 28 Dec 2026: the phone sheet offered no floor at all, so a phone reader could not set one and the merged
+   * ladder fix never reached the surface the complaint came from). Falls back to the selected country's default, then
+   * USD - the same resolution the tablet sheet uses, so the two sheets cannot label one floor two ways.
+   */
+  salaryCurrency?: string | null;
 }) {
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
   // One locked row shape for every field the reader cannot use: same label it would have had, the same lock note the
@@ -207,6 +218,9 @@ export default function PhoneVideoFilters({
       : key === "category"
         ? categoryCatalog.options.find((c) => c.id === draft.category)?.label || draft.category
         : draft[key];
+  // The floor's currency, resolved the same way the tablet sheet resolves it, from the draft's country so a reader who
+  // switches country in this sheet sees that country's bands.
+  const floorCurrency = resolveFloorCurrency({ saved: salaryCurrency, countryCode: draft.countryCode }) ?? "USD";
   // `bare` drops the field's own label: the job-category group already names itself in its header, and two labels
   // for one control on the first group a free reader sees reads as a stutter (owner, 14 Dec).
   const listField = (key: Picker, bare = false) => (
@@ -264,7 +278,7 @@ export default function PhoneVideoFilters({
                     : key === "sourceType"
                       ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, value)
                       : key === "salaryMin"
-                        ? `USD ${Number(value).toLocaleString()}+`
+                        ? salaryFloorLabel(value, floorCurrency).replace("/year", "") || value
                         : value;
       chips.push({ key, value, label });
     }
@@ -360,6 +374,7 @@ export default function PhoneVideoFilters({
           {lockedField("City or specific area")}
           {lockedField("Experience level")}
           {lockedField("Date posted")}
+          {lockedField("Minimum Base Salary")}
           {listsEnabled && lockedField("Excluded title")}
         </>
       ) : (
@@ -407,6 +422,31 @@ export default function PhoneVideoFilters({
                     onChange={() => set("datePosted", v)}
                   />
                   {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {/* Minimum base salary (main, 28 Dec 2026): the same bands, the same stored value and the same resolution
+              the tablet sheet uses - `salaryFloorBands(floorCurrency)` writes `salaryMin`, which is the field the
+              request already carries, and the page sends its currency. No new vocabulary and no new control shape:
+              a radio group with the sheet's own fieldset/legend/Clear all, like Date posted above. */}
+          <fieldset className="cm-vf-field">
+            <legend>
+              Minimum Base Salary
+              <button type="button" onClick={() => set("salaryMin", "")}>
+                Clear all
+              </button>
+            </legend>
+            <div className="cm-vf-options">
+              {salaryFloorBands(floorCurrency).map((band) => (
+                <label key={band.val}>
+                  <input
+                    type="radio"
+                    name="phone-filter-salary"
+                    checked={(draft.salaryMin || "") === band.val}
+                    onChange={() => set("salaryMin", band.val)}
+                  />
+                  {band.label}
                 </label>
               ))}
             </div>
