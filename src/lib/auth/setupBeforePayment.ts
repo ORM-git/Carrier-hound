@@ -1,4 +1,14 @@
 /**
+ * Matches setup comes before payment - DISABLED as a gate on 28 Dec 2026.
+ *
+ * Owner, 28 Dec 2026: "onboarding shouldn't be before payment". The middleware gate that used this module to divert a
+ * signed-in, not-yet-onboarded reader from /pricing to /onboarding was removed that day, so the funnel runs payment
+ * then onboarding again. Nothing here calls into the request path any more; the module is kept because it holds the
+ * reasoning for the 27 Dec order and the owner has changed this order twice in two days.
+ *
+ * Re-wiring it means editing src/middleware.ts back, and src/lib/auth/__tests__/pricingNotDivertedToSetup.test.ts is
+ * written to fail the moment that happens. Do not do it without the owner's word.
+ *
  * Matches setup comes before payment.
  *
  * Owner, 27 Dec 2026 (app chat, 07:24): "Matches setup pehele" - a new signup finishes the matches setup and only

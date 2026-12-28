@@ -5,7 +5,7 @@ import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
-import { setupArrivalSearch, setupComesFirst, setupHrefForPricing } from "@/lib/auth/setupBeforePayment";
+import { setupArrivalSearch } from "@/lib/auth/setupBeforePayment";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
 import { evaluateResumeGate, resumeStepRedirectFor } from "@/lib/auth/resumeGate";
 import { reportOnboardingGateOpen } from "@/lib/auth/onboardingGateConfig";
@@ -789,31 +789,12 @@ async function middlewareImpl(request: NextRequest) {
     });
   }
 
-  // 3b. Matches setup before payment (owner, 27 Dec 2026: "Matches setup pehele"). A signed-in reader who has not
-  // finished setup and has not paid is sent to setup, which carries the plans page as its own `next` so Finish hands
-  // them straight to the unchanged payment screen. A guest keeps the public plans page, a paid reader keeps it for
-  // renewal, and a finished account is grandfathered - the gate only fires on the one state it is about.
-  //
-  // The cookie is the same positive-answer cache the feed gate uses: an account known to have finished setup never
-  // pays for these two reads on a marketing page.
-  if (gatePath === "/pricing" && hasSupabaseAuthCookie(request) && request.cookies.get(ONBOARDING_DONE_COOKIE)?.value !== "1") {
-    const { hasValidSession, signedOutNonAllowedUser, response, userId } = await verifyAuthenticatedRequest(request);
-    if (hasValidSession && !signedOutNonAllowedUser && userId) {
-      const adminClient = getAdminSupabaseClient();
-      if (adminClient) {
-        const [state, entitlement] = await Promise.all([
-          evaluateAccountOnboarding(adminClient, userId),
-          evaluatePaidGate(adminClient, userId),
-        ]);
-        if (setupComesFirst(state, entitlement)) {
-          const redirect = NextResponse.redirect(new URL(setupHrefForPricing(search), request.url));
-          for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
-          return redirect;
-        }
-      }
-    }
-    return response;
-  }
+  // 3b. Matches setup no longer comes before payment (owner, 28 Dec 2026: "onboarding shouldn't be before payment").
+  // The gate that turned a signed-in, not-yet-onboarded reader away from /pricing and sent them to setup was removed
+  // on that instruction, so the funnel is signup -> category -> demo -> payment -> onboarding again, where it stood
+  // from 16 Dec. The decision itself is kept in src/lib/auth/setupBeforePayment.ts, unused by this file, because it
+  // holds the reasoning and this order has now changed twice in two days. Do not re-wire it without the owner's word.
+  // src/lib/auth/__tests__/pricingNotDivertedToSetup.test.ts fails if the diversion comes back.
 
   // 4. Guest-facing public routes (/, /remote, /login, /signup, /pricing, legal pages, etc.)
   if (!isProtectedRoute(gatePath)) {
