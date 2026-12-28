@@ -502,8 +502,12 @@ export function splitPositionLine(raw: string): PositionFields {
   return { role: segments[0], company: segments[1], confident: false };
 }
 
+/** The headings a reader puts over their own summary. One list, so such a line opens the summary and is never a headline. */
+const SUMMARY_HEADINGS = "(?:(?:professional|career|executive|profile)\\s+)?summary|(?:professional\\s+)?profile|about(?:\\s+me)?|(?:career\\s+)?objective|personal\\s+statement|introduction";
+const SUMMARY_HEADING_ONLY = new RegExp(`^(?:${SUMMARY_HEADINGS})\\s*:?$`, "i");
+
 /** A line that is only the name of a section ("Summary", "Experience", "Skills:"). Never a headline. */
-const SECTION_HEADING_ONLY = /^(summary|professional summary|career summary|executive summary|profile|profile summary|about( me)?|objective|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\s*:?$/i;
+const SECTION_HEADING_ONLY = new RegExp(`^(?:${SUMMARY_HEADINGS}|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\\s*:?$`, "i");
 
 /**
  * Trims what a PDF line leaves behind on a segment: the trailing separator, the opening bracket that lost
@@ -983,23 +987,35 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     }
   }
 
-  // Extract actual summary if present in document
-  let extractedSummary = "";
-  let inSummary = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^(professional\s+summary|summary|profile|about\s+me|objective)\b/i.test(line)) {
-      inSummary = true;
-      continue;
-    }
-    if (inSummary) {
-      if (/^(experience|work\s+history|skills|education|projects|certifications)\b/i.test(line)) {
-        break;
-      }
-      extractedSummary += (extractedSummary ? " " : "") + line;
-      if (extractedSummary.length > 350) break;
+  // Extract actual summary if present in document. The summary text goes first and the objective's text after it,
+  // whichever comes first in the resume. Each has its own stop, so a long one cannot push out the other.
+  const found = { summary: "", objective: "" };
+  let open: "summary" | "objective" | null = null;
+  let summaryDone = false;
+  let section: ResumeSection | null = null;
+  for (const line of lines) {
+    const heading = headingSection(line);
+    if (heading && heading !== "summary") section = heading;
+    const inJob = section === "experience" || section === "projects";
+    const isObjective = /^(career\s+)?objective\b/i.test(line);
+    const isWhole = SUMMARY_HEADING_ONLY.test(line);
+    // The second test keeps longer lines that open a summary ("Summary of Qualifications").
+    const opens = isWhole || /^(professional\s+summary|summary|profile|about\s+me|objective)\b/i.test(line);
+    // Once a text is read, "About", "Objective" or a sentence ("Summary reports prepared weekly") inside a job is a job
+    // line, and "Objective-C" is a skill.
+    const jobLine = Boolean(section && (found.summary || found.objective)) && (isWhole
+      ? inJob && /^(about|objective)\s*:?$/i.test(line)
+      : isObjective || (inJob && /\s[a-z]{4}/.test(line)));
+    if (opens && !jobLine && (isObjective || !summaryDone)) {
+      open = isObjective ? "objective" : "summary";
+    } else if (/^(experience|work\s+history|skills|education|projects|certifications)\b/i.test(line) || (summaryDone && SECTION_HEADING_ONLY.test(line))) {
+      summaryDone ||= open === "summary" || Boolean(found.summary);
+      open = null;
+    } else if (open && found[open].length <= 350) {
+      found[open] += (found[open] ? " " : "") + line;
     }
   }
+  const extractedSummary = [found.summary, found.objective].filter(Boolean).join(" ");
 
   const factualSummary = extractedSummary
     ? extractedSummary
