@@ -40,6 +40,50 @@ describe("a summary heading opens the summary and is never the headline", () => 
   });
 });
 
+describe("a heading that carries its text on the same line", () => {
+  // Row 534 (28 Dec 2026): `Career Objective: I want to move into backend work` opened nothing. `isWhole` wants the whole
+  // line to be the heading, so the line was captured nowhere, and the header block took it as the headline - the
+  // reader's aspiration became the title and a generated sentence became the summary.
+  //
+  // The answer chosen here: a heading with text after the colon IS the heading, it opens its section, and the text after
+  // the colon is that section's first line. The alternative - "not a heading at all" - would need a second rule to stop
+  // it becoming the headline, and would still leave the reader's own sentence captured nowhere, so the aspiration would
+  // simply be dropped instead of mis-filed.
+  const parseLine = (line: string) =>
+    parseResumeText(["RAVI KUMAR", "ravi@example.invalid", line, ...REST].join("\n")).profile;
+
+  it("Career Objective: its text is the summary, and the line is not the headline", () => {
+    const { headline, summary } = parseLine("Career Objective: I want to move into backend work.");
+    expect(summary, "the aspiration was captured nowhere").toBe("I want to move into backend work.");
+    expect(headline, "the aspiration became the headline").toBe("Software Engineer");
+  });
+
+  it("a summary heading with its text on the same line keeps the text and not the label", () => {
+    const { headline, summary } = parseLine(`PROFESSIONAL SUMMARY: ${SENTENCE}`);
+    expect(summary).toBe(SENTENCE);
+    expect(summary, "the heading label was kept as summary text").not.toMatch(/professional summary/i);
+    expect(headline).toBe("Software Engineer");
+  });
+
+  it("a labelled section heading stops the summary instead of adding to it", () => {
+    const profile = parseResumeText(
+      ["RAVI KUMAR", "ravi@example.invalid", "Professional Summary", SENTENCE, "SKILLS: Python, SQL", "EXPERIENCE", "Software Engineer, Acme Systems, 2022 - Present"].join("\n")
+    ).profile;
+    expect(profile.summary).toBe(SENTENCE);
+    // The sentence itself mentions Python, so the skills line is identified by what it alone carries.
+    expect(profile.summary, "a skills line was absorbed into the summary").not.toContain("SQL");
+  });
+
+  it("a colon that is not a heading opens nothing", () => {
+    // "Note: available from March" is a line of the summary, not a section: it must not end the summary and must not be
+    // stripped of its label.
+    const profile = parseResumeText(
+      ["RAVI KUMAR", "ravi@example.invalid", "Professional Summary", SENTENCE, "Note: available from March.", ...REST].join("\n")
+    ).profile;
+    expect(profile.summary).toBe(`${SENTENCE} Note: available from March.`);
+  });
+});
+
 describe("a resume with a summary heading and an objective heading", () => {
   const OBJECTIVE = "To lead a platform team that builds reliable tools for people who look for work.";
   const long = (text: string) => Array(6).fill(text);
