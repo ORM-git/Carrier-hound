@@ -16,7 +16,13 @@ export const SEARCH_FTS_CONFIG = "english";
 
 // description and category have no trigram index; an OR branch on them forces a sequential scan.
 // description is still searched through search_vector.
-const LEGACY_FIELDS = ["title", "company", "location"] as const;
+//
+// Exported (28 Dec 2026) so the route's substring fallback uses this one list instead of its own five-column string:
+// a branch with no index stops a BitmapOr from being built at all, so one unindexed field costs the whole clause its
+// plan. Measured on production the same day: with title/company/location only, the keyword predicate plans as a
+// BitmapOr over jobs_search_vector_idx plus the three trigram indexes at cost 1,805 for 'kubernetes'; with category and
+// description ORed in, the planner estimated 153 matches and walked the whole ordered index instead.
+export const LEGACY_FIELDS = ["title", "company", "location"] as const;
 
 function ilikeGroup(word: string): string {
   return `or(${LEGACY_FIELDS.map((f) => `${f}.ilike.%${word}%`).join(",")})`;
