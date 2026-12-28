@@ -25,6 +25,24 @@ export interface OnboardingResumeEducation {
   year: string;
 }
 
+/**
+ * One role as the onboarding door stores it. `candidate_profiles.experience_json` is the Resume page's format, and the
+ * reader of that column (`loadResumeProfileForRanking`) takes `role`, `startDate` and `endDate` from each entry - so
+ * these are the fields that have to survive, in that shape.
+ *
+ * SPEC 25 (29 Dec 2026): the field exists because the sync's full-fact-set branch copies `parsed.experience` into
+ * `experience_json` and this profile had no such key, so the branch was correct and had nothing to copy - the reader
+ * landed on /profile with "Work Experience 0" after uploading a resume that named their roles.
+ */
+export interface OnboardingResumeExperience {
+  role: string;
+  company: string;
+  startDate: string;
+  endDate: string;
+  location?: string;
+  bullets: string[];
+}
+
 export interface OnboardingResumeProfile {
   jobTitles: string[];
   skills: string[];
@@ -32,6 +50,12 @@ export interface OnboardingResumeProfile {
   education: OnboardingResumeEducation[];
   location: string | null;
   preferredRoles: string[];
+  /**
+   * Optional on purpose: absent means "this parse carried no roles", and an absent key is the honest answer. It is
+   * never written as an empty array - a profile that says `experience: []` is indistinguishable from a parse that
+   * read the section and found nothing, and the card that added this field exists to stop that conflation.
+   */
+  experience?: OnboardingResumeExperience[];
 }
 
 export const PROFILE_LIMITS = {
@@ -39,6 +63,8 @@ export const PROFILE_LIMITS = {
   skills: 40,
   education: 5,
   preferredRoles: 5,
+  experience: 10,
+  bulletsPerRole: 8,
   titleChars: 120,
   skillChars: 60,
   eduChars: 200,
@@ -737,6 +763,124 @@ export function educationForStorage(input: unknown): OnboardingResumeEducation[]
   }));
 }
 
+/**
+ * The parse's roles, cleaned into the stored shape. An entry with neither a role nor an employer is not a job and is
+ * dropped rather than stored as an empty row; everything else keeps the dates the parser read, because the years-of-
+ * experience calculation and the /profile rows both read them.
+ */
+function experienceForStorage(input: unknown): OnboardingResumeExperience[] {
+  if (!Array.isArray(input)) return [];
+  const out: OnboardingResumeExperience[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object") continue;
+    const e = raw as Record<string, unknown>;
+    const role = cleanField(String(e.role || ""), PROFILE_LIMITS.titleChars);
+    const company = cleanField(String(e.company || ""), PROFILE_LIMITS.titleChars);
+    if (!role && !company) continue;
+    const location = typeof e.location === "string" ? cleanField(e.location, PROFILE_LIMITS.locationChars) : "";
+    const bullets = Array.isArray(e.bullets)
+      ? e.bullets
+          .map((b) => cleanField(String(b || ""), PROFILE_LIMITS.eduChars))
+          .filter(Boolean)
+          .slice(0, PROFILE_LIMITS.bulletsPerRole)
+      : [];
+    out.push({
+      role,
+      company,
+      startDate: cleanField(String(e.startDate || ""), 40),
+      endDate: cleanField(String(e.endDate || ""), 40),
+      ...(location ? { location } : {}),
+      bullets,
+    });
+    if (out.length >= PROFILE_LIMITS.experience) break;
+  }
+  // Newest first, established HERE and not at trim time: nothing upstream promises an order (the parser and the model
+  // each emit document order, which for some resumes is oldest-first), and two things downstream depend on this one:
+  // /profile lists the roles in this order, and trimToByteCap drops from the END, which it can only call "the oldest"
+  // because this sort made it true. The tie-break is role then company, so the same input always yields the same order
+  // and a re-parse of an unchanged resume cannot reshuffle a stored profile.
+  out.sort((a, b) => {
+    const ka = experienceStartKey(a);
+    const kb = experienceStartKey(b);
+    if (ka !== kb) return kb - ka;
+    const byRole = (a.role || "").localeCompare(b.role || "");
+    if (byRole !== 0) return byRole;
+    const byCompany = (a.company || "").localeCompare(b.company || "");
+    if (byCompany !== 0) return byCompany;
+    // The key has to be TOTAL, or the order falls through to Array.sort's stability - which preserves the input order,
+    // and the input order is the thing this sort exists to stop depending on. Two entries an AI emitted with the same
+    // month, title and employer are narrow but possible, so the end date and the place finish the key.
+    const ea = experienceMonthKey(a.endDate, Number.NEGATIVE_INFINITY);
+    const eb = experienceMonthKey(b.endDate, Number.NEGATIVE_INFINITY);
+    if (ea !== eb) return eb - ea;
+    return (a.location || "").localeCompare(b.location || "");
+  });
+  return out;
+}
+
+/**
+ * The sort key for one stored role: the month its start date names, or -Infinity when the date cannot be read, so an
+ * undated role sorts last rather than claiming to be the newest.
+ *
+ * Deliberately NO fallback to the end date: a role whose start could not be read would then sort by its end and could
+ * outrank a genuinely older role, which also protects it from the trim while the older real role is dropped. A broken
+ * start means "we do not know how old this is", and unknown sorts last.
+ */
+function experienceStartKey(e: OnboardingResumeExperience): number {
+  return experienceMonthKey(e.startDate, Number.NEGATIVE_INFINITY);
+}
+
+/** One stored date as a month index, or `fallback` when it cannot be read. */
+function experienceMonthKey(date: string | undefined, fallback: number): number {
+  const month = candidateMonthIndex(String(date || ""), new Date());
+  return month !== null ? month : fallback;
+}
+
+/**
+ * Keep the stored profile inside `maxJsonBytes`, dropping WHOLE units in order of what a reader and the scorer lose
+ * least by losing.
+ *
+ * The cap used to trim skills only, which was sufficient while the profile had no experience: the other five fields
+ * cannot reach 32,768 characters between them. Experience can - ten roles of eight bullets is up to 16,000 characters of
+ * bullets alone before any escaping, and JSON escaping doubles a quote-heavy string - so the cap needed a second thing
+ * to cut. The order is: bullets from the last role backwards, then whole roles from the oldest end, then skills.
+ *
+ * Never a truncated string: half a bullet reads as a sentence that stops mid-word, and a role with a chopped title is
+ * worse than no role. A unit is either there in full or gone.
+ */
+function trimToByteCap(out: OnboardingResumeProfile, maxBytes: number): void {
+  const size = () => JSON.stringify(out).length;
+  const experience = out.experience ?? [];
+  if (size() <= maxBytes) return;
+  // 1. Bullets, newest role last. They are the longest strings and the least load-bearing: the role, the employer and
+  // the dates are what /profile shows and what the years calculation reads.
+  for (let i = experience.length - 1; i >= 0 && size() > maxBytes; i--) {
+    while (experience[i].bullets.length > 0 && size() > maxBytes) experience[i].bullets.pop();
+  }
+  // 2. Whole roles from the end of the list, which the storage order above made the oldest end. At the production cap
+  // this branch cannot fire: with every bullet gone the rest of the profile is about 21,400 against a cap of 32,768
+  // (experience 10 x 620 x 2 + structure = about 8,800; skills 4,800; jobTitles 2,400; education 4,400; preferredRoles
+  // 800; location 240). It is here because that sum depends on every cap holding - raise bullets from 8 to 20, or the
+  // title cap from 120, and the loop can exhaust its bullets and still be over the cap, and the outcome has to be
+  // defined rather than described in a comment. The cell exercises it with a small cap instead of a raised one.
+  while (experience.length > 0 && size() > maxBytes) experience.pop();
+  if (experience.length === 0) delete out.experience;
+  // 3. Skills last, which is the only thing the cap used to cut.
+  while (out.skills.length > 0 && size() > maxBytes) out.skills.pop();
+}
+
+/**
+ * The byte cap, for a cell that has to reach the whole-role branch without raising a production cap.
+ *
+ * `trimToByteCap` itself is unexported and takes its cap as a required argument, so the only production call site is
+ * finalize, which passes `PROFILE_LIMITS.maxJsonBytes`. This seam exists because the branch that drops whole roles
+ * cannot fire at the production cap (the sum is in trimToByteCap) and a branch no cell reaches is a branch nobody has
+ * run. Nothing in src calls it.
+ */
+export function trimProfileForTest(profile: OnboardingResumeProfile, maxBytes: number): void {
+  trimToByteCap(profile, maxBytes);
+}
+
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   const out: OnboardingResumeProfile = {
     jobTitles: uniqueCaseless(p.jobTitles.map((t) => cleanField(t, PROFILE_LIMITS.titleChars)), PROFILE_LIMITS.jobTitles),
@@ -751,7 +895,11 @@ function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
     location: placeName(p.location),
     preferredRoles: uniqueCaseless(p.preferredRoles.map((r) => cleanField(r, 80)), PROFILE_LIMITS.preferredRoles),
   };
-  while (JSON.stringify(out).length > PROFILE_LIMITS.maxJsonBytes && out.skills.length > 0) out.skills.pop();
+  // Only when the parse actually carried roles: no key is the honest "nothing to store", and an empty array would make
+  // a parse that found nothing look like a parse that was asked and answered.
+  const experience = experienceForStorage(p.experience);
+  if (experience.length > 0) out.experience = experience;
+  trimToByteCap(out, PROFILE_LIMITS.maxJsonBytes);
   return out;
 }
 
@@ -830,6 +978,9 @@ export function profileFromCandidateRow(
     education,
     location: row.location ? String(row.location) : null,
     preferredRoles: [...rolesFromHeadline(headline), ...titles.slice(0, 2)],
+    // The same entries the titles and the years above were read from, so a profile read back out of the row carries
+    // what the row holds. finalize cleans them into the stored shape and omits the key when there are none.
+    experience: experience as OnboardingResumeExperience[],
   });
 }
 
@@ -907,6 +1058,9 @@ export function parseResumeProfileRules(text: string, now: Date = new Date()): O
         : (base?.education || []).map((e) => ({ degree: e.degree, institution: e.institution, year: e.year })),
     location: location || base?.location || null,
     preferredRoles,
+    // The same parse the skills above come from (base), not a second extraction: `parseResumeText` already produces
+    // WorkExperienceItem[] and this path was throwing that half away. When the rules read no roles, the key stays absent.
+    experience: base?.experience,
   });
 }
 
@@ -937,6 +1091,9 @@ export function mergeAiProfile(
   const aiYears = yearsFromRanges(aiRanges);
 
   return finalize({
+    // The model's own entries when it returned any, the rules' when it did not - never both merged, because two sources
+    // of the same job would show twice on /profile and count twice in the years calculation.
+    experience: exp.length > 0 ? exp : rules.experience,
     jobTitles: [...aiTitles, ...rules.jobTitles],
     skills: [...aiSkills, ...rules.skills],
     yearsOfExperience: aiYears ?? rules.yearsOfExperience,
