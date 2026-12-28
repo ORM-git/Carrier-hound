@@ -36,7 +36,7 @@ vi.mock("server-only", () => ({}));
 type Step = "warm" | "read";
 
 /** A client that records which kind of call was made, in order, and answers the smallest thing that keeps going. */
-function recordingClient(steps: Step[], opts: { throwsOnWarm?: boolean; rejectsOnWarm?: boolean } = {}) {
+function recordingClient(steps: Step[], opts: { throwsOnWarm?: boolean; rejectsOnWarm?: boolean; tables?: string[] } = {}) {
   const proxy: any = new Proxy(
     {},
     {
@@ -59,7 +59,10 @@ function recordingClient(steps: Step[], opts: { throwsOnWarm?: boolean; rejectsO
     }
   );
   return {
-    from: () => proxy,
+    from: (table: string) => {
+      opts.tables?.push(table);
+      return proxy;
+    },
     rpc: () => proxy,
     channel: () => proxy,
     auth: { getUser: async () => ({ data: { user: null }, error: null }) },
@@ -108,8 +111,11 @@ describe("SPEC 19: the behaviour, exercised without a real client", () => {
     >("@/lib/ai/serviceHandler");
 
     const steps: Step[] = [];
-    await expect(warmClientConnection(recordingClient(steps))).resolves.toBeUndefined();
+    const tables: string[] = [];
+    await expect(warmClientConnection(recordingClient(steps, { tables }))).resolves.toBeUndefined();
     expect(steps).toEqual(["warm"]); // head: true - a connection, not a read of any row
+    // And it warms the table the pool reads, not whichever table happened to be first in the client.
+    expect(tables).toEqual(["jobs"]);
 
     const rejecting: Step[] = [];
     await expect(warmClientConnection(recordingClient(rejecting, { rejectsOnWarm: true }))).resolves.toBeUndefined();
