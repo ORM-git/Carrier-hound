@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanJobTitle } from "../jobTitle";
+import { cleanJobTitle, COMPOUND_WORDS } from "../jobTitle";
 
 /**
  * The titles below are the ones the reader walk found on live, 22 Dec, verbatim. They are the fixtures, not invented
@@ -91,5 +91,60 @@ describe("a title that is not all capitals still loses the codes at its ends", (
   it("takes one word in capitals at an end for a code, and keeps it inside the title", () => {
     expect(cleanJobTitle("SENIOR_Data_Engineer")).toBe("Data Engineer");
     expect(cleanJobTitle("Data_SENIOR_Engineer")).toBe("Data SENIOR Engineer");
+  });
+});
+
+/**
+ * COMPOUND_WORDS is a stopgap (row 516). This list is written out by hand and does not come from the constant, so an entry
+ * that is lost from the constant turns a cell red. It holds each entry that the split broke before the list existed.
+ */
+const SPLIT_BEFORE_THE_LIST = [
+  ["JavaScript", "Java Script"],
+  ["TypeScript", "Type Script"],
+  ["WordPress", "Word Press"],
+  ["PowerPoint", "Power Point"],
+  ["YouTube", "You Tube"],
+  ["SharePoint", "Share Point"],
+  ["PyTorch", "Py Torch"],
+  ["TensorFlow", "Tensor Flow"],
+  ["PowerShell", "Power Shell"],
+  ["HubSpot", "Hub Spot"],
+  ["BigQuery", "Big Query"],
+  ["QuickBooks", "Quick Books"],
+  ["SolidWorks", "Solid Works"],
+  ["PeopleSoft", "People Soft"],
+  ["NetSuite", "Net Suite"],
+  ["OpenShift", "Open Shift"],
+  ["CloudFormation", "Cloud Formation"],
+];
+
+describe("a listed compound name stays whole", () => {
+  it("no entry of the constant is split", () => {
+    for (const word of COMPOUND_WORDS) expect(cleanJobTitle(`Senior ${word} Developer`)).toContain(word);
+  });
+
+  it.each(SPLIT_BEFORE_THE_LIST)("%s does not become %s", (word, split) => {
+    expect(cleanJobTitle(`${word} Developer`)).not.toContain(split);
+    expect(cleanJobTitle(`${word} Developer`)).toBe(`${word} Developer`);
+  });
+
+  it("the boundary between a compound and the next word still splits", () => {
+    expect(cleanJobTitle("JavaScriptDeveloper")).toBe("JavaScript Developer");
+    expect(cleanJobTitle("SeniorJavaScriptDeveloper_VM")).toBe("Senior JavaScript Developer");
+  });
+
+  it("the title keeps its own letters", () => {
+    for (const title of ["javaScript Developer", "JAVASCRIPT Developer", "javascript developer"]) {
+      expect(cleanJobTitle(title)).toBe(title);
+    }
+  });
+
+  it("a run that is not listed still splits", () => {
+    expect(cleanJobTitle("SeniorAssociate")).toBe("Senior Associate");
+  });
+
+  it("a listed name inside other words does not stop their split", () => {
+    expect(cleanJobTitle("HappyTorch")).toBe("Happy Torch");
+    expect(cleanJobTitle("OpenAirport")).toBe("Open Airport");
   });
 });
