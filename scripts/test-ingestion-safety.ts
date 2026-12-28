@@ -543,9 +543,18 @@ async function runTests() {
             };
           },
           update: () => ({
-            in: async (_column: string, ids: string[]) => {
+            // The write does not end at in(): expiryUpdateGuard adds lt (and gte for max-age) and the tally asks for
+            // select('id'), so a Promise returned here puts those calls on a Promise. Chainable node, closes on select.
+            in: (_column: string, ids: string[]) => {
               updatedIds.push(...ids);
-              return { error: null };
+              const write: any = {
+                lt: () => write,
+                gte: () => write,
+                eq: () => write,
+                select: async () => ({ data: ids.map((id) => ({ id })), error: null }),
+                then: (resolve: (value: any) => unknown) => resolve({ data: null, error: null }),
+              };
+              return write;
             },
           }),
           delete: () => ({ in: async () => ({ error: null }) }),
