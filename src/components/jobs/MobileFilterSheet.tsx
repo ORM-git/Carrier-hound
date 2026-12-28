@@ -36,6 +36,13 @@ interface MobileFilterSheetProps {
   onLockedFilterTap?: (label: string) => void;
   /** Currency the salary floor is expressed in; falls back to the selected country's default, then USD. */
   salaryCurrency?: string | null;
+  /**
+   * The date window the REQUEST applies when the session has none - the reader's saved one (main, 28 Dec 2026, the
+   * same fix as the desktop bar's row 205). The sheet's draft is the session's own value, so a saved "Past 3 days"
+   * left this control reading "Any time" over a filtered list. Shown as the selected option only: not written into
+   * the draft, so it is not counted in the badge, not sent, and Update cannot turn it into a session filter.
+   */
+  savedDateWindow?: string;
 }
 
 export default function MobileFilterSheet({
@@ -50,6 +57,7 @@ export default function MobileFilterSheet({
   planUnknown = false,
   onLockedFilterTap,
   salaryCurrency,
+  savedDateWindow = "",
 }: MobileFilterSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
@@ -565,7 +573,7 @@ export default function MobileFilterSheet({
                         type="button"
                         onClick={() => setDraft((p) => ({ ...p, datePosted: item.id }))}
                         className={`p-3 rounded-xl border text-xs font-semibold transition text-center cursor-pointer min-h-[44px] ${
-                          draft.datePosted === item.id
+                          (draft.datePosted || savedDateWindow) === item.id
                             ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
                             : "bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]"
                         }`}

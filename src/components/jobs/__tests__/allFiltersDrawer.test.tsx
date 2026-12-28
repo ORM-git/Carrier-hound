@@ -475,3 +475,31 @@ describe("the drawer's salary chip prints the request's currency (row 196, surfa
     expect(src).toMatch(/salaryFloorLabel\(/);
   });
 });
+
+// Row 205 on this surface (main, 28 Dec 2026): the drawer's date control read the session's own value, so a saved
+// window the request was applying never reached it - "Any time" over a filtered list, the same complaint the desktop
+// bar answered. The applied window is shown as the selected option only: it is not written into the draft, so it is
+// not counted, not sent, and Confirm cannot turn it into a session filter.
+describe("the drawer shows the window the request applies", () => {
+  const option = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+
+  it("selects the saved window when the session has none", () => {
+    open({ datePosted: "" }, vi.fn(), vi.fn(), { savedDateWindow: "3d" });
+    expect(option("Past 3 days").checked, "a saved window the request applies did not reach this control").toBe(true);
+    // Exactly one of the four is selected: this control has no "Any time" option, it has a Clear button.
+    for (const label of ["Past 24 hours", "Past week", "Past month"]) expect(option(label).checked).toBe(false);
+  });
+
+  it("and does not turn it into a session filter on Confirm", () => {
+    const onApply = vi.fn();
+    open({ datePosted: "" }, onApply, vi.fn(), { savedDateWindow: "3d" });
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(onApply).datePosted).toBe("");
+  });
+
+  it("a session choice still wins over it", () => {
+    open({ datePosted: "7d" }, vi.fn(), vi.fn(), { savedDateWindow: "3d" });
+    expect(option("Past week").checked).toBe(true);
+    expect(option("Past 3 days").checked).toBe(false);
+  });
+});

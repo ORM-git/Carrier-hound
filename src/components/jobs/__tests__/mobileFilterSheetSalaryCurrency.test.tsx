@@ -180,3 +180,35 @@ describe("MobileFilterSheet minimum-salary bands follow the reader's currency", 
     expect(screen.queryByRole("button", { name: "₹5L+" })).toBeNull();
   });
 });
+
+// Row 205 on this surface (main, 28 Dec 2026): the sheet's date control read the session's own value, so a saved
+// window the request was applying never reached it. Shown as the selected option only - not written into the draft,
+// so it is not counted in the badge, not sent, and Update cannot turn it into a session filter.
+describe("the sheet shows the window the request applies", () => {
+  const open = (filters: Partial<JobFilterValues>, extra: Record<string, unknown> = {}) => {
+    const onApply = vi.fn();
+    render(
+      <MobileFilterSheet isOpen onClose={() => {}} filters={{ ...baseFilters, ...filters }} onApply={onApply} onResetAll={() => {}} activeCount={0} {...extra} />
+    );
+    return onApply;
+  };
+
+  // The sheet renders its date options more than once (the compact row and the expanded list), so every lookup here
+  // reads all of them: the claim is about the control's state, not about one node.
+  const selected = (label: string) =>
+    screen.getAllByRole("button", { name: label }).some((b) => b.className.includes("text-[#1D4ED8]"));
+
+  it("selects the saved window when the session has none", () => {
+    open({ datePosted: "" }, { savedDateWindow: "3d" });
+    expect(selected("Past 3 days"), "a saved window the request applies did not reach this control").toBe(true);
+    expect(selected("Any time")).toBe(false);
+  });
+
+  it("a session choice still wins over it", () => {
+    // The option the reader picked is the one the sheet draws as chosen; the saved window does not override it. (That
+    // the saved window never enters the draft is proved on the drawer and the phone sheet, which render it once.)
+    open({ datePosted: "7d" }, { savedDateWindow: "3d" });
+    const chosen = screen.getAllByRole("button", { name: "Past week" }).filter((b) => b.className.includes("text-[#1D4ED8]"));
+    expect(chosen.length).toBeGreaterThan(0);
+  });
+});
