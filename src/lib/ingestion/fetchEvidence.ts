@@ -1,6 +1,8 @@
 /**
  * Row 78: per-fetch evidence for one board, shared shape for the TS and Python pipelines.
- * OFFLINE CONTRACT, unwired: nothing imports this outside its test. It decides one question only:
+ * Wired: the expiry gate (expiryGate.ts) and the read-acceptance classifier (readAcceptance.ts) both read this
+ * vocabulary, so a reason added below reaches them and the sets they own must list it. (This header said "OFFLINE
+ * CONTRACT, unwired" until 29 Dec 2026, which was stale.) It decides one question only:
  * was this fetch provably the COMPLETE board? A later row (80 guarded expiry, 81 adaptive cadence)
  * may expire jobs only on complete evidence. Anything unknown is "incomplete"; a zero-job response,
  * a failed page, a cap, a page gap or a total mismatch never counts as proof that jobs are gone.
@@ -13,6 +15,11 @@ export interface PageAttempt { index: number; status: PageStatus; httpStatus: nu
 export type IncompleteReason =
   | "no_pages" | "page_error" | "page_rate_limited" | "page_timeout" | "page_gap" | "capped"
   | "total_mismatch" | "total_unknown" | "empty_without_reported_total"
+  // Row 428 (29 Dec 2026): the board answered, reported no total, and mapping into our schema dropped rows. That is a
+  // loss we can name, and naming it is the point - it used to fold into `total_unknown`, which reads as "the source
+  // publishes no count" and says nothing about the rows we threw away. Stricter than `total_unknown` everywhere it is
+  // read: `total_unknown` has a switch that may let a read close rows, and this reason is not in it.
+  | "mapping_loss"
   // A cursor visit (26 Dec 2026) that started or stopped mid-board: a slice of the listing by design, never a whole read.
   | "cursor_partial";
 /**
@@ -67,6 +74,10 @@ export function evaluateBoardCompleteness(input: CompletenessInput): Completenes
   const returned = pages.reduce((n, p) => n + p.jobsReturned, 0);
   if (input.reportedTotal === null) {
     if (returned === 0) return { complete: false, reason: "empty_without_reported_total" };
+    // Row 428: fewer rows mapped than the board returned is a mapping loss, whether or not the source publishes a
+    // total. Checked before the single-response exemption, because a source that returns its whole listing in one
+    // response and loses rows in mapping is not a whole read either.
+    if (input.mappedJobs < returned) return { complete: false, reason: "mapping_loss" };
     if (input.singleResponseSource && pages.length === 1 && input.mappedJobs === returned) return { complete: true, reason: "single_response_source" };
     return { complete: false, reason: "total_unknown" };
   }

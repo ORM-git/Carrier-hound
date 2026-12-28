@@ -45,6 +45,9 @@ const UNPROVEN_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
   "total_unknown",
   "total_mismatch",
   "empty_without_reported_total",
+  // Row 428 (29 Dec 2026): the read finished and dropped rows in mapping. Unproven, like the other two arithmetic
+  // reasons - the board answered, so this is not an interruption, and it is certainly not proof of the whole board.
+  "mapping_loss",
   // A cursor visit's slice (26 Dec 2026): finished as planned, not failed, and never proof of the whole board.
   "cursor_partial",
 ]);
