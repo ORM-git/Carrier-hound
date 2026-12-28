@@ -137,8 +137,10 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
     const roles = Array.from({ length: PROFILE_LIMITS.experience }, (_, i) => ({
       // The first role's title and company carry the characters JSON escapes, so the escaping claim is exercised on the
       // fields it is claimed for and not only on the bullets.
-      role: i === 0 ? '"\\'.repeat(PROFILE_LIMITS.titleChars / 2) : "R".repeat(PROFILE_LIMITS.titleChars),
-      company: i === 0 ? '"\\'.repeat(PROFILE_LIMITS.titleChars / 2) : "C".repeat(PROFILE_LIMITS.titleChars),
+      // Unique per entry: SPEC 26's merge dedupes by role + company, so ten identical roles would collapse to one and
+      // the fixture would stop being ten roles at all.
+      role: i === 0 ? '"\\'.repeat(PROFILE_LIMITS.titleChars / 2) : `${"R".repeat(PROFILE_LIMITS.titleChars - 2)}${String(i).padStart(2, "0")}`,
+      company: i === 0 ? '"\\'.repeat(PROFILE_LIMITS.titleChars / 2) : `${"C".repeat(PROFILE_LIMITS.titleChars - 2)}${String(i).padStart(2, "0")}`,
       startDate: `20${String(10 + i).padStart(2, "0")}-01`,
       endDate: `20${String(11 + i).padStart(2, "0")}-01`,
       location: "L".repeat(PROFILE_LIMITS.locationChars),
@@ -205,12 +207,15 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
   it("(k) the order key is total: same month, title and employer still order deterministically", () => {
     // Without the end date and the place in the key, two such entries fall through to Array.sort's stability, which
     // preserves the input order - and the input order is what this sort exists to stop depending on.
+    // Through the ROW READER, not the merge: since SPEC 26 the merge dedupes by role + company, so the very entries
+    // that need the end date in the key would be collapsed to one before the sort saw them. The reader is the other
+    // path into finalize, and it does not dedupe.
     const tied = [
       { role: "Engineer", company: "Acme", startDate: "Jan 2020", endDate: "Dec 2021", bullets: [] },
       { role: "Engineer", company: "Acme", startDate: "Jan 2020", endDate: "Mar 2024", bullets: [] },
     ];
-    const first = mergeAiProfile({ experience: tied } as any, EMPTY_RESUME_PROFILE);
-    const again = mergeAiProfile({ experience: [...tied].reverse() } as any, EMPTY_RESUME_PROFILE);
+    const first = profileFromCandidateRow({ experience_json: tied });
+    const again = profileFromCandidateRow({ experience_json: [...tied].reverse() });
     // Later end date first, and the same order whichever way the entries arrive.
     expect(first.experience?.map((e) => e.endDate)).toEqual(["Mar 2024", "Dec 2021"]);
     expect(again.experience?.map((e) => e.endDate)).toEqual(first.experience?.map((e) => e.endDate));
@@ -250,12 +255,17 @@ describe("SPEC 25: the parse's roles survive into the stored profile", () => {
     expect(again.experience?.map((e) => e.role)).toEqual(first.experience?.map((e) => e.role));
   });
 
-  it("(f) the AI merge takes the model's roles when it returns them, the rules' when it does not", () => {
+  it("(f) the AI merge is a union: the model's roles are added to the rules' set, never swapped for it", () => {
+    // Re-cut when SPEC 26's merge half landed. This cell used to assert the model's set REPLACED the rules' set, which
+    // was the behaviour the merge half replaced: a model answer of one role used to drop every role the rules found.
     const rules = parseResumeProfileRules(RESUME);
     const aiEntries = [{ role: "Staff Engineer", company: "Acme", startDate: "Mar 2019", endDate: "Present", bullets: [] }];
     const merged = mergeAiProfile({ experience: aiEntries } as any, rules);
-    expect(merged.experience?.map((e) => e.role)).toEqual(["Staff Engineer"]);
+    expect(merged.experience?.map((e) => e.role)).toContain("Staff Engineer");
+    for (const role of rules.experience?.map((e) => e.role) ?? []) expect(merged.experience?.map((e) => e.role)).toContain(role);
+    expect(merged.experience?.length).toBe((rules.experience?.length ?? 0) + 1);
 
+    // And a model answer with no roles leaves the rules' set exactly as it was.
     const withoutAiRoles: OnboardingResumeProfile = mergeAiProfile({ skills: ["Rust"] } as any, rules);
     expect(withoutAiRoles.experience?.length).toBe(rules.experience?.length);
   });
