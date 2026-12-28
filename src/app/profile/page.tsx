@@ -10,7 +10,7 @@ import MobileProfileSources from "@/components/profile/MobileProfileSources";
 import ProfileDrawers, { ProfileSection } from "@/components/profile/ProfileDrawers";
 import { getCandidateProfile, saveConfirmedCandidateProfile } from "@/lib/resume/storage";
 import { CandidateProfile } from "@/lib/resume/types";
-import { getAuthUser } from "@/lib/auth/session";
+import { getAuthUser, resolveAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import {
   User as UserIcon,
@@ -40,6 +40,13 @@ export default function ProfilePage() {
   // answer as Free, so they get no plan at all until this is true.
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [loading, setLoading] = useState(true);
+  /**
+   * The auth read ran out of time or failed at the transport (28 Dec 2026). This is NOT "signed out": a signed-in reader
+   * on a slow network used to be thrown at /login by a timeout, and the fix is a pending shell with a retry rather than a
+   * redirect. Only `signed-out` - the server saying the session is not valid - redirects.
+   */
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
 
   // Active section tab & scroll spy state
   const [activeTab, setActiveTab] = useState<ProfileSection>("personal");
@@ -76,13 +83,22 @@ export default function ProfilePage() {
   }, []);
 
   useEffect(() => {
-    getAuthUser().then((u) => {
-      if (!u) {
+    let cancelled = false;
+    resolveAuthUser().then((resolution) => {
+      if (cancelled) return;
+      if (resolution.status === "signed-out") {
         router.replace("/login?returnTo=/profile");
         return;
       }
-      setUser(u);
-      loadProfileData(u.id);
+      if (resolution.status === "unavailable") {
+        // Keep the reader here with a retry. A timeout is not a sign-out, and this page must not make it look like one.
+        setSessionUnavailable(true);
+        setLoading(false);
+        return;
+      }
+      setSessionUnavailable(false);
+      setUser(resolution.user);
+      loadProfileData(resolution.user.id);
     });
 
     const handleProfileUpdate = () => {
@@ -96,9 +112,10 @@ export default function ProfilePage() {
 
     window.addEventListener("careermonke_profile_updated", handleProfileUpdate);
     return () => {
+      cancelled = true;
       window.removeEventListener("careermonke_profile_updated", handleProfileUpdate);
     };
-  }, [router, loadProfileData]);
+  }, [router, loadProfileData, retryToken]);
 
   // Click-to-scroll with flicker prevention during transit
   const handleTabClick = (section: ProfileSection) => {
@@ -208,6 +225,32 @@ export default function ProfilePage() {
     (user?.email ? user.email.split("@")[0] : "Candidate");
 
   const initial = displayName.charAt(0).toUpperCase();
+
+  // The session could not be confirmed in time. Show the shell and a retry, never the login page: the reader may well be
+  // signed in and merely slow, and only the auth server's own rejection is a sign-out.
+  if (sessionUnavailable) {
+    return (
+      <LoggedInAppShell pageLabel="PROFILE" user={user} isPro={isProDefinitive ? isPro : undefined}>
+        <div className="max-w-xl mx-auto px-4 py-16 text-center" data-testid="profile-session-unavailable">
+          <h1 className="text-lg font-semibold text-[#111827]">Still checking your session</h1>
+          <p className="mt-2 text-sm text-[#4B5563]">
+            We could not confirm your sign-in just now. This is usually a slow connection, not a signed-out account.
+          </p>
+          <button
+            type="button"
+            className="mt-6 inline-flex items-center rounded-lg bg-[#111827] px-4 py-2 text-sm font-medium text-white"
+            onClick={() => {
+              setSessionUnavailable(false);
+              setLoading(true);
+              setRetryToken((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      </LoggedInAppShell>
+    );
+  }
 
   return (
     <LoggedInAppShell

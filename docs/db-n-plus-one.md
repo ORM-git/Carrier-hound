@@ -28,6 +28,8 @@ flagged cron follow-up below.
 | `src/app/api/admin/mfa/recover/route.ts` | `for (const f of factors)` | Bounded: a verified admin's own TOTP factors (normally one, two while a stale factor is being replaced). Each delete is a Supabase Auth admin call, not a table read, and they are sequential on purpose so a partial failure leaves a known number removed rather than a race. |
 | `src/app/api/jobs/recommended/route.ts` | `for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK)` | Bounded batching, not per-record: the lean scoring-inputs path fetches description text for the rows on ONE page that carry no stored scoring inputs, in slices of 100 (the id list becomes the query string), so N rows cost ceil(N/100) round trips. Fail-closed: a chunk that errors stops the loop and the request is answered the non-lean way. |
 
+| `src/lib/auth/session.ts` | `for (let attempt = 0; attempt < 2; attempt++)` | Bounded retry, not per-record: two attempts at the signed-in user lookup, one request each, and the loop exists to give a timed-out first attempt one more chance inside a single deadline. Not a fan-out over a collection - the bound is the literal 2. |
+
 <!-- guard-entries: file | loop-header-text, parsed by nPlusOneGuard.test.ts -->
 ```guard
 pattern: src/lib/account/deleteHandler.ts | for (const sub of subs)
@@ -43,6 +45,7 @@ pattern: src/lib/companies/logoQueue.ts | for (let i = 0; i < unique.length; i +
 pattern: src/app/api/jobs/recommended/route.ts | for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK)
 pattern: src/app/api/admin/promo-codes/route.ts | for (let i = 0; i < MAX_TRIES; i++)
 pattern: src/app/api/admin/mfa/recover/route.ts | for (const f of factors)
+pattern: src/lib/auth/session.ts | for (let attempt = 0; attempt < 2; attempt++)
 ```
 
 ## The feed request's session read (19 Dec)
