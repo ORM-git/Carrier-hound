@@ -55,6 +55,8 @@ export default function RadarPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [access, setAccess] = useState<AccessState>("checking");
+  /** The session read answered. Until it has, a null user is "not known yet", not a guest (main, 28 Dec 2026). */
+  const [authResolved, setAuthResolved] = useState(false);
   // A billing read that keeps failing re-checks for ~20s. A bare "Checking radar access..." spinner for that
   // long is the worst of the outcomes, so after a few seconds the page says it could not confirm the plan and
   // offers the retry. The check itself keeps running: when it lands, the page flips to Pro or Free.
@@ -66,6 +68,7 @@ export default function RadarPage() {
     setAccess("checking");
     try {
       const authUser = await getAuthUser();
+      setAuthResolved(true);
       if (!authUser) {
         router.replace("/login?returnTo=/radar");
         return;
@@ -113,7 +116,7 @@ export default function RadarPage() {
 
   if (access === "checking" && !checkingSlow) {
     return (
-      <LoggedInAppShell pageLabel="RADAR" user={user}>
+      <LoggedInAppShell pageLabel="RADAR" user={user} authResolved={authResolved}>
         <div className="flex-1 flex items-center justify-center min-h-[60vh] p-6">
           <div className="text-center space-y-3" role="status">
             <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
@@ -126,7 +129,7 @@ export default function RadarPage() {
 
   if (access === "error" || checkingSlow) {
     return (
-      <LoggedInAppShell pageLabel="RADAR" user={user}>
+      <LoggedInAppShell pageLabel="RADAR" user={user} authResolved={authResolved}>
         <div className="flex-1 flex items-center justify-center min-h-[60vh] p-6">
           <div className="text-center space-y-3" role="alert">
             <p className="text-sm font-semibold text-slate-700">We couldn&apos;t verify your radar access.</p>
@@ -154,6 +157,7 @@ export default function RadarPage() {
     <LoggedInAppShell
       pageLabel="RADAR"
       user={user}
+      authResolved={authResolved}
       isPro={access === "pro"}
       hideFooter
       // The ported globe draws its own dark header, which carries the hamburger, the account menu and the

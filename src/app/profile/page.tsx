@@ -47,6 +47,11 @@ export default function ProfilePage() {
    */
   const [sessionUnavailable, setSessionUnavailable] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
+  // The session read answers before the profile does, and the bar must not call a null user a guest until it has
+  // (main, 28 Dec 2026): while this is false the bar shows neither the guest pair nor an avatar. A resolution of
+  // "unavailable" also counts as answered - the read came back, it just could not confirm anyone - so the bar is told
+  // the truth and the page's own retry state carries the rest.
+  const [authResolved, setAuthResolved] = useState(false);
 
   // Active section tab & scroll spy state
   const [activeTab, setActiveTab] = useState<ProfileSection>("personal");
@@ -86,6 +91,7 @@ export default function ProfilePage() {
     let cancelled = false;
     resolveAuthUser().then((resolution) => {
       if (cancelled) return;
+      setAuthResolved(true);
       if (resolution.status === "signed-out") {
         router.replace("/login?returnTo=/profile");
         return;
@@ -256,6 +262,7 @@ export default function ProfilePage() {
     <LoggedInAppShell
       pageLabel="PROFILE"
       user={user}
+      authResolved={authResolved}
       isPro={isProDefinitive ? isPro : undefined}
     >
       <div className="sm:hidden bg-[#F4F5F7] px-3 py-3">
