@@ -169,7 +169,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   return Promise.resolve({ ...local, source: "memory" as const });
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -179,6 +179,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   // not see, because it is not a list query (21 Dec: a warm one-row page spent 1.4s in the route, of which the list
   // query was 0.7s, and nothing said where the rest went). Diagnostic only - nothing branches on it.
   if (dbTiming.rateLimitMs === undefined) dbTiming.rateLimitMs = 0;
+  // The four hops `precache` covers between handler entry and the rows cache (28 Dec 2026). `precache` is everything up
+  // to the cache read and `db` counts only the feed queries, so the round trips in that gap - the session check, the
+  // entitlement/preferences/resume trio, the display answers, the exclusions - were invisible: a request could make
+  // three or four database round trips and report `db;dur=0`. Each hop gets its own mark, initialised here so a branch
+  // that does not run reads as 0 with a state rather than as a missing mark. Diagnostic only; nothing branches on these.
+  if (dbTiming.preauthMs === undefined) { dbTiming.preauthMs = 0; dbTiming.preauthState = "none"; }
+  if (dbTiming.preentMs === undefined) { dbTiming.preentMs = 0; dbTiming.preentState = "none"; }
+  if (dbTiming.predispMs === undefined) dbTiming.predispMs = 0;
+  if (dbTiming.preexclMs === undefined) dbTiming.preexclMs = 0;
   // A run that never reads the limiter - a revalidation, the legacy in-process limiter, a load-test caller - still emits
   // `ratelimit;dur=0`, and a bare zero there reads as an instant limiter. `none` says what is true instead: no read
   // happened, so there is no measurement to report (28 Dec).
@@ -398,9 +407,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const readerToken = bearerToken || readSessionCookieToken(req);
     if (hasServiceKey && (readerToken || hasSessionCookie(req))) {
       try {
+        const stopPreAuth = startTiming();
         const { data: { user } } = readerToken
           ? await supabaseAdmin.auth.getUser(readerToken)
           : { data: { user: null as { id: string } | null } };
+        // Ends at: the session check settling. `token` when a bearer token was verified by this call, `none` when the
+        // request carried only a cookie (that path resolves inside the client and pays no hop here).
+        dbTiming.preauthMs = stopPreAuth();
+        dbTiming.preauthState = readerToken ? "token" : "none";
         if (user) {
           userId = user.id;
           if (opts.debug) opts.debug.signedIn = true;
@@ -427,6 +441,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // nothing said. `entitlementUnknown` is the state this route already has for exactly this ("the request
           // carried a session, so 'not Pro' is a claim about the reader that this path cannot make"); a failed read now
           // reaches it instead of quietly landing in the Free branch.
+          const stopPreEnt = startTiming();
           const [entitlement, prefsResult, resumeProfile] = await Promise.all([
             getServerEntitlementOrNull(user.id),
             supabaseAdmin
@@ -436,6 +451,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               .maybeSingle(),
             resumePromise,
           ]);
+          // Ends at: the slowest of the three reads about this reader, which is what running them together costs.
+          dbTiming.preentMs = stopPreEnt();
+          dbTiming.preentState = "3-reads";
           isPro = Boolean(entitlement?.isPro);
           if (entitlement === null) entitlementUnknown = true;
           const { data: prefs, error: prefsErr } = (prefsResult ?? {}) as { data: any; error: any };
@@ -516,7 +534,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // preloaded: the row read above, so the builder issues no user_preferences read of its own. The builder's contract
     // says that row must carry the display columns plus preferred_skills; prefsSelect above is exactly that union, and
     // prefsUsableForScore is false whenever the read failed or found nothing, which keeps the old path intact.
+    const stopPreDisp = startTiming();
     const displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, userId, cfEnv, preloadedAnswers);
+    // Ends at: the display answers being ready. Reads ~0 when the preloaded row also carries the resume profile and the
+    // builder issues no query at all (lib/jobs/displayScore.ts:66-78): the optimisation that already works shows as 0,
+    // not as a missing mark.
+    dbTiming.predispMs = stopPreDisp();
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
     const idParam = searchParams.get("id");
@@ -853,7 +876,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         : {};
     // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
     // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
+    const stopPreExcl = startTiming();
     const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
+    // Ends at: the exclusions being resolved. Independent of the entitlement/prefs/resume trio above and, today, its
+    // own round trip rather than part of theirs.
+    dbTiming.preexclMs = stopPreExcl();
 
     const excludedParse = parseExcludedSkillParams(searchParams);
     if (!excludedParse.ok) {
@@ -3774,7 +3801,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // The handler's own wall time (28 Dec 2026). This span used to be called `serialized`, and it never measured
   // serialization: it starts here, before the handler is invoked, and stops when the handler's response exists - so it
   // brackets the whole handler and contains `db` and `rowscache` rather than sitting beside them. Measured live on
@@ -3846,6 +3873,12 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // The rows cache's own answer, in words: `hit`, `miss-stored`, `store-failed`, or `skipped:<reason>`. Absent means the
   // request never reached the cache at all, which is itself a state worth being able to see.
   if (timing.precacheMs !== undefined) appendServerTiming(res, "precache", Math.round(timing.precacheMs));
+  // The split of `precache`, one mark per hop it covers, each ending where its own call settles (28 Dec 2026). All four
+  // are always emitted: a hop that did not run reports 0 with a state, so the list has no holes.
+  if (timing.preauthMs !== undefined) appendServerTiming(res, "preauth", Math.round(timing.preauthMs), timing.preauthState);
+  if (timing.preentMs !== undefined) appendServerTiming(res, "preent", Math.round(timing.preentMs), timing.preentState);
+  if (timing.predispMs !== undefined) appendServerTiming(res, "predisp", Math.round(timing.predispMs));
+  if (timing.preexclMs !== undefined) appendServerTiming(res, "preexcl", Math.round(timing.preexclMs));
   if (timing.rowsCacheState) appendServerTiming(res, "rowscache", timing.rowsCacheMs ?? 0, timing.rowsCacheState);
   // The two stages inside the handler that the marks above could not separate (28 Dec). Absent, not zero, when the step
   // never ran: a request that answered before reaching the payload map has no map time, and a zero there would read as
