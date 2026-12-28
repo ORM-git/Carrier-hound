@@ -46,7 +46,10 @@ describe("the plans page becomes setup's own next", () => {
   });
 
   it("accepts a query with or without its leading ?", () => {
-    expect(setupHrefForPricing("next=%2Fjobs")).toBe(setupHrefForPricing("?next=%2Fjobs"));
+    // The literal is the assertion. Comparing two calls of the same function to each other asserts equality, not
+    // correctness: a function that ignored its argument, or returned an empty string, passed that comparison (28 Dec).
+    expect(setupHrefForPricing("next=%2Fjobs")).toBe("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
+    expect(setupHrefForPricing("?next=%2Fjobs")).toBe("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
   });
 
   it("names the plans page and nothing that merely starts with it", () => {

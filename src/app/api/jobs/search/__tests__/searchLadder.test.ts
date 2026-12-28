@@ -350,8 +350,15 @@ describe("the salary floor never relaxes itself (owner, 13 Dec)", () => {
   });
 
   it("belowFloor=1 without a floor changes nothing: there is nothing to lift", async () => {
-    const body = await (await getGuest("belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest")).json();
-    expect(body.jobs.every((j: any) => j.tierProvenance?.relaxations?.includes("salary") !== true)).toBe(true);
+    const res = await getGuest("belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest");
+    const body = await res.json();
+    // Provenance asserted, not inferred from an absence: `?.relaxations?.includes("salary") !== true` was true when the
+    // field was missing entirely, so a page that stopped carrying provenance at all passed this cell (28 Dec). The
+    // strict row's own shape is the assertion, the same one the sibling cell above uses.
+    for (const j of body.jobs) expect(j.tierProvenance, `row ${j.id}`).toEqual({ tier: 0, relaxations: [] });
+    // And nothing was lifted, said the way the page says it: no rung in the body, none in the header.
+    expect(body.relaxed).toBeUndefined();
+    expect(res.headers.get("x-cm-relaxed")).toBeNull();
   });
 });
 
