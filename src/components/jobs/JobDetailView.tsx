@@ -364,6 +364,15 @@ export default function JobDetailView({
   preferredCompanyTypes,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
+  /**
+   * A 403 is the server saying this reader has no Pro; anything else with a status is a read that failed (row 471).
+   * The banner said "Details are locked" for both, so a Pro reader whose description read 500'd was told their plan
+   * did not cover the posting - a refusal to someone who was never offered the thing, and indistinguishable from a
+   * paywall. A row that carries the old boolean (`proUnlockError: true`, no status) keeps the lock wording: that
+   * signal predates the status and means what it always meant.
+   */
+  const unlockRefused = job.proUnlockError ? job.proUnlockError.status === 403 || job.proUnlockError.status === undefined : false;
+  const unlockFailed = Boolean(job.proUnlockError) && !unlockRefused;
   // Row 334: what the server said about its own read of the body, so the absence below is worded for what it is.
   // Absent on any payload built before the state existed; those keep the older sentence rather than guessing.
   const descriptionState = descriptionStateOf(job);
@@ -1359,8 +1368,13 @@ export default function JobDetailView({
                 <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#EFF6FF] border border-[#BFDBFE] text-[#2563EB]">
                   <Lock className="w-4 h-4" />
                 </div>
-                <div className="text-sm font-semibold text-[#0F172A]">
-                  {onRetryUnlock ? "Details are locked. Retry" : "Details are locked."}
+                <div className="text-sm font-semibold text-[#0F172A]" data-testid={unlockFailed ? "pro-unlock-failed" : "pro-unlock-locked"}>
+                  {unlockFailed
+                    ? /* Existing copy, reused verbatim (line ~1410): a failed read is worded as a failed read. */
+                      "We couldn't load this posting's description just now."
+                    : onRetryUnlock
+                      ? "Details are locked. Retry"
+                      : "Details are locked."}
                 </div>
               </div>
 
