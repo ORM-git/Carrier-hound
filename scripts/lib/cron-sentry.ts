@@ -25,6 +25,11 @@ import * as Sentry from "@sentry/nextjs";
  * its own cell while sending nothing: `Sentry.init({ dsn: undefined, enabled: false })` still builds a client object, so
  * the client exists and is switched off. The client's options are the only place that says which of the two it is - no
  * DSN, or `enabled: false`, means nothing is delivered.
+ *
+ * The third time in one day that a check answered a different question than the one asked: the source-health exit code
+ * that measured "a dead board was found" and reported it as "the sweep failed", a guard that greps for `process.exit(1)`
+ * while the exit came from a ternary, and this probe. Each one passed, each one was about the wrong thing, and none of
+ * them could fail on the case it existed for.
  */
 export function sentryIsConfigured(): boolean {
   try {
