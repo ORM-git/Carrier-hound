@@ -238,3 +238,42 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     expect(await ids(res)).toEqual(state.tables.jobs.map((r) => r.id));
   });
 });
+
+// `precache` is everything from handler entry to the rows-cache read, and `db` counts only the feed queries, so a
+// request could make three or four database round trips and report `db;dur=0`. These cells hold the four hop marks
+// that split it (28 Dec 2026): the session check, the entitlement/preferences/resume trio, the display answers and the
+// exclusions. Each is its own span, and a hop that cannot run reports 0 with a state rather than going missing.
+describe("precache split", () => {
+  // This block is outside the describe above, so it sets its own reader: the fixture is the same signed-in Free
+  // account the other cells use, and a fixture that cannot reach the signed-in branch would make these marks
+  // untestable for the reason that matters.
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
+    state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
+  });
+
+  const find = (res: Response, name: string) =>
+    (res.headers.get("Server-Timing") ?? "").split(", ").find((m) => m.startsWith(`${name};dur=`)) ?? "";
+
+  it("signed in: the session check and the reader's trio are named, not buried in the catch-all", async () => {
+    const res = await get(QS);
+    expect(res.status).toBe(200);
+    const st = res.headers.get("Server-Timing") ?? "";
+    expect(find(res, "preauth"), st).toContain('desc="token"');
+    expect(find(res, "preent"), st).toContain('desc="3-reads"');
+    expect(find(res, "predisp"), st).toMatch(/^predisp;dur=\d+$/);
+    expect(find(res, "preexcl"), st).toMatch(/^preexcl;dur=\d+$/);
+    expect(find(res, "precache"), st).toMatch(/^precache;dur=\d+$/);
+  });
+
+  it("guest: the hops that cannot run report 0 with a state, so the split has no holes", async () => {
+    const res = await search(new Request(`http://localhost/api/jobs/search?${QS}`));
+    const st = res.headers.get("Server-Timing") ?? "";
+    expect(st, `status ${res.status}`).not.toBe("");
+    expect(find(res, "preauth"), st).toBe('preauth;dur=0;desc="none"');
+    expect(find(res, "preent"), st).toBe('preent;dur=0;desc="none"');
+    expect(find(res, "predisp"), st).toMatch(/^predisp;dur=\d+$/);
+    expect(find(res, "preexcl"), st).toMatch(/^preexcl;dur=\d+$/);
+  });
+});
