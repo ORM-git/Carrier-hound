@@ -13,6 +13,7 @@ import {
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
+  normalizeDate,
 } from '../utils/sanitizer';
 
 // Rippling Job Board API v2 (documented at developer.rippling.com/documentation/job-board-api-v2):
@@ -125,8 +126,7 @@ interface RipplingPage {
 export function parseRipplingPostedAt(data: any): string | null {
   const raw = data?.createdOn;
   if (typeof raw !== 'string' || !raw.trim()) return null;
-  const d = new Date(raw.trim());
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  return normalizeDate(raw);
 }
 
 /** The posting body out of a v1 detail payload: role first, then the company blurb. Null when neither is present. */

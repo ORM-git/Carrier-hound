@@ -364,6 +364,25 @@ export function formatSalaryUnlessUnknown(
   return formatSalary(min, max, currency, 'yearly', opts);
 }
 
+/**
+ * A Keka job: by its source, or by the posting address that the Keka adapter writes, because not every read carries the
+ * source. Its numbers are stored for the salary filter only (row 221), so the card keeps the board's own words - and it
+ * keeps them whether or not a period is stored. Since 27 Dec 2026 the adapter reads the period from Keka's salaryRange
+ * block, and a known period used to be enough to switch this row to formatted numbers: a data fix would have changed
+ * what the card prints, which is a UI change the owner has to ask for. Keka only, on purpose: rows of other sources
+ * print numbers today, and that must not change.
+ */
+const KEKA_JOB_URL = /^https:\/\/[^/]+\.keka\.com\/careers\/jobdetails\//;
+
+/** The salary string a card prints: the formatted numbers, else the source's text, else null. */
+export function salaryForDisplay(
+  row: { source?: string | null; apply_url?: string | null; salary_text?: string | null; salary_min?: number | null; salary_max?: number | null; currency?: string | null; salary_period?: SalaryPeriod | string | null },
+  options?: { displayCurrency?: string }
+): string | null {
+  if (row.salary_text && (row.source === 'keka' || KEKA_JOB_URL.test(row.apply_url ?? ''))) return row.salary_text;
+  return formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency as string, row.salary_period as SalaryPeriod, options) || row.salary_text || null;
+}
+
 // Daily/weekly wording, same regex style. jobs.salary_period cannot store these periods yet (checklist #21).
 // "Total OTE", "OTE:", "on-target earnings": the figure is a total package, not base salary.
 export const OTE_ONLY = /(?:\btotal\s+ote\b|\bote\b|\bon[-\s]target\s+earnings\b)/i;
@@ -390,6 +409,16 @@ function parseNumericAmounts(text: string, currency: string): number[] {
   let clean = stripRetirementMentions(text)
     .replace(/\u0000\d+\u0000/g, '')
     .replace(/\b(?:since|founded\s+in|class\s+of|expected\s+graduation)\s*20\d\d\b/gi, '');
+
+  // A range states its unit once, at the end: "INR 2.5-4L", "INR 1.2-2 Cr", "INR 12-20 Lakh". The loop below reads
+  // a suffix per number, so the leading figure arrived unitless: the pair read as 2.5 against 400000, the scale check
+  // threw it away, and a crore range returned nothing at all (row 218, 24 Dec 2026 - "INR 1.2-2 Cr" parsed to null).
+  // Distributing the unit to both ends before the loop makes one rule cover every suffix the loop already knows,
+  // instead of a second range parser beside it.
+  clean = clean.replace(
+    /(\d[\d.,]*)\s*[-\u2013\u2014]\s*(\d[\d.,]*)\s*(k|m|l|lac|lakh|lakhs|cr|crore|crores)\b/gi,
+    (_m: string, lo: string, hi: string, unit: string) => `${lo} ${unit} - ${hi} ${unit}`
+  );
 
   const amounts: number[] = [];
 

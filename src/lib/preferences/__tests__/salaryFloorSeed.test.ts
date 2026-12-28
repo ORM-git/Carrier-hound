@@ -4,7 +4,7 @@
 // preferences read answered, by which time the page's URL-sync effect had rewritten the URL without the parameter. So
 // the rule is stated here, against the request as it arrived, and the page reads its search once at first render.
 import { describe, expect, it } from "vitest";
-import { salaryFloorFromRequest, savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
+import { salaryFloorAfterSave, salaryFloorFromRequest, savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
 
 describe("the saved salary floor is seeded only when the request named none", () => {
   it("does not seed over a floor the request named", () => {
@@ -27,5 +27,19 @@ describe("the saved salary floor is seeded only when the request named none", ()
     expect(savedSalaryFloorSeed("", null)).toBe("");
     expect(savedSalaryFloorSeed("", 0)).toBe("");
     expect(savedSalaryFloorSeed("?salaryMin=0", 800000)).toBe("800000");
+  });
+});
+
+describe("row 120: what the control holds when the saved row is read again", () => {
+  it("leaves it alone when the saved floor did not change, so a clear that is still being saved is not undone", () => {
+    expect(salaryFloorAfterSave("", 800000, 800000)).toBe("");
+    expect(salaryFloorAfterSave("1200000", 800000, 800000)).toBe("1200000");
+  });
+
+  it("follows a changed one, unless the reader's own floor is there", () => {
+    expect(salaryFloorAfterSave("", null, 800000)).toBe("800000");
+    expect(salaryFloorAfterSave("800000", 800000, 1200000)).toBe("1200000");
+    expect(salaryFloorAfterSave("800000", 800000, null)).toBe("");
+    expect(salaryFloorAfterSave("250000", 800000, 1200000)).toBe("250000");
   });
 });

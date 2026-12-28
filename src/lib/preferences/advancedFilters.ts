@@ -102,21 +102,12 @@ export function excludedSkillsRpcReady(value: string | undefined | null): boolea
  */
 export const EXCLUDED_SKILLS_KEYS_FLAG = "CM_EXCLUDED_SKILLS_KEYS";
 
-/**
- * ON unless the variable says otherwise (26 Dec 2026).
- *
- * The reader-facing control is in the drawer either way, and a control we show and do not honour teaches the reader
- * the site is broken. It shipped OFF behind `v === "1"`, and production therefore ran with the control inert while
- * the one variable a dashboard showed (`CM_EXCLUDED_SKILLS_RPC`) was read by nothing at runtime at all - so flipping
- * it changed nothing and the filter looked broken rather than switched off.
- *
- * A behaviour that only happens if someone remembers to set a variable is a bug waiting to be reported, so the
- * default is ON and only an explicit off value turns it off.
- */
+/** OFF unless CM_EXCLUDED_SKILLS_KEYS is exactly "1" (27 Dec 2026). */
+
 export function excludedSkillsKeysEnabled(value: string | undefined | null): boolean {
-  // One source of truth: the registry's `off_by_explicit_false` rule plus SHIP_ON_FLAGS for the unset case. A local
-  // false-y list would be a second implementation of the same rule, which is how a flag ends up on in one place and
-  // off in another (the same reason `experienceBandsEnabled` stopped carrying one).
+  // One source of truth: the registry's rule (strict_one since 27 Dec 2026: OFF unless exactly "1") for the unset case
+  // as well as the set one. A local false-y list would be a second implementation of the same rule, which is how a flag
+  // ends up on in one place and off in another (the same reason `experienceBandsEnabled` stopped carrying one).
   return isFlagEnabled(EXCLUDED_SKILLS_KEYS_FLAG, typeof value === "string" ? { [EXCLUDED_SKILLS_KEYS_FLAG]: value } : {});
 }
 
@@ -124,7 +115,11 @@ export function excludedSkillsKeysEnabled(value: string | undefined | null): boo
 export interface AdvancedCapabilities {
   /** Saved constraints are applied to the feed at all (the owner gate). With this false nothing below applies. */
   savedConstraintsApplied: boolean;
-  /** Excluded skills are applied: RPC applied + readiness flag + service key. Same for Free and Pro. */
+  /**
+   * Excluded skills are applied: the owner gate + the service key + the one variable, which is OFF unless it is
+   * exactly "1". Read through the SAME function the routes use: with a second implementation here, the sheet reported
+   * "not applied" about a filter the route applied, which is the mirror of the bug this whole change fixes.
+   */
   excludedSkillsFilter: boolean;
   /**
    * Industry include/exclude is applied: RPC applied + readiness flag + service key. Real companies.industry
@@ -154,8 +149,16 @@ export interface AdvancedCapabilities {
    */
   /**
    * Title-based exclusions (IC/manager via the title rule, staffing agencies via the curated company list) are
-   * applied: owner gate + service key. Measured live on 12 Dec - roleTrack=manager returns only manager-titled
-   * rows, roleTrack=ic returns none - so this one is true when its gate is.
+   * applied: owner gate + service key + PREFERENCE_EXCLUSIONS_ENABLED=true. What decides the behaviour is the rule
+   * itself - MANAGER_TITLE_ILIKE and IC_TITLE_ILIKE in jobs/preferenceExclusions.ts - not a measurement of live rows.
+   *
+   * The line here used to read "measured live on 12 Dec - roleTrack=manager returns only manager-titled rows,
+   * roleTrack=ic returns none". That claim was false, and it was false by the same afternoon: run against twelve real
+   * sales-heavy titles, five classify as ic (Sales Development Representative, Enterprise Account Executive,
+   * NA Enterprise Expansion Account Executive, Enterprise Advertising Sales, Partnership Assistant) and five as
+   * manager. The IC list gained its go-to-market, retail, healthcare and service families at 56b27e672 (13 Dec 15:07),
+   * so an empty result from before that says nothing about the rule now. This flag is true when its gate is true; the
+   * predicate is what keeps the behaviour correct, and a live sample cannot stand in for it.
    */
   titleExclusions: boolean;
   /**
@@ -199,7 +202,7 @@ export function computeAdvancedCapabilities(input: {
 }): AdvancedCapabilities {
   return {
     savedConstraintsApplied: input.enforced,
-    excludedSkillsFilter: input.enforced && input.hasServiceKey && excludedSkillsRpcReady(input.excludedSkillsRpcFlag),
+    excludedSkillsFilter: input.enforced && input.hasServiceKey && excludedSkillsKeysEnabled(input.excludedSkillsRpcFlag),
     industryFilter: input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag),
     companyTypeFilter: input.enforced && input.hasServiceKey && companyTypeFilterRpcReady(input.companyTypeFilterRpcFlag),
     preferredSkillsRanking: input.enforced && input.hasServiceKey && input.preferredSkillsRankingFlag === "1",

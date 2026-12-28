@@ -71,3 +71,39 @@ describe("eligibility predicate", () => {
     }
   });
 });
+
+/**
+ * The same contract, enumerated instead of sampled.
+ *
+ * The corpus sample above is stratified by the branch each row exercises, and that is exactly how the sentinel values
+ * got through: no row in it carried country_code "XX", "UNKNOWN", "ALL" or "WW", and no row's only worldwide signal
+ * was the word "global". A sample can only prove the rows it contains; a rule has to be enumerated. These cases are the
+ * authority's own rule list, written out by value, so a value the SQL cannot express fails here instead of in a feed
+ * that quietly hides tens of thousands of rows.
+ */
+describe("eligibility predicate, enumerated against the authority", () => {
+  const reader = ["India"];
+
+  // The remote-anywhere sentinels. The authority treats all four as "no known country" (countries.ts:279,
+  // isRemoteAnywhereCode); the SQL spelled that as country_code.is.null, which none of them satisfies.
+  const SENTINELS = ["XX", "UNKNOWN", "ALL", "WW"];
+
+  // The authority's worldwide word list (eligibility.ts:320). The SQL list was the same minus "global".
+  const WORLDWIDE_WORDS = ["worldwide", "work from anywhere", "anywhere in the world", "global", "all timezones"];
+
+  for (const sentinel of SENTINELS) {
+    it(`admits a remote row whose country_code is the sentinel ${sentinel}`, () => {
+      const row = { remote: true, country_code: sentinel, country: null, location: "", remote_scope: null, remote_eligibility: null };
+      expect(isJobEligible(row, reader), "the authority admits it").toBe(true);
+      expect(matchesPostgrestOr(EXPR, row), "so the prefilter must not drop it").toBe(true);
+    });
+  }
+
+  for (const word of WORLDWIDE_WORDS) {
+    it(`admits a row whose only worldwide signal is the word "${word}"`, () => {
+      const row = { remote: true, country_code: null, country: null, location: `Remote, ${word}`, remote_scope: null, remote_eligibility: null };
+      expect(isJobEligible(row, reader), "the authority admits it").toBe(true);
+      expect(matchesPostgrestOr(EXPR, row), "so the prefilter must not drop it").toBe(true);
+    });
+  }
+});

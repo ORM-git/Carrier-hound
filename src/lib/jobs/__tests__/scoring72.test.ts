@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { scoreJobRecommendation, levelFromTitle, levelFromYears, jobLevel, unstatedSidesFor } from "../recommendations";
+import { sharedDisplayBreakdown } from "../displayScore";
 import { extractDescriptionSkills, extractSkillsFromJob, skillMatchKey } from "../../matcher/scoring";
 
 /**
@@ -107,6 +108,34 @@ describe("7.2 case 3: a posting that names no skills never beats one that does",
     expect(unstatedSidesFor(withoutResumeSkills.breakdown).skills).toBe("resume");
     expect(withoutResumeSkills.score).toBeGreaterThan(0);
     expect(withResumeSkills.score).toBeGreaterThan(0);
+  });
+});
+
+describe("the half-credit rule: unmeasured skills never beat known and matched skills", () => {
+  const mine = ["Python", "Docker", "Kubernetes"];
+  const answers = { resumeProfile: resume(mine, 5, []), roles: ["Backend Engineer"], locations: [], employmentTypes: [], categories: [] } as any;
+  const now = Date.UTC(2026, 11, 23);
+  const list = (hits: number, size: number) => [...mine.slice(0, hits), ...Array.from({ length: size - hits }, (_, i) => `Unheld ${i}`)];
+
+  it("holds for every list length and every match, whatever else the same job states", () => {
+    for (const title of ["Backend Engineer", "Senior Backend Engineer"]) for (const description of ["", "3+ years of experience required"]) {
+      const job = { id: "half", title, category: "engineering", description, skills: [] as string[] } as any;
+      const silent = scoreJobRecommendation(job, answers, now).score;
+      for (const size of [3, 5, 10, 20]) for (const hits of [1, 2, 3]) {
+        const matched = scoreJobRecommendation({ ...job, skills: list(hits, size) }, answers, now).score;
+        expect(matched + 1e-9, `${title} | ${description} | ${hits} of ${size}`).toBeGreaterThanOrEqual(silent);
+      }
+    }
+  });
+
+  it("states the title's credit as a part with points, so the bars add up to the number", () => {
+    const job = { id: "half", title: "Backend Engineer", category: "other", description: "", skills: [] as string[] } as any;
+    const reader = { ...answers, resumeProfile: { ...answers.resumeProfile, skills: ["Unclassified thing"] } };
+    for (const row of [job, { ...job, skills: ["Unclassified thing", "b", "c", "d", "e", "f", "g", "h", "i", "j"] }]) {
+      const shares = sharedDisplayBreakdown(row, reader, true, now)!.shares!;
+      expect(shares.role).toBeGreaterThan(0);
+      expect(Object.values(shares).reduce((n, v) => n + v, 0)).toBe(Math.round(scoreJobRecommendation(row, reader, now).score));
+    }
   });
 });
 

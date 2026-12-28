@@ -169,4 +169,13 @@ describe("a degraded page still advances (25 Dec 2026)", () => {
     expect(res.body.nextCursor).toBe(ranked);
     expect(res.body.orderNext).toBe("ranked");
   });
+
+  it("hands on the served names a cursor carries, and refuses an edited list", async () => {
+    const { signFeedTailCursor, readFeedTailCursor, servedNames } = await import("@/lib/pagination/feedTailCursorSigning");
+    const served = servedNames(undefined, [{ id: "00000000-0000-4000-8000-000000000002" }, { id: "00000000-0000-4000-8000-000000000009" }]);
+    const cursor = await signFeedTailCursor({ at: new Date(NOW).toISOString(), id: "00000000-0000-4000-8000-000000000001", served }, "test-service-key");
+    const res = await fallback(base(`&cursor=${encodeURIComponent(cursor)}`));
+    expect((await readFeedTailCursor(res.body.nextCursor, "test-service-key"))?.served).toEqual(served);
+    expect(await readFeedTailCursor(cursor.replace(served[1], "00000010"), "test-service-key")).toBeNull();
+  });
 });

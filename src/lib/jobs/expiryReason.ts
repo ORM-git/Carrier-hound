@@ -1,0 +1,38 @@
+/**
+ * The vocabulary a row's `expiry_reason` is written in (27 Dec 2026).
+ *
+ * `jobs.expiry_reason` holds the BUCKET a row's death falls into, not the sentence that decided it: the sentence
+ * carries the row's own dates and read verdict, so keying writes by it would make every row its own update. The
+ * sentence stays in the log, where a reader can find it.
+ *
+ * One vocabulary, three writers: cleanup's expiry pass, the ingest's own board sweep, and the python lane. The first
+ * two write the bucket directly, the third prefixes its own verdict (`python_expire:<verdict>`) and its writer probes
+ * for the column before using it. This module is the single definition so the three cannot drift into three dialects
+ * of the same column - which is the whole point of an audit column.
+ */
+export type ExpiryReasonBucket = "unseen" | "max-age" | "expires_at";
+
+/** Every bucket a reader should expect, in the order a run reports them. */
+export const EXPIRY_REASON_BUCKETS: readonly ExpiryReasonBucket[] = ["unseen", "max-age", "expires_at"];
+
+/**
+ * The bucket a cleanup decision's sentence falls into.
+ *
+ * `unseen` is the rule that reads absence from a complete board read, `max-age` is the posted_at ceiling, and
+ * `expires_at` is everything else - the explicit stamp, and any reason this function does not recognise, because a
+ * reason nobody can place is still a row that went and it must not be counted as policy.
+ */
+export function expiryReasonBucket(reason: string): ExpiryReasonBucket {
+  if (reason.startsWith("last_seen_at")) return "unseen";
+  if (reason.startsWith("posted_at")) return "max-age";
+  return "expires_at";
+}
+
+/**
+ * The bucket the ingest's own board sweep writes.
+ *
+ * A row leaves through that sweep because a complete read of its board did not list it, which is the unseen rule by
+ * definition - not the posted_at ceiling and not the expires_at stamp. It is a constant rather than a call because
+ * the sweep knows which rule it applied; there is no sentence to classify.
+ */
+export const INGEST_SWEEP_BUCKET: ExpiryReasonBucket = "unseen";

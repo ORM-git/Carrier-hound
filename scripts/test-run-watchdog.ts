@@ -7,7 +7,8 @@
  *
  * Run: npx tsx scripts/test-run-watchdog.ts
  */
-import { recordIngestRun, runRecordCompletion, runWatchdogDelayMs, runWatchdogNote, __setIngestRunsCapabilityForTests } from './ingest';
+import fs from 'node:fs';
+import { recordIngestRun, runRecordCompletion, runWatchdogDelayMs, runWatchdogNote, runWatchdogRecordNote, __setIngestRunsCapabilityForTests } from './ingest';
 
 let passed = 0;
 let failed = 0;
@@ -116,6 +117,55 @@ async function main() {
     const row = captured.updated ?? captured.inserted;
     check('the watchdog note is on the row beside the run summary', typeof row?.error === 'string' && row.error.includes('run watchdog'), row?.error);
     check('and the error column stays inside its 500-character bound', (row?.error?.length ?? 0) <= 500, row?.error?.length);
+  }
+
+  // 6. A run that records itself after the watchdog fired corrects the note (27 Dec).
+  //
+  // The watchdog writes "did not return" at the instant its grace expires. A run that then records itself has an answer
+  // the first note could not have, and the error column is the only durable trace of the hang, so it must say what
+  // happened rather than what was true for a moment. Measured on 25 Dec: run a4068ba3 recorded itself 48 s after the
+  // watchdog fired, with status warning, leaving the row asserting a hang its own status denied.
+  {
+    const firedAt = '2026-12-21T21:50:00.000Z';
+    const recordedAt = '2026-12-21T21:50:48.000Z';
+
+    const threw = runWatchdogRecordNote({
+      firedAt, recordedAt, deadlineMinutes: 100, sourceId: 'greenhouse:albedo',
+      source: { inserted: 0, updated: 0, error: 'The operation was aborted due to timeout' },
+    });
+    check('the corrected note keeps the hang', threw.includes('run watchdog fired at 2026-12-21T21:50:00.000Z'), threw);
+    check('and says the run then recorded itself, with how long after', threw.includes('48 s later'), threw);
+    check('and names the source and what it actually did', threw.includes('greenhouse:albedo') && threw.includes('aborted due to timeout'), threw);
+    check('and no longer claims the source never returned', !threw.includes('did not return'), threw);
+
+    const wrote = runWatchdogRecordNote({
+      firedAt, recordedAt, deadlineMinutes: 100, sourceId: 'greenhouse:albedo',
+      source: { inserted: 3, updated: 2 },
+    });
+    check('a source that came back says what it wrote', wrote.includes('returned and wrote 5 row(s)'), wrote);
+
+    const nothing = runWatchdogRecordNote({
+      firedAt, recordedAt, deadlineMinutes: 100, sourceId: 'greenhouse:albedo',
+      source: { inserted: 0, updated: 0 },
+    });
+    check('and one that came back empty says that instead', nothing.includes('returned and wrote nothing'), nothing);
+
+    const absent = runWatchdogRecordNote({ firedAt, recordedAt, deadlineMinutes: 100, sourceId: 'greenhouse:albedo', source: null });
+    check('a source with no stats is reported as never counted, not as healthy', absent.includes('was never counted'), absent);
+
+    const bounded = runWatchdogRecordNote({
+      firedAt, recordedAt, deadlineMinutes: 100, sourceId: 'greenhouse:albedo',
+      source: { error: 'x'.repeat(400) },
+    });
+    check('and the note cannot push the error column past its bound', bounded.length <= 400, bounded.length);
+  }
+
+  // 7. The wiring: the run's own record is the write that carries the correction, not the watchdog's.
+  {
+    const src = fs.readFileSync(new URL('./ingest.ts', import.meta.url), 'utf8');
+    check('the watchdog keeps when it fired and which source it named', /runWatchdogFire\.firedAt = firedAt/.test(src) && /runWatchdogFire\.sourceId = sourceInFlight/.test(src));
+    check('and the run\'s own record passes the corrected note', /errorNote: watchdogCorrection/.test(src));
+    check('which is built only when the watchdog fired', /const watchdogCorrection = runWatchdogFire\.firedAt\s*\? runWatchdogRecordNote\(/.test(src));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -102,6 +102,35 @@ describe("a failure that names the read it could not complete", () => {
   }, 20000);
 });
 
+describe("a deadline read that timed out is not the same failure as an empty one (27 Dec)", () => {
+  const timedOut = {
+    jobs: [],
+    totalCount: null,
+    nextCursor: null,
+    hasNextPage: false,
+    isDegraded: true,
+    error: "degraded",
+    degradedReason: "deadline-read-timeout",
+  };
+
+  it("names the wait rather than the jobs directory, and keeps the Retry", async () => {
+    // The reason is new and the copy is not: a read that never returned is still a wait, and waiting again is the one
+    // action that can change it. Without the mapping this fell through to "a temporary issue querying the jobs
+    // directory" - a claim about the data, for a read that never looked.
+    window.history.replaceState(null, "", "/jobs?location=Toronto&country=CA");
+    h.transport = async () => timedOut;
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    const copy = screen.getByTestId("feed-failure-copy").textContent || "";
+    expect(copy).toContain("taking too long to search");
+    expect(copy).not.toContain("temporary issue");
+    // Unlike a pool timeout with nothing to serve, this one clears by itself, so the Retry stays.
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
+  }, 20000);
+});
+
 describe("a pool timeout with nothing to serve says so instead of asking for a retry (17 Dec)", () => {
   const poolEmpty = {
     jobs: [],

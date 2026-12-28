@@ -30,6 +30,9 @@ const D_FILE = "20261116d_repair_642_identity_and_similarity_safety.sql";
 const E_FILE = "20261116e_repair_642_concurrent_indexes.sql";
 const F_FILE = "20261116f_repair_642_batch_backfill.sql";
 const A642_FILE = "20261116a_high_volume_ingestion_schema.sql";
+/** The last migration that does not assume 16a's own objects exist. The reconstructed baseline stops before it, which
+ *  is what makes the reconstruction genuinely pre-16a rather than a mixture of pre- and post-16a schema. */
+const LAST_MIGRATION_NOT_ASSUMING_16A = A642_FILE;
 export const FIXTURE = path.join(ROOT, "scripts/fixtures/10m-schema-step1-populated.sql");
 
 /** Minimal engine interface: PGlite and node-postgres both satisfy it through tiny adapters. */
@@ -185,7 +188,13 @@ function scopedDStatements(): string[] {
 export async function buildBaselineSchema(db: Db, kind: Baseline): Promise<string[]> {
   if (kind === "full") return applyChain(db, allMigrations().filter((f) => f !== TARGET), kind);
   // The reconstructed owner state predates #642: its unapplied 16a is not part of it (the full baseline runs it)
-  const failed = await applyChain(db, allMigrations().filter((f) => ![TARGET, D_FILE, E_FILE, F_FILE, A642_FILE].includes(f)), kind);
+  // Bounded by a rule, not by a list of names: LAST_MIGRATION_NOT_ASSUMING_16A is the last file that does not assume
+  // 16a's objects exist, so the reconstruction stops before it. The earlier version applied every migration after 16a to
+  // a schema that predates it - a mixture of two schema worlds, not a reconstruction - and that is what made
+  // 20261227v fail here: a December migration referenced a 16a column against a pre-16a schema. Nothing in the
+  // reconstruction needs a post-16a object; the scoped pieces it adds back are the 642 family's own.
+  const reconExcluded = new Set([TARGET, D_FILE, E_FILE, F_FILE, A642_FILE]);
+  const failed = await applyChain(db, allMigrations().filter((f) => !reconExcluded.has(f) && f < LAST_MIGRATION_NOT_ASSUMING_16A), kind);
   try {
     await db.exec(RECON_LIVE_COLUMNS);
     for (const s of scopedDStatements()) await db.exec(s);

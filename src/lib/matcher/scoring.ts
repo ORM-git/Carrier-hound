@@ -535,7 +535,7 @@ export function computeFitDiagnostics(
     else if (candidateDomainSkillCount >= 1) skillScore = 15;
     else {
       const candidateHasRelevantSkill = (candidate.skills || []).some((s) => {
-        const sLower = s.toLowerCase();
+        const sLower = skillValuePart(s).toLowerCase();
         return jobTitleLower.includes(sLower) || (normalizedJob.category && normalizedJob.category.toLowerCase().includes(sLower));
       });
       if (candidateHasRelevantSkill) {
@@ -838,9 +838,15 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * C# whole. 15 stays reachable (PREVIOUS_MATCH_SCORE_VERSION) so the same row can be scored both ways and the pair
  * logged; the golden corpus is re-baselined at 16.
  */
-export const MATCH_SCORE_VERSION = 17;
+/**
+ * 19: the field vocabulary. A resume lands in a field from the technologies it names, not only from a job title or a
+ * heading, so a profile whose skills say React and Python counts as engineering even when no label says so. Measured on
+ * the golden corpus: 22 (job, profile) pairs move, three of them up a band (low -> moderate) and none down. Rows scored
+ * under 18 cannot be reused under 19.
+ */
+export const MATCH_SCORE_VERSION = 19;
 /** The scorer the current one replaces. Reachable on purpose: see scoreJobRecommendation's shadow line. */
-export const PREVIOUS_MATCH_SCORE_VERSION = 16;
+export const PREVIOUS_MATCH_SCORE_VERSION = 18;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

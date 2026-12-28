@@ -60,14 +60,41 @@ export type StoredDescriptionState = "stored" | "none" | "unavailable";
 export interface StoredDescriptionRead {
   state: StoredDescriptionState;
   text: string;
+  /**
+   * Characters of `description_text`, when the answer came from `description_chars` and the text was never read
+   * (27 Dec 2026). Set only by `readDeferredDescriptions`; every other producer leaves it undefined and behaves
+   * exactly as before.
+   */
+  chars?: number;
 }
 
 /**
  * Under this, stored text is a snippet rather than a body. One number, stated once. It matches the fetch-side floor
  * (`DESCRIPTION_STUB_FLOOR` in scripts/adapters/descriptionFetch.ts): above every list snippet measured and below the
  * shortest genuine posting. Length decides a label here; it never decides whether a row has a description at all.
+ *
+ * THE UNIT IS UTF-16 CODE UNITS - what `String.length` returns - and never PostgreSQL `length()`, which counts code
+ * points and differs by one per astral character (an emoji is two units and one code point). Every reader here is
+ * JavaScript, and `job_descriptions.description_chars` is stamped in that same unit
+ * (`20261227s`, live since 10:39Z on 27 Dec, whose column comment says so). A body of 250 emoji is 500 units and reads
+ * `complete` here; the same body measured in code points is 250 and would read `snippet`. Both sides of this comparison
+ * must stay in one unit or the boundary moves by one per emoji, which is exactly the kind of silent label change nobody
+ * would ever see in a diff.
  */
 export const DESCRIPTION_SNIPPET_FLOOR = 400;
+
+/**
+ * The stored-length field, written with the text at every site that upserts a body (27 Dec 2026).
+ *
+ * One definition so the unit is decided once: `description_chars` is characters of `description_text`, and the read that
+ * defers a body to the click uses it to keep telling a snippet from a complete posting without paying for the text.
+ * A NULL value is "not measured yet" and falls back to reading the text; this helper never writes NULL.
+ */
+export function descriptionCharsField(text: string): { description_chars: number } {
+  // `String.length`: UTF-16 code units, the unit DESCRIPTION_SNIPPET_FLOOR is compared in. Not `Array.from(text).length`
+  // and not a database-side `length()` - either would put the stamp and the comparison in different units.
+  return { description_chars: text.length };
+}
 
 export function unavailableStoredRead(): StoredDescriptionRead {
   return { state: "unavailable", text: "" };
@@ -127,6 +154,95 @@ export function storedReadFromText(text: unknown): StoredDescriptionRead {
 }
 
 /**
+ * The same read, for a page that only needs the LABEL and not the body (27 Dec 2026).
+ *
+ * The feed reads the bodies of every row it serves in order to say one thing per card: whether the posting has a body
+ * or only a snippet. That read is the bytes that scale with the page - 50 rows meant 50 bodies - and it is the read
+ * that turns into a 503 on a slow hop. `description_chars` answers the same question with one integer per row.
+ *
+ * What comes back, per id, is exactly what `readStoredDescriptions` would have said about the state, with the text
+ * left empty:
+ *   - a row with a measured length: state `stored` with `chars`, no text. The label is derived from the length by
+ *     `resolveDescriptionRead`, on the same floor the text path uses.
+ *   - a row whose length was never measured (NULL - the column is being backfilled): the text is read, for those ids
+ *     only. That is the old cost for those rows, which is why the counts are returned: a page that fell back on
+ *     every row must not be readable as a fast page.
+ *   - no row: `none`, a fact about the read rather than a failure.
+ *   - the length read failed: the text is read instead, so a broken cheap read cannot turn every card's label into
+ *     `unavailable` while the body was one query away.
+ *
+ * `fromColumn` and `fromText` are the two counts, reported on the page's timing line so a working fast path on a
+ * partly-filled column is distinguishable from one that silently fell back everywhere.
+ */
+export interface DeferredDescriptionReadResult {
+  map: Map<string, StoredDescriptionRead>;
+  /** Ids whose label came from `description_chars`: no body was read for them. */
+  fromColumn: number;
+  /** Ids that needed the body because their length was never measured (or the length read failed). */
+  fromText: number;
+}
+
+export async function readDeferredDescriptions(
+  supabaseAdmin: any,
+  ids: string[]
+): Promise<DeferredDescriptionReadResult> {
+  const map = new Map<string, StoredDescriptionRead>();
+  const validIds = Array.from(new Set(ids.filter(Boolean)));
+  if (validIds.length === 0) return { map, fromColumn: 0, fromText: 0 };
+
+  const unmeasured: string[] = [];
+  // Counted where it is decided, not derived from the id count: an id with no row at all was answered by the read
+  // (nothing is stored for it), not by the column, and counting it as a column answer is exactly the number that
+  // would make a page look faster than it was.
+  let measured = 0;
+  let readFailed = false;
+
+  try {
+    const { data, error } = await (supabaseAdmin as any)
+      .from("job_descriptions")
+      .select("job_id, description_chars")
+      .in("job_id", validIds);
+
+    if (error) {
+      readFailed = true;
+    } else if (Array.isArray(data)) {
+      const seen = new Set<string>();
+      for (const row of data) {
+        const id = row?.job_id ? String(row.job_id) : "";
+        if (!id) continue;
+        seen.add(id);
+        const chars = typeof row.description_chars === "number" ? row.description_chars : null;
+        if (chars === null) unmeasured.push(id);
+        else {
+          measured += 1;
+          map.set(id, { state: "stored", text: "", chars });
+        }
+      }
+      // An id with no row in `job_descriptions` has no stored body: the read succeeded and found nothing.
+      for (const id of validIds) if (!seen.has(id)) map.set(id, noneStoredRead());
+    } else {
+      readFailed = true;
+    }
+  } catch {
+    readFailed = true;
+  }
+
+  if (readFailed) {
+    // The cheap read is an optimisation, never the answer: fall back to the read that was here before.
+    const fallback = await readStoredDescriptions(supabaseAdmin, validIds);
+    return { map: fallback, fromColumn: 0, fromText: validIds.length };
+  }
+
+  if (unmeasured.length === 0) {
+    return { map, fromColumn: measured, fromText: 0 };
+  }
+
+  const textRead = await readStoredDescriptions(supabaseAdmin, unmeasured);
+  for (const [id, read] of textRead) map.set(id, read);
+  return { map, fromColumn: measured, fromText: unmeasured.length };
+}
+
+/**
  * The posting body, with the precedence that was already in place: the row's own column first, then the stored text.
  * `stored` is undefined when the id was never asked for, which is a bug at the call site rather than a state - it is
  * treated as unavailable so a missed id cannot masquerade as an empty posting.
@@ -143,10 +259,26 @@ export function resolveDescriptionRead(
 
   if (!stored) return { state: "unavailable", text: "", source: null };
   if (stored.state === "unavailable") return { state: "unavailable", text: "", source: null };
-  if (stored.state === "none" || stored.text.trim().length === 0) return { state: "empty", text: "", source: null };
+  if (stored.state === "none") return { state: "empty", text: "", source: null };
+
+  // A deferred answer: the length is known and the body was never read, so the label comes from the length. Same
+  // boundaries as the text branch below - the floor decides a label, and a measured zero is `empty` (the read
+  // succeeded and there is nothing stored), not a failure. The text stays empty on purpose: the page defers the body
+  // to the click, and a reader that wants it asks for it there.
+  if (typeof stored.chars === "number" && stored.text.trim().length === 0) {
+    if (stored.chars === 0) return { state: "empty", text: "", source: null };
+    return { state: stored.chars < floor ? "snippet" : "complete", text: "", source: "stored" };
+  }
+
+  if (stored.text.trim().length === 0) return { state: "empty", text: "", source: null };
 
   const text = stored.text;
-  return { state: text.trim().length < floor ? "snippet" : "complete", text, source: "stored" };
+  // RAW length, not trimmed (27 Dec 2026): this is the same quantity `description_chars` is stamped from, and the label
+  // is reader-visible, so the same body must not read `snippet` on one route and `complete` on another. The trim was
+  // here first and it moved the boundary by whatever whitespace a body happened to end with - invisible until a posting
+  // ends in a line of spaces and the card disagrees with the click. A body with no content at all is still `empty`,
+  // decided above on the trimmed text; trailing whitespace is a display concern, not a completeness one.
+  return { state: text.length < floor ? "snippet" : "complete", text, source: "stored" };
 }
 
 /**

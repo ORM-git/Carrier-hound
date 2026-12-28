@@ -47,7 +47,9 @@ class PostedAtNeverMovesForwardTests(unittest.TestCase):
             if request.method == "GET":
                 if request.url.params.get("apply_url"):
                     return httpx.Response(200, json=[])
-                return httpx.Response(200, json=existing)
+                # The database answers with the columns that were asked for, and no others.
+                columns = request.url.params["select"].split(",")
+                return httpx.Response(200, json=[{k: v for k, v in r.items() if k in columns} for r in existing])
             if request.method == "POST":
                 sent = json.loads(request.content)
                 posts.append(sent)
@@ -94,6 +96,12 @@ class PostedAtNeverMovesForwardTests(unittest.TestCase):
             if "posted_at" in body:
                 self.assertLessEqual(body["posted_at"], stored["first_seen_at"],
                                      "a date later than first_seen_at was written")
+
+    def test_a_new_row_is_not_dated_after_the_fetch_that_first_saw_it(self):
+        """A board can state a day that has not come. For a new row, first seen is this fetch."""
+        incoming = row(stamp(-0.5))
+        _, _, posts = self.sync([incoming], [])
+        self.assertEqual(posts[0][0]["posted_at"], incoming["last_seen_at"])
 
 
 if __name__ == "__main__":

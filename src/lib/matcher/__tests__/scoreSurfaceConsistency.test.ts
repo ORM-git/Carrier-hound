@@ -134,7 +134,13 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     // Owner, 21 Dec (option (a)): the detail still remaps the list's own raw value, with the one display transform the
     // list uses - the claim is unchanged, the function under it moved with the curve.
     expect(pro).toContain("const matchScore = raw == null ? null : displaySumScore(raw);");
-    expect(pro).toContain("return { matchScore, scoreBasis: scoreBasisOf(matchScore) };");
+    // 26 Dec (#3659): the derivation moved into proScoreFields, which stamps the basis from the same value and names
+    // "read-failed" only when the score is null AND the resume read failed. The claim is unchanged, so the pin follows
+    // the call site: a computed score can never be labelled a failed read.
+    expect(pro).toContain(
+      'const scoreBasis = matchScore == null && resumeReadFailed ? ("read-failed" as const) : scoreBasisOf(matchScore);'
+    );
+    expect(pro).toContain("return { matchScore, scoreBasis };");
   });
 });
 

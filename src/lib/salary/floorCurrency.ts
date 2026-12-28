@@ -38,3 +38,28 @@ export function resolveFloorCurrency(input: FloorCurrencyInput): string | undefi
   }
   return undefined;
 }
+
+/**
+ * The floor currency for the jobs page, read from the request it arrived on.
+ *
+ * Row 196 (owner, 26 Dec 2026): a reader with an INR floor of 12,00,000 saw "Min Salary: $1200k+". The request
+ * carried salaryMinCurrency=INR and the route read the floor as rupees, but the page resolved the currency from the
+ * profile and country alone, so the chip formatted the same number in dollars - the request and the display disagreeing
+ * about what the reader chose, on the surface where the number decides which jobs pass.
+ *
+ * The wire name is `salaryMinCurrency` (service.ts sets it); `salaryCurrency` is the older name the recommended route
+ * still accepts, so both are read here.
+ */
+export function floorCurrencyFromRequest(
+  search: string | null | undefined,
+  input: Omit<FloorCurrencyInput, "requested"> = {}
+): string | undefined {
+  let requested: string | null = null;
+  try {
+    const params = new URLSearchParams(search || "");
+    requested = params.get("salaryMinCurrency") || params.get("salaryCurrency");
+  } catch {
+    requested = null;
+  }
+  return resolveFloorCurrency({ ...input, requested });
+}

@@ -185,3 +185,23 @@ describe("/jobs resume gate", () => {
     expect(second.status).toBeLessThan(300);
   });
 });
+
+// Row 407 (26 Dec 2026): a finished account that asks for the setup page is sent to the feed, and nothing said so.
+describe("the setup page that a finished account asked for", () => {
+  it("sends the sign-in return path on to the feed, and marks that the feed replaced the page", async () => {
+    db.resume = "parsed";
+    const signIn = await run("/login?returnTo=%2Fonboarding%3Fnext%3D%252Fjobs");
+    const asked = new URL(signIn.headers.get("location") || "");
+    expect(asked.pathname + asked.search).toBe("/onboarding?next=%2Fjobs");
+    const res = await run(asked.pathname + asked.search);
+    expect(new URL(res.headers.get("location") || "").pathname).toBe("/jobs");
+    const mark = (res.headers.get("set-cookie") || "").match(/cm_onb_replaced=1.*/)?.[0] ?? "";
+    expect(mark).toContain("Max-Age=60");
+    expect(mark, "the page has to read it").not.toMatch(/httponly/i);
+  });
+
+  it("does not mark a destination that is not the feed, or a feed that the reader asked for", async () => {
+    db.resume = "parsed";
+    for (const path of ["/onboarding?next=%2Ftracker", "/jobs"]) expect((await run(path)).headers.get("set-cookie") || "").not.toContain("cm_onb_replaced");
+  });
+});

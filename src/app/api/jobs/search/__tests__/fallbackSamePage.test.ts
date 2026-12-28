@@ -32,7 +32,7 @@ function applyOrders(rows: any[], orders: string[]) {
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
-    const q = { table, orders: [] as string[], limit: null as number | null, after: null as string | null };
+    const q = { table, orders: [] as string[], limit: null as number | null, range: null as [number, number] | null, after: null as string | null };
     let recorded = false;
     const run = () => {
       if (table.startsWith("jobs") && !recorded) { recorded = true; state.orders.push([...q.orders]); }
@@ -44,7 +44,8 @@ vi.mock("@supabase/supabase-js", () => {
         filters.every(([c, v]) => (Array.isArray(v) ? (v as any[]).includes(r[c]) : r[c] === v)));
       if (q.after) rows = rows.filter((r) => String(r.posted_at ?? "") >= String(q.after));
       const ordered = applyOrders(rows, q.orders);
-      return { data: q.limit ? ordered.slice(0, q.limit) : ordered, count: ordered.length, error: null };
+      const data = q.range ? ordered.slice(q.range[0], q.range[1] + 1) : q.limit ? ordered.slice(0, q.limit) : ordered;
+      return { data, count: ordered.length, error: null };
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
@@ -52,7 +53,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "select") return () => b;
         if (prop === "order") return (c: string) => (q.orders.push(c), b);
         if (prop === "limit") return (n: number) => ((q.limit = n), b);
-        if (prop === "range") return (a: number, z: number) => ((q.limit = z - a + 1), b);
+        if (prop === "range") return (a: number, z: number) => ((q.range = [a, z]), b);
         if (prop === "gte") return (c: string, v: string) => { if (c === "posted_at") q.after = v; filters.push([c, v]); return b; };
         if (prop === "or") return () => b;
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
@@ -120,5 +121,16 @@ describe("a page does not depend on whether its query timed out", () => {
     // And the retry asked for the same order the healthy load asked for, rather than falling back to plain date order.
     expect(state.orders.length).toBeGreaterThan(0);
     expect(state.orders[0]).toEqual(state.orders[state.orders.length - 1]);
+  });
+
+  it("page 2 returns the second slice of the sorted corpus and shares no id with page 1", async () => {
+    const exp = applyOrders(state.tables.jobs, ["posted_at"]).map((j) => j.id);
+    const page1 = await (await search(new Request("https://x.test/api/jobs/search?sortBy=newest&pageSize=5&page=1"))).json();
+    const page2 = await (await search(new Request("https://x.test/api/jobs/search?sortBy=newest&pageSize=5&page=2"))).json();
+    const p1Ids = (page1.jobs || []).map((j: any) => j.id);
+    const p2Ids = (page2.jobs || []).map((j: any) => j.id);
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
   });
 });

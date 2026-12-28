@@ -147,23 +147,56 @@ const call = async (token?: string, url = URL_) => {
   return { status: res.status, text: await res.text(), timing: res.headers.get("server-timing") || "" };
 };
 const on = () => Object.assign(process.env, { [SIGNED_IN_CACHE_FLAG]: "true", RANKING_POOL_VERSION: "wave-1" });
+const state = (timing: string) => (timing.match(/rowscache;dur=\d+;desc="([^"]*)"/) || [])[1];
 const rowsKeys = () => Array.from(db.redis.keys()).filter((k) => k.includes("sv-search-rows-v1"));
 
 describe("Task 10: flag", () => {
-  it("registered OFF by default, strict, server-only", () => {
-    expect(getFlagDefinition(SIGNED_IN_CACHE_FLAG)).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "server" });
+  it("registered OFF by default, switched off by an explicit false, server-only", () => {
+    // `off_by_explicit_false` and not `strict_true`, because the registry requires every flag on SHIP_ON_FLAGS to be
+    // killed by an explicit value rather than by an unrecognised one - and this flag ships on (28 Dec 2026).
+    expect(getFlagDefinition(SIGNED_IN_CACHE_FLAG)).toMatchObject({ defaultEnabled: false, rule: "off_by_explicit_false", scope: "server" });
   });
-  it("OFF (unset, '', 'TRUE', '1') with a data version: zero cache calls and the same bytes for Free and Pro", async () => {
+  it("ships ON: unset is ON, because the flag is named in SHIP_ON_FLAGS (28 Dec 2026)", async () => {
     process.env.RANKING_POOL_VERSION = "wave-1";
+    delete process.env[SIGNED_IN_CACHE_FLAG];
+    // The flip is a reviewed deploy, not a Pages env edit: unset means the registry's SHIP_ON list decides, and this
+    // flag is on it. The state is what says the cache was consulted at all - `skipped-flag-off` would mean it was not.
+    expect(state((await call(TOKENS.pro)).timing)).not.toBe("skipped-flag-off");
+    expect(db.rowsGets).toBeGreaterThan(0);
+  });
+
+  it("OFF on an explicit false, 0, off or no: zero cache calls, same bytes", async () => {
+    process.env.RANKING_POOL_VERSION = "wave-1";
+    process.env[SIGNED_IN_CACHE_FLAG] = "true";
     const base = { free: await call(TOKENS.free1), pro: await call(TOKENS.pro) };
-    for (const v of [undefined, "", "TRUE", "1"]) {
-      if (v === undefined) delete process.env[SIGNED_IN_CACHE_FLAG]; else process.env[SIGNED_IN_CACHE_FLAG] = v;
+    // `""` is deliberately not in this list: `getRuntimeEnv` trims and treats empty as absent, so an empty variable
+    // reaches the flag as unset and follows the ship-on default. That is the boundary the route already had, and the
+    // cell below pins it rather than leaving it to be rediscovered.
+    for (const v of ["0", "false", "off", "no"]) {
+      process.env[SIGNED_IN_CACHE_FLAG] = v;
+      const b = [db.rowsGets, db.rowsSets];
       expect((await call(TOKENS.free1)).text).toBe(base.free.text);
       expect((await call(TOKENS.pro)).text).toBe(base.pro.text);
+      // No rows-cache call at all while the kill switch is set: the assertion is a delta, because the ON calls above
+      // legitimately touched the store.
+      expect([db.rowsGets, db.rowsSets], `the cache was consulted with ${JSON.stringify(v)}`).toEqual(b);
     }
-    // Rows-cache calls only: the flag read is a different key and a different contract, and a rows key here still
-    // fails this assertion.
-    expect([db.rowsGets, db.rowsSets]).toEqual([0, 0]);
+  });
+
+  it("a value the registry does not recognise leaves the cache ON, so an operator who sets '1' has not stopped it", async () => {
+    process.env.RANKING_POOL_VERSION = "wave-1";
+    for (const v of ["1", "TRUE", "yes", "on"]) {
+      process.env[SIGNED_IN_CACHE_FLAG] = v;
+      // off_by_explicit_false, not strict_true: only false/0/off/no stop it. A cell that asserted the opposite shipped
+      // one head ago, so this one pins the direction rather than leaving it to inference.
+      expect(state((await call(TOKENS.pro)).timing), `the cache was off with ${JSON.stringify(v)}`).not.toBe("skipped-flag-off");
+    }
+  });
+
+  it("an empty variable is unset at the runtime-env boundary, so it follows the ship-on default", async () => {
+    process.env.RANKING_POOL_VERSION = "wave-1";
+    process.env[SIGNED_IN_CACHE_FLAG] = "";
+    expect(state((await call(TOKENS.pro)).timing)).not.toBe("skipped-flag-off");
   });
 });
 
@@ -253,11 +286,10 @@ describe("Task 10: bypass and failure", () => {
 // The mark (23 Dec). A cache that never hits and a cache whose writes all fail were the same observation from outside,
 // which is how this survived a day of signed-in measurements. These cells pin the words, one per state.
 describe("the rows cache says what it did (23 Dec)", () => {
-  const state = (timing: string) => (timing.match(/rowscache;dur=\d+;desc="([^"]*)"/) || [])[1];
 
-  it("says skipped:flag-off when the flag is off, not a bare miss", async () => {
+  it("says skipped:flag-off when the kill switch is set, not a bare miss", async () => {
     process.env.RANKING_POOL_VERSION = "wave-1";
-    delete process.env[SIGNED_IN_CACHE_FLAG];
+    process.env[SIGNED_IN_CACHE_FLAG] = "0";
     const res = await call(TOKENS.pro);
     expect(res.status).toBe(200);
     expect(state(res.timing)).toBe("skipped-flag-off");
@@ -272,6 +304,37 @@ describe("the rows cache says what it did (23 Dec)", () => {
   it("says skipped:guest for a request with no session", async () => {
     on();
     expect(state((await call()).timing)).toBe("skipped-guest");
+  });
+
+  it("a preview deployment never shares an entry with production (28 Dec 2026)", async () => {
+    on();
+    delete process.env.CF_PAGES_BRANCH;
+    expect(state((await call(TOKENS.free1)).timing)).toBe("miss-stored");
+    // Same reader, same query, a preview build: it must miss the production entry rather than read it, and its own
+    // entry must live under its own key.
+    process.env.CF_PAGES_BRANCH = "row-999-preview";
+    try {
+      expect(state((await call(TOKENS.free1)).timing)).toBe("miss-stored");
+      expect(rowsKeys().length).toBeGreaterThan(1);
+    } finally {
+      delete process.env.CF_PAGES_BRANCH;
+    }
+  });
+
+  it("a page whose verified order was dropped is not stored, and says so (28 Dec 2026)", async () => {
+    on();
+    process.env.SEARCH_SKIP_VERIFIED_FIRST_ENABLED = "true";
+    try {
+      const before = db.rowsSets;
+      const res = await call(TOKENS.free1, "http://localhost/api/jobs/search?sortBy=match&pageSize=3&jobType=full-time");
+      expect(res.status).toBe(200);
+      // The strict verified-first read did not produce this page: it is date-ordered instead. Storing it would hand
+      // that fallback page to every other reader of the same query for its whole 120 s life.
+      expect(state(res.timing)).toBe("skipped-degraded");
+      expect(db.rowsSets, "a fallback page was written to the shared cache").toBe(before);
+    } finally {
+      delete process.env.SEARCH_SKIP_VERIFIED_FIRST_ENABLED;
+    }
   });
 
   it("says miss-stored, then hit, and the hit still answers with rows", async () => {

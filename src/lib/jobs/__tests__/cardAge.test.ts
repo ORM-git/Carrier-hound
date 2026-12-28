@@ -43,13 +43,14 @@ describe("postedAgeLabel (posted_at surfaces, clamped)", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("keeps the posted wording for a real date", () => {
+  // Owner, 27 Dec 2026: no "Posted" on a date. It is our first sight for a job with no posting date.
+  it("a real date gives its real age, with no word in front", () => {
     expect(postedAgeLabel(ago(90 * 60_000), NOW)).toBe("1 hour ago");
     // Owner, 20 Dec 2026 (via main): past thirty days the label carries the REAL age, never "Posted recently".
-    expect(postedAgeLabel(ago(45 * 86_400_000), NOW)).toBe("Posted 1 mo ago");
-    expect(postedAgeLabel(ago(400 * 86_400_000), NOW)).toBe("Posted 13 mo ago");
+    expect(postedAgeLabel(ago(45 * 86_400_000), NOW)).toBe("1 mo ago");
+    expect(postedAgeLabel(ago(400 * 86_400_000), NOW)).toBe("13 mo ago");
     expect(postedAgeLabel(ago(29 * 86_400_000), NOW)).toBe("29 days ago");
-    expect(postedAgeLabel(ago(30 * 86_400_000), NOW)).toBe("Posted 1 mo ago");
+    expect(postedAgeLabel(ago(30 * 86_400_000), NOW)).toBe("1 mo ago");
     expect(postedAgeLabel("", NOW)).toBe("");
   });
 

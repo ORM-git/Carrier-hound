@@ -29,6 +29,7 @@ vi.mock("@supabase/supabase-js", () => {
     const preds: Array<(r: any) => boolean> = [];
     const ins: Array<{ col: string; values: unknown[] }> = [];
     let limit: number | null = null;
+    let range: [number, number] | null = null;
     const orders: Array<{ col: string; asc: boolean }> = [];
     const record = { table, cols: "", ins, limit: null as number | null };
     const run = () => {
@@ -42,7 +43,8 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
-      if (limit !== null) data = data.slice(0, limit);
+      if (range !== null) data = data.slice(range[0], range[1] + 1);
+      else if (limit !== null) data = data.slice(0, limit);
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
@@ -62,7 +64,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "not") return (c: string, op: string, v: string) => (preds.push((r) => !(op === "ilike" && String(r[c] ?? "").toLowerCase().includes(v.replace(/^%|%$/g, "").toLowerCase()))), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
-        if (prop === "range") return (f: number, t: number) => ((limit = t - f + 1), b);
+        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), (limit = t - f + 1), b);
         if (prop === "limit") return (n: number) => ((limit = n), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
         return () => b;
@@ -209,5 +211,53 @@ describe("the bands are the default path, with no variable set", () => {
     const banded = await (await get("pageSize=25&page=1&yearsBands=8%2B")).json();
     expect(rows(banded).map((r: any) => r.id).sort()).toEqual([JUNIOR.id, SENIOR.id, MID.id, UNSTATED.id].sort());
     expect(rows(banded).every((r: any) => r.rungs.length === 0)).toBe(true);
+  });
+
+  it("page 2 returns the second slice of matching rows and shares no id with page 1", async () => {
+    const bandRows = Array.from({ length: 12 }, (_, i) =>
+      mk(`00000000-0000-4000-8000-0000000006${String(i).padStart(2, "0")}`, {
+        experience_years_min: 3,
+        experience_years_max: 5,
+        company: `Co ${i}`,
+        company_id: `co_b${i}`,
+        posted_at: new Date(NOW - i * 60_000).toISOString(),
+        created_at: new Date(NOW - i * 60_000).toISOString(),
+      })
+    );
+    state.tables.jobs = bandRows;
+    state.tables.jobs_public = bandRows;
+    const exp = bandRows.map((r) => r.id);
+    const p1Ids = ((await (await get("pageSize=5&page=1&sortBy=newest&yearsBands=3-5")).json()).jobs || []).map((j: any) => String(j.id));
+    const p2Ids = ((await (await get("pageSize=5&page=2&sortBy=newest&yearsBands=3-5")).json()).jobs || []).map((j: any) => String(j.id));
+    expect(p1Ids).toEqual(exp.slice(0, 5));
+    expect(p2Ids).toEqual(exp.slice(5, 10));
+    expect(p2Ids.every((id: string) => !p1Ids.includes(id))).toBe(true);
+  });
+});
+
+// Row 393: yearsBands=0-2 was dropped and the unfiltered feed came back as if the band applied. The status and the named
+// token are asserted beside the rows, because a fix that drops the token and answers fewer rows is still wrong.
+describe("a token that is no band is refused by name", () => {
+  it.each([["0-2", "0-2"], ["20%2B", "20+"], ["0-1,0-2,99", "0-2"]])("yearsBands=%s names %s", async (sent, named) => {
+    const res = await get(`pageSize=25&page=1&yearsBands=${sent}`);
+    const body: any = await res.json();
+    expect(res.status).toBe(400);
+    expect(body).toEqual({ error: `Unknown years band: ${named}`, code: "UNKNOWN_YEARS_BAND" });
+    expect(state.reads.filter((r) => r.table.startsWith("jobs")), "no job read runs").toEqual([]);
+  });
+
+  it("a list of known bands still answers its own rows", async () => {
+    const res = await get("pageSize=25&page=1&yearsBands=0-1,8%2B");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(strictIds(body)).toEqual([JUNIOR.id, SENIOR.id].sort());
+    expect(state.reads.some((r) => r.table.startsWith("jobs")), "the read that the refusal cells deny does get recorded").toBe(true);
+  });
+
+  it("with the flag off the parameter is not read, so an unknown token is ignored exactly like a known one", async () => {
+    process.env.EXPERIENCE_BANDS_ENABLED = "false";
+    const unknown = await get("pageSize=25&page=1&yearsBands=0-2");
+    expect(unknown.status).toBe(200);
+    expect(strictIds(await unknown.json())).toEqual(strictIds(await (await get("pageSize=25&page=1&yearsBands=8%2B")).json()));
   });
 });

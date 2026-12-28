@@ -1,3 +1,4 @@
+import { newestCompletedIngest } from "@/lib/jobs/ingestFreshness";
 import { resolveLocation, TRUSTED_CITIES, COUNTRY_CENTROIDS } from '@/lib/geo/cities';
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { radarCompanyName } from "@/lib/jobs/radarCompanies";
@@ -89,13 +90,59 @@ interface RadarLocationGroup {
  * Returns null when the function is not in the database yet, so the paged path still works before the
  * migration is applied.
  */
-async function fetchLocationGroups(supabase: any): Promise<RadarLocationGroup[] | null> {
+/**
+ * The grouped read's outcome, with the reason it did not happen (26 Dec 2026).
+ *
+ * The refresher fell back to the paged walk on every rebuild and said nothing about why: run 476's step log carried
+ * two lines in 905 seconds - `read path=pages units=731795` and the total - while `radar_location_groups()` was never
+ * called. `fetchLocationGroups` returned null through one of four conditions and no log distinguished them, so the
+ * cause had to be guessed from outside. This carries it instead: one line where the decision is made, and the same
+ * word on the fallback's own line.
+ *
+ * The reasons are deliberately a closed set of four, so a log reader can count them:
+ *   - `no-rpc`: the client has no `.rpc` (older supabase-js, or a test double).
+ *   - `rpc-error`: PostgREST answered with an error; its code and message ride the log line.
+ *   - `not-array`: no error and the payload is not an array.
+ *   - `empty`: an array with nothing in it.
+ * Anything else is `ok`. Nothing about the walk, the caps or the timeouts changes here.
+ */
+type LocationGroupsOutcome =
+  | { groups: RadarLocationGroup[]; reason: "ok" }
+  | { groups: null; reason: "no-rpc" | "rpc-error" | "not-array" | "empty" };
+
+const RADAR_LOCATION_GROUPS_FN = 'radar_location_groups';
+
+async function fetchLocationGroups(supabase: any): Promise<LocationGroupsOutcome> {
   // A client without .rpc (older supabase-js, or a test double) must fall through to the paged read
   // rather than throw: this function's contract is that the paged path still works before the
   // function is applied, and an unconditional call makes that promise unreachable.
-  if (typeof supabase?.rpc !== 'function') return null;
-  const { data, error } = await supabase.rpc('radar_location_groups');
-  if (error || !Array.isArray(data) || data.length === 0) return null;
+  if (typeof supabase?.rpc !== 'function') {
+    console.log(
+      `radar aggregate: location groups unavailable (reason=no-rpc, fn=${RADAR_LOCATION_GROUPS_FN}): the client has no .rpc, so the grouped read cannot be called`,
+    );
+    return { groups: null, reason: 'no-rpc' };
+  }
+  const { data, error } = await supabase.rpc(RADAR_LOCATION_GROUPS_FN);
+  if (error) {
+    // The code and the message, not just "an error": a missing function (PGRST202), a permission denial and a
+    // statement timeout are three different fixes and they arrive here as the same falsy `error` object.
+    console.log(
+      `radar aggregate: location groups unavailable (reason=rpc-error, fn=${RADAR_LOCATION_GROUPS_FN}): code=${(error as any)?.code ?? 'none'} message=${(error as any)?.message ?? String(error)}`,
+    );
+    return { groups: null, reason: 'rpc-error' };
+  }
+  if (!Array.isArray(data)) {
+    console.log(
+      `radar aggregate: location groups unavailable (reason=not-array, fn=${RADAR_LOCATION_GROUPS_FN}): the RPC answered without an error and the payload is ${data === null ? 'null' : typeof data}`,
+    );
+    return { groups: null, reason: 'not-array' };
+  }
+  if (data.length === 0) {
+    console.log(
+      `radar aggregate: location groups unavailable (reason=empty, fn=${RADAR_LOCATION_GROUPS_FN}): the RPC answered with an empty array, so there are no groups to count`,
+    );
+    return { groups: null, reason: 'empty' };
+  }
   // The applied function returns total_count and verified_count. Reading `total`/`verified` here summed
   // zeros, the builder produced an empty aggregate, and the refresh failed every fire on 12 Dec while the
   // site kept serving a payload hours old. Accept either name so a rename on either side cannot do this
@@ -109,43 +156,57 @@ async function fetchLocationGroups(supabase: any): Promise<RadarLocationGroup[] 
     // One line in the job log beats a 14-second silent zero: name the keys the function actually sent.
     console.log(`radar aggregate: grouped unit missing counts, keys=${Object.keys(missing).join(',')}`);
   }
-  return data.map((g: any) => ({
-    location: g.location ?? null,
-    country_code: g.country_code ?? null,
-    remote_scope: g.remote_scope ?? null,
-    remote_eligibility: g.remote_eligibility ?? null,
-    total: Number(g.total_count ?? g.total) || 0,
-    verified: Number(g.verified_count ?? g.verified) || 0,
-  }));
+  return {
+    groups: data.map((g: any) => ({
+      location: g.location ?? null,
+      country_code: g.country_code ?? null,
+      remote_scope: g.remote_scope ?? null,
+      remote_eligibility: g.remote_eligibility ?? null,
+      total: Number(g.total_count ?? g.total) || 0,
+      verified: Number(g.verified_count ?? g.verified) || 0,
+    })),
+    reason: 'ok',
+  };
+}
+
+/**
+ * Whether the refresh has anything to do (26 Dec 2026).
+ *
+ * `public.radar_location_groups()` is an unbounded count over every active row of `public.jobs`, grouped over
+ * free-text location. Measured over the 57 hours since stats_reset on 24 Dec 00:40Z: 163 calls, 3,039.2 s of
+ * execution, mean 18.6 s, max 78.4 s, and 93% of the calls are CI rather than readers. Most of those rebuilds
+ * cannot change anything: `dataAsOf` is the finish of the newest completed ingest and it cannot move until an
+ * ingest finishes, so a rebuild that finds the same finish as the stored row produces the same counts.
+ *
+ * The rule, and it is deliberately conservative - every branch that cannot PROVE the data is unchanged rebuilds:
+ *   - no stored row, no `dataAsOf`, or an unparsable stamp on either side: rebuild;
+ *   - no completed ingest at all: rebuild, because nothing shows the row is current;
+ *   - the stored `dataAsOf` is at or after the newest finish: skip.
+ *
+ * A wrong "skip" serves counts that are stale by one ingest, and the row's own `computedAt` still moves on the next
+ * fire, so the cost of being conservative here is one aggregate; the cost of being wrong the other way is a radar
+ * that quietly stops advancing.
+ */
+export function radarRefreshNeeded(args: {
+  hasRow: boolean;
+  cachedDataAsOf: string | null | undefined;
+  newestIngestFinishedAt: string | null | undefined;
+}): boolean {
+  if (!args.hasRow) return true;
+  const cachedAt = Date.parse(String(args.cachedDataAsOf ?? ''));
+  const ingestAt = Date.parse(String(args.newestIngestFinishedAt ?? ''));
+  if (!Number.isFinite(cachedAt) || !Number.isFinite(ingestAt)) return true;
+  return ingestAt > cachedAt;
 }
 
 export async function buildRadarPayload(supabase: any): Promise<any> {
     // 1. Latest ingest_run metadata (for the as-of time) and the corpus, grouped in the database when the
     // grouping function is deployed and read in keyed pages otherwise.
-    const [runRes, groups] = await Promise.all([
-      supabase
-        .from('ingest_runs')
-        .select('finished_at, total_active, total_verified')
-        // The newest COMPLETED ingest. Rows are written when a shard finishes (scripts/ingest.ts:1617), so
-        // started_at and finished_at diverge whenever a long run starts before a short one and ends after it;
-        // ordering by started_at records the older instant and the site claims to be fresher than its data.
-        // nullsFirst: false is load-bearing, not style: Postgres sorts NULLs first on DESC, so without it a
-        // row still in flight (finished_at null) becomes the "newest completed" ingest.
-        //
-        // The status filter is the other half of "completed", and it is the half that failed on 14 Dec.
-        // close_stale_ingest_runs (scripts/scraper/run_ingestion.py) marks a row a killed process left open as
-        // "interrupted" and writes finished_at = now, so a reaper stamp - hours after the last real finish - became
-        // the newest finished_at and the site claimed 13:38:43Z of data when the last ingest to complete had
-        // finished at 07:58:51Z. Stale data advertising itself as fresh is worse than stale data. This is the same
-        // definition the health check already uses for its own "newest completed" (scripts/check-source-health.ts:
-        // success or warning), so the two cannot disagree about what a finish is.
-        .in('status', ['success', 'warning'])
-        .order('finished_at', { ascending: false, nullsFirst: false })
-        .limit(1)
-        .maybeSingle(),
+    const [latestRun, locationGroups] = await Promise.all([
+      newestCompletedIngest(supabase),
       fetchLocationGroups(supabase),
     ]);
-    const latestRun = runRes?.data;
+    const groups = locationGroups.groups;
 
     // 2. One unit per group when the database grouped for us, one unit per job on the paged fallback.
     type RadarUnit = {
@@ -297,7 +358,13 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
       }
     });
 
-    console.log(`radar aggregate: read path=${path} units=${units.length} active=${totalActive}`);
+    // The fallback's own line says why it is the fallback (26 Dec 2026): without it the only evidence that the grouped
+    // read did not run is the absence of a call in pg_stat_statements, which is not something a run log can show.
+    console.log(
+      path === 'groups'
+        ? `radar aggregate: read path=${path} units=${units.length} active=${totalActive}`
+        : `radar aggregate: read path=${path} units=${units.length} active=${totalActive} reason=${locationGroups.reason}`,
+    );
     // Two stamps, two different questions. `dataAsOf` is how fresh the DATA is: the finish of the newest
     // completed ingest, which cannot move until an ingest finishes. `computedAt` is how fresh this BUILD is:
     // the stored row is rebuilt on read once it ages past fifteen minutes, and without this field a working

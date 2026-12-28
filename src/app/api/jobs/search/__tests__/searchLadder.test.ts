@@ -304,7 +304,11 @@ describe("the occupation fields ride on the response, with jobs still first", ()
     const body = await (await getGuest("category=engineering&page=1&pageSize=10&sortBy=newest")).json();
     expect(Object.keys(body)[0]).toBe("jobs");
     expect(body.occupationFacets).toBeTruthy();
-    expect(body.jobs[0].occupation).toMatchObject({ code: expect.anything() });
+    // Every row, not the first one. This cell's own title is "every row gains occupation", and a page whose first row
+    // carries an occupation while the rest do not would pass a jobs[0] assertion - the assertion was narrower than the
+    // claim it was written for. The flag-OFF sibling below already reads every row; this is the same shape.
+    expect(body.jobs.length).toBeGreaterThan(1);
+    for (const j of body.jobs) expect(j.occupation).toMatchObject({ code: expect.anything() });
   });
 
   it("flag OFF: no facets, no occupation on a row - the payload is what it always was", async () => {
@@ -346,8 +350,15 @@ describe("the salary floor never relaxes itself (owner, 13 Dec)", () => {
   });
 
   it("belowFloor=1 without a floor changes nothing: there is nothing to lift", async () => {
-    const body = await (await getGuest("belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest")).json();
-    expect(body.jobs.every((j: any) => j.tierProvenance?.relaxations?.includes("salary") !== true)).toBe(true);
+    const res = await getGuest("belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest");
+    const body = await res.json();
+    // Provenance asserted, not inferred from an absence: `?.relaxations?.includes("salary") !== true` was true when the
+    // field was missing entirely, so a page that stopped carrying provenance at all passed this cell (28 Dec). The
+    // strict row's own shape is the assertion, the same one the sibling cell above uses.
+    for (const j of body.jobs) expect(j.tierProvenance, `row ${j.id}`).toEqual({ tier: 0, relaxations: [] });
+    // And nothing was lifted, said the way the page says it: no rung in the body, none in the header.
+    expect(body.relaxed).toBeUndefined();
+    expect(res.headers.get("x-cm-relaxed")).toBeNull();
   });
 });
 

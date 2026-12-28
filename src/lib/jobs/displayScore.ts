@@ -7,6 +7,7 @@ import { boostBelow80, displaySumScore } from "@/lib/matcher/scoring";
 
 export { boostBelow80 };
 import { normalizeSkillList } from "./skillKey";
+import { SHARE_KEYS } from "./shareKeys";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
 
 /**
@@ -157,7 +158,7 @@ export interface MatchBreakdown {
    * Owner, 21 Dec (option (a)): the card draws its bars from these, so the bars add up to the number above them and a
    * reader can check the arithmetic. Absent on a row served before this shape, and on a row with no number.
    */
-  shares?: { skills: number; experience: number; seniority: number; industry: number };
+  shares?: { skills: number; experience: number; seniority: number; industry: number; /** Points the title earned; only on a row that has them. */ role?: number };
   /** Parts whose share is the scorer's credit for a part the posting does not state, rather than a measurement. */
   credited?: Partial<Record<"skills" | "experience" | "seniority" | "industry", true>>;
   /**
@@ -170,13 +171,15 @@ export interface MatchBreakdown {
 // The four tile maxima, from SCORE_PART_MAX in recommendations.ts.
 const BREAKDOWN_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, recency: 5 } as const;
 
-const SHARE_KEYS = ["skills", "experience", "seniority", "industry"] as const;
+// The key list lives in its own module: a client component importing it from here would drag the ranking and resume
+// graph into the browser bundle, and the allow-list boundary cell says so. Re-exported for the server-side callers.
+export { SHARE_KEYS, SHARE_LABELS } from "./shareKeys";
 /**
  * The per-part shares as whole numbers that add up to `total`: floor each, then hand the leftover points to the parts
  * with the largest remainders. Rounding each part on its own would leave the bars a point away from the number, which
  * is the one thing these bars exist to prevent.
  */
-function wholeShares(raw: Partial<Record<(typeof SHARE_KEYS)[number], number>>, total: number): Record<(typeof SHARE_KEYS)[number], number> {
+function wholeShares(raw: Partial<Record<(typeof SHARE_KEYS)[number], number>>, total: number): NonNullable<MatchBreakdown["shares"]> {
   const values = SHARE_KEYS.map((k) => Math.max(0, raw[k] ?? 0));
   const floored = values.map((v) => Math.floor(v));
   let leftover = total - floored.reduce((n, v) => n + v, 0);
@@ -186,7 +189,7 @@ function wholeShares(raw: Partial<Record<(typeof SHARE_KEYS)[number], number>>, 
     floored[i] += 1;
     leftover -= 1;
   }
-  return { skills: floored[0], experience: floored[1], seniority: floored[2], industry: floored[3] };
+  return { skills: floored[0], experience: floored[1], seniority: floored[2], industry: floored[3], ...(raw.role ? { role: floored[4] } : {}) };
 }
 
 /**

@@ -1,7 +1,8 @@
 /**
  * scripts/test-ingest-source-claims.ts
  *
- * The claim functions, run for real: supabase/migrations/20261224d_ingest_source_claims.sql in an in-process Postgres
+ * The claim functions, run for real: supabase/migrations/20261224d_ingest_source_claims.sql followed by
+ * supabase/migrations/20261227q_ingest_claims_ttl9000_statement_time.sql in an in-process Postgres
  * (PGlite). The properties that matter are all about who wins, so reading the SQL could not settle them:
  *
  *   1. two runs claiming the same board at the same time: the first gets it, the second does not;
@@ -15,9 +16,12 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { claimSources, releaseSources, sourceClaimsEnabled } from "./ingest/sourceClaims";
+import { claimSources, releaseSources, sourceClaimsEnabled, recordClaimsDegraded, CLAIMS_DEGRADED_JOB_TYPE } from "./ingest/sourceClaims";
 
-const sql = readFileSync("supabase/migrations/20261224d_ingest_source_claims.sql", "utf8");
+const sql = [
+  readFileSync("supabase/migrations/20261224d_ingest_source_claims.sql", "utf8"),
+  readFileSync("supabase/migrations/20261227q_ingest_claims_ttl9000_statement_time.sql", "utf8"),
+].join("\n");
 
 async function main() {
   const db = new PGlite();
@@ -32,6 +36,8 @@ async function main() {
     Number(((await db.query("select public.ingest_release_sources($1::text[], $2) as n", [ids, run])).rows[0] as { n: number }).n);
   const row = async (id: string) =>
     (await db.query("select * from public.ingest_source_claims where source_id = $1", [id])).rows[0] as any;
+
+  await db.exec("begin");
 
   // 1. The first claimer wins; the second gets nothing.
   assert.deepStrictEqual(await claim(["greenhouse:airbnb", "greenhouse:figma"], "run-ts", "ts"), ["greenhouse:airbnb", "greenhouse:figma"]);
@@ -63,8 +69,17 @@ async function main() {
   const short = await row("greenhouse:vercel");
   assert.ok(new Date(short.expires_at).getTime() - new Date(short.claimed_at).getTime() >= 59_000, "ttl is floored at 60 s");
 
+  // A null ttl falls back to the migration's 9000 s default (20261227q).
+  await release(["greenhouse:vercel"], "run-short");
+  await db.query("select * from public.ingest_claim_sources(array['greenhouse:vercel'], 'run-default', 'ts', null)");
+  const def = await row("greenhouse:vercel");
+  const defaultTtlS = (new Date(def.expires_at).getTime() - new Date(def.claimed_at).getTime()) / 1000;
+  assert.ok(Math.abs(defaultTtlS - 9000) <= 1, `default ttl is 9000 s (got ${defaultTtlS} s)`);
+
   // Blank ids are refused rather than stored.
   assert.deepStrictEqual(await claim(["", "   "], "run-blank", "ts"), []);
+
+  await db.exec("commit");
 
   await db.close();
 
@@ -131,6 +146,42 @@ async function main() {
 
   assert.strictEqual(sourceClaimsEnabled({}), false, "off by default");
   assert.strictEqual(sourceClaimsEnabled({ INGEST_SOURCE_CLAIMS: "true" }), true);
+
+  // The degradation record: a degraded claim looks like a healthy run from the outside, so it has to leave something
+  // durable. The row is what the health read counts by job_type; the run-row note is the second surface.
+  let inserted: Record<string, unknown> | null = null;
+  const captured = await recordClaimsDegraded(
+    {
+      from: (table: string) => ({
+        insert: async (row: Record<string, unknown>) => {
+          assert.strictEqual(table, "cron_run_logs", "the degradation goes where the health read looks");
+          inserted = row;
+          return { error: null };
+        },
+      }),
+    },
+    { runId: "ts-run-degraded", boards: 1400, reason: "connection reset" }
+  );
+  assert.strictEqual(captured, true, "a landed row is reported as landed");
+  assert.strictEqual((inserted as any)?.job_type, CLAIMS_DEGRADED_JOB_TYPE);
+  assert.strictEqual((inserted as any)?.status, "failed", "a degradation is a failed row, not a success with a note");
+  assert.ok(String((inserted as any)?.error_message).includes("1400 board(s) fetched unclaimed"));
+  assert.deepStrictEqual((inserted as any)?.metadata, { lane: "ts", run_id: "ts-run-degraded", boards: 1400 });
+
+  const writeFailed = await recordClaimsDegraded(
+    { from: () => ({ insert: async () => ({ error: { message: "permission denied" } }) }) },
+    { runId: "ts-run-2", boards: 3, reason: "boom" }
+  );
+  assert.strictEqual(writeFailed, false, "a rejected insert is reported, not thrown");
+
+  const noClient = await recordClaimsDegraded(null, { runId: "ts-run-3", boards: 1, reason: "no client" });
+  assert.strictEqual(noClient, false, "no client is not an exception");
+
+  const threw = await recordClaimsDegraded(
+    { from: () => ({ insert: async () => { throw new Error("network down"); } }) },
+    { runId: "ts-run-4", boards: 1, reason: "boom" }
+  );
+  assert.strictEqual(threw, false, "recording a degradation must never become one");
 
   console.log("ingest source claims test: all passed");
 }

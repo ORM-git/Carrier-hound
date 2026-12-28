@@ -164,24 +164,18 @@ describe("/api/jobs/search with saved skill exclusions", () => {
 // filter does not need it. Measured live: excluding ["Python"] returned the same 25 ids as no exclusion, three of
 // them carrying Python.
 describe("exclusions apply in memory with the RPC flag off", () => {
-  it("filters when the variable is unset, and answers rather than 500", async () => {
+  it("does not filter when the variable is unset, and answers rather than 500", async () => {
     const previous = process.env.CM_EXCLUDED_SKILLS_KEYS;
     delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     try {
-      // 26 Dec 2026: the variable ships ON (SHIP_ON_FLAGS), so unset means the filter runs. Until today this cell
-      // asserted the opposite - "the answer is unchanged" - which was the honest state while the gate stood in for the
-      // unidentified 14/15 Dec throw. That throw does not reproduce on this tree in any of the shapes
-      // excludedSkillsKeysFlag.test.ts:5-8 records, so the cell now asserts what the code does: the excluded rows are
-      // gone, the page is refilled from further down the same ordered set, and the answer is a 200.
+      // 27 Dec 2026: the rule is strict_one again, so unset means OFF and the param filters nothing. This cell read the
+      // other way for a day - from 26 Dec, when the variable shipped ON - and that day is the reason it is written this
+      // way now: ON-when-unset put a filter nobody had decided on in front of every reader, and a guest passing
+      // excludedSkills lost 5 of 25 rows on the served build. The failure this cell guards is the param silently
+      // filtering while the variable says nothing, so the answer must be the plain page, still a 200, still no RPC.
       const plain = await body(req(""));
       const excluded = await body(req(exclusion(["Java"])));
-      const javaIds = new Set(state.tables.jobs.filter((r: any) => r.skills.includes("Java")).map((r: any) => r.id));
-      const got = excluded.jobs.map((j: any) => j.id);
-      expect(got.some((id: string) => javaIds.has(id))).toBe(false);
-      expect(got).not.toEqual(plain.jobs.map((j: any) => j.id));
-      // Refilled from further down the same stream, so it is still a full page and still has a next one.
-      expect(excluded.jobs.length).toBe(25);
-      expect(excluded.nextCursor).not.toBeNull();
+      expect(excluded.jobs.map((j: any) => j.id)).toEqual(plain.jobs.map((j: any) => j.id));
       expect(state.rpcCalls).toEqual([]);
     } finally {
       if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_KEYS;

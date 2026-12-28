@@ -86,6 +86,15 @@ describe("the discount sheet for a reader who already holds a plan", () => {
     expect(container.querySelector('[data-testid="pricing-try-luck"]')).toBeNull();
   });
 
+  /* Row 239. The cell above stays green without openChoice's own refusal, because the flow never starts for a subscriber.
+     This asks for the sheet directly, by the event that the page's "Try your luck" entry sends, so it reds on that
+     refusal alone. */
+  it("refuses a direct request for the sheet from a subscriber", async () => {
+    await mount("monthly");
+    act(() => { document.dispatchEvent(new CustomEvent("cm:try-luck")); });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+  });
+
   it("still opens for a reader with no plan, so the gate is the plan and not the page", async () => {
     await mount(null);
     expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");

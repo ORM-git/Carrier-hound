@@ -977,7 +977,7 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
   }
 
   if (userId && userId !== "local-user" && updatedPrefs.onboardingCompleted) {
-    await markAccountOnboardingCompleted(supabase, userId);
+    await markAccountOnboardingCompleted(supabase, userId, undefined, updatedPrefs.roles);
   }
 }
 

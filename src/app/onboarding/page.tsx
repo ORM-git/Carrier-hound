@@ -18,6 +18,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
+import { markOnboardingReplaced, replacedByFeed } from "@/lib/auth/onboardingReplaced";
 import OnboardingStep1 from "@/components/onboarding/OnboardingStep1";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import OnboardingStep2, { ResumeParseSummary } from "@/components/onboarding/OnboardingStep2";
@@ -25,8 +26,11 @@ import { setFirstJobsMarker } from "@/components/onboarding/onboardingMarkers";
 import { isOnboardingActive, isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { normalizeUserCountries } from "@/lib/countries";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
-import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
+import { fetchOnboardingResumePresence } from "@/lib/resume/presence";
+import { decideStoredResumeStep } from "@/lib/resume/presenceRules";
 import { getCandidateProfile } from "@/lib/resume/storage";
+import { DEMO_CATEGORY_COOKIE, DEMO_DEFAULT_CATEGORY, readCookieValue, writeDemoCategoryCookie } from "@/lib/demo/demoCategoryCookie";
+import { categoryForRoles } from "@/lib/demo/categoryFromRole";
 
 /**
  * How long Finish waits for the preferences save before it stops waiting. The answers are usually already saved by the
@@ -35,6 +39,12 @@ import { getCandidateProfile } from "@/lib/resume/storage";
  * navigation, no error and no way forward for 45s).
  */
 const FINISH_SAVE_BOUND_MS = 8000;
+
+/** How long the account check may take before the reader gets a way on. The value /start uses, for the same reads. */
+const CHECK_DEADLINE_MS = 15000;
+
+/** Set when this tab went to the sign-in page from here. If it comes back with no session, a second trip is a loop. */
+const SIGN_IN_SENT_KEY = "cm_onb_signin_sent";
 
 /** Resolves with `work`, or rejects with `message` once `ms` has passed. The timer is cleared in the same scope. */
 async function awaitWithBound<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
@@ -67,6 +77,7 @@ function OnboardingPageInner() {
 
   const mode = searchParams.get("mode") || searchParams.get("edit");
   const isEditMode = mode === "edit" || mode === "true";
+  const paymentFollowsSetup = !isEditMode && /^\/pricing(?:[?#]|$)/.test(next);
   // Owner, 12 Dec 2026: "Resume ko mandatory kardo". The resume is required for every onboarding arrival now, not
   // only the demo funnel's paid path that first asked for it: the feed and the match score are built from it, so an
   // account without one has nothing to be shown. Edit mode stays exempt - a reader editing saved preferences is not
@@ -82,6 +93,9 @@ function OnboardingPageInner() {
   const [userId, setUserId] = useState<string | undefined>(undefined);
   const [authToken, setAuthToken] = useState<string | undefined>(undefined);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  // The check threw, ran out of time, or came back from sign-in with no session. The reader gets a screen with buttons.
+  const [checkFailed, setCheckFailed] = useState(false);
+  const signInHref = `/login?returnTo=${encodeURIComponent(rawNext ? `/onboarding?next=${encodeURIComponent(rawNext)}` : "/onboarding")}`;
   const [isSaving, setIsSaving] = useState(false);
   const [processingError, setProcessingError] = useState<string | null>(null);
 
@@ -147,11 +161,23 @@ function OnboardingPageInner() {
   // Auth gate & existing preferences check
   useEffect(() => {
     let isMounted = true;
+    // A read that never answers does not throw, so only a timer can end the load screen for it.
+    const deadline = setTimeout(() => setCheckFailed(true), CHECK_DEADLINE_MS);
+    let refused = false;
+    // A new document, not a route change. When the server still accepts the session it sends /login back to this
+    // address, and a route change to the page that is already open does nothing: the load screen stayed for ever.
+    const goToSignIn = () => {
+      if (window.sessionStorage.getItem(SIGN_IN_SENT_KEY)) {
+        setCheckFailed(true);
+        return;
+      }
+      window.sessionStorage.setItem(SIGN_IN_SENT_KEY, "1");
+      hardNavigate(signInHref);
+    };
     getAuthUser().then(async (user) => {
       if (!isMounted) return;
       if (!user) {
-        const returnUrl = rawNext ? `/onboarding?next=${encodeURIComponent(rawNext)}` : "/onboarding";
-        router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`);
+        goToSignIn();
         return;
       }
 
@@ -162,32 +188,48 @@ function OnboardingPageInner() {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.access_token) {
           setAuthToken(session.access_token);
+          // Row 417: the user above can come from this device alone, so a session that the server had ended opened the
+          // questions and Finish refused them. The token is passed in, so this takes no lock and holds no read below;
+          // a slow or failed answer changes nothing, only a refusal does.
+          void (async () => {
+            const { error } = await supabase.auth.getUser(session.access_token);
+            if (!isMounted || !(error?.status === 401 || error?.status === 403 || error?.name === "AuthSessionMissingError")) return;
+            refused = true;
+            goToSignIn();
+          })().catch(() => {});
         }
 
         const isCompleted = await checkAccountOnboardingCompleted(supabase, user.id, { readTombstones: false });
-        // A finished profile with no readable resume is sent here by the feed gate, so it must not be bounced straight
-        // back to /jobs - that circle is what the feed gate's own comment calls out. The resume step is the screen the
-        // reader actually needs; both doors are read because either one can hold the resume the scorer uses.
-        if (isCompleted && !isEditMode) {
-          const [candidate, presence] = await Promise.all([
-            getCandidateProfile(user.id).catch(() => null),
-            fetchOnboardingResumePresence(user.id).catch(() => null),
-          ]);
-          const resumeReady = resumeStateFrom(Boolean(candidate?.confirmedAt), presence) === "confirmed";
-          if (!isOnboardingActive() || resumeReady) {
-            router.replace(next);
-            return;
-          }
-          // The reader has a file on record, so the step opens on it instead of asking for a second upload: the
-          // filename is the stored object's own name, and the parse state is what the stored row says.
-          if (presence?.hasUpload && presence.storagePath) {
-            const name = presence.storagePath.split("/").pop() || "Your resume";
-            setSavedResumeName(name);
-            setSavedResumeParse(presence.usable ? { status: "parsed" } : { status: "failed", reason: "parse_error" });
-          }
-        } else if (!isOnboardingActive()) {
+        // Both resume stores, read for EVERY account and not only a completed one (row 405, 26 Dec 2026). They used to
+        // be read inside the completed branch below, so an account that owns a parsed, confirmed resume but does not read
+        // as completed was asked to upload the resume it already had. The prefill was gated on a verdict about a
+        // different question (should this reader be bounced to /jobs), and a reader in the broken shape is exactly the one
+        // who has to stay. The two doors are read because either one can hold the resume the scorer uses.
+        const [resumeCandidate, resumePresence] = await Promise.all([
+          getCandidateProfile(user.id).catch(() => null),
+          fetchOnboardingResumePresence(user.id).catch(() => null),
+        ]);
+        if (refused) return;
+        // Whether to bounce and whether to open on the stored file are one decision, exported so it can be tested
+        // without mounting this page (row 405; see decideStoredResumeStep).
+        const storedResume = decideStoredResumeStep({
+          isCompleted,
+          isEditMode: Boolean(isEditMode),
+          onboardingActive: isOnboardingActive(),
+          candidateConfirmed: Boolean(resumeCandidate?.confirmedAt),
+          presence: resumePresence,
+        });
+        if (storedResume.bounceToFeed) {
+          if (isCompleted && replacedByFeed(next)) markOnboardingReplaced();
           router.replace(next);
           return;
+        }
+        // The reader has a file on record, so the step opens on it instead of asking for a second upload: the filename is
+        // the stored object's own name, and the parse state is what the stored row says. This runs for every reader who
+        // reaches the step, completed or not - that is the whole of row 405.
+        if (storedResume.prefill) {
+          setSavedResumeName(storedResume.prefill.name);
+          setSavedResumeParse(storedResume.prefill.parse);
         }
 
         // Prefill every saved value for ANY user with saved preferences (partial, completed or
@@ -229,16 +271,21 @@ function OnboardingPageInner() {
       } catch (err) {
         console.warn("Could not load initial onboarding preferences:", err);
       } finally {
-        if (isMounted) {
+        if (isMounted && !refused) {
+          window.sessionStorage.removeItem(SIGN_IN_SENT_KEY);
           setCheckingAuth(false);
         }
       }
+    }).catch((err) => {
+      console.warn("Could not check the account on onboarding:", err);
+      if (isMounted) setCheckFailed(true);
     });
 
     return () => {
       isMounted = false;
+      clearTimeout(deadline);
     };
-  }, [router, rawNext, next, isEditMode]);
+  }, [router, signInHref, next, isEditMode]);
 
   // Logout handler
   const handleLogout = async () => {
@@ -295,7 +342,10 @@ function OnboardingPageInner() {
 
   const savePreferencesOnce = (): Promise<void> => {
     const payload = buildPreferencePayload();
-    const signature = JSON.stringify(payload);
+    // On the way to payment this request is also the completion marker (see paymentFollowsSetup above), so the flag
+    // travels in the body and in the memo signature: the two kinds of save are never confused for one another.
+    const body = { ...payload, complete: paymentFollowsSetup };
+    const signature = JSON.stringify(body);
     if (prefSaveRef.current?.signature === signature) return prefSaveRef.current.promise;
 
     const promise = (async () => {
@@ -312,8 +362,8 @@ function OnboardingPageInner() {
               "Content-Type": "application/json",
               Authorization: `Bearer ${authToken}`,
             },
-            // The answers are saved here; completion is sent by the Finish click, not by this save.
-            body: JSON.stringify({ ...payload, complete: false }),
+            // Before payment, the Finish request must confirm the server committed setup.
+            body: JSON.stringify(body),
           });
         } catch {
           // Network failure only: fall back to client session persistence below
@@ -330,6 +380,10 @@ function OnboardingPageInner() {
           }
           serverPreferences = data.preferences as UserPreferences;
         }
+      }
+
+      if (paymentFollowsSetup && !serverPreferences?.onboardingCompleted) {
+        throw new Error("We couldn't confirm your preferences were saved. Your answers are kept - try again.");
       }
 
       if (serverPreferences) {
@@ -384,11 +438,11 @@ function OnboardingPageInner() {
   // resume on file, because the server marks onboarding complete on this call and a reader who abandons step 2
   // without a resume must not be marked done. Changing an answer starts a fresh save.
   useEffect(() => {
-    if (currentStep !== 2 || !userId) return;
+    if (currentStep !== 2 || !userId || paymentFollowsSetup) return;
     if (resumeRequired && !savedResumeName && !savedResumeFile && !savedResumeParse) return;
     savePreferencesOnce().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStep, userId, resumeRequired, savedResumeName, savedResumeFile, savedResumeParse, roles, employmentTypes, country, countryCode, workAuth, openToRemote, remoteTouched]);
+  }, [currentStep, userId, resumeRequired, savedResumeName, savedResumeFile, savedResumeParse, roles, employmentTypes, country, countryCode, workAuth, openToRemote, remoteTouched, paymentFollowsSetup]);
 
   // Finish: reuse the save that is already in flight or settled, then navigate with nothing in between.
   const handleFinishOnboarding = async () => {
@@ -445,10 +499,14 @@ function OnboardingPageInner() {
       // and the marker write finishes behind them. Awaiting it here is what once left a finished reader watching
       // a dead button for 25s when the write was slow. A failure still surfaces exactly as before - a log line
       // and a PostHog event - it just no longer holds the page.
-      void markAccountOnboardingCompleted(createClient(), userId).catch((err) => {
-        console.error("[onboarding] completion marker failed after Finish", err);
-        phCapture("onboarding_completion_marker_failed");
-      });
+      // The payment handoff already committed the marker through the awaited server request, so it is only the
+      // ordinary path that still writes it here.
+      if (!paymentFollowsSetup) {
+        void markAccountOnboardingCompleted(createClient(), userId).catch((err) => {
+          console.error("[onboarding] completion marker failed after Finish", err);
+          phCapture("onboarding_completion_marker_failed");
+        });
+      }
 
       // First-run only: publish account-scoped first-Jobs marker on successful accepted save!
       if (!isEditMode) {
@@ -463,6 +521,17 @@ function OnboardingPageInner() {
           : "Preferences saved! Showing recommended jobs for your profile."
       );
 
+      // Row 406 (26 Dec 2026): the feed's category has one durable home, `cm_demo_category`, and one writer, the demo's
+      // category step - which this funnel never reaches. Sign-in goes to /pricing, then /onboarding, then /jobs, and by
+      // then the account is completed, so the gate that sends an unpaid, not-onboarded reader to the category step never
+      // fires. The reader landed on Category All with no parameter and nothing saying a choice was lost. So the handoff
+      // records one: the category their own step-1 role implies, or the product's stated default when it implies none.
+      // Only when the cookie is absent, so a reader who picked on the step keeps that pick. At Finish and not on arrival:
+      // a new account has no role until step 1 is answered, so an earlier write is always the default.
+      if (!readCookieValue(document.cookie, DEMO_CATEGORY_COOKIE)) {
+        writeDemoCategoryCookie(categoryForRoles(roles) ?? DEMO_DEFAULT_CATEGORY);
+      }
+
       /* Straight to the feed, by replacing the document rather than by a client-side route change. A soft navigation
          only commits once the destination's RSC payload arrives; on a stalled network it does not fail and does not
          time out, it leaves the reader here with the button already disabled - measured live 18 Dec 2026 on a
@@ -476,6 +545,35 @@ function OnboardingPageInner() {
       setIsSaving(false);
     }
   };
+
+  if (checkingAuth && checkFailed) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4">
+        <div role="alert" className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-sm space-y-4 text-center">
+          <h1 className="text-lg font-bold text-zinc-900">We couldn&apos;t check your account</h1>
+          <p className="text-sm leading-relaxed text-zinc-600">
+            Your session may have ended, or the connection is slow. Sign in again, or try this page again.
+          </p>
+          <div className="flex flex-col gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => hardNavigate(signInHref)}
+              className="min-h-[44px] px-5 rounded-full text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white transition"
+            >
+              Sign in again
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="min-h-[44px] px-5 rounded-full text-sm font-semibold text-zinc-600 hover:text-zinc-900 transition"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (checkingAuth) {
     // Same load screen as the sign-in hand-off, so the chain reads as one app (owner, 14 Dec: "After signin - load

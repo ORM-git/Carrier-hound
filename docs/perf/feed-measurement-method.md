@@ -24,18 +24,18 @@ is the reason itself - then confirm it on the page by `data-testid`, never by wo
 | `deadline-fallback`  | `feed-degraded-deadline` | **deadline-fallback** - the request bound fired; newest rows corpus-wide, scored  |
 | `scores-unavailable` | `feed-degraded-scores`   | **scores-unavailable** - the reader's rows, served without a computed score        |
 | `preview-fallback`   | `feed-degraded-preview`  | **preview-fallback** - the search could not be answered; a general recent list     |
-| `pool-timeout`       | `feed-degraded-pool`     | **pool-timeout** - the pool read capped; the ladder answered, the filters kept     |
+| `pool-timeout`       | none since row 270       | **pool-timeout** - the pool read capped; ranked by score or saved role, the filters kept |
 
 `FeedDegradedNotice.tsx` renders four reason sentences (`deadline-fallback` line 56,
-`scores-unavailable` 80, `preview-fallback` 103, `pool-timeout` 124 on `4661b190b`) plus a default
-one, and they are copy: copy changes. A lane matched one of those sentences, classified a
+`scores-unavailable` 80, `preview-fallback` 103, `pool-timeout` 124 on `4661b190b`; the last was
+deleted on 27 Dec, when that page became ranked) plus a default one, and they are copy: copy changes. A lane matched one of those sentences, classified a
 `pool-timeout` page as healthy, and reported a scoring collapse that did not exist. The testid is the
 stable signal.
 
 Two traps this table exists to close:
 
 - **A missing testid is not ranked.** The route also answers `pool-timeout-fallback`,
-  `pool-timeout-empty` and `continuation-timeout`, and the component has no testid for any of them:
+  `pool-timeout-empty` and `continuation-timeout`, and `pool-timeout` since row 270, and the component has no testid for any of them:
   those pages fall through to the default sentence. So a page carrying none of the four testids while
   `x-cm-degraded` is set is a degraded page whose shape the component does not name, and the header is
   the only thing that says so.

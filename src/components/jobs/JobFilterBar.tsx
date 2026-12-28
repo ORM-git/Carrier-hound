@@ -234,6 +234,12 @@ export default function JobFilterBar({
     }
   };
 
+  // Row 120: the saved floor can arrive while Min Salary is open. The draft was copied before it, so the control read
+  // "Any salary" and Confirm wrote that over the saved floor. A floor the reader already picked in the draft stays.
+  useEffect(() => {
+    setDraftFilters((prev) => (prev.salaryMin || !filters.salaryMin ? prev : { ...prev, salaryMin: filters.salaryMin }));
+  }, [filters.salaryMin]);
+
   const handleClosePopover = useCallback(() => {
     const prev = activePopover;
     setActivePopover(null);

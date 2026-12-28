@@ -364,7 +364,7 @@ async function runOnboardingSuite() {
   console.log("Test 2: Verifying markAccountOnboardingCompleted persistence...");
 
   const timestamp = "2026-11-14T12:00:00.000Z";
-  await markAccountOnboardingCompleted(mockClient as any, "user-mark-test", timestamp);
+  await markAccountOnboardingCompleted(mockClient as any, "user-mark-test", timestamp, ["PM"]);
 
   const markedProfile = dbState.profiles.get("user-mark-test");
   assert.strictEqual(
@@ -1067,7 +1067,7 @@ async function runOnboardingSuite() {
     user_preferences: new Map(),
   });
 
-  await markAccountOnboardingCompleted(mockCacheSupabase as any, cacheUserId);
+  await markAccountOnboardingCompleted(mockCacheSupabase as any, cacheUserId, undefined, ["PM"]);
 
   assert.strictEqual(
     readSwr(dashboardKey),

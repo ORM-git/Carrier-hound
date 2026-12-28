@@ -34,6 +34,7 @@ import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
 import { blocksTheRun } from './utils/robotsRequest';
+import { clampPostingDate } from './utils/postingDate';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -171,6 +172,8 @@ interface StoredRow {
   title: string;
   /** The row's current posting date, so a fill can be counted and guarded before it is written. */
   posted_at: string | null;
+  /** The latest date a fill may write: a job was posted before we first saw it (row 281). */
+  first_seen_at?: string | null;
   /** The derived value already stored, if any. A row that has one is never re-derived by a body fill. */
   scoring_inputs?: unknown;
   /** The row's category, read by the derivation. */
@@ -307,7 +310,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title, posted_at, scoring_inputs, category, description, company')
+      .select('id, source_job_id, title, posted_at, first_seen_at, scoring_inputs, category, description, company')
       .eq('source_id', sourceId)
       .eq('is_active', true)
       // Ordered by id: PostgREST has no stable order without one, and an unordered range over a board
@@ -315,7 +318,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
       .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
     if (error) throw new Error(`jobs read failed for ${sourceId}: ${error.message}`);
-    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null; description: string | null; company: string | null }>;
+    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null; first_seen_at: string | null; description: string | null; company: string | null }>;
     for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: r.description ?? null, hasDescriptionRow: false });
     if (rows.length < pageSize) break;
     from += pageSize;
@@ -752,7 +755,7 @@ async function main() {
           if (!row || !job.posted_at) continue;
           const incoming = String(job.posted_at);
           if (!row.posted_at) {
-            postedFills.push({ id: row.id, posted_at: incoming });
+            postedFills.push({ id: row.id, posted_at: clampPostingDate({ posted_at: incoming }, { ...row }).posted_at });
             continue;
           }
           const had = new Date(row.posted_at).getTime();

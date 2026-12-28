@@ -6,8 +6,10 @@
  * - Sends one Sentry captureMessage per failing workflow per day, on that workflow's first failure of the day,
  *   through the existing DSN-gated, fail-open path. A workflow that fails every half hour is one message a day,
  *   not forty-eight; the later failures still land, on the day's issue, where a reader can see the count.
- * - Creates or updates one deduped GitHub issue per workflow per day
- *   ("Cron failure: <workflow> <date>") carrying the day's failure count and the last error.
+ * - Keeps ONE rolling GitHub issue per workflow ("Cron failure: <workflow>"), opened on its first failure and closed on
+ *   its next success, carrying the day's failure count and the last error. Until 28 Dec 2026 the issue title carried the
+ *   date, so every day made a new issue and nothing ever closed one: 103 of the 111 ever created were closed by hand and
+ *   the seven open ones each described a day that had passed.
  */
 
 import { reportCronFailureMessage } from "./cron-sentry";
@@ -32,10 +34,13 @@ export interface ExistingIssueSummary {
 }
 
 export interface WorkflowAlertDeps {
-  sendSentryAlert?: (cronName: string, message: string, extra?: Record<string, unknown>) => Promise<void>;
+  /** Resolves TRUE only when a configured client took the event. Void or false means nothing was delivered. */
+  sendSentryAlert?: (cronName: string, message: string, extra?: Record<string, unknown>) => Promise<boolean | void>;
   findExistingIssue?: (title: string) => Promise<ExistingIssueSummary | null>;
   createIssue?: (title: string, body: string) => Promise<{ number: number }>;
   updateIssue?: (issueNumber: number, body: string) => Promise<{ number: number }>;
+  /** Closes the rolling issue on the workflow's next success. */
+  closeIssue?: (issueNumber: number) => Promise<void>;
   /** Injected clock, so the quiet window below is testable without waiting for a date. */
   now?: () => Date;
 }
@@ -54,8 +59,12 @@ export const ALERT_MESSAGE_HOLD_UNTIL = "2026-12-27T00:00:00Z";
 export interface WorkflowAlertResult {
   eligible: boolean;
   skippedReason?: string;
-  sentryDispatched: boolean;
-  issueAction: "created" | "updated" | "none";
+  /** True when the message path was entered at all (not held, not deduped). Says nothing about delivery. */
+  sentryAttempted: boolean;
+  /** True only when a configured Sentry client took the event. With no DSN this is false while `sentryAttempted` is
+   *  true, which is the state the old single flag reported as success (28 Dec 2026). */
+  sentryDelivered: boolean;
+  issueAction: "created" | "updated" | "closed" | "none";
   dedupeKey: string;
   issueTitle: string;
   /** How many times this workflow has failed today, including this one. */
@@ -89,6 +98,7 @@ export const SCHEDULED_CRON_WORKFLOWS: readonly string[] = Object.freeze([
   "Source Health Monitoring",
   "Weekly Database Reconciliation Audit",
   "Radar Aggregate Refresh",
+  "Job Function Facet Snapshot Refresh",
   "Company Logo Repair (gated)",
   "OSS License Guard",
   "Job description backfill",
@@ -118,8 +128,18 @@ export function formatCronAlertDate(dateInput: string | Date | number): string {
 }
 
 /**
- * Build the exact dedupe key / issue title:
- * "Cron failure: <workflow> <date>"
+ * The rolling issue's title: one per workflow, for ever. Not the dedupe key - the key still carries the date, because
+ * "first failure of the day" is still the rule for the message.
+ */
+export function rollingIssueTitle(workflowName: string): string {
+  const safeName = (workflowName || "Unknown Workflow").trim();
+  return `Cron failure: ${safeName}`;
+}
+
+/**
+ * Build the dedupe key for a workflow's failure on a given day:
+ * "Cron failure: <workflow> <date>". Kept for the message decision and for readers of the old titles; it is no longer
+ * an issue title.
  */
 export function buildCronFailureDedupeKey(workflowName: string, dateInput: string | Date | number): string {
   const safeName = (workflowName || "Unknown Workflow").trim();
@@ -158,24 +178,33 @@ const ALERT_STATE_MARKER = /<!--\s*cron-alert:\s*(\{[\s\S]*?\})\s*-->/;
 const MAX_RUNS_LISTED = 10;
 
 export interface CronAlertState {
+  /** Failures on `date`, not lifetime: the rolling issue outlives the day it is counting. */
   failures: number;
   runs: string[];
+  /** The day the count belongs to (YYYY-MM-DD). A body without one predates the rolling issue. */
+  date?: string;
 }
 
-function readAlertState(body: string | undefined): CronAlertState {
+function readAlertState(body: string | undefined, today?: string): CronAlertState {
   const text = body || "";
   const match = ALERT_STATE_MARKER.exec(text);
   if (!match) {
-    return { failures: text.includes("### Cron Workflow Failure Alert") ? 1 : 0, runs: [] };
+    return { failures: text.includes("### Cron Workflow Failure Alert") ? 1 : 0, runs: [], ...(today ? { date: today } : {}) };
   }
   try {
     const parsed = JSON.parse(match[1]) as Partial<CronAlertState>;
+    const storedDate = typeof parsed.date === "string" ? parsed.date : undefined;
+    // A new day on the same issue is a first failure again: the message rule did not change when the issue stopped
+    // being per-day, only the place the count lives.
+    const stale = today !== undefined && storedDate !== undefined && storedDate !== today;
+    if (stale) return { failures: 0, runs: [], date: today };
     return {
       failures: typeof parsed.failures === "number" && parsed.failures > 0 ? Math.floor(parsed.failures) : 1,
       runs: Array.isArray(parsed.runs) ? parsed.runs.filter((r): r is string => typeof r === "string") : [],
+      ...(storedDate ? { date: storedDate } : today ? { date: today } : {}),
     };
   } catch {
-    return { failures: 1, runs: [] };
+    return { failures: 1, runs: [], ...(today ? { date: today } : {}) };
   }
 }
 
@@ -186,6 +215,7 @@ function renderIssueBody(event: WorkflowRunEvent, state: CronAlertState, heldUnt
     `### Cron Workflow Failure Alert`,
     ``,
     `- **Workflow**: \`${event.workflowName}\``,
+    `- **Day**: ${state.date ?? formatCronAlertDate(event.createdAt)}`,
     `- **Failures today**: ${state.failures}`,
     `- **Last failure**: ${event.createdAt} - ${event.runUrl}`,
     `- **Last error**: ${error || "_not captured_"}`,
@@ -198,9 +228,9 @@ function renderIssueBody(event: WorkflowRunEvent, state: CronAlertState, heldUnt
   }
   lines.push(
     ``,
-    `*Automated by workflow-failure-alert.yml. One message per workflow per day; later failures update this issue.*`,
+    `*Automated by workflow-failure-alert.yml. One rolling issue per workflow: this one closes on the workflow's next success. One message per workflow per day; later failures update this issue.*`,
     ``,
-    `<!-- cron-alert: ${JSON.stringify({ failures: state.failures, runs: state.runs })} -->`
+    `<!-- cron-alert: ${JSON.stringify({ failures: state.failures, runs: state.runs, date: state.date ?? formatCronAlertDate(event.createdAt) })} -->`
   );
   return lines.join("\n");
 }
@@ -216,11 +246,13 @@ export function buildIssuePayload(
   existingIssue?: ExistingIssueSummary | null,
   options: { heldUntil?: string } = {}
 ): { action: "create" | "update"; title: string; body: string; issueNumber?: number } {
-  const title = buildCronFailureDedupeKey(event.workflowName, event.createdAt);
-  const previous = readAlertState(existingIssue?.body);
+  const title = rollingIssueTitle(event.workflowName);
+  const today = formatCronAlertDate(event.createdAt);
+  const previous = readAlertState(existingIssue?.body, today);
   const state: CronAlertState = {
     failures: previous.failures + 1,
     runs: [event.runUrl, ...previous.runs.filter((url) => url !== event.runUrl)].slice(0, MAX_RUNS_LISTED),
+    date: today,
   };
   const body = renderIssueBody(event, state, options.heldUntil);
 
@@ -240,16 +272,21 @@ export async function processWorkflowAlert(
   deps: WorkflowAlertDeps = {}
 ): Promise<WorkflowAlertResult> {
   const dedupeKey = buildCronFailureDedupeKey(event.workflowName, event.createdAt);
+  const issueTitle = rollingIssueTitle(event.workflowName);
+  // Neither flag claims delivery on its own: `sentryAttempted` says the path was entered, `sentryDelivered` says a
+  // configured client took the event. The single flag this replaces was true whenever the call returned, so an alert
+  // with no DSN was recorded as sent (28 Dec 2026).
+  const noSentry = { sentryAttempted: false, sentryDelivered: false };
 
-  // 1. Filter: conclusion must be 'failure'
-  if (event.conclusion !== "failure") {
+  // 1. Filter: only a failure opens or updates the issue, and only a success closes it. Anything else is not ours.
+  if (event.conclusion !== "failure" && event.conclusion !== "success") {
     return {
       eligible: false,
-      skippedReason: `Conclusion '${event.conclusion}' is not a failure`,
-      sentryDispatched: false,
+      skippedReason: `Conclusion '${event.conclusion}' is neither a failure nor a success`,
+      ...noSentry,
       issueAction: "none",
       dedupeKey,
-      issueTitle: dedupeKey,
+      issueTitle,
     };
   }
 
@@ -258,42 +295,63 @@ export async function processWorkflowAlert(
     return {
       eligible: false,
       skippedReason: `Workflow '${event.workflowName}' is not in the scheduled cron allowlist`,
-      sentryDispatched: false,
+      ...noSentry,
       issueAction: "none",
       dedupeKey,
-      issueTitle: dedupeKey,
+      issueTitle,
     };
   }
 
-  // 3. Read the day's issue first: whether it exists decides whether this is the day's first failure, and only the
-  //    first one is worth a message. Fail-open: a failed lookup falls back to alerting, because a missed alert is
-  //    worse than a duplicate one.
+  // 3. A success closes the workflow's rolling issue, and sends nothing. This is the half the per-day title made
+  //    impossible: an issue named for a date could never be closed by a later run, because the next run looked for a
+  //    different name.
+  if (event.conclusion === "success") {
+    let closed: "closed" | "none" = "none";
+    try {
+      const existing = deps.findExistingIssue ? await deps.findExistingIssue(issueTitle) : null;
+      if (existing && existing.state !== "closed" && deps.closeIssue) {
+        await deps.closeIssue(existing.number);
+        closed = "closed";
+      }
+    } catch (err) {
+      console.error(`[workflow-failure-alert] Could not close the rolling issue (fail-open):`, err);
+    }
+    return { eligible: true, ...noSentry, issueAction: closed, dedupeKey, issueTitle };
+  }
+
+  // 4. Read the issue first: whether it exists decides whether this is the day's first failure, and only the first one
+  //    is worth a message. Fail-open: a failed lookup falls back to alerting, because a missed alert is worse than a
+  //    duplicate one.
   let existing: ExistingIssueSummary | null = null;
   try {
-    existing = deps.findExistingIssue ? await deps.findExistingIssue(dedupeKey) : null;
+    existing = deps.findExistingIssue ? await deps.findExistingIssue(issueTitle) : null;
   } catch (err) {
-    console.error(`[workflow-failure-alert] Could not read the day's issue (fail-open, alerting anyway):`, err);
+    console.error(`[workflow-failure-alert] Could not read the workflow's issue (fail-open, alerting anyway):`, err);
     existing = null;
   }
-  const previousFailures = existing ? readAlertState(existing.body).failures : 0;
+  const today = formatCronAlertDate(event.createdAt);
+  const previousFailures = readAlertState(existing?.body, today).failures;
   const failuresToday = previousFailures + 1;
 
-  // 4. Dispatch Sentry captureMessage on the day's first failure only, and not at all while the dated hold is in force
+  // 5. Dispatch Sentry captureMessage on the day's first failure only, and not at all while the dated hold is in force
   const now = deps.now ? deps.now() : new Date();
   const messageHeldUntil = now < new Date(ALERT_MESSAGE_HOLD_UNTIL) ? ALERT_MESSAGE_HOLD_UNTIL : undefined;
-  let sentryDispatched = false;
-  if (!existing && !messageHeldUntil) {
+  let sentryAttempted = false;
+  let sentryDelivered = false;
+  if (previousFailures === 0 && !messageHeldUntil) {
+    sentryAttempted = true;
     try {
       const { cronTag, message, extra } = buildSentryAlertMessage(event);
       const sentryFn = deps.sendSentryAlert || reportCronFailureMessage;
-      await sentryFn(cronTag, message, extra);
-      sentryDispatched = true;
+      // Only an explicit `true` means a configured client took it. `void` is what an unconfigured helper used to
+      // return, and reading that as success is the defect this field exists to end.
+      sentryDelivered = (await sentryFn(cronTag, message, extra)) === true;
     } catch (err) {
       console.error(`[workflow-failure-alert] Sentry dispatch failed (fail-open):`, err);
     }
   }
 
-  // 5. Create or update the day's deduped GitHub issue (fail-open)
+  // 6. Create or update the workflow's rolling issue (fail-open)
   let issueAction: "created" | "updated" | "none" = "none";
   try {
     const payload = buildIssuePayload(event, existing, { heldUntil: messageHeldUntil });
@@ -311,10 +369,11 @@ export async function processWorkflowAlert(
 
   return {
     eligible: true,
-    sentryDispatched,
+    sentryAttempted,
+    sentryDelivered,
     issueAction,
     dedupeKey,
-    issueTitle: dedupeKey,
+    issueTitle,
     failuresToday,
     messageHeldUntil,
   };

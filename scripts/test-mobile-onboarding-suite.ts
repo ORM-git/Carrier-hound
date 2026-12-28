@@ -59,6 +59,7 @@ require.cache["virtual:@cloudflare/next-on-pages"] = {
 // Dynamic import after module mock
 let POST: any;
 import { normalizeUserCountries, COUNTRY_CODE_TO_NAME, SUPPORTED_COUNTRIES } from "../src/lib/countries";
+import { decideStoredResumeStep } from "../src/lib/resume/presenceRules";
 import { UserPreferences } from "../src/lib/auth/types";
 import { NextRequest } from "next/server";
 
@@ -359,17 +360,46 @@ async function runMobileOnboardingSuite() {
       code.includes('searchParams.get("mode")') || code.includes('mode === "edit"'),
       "onboarding/page.tsx must parse mode from searchParams"
     );
-    // The redirect was restructured when the resume gate landed (22 Dec): the completed check is now
-    // `isCompleted && !isEditMode` with the onboarding-active / resume-ready decision inside it. The rule this cell
-    // exists for is unchanged, so it is pinned by its parts rather than by one exact line.
+    // The redirect has moved twice now: first into `isCompleted && !isEditMode` with the decision inside it (22 Dec),
+    // then out of the page entirely into `decideStoredResumeStep` (26 Dec, row 405), so the decision can be tested as a
+    // decision instead of by reading the page's source. Source-text pins on a line that has moved twice are how a cell
+    // comes to assert a string rather than a rule, so the rule is pinned where it now lives: the page must still pass
+    // both inputs into it, and the decision itself must still refuse to bounce a completed reader in edit mode.
     assert.ok(
-      code.includes("isCompleted && !isEditMode"),
-      "onboarding/page.tsx must NOT redirect completed users when isEditMode is true"
+      code.includes("decideStoredResumeStep("),
+      "onboarding/page.tsx must route the bounce/prefill decision through decideStoredResumeStep"
     );
     assert.ok(
-      code.includes("!isOnboardingActive() ||"),
-      "onboarding/page.tsx must still consult isOnboardingActive() before redirecting a completed user"
+      code.includes("isEditMode") && code.includes("onboardingActive"),
+      "onboarding/page.tsx must pass isEditMode and onboardingActive into the decision"
     );
+    const activeEdit = decideStoredResumeStep({
+      isCompleted: true, isEditMode: true, onboardingActive: true,
+      candidateConfirmed: true, presence: { hasUpload: true, usable: true, storagePath: "u/onboarding/resume.pdf" },
+    });
+    assert.strictEqual(
+      activeEdit.bounceToFeed, false,
+      "a completed user in edit mode must NOT be redirected, and must still open on the stored resume"
+    );
+    assert.ok(activeEdit.prefill, "a completed user in edit mode must still open on the stored resume");
+    const activeNotEdit = decideStoredResumeStep({
+      isCompleted: true, isEditMode: false, onboardingActive: true,
+      candidateConfirmed: true, presence: { hasUpload: true, usable: true, storagePath: "u/onboarding/resume.pdf" },
+    });
+    assert.strictEqual(activeNotEdit.bounceToFeed, true, "a completed user with a ready resume still goes to the feed");
+    const activeNoResume = decideStoredResumeStep({
+      isCompleted: true, isEditMode: false, onboardingActive: true,
+      candidateConfirmed: false, presence: { hasUpload: false, usable: false, storagePath: null },
+    });
+    assert.strictEqual(
+      activeNoResume.bounceToFeed, false,
+      "a completed user with no readable resume must stay on the step rather than circle back through the feed gate"
+    );
+    const inactive = decideStoredResumeStep({
+      isCompleted: false, isEditMode: true, onboardingActive: false,
+      candidateConfirmed: false, presence: { hasUpload: false, usable: false, storagePath: null },
+    });
+    assert.strictEqual(inactive.bounceToFeed, true, "with onboarding inactive every reader goes to the feed");
   });
 
   await test("completed users are sent to /jobs (not the retired Dashboard) after onboarding", () => {

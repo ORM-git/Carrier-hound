@@ -12,12 +12,13 @@
 // Mocked Supabase only (same evaluation approach as route.test.ts and tierContinuation.test.ts); never a real database.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
-import { parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { FEED_TAIL_HELD_MAX, FEED_TAIL_SERVED_MAX, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { feedCursorSecret, servedKey, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 import { isCompanyMarkRead as isCompanyMark } from "./jobsReadLabel";
 
 afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failRead: null as null | ((size: number) => false | "error" | "no row list"), reads: [] as Array<{ size: number; calls: string[] }> }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -40,11 +41,23 @@ vi.mock("@supabase/supabase-js", () => {
         }
         return 0;
       });
+      const size = range ? range[1] - range[0] + 1 : 0;
+      if (table.startsWith("jobs") && !isCompanyMarkRead && range) state.reads.push({ size, calls });
+      const failure = table.startsWith("jobs") && !isCompanyMarkRead && range && state.failRead?.(size);
+      if (failure) return { data: null, error: failure === "error" ? { message: "read failed" } : null };
       if (range) data = data.slice(range[0], range[1] + 1);
       return { data, error: null };
     };
+    const calls: string[] = [];
     const b: any = new Proxy({}, {
       get(_t, prop) {
+        const step = stepOf(prop);
+        return typeof step === "function" && ["eq", "in", "or", "not", "gte", "gt", "lt", "lte", "is", "ilike"].includes(String(prop))
+          ? (...args: any[]) => { calls.push(`${String(prop)}(${JSON.stringify(args)})`); return (step as any)(...args); }
+          : step;
+      },
+    });
+    const stepOf = (prop: string | symbol): any => {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         if (prop === "select") return (cols: string) => ((isCompanyMarkRead = isCompanyMarkRead || isCompanyMark(cols)), b);
         if (prop === "eq") return (c: string, v: unknown) => ((isCompanyMarkRead = isCompanyMarkRead || c === "id"), preds.push((r) => r[c] === v), b);
@@ -63,8 +76,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
         return () => b;
-      },
-    });
+    };
     return b;
   }
   const client = {
@@ -111,8 +123,8 @@ type Page = {
   degraded: string | null;
 };
 
-const onePage = async (qs: string, cursor: string | null, pageSize: number): Promise<Page & { body: any }> => {
-  const url = `http://localhost/api/jobs/recommended?pageSize=${pageSize}&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+const onePage = async (qs: string, cursor: string | null, pageSize: number, page = 1): Promise<Page & { body: any }> => {
+  const url = `http://localhost/api/jobs/recommended?pageSize=${pageSize}&page=${page}${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
   const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
   const body = await res.json();
   return {
@@ -217,6 +229,107 @@ describe("the harness reads a strict page", () => {
   });
 });
 
+// A saved country admits worldwide-remote rows, and the other-countries rung reads those rows from its own top.
+describe("a rung starts without the rows the walk already served", () => {
+  const row = (i: number, o: Record<string, unknown> = {}) => job(UID(4000 + i), {
+    title: "Content Writer", category: "writing", location: "Pune, India", country_code: "IN", country: "IN",
+    posted_at: new Date(base - i * 3_600_000).toISOString(), ...o,
+  });
+  const worldwide = { location: "Remote, India", country_code: null, country: null, remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide" };
+  const serve = (rows: any[], prefs: Record<string, unknown> = {}) => {
+    state.tables = { ...state.tables, jobs: rows, jobs_public: rows, user_preferences: [{ ...state.tables.user_preferences[0], ...prefs }] };
+  };
+  afterEach(() => { delete process.env.RECOMMENDED_POOL_ROWS; });
+
+  it("serves no page-one row again on a later page", async () => {
+    // Two spellings of the picked category: page one shows the exact one first, so its last card is not its oldest row.
+    serve(Array.from({ length: 80 }, (_, i) => row(i, { title: "Frontend Developer", category: i % 2 ? "engineering" : "software" })));
+    const [first, ...later] = await walk("&location=India&category=engineering", { pageSize: 25, max: 6 });
+    expect(later.length).toBeGreaterThan(1);
+    expect(later.flatMap((p) => p.ids).filter((id) => first.ids.includes(id))).toEqual([]);
+  });
+
+  it("within the cap, does not serve a row again on a rung's first page, in the ranked pool or past it", async () => {
+    // Every fifth row is worldwide-remote and reads "India": the strict walk serves it, some of them past the cut-down
+    // pool. Every fifth row after it is worldwide-remote and reads no country: only the rung can serve it.
+    process.env.RECOMMENDED_POOL_ROWS = "25";
+    const rows = Array.from({ length: 90 }, (_, i) => row(i, i % 5 === 0 ? worldwide : i % 5 === 1 ? { ...worldwide, location: "Remote" } : {}));
+    serve(rows, { locations: ["India"], country: "IN" });
+    const pages = await walk("&location=India&category=writing", { pageSize: 10, max: 14 });
+    expectHonestPages(pages);
+    expect(new Set(pages.flatMap((p) => p.ids)).size, render(pages)).toBe(rows.length);
+  });
+
+  // Row 389. Newest first: 15 worldwide-remote rows that only the other-countries rung serves, then 30 Pune rows (every
+  // tenth is worldwide-remote too), then the worldwide-remote rows that the place rung serves.
+  describe.each([
+    { pick: "Finance", below: 40, saved: { locations: ["India"], country: "IN" } },
+    { pick: "Logistics/Supply Chain", below: 45, saved: { locations: ["India"], country: "IN" } },
+    { pick: "Electrical Engineering", below: 35, saved: {} },
+    { pick: "Production/Manufacturing", below: 30, saved: {} },
+  ])("$pick with a place", ({ pick, below, saved }) => {
+    const rows = Array.from({ length: 45 + below }, (_, i) => row(i, {
+      job_function_category: pick,
+      ...(i < 15 || i >= 45 ? { ...worldwide, location: "Remote" } : i % 10 === 0 ? { ...worldwide, location: "Remote, Pune" } : {}),
+    }));
+    let pages: Page[];
+    beforeEach(async () => {
+      process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
+      serve(rows, saved);
+      pages = await walk(`&location=Pune&jobFunctionCategory=${encodeURIComponent(pick)}`, { pageSize: 25, max: 6 });
+    });
+    afterEach(() => { delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED; });
+
+    it("serves no id twice in six pages, and serves every row", () => {
+      const ids = pages.flatMap((p) => p.ids);
+      expect({ served: ids.length, unique: new Set(ids).size }, render(pages)).toEqual({ served: rows.length, unique: rows.length });
+    });
+
+    it("closes honestly: the last page says there is no more and repeats nothing", () => {
+      const [before, last] = pages.slice(-2);
+      expect(last.hasNextPage, render(pages)).toBe(false);
+      expect(last.nextCursor).toBeNull();
+      expect(last.ids.length).toBeGreaterThan(0);
+      expect(last.ids.filter((id) => before.ids.includes(id))).toEqual([]);
+    });
+  });
+});
+
+// Row 215: Work model is read twice, once into the ranker and once into the query. "Open to remote: off" is saved as
+// "onsite", and the ranker drops every remote row for it. The page sends the saved value beside the reader's own pick.
+describe("the reader's own Work model beats the saved one", () => {
+  const onsite = [1, 2, 3].map((n) => job(UID(30 + n), { title: "Frontend Developer", remote: false, remote_scope: "onsite" }));
+  const remote = [1, 2, 3].map((n) => job(UID(40 + n), { title: "Frontend Developer", remote: true, remote_scope: "remote" }));
+  const ids = (rows: any[]) => rows.map((r) => r.id).sort();
+  beforeEach(() => {
+    const jobs = [...onsite, ...remote];
+    state.tables = { ...state.tables, jobs, jobs_public: jobs, user_preferences: [{ ...state.tables.user_preferences[0], remote_preference: "onsite" }] };
+  });
+
+  it.each(["&workModel=remote", "&remoteOnly=true"])("a pick of Remote serves the remote rows (%s)", async (pick) => {
+    const pages = await walk(`&remotePreference=onsite${pick}`);
+    expect(pages[0].ids.sort(), render(pages)).toEqual(ids(remote));
+    expect(pages[0].rungs).toEqual([]);
+  });
+
+  it("a clear serves both kinds", async () => {
+    const pages = await walk("&workModel=all");
+    expect(pages[0].ids.sort(), render(pages)).toEqual(ids([...onsite, ...remote]));
+  });
+
+  it("with no pick, the saved value still decides", async () => {
+    const pages = await walk("&remotePreference=onsite");
+    expect(pages.flatMap((p) => p.ids).sort(), render(pages)).toEqual(ids(onsite));
+  });
+
+  it("a pick of On-site still widens for a reader who saved no limit", async () => {
+    state.tables.user_preferences[0].remote_preference = "any";
+    const pages = await walk("&remotePreference=any&workModel=onsite");
+    expect(pages[0].ids.sort(), render(pages)).toEqual(ids(onsite));
+    expect(pages.flatMap((p) => p.ids).sort(), render(pages)).toEqual(ids([...onsite, ...remote]));
+  });
+});
+
 // The empty-page gate (main, 25 Dec 2026, from the owner's "jobright jaisa filter aur feed chahiye"): a page one that
 // serves nothing is not an honest empty state, it is a broken feed - the reader set a filter, the corpus has rows one
 // rung away, and the page answers nothing. The gate already stepped the ladder for a place; a job type with no
@@ -288,5 +401,286 @@ describe("a job-function pick has a rung of its own", () => {
     expect(pages[0].ids).toEqual([UID(13)]);
     expect(pages[0].rungs).toEqual([]);
     expectHonestPages(pages);
+  });
+});
+
+// Item 3.7 (26 Dec 2026): the rung that served 17 rows ended the feed with rows still in it.
+describe("a rung keeps its walk until its own read runs dry", () => {
+  const at = (hours: number) => new Date(base - hours * 36e5).toISOString();
+  const india = { location: "Pune, India", country_code: "IN", country: "IN" };
+  const serve = (jobs: any[], prefs: Record<string, unknown> = {}) => {
+    state.tables = { ...state.tables, jobs, jobs_public: jobs, user_preferences: [{ ...state.tables.user_preferences[0], ...prefs }] };
+  };
+
+  it("continues a short relaxed page at the rung's own anchor", async () => {
+    // Every third row reads "Pune, India" and carries US: the read returns it, the admission filter drops it.
+    const rows = Array.from({ length: 90 }, (_, i) =>
+      job(UID(100 + i), { title: "Backend Developer", ...india, ...(i % 3 === 0 ? { country_code: "US", country: "US" } : {}), posted_at: at(i) }));
+    serve([job(UID(99), { title: "Content Writer", category: "writing", ...india }), ...rows], { locations: ["India"], country: "IN" });
+    const pages = await walk("&location=India&category=writing", { pageSize: 25, max: 12 });
+    expectHonestPages(pages);
+    expect(pages.flatMap((p) => p.ids), render(pages)).toHaveLength(1 + 60);
+    expect(pages.at(-1)!.hasNextPage).toBe(false);
+  });
+
+  // Row 271: the cap took these rows off a page and the cursor then moved past them, so the feed ended without them.
+  it.each([[2, "half the jobs from two employers"], [6, "half the jobs from six employers"], [1, "half the jobs from one employer"]])(
+    "serves every matching job, and three to an employer on each page (%s: %s)",
+    async (big) => {
+      const rows = Array.from({ length: 150 }, (_, i) => {
+        const co = i % 2 ? `big${((i - 1) / 2) % big}` : `co${i}`;
+        return job(UID(300 + i), { title: "Content Writer", category: "writing", ...india, company: co, company_id: co, posted_at: at(i) });
+      });
+      serve(rows);
+      const pages = await walk("&location=India&category=writing", { pageSize: 25, max: 60 });
+      expectHonestPages(pages);
+      expect(pages.flatMap((p) => p.ids), render(pages)).toHaveLength(150);
+      const employer = new Map(rows.map((r: any) => [r.id, r.company_id]));
+      for (const p of pages) {
+        const count = new Map<string, number>();
+        for (const id of p.ids) count.set(employer.get(id)!, (count.get(employer.get(id)!) ?? 0) + 1);
+        expect(Math.max(0, ...count.values()), render(pages)).toBeLessThanOrEqual(3);
+      }
+      expect(pages.at(-1)!.nextCursor).toBeNull();
+    },
+    30000,
+  );
+
+  // The held list is full long before these walks end. Nothing may be lost for that, wherever the employer's jobs are.
+  const writers = (n: number, employer: (i: number) => string | null) => Array.from({ length: n }, (_, i) =>
+    job(UID(300 + i), { title: "Content Writer", category: "writing", ...india, company: employer(i) ?? `co${i}`, company_id: employer(i) ?? `co${i}`, posted_at: at(i) }));
+  /** The walk as the page makes it: the page number goes up with the cursor, and it stops when a page promises no other. Each row once, three to an employer a page. */
+  const walkAll = async (rows: any[], beforePage: (held: number) => void = () => {}, saved = "") => {
+    serve(rows, saved ? state.tables.user_preferences[0] : {});
+    const employer = new Map(rows.map((r: any) => [r.id, r.company_id]));
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    let peak = 0;
+    let page = 1;
+    for (let n = 0; n < 400; n++) {
+      beforePage(cursor ? parseFeedTailCursor(cursor)?.held?.length ?? 0 : 0);
+      const p: Awaited<ReturnType<typeof onePage>> = await onePage("&location=India&category=writing", cursor, 25, page);
+      if (p.body.error) continue; // a failed page is asked for again, with the same cursor
+      const count = new Map<string, number>();
+      for (const id of p.ids) count.set(employer.get(id)!, (count.get(employer.get(id)!) ?? 0) + 1);
+      // A page whose own read did not answer shows the pool's rows again, as it does today: those can break the limit.
+      if (!p.degraded) expect(Math.max(0, ...count.values())).toBeLessThanOrEqual(3);
+      ids.push(...p.ids);
+      if (!p.hasNextPage) break;
+      // An answer that promises more and carries no cursor asks for the same page again.
+      if (p.nextCursor && p.nextCursor !== cursor) page++;
+      cursor = p.nextCursor ?? cursor;
+      peak = Math.max(peak, parseFeedTailCursor(cursor!)?.held?.length ?? 0);
+    }
+    return { missing: rows.filter((r: any) => !ids.includes(r.id)).length, repeated: ids.length - new Set(ids).size, peak };
+  };
+  it.each([
+    ["70% of 450 jobs from one employer", 450, 500, (i: number) => (i % 10 < 7 ? "big" : null)],
+    ["90% of 300 jobs from one employer", 300, 500, (i: number) => (i % 10 ? "big" : null)],
+    ["260 jobs in a row from one employer, first in the list", 300, 500, (i: number) => (i < 260 ? "big" : null)],
+    ["260 jobs in a row from one employer, inside the list", 320, 500, (i: number) => (i >= 30 && i < 290 ? "big" : null)],
+    ["500 jobs over a pool of 125, 70% from one employer", 500, 25, (i: number) => (i % 10 < 7 ? "big" : null)],
+  ])("serves every matching job once when more are held back than it can name or find (%s)", async (_name, n, pool, employer) => {
+    process.env.RECOMMENDED_POOL_ROWS = String(pool);
+    try {
+      const { missing, repeated, peak } = await walkAll(writers(n, employer));
+      expect({ missing, repeated }).toEqual({ missing: 0, repeated: 0 });
+      expect(peak).toBeLessThanOrEqual(FEED_TAIL_HELD_MAX);
+    } finally { delete process.env.RECOMMENDED_POOL_ROWS; }
+  }, 90000);
+
+  it("serves a held job that newer jobs pushed out of the pool", async () => {
+    process.env.RECOMMENDED_POOL_ROWS = "25"; // and the 100 rows that a country read adds
+    const rows = writers(100, (i) => (i % 2 ? "big" : null));
+    const newer = Array.from({ length: 200 }, (_, i) =>
+      job(UID(900 + i), { title: "Content Writer", category: "writing", ...india, company: `new${i}`, company_id: `new${i}`, posted_at: at(-1 - i) }));
+    let arrived = false;
+    try {
+      const { missing } = await walkAll(rows, (held) => {
+        if (held < 30 || arrived) return;
+        arrived = true;
+        serve([...newer, ...rows]);
+      });
+      expect([arrived, missing]).toEqual([true, 0]);
+    } finally { delete process.env.RECOMMENDED_POOL_ROWS; }
+  }, 30000);
+
+  // 100 jobs, half from one employer. 200 newer ones push the held jobs out of the pool, whose reads are 60 rows, and 100
+  // more where the eligibility clause is left to the filter after the read.
+  const pushOut = async (qs: string, failFirst: boolean) => {
+    process.env.RECOMMENDED_POOL_ROWS = "60";
+    const rows = writers(100, (i) => (i % 2 ? "big" : null));
+    const newer = Array.from({ length: 200 }, (_, i) =>
+      job(UID(900 + i), { title: "Content Writer", category: "writing", ...india, company: `new${i}`, company_id: `new${i}`, posted_at: at(-1 - i) }));
+    let arrived = false;
+    let failed = 0;
+    state.reads = [];
+    try {
+      const { missing } = await walkAll(rows, (held) => {
+        if (held >= 15 && !arrived) { arrived = true; state.reads = []; serve([...newer, ...rows], state.tables.user_preferences[0]); }
+        state.failRead = failFirst ? (size) => (size === 200 && failed === 0 && ++failed ? "no row list" : false) : null;
+      }, qs);
+      return { arrived, missing, failed };
+    } finally { state.failRead = null; delete process.env.RECOMMENDED_POOL_ROWS; }
+  };
+
+  it("a recovery read that answers with no row list is unknown, and the held jobs stay", async () => {
+    expect(await pushOut("", true)).toEqual({ arrived: true, missing: 0, failed: 1 });
+  }, 30000);
+
+  it.each([[12], [22]])("a read below the cursor that fails on both tries loses nothing on page %s", async (failOn) => {
+    let asked = 0;
+    let failed = 0;
+    try {
+      const { missing } = await walkAll(writers(300, (i) => (i % 10 ? "big" : null)), () => {
+        asked++;
+        state.failRead = asked === failOn ? (size) => (size === 26 && ++failed ? "error" : false) : null;
+      });
+      expect([failed, missing]).toEqual([2, 0]);
+    } finally { state.failRead = null; }
+  }, 60000);
+
+  // Row 270: the first read of the pool fails, so the plain read answers "pool-timeout". No resume, so no job has a score.
+  describe("a slow page is ranked by the saved role", () => {
+    const rows = Array.from({ length: 60 }, (_, i) =>
+      job(UID(500 + i), { title: i % 2 ? "Content Writer" : "Account Executive", category: "marketing", ...india, company: `s${i}`, company_id: `s${i}`, posted_at: at(i) }));
+    const newest = rows.map((r) => r.id);
+    const writers = rows.filter((r: any) => r.title === "Content Writer").map((r) => r.id);
+    const saved = { roles: ["Content Writer"] };
+    let slow = 0;
+    const slowPage = () => { slow = 0; state.failRead = (size) => (size >= 200 && slow < 2 && ++slow ? "error" : false); };
+    afterEach(() => { state.failRead = null; });
+
+    it("puts the jobs that match it first, then the other jobs, each newest first", async () => {
+      serve(rows, saved);
+      slowPage();
+      const page = await onePage("&location=India", null, 50);
+      expect([page.degraded, new Set(page.body.jobs.map((j: any) => j.matchScore))]).toEqual(["pool-timeout", new Set([null])]);
+      expect(page.ids).toEqual([...writers, ...newest.filter((id) => !writers.includes(id))].slice(0, 50));
+    });
+
+    it("serves the jobs that a healthy first page serves", async () => {
+      serve(rows, saved);
+      const healthy = await onePage("&location=India", null, 25);
+      slowPage();
+      const page = await onePage("&location=India", null, 25);
+      expect([healthy.degraded, page.degraded]).toEqual([null, "pool-timeout"]);
+      expect(page.ids).toEqual(healthy.ids);
+    });
+
+    it("stays newest first for a reader with no saved role, as the healthy page does", async () => {
+      serve(rows);
+      slowPage();
+      const page = await onePage("&location=India", null, 25);
+      expect([page.degraded, page.ids]).toEqual(["pool-timeout", newest.slice(0, 25)]);
+    });
+
+    it("loses and repeats no job on the pages after it", async () => {
+      serve(rows, saved);
+      slowPage();
+      const pages = await walk("&location=India", { pageSize: 25, max: 12 });
+      expect(pages[0].degraded).toBe("pool-timeout");
+      expect(pages.flatMap((p) => p.ids).sort(), render(pages)).toEqual([...newest].sort());
+    });
+  });
+
+  // Row 279: 40 strict jobs, then 60 that only a rung serves. On one page the pool read spends the whole budget.
+  describe("a page that the ladder budget cut short is not the end of the list", () => {
+    const rows = [...writers(40, () => null), ...Array.from({ length: 60 }, (_, i) =>
+      job(UID(700 + i), { title: "Backend Developer", ...india, company: `eng${i}`, company_id: `eng${i}`, posted_at: at(200 + i) }))];
+    let spent = 0;
+    const cutNextPage = () => { spent = 0; state.failRead = (size) => { if (size >= 200) spent ||= 5000; return false; }; };
+    beforeEach(() => { spent = 0; const now = Date.now.bind(Date); vi.spyOn(Date, "now").mockImplementation(() => now() + spent); });
+    afterEach(() => { state.failRead = null; vi.restoreAllMocks(); });
+
+    it.each([["page one, short", 1, 10], ["the first page past the strict jobs", 2, 10], ["a page inside a rung", 3, 40]])("the cursor walk loses nothing (%s)", async (_name, cutOn, strict) => {
+      let asked = 0;
+      let cut = 0;
+      const { missing, repeated } = await walkAll([...rows.slice(0, strict), ...rows.slice(40)], () => {
+        cut ||= spent;
+        state.failRead = null;
+        spent = 0;
+        if (++asked === cutOn) cutNextPage();
+      });
+      expect({ cut: cut || spent, missing, repeated }).toEqual({ cut: 5000, missing: 0, repeated: 0 });
+    }, 30000);
+
+    it("a page asked for by its number hands back the last row it served", async () => {
+      serve(rows);
+      cutNextPage();
+      const page = await onePage("&location=India&category=writing", null, 25, 2);
+      expect([spent, page.ids.length, page.hasNextPage]).toEqual([5000, 15, true]);
+      expect(parseFeedTailCursor(page.nextCursor!)).toMatchObject({ id: page.ids.at(-1) });
+    }, 30000);
+  });
+
+  it.each([["one read", ""], ["two arms", "true"]])("the recovery read asks for the rows the pool read asks for, below it (%s)", async (_name, flag) => {
+    if (flag) process.env.CM_COUNTRY_EQUALITY_ONLY = flag;
+    try {
+      state.tables.user_preferences = [{ ...state.tables.user_preferences[0], locations: ["India"], country: "IN" }];
+      expect(await pushOut("saved", false)).toMatchObject({ arrived: true, missing: 0 });
+      // The predicates, without the keyset and without the bound that a full country arm puts on the remote arm.
+      const shape = (calls: string[]) => calls.filter((c) => !c.startsWith('gte(["posted_at"') && !/^(or|not)\(\["posted_at\.lt\./.test(c) && !/^or\(\["and\(posted_at\.is\.null/.test(c)).sort().join("\n");
+      const recovery = new Set(state.reads.filter((r) => r.size === 200).map((r) => shape(r.calls)));
+      const pool = new Set(state.reads.filter((r) => r.size === 160).map((r) => shape(r.calls)));
+      expect(recovery.size).toBe(flag ? 2 : 1);
+      expect(recovery).toEqual(pool);
+    } finally { delete process.env.CM_COUNTRY_EQUALITY_ONLY; }
+  }, 30000);
+
+  it.each([["while it holds jobs back", 1], ["while it serves the held jobs", -1]])("a pool read that fails %s loses none", async (_name, direction) => {
+    let failed = 0;
+    let before = 0;
+    try {
+      const { missing } = await walkAll(writers(150, (i) => (i % 2 ? "big" : null)), (held) => {
+        // Every read of the pool's size fails, for two pages.
+        state.failRead = held > 10 && (held - before) * direction >= 0 && failed < 2 ? (size) => size >= 200 && "error" : null;
+        if (state.failRead) failed++;
+        before = held;
+      });
+      expect([failed, missing]).toEqual([2, 0]);
+    } finally { state.failRead = null; }
+  }, 60000);
+
+  it("the route accepts the largest cursor it can mint: 200 held names and 100 served ones", async () => {
+    // 25 newer rows that no cursor names, then the 200 held rows. A refused cursor reads as no cursor and serves the 25.
+    const rows = Array.from({ length: 225 }, (_, i) =>
+      job(UID(300 + i), { title: "Content Writer", category: "writing", ...india, company: `co${i}`, company_id: `co${i}`, posted_at: at(i) }));
+    serve(rows);
+    const held = rows.slice(25);
+    const position = { at: "2020-01-01T00:00:00.123456+00:00", id: UID(1) };
+    const served = Array.from({ length: FEED_TAIL_SERVED_MAX }, (_, i) => servedKey(`served-${i}`));
+    const largest = await signFeedTailCursor({ ...position, served, held: held.map((r: any) => servedKey(r.id)) }, feedCursorSecret());
+    expect(parseFeedTailCursor(largest)!.held).toHaveLength(FEED_TAIL_HELD_MAX);
+    const page = await onePage("&location=India&category=writing", largest, 25);
+    expect(page.ids).toEqual(held.slice(0, 25).map((r: any) => r.id));
+    expect(page.hasNextPage).toBe(true);
+    // The page after it is minted from this one: the same position and served names, and the 175 held rows that are left.
+    expect(parseFeedTailCursor(page.nextCursor!)).toMatchObject({ ...position, served, held: held.slice(25).map((r: any) => servedKey(r.id)) });
+    const refused = await onePage("&location=India&category=writing", `${largest.slice(0, -1)}${largest.endsWith("0") ? "1" : "0"}`, 25);
+    expect(refused.ids).toEqual(rows.slice(0, 25).map((r: any) => r.id));
+  }, 30000);
+
+  it("obeys the per-company cap on every page of the rung", async () => {
+    const rows = Array.from({ length: 40 }, (_, i) =>
+      job(UID(100 + i), { title: "Backend Developer", ...india, company: `Co ${i % 2}`, company_id: `co_${i % 2}`, posted_at: at(i) }));
+    serve([job(UID(99), { title: "Content Writer", category: "writing", ...india }), ...rows]);
+    const pages = await walk("&location=India&category=writing", { pageSize: 25, max: 30 });
+    expectHonestPages(pages);
+    // The id parity is the company: a Free reader's payload masks the name.
+    for (const p of pages.slice(1)) for (const c of [0, 1])
+      expect(p.ids.filter((id) => Number(id.slice(-3)) % 2 === c).length, render(pages)).toBeLessThanOrEqual(3);
+    // Three full reads and one short one. The cap shortens a short read too, and that is the end (owner, 17 Dec).
+    expect(pages.flatMap((p) => p.ids), render(pages)).toHaveLength(1 + 4 * 6);
+  });
+
+  it("starts a rung without the rows the ranked page already served", async () => {
+    // The company cap puts Co A's fourth row last on page one, so the place rung's anchor sits above Co B's served row.
+    const cos = ["A", "A", "A", "A", "B"];
+    const rows = cos.map((c, i) => job(UID(200 + i), { title: "Frontend Developer", ...india, location: "Bengaluru, India", company: `Co ${c}`, company_id: `co_${c}`, posted_at: at(i) }));
+    serve([...rows, job(UID(210), { title: "Frontend Developer", ...india, posted_at: at(9) })]);
+    const pages = await walk("&location=Bengaluru&countryCode=IN", { pageSize: 25 });
+    expectHonestPages(pages);
+    expect(pages.flatMap((p) => p.ids)).toHaveLength(6);
   });
 });

@@ -19,7 +19,8 @@ import { canonicalJobFunctionNames, canonicalPillName } from "@/lib/jobs/jobFunc
 
 export const JOB_FUNCTION_PILL_FILTER_FLAG = "JOB_FUNCTION_PILL_FILTER_ENABLED";
 export const JOB_FUNCTION_FILTER_RPC = "jobs_matching_job_function_filter";
-export const JOB_FUNCTION_FACETS_RPC = "job_function_facet_counts";
+/** The exact total for the same filter, one number instead of a row set (26 Dec 2026). */
+export const JOB_FUNCTION_FILTER_COUNT_RPC = "jobs_matching_job_function_filter_count";
 export const JOB_FUNCTION_CATEGORY_PARAM = "jobFunctionCategory";
 export const JOB_FUNCTION_SECTION_PARAM = "jobFunctionSection";
 export const JOB_FUNCTION_PILL_PARAM = "jobFunctionPill";
@@ -30,6 +31,14 @@ export function jobFunctionPillFilterEnabled(value: string | undefined | null): 
 }
 
 const MAX_VALUES = 12;
+/**
+ * The same twelve, exported for the control that builds the list this parser reads (27 Dec 2026).
+ *
+ * `parseJobFunctionNames` stops at twelve and drops the rest without a word, while the pill picker accepted any number:
+ * a reader who selected thirteen watched the thirteenth chip sit in the field and never reach the request. One number,
+ * two readers - the parser here and the picker's own cap - so the control and the request cannot disagree.
+ */
+export const MAX_JOB_FUNCTION_VALUES = MAX_VALUES;
 const MAX_VALUE_LENGTH = 120;
 
 /**

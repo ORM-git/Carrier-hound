@@ -25,7 +25,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { eligibilityIndexedFilter } from "@/lib/jobs/eligibilityPredicate";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
-import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { salaryForDisplay } from "@/lib/salary/parser";
 import { readStoredDescriptions, resolveDescriptionRead, scoreInputRow, unavailableStoredMap } from "@/lib/jobs/descriptionRead";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -116,6 +116,7 @@ async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | nu
 }
 
 import { jobFunctionFilterArgs } from "@/lib/jobs/jobFunctionFilterV3";
+import { SEARCH_DEADLINE_REASON, SEARCH_DEADLINE_SENTENCE } from "@/lib/jobs/feedFailureReason";
 
 /**
  * How long this path will wait for the posting text, in milliseconds.
@@ -247,6 +248,17 @@ export async function cheapDegradedResponse(
     response.headers.set("x-cm-viewer", viewerTierOf({ signedIn, isPro: resolved.isPro }));
     return response;
   };
+  const params = new URL(req.url).searchParams;
+  // The normal read binds q/search before it takes a page. This cheap read cannot promise that same slice.
+  // Say so and let Retry run the real query; do not spend the fallback allowance on unrelated newest rows.
+  if ((params.get("q") || params.get("search") || "").trim()) {
+    return answer({
+      error: SEARCH_DEADLINE_SENTENCE,
+      jobs: [],
+      totalCount: null,
+      degraded: SEARCH_DEADLINE_REASON,
+    }, 200, SEARCH_DEADLINE_REASON);
+  }
   // The same rule on this path (decided 16 Dec): for a signed-in reader this answer must know the plan before it
   // serves rows, because the masked shape is fabricated content for a reader who has a plan (it invents an employer
   // name and, with no answers behind the page, one identical score for every card). The handler died before it
@@ -290,7 +302,6 @@ export async function cheapDegradedResponse(
     );
   }
   try {
-    const params = new URL(req.url).searchParams;
     const rawPageSize = Number(params.get("pageSize"));
     const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
     const admin = getSupabaseAdminClient(cfEnv, true);
@@ -577,12 +588,21 @@ export async function cheapDegradedResponse(
       const query = Promise.resolve(withPlan.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
+      // Whether the allowance cut this read off before it answered (27 Dec 2026). It is carried out of the race because
+      // `null` cannot say which happened: `rowsOf(null)` is `[]`, so a read that never returned and a table with nothing
+      // in it arrive at the same `if (rows.length === 0)` below, and the answer there is a claim about the data.
+      let timedOut = false;
       try {
         const result = await Promise.race([
           query.then((result: any) => result),
-          new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.min(CHEAP_READ_MS, fallbackRoomMs())); }),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => {
+              timedOut = true;
+              resolve(null);
+            }, Math.min(CHEAP_READ_MS, fallbackRoomMs()));
+          }),
         ]);
-        return { result, applied };
+        return { result, applied, timedOut };
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
@@ -613,10 +633,19 @@ export async function cheapDegradedResponse(
     const firstRead = await read(true);
     let rows: any[] = rowsFor(rowsOf(firstRead.result));
     let gaveWay: Relaxation[] = [];
+    // The read whose result this answer stands on, and whether its allowance cut it off. A retry replaces the first
+    // read's outcome, so it replaces this too.
+    let lastTimedOut = firstRead.timedOut;
     // The reader's location, as the handler names it: a filter that is set and is not "all". Named "place" in the
     // ladder's vocabulary, which is what the page and the header already read.
     const locationBound = Boolean(locationParam) && locationParam.toLowerCase() !== "all";
-    if (rows.length === 0 && (firstRead.applied.length > 0 || locationBound)) {
+    // A timed-out read gets the same second attempt even when the reader set nothing to relax (27 Dec 2026). The gate
+    // used to read "nothing to relax" as "nothing to try", which left the one shape that cannot be relaxed - a work
+    // model, which this read drops by decision (readerClauses.ts READER_DECISIONS.deadline) - with no second look at
+    // all. Retrying is not relaxing: with room left on the clock the same read is worth taking again, and the retry
+    // below is still the single re-read this path is allowed.
+    const retryAfterTimeout = firstRead.timedOut && fallbackRoomMs() >= LOCATION_RELAXED_READ_FLOOR_MS;
+    if (rows.length === 0 && (firstRead.applied.length > 0 || locationBound || retryAfterTimeout)) {
       // One retry, never two (main, 22 Dec): this is the single widened attempt, and it drops the location only when
       // the allowance can pay for the read. A read that cannot be afforded is not attempted, because a skipped read and
       // an empty table look the same from here and only one of them is the truth - so the retryable 503 stands instead.
@@ -635,9 +664,12 @@ export async function cheapDegradedResponse(
           ? `lastresort;dur=0;desc="place kept ladder order"`
           : `lastresort;dur=0;desc="place kept no room"`);
       }
-      if (firstRead.applied.length > 0 || dropLocation) {
+      // The same three reasons the gate above admits, or this block would open the door and then not walk through it:
+      // a timed-out read with room left is retried here even when there is no filter to drop.
+      if (firstRead.applied.length > 0 || dropLocation || retryAfterTimeout) {
         const relaxedStart = Date.now();
         const relaxedRead = await read(true, false, !dropLocation);
+        lastTimedOut = relaxedRead.timedOut;
         const relaxedRows = rowsFor(rowsOf(relaxedRead.result), !dropLocation);
         if (dropLocation) {
           fallbackMarks.push(`lastresort;dur=${Date.now() - relaxedStart};desc="place given way"`);
@@ -658,6 +690,17 @@ export async function cheapDegradedResponse(
       relaxedBody = { relaxed: { rungs: named, labels: rungLabels(named) } };
     }
     if (rows.length === 0) {
+      // A read whose allowance ran out is not a table with nothing in it (27 Dec 2026). `rowsOf(null)` answers [] for a
+      // read that never returned, and this sentence is a claim about the data - it told a reader that this filter set
+      // has no jobs when the truth was that we did not finish looking. The file already names this sin at
+      // LOCATION_RELAXED_READ_FLOOR_MS ("a null read is indistinguishable from 'the table is empty' in the code below -
+      // which is the one thing this path must never say when it has not looked"); that fix went into the decision to
+      // retry, not into the answer. Two answers, two names: the card reads the name, and `deadline-empty` is the one
+      // that claims the data.
+      if (lastTimedOut) {
+        fallbackMarks.push(`read;dur=${Math.round(elapsedMs)};desc="timed out, nothing served"`);
+        return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-read-timeout" }, 503, "deadline-read-timeout");
+      }
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
     const reason = "deadline-fallback";
@@ -727,7 +770,7 @@ export async function cheapDegradedResponse(
         scoreRevision: rowScore === null ? null : scoreInputRevision(scoredRowOf(row), proShape, scoredAt, scoreAnswers),
         scoreBasis: scoreBasisOf(rowScore),
       };
-      const salaryText = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "";
+      const salaryText = salaryForDisplay(row) || "";
       const descriptionRead = resolveDescriptionRead(row.description, descMap.get(String(row.id)));
       return withLockedFields(proShape ? {
       id: row.id,
@@ -736,8 +779,8 @@ export async function cheapDegradedResponse(
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
-      salary: formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "",
-      salary_display: formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null,
+      salary: salaryForDisplay(row) || "",
+      salary_display: salaryForDisplay(row),
       salary_original: null,
       category: row.category || "other",
       remote: Boolean(row.remote),
@@ -822,7 +865,7 @@ export async function cheapDegradedResponse(
       ? Boolean(await readRankedFeedCursor(incomingCursor, cursorSecret))
       : false;
     const mintFromServed: { nextCursor?: string } = lastServed
-      ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
+      ? { nextCursor: await signFeedTailCursor({ at: lastServed.posted_at || null, id: String(lastServed.id), served: incomingTailAnchor?.served }, cursorSecret) }
       : {};
     const anchor: { nextCursor?: string } = incomingCursor
       ? incomingRankedVerified

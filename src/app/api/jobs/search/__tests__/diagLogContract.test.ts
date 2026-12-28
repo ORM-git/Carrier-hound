@@ -7,6 +7,35 @@ import { resolve } from "node:path";
 // is worse than an error. This pins all three.
 const SRC = readFileSync(resolve(__dirname, "../route.ts"), "utf8");
 
+// The flag's state could not be read from outside (26 Dec 2026): the Cloudflare token cannot enumerate the account, the
+// account id is a write-only secret, and the runbook said OFF while a live response said `relation-bounded` - a shape
+// only reachable with the flag on. The response now carries the answer as `skipverified;desc="on"|"off"`, recorded from
+// the value the handler actually acted on, so the mark cannot drift from the behaviour it describes.
+describe("/api/jobs/search skip-verified mark", () => {
+  it("emits the flag's resolved value as its own timing mark", () => {
+    expect(SRC).toContain('appendServerTiming(res, "skipverified", 0, timing.skipVerifiedFirst)');
+  });
+
+  it("records the value the skip itself used, not a second read of the flag", () => {
+    expect(SRC).toContain("const skipVerifiedFirstOn = searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv));");
+    expect(SRC).toContain('dbTiming.skipVerifiedFirst = skipVerifiedFirstOn ? "on" : "off";');
+    expect(SRC).toContain("flagOn: skipVerifiedFirstOn,");
+  });
+});
+
+// The connection span (26 Dec 2026). This route had no `net` mark while the recommended route had one, and this is the
+// route with the measured cold-read 503s, so the span nobody could see sat where the failures were.
+describe("/api/jobs/search net marks", () => {
+  it("times every PostgREST call where the client is built", () => {
+    expect(SRC).toContain("getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number) => netDurations.push(ms) })");
+  });
+
+  it("emits them in call order, gated on the same header the recommended route uses", () => {
+    expect(SRC).toContain('(req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full"');
+    expect(SRC).toContain("appendServerTiming(res, `net${i + 1}`, Math.round(ms))");
+  });
+});
+
 describe("/api/jobs/search diag line", () => {
   it("is gated on the diag param, so a normal load writes nothing", () => {
     expect(SRC).toContain('if (searchParams.get("diag") === "1") {');
@@ -66,13 +95,34 @@ describe("/api/jobs/search diag line", () => {
 
   // Five since 22 Dec 2026: the id-first hydrate is its own shape, because it is its own statement and the one a
   // reader could not see before (a `reads=2` page with no way to tell the second read was a lookup by id).
+  // Six since 26 Dec: `relation-bounded` is the job-function relation ordering and limiting inside SQL, where the
+  // outer ORDER BY / LIMIT / RANGE stands down because the function already did both. It is its own shape for the same
+  // reason as the hydrate - the page is served by a statement the diag log could not otherwise name.
   it("tracks every query shape, each with its own label", () => {
-    const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
+    // These cells assert on ASSIGNMENTS, and prose that quotes an assignment is not one: a doc comment explaining
+    // `queryShape = "relation-bounded"` counted as a seventh shape and failed this cell while the route was correct
+    // (26 Dec 2026). So `//` lines and the lines of a block comment are dropped before matching - keep that step, and
+    // keep it here, or the next comment that names a shape breaks a cell about behaviour.
+    const SRC_CODE = SRC.replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n")
+      .filter((line) => {
+        const trimmed = line.trim();
+        return !trimmed.startsWith("//") && !trimmed.startsWith("*");
+      })
+      .join("\n");
+    const labels = Array.from(SRC_CODE.matchAll(/queryShape = "([a-z0-9-]+)"/g))
       .map((m) => m[1])
       .filter((l) => l !== "unset");
     expect(new Set(labels)).toEqual(
-      new Set(["multi-word-limit-200", "keyset-cursor", "offset-range", "page-1-keyset", "hydrate-by-id"])
+      new Set([
+        "multi-word-limit-200",
+        "keyset-cursor",
+        "offset-range",
+        "page-1-keyset",
+        "hydrate-by-id",
+        "relation-bounded",
+      ])
     );
-    expect(labels.length).toBe(5);
+    expect(labels.length).toBe(6);
   });
 });

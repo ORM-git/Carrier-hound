@@ -40,7 +40,12 @@ jobs:
   refresh-radar:
     name: Refresh Radar Aggregate
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 35, not 20 (26 Dec 2026). Every rebuild today walked the paged read path and took 15 to 18 minutes - run 476 was
+    # 15m 5s of silence between its first line and its summary, 474 was 18m 8s - against a 20-minute cap. The walk grows
+    # with the corpus (1.24ms per unit over 731,795 units), so the cap was 2 to 5 minutes from cancelling a run. A
+    # cancelled run is worse than a slow one: it writes no row and leaves no record of the miss. This buys headroom; the
+    # fallback and the null RPC are the actual fix.
+    timeout-minutes: 35
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7

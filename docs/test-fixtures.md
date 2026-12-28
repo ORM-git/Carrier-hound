@@ -29,3 +29,27 @@ The ingestion side keeps its own fixture path: `scripts/ingest.mts
 --seed` runs against `config/companies-seed.json`, and CI scripts run on
 dummy env vars. Those are deliberately separate from these unit-test
 builders.
+
+## Live fixture writes: the account guard
+
+A fixture that writes to a live Supabase project must call
+`assertTestAccount` from `scripts/lib/test-account-guard.cjs` before the
+write, with the account it is about to touch - usually the signed-in
+session's own user, not the constant the script meant to use.
+
+```js
+const { assertTestAccount } = require("./lib/test-account-guard.cjs");
+assertTestAccount({ email: session.user.email, id: session.user.id }, { action: "upsert a candidate_profiles row" });
+```
+
+It refuses an account that is not on the allowlist (the repo's own test
+accounts plus `TEST_ACCOUNT_ALLOWLIST`, comma-separated emails or user
+ids), refuses the owner's own account by name, and refuses an account
+that was not named at all. Refusal is a thrown error, never a skip: a
+fixture that silently does nothing is worse than one that stops.
+
+Why this exists: on 22 Dec 2026 a fabricated resume profile was written
+onto the owner's own account by a fixture path that upserted for whatever
+`session.user.id` came back. His feed ranked on a profile that was not
+his, and the write reported success. The guard is the rule that write
+should have had.

@@ -571,7 +571,11 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         self.assertNotEqual(fp_base, compute_content_fingerprint({**base_job, "remote_scope": "Global"}))
         self.assertNotEqual(fp_base, compute_content_fingerprint({**base_job, "remote_eligibility": "any"}))
         self.assertNotEqual(fp_base, compute_content_fingerprint({**base_job, "job_type": "contract"}))
-        self.assertNotEqual(fp_base, compute_content_fingerprint({**base_job, "category": "data"}))
+        # 26 Dec 2026: category left the fingerprint with the writer. The Python scraper no longer writes the column
+        # (the TypeScript ingest does, with provenance), so a fingerprint that varied with it would mark every row the
+        # TypeScript pass classified as changed and rewrite it on the next Python visit. role_category still varies.
+        self.assertEqual(fp_base, compute_content_fingerprint({**base_job, "category": "data"}))
+        self.assertNotEqual(fp_base, compute_content_fingerprint({**base_job, "role_category": "DATA"}))
         self.assertNotEqual(fp_base, compute_content_fingerprint({**base_job, "verified": False}))
         self.assertNotEqual(fp_base, compute_content_fingerprint({**base_job, "company_id": "comp-999"}))
         self.assertNotEqual(fp_base, compute_content_fingerprint({**base_job, "salary_period": "month"}))

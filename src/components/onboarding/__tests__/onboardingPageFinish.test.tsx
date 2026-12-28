@@ -295,3 +295,82 @@ describe("Onboarding finish never leaves the reader on a dead screen", () => {
     }
   });
 });
+
+/**
+ * Owner, 27 Dec 2026: "Matches setup pehele". A setup screen whose own `next` is the plans page is the last step
+ * before payment, so Finish is the one request that also commits the completion marker - and the reader must not be
+ * handed to the payment screen until the server has confirmed that write.
+ */
+describe("Onboarding finish on the way to payment", () => {
+  const onTheWayToPayment = () => new URLSearchParams(`next=${encodeURIComponent("/pricing?next=/jobs")}`);
+
+  function deferredResponse() {
+    let resolve!: (r: Response) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<Response>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it("sends nothing before Finish, and asks the one request it makes to commit the completion marker", async () => {
+    search = onTheWayToPayment();
+    // Typed arguments, so the request body can be read off the call: an untyped mock records an empty tuple.
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => saveOk());
+    vi.stubGlobal("fetch", fetchMock);
+    const finish = await reachFinish();
+    // The step-2 early save is what used to write the row before the reader pressed Finish. On this path the marker
+    // is written by the Finish request itself, so a speculative save would either commit early or write a row the
+    // reader never confirmed.
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(vi.mocked(saveUserPreferences)).not.toHaveBeenCalled();
+
+    fireEvent.click(finish);
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/pricing?next=/jobs"), { timeout: 2000 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.complete).toBe(true);
+  });
+
+  it("waits for the server's acknowledgement before it hands the reader to payment", async () => {
+    search = onTheWayToPayment();
+    const d = deferredResponse();
+    vi.stubGlobal("fetch", vi.fn(() => d.promise));
+    const finish = await reachFinish();
+    fireEvent.click(finish);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(hardNavigate).not.toHaveBeenCalled();
+    d.resolve(saveOk());
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/pricing?next=/jobs"), { timeout: 2000 });
+  });
+
+  it("a rejected save leaves the reader on setup with no navigation, and the retry is accepted", async () => {
+    search = onTheWayToPayment();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Invalid preferences" }), { status: 400 }))
+      .mockResolvedValueOnce(saveOk());
+    vi.stubGlobal("fetch", fetchMock);
+    fireEvent.click(await reachFinish());
+    expect(await screen.findByText("Invalid preferences")).toBeTruthy();
+    expect(hardNavigate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("btn-onboarding-finish"));
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/pricing?next=/jobs"), { timeout: 2000 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a save that never reaches the server does not move the reader to payment either", async () => {
+    // The local fallback is what the ordinary path uses when the network is gone. Before payment it must not: the
+    // account would reach the plans page without the completion the plans page's own gate checks for.
+    search = onTheWayToPayment();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    fireEvent.click(await reachFinish());
+    expect(await screen.findByText(/couldn't confirm your preferences were saved/i)).toBeTruthy();
+    expect(vi.mocked(saveUserPreferences)).not.toHaveBeenCalled();
+    expect(hardNavigate).not.toHaveBeenCalled();
+  });
+});

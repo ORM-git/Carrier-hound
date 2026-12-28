@@ -11,9 +11,10 @@
 
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { displayCountry } from "@/lib/countries";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
-import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { salaryForDisplay } from "@/lib/salary/parser";
 
 function companyLogoOf(row: any): string | null {
   const logo = row?.companies?.logo_url;
@@ -29,15 +30,12 @@ export function toDemoCard(row: any) {
   const companyLogo = companyLogoOf(row);
   return {
     id: row.id,
-    title: row.title ?? "",
+    title: cleanJobTitle(row.title ?? ""),
     company: row.company ?? "",
     company_id: row.company_id ?? null,
     companyId: row.company_id ?? null,
     location: row.location ?? "",
-    salary:
-      formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency || "USD", row.salary_period) ||
-      row.salary_text ||
-      "",
+    salary: salaryForDisplay({ ...row, currency: row.currency || "USD" }) || "",
     date: formatPostedDate(row.posted_at),
     postedAt: row.posted_at ?? undefined,
     firstSeenAt: row.first_seen_at ?? null,

@@ -1,4 +1,5 @@
 import type { UserPreferences } from "@/lib/auth/types";
+import { stricterDatePosted } from "@/lib/preferences/feedConstraints";
 
 /** The values a date-posted control sends when the reader means "no window". */
 function isCleared(requested: string | null | undefined): boolean {
@@ -29,4 +30,22 @@ export function clearedDateWindowPatch(
   if (!isCleared(requested)) return null;
   if (!preferences.datePosted) return null;
   return { ...preferences, datePosted: null };
+}
+
+/**
+ * The window the request actually applies, and whether it came from the reader's saved preferences (row 205).
+ *
+ * The feed sends the stricter of the bar's window and the saved one (`service.ts:828`, `stricterDatePosted`), so a
+ * reader whose preferences hold "Past 3 days" gets a three-day feed while the bar reads "Any time" - and the Current
+ * filters panel, which was built from the bar's own value, said nothing at all. A filter the reader cannot see is a
+ * filter they cannot take off.
+ */
+export function effectiveDateWindow(
+  selected: string | null | undefined,
+  saved: string | null | undefined
+): { window: string; fromSaved: boolean } {
+  const effective = stricterDatePosted(selected || null, saved || null) ?? "";
+  const bar = (selected ?? "").trim().toLowerCase();
+  const fromSaved = Boolean(saved) && effective === saved && !(bar && bar !== "all" && bar === saved);
+  return { window: effective, fromSaved };
 }

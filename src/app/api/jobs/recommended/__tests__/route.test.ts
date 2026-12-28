@@ -4,7 +4,7 @@ import golden from "./fixtures/prepoolGolden.json";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher/scoring";
-import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
+import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { readFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
@@ -908,12 +908,15 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // .then. Calling .catch on it throws TypeError. The route must assimilate it first.
       const { createClient } = await import("@supabase/supabase-js");
       const db: any = (createClient as any)();
+      // Every hop is re-wrapped: the first version returned `v.bind(t)`, so the first chained call handed back the real
+      // builder - which has .catch - and the shape this cell is named for never survived past one call. The regression
+      // could be reintroduced at the pool site and the cell stayed green (28 Dec).
       const thenableOnly = (b: any): any =>
         new Proxy(b, {
           get(t, p) {
             if (p === "catch" || p === "finally") return undefined;
             const v = (t as any)[p];
-            return typeof v === "function" ? v.bind(t) : v;
+            return typeof v === "function" ? (...args: any[]) => thenableOnly(v.apply(t, args)) : v;
           },
         });
       (globalThis as any).__mockSupabaseClient = { ...db, from: (table: string) => thenableOnly(db.from(table)) };
@@ -1326,9 +1329,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.status).toBe(200);
         expect(res.headers.get("x-cm-windowed")).toBe("7");
         const clauses = orClauses[3] || [];
-        // The eligibility clause is the one that opens with the worldwide scope probe; the country filter is a separate
-        // clause and opens with the country code.
-        const eligibilityClause = clauses.find((c) => c.startsWith("remote_scope.eq.worldwide")) ?? "";
+        // The eligibility clause is the one that carries the reader's country and NOT the unindexed worldwide probe; the
+        // country filter's own clause is the one that carries that probe. (It used to open with `remote_scope.eq.worldwide`,
+        // which was removed on 26 Dec as dead: remote_scope never holds 'worldwide', so the clause admitted no row.)
+        const eligibilityClause = clauses.find((c) => c.includes("country_code.eq.US") && !c.includes("remote_eligibility.eq.worldwide")) ?? "";
         // The indexed branches, both clauses of the full predicate: the country the reader picked and the worldwide
         // scope probe. That is what makes the read narrower without changing who is eligible.
         expect(eligibilityClause).toContain("country_code.eq.US");
@@ -1739,6 +1743,90 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       };
     };
 
+    it("a country-named request served by the cheap read does not serve another country's rows", async () => {
+      // The pool bounds to the country the request names; the cheap read that stands in for it did not, so a degraded
+      // page served another country's rows under a country filter with nothing on the page saying so (28 Dec 2026). The
+      // probe and the top-up already built this read with the eligibility clause; the served read was two arguments
+      // short. The corpus here holds only US rows and the request asks for CA, so the defect is visible as rows rather
+      // than as a clause: with the clause the page cannot serve them.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const corpus = generateTestCorpus(10);
+      corpus.forEach((j: any, i: number) => {
+        j.country_code = "US";
+        j.country = "United States";
+        j.posted_at = new Date(Date.now() - i * 36e5).toISOString();
+        j.created_at = j.posted_at;
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5&countryCode=CA", "tok-user-no-answers"));
+        const body = await res.json();
+        const served = (body.jobs || []) as any[];
+        // The card shape does not carry country_code, so the country is read from the corpus row this id came from -
+        // an assertion on `j.country_code` was vacuously true and passed against the very defect it names.
+        const byId = new Map(corpus.map((j: any) => [String(j.id), j]));
+        const foreign = served.filter((j) => (byId.get(String(j.id)) as any)?.country_code !== "CA");
+        expect(
+          foreign.length,
+          "a CA request was served rows from another country by the fallback read: " + JSON.stringify(foreign.map((j) => (byId.get(String(j.id)) as any)?.country_code)),
+        ).toBe(0);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 20000);
+
+    it("a read that answered with no rows is an empty page, not a retry prompt", async () => {
+      // The 503 is right for a read that never answered; it is a lie for one that looked and found nothing, because it
+      // asks the reader to retry a search whose answer is already known (28 Dec 2026). The guard is the cheap read's own
+      // state on the timing mark, `answered-empty`.
+      // The first read ERRORS rather than hangs, so no read is refused for want of budget on the way: a refused read is
+      // a read that never looked, and it keeps its 503 (see the country last-resort cell). This cell is the answered one.
+      const savedJobs = state.tables.jobs;
+      const savedPublic = state.tables.jobs_public;
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      const restore = await hangThenErrorJobsQueries(0, 1);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const body = await res.json();
+        expect(res.status, "an answered-empty page was answered as a failure: " + JSON.stringify(body).slice(0, 200)).toBe(200);
+        expect(body.jobs).toEqual([]);
+        expect(body.hasNextPage).toBe(false);
+        expect(res.headers.get("Retry-After"), "an answered-empty page asked the reader to retry").toBeNull();
+        expect(body.degraded).toBeFalsy();
+      } finally {
+        restore();
+        state.tables.jobs = savedJobs;
+        state.tables.jobs_public = savedPublic;
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 20000);
+
+    it("a read that was cut off still answers the retryable 503", async () => {
+      // The other half of the same rule: a read that never answered must not become an empty state claiming the corpus
+      // has nothing for this reader.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const savedJobs = state.tables.jobs;
+      const savedPublic = state.tables.jobs_public;
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      const restore = await hangFirstJobsQueries(6);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const body = await res.json();
+        expect(res.status, "a cut-off read was answered as an empty page: " + JSON.stringify(body).slice(0, 200)).toBe(503);
+        expect(res.headers.get("Retry-After")).toBe("2");
+      } finally {
+        restore();
+        state.tables.jobs = savedJobs;
+        state.tables.jobs_public = savedPublic;
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 20000);
+
     it("a degraded answer on a later page still serves that page, never an empty page that claims the end", async () => {
       // Measured live 13 Dec (issue #2148): `page=2&pageSize=50` answered 200 with `x-cm-degraded: pool-timeout-fallback`,
       // zero rows and `hasNextPage: false` while thousands of rows sat behind it. The fallbacks fetch one page from the
@@ -1764,7 +1852,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The other half of #2148, and the reason the first case cannot stand alone: zero rows and `hasNextPage: false`
       // is the honest answer when the corpus really ended, and the dishonest one when a query failed. The difference
       // is whether the answer says it degraded. This is the honest side; the case above is the failing side.
-      for (const qs of ["page=8&pageSize=50", "page=500&pageSize=25", "page=500&pageSize=50"]) {
+      // Inside the offset-page bound, a page past the end is an honest 200 with nothing on it.
+      for (const qs of ["page=8&pageSize=50"]) {
         const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?${qs}`, "tok-user-no-answers"));
         expect(res.status).toBe(200);
         const body = await res.json();
@@ -1774,6 +1863,18 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.hasNextPage).toBe(false);
         expect(body.degraded).toBeFalsy();
         expect(res.headers.get("x-cm-degraded")).toBeNull();
+      }
+      // Past the bound it is a refusal, not an empty page (26 Dec): a bare page number deeper than MAX_OFFSET_PAGE is
+      // an OFFSET read, and the same request through /api/jobs/search has been refused since 22 Dec. 500 is past it, so
+      // the answer names the bound and the way forward instead of costing a deep read to say "nothing here".
+      for (const qs of ["page=500&pageSize=25", "page=500&pageSize=50"]) {
+        const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?${qs}`, "tok-user-no-answers"));
+        expect(res.status).toBe(400);
+        const body = await res.json();
+        expect(body.code).toBe("OFFSET_PAGE_OUT_OF_RANGE");
+        expect(body.jobs.length).toBe(0);
+        expect(body.totalCount).toBeNull();
+        expect(body.howToContinue).toContain("nextCursor");
       }
     }, 25000);
 
@@ -1985,7 +2086,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     // full page, none of it listing the excluded skill, and a normal (not degraded) answer - the last one is what
     // stops a fix that "works" by falling back to the wider list.
     it("an excluded skill drops its rows, still fills the page, and is not a degraded answer", async () => {
-      process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+      // The filter has to run for this cell's subject to exist, so it is turned on for the cell rather than inherited
+      // from a default that can change (27 Dec 2026: the default went back to OFF unless the variable is exactly 1).
+      // CM_EXCLUDED_SKILLS_RPC was removed as DEAD, not renamed: no runtime code ever read it, so this cell was relying
+      // on the default all along while its setup made it look gated.
+      process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
       try {
         const excludedIds = new Set(
           (state.tables.jobs as any[])
@@ -2012,7 +2117,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const baselineIds = new Set(((await baseline.json()).jobs || []).map((j: any) => j.id));
         expect([...baselineIds].some((id) => !body.jobs.some((j: any) => j.id === id))).toBe(true);
       } finally {
-        delete process.env.CM_EXCLUDED_SKILLS_RPC;
+        delete process.env.CM_EXCLUDED_SKILLS_KEYS;
       }
     }, 25000);
 
@@ -2087,6 +2192,219 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       } finally {
         restore();
       }
+    }, 25000);
+
+    // The cheap read's outcome in one word (28 Dec 2026). `kind` and `rows` together cannot separate the three facts
+    // that decide the answer: a read that looked and found nothing is the reader's answer, a read cut off at its budget
+    // is ours to retry, and a read that came back with an error is a different failure again. Each cell below forces one
+    // of them and reads the mark, because the mark is what a live 503 gets diagnosed from.
+    it("a cheap read that answered with no rows is marked answered-empty, never cut-off", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "an answered read with no rows was marked as a cut-off").toContain("state=answered-empty");
+        expect(marks, "the same mark claimed the read was cut off").not.toContain("state=cut-off");
+        expect(marks).toContain("rows=0");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("a cheap read that was cut off is marked cut-off, never answered-empty", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(6);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "a read that never answered was marked as an answered-empty read").toContain("state=cut-off");
+        expect(marks, "a cut-off read claimed the corpus had nothing").not.toContain("state=answered-empty");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("a cheap read that came back with an error is marked error, not answered-empty", async () => {
+      // The read the 25 Dec retry exists for: `kind=ok` with `rows=0` was the same mark whether the read found nothing
+      // or came back with a PostgREST error, and only one of those means the corpus is empty for this reader.
+      const restore = await hangThenErrorJobsQueries(1, 4);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "an errored read was marked as an answered-empty read").toContain("state=error");
+        expect(marks, "an errored read claimed the corpus had nothing").not.toContain("state=answered-empty");
+      } finally {
+        restore();
+      }
+    }, 25000);
+
+    // Rows 195 and 323: a pool read that FAILED (it did not run out of time) went past every fallback above. An error
+    // answered a bare 503 with no x-cm-degraded, and an answer with no row list answered an empty, finished feed.
+    const failJobsReads = async (count: number, answer: () => Promise<any>) => {
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const failing = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") return (onF: any, onR: any) => answer().then(onF, onR);
+            const v = (t as any)[p];
+            return typeof v === "function" ? (...args: any[]) => failing(v.apply(t, args)) : v;
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) =>
+          (table === "jobs" || table === "jobs_public") && jobsQueries++ < count ? failing(db.from(table)) : db.from(table),
+      };
+      return () => { delete (globalThis as any).__mockSupabaseClient; };
+    };
+    const FAILED_READS: Array<[string, () => Promise<any>]> = [
+      ["an error", () => Promise.resolve({ data: null, error: { message: "simulated read error" } })],
+      ["no row list", () => Promise.resolve({ data: null, error: null })],
+      ["no answer object", () => Promise.resolve(undefined)],
+      ["a rejection", () => Promise.reject(new Error("fetch failed"))],
+    ];
+
+    it.each(FAILED_READS)("row 195: a paying reader's first location call degrades to a page with rows when the pool answers %s", async (_name, answer) => {
+      const inCity = state.tables.jobs.slice(0, 8).map((row: any, i: number) => ({
+        ...row, id: `77777777-7777-4777-8777-77777777777${i}`, location: "San Francisco, CA", country_code: "US", remote: false, is_remote: false, remote_scope: "onsite",
+      }));
+      state.tables.jobs.push(...inCity);
+      state.tables.jobs_public.push(...inCity);
+      // Two failures: the pool read and its one retry.
+      const restore = await failJobsReads(2, answer);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&location=San%20Francisco&country_code=US", "tok-pro-with-answers")
+        );
+        const body = await res.json();
+        expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(200);
+        expect(body.degraded, "the degrade path was taken").toBe("pool-timeout");
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        expect(res.headers.get("Server-Timing") || "", "and the cause is named").toContain('poolread;desc="failed"');
+        expect(body.jobs.length).toBe(5);
+        for (const job of body.jobs) expect(job.location).toContain("San Francisco");
+      } finally {
+        restore();
+      }
+    }, 25000);
+
+    it.each(FAILED_READS)("row 323: one pool read that answers %s changes nothing on the page for any reader", async (_name, answer) => {
+      for (const tok of ["tok-pro-with-answers", "tok-free-with-answers", ""]) {
+        const url = "http://localhost/api/jobs/recommended?page=1&pageSize=5";
+        const ask = async () => recommendedRoute(tok ? req(url, tok) : new Request(url));
+        const healthy = await (await ask()).json();
+        const restore = await failJobsReads(1, answer);
+        try {
+          const res = await ask();
+          const body = await res.json();
+          expect(res.status, tok).toBe(200);
+          expect(res.headers.get("x-cm-degraded"), tok).toBeNull();
+          expect(body.jobs.map((j: any) => j.id), tok).toEqual(healthy.jobs.map((j: any) => j.id));
+          expect(body.hasNextPage, tok).toBe(healthy.hasNextPage);
+        } finally {
+          restore();
+        }
+      }
+    }, 25000);
+
+    // Past the ranked pool too: a read that failed says nothing about where the list ends, so page 41 is not an empty end.
+    it("a read that came back with no row list is marked no-row-list, not answered-empty", async () => {
+      // The keeper's defect (28 Dec 2026): `kind=ok` with zero rows called a read that carried no row list at all
+      // `answered-empty`, and rows 195/323 is the cell that reds for it - the guard then serves an empty feed where the
+      // 503 belongs. This is the mark's own cell for that read, so the misclassification cannot come back unnoticed.
+      const restore = await failJobsReads(99, () => Promise.resolve({ data: null, error: null }));
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "a read with no row list was marked as an answered-empty read").toContain("state=no-row-list");
+        expect(marks, "a read with no row list claimed the corpus had nothing").not.toContain("state=answered-empty");
+      } finally {
+        restore();
+      }
+    }, 25000);
+
+    it.each(FAILED_READS)("rows 195 and 323: when every read answers %s, each page is the 503 that asks for a retry, never an empty feed", async (_name, answer) => {
+      for (const tok of ["tok-pro-with-answers", "tok-free-with-answers", ""]) {
+        for (const query of ["page=1&pageSize=5", "page=3&pageSize=5", "page=41&pageSize=25", "page=41&pageSize=25&category=engineering"]) {
+          const url = `http://localhost/api/jobs/recommended?${query}`;
+          const restore = await failJobsReads(99, answer);
+          try {
+            const res = await recommendedRoute(tok ? req(url, tok) : new Request(url));
+            expect(res.status, `${tok || "guest"} ${query}`).toBe(503);
+            expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+            expect(res.headers.get("Retry-After")).toBe("2");
+          } finally {
+            restore();
+          }
+        }
+      }
+    }, 25000);
+
+    it.each([[200, 2], [1200, 1]])("rows 195 and 323: a pool read that fails after %i ms is issued %i time(s), inside one tier budget", async (delay, reads) => {
+      // Budget 2,000: the tier budget is 1,333 and a read needs 500 to start. The second read never answers.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      let asked = 0;
+      const restore = await failJobsReads(reads, () => (asked++ === 0
+        ? new Promise((done) => setTimeout(() => done({ data: null, error: { message: "slow failure" } }), delay))
+        : new Promise(() => {})));
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect((marks.match(/soloArmStart/g) || []).length, marks).toBe(reads);
+        expect(Number(/strict;dur=(\d+)/.exec(marks)?.[1]), marks).toBeLessThan(1900);
+        expect(res.status).toBe(200);
+        expect((await res.json()).jobs.length).toBeGreaterThan(0);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("rows 195 and 323: a degraded answer says in its mark and in one log line whether the read failed or was slow", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const failed = FAILED_READS[0][1];
+      const never = () => new Promise(() => {});
+      let asked = 0;
+      const cases: Array<[string, number, string, number, () => Promise<any>]> = [
+        ["failed", 200, "pool-timeout", 2, failed],
+        // The first read fails and the second never answers: the failure is what sent the request here.
+        ["failed", 200, "pool-timeout", 2, () => (asked++ === 0 ? failed() : never())],
+        ["failed", 503, "pool-timeout-fallback", 99, failed],
+        ["slow", 200, "pool-timeout", 1, never],
+      ];
+      try {
+        for (const [cause, status, degraded, count, answer] of cases) {
+          const lines: string[] = [];
+          const spies = (["log", "warn", "error"] as const).map((level) =>
+            vi.spyOn(console, level).mockImplementation((...args: any[]) => { lines.push(args.map(String).join(" ")); }));
+          const restore = await failJobsReads(count, answer);
+          try {
+            const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+            expect(res.status).toBe(status);
+            expect((res.headers.get("Server-Timing") || "").match(/poolread;desc="\w+"/g)).toEqual([`poolread;desc="${cause}"`]);
+            const counted = lines.filter((line) => line.includes("Pool degraded answer"));
+            expect(counted).toHaveLength(1);
+            expect(JSON.parse(counted[0])).toMatchObject({ poolread: cause, degraded, status });
+          } finally {
+            restore();
+            for (const spy of spies) spy.mockRestore();
+          }
+        }
+      } finally {
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("rows 195 and 323: a healthy page carries no pool-read cause", async () => {
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+      expect(res.headers.get("Server-Timing") || "").not.toContain("poolread;desc=");
     }, 25000);
 
     it("when the cheap read finds nothing either, the answer is a real 503 so the page offers a retry", async () => {
@@ -3084,7 +3402,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
         );
         expect(res.status).toBe(503);
-        expect(res.headers.get("x-cm-degraded")).toBe("deadline-empty");
+        // The degraded header was an incidental shape check here, not the subject: this cell is about the 503 and the
+        // empty body, both of which still hold. The read in this fixture hangs, so the answer is now the timed-out one
+        // (27 Dec 2026) - `deadline-empty` claimed the data was empty, which is the thing this path must never say when
+        // it has not looked. See LOCATION_RELAXED_READ_FLOOR_MS for the rule in the route's own words.
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-read-timeout");
         const body = await res.json();
         expect(body.jobs).toEqual([]);
         expect(body.error).toBeTruthy();
@@ -4039,7 +4361,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     // without teaching this harness a per-read delay seam the whole suite would carry.
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
-      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "worldwide" });
+      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "remote" });
       const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
       state.tables.jobs = [inBoth, countryOnly];
       state.tables.jobs_public = [inBoth, countryOnly];
@@ -4078,11 +4400,15 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
         }),
       );
       // Newer than every country row, so a correct bounded read must still bring it into the pool.
+      // Schema-valid and genuinely worldwide (reviewer, 26 Dec 2026): production's jobs_remote_scope_check allows
+      // only remote / hybrid / onsite / any, so `remote_scope: "worldwide"` is a row the table refuses to store. What
+      // makes this row reach an India reader is the worldwide signal the indexed predicate actually reads - the
+      // location word - not a scope value that cannot exist.
       const freshRemote = mk("us-remote-fresh", "Software Engineer", {
-        location: "Austin, TX",
+        location: "Remote (Worldwide)",
         country_code: "US",
         remote: true,
-        remote_scope: "worldwide",
+        remote_scope: "remote",
         posted_at: new Date(now).toISOString(),
       });
       state.tables.jobs = [...countryRows, freshRemote];
@@ -4156,7 +4482,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     process.env.RECOMMENDED_POOL_ROWS = "25";
     try {
       const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
-      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: true, remote_scope: "worldwide" });
+      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Remote (Worldwide)", country_code: "US", remote: true, remote_scope: "remote" });
       state.tables.jobs = [countryOnly, remoteOnly];
       state.tables.jobs_public = [countryOnly, remoteOnly];
 
@@ -4178,9 +4504,9 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
   it("the saved-country pool is read as two ordered arms, merged without a duplicate card", async () => {
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
-      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "worldwide" });
+      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "remote" });
       const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
-      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: true, remote_scope: "worldwide" });
+      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Remote (Worldwide)", country_code: "US", remote: true, remote_scope: "remote" });
       const neither = mk("us-onsite", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: false, remote_scope: "onsite" });
       state.tables.jobs = [inBoth, countryOnly, remoteOnly, neither];
       state.tables.jobs_public = [inBoth, countryOnly, remoteOnly, neither];
@@ -4191,8 +4517,13 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
       ).json();
 
       const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs") && !/companies\(/.test(q.cols ?? ""));
-      expect(poolReads.length, "the superset is read as two arms, not one or()").toBe(2);
-      const [countryArm, remoteArm] = poolReads.map((q) => q.ids);
+      // 27 Dec 2026: the country arm is now read as two equality halves when the eligibility prefilter is on - the
+      // codes half carries no prefilter because it is a tautology there, the sentinel half keeps it - so the superset
+      // is three reads: two halves that together are the country arm, plus the remote arm. The arms are still exactly
+      // two; only the country arm's own read is split. The halves are issued in order (codes, sentinels), then remote.
+      expect(poolReads.length, "the country arm as two halves, plus the remote arm").toBe(3);
+      const countryArm = poolReads.slice(0, 2).flatMap((q) => q.ids);
+      const remoteArm = poolReads[2].ids;
       // Both arms really returned the overlapping row: this is what makes the dedupe load-bearing.
       expect(countryArm.filter((id) => remoteArm.includes(id))).toEqual(["in-remote"]);
 
@@ -4218,7 +4549,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
       // Salary stays visible to signed-in users (owner, 24 Nov); every fixture here is salary-bearing.
       expect(j.company).toBe("Verified Employer");
       expect(j.applyUrl).toBe("");
-      expect(j.salary).not.toBe("");
+      expect(j.salary, `row ${j.id} must carry its salary`).not.toBe("");
       expect(j.description).toBe("");
       expect(j.skills).toEqual([]);
       expect(j.logoUrl).toBeNull();
@@ -4657,6 +4988,42 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(ids.length, "the stated matches fill the page").toBe(50);
     expect(ids.every((id) => id.startsWith("stated-")), "no unstated row appears beside them").toBe(true);
     expect(body.relaxed?.rungs ?? [], "nothing gave way, so nothing is named").not.toContain("experience");
+  });
+
+  // Row 393: yearsBands=0-2 was dropped and the unfiltered feed came back as if the band applied. The status and the
+  // named token are asserted beside the reads, because a fix that drops the token and answers fewer rows is still wrong.
+  it.each([["0-2", "0-2"], ["20%2B", "20+"], ["0-1,0-2,99", "0-2"]])("refuses yearsBands=%s and names %s", async (sent, named) => {
+    useRows([bandRow("junior", "2026-03-01T00:00:00Z", { min: 0, max: 1 })]);
+    state.reads = [];
+    const res = await recommendedRoute(
+      req(`http://localhost/api/jobs/recommended?page=1&pageSize=50&country_code=IN&yearsBands=${sent}`, "tok-pro-with-answers")
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: `Unknown years band: ${named}`, code: "UNKNOWN_YEARS_BAND" });
+    expect(state.reads, "no read runs, so the deadline fallback cannot answer it either").toEqual([]);
+  });
+
+  it("answers a list of known bands with the rows of those bands", async () => {
+    const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+    const many = (name: string, years: { min: number | null; max: number | null }) =>
+      Array.from({ length: 30 }, (_, i) => bandRow(`${name}-${i}`, day(i), years));
+    useRows([...many("junior", { min: 0, max: 1 }), ...many("mid", { min: 3, max: 5 }), ...many("senior", { min: 8, max: null })]);
+    state.reads = [];
+    const { ids } = await ask("&yearsBands=0-1,8%2B");
+    expect(ids.length).toBe(50);
+    expect([...new Set(ids.map((id) => id.split("-")[0]))].sort()).toEqual(["junior", "senior"]);
+    expect(state.reads.length, "the reads that the refusal cells deny do get recorded").toBeGreaterThan(0);
+  });
+
+  it("with the flag off, an unknown band is ignored exactly like a known one", async () => {
+    process.env.EXPERIENCE_BANDS_ENABLED = "false";
+    try {
+      useRows([bandRow("junior", "2026-03-01T00:00:00Z", { min: 0, max: 1 }), bandRow("senior", "2026-03-02T00:00:00Z", { min: 8, max: null })]);
+      expect((await ask("&yearsBands=0-2")).ids).toEqual(["junior", "senior"]);
+      expect((await ask("&yearsBands=8%2B")).ids).toEqual(["junior", "senior"]);
+    } finally {
+      delete process.env.EXPERIENCE_BANDS_ENABLED;
+    }
   });
 
 
@@ -5583,7 +5950,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
   const allBodies = () => {
     state.tables.jobs = state.tables.jobs.map((j: any) => ({ ...j, description: "" }));
     state.tables.jobs_public = state.tables.jobs;
-    state.tables.job_descriptions = state.tables.jobs.map((j: any) => ({ job_id: j.id, description_text: `body-for-${j.id}` }));
+    // `description_chars` is populated the way the table is after the 27 Dec backfill. The fixture modelled the table
+    // as it stood mid-backfill - no column at all - which made every row unmeasured and every page take the text
+    // fallback, so the cells below counted two reads where the contract asks for one. The fixture was bent towards the
+    // contract, not away from it; a page whose rows all carry a length issues one read and no text.
+    state.tables.job_descriptions = state.tables.jobs.map((j: any) => ({ job_id: j.id, description_text: `body-for-${j.id}`, description_chars: `body-for-${j.id}`.length }));
   };
 
   it("every returned row is covered by the page read, and there is exactly one", async () => {
@@ -5839,10 +6210,10 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
     expect(body.jobs.length).toBe(25);
     const full = fullTextById();
     // The previous serialization of this very page: same rows, description and raw skills restored, ALL new fields removed
-    // (lean, experienceBuckets, evidencedSkills, and role_category/top_keywords which the client used to derive itself).
+    // (lean, experienceBuckets, evidencedSkills, and role_category which the client used to derive itself).
     const before = body.jobs.map((j: any) => {
-      const { lean, experienceBuckets, evidencedSkills, role_category, top_keywords, ...rest } = j;
-      void lean; void experienceBuckets; void evidencedSkills; void role_category; void top_keywords;
+      const { lean, experienceBuckets, evidencedSkills, role_category, ...rest } = j;
+      void lean; void experienceBuckets; void evidencedSkills; void role_category;
       return { ...rest, description: full.get(j.id)!.description, skills: full.get(j.id)!.skills };
     });
     const beforeBytes = new TextEncoder().encode(JSON.stringify({ ...body, jobs: before })).length;
@@ -5856,9 +6227,10 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
       const f = full.get(job.id)!;
       expect(job.skills).toEqual([]);   // raw skills stay server-side on lean rows
       expect(job.evidencedSkills).toEqual(extractSkillsFromJob({ title: f.title, description: f.description, skills: f.skills, category: job.category } as any));
-      // role_category / top_keywords: exactly what the client derived from the FULL row before the lean strip
+      // role_category: exactly what the client derived from the FULL row before the lean strip
       expect(job.role_category).toBe(detectRoleCategory(job.title, job.category, f.skills));
-      expect(job.top_keywords).toEqual(extractTopKeywords(job.title, f.description, f.skills, 8));
+      // Row 333: nothing reads the feed's keywords, so the feed does not send them.
+      expect(job).not.toHaveProperty("top_keywords");
       expect(job.applyUrl.length).toBeGreaterThan(0);
       expect(typeof job.matchScore).toBe("number");
       expect(typeof job.scoreRevision).toBe("string");
@@ -6375,7 +6747,8 @@ describe("6. A degraded answer never ships an empty page", () => {
       expiries += 1;
       // The first three budget races - the hung pools - lose on purpose and at once; everything after them is the
       // probe's own read, which answers, so it is handed the real work.
-      return expiries <= 3 ? Promise.resolve(onTimeout) : work;
+      // The fifth is the last wait for that hung pool (row 187), so it loses too.
+      return expiries <= 3 || expiries === 5 ? Promise.resolve(onTimeout) : work;
     };
     const restore = await hangBudgetedPoolsButNotTheProbe(3);
     try {
@@ -6604,6 +6977,9 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // these tests are about. What they are about is the POOL cache: no degraded answer is stored there, a hit changes no
   // row, and an empty pool writes no entry.
   const poolPuts = () => puts.filter((u) => u.includes("feedpool"));
+
+  // Only the cells that need the excluded-skills filter on set it; this keeps a failing cell from leaking it onward.
+  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_KEYS; });
 
   beforeEach(() => {
     store = new Map();
@@ -6925,6 +7301,10 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // eligibility gate. The exclusion never changed the WHERE clause; it changes the SELECT list, and that now travels in
   // the key. This test is what fails if the gate comes back.
   it("a reader with an excluded skill is cached too, and the exclusion still drops its rows on a hit", async () => {
+    // The filter has to run for this cell's subject to exist, so it is turned on for the cell rather than inherited
+    // from a default that can change (27 Dec 2026: the default went back to OFF unless the variable is exactly 1). The
+    // cell is about the pool cache, not about the default, and the describe's afterEach clears it again.
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
     const excludedIds = new Set(
       (state.tables.jobs as any[])
         .filter((j) => Array.isArray(j.skills) && j.skills.some((s: string) => String(s).trim().toLowerCase() === "typescript"))
@@ -7390,29 +7770,44 @@ describe("the answers retries are bounded, and a miss proceeds with what it has"
   });
 
   it("a retry that overruns its budget cannot hold the request past the block's ceiling", async () => {
-    // The group's budget is 200ms (its floor), each retry 600ms, the block 300ms. Every read the block can issue is
-    // stalled, so with only the per-retry ceilings the request would spend 200 + 600 + 600 = 1400ms before the pool
-    // even starts; the block's own ceiling is what stops it at 300ms past its own start.
+    // The group's budget is 200ms (its floor), each retry 600ms, and the block's ceiling is what this cell is about.
+    // Every read the block can issue is stalled, so the block alone decides where the request stops.
+    //
+    // Both arms are measured here rather than one number against a hand-picked bound. The cell used to assert the fast
+    // arm was under 1,100ms and measured 1,113ms on a loaded shard (row 465): the arm it distinguishes runs 1,400ms+ on
+    // the same fixture, so the margin was 300ms against a runner that moved 13ms past the line. Reading the slow arm in
+    // the same cell makes the SEPARATION the evidence, and a busy machine moves both numbers together instead of
+    // failing the cell.
     process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
     process.env.RECOMMENDED_RETRY_BUDGET_MS = "600";
-    process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS = "300";
     process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
     stall((table) => table === "user_preferences" || resumeTables(table));
 
-    const started = Date.now();
-    const res = await recommendedRoute(
-      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US&_cb=retry-ceiling", "tok-free-with-answers")
-    );
-    const elapsed = Date.now() - started;
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.jobs.length).toBeGreaterThan(0);
-    // The group's 200ms and the block's 300ms both really were spent, or this would be measuring a fast path.
-    expect(elapsed, `the stalled reads did not run: ${elapsed}ms`).toBeGreaterThan(300);
-    // 200 (group) + 300 (block) plus the healthy pool and scoring on this fixture; the per-retry-ceilings-only shape
-    // is 1400+ on the same fixture, which is the arm the mutation check runs.
-    expect(elapsed, `the retry block ran past its ceiling: ${elapsed}ms`).toBeLessThan(1100);
-  }, 25000);
+    const timed = async (cb: string, blockBudgetMs: string) => {
+      process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS = blockBudgetMs;
+      const started = Date.now();
+      const res = await recommendedRoute(
+        req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US&_cb=${cb}`, "tok-free-with-answers")
+      );
+      const elapsed = Date.now() - started;
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.jobs.length).toBeGreaterThan(0);
+      return elapsed;
+    };
+
+    // The arm the card is about: 200 (group) + 300 (block) plus the healthy pool and scoring on this fixture.
+    const bounded = await timed("retry-ceiling-bounded", "300");
+    // The arm that proves the ceiling is what stopped it: the block's own default (1,200ms) spends 200 + 1,200 before
+    // the pool starts, which is the per-retry-ceilings-only shape.
+    const unbounded = await timed("retry-ceiling-unbounded", "1200");
+
+    // Both arms really did run the stalled reads, or this would be measuring a fast path twice.
+    expect(bounded, `the stalled reads did not run in the bounded arm: ${bounded}ms`).toBeGreaterThan(300);
+    expect(unbounded, `the unbounded arm did not spend its block: ${unbounded}ms`).toBeGreaterThan(1100);
+    // The separation is the assertion: 700ms of block ceiling plus slack, wide enough that load cannot close it.
+    expect(unbounded - bounded, `bounded ${bounded}ms vs unbounded ${unbounded}ms`).toBeGreaterThan(500);
+  }, 40000);
 
   it("a retry that answers inside its budget is still used", async () => {
     // The group's preferences read stalls, the retry answers. The row is what makes the feed personalized - the flag
@@ -7987,7 +8382,7 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     const target = state.tables.jobs[0];
     state.tables.jobs = state.tables.jobs.map((j: any, i: number) => (i === 0 ? { ...j, description: "" } : j));
     state.tables.jobs_public = state.tables.jobs;
-    state.tables.job_descriptions = [{ job_id: target.id, description_text: body }];
+    state.tables.job_descriptions = [{ job_id: target.id, description_text: body, description_chars: body.length }];
     state.queries = [];
 
     const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
@@ -7997,7 +8392,10 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     const reads = state.descReads;
     expect(reads.length, "one read for the page, not one per row").toBe(1);
     expect(reads[0].ids, "the ids are the page's own").toContain(target.id);
-    expect(reads[0].cols).toContain("description_text");
+    // The page no longer reads the body: it reads the length, and the body is deferred to the click. Asserted in both
+    // directions, so this cannot pass on a read that fetched both columns.
+    expect(reads[0].cols).toContain("description_chars");
+    expect(reads[0].cols).not.toContain("description_text");
     // Main, 23 Dec 2026, after the first deploy: the read was issued for the POOL (up to 500 ids), never finished
     // inside its cap, and cost every Pro reader 1.1-1.3s for nothing. The page is what needs the text, so the page is
     // what the read asks for. The exact set, not a size: a pool-wide read passes any "at most a page" bound on a small
@@ -8157,4 +8555,74 @@ describe("a pill and an industry filter cannot both be served", () => {
     expect(recRes.status).toBe(searchRes.status);
     expect(searchBody.jobs).toEqual([]);
   });
+});
+
+// Row 187. The strict cap stops the wait at about 4.1s and leaves the read running. The page then came from the newest
+// few rows, ranked without the reader's answers: 13 of the same 25 jobs on this corpus.
+describe("row 187: a slow pool read serves the healthy page, not another one", () => {
+  const URL_SF = "http://localhost/api/jobs/recommended?page=1&pageSize=25&location=San%20Francisco&country_code=US";
+  const TITLES = ["Frontend Developer", "React Engineer", "Nurse", "Sales Advisor", "UI Engineer", "Accountant", "Web Developer", "Driver"];
+
+  const slowFirstJobsRead = async (ms: number) => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    let jobsQueries = 0;
+    const slow = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") return (onF: any, onR: any) => new Promise((r) => setTimeout(r, ms)).then(() => t).then(onF, onR);
+          const v = (t as any)[p];
+          return typeof v === "function" ? (...args: any[]) => slow(v.apply(t, args)) : v;
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => (table.startsWith("jobs") && jobsQueries++ === 0 ? slow(db.from(table)) : db.from(table)),
+    };
+  };
+
+  beforeEach(() => {
+    const base = generateTestCorpus(1)[0];
+    const rows = Array.from({ length: 300 }, (_, i) => ({
+      ...base,
+      id: `88888888-8888-4888-8888-${String(i).padStart(12, "0")}`,
+      title: `${TITLES[i % 8]} ${i}`, company: `Bay ${i}`, company_id: `co_bay_${i}`,
+      location: "San Francisco, CA", country_code: "US", remote: false, is_remote: false, remote_scope: "onsite",
+      skills: i % 2 ? ["React", "TypeScript"] : ["Excel"], posted_at: new Date(Date.now() - i * 3 * 3600e3).toISOString(),
+    }));
+    for (const table of new Set([state.tables.jobs, state.tables.jobs_public])) table.push(...rows);
+  });
+  afterEach(() => {
+    delete (globalThis as any).__mockSupabaseClient;
+    delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+  });
+
+  const ask = async (token: string) => {
+    const res = await recommendedRoute(req(URL_SF, token));
+    const body = await res.json();
+    return { status: res.status, degraded: res.headers.get("x-cm-degraded"), ids: body.jobs.map((j: any) => j.id), scores: body.jobs.map((j: any) => j.matchScore), next: Boolean(body.nextCursor) };
+  };
+
+  it.each([["tok-pro-with-answers", "0"], ["tok-free-with-answers", "0"], ["tok-pro-with-answers", "1"]])(
+    "serves the same 25 jobs in the same order when the pool answers at 4.6s (%s, lean inputs %s)",
+    async (token, lean) => {
+      process.env.RECOMMENDED_LEAN_SCORING_INPUTS = lean;
+      const healthy = await ask(token);
+      expect(healthy.ids).toHaveLength(25);
+      await slowFirstJobsRead(4600);
+      expect(await ask(token)).toEqual(healthy);
+    },
+    20000,
+  );
+
+  it("still answers with rows, and still says it is degraded, when the pool never answers", async () => {
+    await slowFirstJobsRead(60000);
+    const started = Date.now();
+    const late = await ask("tok-pro-with-answers");
+    expect(late.status).toBe(200);
+    expect(late.degraded).toBe("pool-timeout-fallback");
+    expect(late.ids.length).toBeGreaterThan(0);
+    // Inside the request's own 6.5s deadline, so the wait never turns this page into the deadline page.
+    expect(Date.now() - started).toBeLessThan(6200);
+  }, 20000);
 });

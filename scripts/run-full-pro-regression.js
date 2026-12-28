@@ -1,4 +1,5 @@
 const puppeteer = require('puppeteer-core');
+const { assertTestAccount } = require('./lib/test-account-guard.cjs');
 const { createClient } = require('@supabase/supabase-js');
 const ssr = require('@supabase/ssr');
 const fs = require('fs');
@@ -144,7 +145,17 @@ async function runRegression() {
     ],
     confirmed_at: new Date().toISOString()
   };
-  await adminClient.from('candidate_profiles').upsert(testCandidate);
+  // Owner, 26 Dec 2026: this upsert is what put a fabricated profile on a real account on 22 Dec. The account it
+  // writes to is the one the script just signed in as, so the guard is handed the SESSION's user, not the constant the
+  // script meant to use - a mismatched env is exactly how a fixture lands on a real reader.
+  assertTestAccount(
+    { email: proSession.user.email, id: proSession.user.id },
+    { action: "upsert a fabricated candidate_profiles row" }
+  );
+  const { error: candidateError } = await adminClient.from('candidate_profiles').upsert(testCandidate);
+  if (candidateError) {
+    throw new Error(`Fixture write failed: ${candidateError.message}`);
+  }
 
   // Launch Puppeteer Browser
   const browser = await puppeteer.launch({

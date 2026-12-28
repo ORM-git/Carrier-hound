@@ -445,25 +445,26 @@ describe.each([
     const fifty = await call(`pageSize=50&${ex(...Array.from({ length: 50 }, (_, i) => `s${i}`))}`);
     expect(fifty.status).toBe(200);
   });
-  it("the flag gates the RPC, not the filter: with it off and a service key the exclusions still apply (owner 14 Dec)", async () => {
-    // This used to assert that with the readiness flag off the exclusions were IGNORED and the whole feed came back.
-    // That was the 9 Dec rule, written while the only way to apply an exclusion was the RPC. Once exclusions were
-    // applied to the rows the route had already fetched, gating them on the flag made the filter silently inert: a
-    // reader who saved an exclusion got every row and no error, which is worse than the error it replaced. The flag
-    // now decides only whether the RPC may run in front of the read.
+  it("the variable gates the filter itself on both routes: unset filters nothing, exactly 1 filters (27 Dec 2026)", async () => {
+    // This cell has now read three ways, and the third is the one that matters.
+    //
+    // 9 Dec: with the readiness flag off the exclusions were ignored - written while the RPC was the only way to apply
+    // one. 14 Dec: once exclusions were applied to the rows the route had already fetched, gating them on the flag made
+    // the filter silently inert, so the cell asserted the opposite and the flag was said to gate only the RPC.
+    // 27 Dec: that reading is what made the filter live for everyone. The variable shipped ON when unset, and the
+    // recommended route read the keys with no flag call at all, so a guest passing excludedSkills lost 5 of 25 rows on
+    // the served build while a reader's saved exclusions shrank their feed with nobody having decided it.
+    //
+    // So the cell asserts both directions now: unset is the plain page, and an exact "1" is the filtered one. A cell
+    // that only asserted one of them would pass again if the other silently became true.
     delete process.env.CM_EXCLUDED_SKILLS_KEYS;
     const off = await call(`pageSize=50&${ex("react")}`);
     expect(off.status).toBe(200);
-    // Both routes filter, and this cell is what says so (26 Dec 2026). Until today the search route was the exception:
-    // its keys were gated on this variable and the variable was off by default, so a reader's saved exclusion was
-    // silently inert there while the drawer showed the control. The variable now ships ON (SHIP_ON_FLAGS), so unset
-    // means the filter runs on both routes and this asserts the filtered page rather than the unfiltered one.
-    //
-    // The 15 Dec 500 that kept the search gate in place (build a0b9b090e628, any non-empty excludedSkills value, while
-    // the same request without the param answered 200) does not reproduce on this tree in any shape
-    // excludedSkillsKeysFlag.test.ts:5-8 records, and the per-row filter is fail-open, so it could not have produced
-    // that error anyway. If it ever turns up in production the answer is CM_EXCLUDED_SKILLS_KEYS=0, no deploy.
-    expect(titles(off.body)).toEqual(ALL.filter((t) => t !== "Frontend Engineer"));
+    expect(titles(off.body)).toEqual(ALL);
+    process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
+    const on = await call(`pageSize=50&${ex("react")}`);
+    expect(on.status).toBe(200);
+    expect(titles(on.body)).toEqual(ALL.filter((t) => t !== "Frontend Engineer"));
     // Without a service key the skills column cannot be read, so the param is ignored and the feed is never refused.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);

@@ -16,6 +16,7 @@
  */
 import type {
   BlockedBoardsReading,
+  WatchdogReading,
   CronRunReading,
   SourceFreshnessResult,
   SourceHealthResult,
@@ -43,12 +44,25 @@ export interface SourceHealthGateInput {
    * has not been taught to read it cannot change the gate by omission.
    */
   cronRuns?: CronRunReading;
+  /**
+   * What the newest completed cycle recorded about the deadline watchdog (27 Dec 2026). Absent keeps the previous
+   * behaviour exactly, like the two readings above it.
+   */
+  watchdog?: WatchdogReading;
 }
 
 export interface SourceHealthGateDecision {
   exitCode: 0 | 1 | 2;
   /** Amber record, printed with ::notice::. Never a failure on its own. */
   notice?: string;
+  /**
+   * Visible, non-failing lines, printed with ::warning:: (agent decision, 28 Dec 2026).
+   *
+   * A refusal belongs here rather than in `notice` because a notice is easy to filter out: a reader looking at the
+   * run's annotations and summary has to see that boards were turned away, or we stop counting them. A warning shows
+   * in both and fails nothing, which is exactly the level - visible to a person, invisible to a gate.
+   */
+  warnings?: string[];
   /** The line the log shows when the gate fails. */
   error?: string;
   /** The alert to attempt. Absent means no alert is attempted at all. */
@@ -66,6 +80,19 @@ function fallbackNote(b: BlockedBoardsReading): string {
     `${fb.cycleId ?? "standalone"}, finished ${fb.asOf}), so this count is that older cycle's, not the last fire's`
   );
 }
+
+export const blockedBoardsNotice = (b: BlockedBoardsReading): string => {
+    const named = b.boards.slice(0, 8).map((board) => `${board.name} (${board.type}${board.reason ? `: ${board.reason}` : ""})`);
+    const more = b.boards.length > named.length ? ` and ${b.boards.length - named.length} more` : "";
+    // "the newest completed cycle" is only true when it is the one that answered. When the newest could not, the line
+    // names the cycle it did read and how old that is, so the count is never read as a fact about the last fire.
+    return (
+      `${b.count} board(s) were turned away by a bot challenge in the newest completed cycle` +
+      (named.length ? `: ${named.join(", ")}${more}` : "") +
+      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})` +
+      fallbackNote(b)
+    );
+  };
 
 function freshnessParts(freshness: SourceFreshnessResult): string {
   return [
@@ -87,7 +114,70 @@ function freshnessUnavailableError(freshness: SourceFreshnessResult): string {
   );
 }
 
+/**
+ * Cron job types whose failure is maintenance, not judgement (27 Dec 2026).
+ *
+ * The retention cron rebuilds one bloated index a week and logs the outcome to `cron_run_logs` as
+ * `reindex_maintenance`. Its own code treats a failure there as non-fatal - it writes the row and carries on, and the
+ * workflow still concludes success. This gate read that row as a degradation and failed the verdict before it judged a
+ * single board, so a weekly index rebuild turned the source-health check red every day from 20 Dec while the boards
+ * the check exists to watch went unreported. A step the cron will not fail its own run for must not fail the
+ * judgement: it is a notice, and the boards still speak.
+ */
+export const MAINTENANCE_JOB_TYPES: ReadonlySet<string> = new Set(["reindex_maintenance"]);
+
+/**
+ * Split a cron reading into the failures that judge the corpus and the ones that are housekeeping.
+ *
+ * Kept out of `evaluateCronRuns` on purpose: that reader reports what the table says, and this is a policy about what
+ * the gate does with it. A reader that silently dropped rows would hide the fact from every other consumer.
+ */
+export function splitMaintenanceFailures(reading: CronRunReading | undefined): {
+  pruned: CronRunReading | undefined;
+  maintenance: { jobType: string; startedAt: string; error?: string }[];
+} {
+  if (!reading || reading.status !== "failed" || reading.failures.length === 0) return { pruned: reading, maintenance: [] };
+  const maintenance = reading.failures.filter((f) => MAINTENANCE_JOB_TYPES.has(String(f.jobType)));
+  if (maintenance.length === 0) return { pruned: reading, maintenance: [] };
+  const rest = reading.failures.filter((f) => !MAINTENANCE_JOB_TYPES.has(String(f.jobType)));
+  return { pruned: { ...reading, failures: rest, status: rest.length > 0 ? "failed" : "ok" }, maintenance };
+}
+
+/**
+ * The gate's decision, with maintenance failures demoted to a notice.
+ *
+ * Everything else is unchanged: the same inputs, the same order of signals, the same alert. The only difference is
+ * that a housekeeping failure can no longer stop the board judgement from running, and its notice is carried beside
+ * whatever verdict the boards produced rather than instead of it.
+ */
 export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHealthGateDecision {
+  const { pruned, maintenance } = splitMaintenanceFailures(input.cronRuns);
+  const decision = decideSourceHealthGateCore({ ...input, cronRuns: pruned });
+  const notes: string[] = [];
+  if (maintenance.length > 0) {
+    notes.push(
+      "maintenance sub-step failed, not a verdict: " +
+        maintenance
+          .map((m) => `${m.jobType} (started ${m.startedAt}${m.error ? `: ${m.error}` : ""})`)
+          .join(", ") +
+        " - the cron treats it as non-fatal, and the board judgement below still ran"
+    );
+  }
+  // A bot challenge is a condition of the world, not a failure of our sweep (agent decision, 28 Dec 2026). A host that turns us
+  // away is named, counted and reported - and it no longer fails the run on its own: a gate that is red for something
+  // nobody on this side controls is always red, and an always-red gate carries no information. A real fault beside it
+  // keeps its exit code; this only stops the challenge from being one.
+  const warnings: string[] = [];
+  if (input.blockedBoards?.status === "blocked") warnings.push(blockedBoardsNotice(input.blockedBoards));
+  if (notes.length === 0 && warnings.length === 0) return decision;
+  return {
+    ...decision,
+    notice: [...notes, decision.notice].filter(Boolean).join("; ") || undefined,
+    warnings: warnings.length ? [...(decision.warnings ?? []), ...warnings] : decision.warnings,
+  };
+}
+
+function decideSourceHealthGateCore(input: SourceHealthGateInput): SourceHealthGateDecision {
   const { health, freshness } = input;
   const expected = input.expectedSourceCount ?? 0;
 
@@ -129,18 +219,6 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
   // Two independent red signals, assembled rather than ranked: a cron job that failed and an ingest cycle that lost
   // boards are different problems, and the person reading the alert should not have to guess which one fired. Each
   // part is labelled with its source only when both are present, so a single signal reads exactly as it did before.
-  const blockedSummary = (b: BlockedBoardsReading): string => {
-    const named = b.boards.slice(0, 8).map((board) => `${board.name} (${board.type}${board.reason ? `: ${board.reason}` : ""})`);
-    const more = b.boards.length > named.length ? ` and ${b.boards.length - named.length} more` : "";
-    // "the newest completed cycle" is only true when it is the one that answered. When the newest could not, the line
-    // names the cycle it did read and how old that is, so the count is never read as a fact about the last fire.
-    return (
-      `${b.count} board(s) were turned away by a bot challenge in the newest completed cycle` +
-      (named.length ? `: ${named.join(", ")}${more}` : "") +
-      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})` +
-      fallbackNote(b)
-    );
-  };
   const cronSummary = (c: CronRunReading): string =>
     `cron job(s) failed: ` +
     c.failures
@@ -150,8 +228,28 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
       ? `; superseded earlier failure(s): ${c.olderFailures.map((f) => `${f.jobType} at ${f.startedAt}`).join(", ")}`
       : "");
 
+  // A run that needed the watchdog is not a clean visit (27 Dec 2026), and it is a definite defect rather than a
+  // threshold question: the watchdog fires only when a source is still in flight past the deadline, and the run then
+  // records itself as `warning`, which the health rule reads as a finished shard. Measured on 25 Dec: a board hung,
+  // the row said warning, and every gate stayed green. One firing is enough to degrade, the way one bot challenge is.
+  const watchdogSummary = (w: WatchdogReading): string => {
+    const named = w.firings
+      .slice(0, 8)
+      .map((f) => {
+        const source = f.sourceId ? `, ${f.sourceId} in flight` : "";
+        const at = f.firedAt ? ` at ${f.firedAt}` : "";
+        return `shard ${f.shardId}${source}${at}`;
+      });
+    const more = w.firings.length > named.length ? ` and ${w.firings.length - named.length} more` : "";
+    return (
+      `${w.firings.length} run(s) in the newest completed cycle needed the deadline watchdog: ${named.join("; ")}${more}` +
+      ` - a source was still in flight past the deadline, and a run that needed the watchdog is not a clean visit` +
+      ` (cycle ${w.cycleId ?? "standalone"})`
+    );
+  };
+
   const degradedParts: string[] = [];
-  if (input.blockedBoards?.status === "blocked") degradedParts.push(blockedSummary(input.blockedBoards));
+  if (input.watchdog?.status === "fired") degradedParts.push(watchdogSummary(input.watchdog));
   if (input.cronRuns?.status === "failed") degradedParts.push(cronSummary(input.cronRuns));
   if (degradedParts.length > 0) {
     const summary =
@@ -159,6 +257,26 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
         ? degradedParts[0]
         : degradedParts.map((part, i) => `${i === 0 ? "ingest: " : "cron: "}${part}`).join("; ");
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
+  }
+
+  // A cron row older than its own job's cadence, whatever its status (23 Dec). Not a failure - the failure branch above
+  // has already had its chance, and a failure inside its cadence still degrades - and not a pass: a daily job whose
+  // newest row is six days old reads `ok` today, which is the silent direction and the reason this state exists.
+  if (input.cronRuns?.status === "stale") {
+    const c = input.cronRuns;
+    const named = c.staleJobTypes
+      .map((s) => `${s.jobType} (newest ${s.newestAt}, ${s.status}, expected every ${Math.round(s.cadenceMinutes / 60)}h)`)
+      .join(", ");
+    const reason =
+      `cron job(s) not run inside their cadence: ${named}` +
+      (c.unknownCadenceJobTypes.length
+        ? `; cadence unknown for ${c.unknownCadenceJobTypes.join(", ")}, judged by the window instead`
+        : "");
+    return {
+      exitCode: 2,
+      error: `[SOURCE-HEALTH-UNAVAILABLE] ${reason}`,
+      alert: { kind: "unavailable", summary: reason },
+    };
   }
 
   // A window that holds only runs still in flight (status "running", finished_at null) is not "no data" and it is
@@ -251,4 +369,57 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
 export function annotationError(message: string): string {
   const escaped = String(message).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
   return `::error::${escaped}`;
+}
+
+/**
+ * What kind of red this is, said in one line (owner, 27 Dec 2026).
+ *
+ * Source health was red for eight days because of nine boards and nothing in the run said so: the exit code was 1
+ * either way, so a red with a retirement queue behind it read exactly like a red with a broken sweep behind it, and the
+ * only way to tell was to open the log and read the annotations. That is the work this line removes.
+ *
+ * The rule is the owner's, and it is not a count of failures: named targets mean a work queue, no named targets mean a
+ * fault. The names are the gate's own list - enabled targets that failed every attempt and are not in the baseline -
+ * passed in rather than recomputed here, so this cannot claim a queue the gate did not find.
+ *
+ * It classifies the red and never clears it: the caller prints this as a notice and exits with the code the gate
+ * already decided.
+ */
+export interface SourceHealthRedInput {
+  exitCode: number;
+  gateError?: string | null;
+  deadTargetIds?: string[];
+}
+
+export interface SourceHealthRed {
+  kind: "none" | "queue-only" | "fault" | "fault-and-queue";
+  /** The one line to print. Empty when the run is green. */
+  line: string;
+}
+
+export function classifySourceHealthRed(input: SourceHealthRedInput): SourceHealthRed {
+  const ids = (input.deadTargetIds ?? []).map((id) => String(id).trim()).filter(Boolean);
+  const fault = input.exitCode !== 0;
+  if (!fault && ids.length === 0) return { kind: "none", line: "" };
+  const queue =
+    ids.length === 0
+      ? "none - no enabled target failed every attempt in this window"
+      : `${ids.length} enabled target${ids.length === 1 ? "" : "s"} failed every attempt and ${ids.length === 1 ? "is" : "are"} not in the baseline: ${ids.join(", ")}`;
+  const why = input.gateError || `exit ${input.exitCode}`;
+  if (fault && ids.length) {
+    return {
+      kind: "fault-and-queue",
+      line: `[SOURCE-HEALTH-RED] fault and work queue: the sweep failed (${why}); work queue: ${queue}`,
+    };
+  }
+  if (fault) {
+    return {
+      kind: "fault",
+      line: `[SOURCE-HEALTH-RED] fault: the sweep failed (${why}); work queue: ${queue}. Nothing here is a board to retire.`,
+    };
+  }
+  return {
+    kind: "queue-only",
+    line: `[SOURCE-HEALTH-QUEUE] ${queue}. The sweep itself passed; this is a retirement queue, not a fault.`,
+  };
 }

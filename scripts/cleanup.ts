@@ -281,6 +281,8 @@ export function expiryCursorFilter(cursor: ExpiryCursor): string {
 
 export const EXPIRY_PAGE_SIZE = 1000;
 
+const NO_ROWS_ANSWER = 'the expiry candidate read answered with no error and no rows array';
+
 /**
  * Read the expiry candidates a page at a time, each page continuing after the last row the previous one examined.
  *
@@ -318,8 +320,11 @@ export async function readExpiryCandidates(
     }
     const requested = Math.min(pageSize, maxRows - rows.length);
     const { data, error } = await query.limit(requested);
-    if (error) return { rows, error, pagesRead, reachedEnd: false, truncated: false };
-    const page = (data ?? []) as any[];
+    // No error and no rows array is an answer nobody gave, not an empty set (row 327).
+    if (error || !Array.isArray(data)) {
+      return { rows, error: error ?? { message: NO_ROWS_ANSWER }, pagesRead, reachedEnd: false, truncated: false };
+    }
+    const page = data as any[];
     rows.push(...page);
     pagesRead += 1;
     // A short page is the end of the set, whatever the bound says.
@@ -554,11 +559,12 @@ export async function countPurgeCandidates(
 }
 
 /** Which of the three expiry rules a reason string belongs to. */
-export function expiryReasonBucket(reason: string): 'unseen' | 'max-age' | 'expires_at' {
-  if (reason.startsWith('last_seen_at')) return 'unseen';
-  if (reason.startsWith('posted_at')) return 'max-age';
-  return 'expires_at';
-}
+// The bucket vocabulary lives in one module so cleanup, the ingest's own board sweep and the python lane cannot drift
+// into three dialects of the same audit column (27 Dec 2026). Re-exported here because this file's callers and tests
+// import it from here.
+import { expiryReasonBucket } from '../src/lib/jobs/expiryReason';
+export { expiryReasonBucket };
+export type { ExpiryReasonBucket } from '../src/lib/jobs/expiryReason';
 
 /** Per-source, per-reason counts for a dry run: a table the owner can read instead of 11,073 lines. */
 export function summariseExpiry(jobs: ReadonlyArray<{ source?: string | null; source_type?: string | null; expiration_reason?: string }>) {
@@ -617,6 +623,21 @@ export const API_MAX_ROWS_PER_RESPONSE = 1_000;
 /** How many preserved rows a cleanup run names in its log. The count is the fact; a 9,000-line list buries it. */
 export const PRESERVED_LIST_LIMIT = 20;
 
+/**
+ * How a dry run describes the order of the candidates it read.
+ *
+ * Only the fallback query path can say: there this file builds the ORDER BY itself. On the RPC path the function
+ * chooses its own, and this client cannot see it, so the log says which function returned the rows and no more. It used
+ * to name `(last_seen_at, id)` either way, and on 23 Dec that string was read as proof that a migration had been
+ * applied when the body in the database could still have been the previous one. A log line is evidence about the run
+ * that printed it, not about an object it cannot read.
+ */
+export function dryRunCandidateOrderPhrase(source: 'function' | 'query'): string {
+  return source === 'query'
+    ? 'in (last_seen_at, id) order'
+    : 'in the order job_expiry_candidates returns (this client does not set it)';
+}
+
 /** Rows one live purge reads and deletes. Small on purpose: a purge is a per-run budget, not a migration. */
 export const PURGE_ROWS_PER_RUN = 1_000;
 
@@ -660,6 +681,18 @@ export interface CleanupResult {
   truncated?: boolean;
   /** The bound that was reached, when truncated. */
   truncationBound?: number;
+  /**
+   * How many pages the expiry candidate read asked for (26 Dec 2026).
+   *
+   * The number was measured on every run and then thrown away: `readExpiryCandidates` computes `pagesRead` and the run
+   * only used it in a log line, so no cell anywhere could assert that the read stopped when the set did. A fixture
+   * cannot supply the number either - the fakes serve their expiry rows on one call and their purge rows on the next,
+   * on the same chain, so a runaway expiry loop is handed the purge rows and looks like an ordinary second stage.
+   * Carried here, beside the truncation facts it belongs with, so the count comes from the function that pages.
+   */
+  expiryPagesRead?: number;
+  /** True when that read reached the end of the set rather than stopping at the run's bound. */
+  expiryReachedEnd?: boolean;
   /** Dry run only: how many active rows match the expiry rules right now, counted by the database. Null when the
    *  count failed or was not run. This is a candidate total, not an expiry total. */
   backlogCandidates?: number | null;
@@ -749,13 +782,21 @@ export function decideExpiry(
       // unjudged, so the one date rule that IS retention policy never ran on exactly the rows most likely to need it -
       // a board that stopped being read keeps its rows forever. Set the shield and fall through, the way rule 2 does.
       shieldedByRead = `expires_at (${job.expires_at}) < now, but the source read is not accepted (${expiryVerdict}): a date is not proof without a complete recent read of the board`;
-    } else if (isAtsJob(job) && freshSighting(job, ctx)) {
+    } else if (freshSighting(job, ctx)) {
       // The same exemption rule 3 carries, for the same reason. `expires_at` is not proof of death: on 18 Dec 2026,
       // 4,490 of the 4,535 active rows past it had been seen on their board inside seven days (3,427 inside one day),
       // and five of five sampled were postings the board was still listing. Expiring them would have deactivated live
       // openings to close a handful that were genuinely finished. A job the board has dropped stops updating
       // last_seen_at, so it becomes eligible here once the window passes - the exemption delays that, it does not
       // prevent it.
+      //
+      // 27 Dec 2026: this branch used to require `isAtsJob(job)` as well, so a feed or aggregator row past its
+      // `expires_at` fell straight to the expire below however recently its board had listed it. Measured that day:
+      // 365,037 active rows carry an `expires_at` in 29-31 Dec, 357,879 of them are shielded by a board read inside
+      // the window, and 4,069 were due to close - every one of them non-ATS, and every one closed by this branch and
+      // not by a missing shield. Being seen is the evidence; whether the source is an ATS board is not. The shield
+      // rule, the read-acceptance verdict and the age rules are unchanged, and rule 3 still judges a row past the
+      // 45-day maximum on its own terms.
       preservedByBoard = true;
     } else {
       return { expire: true, reason: `expires_at (${job.expires_at}) < now`, preserved: false };
@@ -1017,6 +1058,7 @@ export async function runJobCleanup(
   let expiryReadSource: 'function' | 'query' = plan.source;
   let expiryDrain: Awaited<ReturnType<typeof readExpiryCandidates>>;
   let res: { data: any[]; error: any };
+  let functionReadFailed = false;
   if (plan.source === 'function') {
     const rpc = await supabase.rpc('job_expiry_candidates', {
       p_now: nowIso,
@@ -1026,8 +1068,8 @@ export async function runJobCleanup(
       p_skip_unseen: skipUnseenCheck,
       p_limit: plan.limit,
     });
-    if (!rpc.error) {
-      const rows = (rpc.data ?? []) as any[];
+    if (!rpc.error && Array.isArray(rpc.data)) {
+      const rows = rpc.data as any[];
       res = { data: rows, error: null };
       expiryDrain = {
         rows,
@@ -1040,7 +1082,7 @@ export async function runJobCleanup(
         truncated: rows.length >= readCeiling,
       };
       console.log('   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded).');
-    } else if (isFunctionMissingError(rpc.error)) {
+    } else if (rpc.error && isFunctionMissingError(rpc.error)) {
       // Not applied, and that is only safe while the shield is not needed. With board-seen on the shield IS the read,
       // so a missing function is a failed run, not a fallback (24 Dec 2026).
       if (boardSeenOn) {
@@ -1057,8 +1099,10 @@ export async function runJobCleanup(
     } else {
       // Any other failure is not "not applied". Report the stage and expire nothing: a candidate set nobody read is
       // not evidence about any job.
-      console.error(`\u274c [Cleanup] job_expiry_candidates failed:`, rpc.error.message);
-      failures.push({ stage: "select-expired", message: rpc.error.message });
+      const why = rpc.error?.message ?? NO_ROWS_ANSWER;
+      console.error(`\u274c [Cleanup] job_expiry_candidates failed:`, why);
+      failures.push({ stage: "select-expired", message: why });
+      functionReadFailed = true;
       res = { data: [], error: null };
       expiryDrain = { rows: [], error: null, pagesRead: 0, reachedEnd: false, truncated: false };
     }
@@ -1080,11 +1124,14 @@ export async function runJobCleanup(
           : '')
     );
   }
+  // Row 327: a failed read has no count, and "0 candidate row(s) over 0 page(s)" was read as one.
   console.log(
-    `   - [Cleanup] Expiry read: ${res.data.length} candidate row(s) over ${expiryDrain.pagesRead} page(s)` +
-      (expiryDrain.reachedEnd
-        ? ', reached the end of the set'
-        : `, read ${res.data.length} of at most ${readCeiling.toLocaleString()} and did NOT reach the end of the set`)
+    functionReadFailed || res.error
+      ? '   - [Cleanup] Expiry read: FAILED, so this read has no candidate count.'
+      : `   - [Cleanup] Expiry read: ${res.data.length} candidate row(s) over ${expiryDrain.pagesRead} page(s)` +
+        (expiryDrain.reachedEnd
+          ? ', reached the end of the set'
+          : `, read ${res.data.length} of at most ${readCeiling.toLocaleString()} and did NOT reach the end of the set`)
   );
 
   // The backlog, counted rather than drained. Same predicate as the read above; the database does the counting and
@@ -1101,16 +1148,14 @@ export async function runJobCleanup(
       p_usable_floor: usablePostedFloor,
       p_skip_unseen: skipUnseenCheck,
     });
-    // NaN rather than null when the call failed: the failure branch below runs first, and a number type is what lets
-    // the isFinite check narrow instead of a null the compiler cannot rule out.
-    const value = counted.error ? Number.NaN : Number(counted.data);
+    // The function returns bigint, which arrives as a number. Number() is not used on it, because it turns null, "",
+    // false and [] into a finite 0, and that 0 printed as a measurement (row 327).
+    const value = typeof counted.data === 'number' ? counted.data : Number.NaN;
     if (counted.error) {
       console.error(`\u274c [Cleanup] Failed to count the expiry backlog:`, counted.error.message);
       failures.push({ stage: "count-backlog", message: counted.error.message });
-    } else if (counted.data == null || !Number.isFinite(value)) {
-      // Not a number is not a zero, and null is the case that matters: Number(null) is 0, which is finite, so a count
-      // that came back as JSON null would have passed a finite check and printed the confident zero this exists to
-      // remove. Absent-returned-as-null is the likeliest shape of a broken count, not the least likely.
+    } else if (!Number.isFinite(value)) {
+      // Not a number is not a zero. Absent-returned-as-null is the likeliest shape of a broken count.
       const why = `job_expiry_candidate_count returned ${JSON.stringify(counted.data ?? null)}, which is not a count`;
       console.error(`\u274c [Cleanup] ${why}`);
       failures.push({ stage: "count-backlog", message: why });
@@ -1300,7 +1345,7 @@ export async function runJobCleanup(
           }.`
         );
         console.log(
-          `\n📋 [Cleanup] DRY RUN: a run takes about ${firstPassExpireIds.length} active job(s) - the first ${firstPassCandidates.toLocaleString()} candidate(s) in (last_seen_at, id) order, ` +
+          `\n📋 [Cleanup] DRY RUN: a run takes about ${firstPassExpireIds.length} active job(s) - the first ${firstPassCandidates.toLocaleString()} candidate(s) ${dryRunCandidateOrderPhrase(expiryReadSource)}, ` +
             `which is exactly what a live run reads (its bound is ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} rows). ` +
             `${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at. ` +
             `Preserved ${preservedBoardJobs.length} open board job(s) the 45-day rule would otherwise have expired.`
@@ -1403,7 +1448,7 @@ export async function runJobCleanup(
     } else {
       console.log(`   ✨ No active jobs found matching expiration criteria.`);
     }
-  } else {
+  } else if (!functionReadFailed) {
     console.log(`   ✨ No active jobs found matching expiration criteria.`);
   }
 
@@ -1569,6 +1614,9 @@ export async function runJobCleanup(
     ...(purgeSkippedReaderHeld > 0 ? { purgeSkippedReaderHeld } : {}),
     failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: readCeiling } : {}),
+    // Additive and always present on a run that got as far as reading: the paging the read actually did, so a cell can
+    // tell a stop-on-short-page from a stop-at-one-page and from a loop that kept asking.
+    ...(expiryDrain ? { expiryPagesRead: expiryDrain.pagesRead, expiryReachedEnd: expiryDrain.reachedEnd } : {}),
     ...(dryRun ? { backlogCandidates, purgeBacklogCandidates: purgeBacklog } : {}),
     expiryReadSource,
     // A dry run's answer to "what would one run do", in the order a run would act on it. The acceptance test compares

@@ -22,12 +22,12 @@ import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { FAILED_READ_REASONS } from "../src/lib/ingestion/fetchEvidence";
-import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps, evaluateWatchdogRuns } from "../src/lib/observability/sourceHealth";
 import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
-import { decideSourceHealthGate, annotationError } from "../src/lib/observability/sourceHealthGate";
+import { decideSourceHealthGate, annotationError, classifySourceHealthRed } from "../src/lib/observability/sourceHealthGate";
 
 const MAX_FAILURES_IN_WINDOW = 1;
 const STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_STALE_HOURS) || 12; // GitHub delivers only 2-3 of the 6 daily 4h ingest slots; healthy gaps reached 11.3h (week of 2026-11-15), so 8h false-alarmed.
@@ -356,6 +356,9 @@ async function main() {
   // What the newest completed cycle lost to bot challenges. The count has been on the row since 1db4a143 and nothing
   // read it, which is how 494 Rippling boards stayed at zero through three green gates (21 Dec).
   const blockedBoards = evaluateBlockedBoards(data ?? []);
+  // A run that needed the watchdog is not a clean visit (27 Dec 2026). Read beside blocked boards for the same reason:
+  // the fact was on the row and nothing looked at it, so a hung board was silent.
+  const watchdog = evaluateWatchdogRuns(data ?? []);
   const radarFreshness = evaluateRadarFreshness({
     payloadDataAsOf: await readRadarDataAsOf(),
     newestIngestFinishedAt: newestCompleted ?? null,
@@ -374,6 +377,7 @@ async function main() {
       radarFreshness,
       blockedBoards,
       cronRuns,
+      watchdog,
     })
   );
 
@@ -385,17 +389,34 @@ async function main() {
     radarFreshness,
     blockedBoards,
     cronRuns,
+    watchdog,
   });
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.
   if (decision.notice) console.log(`::notice::${decision.notice}`);
+  // A refusal is a warning: it shows in the annotations and the run summary, and it fails nothing. Agent decision,
+  // 28 Dec 2026 - the pipeline had failed fifteen consecutive runs (19-27 Dec) on this and on the dead-target exit
+  // below, and a gate that is permanently red cannot be told from a broken one.
+  for (const w of decision.warnings ?? []) console.log(`::warning::${w}`);
   // As an annotation, not a plain stderr line: the run page has to be able to say why it is red.
   if (decision.error) console.error(annotationError(decision.error));
   if (decision.alert) await emailAlert(decision.alert.kind, decision.alert.summary);
   if (decision.message) console.log(decision.message);
-  // The dead-target gate is additional, never a replacement: it runs only when the health verdict is otherwise a
-  // pass, so an unavailable window still exits 2 and a degraded one still exits 1 with its own alert.
-  if (decision.exitCode === 0) {
+  // The dead-target gate is additional, never a replacement, and it is no longer conditional on a pass.
+  //
+  // It used to run only inside `if (decision.exitCode === 0)`, so any unrelated failure switched it off for the whole
+  // run. Measured on 26 Dec 2026: the source-health job had failed every day since 20 Dec on `reindex_maintenance`
+  // cancelling at the 15s statement timeout, and the run of 11:13Z that day printed no `[DEAD-TARGETS]` line at all -
+  // the gate never ran, the seven-day evidence read never happened, and 27 boards that fail every attempt went
+  // unreported. A gate silenced by a failure it does not own is the same defect as a gate that cannot fire.
+  //
+  // What it must not do is change the verdict. The exit code stays the one the health gate decided - an unavailable
+  // window is still 2 and a degraded one is still 1 - and a newly failing target still fails a run that would
+  // otherwise have passed. Its own failure to read evidence is a warning, never a verdict.
+  let deadTargetAlert = false;
+  // The names the gate failed on, kept for the one line that says what kind of red this is.
+  let deadTargetQueue: string[] = [];
+  try {
     const knownDead = readDeadTargetBaseline();
     const scan = await findDeadTargets(client, knownDead);
     const dead = scan.dead;
@@ -436,14 +457,42 @@ async function main() {
     if (newDead.length) {
       const list = newDead.map((d) => `${d.id} (${d.failures} failed attempts, last ${d.lastFailureAt})`).join("; ");
       console.error(`[DEAD-TARGET-ALERT] enabled targets that failed on every attempt: ${list}`);
-      await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
-      process.exit(1);
+      // The finding decides the exit code, never the delivery. Set before the send, and the send gets its own catch:
+      // an alert that cannot be delivered is still an alert, and a run that found a dead board must not exit 0 because
+      // the mail failed. Ordering it after the await put the flag in the hands of the mail route.
+      deadTargetAlert = true;
+      deadTargetQueue = newDead.map((d) => d.id);
+      try {
+        await emailAlert("degraded", `targets that failed on every attempt and are still enabled: ${newDead.map((d) => d.id).join(", ")}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`::warning::[DEAD-TARGET-ALERT-UNDELIVERED] ${message}`);
+      }
     }
+  } catch (error) {
+    // A gate that cannot read its evidence must not turn a green run red, and must not overwrite a verdict that was
+    // already made. It says so and the run carries on to the exit code the health gate chose.
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`::warning::[DEAD-TARGETS-UNAVAILABLE] ${message}`);
   }
-  process.exit(decision.exitCode);
+  // A dead target is a retirement queue, not a sweep failure (agent decision, 28 Dec 2026): it is named, counted and reported,
+  // and it no longer fails the run on its own. Before this, any run that found one dead board was red by design, so red
+  // carried no information - which is how the pipeline stayed red for eight days with nobody able to say whether the
+  // sweep itself still worked. The gate's own verdict is now the only thing that sets the exit code.
+  const exitCode = decision.exitCode;
+  // The run has to say what kind of red it is, in the run object, without a human reading the log (owner, 27 Dec): a
+  // red with named targets is a work queue, a red with none is a fault. A notice, never a verdict - the exit code above
+  // is the one the gate decided, and this only names it.
+  const red = classifySourceHealthRed({ exitCode, gateError: decision.error, deadTargetIds: deadTargetQueue });
+  if (red.line) console.log(`::notice::${red.line}`);
+  process.exit(exitCode);
 }
 
 main().catch((error) => {
-  console.error("[SOURCE-HEALTH-UNAVAILABLE]", error.message || error);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error("[SOURCE-HEALTH-UNAVAILABLE]", message);
+  // Same line as the judged path: an unavailable run is a fault with no queue, and it says so rather than leaving the
+  // reader to infer it from the absence of targets.
+  console.log(`::notice::${classifySourceHealthRed({ exitCode: 2, gateError: message, deadTargetIds: [] }).line}`);
   process.exit(2);
 });

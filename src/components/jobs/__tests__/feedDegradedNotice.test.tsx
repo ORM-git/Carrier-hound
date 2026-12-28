@@ -125,15 +125,15 @@ describe("the line above a page the server narrowed to a time window", () => {
     expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 7 days/i);
   });
 
-  it("the plain pool says the list is not ranked, never that the filters gave way", () => {
-    // Main, 20 Dec: the plain pool carries the reader's unchanged filters (route.ts), so the only thing missing is the
-    // ranking. "Wider than your filters" would be false here, and no notice has ever rendered for this reason, so this
-    // sentence is new rather than a rewrite of a pinned one.
+  it("the plain pool makes no claim about the order or the filters, and keeps Try again", () => {
+    // Main, 20 Dec: the plain pool carries the reader's unchanged filters (route.ts), so "wider than your filters" would
+    // be false here. Owner, 27 Dec (row 270): the route ranks this page, so "isn't ranked right now" is gone too.
     const onRetry = vi.fn();
-    render(<FeedDegradedNotice reason="pool-timeout" windowDays={7} onRetry={onRetry} />);
+    const { unmount } = render(<FeedDegradedNotice reason="pool-timeout" onRetry={onRetry} />);
+    expect(screen.getByTestId("feed-degraded-wider").textContent).toBe("Try again");
+    unmount();
 
-    expect(screen.getByTestId("feed-degraded-pool").textContent).toMatch(/isn.t ranked right now/i);
-    expect(screen.getByTestId("feed-degraded-pool").textContent).toMatch(/order may look off/i);
+    render(<FeedDegradedNotice reason="pool-timeout" windowDays={7} onRetry={onRetry} />);
     expect(screen.queryByText(/wider than your filters/i)).toBeNull();
     expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 7 days/i);
     fireEvent.click(screen.getByTestId("feed-degraded-retry"));
@@ -178,5 +178,26 @@ describe("the two sentences cover the three cuts", () => {
     render(<FeedDegradedNotice reason="deadline" onRetry={() => {}} />);
     const text = screen.getByTestId("feed-degraded-partial").textContent || "";
     expect(text).toMatch(/stopped at the jobs found so far/i);
+  });
+});
+
+describe("a short fallback page does not claim breadth", () => {
+  // Owner report, 26 Dec, from a screenshot of his own feed: one card under a line saying the list was "wider than
+  // your filters". Measured live the same night on a cold Pro session: three cards under that sentence, while the
+  // same request from the same page a second later answered 25 rows with hasNextPage true. A wider set and a
+  // shorter list are both true of the fallback; the reader is looking at the list.
+  it("says it stopped short when the fallback served less than a page", () => {
+    render(<FeedDegradedNotice servedCount={3} pageSize={25} onRetry={() => {}} />);
+
+    expect(screen.getByTestId("feed-degraded-short").textContent).toMatch(/stopped short/i);
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    expect(screen.getByTestId("feed-degraded-retry")).toBeTruthy();
+  });
+
+  it("keeps the wider-set sentence when the fallback did serve a full page", () => {
+    render(<FeedDegradedNotice servedCount={25} pageSize={25} onRetry={() => {}} />);
+
+    expect(screen.queryByTestId("feed-degraded-short")).toBeNull();
+    expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
   });
 });

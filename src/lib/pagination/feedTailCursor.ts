@@ -31,12 +31,30 @@ export interface FeedTailCursor {
    * the signature body are unchanged and every cursor already in flight still parses and verifies.
    */
   rungAnchor?: RungAnchor | null;
+  /**
+   * Rows already served that a later rung can meet again, as short names. It says what not to serve, never where to
+   * resume: `at` and `id` stay the position. Only a signed cursor carries it, and only when there is such a row.
+   */
+  served?: string[];
+  /**
+   * Strict rows the per-company limit kept off the pages above `at`/`id`, as the same short names (row 271). They are
+   * served when nothing strict is left below the anchor. Only a signed cursor carries it.
+   */
+  held?: string[];
 }
 
 const FEED_TAIL_TAG = "t1";
 const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
+/** The names a cursor may carry: 8 characters each, so 100 of them keep the query string under 1,000 characters. */
+export const FEED_TAIL_SERVED_MAX = 100;
+/** 200 held names, 1,600 characters. When the list is full, a page ends before the next row that it would have to name. */
+export const FEED_TAIL_HELD_MAX = 200;
+const FEED_TAIL_NAMES = new RegExp(`^((?:[0-9a-f]{8}){0,${FEED_TAIL_SERVED_MAX}})(?:-((?:[0-9a-f]{8}){1,${FEED_TAIL_HELD_MAX}}))?$`);
+/** The names segment: `served`, then `-held` when there is any. Empty when there is neither. */
+export const namesSegment = (c: FeedTailCursor): string =>
+  (c.served ?? []).join("") + (c.held?.length ? `-${c.held.join("")}` : "");
 /** The rung segment's own separator: `category~<ts>~<uuid>`. It cannot collide with "|", so the field count holds. */
 const RUNG_ANCHOR_SEP = "~";
 
@@ -60,6 +78,14 @@ export function encodeFeedTailCursor(c: FeedTailCursor): string {
 
 export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
   if (!raw || typeof raw !== "string") return null;
+  // 6 parts is a signed cursor that also names rows: read the other five as always.
+  const six = raw.split("|");
+  if (six.length === 6) {
+    const [names] = six.splice(4, 1);
+    const [, served, held] = (names && FEED_TAIL_NAMES.exec(names)) || [];
+    const rest = served === undefined ? null : parseFeedTailCursor(six.join("|"));
+    return rest && { ...rest, ...(served ? { served: served.match(/.{8}/g)! } : {}), ...(held ? { held: held.match(/.{8}/g)! } : {}) };
+  }
   // A cursor that travels through a URL or a query parser can arrive with the timestamp's "+" turned into a space.
   // Rejecting that read as "no cursor" and silently serving page one again is how a feed repeats itself, so the
   // space is put back before the timestamp is validated.
@@ -104,6 +130,37 @@ export function cursorAdvances(from: FeedTailCursor, to: FeedTailCursor): boolea
   if (to.at < from.at) return true;
   if (to.at > from.at) return false;
   return String(to.id) < String(from.id);
+}
+
+/**
+ * The lowest position a served page actually holds, under the cursor's own ordering (26 Dec 2026).
+ *
+ * The walk's next anchor is "where this page got to", and the page's LAST element is not it whenever the rows were
+ * re-ordered for display. Measured live on the feed: page 5 arrived with the anchor `at: null, id: 19817f7f`, served
+ * `0b2c7f73` (below the anchor) and `d0511d3f` (above it), printed them in score order, and the guard read the last
+ * element - `"d0" < "19"` is false - called the page stuck, and ended the list with twenty-four rows still in the
+ * corpus. The same cursor at pageSize 50 served 35 rows before that judgement, which is what a page-size-dependent
+ * end looks like.
+ *
+ * So the anchor is the minimum under the order the cursor reads back in: posted_at DESC NULLS LAST, then id DESC.
+ * The null-posted segment sorts last, so any undated row on the page is the lowest position; among them the smallest
+ * id. With no undated row it is the oldest posted_at, and the smallest id within it. This is deliberately the same
+ * comparison `cursorAdvances` makes, so the position this returns is one the next request can advance from.
+ */
+export function lowestServedAnchor(rows: Array<{ id: unknown; posted_at?: string | null } | null | undefined> | null | undefined): { at: string | null; id: string } | null {
+  let best: { at: string | null; id: string } | null = null;
+  for (const row of rows ?? []) {
+    if (!row || row.id === null || row.id === undefined) continue;
+    const at = (row as { posted_at?: string | null }).posted_at ?? null;
+    const id = String(row.id);
+    if (!best) { best = { at, id }; continue; }
+    // Undated rows come after every dated row, so an undated row always wins the position.
+    if (best.at !== null && at === null) { best = { at, id }; continue; }
+    if (best.at === null && at !== null) continue;
+    if (at !== null && best.at !== null && at < best.at) { best = { at, id }; continue; }
+    if (at === best.at && id < best.id) best = { at, id };
+  }
+  return best;
 }
 
 /**

@@ -271,6 +271,12 @@ export function getSupabaseAdminClient(
   // that file would defeat the property the mark exists to observe. supabase-js sends every PostgREST call through
   // this, so the difference between the duration reported here and the server's own execution time is the part spent
   // getting a connection - invisible from inside Postgres, and the one span nobody has measured.
+  //
+  // 26 Dec 2026: it is now measured on BOTH feed routes, and it was not for most of a day. The recommended route passed
+  // onNet from the start; /api/jobs/search did not, so the route carrying the measured cold-read 503s was the route with
+  // no net span, and every question about that route's cold cost had to be answered by analogy from the other one. A
+  // caller that wants this span passes onNet - if a third caller appears, give it the same two lines rather than
+  // reasoning about connections it cannot see.
   opts?: { onNet?: (durationMs: number) => void }
 ) {
   if (process.env.NODE_ENV === "test" && (globalThis as any).__mockSupabaseClient) {

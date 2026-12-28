@@ -1,4 +1,5 @@
 import { withholdsSalary } from "@/lib/jobs/salaryWithhold";
+import { MAX_OFFSET_PAGE } from "@/lib/jobs/offsetPage";
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { UUID_REGEX } from "@/lib/pagination/cursor";
 import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
@@ -31,7 +32,7 @@ import { measureRouteBudget } from "@/lib/api/routeBudget";
 import {
   cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { salaryForDisplay } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
@@ -42,8 +43,9 @@ import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSessi
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
-import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
+import { canonicalJobFunctionNames } from "@/lib/jobs/jobFunctionTaxonomy";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_LIST_SEPARATOR, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
+import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, splitYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -69,7 +71,7 @@ import {
 } from "@/lib/jobs/highVolumeEnrichment";
 import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
-import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { jobTypeOrClause, unknownWorkModelToken, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { rankByCompany } from "@/lib/jobs/companyOrder";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
@@ -102,23 +104,34 @@ const requestLog = (req: Request | undefined) => baseLog.child({ requestId: req?
 
 export const runtime = "edge";
 const MAX_API_PAGE_SIZE = 50;
-/**
- * The deepest bare `page=` this route will serve. A page number with no cursor is an OFFSET read, and an offset read at
- * depth is O(N) with a planner cliff rather than a smooth curve: measured on build 37ac41ba1, page 1500 served in db
- * 318ms while page 2500 and page 25000 never returned at all - 503, zero rows, `db;dur=0`, `app;dur=4300`, i.e. the
- * window closing on a read that was cancelled. The edge also moves (page 500 failed once and served twice inside the
- * same minute), so this bound sits with margin instead of at the measured cliff.
- *
- * Nothing a reader reaches is capped: the UI walks with `nextCursor`, and a request that carries a cursor is unaffected
- * however deep it goes. 100 pages is 2,500 rows in, which is where a page number stops being a way to read and starts
- * being a way to crawl.
- */
-const MAX_OFFSET_PAGE = 100;
 // The hard ceiling on `ids=`: one request may name at most this many rows. Above it the request is refused rather
 // than truncated, so a caller can never believe it read a set it did not. 60 is the tracker's own badge ceiling.
 const MAX_BATCH_IDS = 60;
 
+/**
+ * Row 403: whether the job-function filter narrowed this answer, always stated rather than inferred from an empty or a
+ * full page. `not-applied:rung` is the list path's own value: the ladder dropped the pick for the rows that were served,
+ * which is how the same request can answer 8 rows once and 50 another time with nothing in the body saying why.
+ */
+type JobFunctionFilterReport =
+  | "applied"
+  | "not-applied:not-requested"
+  | "not-applied:no-service-key"
+  | "not-applied:flag-off"
+  | "not-applied:pill"
+  | "not-applied:rung"
+  | "not-applied:unavailable";
 
+
+
+/** The first name in the job-function category list that the taxonomy does not have, in any case, or null. */
+function unknownJobFunctionCategoryName(raw: string | null): string | null {
+  if (!raw) return null;
+  const { categories } = canonicalJobFunctionNames();
+  // Not read through parseJobFunctionNames: it drops a value over its length cap, and that answered the unfiltered feed.
+  const names = raw.split(raw.includes(JOB_FUNCTION_LIST_SEPARATOR) ? JOB_FUNCTION_LIST_SEPARATOR : ",").map((name) => name.trim().replace(/\s+/g, " "));
+  return names.find((name) => name && name.toLowerCase() !== "all" && !categories.has(name.toLowerCase())) ?? null;
+}
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -163,7 +176,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -238,6 +251,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (categoryResolution.kind === "unknown") {
       return NextResponse.json({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
     }
+    // Row 463: the same rule for the job-function category. An unknown one is a predicate that no row can match, so it
+    // answered an empty 200. It is refused and not resolved, because a guess is a mapping decision of the taxonomy owner.
+    const unknownJobFunctionCategory = unknownJobFunctionCategoryName(searchParams.get(JOB_FUNCTION_CATEGORY_PARAM));
+    if (unknownJobFunctionCategory) {
+      return NextResponse.json({ error: `Unknown job function category: ${unknownJobFunctionCategory}`, code: "UNKNOWN_JOB_FUNCTION_CATEGORY", category: unknownJobFunctionCategory, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
     // `countryCode` is a name this route used to ignore. The recommended route reads it first
@@ -253,11 +272,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const jobTypeParam = searchParams.get("jobType") || "";
     const dateParam = searchParams.get("datePosted") || searchParams.get("date") || "";
     const workModelParam = searchParams.get("workModel") || "";
+    // Row 464: workModelOrClause drops a token it does not know, and with no token left the route applied no clause and
+    // answered the whole feed. Refused by name, like an unknown category above.
+    const unknownWorkModel = unknownWorkModelToken(workModelParam);
+    if (unknownWorkModel) {
+      return NextResponse.json({ error: `Unknown work model: ${unknownWorkModel}`, code: "UNKNOWN_WORK_MODEL" }, { status: 400 });
+    }
     const experienceParam = searchParams.get("experience") || searchParams.get("exp") || "";
     const salaryMinParam = searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
     const companyParam = searchParams.get("company") || "";
-    const cursorParam = searchParams.get("cursor") || "";
+    const sentCursor = searchParams.get("cursor") || "";
+    // A cursor that cannot be read is no cursor, as on /api/jobs/recommended: the request goes on from its page number.
+    // It used to count as a cursor and hold no position, so the reader got page one again.
+    const cursorParam = decodeCursor(sentCursor) ? sentCursor : "";
     // `page` is an offset multiplier (see `from` below), so it has to stay an integer the offset can carry. Measured live
     // on 21 Dec: `page=999999999999999999999` made `from` a float (2.5e22) and the read answered a single row with
     // hasNextPage false - an answer nothing in the data supports. A page whose offset would not be a safe integer is past
@@ -269,8 +297,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A bare page number past the bound is refused, not served (22 Dec). Before this, page=2500 answered 503 after
     // 4.3s with nothing in hand - no rows, no cursor, no way forward - which is the worst of both: the reader waited and
     // then had nothing. A 400 that names the bound and the way forward is honest, and it costs no database read at all.
-    if (!cursorParam && page > MAX_OFFSET_PAGE) {
-      return NextResponse.json(
+    // The page number is an offset unless a cursor that can be read, or a session page, holds the position (row 512).
+    const offsetPastBound = !cursorParam && page > MAX_OFFSET_PAGE;
+    const refuseOffsetPastBound = () =>
+      NextResponse.json(
         {
           error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
           code: "OFFSET_PAGE_OUT_OF_RANGE",
@@ -284,7 +314,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         },
         { status: 400 }
       );
-    }
+    // A session's token can only be checked once the reader is known, so that request is asked again below.
+    if (offsetPastBound && !(sentCursor && req.headers.get(SESSION_HEADER))) return refuseOffsetPastBound();
     // `limit` is the parameter the public API and docs/privacy-smoke-checklist.md use (`?limit=5`); `pageSize` is the
     // internal one. Reading only `pageSize` meant every `?limit=N` was silently ignored and every caller got 25 rows -
     // measured live: `?limit=1` and `?limit=25` returned byte-identical 19,793-byte bodies. An explicit `pageSize` still
@@ -299,7 +330,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
     const clientStartedAt = Date.now();
-    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
+    // The connection span, measured where the client is built (26 Dec 2026). This route had no `net` mark while the
+    // recommended route had one, and this is the route with the measured cold-read 503s - so the one span nobody could
+    // see sat on the route where the failures were. One duration per PostgREST call, in the order the calls were made;
+    // `net1` against `db` separates a TLS handshake from a cold plan and page cache.
+    const netDurations: number[] = [];
+    dbTiming.net = netDurations;
+    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number) => netDurations.push(ms) });
     debugMark(opts.debug, "t_client_created", Date.now() - clientStartedAt);
 
     const hasServiceKey = Boolean(
@@ -470,6 +507,36 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // (src/components/tracker/TrackerPageInner.tsx used to fan out up to 60 single-id reads on every load).
     const idsParam = searchParams.get("ids");
     if (idParam || idsParam) {
+      // Row 403: the job-function filter is a column predicate the list path applies at :1147-1148, and this branch
+      // returned before that parameter was ever parsed. A reader who set the filter and opened a job by id got the
+      // same row whatever they picked, and nothing in the response said so. Parsed here, applied with the SAME two
+      // predicates when this read can carry them, and reported either way.
+      const idJobFunctionArgs = jobFunctionFilterArgs({
+        category: searchParams.get(JOB_FUNCTION_CATEGORY_PARAM),
+        section: searchParams.get(JOB_FUNCTION_SECTION_PARAM),
+        pill: searchParams.get(JOB_FUNCTION_PILL_PARAM),
+      });
+      const idJobFunctionFlagOn = jobFunctionPillFilterEnabled(getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv));
+      // A guest gets null here on purpose: jobs_public carries none of the job_function columns, so a predicate on
+      // one is a 42703 rather than a filter. The report below says that instead of hiding it.
+      const idJobFunctionArgsForQuery = jobFunctionArgsForReader({ args: idJobFunctionArgs, hasServiceKey });
+      // A pill is matched through the relation function (SETOF jobs, measured 3.5-3.8s for a section pick on 23 Dec),
+      // which an id lookup should not pay for. A category and a section are plain columns.
+      const idJobFunctionColumnArgs =
+        idJobFunctionFlagOn && idJobFunctionArgsForQuery && !idJobFunctionArgsForQuery.p_pill?.length
+          ? idJobFunctionArgsForQuery
+          : null;
+      // Always present on this path, and the only way a caller can tell "the filter narrowed this" from "the filter
+      // could not apply here". The list path adds `not-applied:rung` for the ladder.
+      const jobFunctionFilterReport: JobFunctionFilterReport = !idJobFunctionArgs
+        ? "not-applied:not-requested"
+        : !hasServiceKey
+          ? "not-applied:no-service-key"
+          : !idJobFunctionFlagOn
+            ? "not-applied:flag-off"
+            : idJobFunctionColumnArgs
+              ? "applied"
+              : "not-applied:pill";
       const requestedIds = idParam
         ? [idParam]
         : String(idsParam).split(",").map((value) => value.trim()).filter(Boolean);
@@ -500,13 +567,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const singleColumns = (isPro && hasServiceKey)
         ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
         : hasServiceKey
-        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description, skills, experience_years_min, experience_years_max"
+        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description, skills, experience_years_min, experience_years_max"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, experience_years_min, experience_years_max";
 
-      const { data: rawRows, error: singleError } = await (supabaseAdmin
+      let singleQuery = supabaseAdmin
         .from(targetTable)
-        .select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any)
-        .in("id", cleanIds);
+        .select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any;
+      // The same two predicates, in the same order, as the list path (:1147-1148): a row the filter would exclude from
+      // the list is not served by an id lookup either, so the two paths cannot disagree about the same row.
+      if (idJobFunctionColumnArgs?.p_section?.length) singleQuery = singleQuery.in("job_function_section", idJobFunctionColumnArgs.p_section);
+      if (idJobFunctionColumnArgs?.p_category?.length) singleQuery = singleQuery.in("job_function_category", idJobFunctionColumnArgs.p_category);
+      const { data: rawRows, error: singleError } = await singleQuery.in("id", cleanIds);
 
       if (singleError) {
         log.error("single query error", { error: singleError.message || singleError });
@@ -544,6 +615,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null,
           // The marker is a statement about one id. A batch that found none of its ids answers an empty list.
           jobLookup: idParam && hasServiceKey ? "not-found" : null,
+          // Row 403: an empty answer under a filter is a different statement from an empty answer without one, and a
+          // caller that cannot tell them apart cannot tell "filtered out" from "gone".
+          jobFunctionFilter: jobFunctionFilterReport,
         });
       }
 
@@ -572,9 +646,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
       const isInactive = Boolean(jobRow.is_active === false || jobRow.status === "expired" || jobRow.status === "closed");
       const resolvedLogo = jobRow.logo_url || jobRow.logoUrl || jobRow.companies?.logo_url || null;
-      const originalSalary = formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
+      const originalSalary = salaryForDisplay(jobRow);
       const displaySalary = preferredCurrency
-        ? (formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
+        ? salaryForDisplay(jobRow, { displayCurrency: preferredCurrency })
         : originalSalary;
 
       // Stored top_keywords are derived from the locked description: non-Pro gets title-only keywords.
@@ -612,7 +686,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
       const formatted = {
         id: jobRow.id,
-        title: jobRow.title || "Untitled Position",
+        // The same cleaner the list rows use (2795/2848): this is the read the page swaps the tapped feed card with
+        // (service.ts:2713 -> page.tsx:3892-3901), so without it the title visibly changed from clean to raw as the
+        // detail loaded. Measured 25 Dec 2026 from the owner's screenshot of "Head of Global Marketing_MPIN".
+        title: jobRow.title ? cleanJobTitle(jobRow.title) : "Untitled Position",
         company: isPro && !isInactive ? (jobRow.company || "") : "Verified Employer",
         ...(isPro
           ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
@@ -687,6 +764,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // The single-id marker keeps its meaning. A batch answers an empty list without it: it named a set, and
         // "none of these exist" is the list being empty, not a property of one id.
         ...(idParam && jobsOut.length === 0 ? { jobLookup: hasServiceKey ? "not-found" : null } : {}),
+        jobFunctionFilter: jobFunctionFilterReport,
       });
     }
 
@@ -730,6 +808,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
       ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
       : null;
+    // Row 393: a token that is no band was dropped, and with none left the unfiltered feed came back as if it applied.
+    const [unknownBand] = splitYearsBands(searchParams.get(YEARS_BANDS_PARAM)).rejected;
+    if (unknownBand && experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))) {
+      return NextResponse.json({ error: `Unknown years band: ${unknownBand}`, code: "UNKNOWN_YEARS_BAND" }, { status: 400 });
+    }
     if (yearsBandsExpr && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -782,10 +865,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // The keys are gated on their own variable (25 Dec 2026), not on the RPC's: this route never calls that RPC - it
     // filters the rows it already fetched - so gating the keys on it made a shipped filter inert while protecting
     // nothing.
-    // 26 Dec 2026: ON by default now. The shipped-OFF default is what left the control in the drawer doing nothing in
-    // production. And the second half of the old sentence was wrong: `CM_EXCLUDED_SKILLS_RPC` gates nothing at
-    // runtime - its only reader in the tree was the flag registry's own test - so it is gone from the registry and
-    // `CM_EXCLUDED_SKILLS_KEYS` is the one variable, and only an explicit 0/false turns the filter off.
+    // 27 Dec 2026: OFF unless `CM_EXCLUDED_SKILLS_KEYS` is exactly "1". It shipped ON when unset for one day, and that
+    // put the filter in front of every reader without anyone deciding it. `CM_EXCLUDED_SKILLS_RPC` gates nothing at
+    // runtime - no runtime code ever read it - and is gone from the registry, so this is the one variable.
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsKeysEnabled(getRuntimeEnv(EXCLUDED_SKILLS_KEYS_FLAG, cfEnv)) ? excludedParse.keys : [];
     // The throw that made this route answer 500 for any excludedSkills value on 14 Dec (ef04af16) was never
@@ -925,7 +1007,47 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // statement about the RELATION, not about these, so it no longer removes a category or section pick from the query.
     const jobFunctionDirect =
       jobFunctionFlagOn && hasServiceKey && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
-    const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    let jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    /**
+     * Row 412: a pill the corpus has nothing for must not reach the relation at all.
+     *
+     * The relation is a per-row join through job_function_pill_map, so a pill that maps to no rows makes Postgres probe
+     * the map once per active job and answer nothing - measured from the route's side as a 503 at ~5.9s with one
+     * relation call, zero jobs and no code, which is exactly what production answers for
+     * jobFunctionPill=Registered Nurse. A limit will never fix that case: the read is unbounded because the join finds
+     * nothing, not because the page is too small.
+     *
+     * So the pick is asked about first, through the pill count the taxonomy route already uses, under its own small
+     * budget. A count of zero answers an empty page with a zero total, and the relation is never built.
+     *
+     * Empty, not relaxed (reviewer, 26 Dec 2026: this paragraph used to say the zero count "drops the relation and lets
+     * the page answer through the same rung path every other short pick uses", which is not what the code does and not
+     * what it should do). A relaxed page here would be the lie this route has already been fixed for - the chip says
+     * Registered Nurse and the list shows rows that are not. The ladder widens a pick the corpus can partly answer; a
+     * pick nothing carries is not a short answer to widen, because no rung makes a zero non-zero without leaving the
+     * pick behind. So the empty page is the honest answer and the cheap one: the relation that takes ~5.9s to find
+     * nothing never runs. A count that times out or errors keeps the relation: a pre-check that cannot answer must not
+     * change what a reader with a real selection is served.
+     */
+    // Row 418 asks the same question the presence check above already asked (reviewer, 26 Dec 2026): on a covered pill
+    // the route read the count RPC twice for one number, at 0.35-1.01s a call on a route that 503s at about 6s. The
+    // presence check's answer is kept here and reused below, so a pill page reads it once. Null is kept as null - a
+    // count that could not be read stays unread rather than being asked again under a second budget.
+    let pillPresenceCount: number | null = null;
+    if (jobFunctionRelation) {
+      const pillArgs = jobFunctionArgsForQuery?.p_pill ?? [];
+      const pillCount = await countPillRows(pillArgs);
+      pillPresenceCount = pillCount;
+      // Zero rows is the answer, not a reason to serve the corpus: the reader picked a pill and nothing carries it, and
+      // filling the page with rows outside the pick is the "chip says one thing, list shows another" lie this route has
+      // already been fixed for. The empty page is the honest one, and it is cheap because the relation never runs.
+      if (pillCount === 0) {
+        return NextResponse.json(
+          { jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null, degraded: false },
+          { headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
 
     const hasActiveFilter = Boolean(
       industryActive ||
@@ -986,7 +1108,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       isRequiredYearsRangeActive(requiredYears) ||
       Boolean(yearsBandsExpr) ||
       industryActive ||
-      excludedSkillKeys.length > 0
+      excludedSkillKeys.length > 0 ||
+      // A job-function pick is an unindexed filter too, and leaving it out of this set was the bound's undoing
+      // (26 Dec 2026). The verified-first order's keyset is a three-branch rule in cursor.ts with no SQL form, so a
+      // pill-only pick that kept that order had to materialise the whole matching set before the route could order and
+      // limit it - measured on build 7b62d9dbf38e: 503, db;dur=0;desc="reads 1 page-1-keyset", three attempts out of
+      // three, while the same pick with sortBy=date (db 1,134ms) and with jobType=full-time (db 1,690ms) both came back
+      // relation-bounded and 200. In this set, shouldSkipVerifiedFirst drops the verified ORDER and the relation takes
+      // its bounded call; the verified lift still happens inside the returned window, as it does on the timeout
+      // fallback. The direct-predicate picks (section, category) are not here: they do not go through the relation.
+      Boolean(jobFunctionRelation)
     );
     // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
     const feedNoCount = feedNoCountEnabled();
@@ -1118,6 +1249,54 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       noOrder = false
     ) => {
       const relationRpc = industryActive || Boolean(jobFunctionRelation);
+      // The page this read is for, computed here rather than at the tail (26 Dec 2026): the bounded job-function
+      // relation takes its limit and its keyset anchor as ARGUMENTS, and it is called before the tail runs. Same three
+      // expressions the tail used, moved up, so every other path reads exactly what it read before.
+      const winLimit = activeLimit ?? fetchLimit;
+      const winCursor = activeCursor !== undefined ? activeCursor : cursor;
+      const winFrom = activeFrom !== undefined ? activeFrom : from;
+      /**
+       * The offset the bounded relation is given (26 Dec 2026).
+       *
+       * A bare page number is a position inside the list, and the bounded path applies no outer RANGE - it sets
+       * `queryShape = "relation-bounded"` and returns the function's page as it comes. So the position has to travel as
+       * an argument or it does not exist: the call passed `p_offset: anchorOffset`, which is 0 for every window read,
+       * and page 2 of a date-ordered pill pick answered page 1 - measured on build 7b62d9dbf38e, 25 of 25 ids
+       * identical between `?jobFunctionPill=Backend Engineer&sortBy=date&limit=25` and the same URL with `&page=2`.
+       * A repeat looks like data, which is worse than the 503 this path replaced.
+       *
+       * A cursor read keeps its own anchor: `anchorOffset` is the ladder's position below an anchor, and a request
+       * carrying a cursor has already moved the position, so offsetting it again would skip a page.
+       */
+      const barePageOffset = page > 1 && !cursorParam && winFrom > 0 ? winFrom : anchorOffset;
+      /**
+       * Whether the job-function relation carries its own ORDER BY and LIMIT (26 Dec 2026).
+       *
+       * It only can when the order is the date order. The verified-first order's keyset is a three-branch rule that
+       * lives in cursor.ts and is applied by the route; reproducing it inside SQL would be a second implementation of
+       * the one rule that has already cost a page-repeat bug, so a verified-ordered pill pick keeps the unbounded call
+       * and pays for it. Measured live 26 Dec: a pill-only pick is date-ordered (`page-1-keyset`, cursor 2-part plus
+       * the dateOrder flag), so this covers the shape that costs 2.5s.
+       */
+      /**
+       * The skip decision, asked BEFORE the relation decides whether it can carry the page (26 Dec 2026).
+       *
+       * `boundedRelation` was computed from `matchLeadsWithVerified()`, which is false only once `verifiedOrderDropped`
+       * is set - and that is set further down this same builder, after the RPC arguments have already been built. So on
+       * the first call the relation always looked unbounded and a pill-only pick took the three-argument call: measured
+       * on builds ff464b487a6b and 7e172d2dd90f, six reads, every one `reads 1 page-1-keyset`, while a pick that made a
+       * second call (an extra filter, an extra read) came back `relation-bounded` because the flag had been set by then.
+       * The decision is pure, so asking it here costs nothing and the later block still sets the flag where it belongs.
+       */
+      const skipVerifiedOrder = shouldSkipVerifiedFirst({
+        flagOn: searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv)),
+        sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
+        industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
+      });
+      // Set before the arguments are built, so a pill with no other filter is bounded with the flag off too (row 419). The
+      // other picks keep the drop further down: their filters, or a session's ids, apply outside the function, after its limit.
+      if (jobFunctionRelation && !hasActiveFilter && !sessionKey && matchLeadsWithVerified()) verifiedOrderDropped = true;
+      const boundedRelation = Boolean(jobFunctionRelation) && (!matchLeadsWithVerified() || skipVerifiedOrder);
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
             INDUSTRY_FILTER_RPC,
@@ -1127,8 +1306,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         : jobFunctionRelation
           ? (supabaseAdmin as any).rpc(
               JOB_FUNCTION_FILTER_RPC,
-              jobFunctionRelation,
-              countMode ? { count: countMode } : undefined
+              boundedRelation
+                ? {
+                    ...jobFunctionRelation,
+                    p_limit: winLimit,
+                    p_offset: barePageOffset,
+                    p_after_set: Boolean(winCursor),
+                    p_after_posted_at: winCursor?.posted_at ?? null,
+                    p_after_id: winCursor ? String(winCursor.id) : null,
+                  }
+                : jobFunctionRelation,
+              // No count on the bounded call itself: PostgREST counts the function's OUTPUT, which is now the page, so
+              // a count here would answer 26. The exact total is read separately, below, from a function that returns
+              // one number instead of 25,544 rows. Every other read keeps its count exactly as before.
+              countMode && !boundedRelation ? { count: countMode } : undefined
             )
           : supabaseAdmin.from(targetTable))
         .select(selectOverride ?? selectColumnsWithSkills(), countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
@@ -1395,18 +1586,39 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       return query;
     }
 
-    const winLimit = activeLimit ?? fetchLimit;
-    const winCursor = activeCursor !== undefined ? activeCursor : cursor;
+    // Read once, and recorded on the timing object so the response can say what this request actually acted on (26 Dec
+    // 2026): the flag's state was only inferable from the shape string, and a mark beside `db` ends that.
+    const skipVerifiedFirstOn = searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv));
+    dbTiming.skipVerifiedFirst = skipVerifiedFirstOn ? "on" : "off";
     if (shouldSkipVerifiedFirst({
-      flagOn: searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv)),
+      flagOn: skipVerifiedFirstOn,
       sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
       industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
     })) {
       verifiedOrderDropped = true; // date-order query now; verified rows go first inside the window below (same as the timeout fallback)
     }
-    const winFrom = activeFrom !== undefined ? activeFrom : from;
-
-    if (isMultiWord) {
+    // A job-function relation drops the verified order by CONSTRUCTION, not by flag (26 Dec 2026).
+    //
+    // The verified-first keyset is a three-branch rule in cursor.ts with no SQL form, so a pick that keeps that order has
+    // to materialise the whole matching set before the route can order and limit it. Bounding the read and keeping the
+    // order are therefore the same decision, and a bound that depends on SEARCH_SKIP_VERIFIED_FIRST_ENABLED silently
+    // stops working the day that flag is turned off - the reader gets the unbounded call and the 503 back, and nothing
+    // says so. Measured on build 7b62d9dbf38e: a pill-only pick at the default sort answered 503 with
+    // db;dur=0;desc="reads 1 page-1-keyset" on three attempts of three, while the same pick with sortBy=date came back
+    // relation-bounded in db 1,134ms.
+    //
+    // What the reader keeps: the lift is not dropped with the order. `verifiedOrderDropped` re-sorts the returned rows
+    // verified first, stably, keeping date order inside each group (see the sort below), and the cursor is already taken
+    // from the date-last row - the same treatment the timeout fallback has always given a verified-ordered request.
+    // What changes: a verified row older than the returned window no longer leads page 1, which is the trade this route
+    // already makes for every other unindexed filter.
+    if (jobFunctionRelation && matchLeadsWithVerified()) verifiedOrderDropped = true;
+    if (boundedRelation) {
+      // The function ordered and limited already; a second ORDER BY over its page would be work whose result nothing
+      // reads, and an outer LIMIT would be the same limit applied twice.
+      queryShape = "relation-bounded";
+      dbTiming.shape = queryShape;
+    } else if (isMultiWord) {
       queryShape = "multi-word-limit-200";
       dbTiming.shape = queryShape;
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
@@ -1456,7 +1668,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     // Session page k: only the ids its signed continuation holds, under every current filter, in frozen order.
     let sessionServed: number | null = null;
-    const sessionToken = sessionKey && binding && cursorParam ? req.headers.get(SESSION_HEADER) : null;
+    const sessionToken = sessionKey && binding && sentCursor ? req.headers.get(SESSION_HEADER) : null;
     const sessionRead = sessionToken
       ? await readFeedPage({ token: sessionToken, binding: binding!, secret: sessionKey!, pageSize, now: Date.now() })
       : null;
@@ -1481,6 +1693,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         sessionServed = sessionRead.page;
       }
     }
+    if (offsetPastBound && sessionServed === null) return refuseOffsetPastBound();
 
     // Task 10: signed-in shared cache of the user-independent ranked rows (SIGNED_IN_SHARED_CACHE_ENABLED, OFF).
     // Every per-user field (matchScore, currency, masking) is computed below from these rows, hit or miss.
@@ -1814,6 +2027,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         if (isFirst && queryResult.count !== undefined) {
           estimatedCountVal = queryResult.count;
         }
+        // No exact count is read for the bounded relation (26 Dec, reverted hours after it shipped). The separate count
+        // function measured 22.8ms on a plan I read, and it does not hold in production: with the filter arguments as
+        // parameters `p_category IS NULL` cannot be folded at plan time, so the planner walks the whole active set
+        // through jobs_active_match_covering_idx applying a per-row filter at cost 1,895,054. Measured on production:
+        // no filter at all exceeds 20s and is cancelled by statement_timeout, pill='Backend Engineer' exceeds 9s, and
+        // section='Backend Engineering' exceeds 9s. A count cannot stop early the way a page can, so every first-page
+        // pill request paid a query that ran until it was cancelled - the one thing that must never sit in front of a
+        // reader. The route falls back to the estimate it used before the count existed.
+        //
+        // The function is still in the database, unused. Do not turn this back on without fixing it first: it needs the
+        // filter folded at plan time (a plpgsql branch per shape, or a partial index per pill) and a measurement in
+        // production, not on a plan read.
 
         const rawBatch = queryResult.data || [];
         if (rawBatch.length === 0) {
@@ -2230,6 +2455,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
 
       if (!feedNoCount) approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      /**
+       * Row 418: a pill-only page must not report the page's own size as the set's size.
+       *
+       * The bounded relation carries no count, so the fallback above answers "26" for a pill whose real set is larger
+       * than one page - a number the page cannot know, displayed as if it did. The pill count is cheap and already exists
+       * (the taxonomy route uses it: 0.35-1.01s for 168-2,553 rows), so ask it under the same small budget as the
+       * presence check. When it cannot answer, the total is null: a page with no number is honest, a page with the
+       * wrong one is not.
+       */
+      if (jobFunctionRelation && !feedNoCount && count == null) {
+        // The presence check's answer, not a second read of it (row 418, reviewer 26 Dec 2026). A zero never reaches
+        // this line - that page has already answered empty - so this is the set's size or null when it could not be read.
+        approximateTotalCount = pillPresenceCount;
+      }
       // A topped-up short page: the total is what we show, never the exact-match estimate.
       if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }
@@ -2246,10 +2485,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     // pageSize travels with the entry: the cache refuses to store a short page (owner, 13 Dec: "list rukna nhi chyiye").
+    // A page the route had to build on a fallback is not stored either (28 Dec 2026). `verifiedOrderDropped` means the
+    // strict verified-first read did not produce this page - it is date-ordered instead, by the timeout fallback or by
+    // the skip flag - and `relatedAppended` means it was topped up past the strict set. The rows are fine for the reader
+    // who asked for them; storing them would hand that fallback page to every other reader of the same query for its
+    // whole 120 s life, which is the one way a single degraded read becomes everybody's.
     if (!rowsCache.hit) {
-      const storeStarted = Date.now();
-      await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
-      dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - storeStarted);
+      if (verifiedOrderDropped || relatedAppended) {
+        dbTiming.rowsCacheState = "skipped-degraded";
+      } else {
+        const storeStarted = Date.now();
+        await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
+        dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - storeStarted);
+      }
     }
 
     // ---- Relaxation ladder (owner, 13 Dec) ---------------------------------------------------------------
@@ -2424,17 +2672,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const pageNumberWalk = pageNumberAnchor !== null || rungFrom > 0;
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
         let rungsWalked = 0;
-        // An EXACTLY EMPTY strict set is the one case where the rungs are walked cumulatively (main, 23 Dec 2026, from
-        // a live read: six filters set by the reader answered 200 with zero rows and no relaxation named). The walk below
-        // normally drops ONE filter per rung and moves on, which is right for a page that came up short: the page keeps
-        // the strict rows and each rung adds its own. It cannot fill a page that is empty because no SINGLE relaxation
-        // helps - the set is not exhausted there, it is one relaxation short - and the tail that would widen everything is
-        // gated to the keyset sort, so on the match sort such a set ended with nothing at all. So for an empty set each
-        // rung keeps the drops the rungs before it made and adds its own, in the ladder's order, geography still last.
-        const exactEmptyWalk = rows.length === 0 && !cursor && from === 0;
-        // Every planned rung is reachable on an empty set: there is no page to protect and the budget below still bounds
-        // the walk, so the cap that stops a short page from walking past the reader's filters twice does not apply.
-        const rungCap = exactEmptyWalk ? rungs.length : MAX_RUNGS_PER_PAGE;
+        // An EXACTLY EMPTY strict set reaches every planned rung (main, 23 Dec 2026): there is no page to protect and
+        // the budget below still bounds the walk, so the cap that stops a short page from walking past the reader's
+        // filters twice does not apply. What an empty set does NOT get is a cumulative walk. It had one for a few hours
+        // on 23 Dec, and the live read that asked for it is also what condemned it: a reader filtering Hospitality,
+        // Intern, Part-time, remote and past 24 hours was served a full-time SENIOR data manager under a divider
+        // reading "More jobs outside Hospitality" - three of the reader's filters had given way and the page named one.
+        // So each rung clears exactly one filter, and a page may relax at most one of the reader's "what" rungs
+        // (job type, level, category). An empty set whose nearest rows need two of them answers empty: the honest empty
+        // state, with the chips that produced it, rather than a page answering a different question.
+        const emptyStrictSet = rows.length === 0 && !cursor && from === 0;
+        const rungCap = emptyStrictSet ? rungs.length : MAX_RUNGS_PER_PAGE;
         for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
           if (Date.now() > ladderDeadline) {
             // The walk's own budget, not a rung's: it used to break here in silence, and on an empty page that is
@@ -2459,9 +2707,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // Cumulative on an empty set, one filter per rung and never mixed: the rung keeps what the rungs before it gave
           // way on and adds its own, so a set that needs two relaxations is reached in two labelled steps rather than
           // never. A short page keeps the one-filter-per-rung shape it was measured on.
-          filterBar = exactEmptyWalk
-            ? rungs.slice(0, i + 1).reduce((acc, r) => ({ ...acc, ...cleared[r] }), { ...strictFilterBar })
-            : { ...strictFilterBar, ...cleared[rung] };
+          // One filter per rung, never the rungs before it as well (main, 23 Dec 2026): cumulative clearing is what
+          // served the senior data manager to an intern. A row's provenance names the one filter it gave way on.
+          filterBar = { ...strictFilterBar, ...cleared[rung] };
           try {
             const need = pageSize - rows.length;
             // An eligibility read is filtered after the query, so a rung that fetches exactly the rows it needs comes
@@ -2516,11 +2764,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             for (const r of usable.slice(0, need)) {
               have.add(String(r.id));
               rows.push(r);
-              // A row from a cumulative step stands on every filter that gave way to reach it, in ladder order, so the
-              // card and the header name all of them rather than the last one.
+              // The one filter this row gave way on. Never a list: a row that misses two of the reader's filters is a
+              // different question, and the divider can only name what the row actually missed.
               tierProvenance.set(String(r.id), {
                 tier: i + 1,
-                relaxations: exactEmptyWalk ? rungs.slice(0, i + 1).map((r) => RUNG_RELAXATION[r]) : [RUNG_RELAXATION[rung]],
+                relaxations: [RUNG_RELAXATION[rung]],
               });
               ladderAdded++;
             }
@@ -2724,7 +2972,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // next hop. The page's rows are the newest N of the keyset order, so the oldest of them, by the same keys the query
     // ordered on, is exactly where the next hop continues: every served row sits at or above it, whatever order the
     // page is shown in. Computed from the set rather than from the array, so a later reorder cannot move it.
-    if (sessionServed === null && nextCursor && rows.length > 0) {
+    // Row 279: a page that the ladder budget cut short continues from here too, on every walk. Not a search of two or more
+    // words: its query reads no cursor, so a cursor would serve this page again.
+    if (sessionServed === null && (nextCursor || (ladderBudgetDropped && !isMultiWord)) && rows.length > 0) {
       const verifiedFirst = matchLeadsWithVerified();
       const verifiedRank = (v: any) => (v === null || v === undefined ? 0 : v ? 1 : 2);
       const sortsBefore = (a: any, b: any) => {
@@ -2849,9 +3099,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     let formattedJobs = rows.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
-      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      const originalSalary = salaryForDisplay(row);
       const displaySalary = preferredCurrency
-        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+        ? salaryForDisplay(row, { displayCurrency: preferredCurrency })
         : originalSalary;
       const resolvedRoleCategory =
         row.role_category || detectRoleCategory(row.title, row.category, isPro && hasServiceKey ? row.skills : null);
@@ -3085,8 +3335,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // `x-cm-empty` on the page where the distinction actually matters. Null on a genuine end of results, which is the
     // case this must not decorate: nothing was cut there.
     const emptyCut = rows.length === 0 ? cutReason : null;
+    // Row 403: the same statement the id lookup carries, so a caller never has to infer from a full or empty page whether
+    // the job-function pick applied. `not-applied:rung` is this path's own: the pick was dropped for the rows served.
+    const listJobFunctionReport: JobFunctionFilterReport = !jobFunctionArgs
+      ? "not-applied:not-requested"
+      : servedRelaxations.includes("job_function" as Relaxation)
+        ? "not-applied:rung"
+        : !hasServiceKey
+          ? "not-applied:no-service-key"
+          : !jobFunctionFlagOn
+            ? "not-applied:flag-off"
+            : jobFunctionDirect || jobFunctionRelation
+              ? "applied"
+              : "not-applied:unavailable";
     return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+      jobFunctionFilter: listJobFunctionReport,
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
       totalCount: approximateTotalCount,
       totalCountScope,
@@ -3181,6 +3445,36 @@ const isStatementTimeout = (e: any) =>
  * public s-maxage here, so this pins the directive exactly where the answer stops being anonymous: on a request that
  * presented a session. An explicit directive already on the response (the rotation branch's no-store) is left alone.
  */
+/** The budget for the row-412 pre-check: it must never become the wait it exists to prevent. */
+const PILL_PRESENCE_BUDGET_MS = 900;
+
+/**
+ * How many rows the pill filter matches, or null when the answer is not known inside the budget.
+ *
+ * Null means "keep the relation": a pre-check that cannot answer must not change what a reader is served, and the only
+ * thing this is allowed to do is stop a read that is guaranteed to find nothing.
+ */
+async function countPillRows(pills: string[]): Promise<number | null> {
+  if (!pills.length) return null;
+  try {
+    const supabase = getSupabaseAdminClient();
+    if (!supabase) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const raced = await Promise.race([
+      Promise.resolve((supabase as any).rpc("jobs_matching_job_function_pill_count", { p_pill: pills })),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PILL_PRESENCE_BUDGET_MS); }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (raced === null) return null;
+    const error = (raced as any)?.error;
+    if (error) return null;
+    const count = Number((raced as any)?.data);
+    return Number.isFinite(count) ? count : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: Request) {
   const response = await withSearchDeadline(req, (deadlineAt, debug) => handleSearch(req, deadlineAt, debug));
   // A cookie-identified answer is about one reader exactly as a bearer-identified one is: if a shared cache kept it, a
@@ -3414,7 +3708,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: number[] } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3468,6 +3762,13 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // what" - the question this whole investigation started from - and the shape was already computed here; it was only
   // being written to a log line. `reads 2 hydrate-by-id` says both things in one mark.
   appendServerTiming(res, "db", timing.dbMs, [dbReadCountDesc(timing.dbQueries), timing.shape].filter(Boolean).join(" ") || undefined);
+  // One mark per PostgREST call, in call order: `net1;dur=...` is the first call's whole span - DNS, TLS, the request
+  // and the response - and the difference from `db` is the part Postgres cannot see. Gated on the same header the
+  // recommended route uses (`x-cm-timing: full`), so an ordinary reader's header is unchanged and a measuring client
+  // asks for it explicitly.
+  if ((req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full") {
+    (timing.net ?? []).forEach((ms, i) => appendServerTiming(res, `net${i + 1}`, Math.round(ms)));
+  }
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
   appendServerTiming(res, "ratelimit", timing.rateLimitMs);
   // The rows cache's own answer, in words: `hit`, `miss-stored`, `store-failed`, or `skipped:<reason>`. Absent means the
@@ -3478,5 +3779,16 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   const middlewareMs = middlewareTimingFrom(req.headers);
   if (middlewareMs !== null) appendServerTiming(res, "middleware", middlewareMs, "pre-handler");
   appendServerTiming(res, "app", stopApp());
+  // Whether the verified-order skip is ON, as a mark rather than an inference (26 Dec 2026). The flag's state could not
+  // be read from outside: the Cloudflare token cannot enumerate the account, the account id is a write-only secret, and
+  // the runbook said OFF while a live response said `relation-bounded` - a shape only reachable with the flag on. So the
+  // only evidence was the shape string, and the gate's whole effect rests on it. `skipverified;desc="on"` beside
+  // `db;desc="reads 1 relation-bounded"` is the pair that needs no dashboard.
+  //
+  // It is not read again here. The handler records the value it actually acted on (`timing.skipVerifiedFirst`), read
+  // through the same expression its own skip uses, so the mark cannot drift from the behaviour it describes - and it is
+  // absent, not "off", on a request that never reached the handler (a 429 or a paused platform), where the flag was
+  // never consulted and "off" would be a claim.
+  if (timing.skipVerifiedFirst) appendServerTiming(res, "skipverified", 0, timing.skipVerifiedFirst);
   return appendServerTiming(res, "flags", flagMs, flagSource);
 }

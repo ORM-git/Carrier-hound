@@ -4,7 +4,9 @@ import {
   scoreJobRecommendation,
   rankJobsByRecommendation,
   unstatedSidesFor,
+  partSharesFor,
   SCORE_PART_MAX,
+  SCORE_PART_WEIGHTS,
   OnboardingAnswers,
 } from "@/lib/jobs/recommendations";
 import {
@@ -73,9 +75,39 @@ describe("Deterministic Recommendation Scoring Engine", () => {
         now
       );
       expect(fitting.score).toBeGreaterThan(foreign.score);
-      expect(Object.keys(fitting.breakdown).sort()).toEqual(
-        ["experienceScore", "industryScore", "recencyScore", "seniorityScore", "skillsScore", "stated"].sort()
-      );
+      const b = fitting.breakdown;
+      expect(b.skillsScore).toEqual(expect.any(Number));
+      expect(b.experienceScore).toEqual(expect.any(Number));
+      expect(b.seniorityScore).toEqual(expect.any(Number));
+      expect(b.industryScore).toEqual(expect.any(Number));
+      expect(b.recencyScore).toEqual(expect.any(Number));
+      for (const score of [b.skillsScore, b.experienceScore, b.seniorityScore, b.industryScore, b.recencyScore]) {
+        expect(Number.isFinite(score)).toBe(true);
+      }
+      expect(b.stated).toEqual({
+        skills: expect.any(Boolean),
+        experience: expect.any(Boolean),
+        seniority: expect.any(Boolean),
+        industry: expect.any(Boolean),
+      });
+      const shares = partSharesFor(b);
+      expect(
+        (shares.skills ?? 0) + (shares.experience ?? 0) + (shares.seniority ?? 0) + (shares.industry ?? 0) + (shares.role ?? 0)
+      ).toBeCloseTo(fitting.score, 6);
+      const parts = [
+        ["skills", b.skillsScore, b.stated.skills],
+        ["experience", b.experienceScore, b.stated.experience],
+        ["seniority", b.seniorityScore, b.stated.seniority],
+        ["industry", b.industryScore, b.stated.industry],
+      ] as const;
+      for (const [key, points, isStated] of parts) {
+        if (isStated) {
+          expect(shares[key]).toBeCloseTo(
+            99 * SCORE_PART_WEIGHTS[key] * Math.min(1, points / SCORE_PART_MAX[key]),
+            6
+          );
+        }
+      }
     });
 
     it("has no base: a reader with no resume scores nothing, whatever their preferences say", () => {

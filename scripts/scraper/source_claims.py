@@ -32,6 +32,37 @@ def claims_enabled(env: dict[str, str] | None = None) -> bool:
     return raw.strip().lower() in {"1", "true", "yes"}
 
 
+CLAIMS_DEGRADED_JOB_TYPE = "ingest_source_claims"
+
+
+async def record_degraded(
+    client: httpx.AsyncClient,
+    base_url: str,
+    service_key: str,
+    run_id: str,
+    boards: int,
+    reason: str,
+) -> bool:
+    """Record that a claim call degraded and this run is proceeding unclaimed.
+
+    A degraded claim looks exactly like a healthy run from the outside - boards fetched, rows written, no failure - so
+    the warning line alone is not a signal. cron_run_logs is read by job_type, so a row here is counted by the existing
+    health read. Never raises: failing to record a degradation must not become one.
+    """
+    url = f"{base_url.rstrip('/')}/rest/v1/cron_run_logs"
+    body = {
+        "job_type": CLAIMS_DEGRADED_JOB_TYPE,
+        "status": "failed",
+        "error_message": f"source claims unavailable, {boards} board(s) fetched unclaimed: {reason}"[:500],
+        "metadata": {"lane": LANE, "run_id": run_id, "boards": boards},
+    }
+    try:
+        resp = await client.post(url, headers={**_headers(service_key), "Prefer": "return=minimal"}, json=body)
+        return resp.status_code < 300
+    except Exception:  # noqa: BLE001 - never let the record of a degradation become one
+        return False
+
+
 def _headers(service_key: str) -> dict[str, str]:
     return {
         "apikey": service_key,

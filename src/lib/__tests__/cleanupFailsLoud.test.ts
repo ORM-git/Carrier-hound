@@ -108,6 +108,10 @@ describe("a cleanup that did not do its job says so", () => {
   it("a run that did its work reports no failures and exits zero", async () => {
     const result = await runJobCleanup(fakeClient(), { dryRun: false, skipUnseenCheck: true });
     expect(result.failures).toEqual([]);
+    // One read, because this fixture's page is short and a short page is the end of the set (26 Dec 2026). The count
+    // comes from the read itself: the fake serves its purge rows on the next call on the same chain, so a runaway
+    // expiry loop would be handed those and look like an ordinary second stage.
+    expect(result.expiryPagesRead, "a short first page is one read").toBe(1);
     expect(cleanupExitCode(result)).toBe(0);
   });
 });

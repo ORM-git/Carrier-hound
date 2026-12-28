@@ -6,7 +6,7 @@
 // Owner, 17 Dec 2026: that rule was being overridden here by a "this browser has ever opened the demo" redirect, so a
 // returning reader who had looked at the demo days ago never saw the choice at all - the reader the rule is about.
 // The choice now stays for every door arrival. The one reader who has already answered it, someone who just finished
-// signup at /auth/callback, is continued to payment by a one-shot marker the callback leaves and this page consumes on
+// signup at /auth/callback, is continued to the category step by a one-shot marker the callback leaves and this page consumes on
 // its first render, whatever it then decides.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,13 +33,14 @@ import StartPage from "@/app/start/page";
 
 // The project compiles JSX with the classic runtime in tests, so React must stay in scope.
 void React;
-import { DEMO_SEEN_KEY } from "@/lib/demo/demoFunnel";
+import { DEMO_SEEN_KEY, carriedDemoReturn } from "@/lib/demo/demoFunnel";
 import { JUST_SIGNED_UP_KEY } from "@/lib/auth/justSignedUp";
 
-const PRICING_HREF = "/pricing?next=%2Fonboarding%3Fnext%3D%252Fsettings";
-// The path a brand-new signup takes when their destination is Jobs. Pinned separately because the Jobs bypass must
-// never swallow it: that is the conversion path, not a popup.
-const PRICING_HREF_FOR_JOBS = "/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs";
+// Owner, 27 Dec 2026: "Matches setup pehele". The chooser's plan option opens matches setup, and the plans page
+// travels behind it as setup's own `next`, so payment is what the reader reaches once setup is finished.
+const SETUP_THEN_PLANS_HREF = "/onboarding?next=%2Fpricing%3Fnext%3D%252Fsettings";
+// The path a brand-new signup takes when their destination is Jobs, or when the signup named none (row 178).
+const CATEGORY_STEP_FOR_JOBS = "/demo?phase=category&next=%2Fjobs";
 const ONBOARDING_HREF = "/onboarding?next=%2Fsettings";
 
 beforeEach(() => {
@@ -67,7 +68,7 @@ describe("the sign-in branch after the demo", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(nav.replace).not.toHaveBeenCalled();
     fireEvent.click(signup);
-    expect(nav.push).toHaveBeenCalledWith(PRICING_HREF);
+    expect(nav.push).toHaveBeenCalledWith(SETUP_THEN_PLANS_HREF);
     fireEvent.click(demo);
     expect(nav.push).toHaveBeenCalledWith("/demo");
   });
@@ -77,7 +78,7 @@ describe("the sign-in branch after the demo", () => {
     const signup = await screen.findByTestId("start-signup");
     const demo = await screen.findByTestId("start-demo");
     fireEvent.click(signup);
-    expect(nav.push).toHaveBeenCalledWith(PRICING_HREF);
+    expect(nav.push).toHaveBeenCalledWith(SETUP_THEN_PLANS_HREF);
     fireEvent.click(demo);
     expect(nav.push).toHaveBeenCalledWith("/demo");
   });
@@ -91,7 +92,21 @@ describe("the sign-in branch after the demo", () => {
     render(<StartPage />);
     const signup = await screen.findByTestId("start-signup");
     fireEvent.click(signup);
-    expect(nav.push).toHaveBeenCalledWith("/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs");
+    // Setup once, payment once, then the destination: the plans step is queued inside setup's own `next`.
+    expect(nav.push).toHaveBeenCalledWith("/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs");
+  });
+
+  it("marks the feed as a replacement when a finished account asked for the setup page, and only then (row 407)", async () => {
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ onboardingCompleted: true }) })) as unknown as typeof fetch;
+    for (const [next, marked] of [["%2Fsettings", false], ["%2Fonboarding%3Fnext%3D%252Fjobs", true]] as const) {
+      nav.replace.mockClear();
+      window.history.replaceState({}, "", `/start?next=${next}`);
+      render(<StartPage />);
+      await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/jobs"));
+      expect(document.cookie.includes("cm_onb_replaced=1")).toBe(marked);
+      cleanup();
+    }
+    document.cookie = "cm_onb_replaced=; max-age=0; path=/; secure";
   });
 
   it("keeps the chooser when the check has settled, instead of replacing it with the deadline card", async () => {
@@ -132,21 +147,19 @@ describe("the sign-in branch after the demo", () => {
     expect(screen.queryByTestId("start-signup")).toBeNull();
   });
 
-  it("still sends a brand-new signup heading for Jobs through pricing and onboarding", async () => {
-    // The ordering that matters: the Jobs bypass must not run before this branch. A reader who just finished signup
-    // and is on their way to Jobs goes pricing -> onboarding -> Jobs, unpaid and un-onboarded only until they get
-    // there. Removing the ordering (bypass placed before the marker check) fails exactly this case.
-    window.history.replaceState({}, "", "/start?next=%2Fjobs");
+  it.each(["/jobs", "/onboarding"])("sends a brand-new Free signup to the category screen, never to pricing (%s)", async (destination) => {
+    // Owner, 18 Dec: signup, category, five open jobs, payment, onboarding. A bare /signup arrives as /onboarding.
+    window.history.replaceState({}, "", `/start?next=${encodeURIComponent(destination)}`);
     window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
     render(<StartPage />);
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(PRICING_HREF_FOR_JOBS));
-    expect(nav.replace).not.toHaveBeenCalledWith("/jobs");
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(CATEGORY_STEP_FOR_JOBS));
+    expect(new Set(nav.replace.mock.calls.flat())).toEqual(new Set([CATEGORY_STEP_FOR_JOBS]));
   });
 
   it("continues a reader who just finished signup at the callback, and consumes the marker", async () => {
     window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
     render(<StartPage />);
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(PRICING_HREF));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(`/demo?phase=category&next=${encodeURIComponent(SETUP_THEN_PLANS_HREF)}`));
     expect(screen.queryByTestId("start-demo")).toBeNull();
     expect(window.sessionStorage.getItem(JUST_SIGNED_UP_KEY)).toBeNull();
     // Owner, 17 Dec 2026: once this page has decided where the reader goes, it must keep the shell up until the
@@ -219,3 +232,54 @@ describe("the sign-in branch after the demo", () => {
   });
 });
 
+// The fork used to lose the reader's destination at this button: the address bar said /start?next=%2Fprofile, See plans
+// carried it through pricing, and View demo pushed a hardcoded "/demo" and dropped it. The demo keeps its own ending -
+// that is a designed acquisition flow - but the destination now survives the choice, so leaving the demo by its own
+// exit lands the reader on the page they signed in for instead of a generic feed.
+describe("View demo carries the destination the reader signed in for", () => {
+  it("remembers a deep-link destination without changing the demo's own address", async () => {
+    window.history.replaceState({}, "", "/start?next=%2Fprofile");
+    render(<StartPage />);
+    const demo = await screen.findByTestId("start-demo");
+    fireEvent.click(demo);
+    expect(nav.push).toHaveBeenCalledWith("/demo");
+    expect(carriedDemoReturn(), "the destination survives the choice").toBe("/profile");
+  });
+});
+
+// Setup comes before payment since 27 Dec 2026 (owner: "Matches setup pehele"), and the chooser said the reverse.
+describe("the chooser says what its buttons do", () => {
+  const card = async () => (await screen.findByTestId("start-signup")).closest(".rounded-3xl")!;
+
+  it("tells the reader that setup comes first, then the plan", async () => {
+    render(<StartPage />);
+    expect((await card()).querySelector("p")!.textContent).toBe(
+      "Your account is ready. Set up your matches first, then pick a plan to unlock the full feed. Or look around the demo first, without one.",
+    );
+  });
+
+  it("keeps its heading", async () => {
+    render(<StartPage />);
+    expect((await card()).querySelector("h1")!.textContent).toBe("How do you want to start?");
+  });
+
+  it("keeps its two buttons, in order", async () => {
+    render(<StartPage />);
+    expect(Array.from((await card()).querySelectorAll("button"), (button) => button.textContent)).toEqual(["See plans", "View demo"]);
+  });
+
+  it("holds one heading, one paragraph and two buttons, and no other text", async () => {
+    render(<StartPage />);
+    const el = await card();
+    expect(["h1,h2,h3,h4", "p", "button"].map((tag) => el.querySelectorAll(tag).length)).toEqual([1, 1, 2]);
+    const text = Array.from(el.querySelectorAll("h1,p,button"), (part) => part.textContent).join("");
+    expect(document.body.textContent).toBe(text);
+  });
+
+  it("opens the demo and remembers where the reader was going", async () => {
+    render(<StartPage />);
+    fireEvent.click(await screen.findByTestId("start-demo"));
+    expect(nav.push.mock.calls).toEqual([["/demo"]]);
+    expect(carriedDemoReturn()).toBe("/settings");
+  });
+});

@@ -13,8 +13,15 @@
  * never rated it" can never collapse into the same rendering again. If most of a page's zeros are "not-computed", the
  * bug is upstream in the answers read and the card is only where it surfaced.
  */
-export type ScoreBasis = "computed" | "computed-zero" | "not-computed";
+export type ScoreBasis = "computed" | "computed-zero" | "not-computed" | "read-failed";
 
+/**
+ * #3659 (26 Dec): "read-failed" is the fourth case - a row that could not be scored because a read it needed did not
+ * answer, not because the reader has nothing to score. The difference matters where a null is shown to the reader: a
+ * reader whose resume read errored must not be told they have no resume, because that sends them back to upload a file
+ * they already have. Only the surfaces that can tell the difference send it; everything else still sends
+ * "not-computed", and `scoreIsComputed` treats a null score as uncomputed whatever the word is.
+ */
 export function scoreBasisOf(score: number | null | undefined): ScoreBasis {
   if (typeof score !== "number" || Number.isNaN(score)) return "not-computed";
   return score === 0 ? "computed-zero" : "computed";

@@ -47,6 +47,7 @@ import {
   detectRemote,
   detectJobType,
   detectSeniority,
+  seniorityForWrite,
   detectCategory,
   parseSalary,
   formatSalary,
@@ -62,6 +63,7 @@ import {
 } from '../src/lib/jobs/highVolumeEnrichment';
 
 import { writeJobsByCanonicalIdentity } from './utils/canonicalJobWrite';
+import { postingDateNotAfter } from './utils/postingDate';
 import { politeFetchJson, politeFetchText, isForbiddenDomain } from './utils/polite-fetch';
 import {
   loadBoardWatermarks,
@@ -622,7 +624,7 @@ export function normalizeAtsJob(
       remote_scope: remote ? 'remote' : 'onsite',
       remote_eligibility: detectRemoteEligibility(location, remote),
       job_type: detectJobType(title),
-      seniority: detectSeniority(title),
+      seniority: seniorityForWrite(detectSeniority(title)),
       description,
       apply_url: applyUrl,
       source_url: `https://boards.greenhouse.io/${slug}`,
@@ -727,7 +729,7 @@ export function normalizeAtsJob(
       remote_scope: remoteScope,
       remote_eligibility: detectRemoteEligibility(location, remote),
       job_type: detectJobType(title, raw.categories?.commitment || ''),
-      seniority: detectSeniority(title),
+      seniority: seniorityForWrite(detectSeniority(title)),
       description,
       apply_url: applyUrl,
       source_url: `https://jobs.lever.co/${slug}`,
@@ -857,7 +859,7 @@ export function normalizeAtsJob(
       remote_scope: remoteScope,
       remote_eligibility: detectRemoteEligibility(location, remote),
       job_type: detectJobType(title),
-      seniority: detectSeniority(title),
+      seniority: seniorityForWrite(detectSeniority(title)),
       description,
       apply_url: applyUrl,
       source_url: `https://jobs.ashbyhq.com/${slug}`,
@@ -1542,7 +1544,7 @@ export async function runBoardIngestion(options: IngestionOptions = {}): Promise
         salary_max: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).max,
         currency: resolveCurrency(j),
         category: j.category,
-        posted_at: j.posted_at || null,
+        posted_at: postingDateNotAfter(j.posted_at || null, nowIso),
         last_seen_at: nowIso,
         is_active: true,
         status: 'active',
@@ -1554,7 +1556,7 @@ export async function runBoardIngestion(options: IngestionOptions = {}): Promise
         country_code: j.country_code || null,
         country: j.country_code && COUNTRY_NAMES[j.country_code] && !j.remote ? COUNTRY_NAMES[j.country_code] : null,
         remote_eligibility: j.remote_eligibility || 'unknown',
-        seniority: j.seniority || 'unknown',
+        seniority: seniorityForWrite(j.seniority),
         salary_period: j.salary_period || null,
       }));
 

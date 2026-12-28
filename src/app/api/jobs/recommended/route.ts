@@ -1,5 +1,7 @@
+import { feedDbPaging } from "@/lib/jobs/feedSort";
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
+import { MAX_OFFSET_PAGE } from "@/lib/jobs/offsetPage";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -8,12 +10,12 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
-import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsKeysEnabled, EXCLUDED_SKILLS_KEYS_FLAG, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
-import { EXPERIENCE_BANDS_FLAG, UNSTATED_YEARS_CLAUSE, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
+import { EXPERIENCE_BANDS_FLAG, UNSTATED_YEARS_CLAUSE, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, splitYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { createScoreShadow, logScoreShadow } from "@/lib/jobs/recommendations";
@@ -25,7 +27,7 @@ import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
-import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
+import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
@@ -42,7 +44,7 @@ import {
 import { resolveFeedEntitlement } from "@/lib/jobs/feedEntitlement";
 import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
-import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { salaryForDisplay } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
@@ -64,10 +66,10 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
-import { capJobsPerCompany, capJobsPerCompanyPage, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
+import { capJobsPerCompany, capJobsPerCompanyPage, capPageHolding, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesEligibilityArms, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
 import { mergePoolArms } from "@/lib/jobs/poolArms";
 import { schedulePoolFallback } from "@/lib/jobs/schedulePoolFallback";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
@@ -80,9 +82,9 @@ import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
-import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, DEGRADED_RELAXATION, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { negateClause } from "@/lib/jobs/clauseNegation";
-import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
+import { clausesOf, droppedFilters, markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
@@ -99,10 +101,10 @@ import {
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
 } from "@/lib/jobs/jobFunctionFilterV3";
-import { cursorAdvances, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
+import { cursorAdvances, FEED_TAIL_HELD_MAX, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
-import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor, servedKey, servedNames } from "@/lib/pagination/feedTailCursorSigning";
 import { poolFingerprint } from "@/lib/pagination/rankedFeedCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
@@ -117,7 +119,7 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
-import { readStoredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
+import { readDeferredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -247,6 +249,10 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 // How long the deadline path may reuse the answers the main path resolved. A reader's answers change when they edit
 // their profile, not between two page loads - which is why this is hours and not the one minute it started as: a minute
 // meant a slow spell longer than a minute emptied the cache, and the degraded page then had nothing to score with.
+// How long the answers write may hold the response (27 Dec 2026). It is a cache put the page does not read back, so
+// the response waits only long enough that a fast write still reports its own cost in `answerswrite`; anything slower
+// runs detached and reports `pending`, and its outcome is logged when it lands.
+const ANSWERS_WRITE_HEAD_MS = 25;
 const ANSWERS_CACHE_TTL_SECONDS = FEED_ANSWERS_CACHE_TTL_SECONDS;
 /**
  * What the answers cache write may spend when the handler lost the deadline race (20 Dec).
@@ -306,6 +312,14 @@ async function getHandler(
   marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean; reasons?: string[] } = { server: [], stage: [], on: false },
 ) {
   let responseStatus = 500;
+  /** Set when the cheap read ANSWERED with no rows, and read by the zero-row answer below (28 Dec 2026). */
+  let cheapAnsweredEmpty = false;
+  /**
+   * Set when a read this request would have used was refused before it was sent - the budget floor said no, so the query
+   * never went out (28 Dec 2026). A refusal is not an answer: the read that was refused might have found rows, so the
+   * page cannot say the list is empty. Every such request keeps its 503 and its retry prompt.
+   */
+  let aReadWasRefused = false;
   // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
   // whichever deadline is sooner - its own budget or the room left under this ceiling - so the stages cannot add up
   // past the answer the reader waits for. The margin covers formatting and assembling the response.
@@ -432,10 +446,6 @@ async function getHandler(
     const { searchParams } = new URL(req.url);
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
-
-    const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
-    const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
-
     let cfEnv: Record<string, any> | undefined;
     try {
       const ctx = getRequestContext();
@@ -443,6 +453,50 @@ async function getHandler(
         cfEnv = ctx.env as Record<string, any>;
       }
     } catch {}
+
+    // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
+    // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
+    // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
+    const dbPaging = feedDbPaging(
+      getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1",
+      hasExplicitFilterParams(searchParams),
+      searchParams.get("sort"),
+    );
+    const cursorSecret = feedCursorSecret(cfEnv);
+    // The same bound as /api/jobs/search (MAX_OFFSET_PAGE): a page past it that an offset would serve is refused before
+    // any read. That is a page with no cursor this request can use: text that is not a signed cursor holds no position,
+    // and neither does a ranked cursor on the database-paged feed. A refused caller still gets its 429 first, as on
+    // every other early 400 in this route.
+    if (
+      page > MAX_OFFSET_PAGE &&
+      !(await readFeedTailCursor(searchParams.get("cursor"), cursorSecret)) &&
+      !(!dbPaging && (await readRankedFeedCursor(searchParams.get("cursor"), cursorSecret)))
+    ) {
+      return rateLimitedInstead(() => respond(
+        {
+          error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
+          code: "OFFSET_PAGE_OUT_OF_RANGE",
+          reason: "offset-page-out-of-range",
+          page: page,
+          maxPage: MAX_OFFSET_PAGE,
+          howToContinue: "request page 1 and follow nextCursor for deeper pages",
+          jobs: [],
+          totalCount: null,
+          nextCursor: null,
+        },
+        { status: 400 }
+      ));
+    }
+
+    const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
+    const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
+
+    // Row 393: a token that is no band was dropped, and with none left the unfiltered feed came back as if it applied.
+    // Here and not beside the clause: past the deadline the fallback answers instead, and it drops the token too.
+    const [unknownBand] = splitYearsBands(searchParams.get(YEARS_BANDS_PARAM)).rejected;
+    if (unknownBand && experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))) {
+      return rateLimitedInstead(() => respond({ error: `Unknown years band: ${unknownBand}`, code: "UNKNOWN_YEARS_BAND" }, { status: 400 }));
+    }
 
     // The network round trip per PostgREST call, as a stage mark. The database says it is idle while requests are slow
     // (12 of 120 connections, never more than 2 active under a ten-request burst), so the seconds are spent between
@@ -469,8 +523,15 @@ async function getHandler(
      */
     const feedSource = () =>
       jobFunctionRelation
-        ? (supabaseAdmin as any).rpc(JOB_FUNCTION_FILTER_RPC, jobFunctionRelation)
-        : supabaseAdmin.from(targetTable);
+        ? feedDb().rpc(JOB_FUNCTION_FILTER_RPC, jobFunctionRelation)
+        : feedDb().from(targetTable);
+    // A recorder stands in for the database while droppedByCheapRead() asks what a query says. Nothing awaits meanwhile.
+    let recorder: any = null;
+    const feedDb = (): any => recorder ?? supabaseAdmin;
+    const readClauses = (build: () => unknown) => clausesOf((db) => {
+      recorder = db;
+      try { build(); } finally { recorder = null; }
+    });
     /**
      * The section and category picks, applied as plain column predicates on whatever relation this read is using.
      *
@@ -622,6 +683,11 @@ async function getHandler(
     // `marks.on` still turns on only when the identity is CONFIRMED, below. An unconfirmed or still-in-flight auth is
     // a guest for this purpose: publishing on "presented a token" would be the hole with extra steps.
     marks.requested = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
+    // The colo that served this request (27 Dec 2026). A hop cost with no colo next to it is not a number anyone can
+    // act on: a probe from Portland measured 200-670ms per PostgREST hop where a reader in India sees hops an order of
+    // magnitude shorter, and the marks alone could not tell the two apart - a night's analysis was nearly designed
+    // around the probe's own distance. One field, so the next measurement says where it was taken from.
+    const servedColo = String((req as any)?.cf?.colo || "").trim();
     const marksRequested = marks.requested;
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.replace("Bearer ", "").trim() : "";
@@ -878,11 +944,35 @@ async function getHandler(
             // scored 25 of 25 on a read whose entry was warm.
             // `retryRoom()` is spent by the time a late handler arrives here, so a late write gets its own ceiling.
             const writeBudgetMs = abandoned.value ? ANSWERS_LATE_WRITE_MS : retryRoom();
-            await settleWithin(
-              writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS),
-              writeBudgetMs,
-              null
-            );
+            // 27 Dec 2026: awaited, this write was ~500ms of every signed-in feed load. Measured warm on the live feed:
+            // prepool 974 = auth 232 + the cached reads 236 + this block 506, with `prepooldisplay` at 0, so the write
+            // was the only I/O left in that block and the whole of its cost. This request never reads it back - it
+            // exists so the NEXT request's deadline fallback can score without a read - so it is started here, given a
+            // short head so a fast write still reports its true cost, and the rest runs detached.
+            const answersWriteStart = Date.now();
+            let answersWriteDesc = "pending";
+            const answersWrite = writeEdgePayload(
+              edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS,
+            ).then((ok) => {
+              // The write returns false instead of throwing, so a dropped write has no other witness. A silently
+              // dropped write is a deadline fallback that quietly stops scoring - the failure shape this route has
+              // already been burned by twice - so it is logged with how long it took to fail.
+              // `false` also means "no edge cache in this runtime" (tests, Node), which is not a dropped write and must
+              // not be logged as one - only a cache that was there and refused the put is a failure worth a warning. The
+              // check is inline rather than a new export so nothing that already mocks this module has to change.
+              const edgeCachePresent = Boolean((globalThis as { caches?: { default?: { put?: unknown } } }).caches?.default?.put);
+              if (!ok && edgeCachePresent) log.warn("[feed-answers] answers write did not land; the deadline fallback will re-read for this reader", { ms: Date.now() - answersWriteStart });
+              return ok;
+            }).catch((error) => {
+              log.warn("[feed-answers] answers write threw; the deadline fallback will re-read for this reader", { ms: Date.now() - answersWriteStart, error: (error as any)?.message || String(error) });
+              return false;
+            });
+            const trackedWrite = answersWrite.then((ok) => { answersWriteDesc = ok ? "ok" : "failed"; });
+            await Promise.race([
+              trackedWrite,
+              new Promise<void>((resolve) => { setTimeout(resolve, Math.max(0, Math.min(ANSWERS_WRITE_HEAD_MS, writeBudgetMs))); }),
+            ]);
+            serverTiming.push(`answerswrite;dur=${Date.now() - answersWriteStart};desc="${answersWriteDesc}"`);
           }
           // What the answers cost: from the block's start to the last read that builds them. `prepoolreads` covers the
           // group above; nothing covered the retries and the display answers, which is the span the 20 Dec budget work
@@ -976,6 +1066,10 @@ async function getHandler(
     const levelForScoring = parseExperienceLevels(searchParams.get("level")).length === 1 ? searchParams.get("level") : "";
     const queryExperience = searchParams.get("experienceLevel") || searchParams.get("experience") || levelForScoring || "";
     const queryRemote = searchParams.get("remotePreference") || searchParams.get("workModel") || "";
+    // The query applies the reader's own pick. The ranker drops every remote row for a saved "onsite", so a pick of
+    // Remote was answered with on-site jobs: a saved "onsite" gives way to any other pick, a clear included.
+    const pickedWorkModel = (searchParams.get("remoteOnly") === "true" ? "remote" : searchParams.get("workModel") || "").trim().toLowerCase();
+    const savedRemote = queryRemote.trim() || dbAnswers.remotePreference || null;
     const queryLocations = searchParams.get("locations") || searchParams.get("location") || "";
     const queryEmployment = searchParams.get("employmentTypes") || searchParams.get("jobType") || "";
     const queryMinSalary = searchParams.get("minSalary") || searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
@@ -1012,7 +1106,7 @@ async function getHandler(
     const answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
       experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
-      remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
+      remotePreference: savedRemote === "onsite" && pickedWorkModel && pickedWorkModel !== "onsite" ? pickedWorkModel : savedRemote,
       // A country the request names beats the saved locations, the same rule the client now follows: sending
       // countryCode=US and no locations used to fall back to the saved India here, so the pool stayed India-scoped
       // under a bar that said Country: US and the answer was an empty list. The saved row is untouched - it comes back
@@ -1173,7 +1267,16 @@ async function getHandler(
     // silently inert the moment it was switched off (measured: excluding ["Python"] returned the same 25 ids as no
     // exclusion, three of them carrying Python). The service key stays in the condition: the skills column is only
     // selected on the table it can read.
-    const excludedSkillKeys = hasServiceKey ? excludedParse.keys : [];
+    //
+    // Reversed 27 Dec 2026: that reading is what made the filter live in production. This route read the keys with no
+    // flag call at all, so an excluded-skills param filtered the feed for every reader whenever a service key existed,
+    // whatever the variable said - a guest passing excludedSkills=["python"] lost 5 of 25 rows and the page refilled,
+    // and a reader with saved excluded skills had a smaller feed than the day before with nobody having decided it. The
+    // flag now gates the keys here exactly as it does on the search route (search/route.ts:840), so the two routes
+    // cannot disagree about what the variable means.
+    const excludedSkillKeys = hasServiceKey && excludedSkillsKeysEnabled(getRuntimeEnv(EXCLUDED_SKILLS_KEYS_FLAG, cfEnv))
+      ? excludedParse.keys
+      : [];
     // An active exclusion filters the pool in memory (see the post-filter below), so the pool has to carry the skill
     // list it is filtered on. Measured free: a 300-row select costs the same with skills as without. (The readiness
     // flag does not gate this: with it off the filter still runs, and never answers a 503 - owner, 14 Dec.)
@@ -1202,10 +1305,6 @@ async function getHandler(
     // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
     // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
     const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
-    // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
-    // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
-    // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
-    const dbPaging = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && hasExplicitFilterParams(searchParams);
     // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
     const feedNoCount = feedNoCountEnabled();
     const pageFrom = (page - 1) * pageSize;
@@ -1214,8 +1313,7 @@ async function getHandler(
     // cost stops growing with depth. The page param stays for a first request and for any caller without a cursor.
     // The cursor is signed (owner, 15 Dec, via main): an edited rung, an edited anchor, a truncated signature and a cursor
     // minted before this change all read as "no cursor", which is the strict batch. Nothing in the response says which of
-    // them it was. The secret is read once, here, before any of the three cursors is read.
-    const cursorSecret = feedCursorSecret(cfEnv);
+    // them it was. The secret is read once, above, before any of the cursors is read.
     // The ranked walk's own cursor (22 Dec). Read before the tail cursors because it decides what this request IS: the
     // next window of the ranked pool, not a position in the corpus.
     const rankedCursor = !dbPaging ? await readRankedFeedCursor(searchParams.get("cursor"), cursorSecret) : null;
@@ -1279,6 +1377,10 @@ async function getHandler(
     // A rung read that did not answer: the page is degraded, and the walk stays on that rung rather than stepping past
     // rows nobody has seen.
     let rungReadFailed = false;
+    // Which rungs actually answered on this page, whatever they returned (27 Dec 2026). `ladderRungs` below is what the
+    // ladder PLANNED; this is what ran. An empty page may only claim the ladder was walked when this list is non-empty,
+    // and a page whose rung read failed is not a ladder walked to its end.
+    const ladderRungsWalked: Relaxation[] = [];
     // Set when this page came up short but the strict read was FULL, so the shortfall is rows filtered out after the
     // read rather than the end of the reader's filters. The walk then stays strict (owner, 16 Dec, via main).
     let strictWalkContinues = false;
@@ -1464,7 +1566,12 @@ async function getHandler(
         return cutoff ? query.or(`posted_at.lt."${cutoff}",posted_at.is.null`) : query;
       }
       const clause = strictDimensionClause(dimension);
-      const negated = clause ? negateClause(clause) : null;
+      // Every column the generic dimensions touch can be NULL: the migrations add job_type, category, experience and the
+      // job_function columns without NOT NULL, and the category clause bridges on title. A NULL in any of them was a row
+      // the strict read excluded and the bare `not` excluded again, so it was in neither the strict set nor this rung -
+      // served to nobody, in every rung at once (main, 27 Dec). The arm is inert on a column that cannot be NULL
+      // (`x.is.null` simply never matches), so this does not depend on a schema read that could drift.
+      const negated = clause ? negateClause(clause, () => true) : null;
       if (!negated) {
         log.warn("No complement for a strict dimension; the rung reads as it did before", { dimension });
         return query;
@@ -1472,14 +1579,14 @@ async function getHandler(
       return query.or(negated);
     };
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote" | "countryCodes" | "countrySentinel", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
     // RPC, i.e. one query at ten times the cost, and it sometimes runs to its budget ceiling instead of finishing.
     const relationRpc = industryActive || Boolean(jobFunctionRelation);
     let query = (industryActive
-      ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
+      ? feedDb().rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
       : feedSource())
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
@@ -1551,7 +1658,10 @@ async function getHandler(
     // on the pool rows afterwards either way - it is the authority, this is only a prefilter. What the omission does
     // cost is rows per read: the query now returns rows the JS filter will drop, so the caller asks for a wider
     // window to keep the page full (overfetchRows). locationEligibilityOmission.test.ts pins both halves.
-    if (isEligibilityActive && eligibilityCodes.length > 0 && !omitEligibility) {
+    // The codes arm of the split country read carries no prefilter: on that subset the OR is a tautology (see the
+    // country-arm branch above), so asking for it would only re-add the unindexable disjunction to a read that does
+    // not need it.
+    if (isEligibilityActive && eligibilityCodes.length > 0 && !omitEligibility && countryArm !== "countryCodes") {
       query = query.or(eligibilitySubset
         ? eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)
         : eligibilityOrFilter(eligibilityCodes, eligibilityNames));
@@ -1595,9 +1705,22 @@ async function getHandler(
       // keeps the single or(), which the planner answers with a seq scan.
       const splitArms = countryArm ? savedCountriesSplitArms(savedCodes, equalityOnly) : null;
       if (splitArms) {
-        query = countryArm === "country"
-          ? query.in("country_code", splitArms.countryCodes)
-          : query.or(splitArms.remoteClause);
+        // 27 Dec 2026: the country arm can be read as two equality halves instead of one, so the eligibility prefilter
+        // is only asked for where it is not a tautology. The halves and the argument live in countries.ts beside the
+        // clause they split (savedCountriesEligibilityArms), because this route is not allowed to spell a country
+        // clause; here the arms are just what that helper hands back.
+        const eligibilityArms = countryArm === "countryCodes" || countryArm === "countrySentinel"
+          ? savedCountriesEligibilityArms(savedCodes, eligibilityCodes, equalityOnly)
+          : null;
+        if (countryArm === "countryCodes" && eligibilityArms) {
+          query = query.in("country_code", eligibilityArms.codes);
+        } else if (countryArm === "countrySentinel" && eligibilityArms) {
+          query = query.in("country_code", eligibilityArms.sentinels);
+        } else {
+          query = countryArm === "country" || countryArm === "countryCodes" || countryArm === "countrySentinel"
+            ? query.in("country_code", splitArms.countryCodes)
+            : query.or(splitArms.remoteClause);
+        }
       } else {
         const savedClause = savedCountriesOrClause(savedCodes, equalityOnly);
         if (savedClause) query = query.or(savedClause);
@@ -1871,6 +1994,7 @@ async function getHandler(
         logScoreShadow(shadow.summary(), "recommended-degraded");
         withRaw.sort((a, b) => {
           if (a.raw !== b.raw) return (b.raw ?? -1) - (a.raw ?? -1);
+          if (a.raw === null) return a.index - b.index; // no score: keep the saved-role order that rankPool gave
           const ap = a.row.posted_at ?? "";
           const bp = b.row.posted_at ?? "";
           if (ap !== bp) return ap < bp ? 1 : -1;
@@ -1917,6 +2041,8 @@ async function getHandler(
     // those rows are exactly the admissible ones the cheap fallback needs - re-reading them would be a second query
     // for an answer already in hand.
     let probedRows: any[] = [];
+    // The rows the cheap read put in hand: the only rows that name the filters it dropped.
+    let cheapReadRows: any[] = [];
     let totalCount = 0;
 
     // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
@@ -2132,6 +2258,8 @@ async function getHandler(
     // has already spent its budget, which is exactly why the larger floor would refuse it.
     const CHEAP_RETRY_SEND_RESERVE_MS = 300;
     const CHEAP_RETRY_MIN_MS = 400;
+    // What a full pool still costs once it is in hand (row 187): 630-730ms measured. The send margin is already outside.
+    const LATE_POOL_COMPOSE_MS = 750;
     // A ceiling only ever shortens a stage that still has room to run. When less than a stage's own floor is left,
     // the stage keeps its own budget: the wrapper's expiry path answers that request, and turning the wait into an
     // instant timeout would race it to a 503 instead of the page of real cards it serves.
@@ -2206,9 +2334,9 @@ async function getHandler(
         // with them - never reached the path they were built to measure: a signed-in request that asked for
         // `x-cm-timing: full` was answered without a `poolshape` mark. The marks stay opt-in (header and flag, the same
         // gate as everywhere else), and a reader that does not send the header sees exactly what it saw before.
-        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...timingReasons].join(", ")
+        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...(stageMarksOn && servedColo ? [`colo;desc="${servedColo}"`] : []), ...timingReasons].join(", ")
         : stageMarksOn
-          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...timingReasons].join(", ")
+          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...(servedColo ? [`colo;desc="${servedColo}"`] : []), ...timingReasons].join(", ")
           : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
     // Every site below reads this one value, so no site can disagree with another about how big the pool is.
     const poolRowCount = poolRowsFromEnv(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv));
@@ -2230,6 +2358,7 @@ async function getHandler(
       const slug = sanitizeSearchQuery(categoryParam).toLowerCase().trim();
       return slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     })();
+    let cheapCarries: string[] = [];
     const buildCheapRecentQuery = (withCategory: boolean, eligibilityFilter?: string) => {
       // The plan, not a list of ifs: which of the reader's filters this read carries, and in what order, is decided
       // in readerClauses.ts and recorded there (cheap: seniority, work model and date are dropped and named). The
@@ -2243,6 +2372,7 @@ async function getHandler(
         job_type: jobTypeOrClause(strictFilters.jobType) ? (q: any) => q.or(jobTypeOrClause(strictFilters.jobType) as string) : undefined,
         location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
       });
+      cheapCarries = cheapPlan.steps.map((step) => (step.filter === "location" ? "place" : step.filter));
       let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       query = applyJobFunctionDirect(query);
       // is_active is not a reader filter, and it must NOT ride in a reader clause slot (25 Dec 2026): it used to be
@@ -2252,6 +2382,28 @@ async function getHandler(
       // 281,855 buffers, 15.3s, against an index scan at total cost 253.48 where the scan costs 312,849.05.
       if (hasServiceKey) query = query.eq("is_active", true);
       query = applyReaderClauses(query, cheapPlan);
+      // The reader's own country, on the read that stands in for the pool (28 Dec 2026). The pool bounds to the country
+      // the request names (:1662-1682); this read carried the reader's SAVED eligibility and never the request's
+      // country, so a country-named request served by the fallback returned other countries' rows with nothing on the
+      // page saying the country had not been honoured. The clause is built by the same two functions the pool uses, so
+      // the two reads cannot drift apart again.
+      // The country the REQUEST names, not `strictFilters.countryCode`: the client sends `countryCode`
+      // (service.ts:935/938) and `strictFilters.countryCode` is built from `country_code` alone (:1213 -> :1396), so
+      // keying on it made this clause correct for a form no client sends and dead for the one they do. `queryCountryCode`
+      // (:1082) is the request's own value; `answers.countryCode` would also carry the reader's SAVED country, and
+      // bounding a fallback read by a saved preference is a different change from honouring a filter they set.
+      if (queryCountryCode && queryCountryCode.trim() && queryCountryCode.toLowerCase() !== "all" && !isExplicitClear(queryCountryCode)) {
+        const rawCountry = sanitizeSearchQuery(queryCountryCode).trim();
+        if (rawCountry) {
+          const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
+          const picked = explicitCountryConstraint(
+            resolvedCodes,
+            rawCountry,
+            countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
+          );
+          query = picked.kind === "or" ? query.or(picked.expr) : query.eq("country_code", picked.code);
+        }
+      }
       // The years band is CARRIED here (25 Dec 2026). This read is the one the reader actually hits: a pool timeout sets
       // degradedReason = "pool-timeout-fallback" from these rows, not from cheapDegradedResponse, which only runs when the
       // whole handler expires. Its plan carries category, salary, job type and location, and the band was not in it - so a
@@ -2282,6 +2434,48 @@ async function getHandler(
     };
 
     /**
+     * The filters the reader set and the cheap read dropped, from the two queries themselves: what the strict pool asks
+     * for and the cheap read does not. Nothing is sent. The eligibility rule and the saved countries are left out: they
+     * are applied to the returned rows, so they do not give way.
+     */
+    const droppedByCheapRead = (): Relaxation[] | null => {
+      try {
+        const strictClauses = (filters: typeof strictFilters) => readClauses(() => buildPoolQuery(
+          answers, true, false, undefined, filters, false, undefined, undefined, { ...poolIntent, savedCountryCodes: [], relevanceOrClause: null },
+          false, undefined, false, true,
+        ));
+        const strict = strictClauses(strictFilters);
+        const without = (off: Partial<typeof strictFilters>) => {
+          const rest = strictClauses({ ...strictFilters, ...off });
+          return strict.filter((clause) => !rest.includes(clause));
+        };
+        const noList = { ...feedConstraints, excludedTitles: [], includedCompanies: [], excludedCompanies: [] };
+        return droppedFilters(strict, readClauses(() => buildCheapRecentQuery(true)), cheapCarries, {
+          // First: its cutoff is a clock time, so each list below can hold it too.
+          date: without({ date: "" }),
+          category: without({ category: "" }),
+          job_type: without({ jobType: "" }),
+          seniority: without({ level: "", experience: "" }),
+          place: without({ location: "" }),
+          work_model: without({ workModel: "", remoteOnly: false }),
+          other_countries: without({ countryCode: "" }),
+          salary: without({ salaryMin: "" }),
+          required_years: clausesOf((db) => applyRequiredYears(db, requiredYears)),
+          search: strict.filter((clause) => /^i?(or|like)\(\["title[.i"]/.test(clause)),
+          excluded_titles: clausesOf((db) => applyFeedConstraints(db, { ...noList, excludedTitles: feedConstraints.excludedTitles })),
+          included_companies: clausesOf((db) => applyFeedConstraints(db, { ...noList, includedCompanies: feedConstraints.includedCompanies })),
+          excluded_companies: clausesOf((db) => applyFeedConstraints(db, { ...noList, excludedCompanies: feedConstraints.excludedCompanies })),
+          industry: industryActive ? strict.filter((clause) => clause.startsWith("rpc(")) : [],
+          job_exclusions: preferenceExclusionsActive(prefExclusions) ? clausesOf((db) => applyPreferenceExclusions(db, prefExclusions)) : [],
+        }) as Relaxation[];
+      } catch (err) {
+        // The page is worth more than its labels. Null says "not known", so the rows are still never strict.
+        log.error("Could not name the filters the cheap read dropped", { error: err });
+        return null;
+      }
+    };
+
+    /**
      * The last read this route has: the newest rows in the reader's own country, with every other filter dropped.
      *
      * Owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed." It keeps the two things that
@@ -2304,7 +2498,40 @@ async function getHandler(
         q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(0, pageSize),
         LAST_RESORT_BUDGET_MS,
         cappedBy(Date.now() + LAST_RESORT_BUDGET_MS),
+        undefined,
+        // Its own floor: the default 1,500ms floor is above this read's 900ms, so the read was refused before it started.
+        CHEAP_RETRY_MIN_MS,
       );
+    };
+    /** The reader's own filters that the read above drops, by name. A read that widens names what it widened. */
+    const droppedByCountryRead = (servedRows: readonly any[] = []): Relaxation[] => {
+      const rawCountry = (strictFilters.countryCode || "").trim();
+      const requestedCodes = rawCountry && rawCountry.toLowerCase() !== "all"
+        ? normalizeEligibleCountries([sanitizeSearchQuery(rawCountry).trim()]).codes.map((c) => c.toUpperCase())
+        : [];
+      const outsideRequestedCountry = requestedCodes.length > 0 && servedRows.some((row) => {
+        const code = typeof row?.country_code === "string" ? row.country_code.trim().toUpperCase() : "";
+        return !code || !requestedCodes.includes(code);
+      });
+      return Object.entries({
+        job_type: jobTypeOrClause(strictFilters.jobType),
+        experience: experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv)) && parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)).length > 0,
+        seniority: buildExperienceLevelOrClause(strictFilters.level) || experienceStrictTree(strictFilters.experience),
+        place: strictFilters.location.trim() && strictFilters.location.toLowerCase() !== "all",
+        work_model: strictFilters.remoteOnly || workModelOrClause(strictFilters.workModel),
+        other_countries: outsideRequestedCountry,
+        salary: salaryFloorActive,
+        date: datePostedCutoff(strictFilters.date),
+        required_years: isRequiredYearsRangeActive(requiredYears),
+        search: sanitizeSearchQuery(searchParam).trim(),
+        source_type: parseSourceTypeParam(sourceTypeParam).kind === "ok",
+        company: companyFilterAllowed(isPro) && companyParam.toLowerCase() !== "all" && sanitizeSearchQuery(companyParam).trim(),
+        included_companies: feedConstraints.includedCompanies.length,
+        excluded_companies: feedConstraints.excludedCompanies.length,
+        excluded_titles: feedConstraints.excludedTitles.length,
+        industry: industryActive,
+        job_exclusions: preferenceExclusionsActive(prefExclusions),
+      }).filter(([, set]) => Boolean(set)).map(([name]) => name as Relaxation);
     };
     let fallbackWindowDays: number | null = null;
     // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
@@ -2339,7 +2566,12 @@ async function getHandler(
     // case it was written for. A caller that has nowhere else to go passes its own smaller floor.
     const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal, floorMs = CONTINUATION_QUERY_FLOOR_MS): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
       const remaining = deadline - Date.now();
-      if (remaining < floorMs) return { kind: "timeout" };
+      if (remaining < floorMs) {
+        // The read is refused, not attempted: nothing was consulted about the corpus, so no answer below may claim the
+        // corpus is empty on the strength of the reads that did run (28 Dec 2026).
+        aReadWasRefused = true;
+        return { kind: "timeout" };
+      }
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
       const askedAt = Date.now();
       // Owner, 19 Dec 2026, on the feed that took 3.5-6.2s while the database answered in 130ms: a read the budget
@@ -2360,8 +2592,12 @@ async function getHandler(
         const withAbort = controller && typeof (q as any)?.abortSignal === "function" ? (q as any).abortSignal(controller.signal) : q;
         const query = Promise.resolve(withAbort);
         query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
-        const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget(
-          query.then((result: any) => ({ kind: "ok" as const, result })),
+        const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget<{ kind: "ok"; result: any } | { kind: "timeout" }>(
+          // A rejection, or no answer object at all, is an error result: every caller reads `result.error` and moves on.
+          query.then(
+            (result: any) => ({ kind: "ok" as const, result: result ?? { data: null, error: { message: "no answer" } } }),
+            (error: any) => ({ kind: "ok" as const, result: { data: null, error } }),
+          ),
           budget,
           { kind: "timeout" } as const,
         );
@@ -2432,7 +2668,7 @@ async function getHandler(
       eligibilityCodeCount: eligibilityCodes.length,
     });
     const eligibilityOverfetch = eligibilityOmitted ? ELIGIBILITY_OVERFETCH_ROWS : 0;
-    const readStrictPool = (withDescription = false) => {
+    const startStrictPool = (withDescription = false) => {
       if (!strictPoolArms) {
         const soloStart = Date.now();
         // A read cut off by the strict budget never reaches the .then, so before this a timed-out pool left no trace
@@ -2446,6 +2682,13 @@ async function getHandler(
             return res;
           });
       }
+      // The two-arm path is the shape production actually serves, and it was the one path that dropped the eligibility
+      // prefilter without saying so: a live header (27 Dec) carried countryArmStart, remoteArmStart and
+      // countryArm;dur=1825 and no eligOmitted at all, while the solo branch below pushed the mark. The mark is the only
+      // way anyone proves from outside the process that the prefilter was dropped, so a producer that cannot produce the
+      // state makes every claim about it rest on a test. Pushed once at path entry, the same as the solo arm, so a read
+      // the strict cap cuts off still says the omission happened.
+      if (eligibilityOmitted) serverTiming.push(`eligOmitted;overfetch=${eligibilityOverfetch}`);
       const readArm = (arm: "country" | "remote", postedAfter?: string) => {
         const armStart = Date.now();
         serverTiming.push(`${arm}ArmStart;dur=${armStart - strictStart}`);
@@ -2462,7 +2705,43 @@ async function getHandler(
       // full pool the remote arm can only contribute rows NEWER than the country arm's oldest row. Reading that bounded arm
       // returns every row that can still enter the pool, and the reader stops paying 1.5s for an unbounded arm whose rows
       // would be cut anyway. Measured cost of the wait: the hedge fires at 1,500ms and the page still spends 2.6-3.3s.
-      const countryPromise = readArm("country");
+      // 27 Dec 2026, the split country read. Measured live on the production corpus: the country arm with the
+      // eligibility prefilter answers in 586ms but the same shape unbounded answered HTTP 500 after 15.3s, because
+      // `remote_eligibility.eq.worldwide` (and the country/location ILIKEs beside it) have no index, so the planner
+      // cannot drive the read from the country index and walks the table. The prefilter cannot simply be dropped -
+      // it is a filter BEFORE the limit, so dropping it fills the window with ineligible rows and evicts eligible
+      // ones (measured: 1000 eligible in a 1000-row window with it, 808 without, 192 ids each way). It can be split:
+      // on the saved codes the prefilter is a tautology, so those rows are read with no prefilter at all, and only
+      // the sentinel codes keep it. Same rows, by construction, and the big half is index-served.
+      // The halves come from countries.ts, which returns null when the split would not be a partition (an empty half,
+      // or the equality rule off), and the single arm is used then.
+      const countrySplit = strictPoolArms && !eligibilityOmitted && isEligibilityActive && eligibilityCodes.length > 0
+        ? savedCountriesEligibilityArms(
+            poolIntent.savedCountryCodes,
+            eligibilityCodes,
+            countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }),
+          )
+        : null;
+      const readCountryArm = (postedAfter?: string) => {
+        if (!countrySplit) return readArm("country", postedAfter);
+        const armStart = Date.now();
+        serverTiming.push(`countryArmStart;dur=${armStart - strictStart}`);
+        serverTiming.push(`countrySplit;desc="codes=${countrySplit.codes.join("+")},sentinels=${countrySplit.sentinels.join("+")}"`);
+        const readHalf = (arm: "countryCodes" | "countrySentinel") =>
+          Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, postedAfter, arm, poolIntent, false, undefined, false, false, 0))
+            .catch((err: any) => ({ data: null, error: err }));
+        // Both halves are needed: a half that fails would silently drop its rows, which is the one thing this change
+        // must not do. The error travels out and the route degrades the way it already does for a failed arm.
+        return Promise.all([readHalf("countryCodes"), readHalf("countrySentinel")]).then(([a, b]: any[]) => {
+          serverTiming.push(`countryArm;dur=${Date.now() - armStart}`);
+          if (a?.error) return { data: null, error: a.error };
+          if (b?.error) return { data: null, error: b.error };
+          // mergePoolArms restores the list's own order (posted_at DESC NULLS LAST, id DESC) and dedupes, so the
+          // merged half-pool is the same ordered list the single read produced, cut to the same bound.
+          return { data: mergePoolArms([a?.data || [], b?.data || []], poolRowCount), error: null };
+        });
+      };
+      const countryPromise = readCountryArm();
       // The eager remote read is not awaited on the bounded path, so its rejection has to be observed HERE. Before this
       // change `Promise.all` observed both rejections; without the catch an unhandled rejection throws in Node 22 by
       // default, on the route that 503'd tonight (23 Dec, keeper). The catch turns it into the error object the thin path
@@ -2507,6 +2786,9 @@ async function getHandler(
         onHedge: (rows, arm) => serverTiming.push(`armshedge;dur=${Date.now() - strictStart};desc="arm=${arm === 0 ? "country" : "remote"},rows=${rows}"`),
       });
     };
+    // Kept, because the strict cap stops the wait and not the read (row 187): the rows can still arrive in time to serve.
+    let strictPoolInFlight: Promise<any> | null = null;
+    const readStrictPool = (withDescription = false) => (strictPoolInFlight = startStrictPool(withDescription));
     // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
     // match, with everything personal (eligibility, scoring, capping, masking) applied after it. Measured live 13 Dec:
     // one pool read is 468 KB and 1.6s of the route's time, while Postgres executes the same statement in 4.9ms - so
@@ -2547,6 +2829,25 @@ async function getHandler(
     // uncached read whose strict pool is still pending at the delay can pay the cost this addresses. It can add one
     // in-flight SQL read during the overlap, so it stays off until a load check enables it.
     const PLAIN_POOL_HEDGE_DELAY_MS = 900;
+    // Rows 195 and 323: a pool read that errored, or that carries no row list, gave no pool. It is not an answer, and it
+    // used to be served as one: a 503 for the error, an empty finished feed for the missing list.
+    const poolReadFailed = (outcome: Awaited<ReturnType<typeof withQueryBudget>>): boolean =>
+      outcome.kind === "ok" && (Boolean(outcome.result.error) || !Array.isArray(outcome.result.data));
+    // So it takes the path of a read that ran out of time, which ends in the fallbacks below.
+    // A failed read says nothing about where the list ends, so a deep page never answers "end of list" on one.
+    let poolReadHasFailed = false;
+    const failedAsTimeout = (outcome: Awaited<ReturnType<typeof withQueryBudget>>): typeof outcome => {
+      if (!poolReadFailed(outcome)) return outcome;
+      poolReadHasFailed = true;
+      log.error("Pool read failed; taking the timeout path", { error: (outcome as any).result.error?.message ?? "no row list" });
+      return { kind: "timeout" };
+    };
+    // Which of the two put this request on the fallbacks. The reader is told "slow" for both, and that sentence is the
+    // owner's, so each degraded answer says in its mark and in one log line which one it was. That is the count.
+    let poolReadCause: "failed" | "slow" | null = null;
+    const logPoolDegradedAnswer = (status: number, rows: number) => {
+      if (poolReadCause) log.warn("Pool degraded answer", { poolread: poolReadCause, degraded: degradedReason, status, rows });
+    };
     const allowPlainPoolHedge = Boolean(!dbPaging && !cachedIds && !req.headers.has("authorization")
       && page === 1 && !searchParams.has("cursor")
       && isFlagEnabled("RECOMMENDED_PLAIN_POOL_HEDGE", { RECOMMENDED_PLAIN_POOL_HEDGE: getRuntimeEnv("RECOMMENDED_PLAIN_POOL_HEDGE", cfEnv) }));
@@ -2556,12 +2857,13 @@ async function getHandler(
       const query = buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent);
       // The signal goes in as the budget's outer signal rather than on the builder: the budget sets its own abort on
       // the builder, and a second abortSignal() call would replace this one and leave the hedge uncancellable.
-      const outcome = await withQueryBudget(query, undefined, tierDeadline, signal);
+      const outcome = failedAsTimeout(await withQueryBudget(query, undefined, tierDeadline, signal));
       return { outcome, duration: Date.now() - start };
     };
     let plainPoolHedge: ReturnType<typeof schedulePoolFallback<Awaited<ReturnType<typeof readPlainPool>>>> | undefined;
     let poolCacheState: "hit" | "miss" | "off" = "off";
     let poolOutcome: { kind: "ok"; result: any } | { kind: "timeout" };
+    let strictReadMs: number | null = null; // null: the pool cache answered
     const poolCacheStart = Date.now();
     const cachedPoolRows = poolCacheName ? await readEdgePayload<any[]>(edgeCacheKey(req.url, poolCacheName)) : null;
     if (cachedPoolRows && Array.isArray(cachedPoolRows) && cachedPoolRows.length > 0) {
@@ -2573,8 +2875,24 @@ async function getHandler(
         tierDeadline - Date.now() >= PLAIN_POOL_HEDGE_DELAY_MS + CONTINUATION_QUERY_FLOOR_MS) {
         plainPoolHedge = schedulePoolFallback(PLAIN_POOL_HEDGE_DELAY_MS, readPlainPool);
       }
+      // STRICT_SLOW_MS is a guard here, not this read's bound: `tierDeadline` was set first and binds first. The cap only
+      // cuts the read when RECOMMENDED_STRICT_CAP_MS is below the tier budget, so tuning it does not make the read faster.
+      const strictReadStart = Date.now();
       try {
-        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), STRICT_SLOW_MS);
+        const readPool = () => cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool();
+        poolOutcome = await withQueryBudget(readPool(), STRICT_SLOW_MS);
+        // One more try, because a second answer is the reader's own full page. It gets what is left of the tier budget and
+        // never a second cap, and with no time left the read is not started (building it already issues it).
+        const firstReadFailed = poolReadFailed(poolOutcome);
+        if (firstReadFailed && tierDeadline - Date.now() >= CONTINUATION_QUERY_FLOOR_MS) {
+          poolOutcome = await withQueryBudget(readPool(), undefined, tierDeadline);
+        }
+        poolOutcome = failedAsTimeout(poolOutcome);
+        if (poolOutcome.kind === "timeout") {
+          poolReadCause = firstReadFailed ? "failed" : "slow";
+          timingReasons.push(`poolread;desc="${poolReadCause}"`);
+        }
+        strictReadMs = Date.now() - strictReadStart;
       } catch (error) {
         plainPoolHedge?.cancel();
         throw error;
@@ -2631,7 +2949,8 @@ async function getHandler(
     // select, so their text is fetched by id, once, for exactly those rows.
     // The ok branch only: a TIMEOUT pool must behave exactly as it does with the flag off, so the lean
     // transform never runs on it and the existing timeout path below is untouched.
-    if (leanScoringInputsOn && hasResume && poolOutcome.kind === "ok" && Array.isArray(poolOutcome.result?.data)) {
+    const scoreFromLeanInputs = async () => {
+      if (!(leanScoringInputsOn && hasResume && poolOutcome.kind === "ok" && Array.isArray(poolOutcome.result?.data))) return;
       const okPool = poolOutcome;
       const poolRows: any[] = okPool.result.data;
       const stored = poolRows.map((row) => readScoringInputs(row.scoring_inputs));
@@ -2668,6 +2987,24 @@ async function getHandler(
       });
       if (!textReadFailed) {
         poolOutcome = { kind: "ok", result: { ...okPool.result, data: transformed } };
+      } else if (poolCacheState === "hit") {
+        // A text read failed on a pool-cache hit. The re-read below uses the same select the cached rows were read with
+        // (selectCols is fixed per request; withDescription only widens a Pro free-text match), so on a hit it pays a
+        // full pool read for rows of the same shape, still without description. Serve the rows in hand the way the
+        // re-read's own failure branch does: stored inputs score from them, the rest from their title. Nothing is dropped.
+        serverTiming.push('leanpoolretry;dur=0;desc="skipped on pool-cache hit"');
+        // Named in the response, not only in a timing header (26 Dec). On a Pro free-text search the re-read this
+        // replaces would have widened its OR to description matches, so the cached pool can be a smaller match set than
+        // the same request returned before. A timing mark is not something a reader sees, so the skip is named where
+        // every other relaxation is named and the page can say something gave way.
+        degradedReason = "lean-text-skip";
+        poolOutcome = {
+          kind: "ok",
+          result: {
+            ...okPool.result,
+            data: poolRows.map((row, i) => (stored[i] ? (leanScoringRow(row, row.scoring_inputs) ?? row) : row)),
+          },
+        };
       } else {
         // A text read failed, so this request is answered the non-lean way rather than with a short page: the pool is
         // re-read with description and scored exactly as the flag-off path scores it. A second pool query on an error
@@ -2691,7 +3028,8 @@ async function getHandler(
           };
         }
       }
-    }
+    };
+    await scoreFromLeanInputs();
     if (abandoned.value) {
       plainPoolHedge?.cancel();
       // The deadline answered this request already. Stop here rather than rank, score, hydrate and compose a page
@@ -2701,7 +3039,7 @@ async function getHandler(
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Only a strict timeout allows the plain pool to serve. A pre-started read is reused, never submitted twice.
       // It is the same plain query as before, carrying the unchanged user filters and saved-country intent.
-      log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
+      log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized, poolread: poolReadCause });
       poolDegraded = true;
       degradedReason = "pool-timeout";
       try {
@@ -2841,6 +3179,10 @@ async function getHandler(
           }
         }
         if (cheap.length === 0) {
+          // The reader's country, on the read that is about to be the page (28 Dec 2026). The probe above and the top-up
+          // below both build this read WITH the eligibility clause and the served one did not, so a country-named
+          // request that fell through to the cheap read was served another country's rows with nothing saying so. Two
+          // arguments short, not a missing feature: the clause builder and the other two call sites already exist.
           cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true), undefined, cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS));
           // An ERRORED read is not an empty one (25 Dec 2026, main). This read is the last thing between the reader and
           // the 503 below, and it used to get exactly one attempt: a transport or PostgREST error came back as "no
@@ -2854,6 +3196,9 @@ async function getHandler(
           // there is not even CHEAP_RETRY_MIN_MS of room to ask in. The smaller floor is what lets it run at all here:
           // see the note on withQueryBudget.
           if (cheapOutcome.kind === "ok" && cheapOutcome.result?.error) {
+            // Named on its own mark: the retry below replaces `cheapOutcome`, so an error that the retry then fixed would
+            // otherwise leave no trace of why the cheap read cost two queries (28 Dec 2026).
+            serverTiming.push(`cheapfirst;dur=${Date.now() - cheapStart};desc="state=error"`);
             const retryCeiling = responseDeadline - CHEAP_RETRY_SEND_RESERVE_MS;
             const retryRoomMs = retryCeiling - Date.now();
             if (retryRoomMs >= CHEAP_RETRY_MIN_MS) {
@@ -2877,9 +3222,36 @@ async function getHandler(
             ? cheapOutcome.result.data
             : [];
         }
-        serverTiming.push(`cheap;dur=${Date.now() - cheapStart}`);
+        // The cheap read's outcome in one word (28 Dec 2026). Neither `kind` nor `rows` can carry it on its own, which
+        // is why 27 Dec added them and a night still went on a mark that could not confirm a mechanism:
+        // `kind=ok` with `rows=0` is the same mark for a read that looked and found nothing and for one that came back
+        // with an error, and a read cut off at its budget leaves zero rows too. Three different facts decide the answer
+        // below - an empty corpus is the reader's answer, a cut-off or an error is ours to retry - so the mark names the
+        // state instead of leaving each reader to infer it from two fields that cannot separate them.
+        // A zero-length row list is an answer; an ABSENT one is not (28 Dec 2026, keeper). `kind=ok` with zero rows was
+        // the whole test, and a read that came back with no row list at all passed it: rows 195/323 is the cell that
+        // reds when that read is called answered-empty, because the guard then serves an empty feed where the 503
+        // belongs. The row list is therefore checked before the count, not after it.
+        const cheapRows = cheapOutcome.kind === "ok" && Array.isArray(cheapOutcome.result?.data) ? cheapOutcome.result.data : null;
+        const cheapState =
+          cheapOutcome.kind !== "ok"
+            ? "cut-off"
+            : cheapOutcome.result?.error
+              ? "error"
+              : cheapRows === null
+                ? "no-row-list"
+                : cheapRows.length === 0
+                  ? "answered-empty"
+                  : "answered";
+        serverTiming.push(`cheap;dur=${Date.now() - cheapStart};desc="state=${cheapState},kind=${cheapOutcome.kind},rows=${cheap.length}"`);
+        // Read off the mark's own state rather than inferred from a row count (28 Dec 2026): `answered-empty` is a read
+        // that looked and found nothing, and it is the only one of the four states that is the reader's answer. Only an
+        // unnarrowed read is authoritative about the corpus: with a category pick the cheap read answering nothing means
+        // "none in this category at this depth", which the owner has ruled is the 503 below, not an empty page.
+        cheapAnsweredEmpty = cheapState === "answered-empty" && !categoryParam && !aReadWasRefused;
         if (cheap.length > 0 && cheapOutcome.kind === "ok") {
           poolOutcome = cheapOutcome;
+          cheapReadRows = cheap;
           degradedReason = "pool-timeout-fallback";
           poolWindowServed = true;
           log.warn("Served the cheap recent read after the pool budget expired", { reason: degradedReason, rows: cheap.length });
@@ -2887,7 +3259,7 @@ async function getHandler(
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
           // (which usually works) instead of an empty list that reads as "no jobs for you". No second retry inside
           // the route - the page already retries once.
-          if (from >= poolRowCount) {
+          if (from >= poolRowCount && !poolReadHasFailed) {
             // The window starts at or past the ranked pool (the newest RECOMMENDED_POOL_SIZE rows the filters match),
             // so this depth is not something a retry can reach: the same offset costs the same budget on every
             // attempt. A retry prompt here tells a caller something false (main, 17 Dec: "a retry prompt is for
@@ -2918,6 +3290,26 @@ async function getHandler(
           // three TS2339s (the pool payload log and the db-paged count). The literal is already assignable.
           poolOutcome = { kind: "ok", result: { data: [], error: null } };
         }
+      }
+    }
+    // Row 187: the fallback above holds the newest few rows, ranked without the reader's answers, so it is another page and
+    // not a slower one. With it in hand, wait for the pool read it stands in for, inside the same query budget, until only
+    // the time to compose is left.
+    // The wait wins over quietly serving other jobs (main, 19 Dec 2026, at the plain pool above).
+    if ((poolWindowServed || fallbackWindowDays !== null) && strictPoolInFlight) {
+      const lateStart = Date.now();
+      const late = await withQueryBudget(strictPoolInFlight, undefined, Math.min(strictStart + TOTAL_QUERY_BUDGET_MS, responseDeadline - LATE_POOL_COMPOSE_MS), undefined, 0);
+      const arrived = late.kind === "ok" && !late.result?.error && Array.isArray(late.result?.data) && late.result.data.length > 0;
+      serverTiming.push(`latepool;dur=${Date.now() - lateStart};desc="${arrived ? "served" : "missed"}"`);
+      if (arrived) {
+        poolOutcome = late;
+        poolArmsPartial = Boolean((late as any).result.armsPartial);
+        poolDegraded = false;
+        poolWindowServed = false;
+        cheapReadRows = [];
+        degradedReason = null;
+        fallbackWindowDays = null;
+        await scoreFromLeanInputs();
       }
     }
     const { data: rawPoolRows, error } = poolOutcome.result;
@@ -2960,6 +3352,8 @@ async function getHandler(
     // pool-site work's, not this branch's. No new query, nothing here runs on a healthy page, and the degraded marker
     // below already says the list is wider because the answer was slow.
     let lastResortWidened = false;
+    // Set only by the country read below: its rows, `relaxed` and the header all carry this one list.
+    let countryReadDropped: Relaxation[] = [];
     if (rawJobs.length === 0 && degradedReason && (rawPoolRows?.length ?? 0) > 0) {
       const widened = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
       if (widened.length > 0) {
@@ -3007,7 +3401,7 @@ async function getHandler(
       // First choice: the probe's own rows, already narrowed and already fetched. When the probe came up short but not
       // empty it left exactly the admissible rows behind, so this costs nothing.
       if (probedRows.length > 0) {
-        rawJobs = admitRows(probedRows);
+        rawJobs = cheapReadRows = admitRows(probedRows);
         serverTiming.push(`cheaptopup;dur=0;desc="probe"`);
         log.info("Cheap fallback topped up from the probe's own rows", { rows: rawJobs.length, candidates: probedRows.length });
       } else {
@@ -3021,7 +3415,7 @@ async function getHandler(
         serverTiming.push(`cheaptopup;dur=${Date.now() - topUpStart}`);
         // Same two filters as every other door: the narrowed read is a narrower SELECT, never a bypass.
         if (topUpRows.length > 0) {
-          rawJobs = admitRows(topUpRows);
+          rawJobs = cheapReadRows = admitRows(topUpRows);
           log.info("Cheap fallback topped up from the eligibility-narrowed read", { rows: rawJobs.length, candidates: topUpRows.length });
         }
       }
@@ -3043,7 +3437,7 @@ async function getHandler(
       const admitted = applyEligibilityFilter(applySkillExclusion(countryRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
       if (admitted.length > 0) {
         rawJobs = admitted;
-        lastResortWidened = true;
+        countryReadDropped = droppedByCountryRead(admitted);
         log.warn("Degraded answer had nothing in hand; serving the newest rows in the reader's own country", {
           rows: admitted.length,
           read: countryRows.length,
@@ -3083,8 +3477,12 @@ async function getHandler(
       // role/field gate must not reject the rows inside it. rankContinuation is exactly that relaxation - the hard
       // filters (seniority, country, salary, work model) stay, only the "is this your field" gate is dropped - which
       // is why a category with 1,935 matching rows was returning 19.
+      const roleExceptions = levelExceptionTerms(strictFilters.level, tierAnswers.roles || []);
+      // Row 270: on a slow page with no resume to score, the jobs that match the saved role lead. No row is dropped.
+      const roleRows = relaxedFallbackPool && isPersonalized && !hasResume ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, { roleExceptions }) : [];
+      const roleIds = new Set(roleRows.map((j: any) => j.id));
       const rankedJobs = relaxedFallbackPool
-        ? rankJobsByRecommendation(candidateJobs, null, scoredAt)
+        ? [...roleRows, ...rankJobsByRecommendation(candidateJobs, null, scoredAt).filter((j: any) => !roleIds.has(j.id))]
         // A SEARCH TERM IS THE SAME STATEMENT OF INTENT AS AN EXPLICIT CATEGORY, so it takes the same relaxation
         // (24 Dec 2026). The route already relaxes the profile's role/field gate for a category - "the reader has
         // already stated what they want" - and a search term states it more precisely. Without this the ranker's
@@ -3093,13 +3491,9 @@ async function getHandler(
         // the payload carried 0. The hard filters (seniority, country, salary, work model) stay; only the "is this
         // your field" gate is dropped, exactly as for a category.
         : (explicitField || hasSearchTerm) && (isPersonalized || hasResume)
-        ? rankContinuation(candidateJobs, tierAnswers, scoredAt, {
-            roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
-          })
+        ? rankContinuation(candidateJobs, tierAnswers, scoredAt, { roleExceptions })
         : isPersonalized || hasResume
-        ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, {
-            roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
-          })
+        ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, { roleExceptions })
         : rankJobsByRecommendation(candidateJobs, null, scoredAt);
 
       // Drop rows with matchScore <= 0 (ineligible under saved preferences or not relevant to the user's role).
@@ -3161,7 +3555,9 @@ async function getHandler(
     let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = storedProvenanceIsMarked
       ? new Map(cachedProvenance!.map((p) => [String(p.id), { tier: p.tier, relaxations: (p.relaxations ?? []) as Relaxation[] }]))
       : null;
-    if (belowFloor) {
+    if (countryReadDropped.length > 0) {
+      tierProvenance = new Map((cappedJobs as any[]).map((j) => [String(j.id), { tier: 1, relaxations: countryReadDropped }]));
+    } else if (belowFloor) {
       const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), floorCurrencyOf());
       const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
       for (const j of cappedJobs as any[]) {
@@ -3193,6 +3589,7 @@ async function getHandler(
     // slow - was the one case that refused to continue, and a slow query turned into a feed that looked empty: he
     // photographed exactly that, three cards under a saved Full-time filter on the match sort. Latency buys a smaller
     // tier budget, not no tiers.
+    // It reads the PHASE (limiter wait, cache write, fallback included), not the strict query; `strictReadMs` is the query.
     const strictSlow = strictMs > STRICT_SLOW_MS;
     // A degraded pool is the strongest case for the ladder, not a reason to skip it: the plain-pool fallback is what a
     // strict pool that ran out of its cap degrades to, and it is a SHORT page - the exact shape the owner photographed
@@ -3224,6 +3621,53 @@ async function getHandler(
     let strictContinuationHasNext = false;
     let strictContinuationCovered = false;
     let cursorPageServed = false;
+    // Row 271: the per-company limit keeps rows off a page, and the anchor then moves past them. Their names ride in the
+    // cursor, and they are served, three to a company again, when nothing strict is left below the anchor.
+    // The walk never moves past a row it can neither name nor find again: a page ends before such a row.
+    let heldNames: string[] = feedCursor?.held ?? [];
+    let heldPage = false;
+    const poolIds = new Set<string>((rawJobs || []).map((j: any) => String(j.id)));
+    // Page one can serve a row below the anchor it hands on (see the mint). The cursor names it, and it is not read again.
+    const servedBelow = new Set<string>(feedCursor?.served ?? []);
+    const admitUnserved = (rows: any[]) => admitRows(rows).filter((j: any) => servedBelow.size === 0 || !servedBelow.has(servedKey(j.id)));
+    const holdPage = (rows: any[], need: number) =>
+      capPageHolding(rows, COMPANY_CAP_PER_PAGE, need, FEED_TAIL_HELD_MAX - heldNames.length, (j: any) => poolIds.has(String(j.id)));
+    /** One window of raw rows below the pool, built as the pool read is: same intent, same arms, same eligibility rule. */
+    const readBelowPool = async (below: { at: string | null; id: string }): Promise<any[] | null> => {
+      const arms: Array<"country" | "remote" | undefined> = strictPoolArms ? ["country", "remote"] : [undefined];
+      const outcomes = await Promise.all(arms.map((arm) => withQueryBudget(
+        buildPoolQuery(
+          answers, false, false, { cursor: { postedAt: below.at, id: below.id }, from: 0, to: FEED_TAIL_HELD_MAX - 1, keyset: true },
+          strictFilters, false, undefined, arm, poolIntent, false, undefined, false, eligibilityOmitted,
+        ),
+        Math.min(1200, TIER_QUERY_CAP_MS),
+      )));
+      // An error, no answer in time, or an answer with no row list (poolReadFailed) is unknown, not empty.
+      if (outcomes.some((o) => o.kind !== "ok" || poolReadFailed(o))) return null;
+      return mergePoolArms(outcomes.map((o: any) => o.result.data), FEED_TAIL_HELD_MAX);
+    };
+    /** The held rows, from the pool. Null when they could not be read, which is not evidence that they are gone. */
+    const findHeld = async (): Promise<any[] | null> => {
+      const names = new Set(heldNames);
+      const isHeld = (j: any) => names.has(servedKey(j.id));
+      let found = (rawJobs || []).filter(isHeld);
+      if (names.size === 0 || found.length > 0) return found;
+      if (poolDegraded || poolWindowServed || poolArmsPartial) return null;
+      // A held row was in the pool when it was named. Newer jobs can push it out of a full pool, and it is then just below.
+      // The reach is 600 raw rows below the pool's oldest row, in three keyset reads of 200, and only when none of the held
+      // rows is still in the pool. Raw rows include ones that the location, skill and eligibility filters then drop, so the
+      // reach in matching jobs is less than 600. When the three reads come up empty, the names are dropped at the next
+      // cursor and the walk moves to the relaxation ladder, with no degraded marker. That is a limit, stated here.
+      let below = (rawPoolRows?.length ?? 0) >= poolRowCount ? lowestServedAnchor(rawPoolRows as any[]) : null;
+      for (let round = 0; below && round < STRICT_CAP_BACKFILL_ROUNDS; round++) {
+        const rows = await readBelowPool(below);
+        if (!rows) return null;
+        found = admitRows(rows).filter(isHeld);
+        if (found.length > 0) break;
+        below = rows.length >= FEED_TAIL_HELD_MAX ? lowestServedAnchor(rows) : null;
+      }
+      return found;
+    };
     // A continued page that cannot advance past its own anchor is the end of the list (owner, 15 Dec).
     let cursorStuck = false;
     if (tierContinuationOn && !dbPaging && !cachedIds && (!skipTierContinuation || feedCursor) && (cappedJobs.length > 0 || feedCursor)) {
@@ -3289,7 +3733,7 @@ async function getHandler(
           // more", which made a full continuation read indistinguishable from an exhausted set.
           const windowFull = rawStrict.length >= window.take;
           strictContinuationHasNext = windowFull;
-          let admitted = admitRows(rawStrict);
+          let admitted = admitUnserved(rawStrict);
           // The per-company cap is a filter over the page, not a reorder of a window, and one window is not enough
           // material for it: a single employer's bulk import can take most of the 26 rows the read returns (measured
           // live on build 31d12b88, 17 Dec: page 3 served 17 of its 25 rows from one company, 18 across the walk, the
@@ -3299,8 +3743,8 @@ async function getHandler(
           let strictReadsFull = windowFull;
           let backfillAnchor: any = admitted.length > 0 ? admitted[admitted.length - 1] : anchorRow;
           for (let round = 0; feedCursor && round < STRICT_CAP_BACKFILL_ROUNDS && strictReadsFull; round++) {
-            const cappedSoFar = capJobsPerCompanyPage(admitted, COMPANY_CAP_PER_PAGE, window.need);
-            if (cappedSoFar.page.length >= window.need || cappedSoFar.hasMore) break;
+            const cappedSoFar = holdPage(admitted, window.need);
+            if (cappedSoFar.page.length >= window.need || cappedSoFar.stopped) break;
             // Read on only to replace rows the CAP removed. A short page the cap did not cause is the case the walk
             // already answers deliberately (a full read whose rows were filtered afterwards stays a short page, and the
             // ladder takes it from there) - reading on for that would change a decision that is not this change's.
@@ -3319,16 +3763,19 @@ async function getHandler(
             if (!(moreOutcome.kind === "ok" && !moreOutcome.result?.error)) break;
             const moreRaw: any[] = moreOutcome.result?.data || [];
             strictReadsFull = moreRaw.length >= backfillTake;
-            const more = admitRows(moreRaw);
+            const more = admitUnserved(moreRaw);
             if (more.length === 0) { strictReadsFull = false; break; }
             admitted = [...admitted, ...more];
             backfillAnchor = more[more.length - 1];
           }
           // Capped here, once, over everything this page read: the page is the first `need` survivors in order, and
           // whether the capped set continues is what hasNextPage has to answer.
-          const cappedStrict = feedCursor ? capJobsPerCompanyPage(admitted, COMPANY_CAP_PER_PAGE, window.need) : null;
+          const cappedStrict = feedCursor ? holdPage(admitted, window.need) : null;
           const servedStrict: any[] = cappedStrict ? cappedStrict.page : admitted;
-          if (cappedStrict) strictContinuationHasNext = cappedStrict.hasMore || strictReadsFull;
+          // A row the limit dropped above the new anchor is held by name. One below it needs no name: the next page reads it.
+          if (cappedStrict) heldNames = [...heldNames, ...cappedStrict.held.map((j: any) => servedKey(j.id))];
+          const cappedRowsLeft = Boolean(cappedStrict) && (heldNames.length > 0 || cappedStrict!.rest);
+          if (cappedStrict) strictContinuationHasNext = cappedRowsLeft || strictReadsFull;
           // A read that fills the page is rows the reader asked for, and no rung runs. A read that comes up short is
           // the proof those filters are finished, and the page is composed exactly as it was before this change: the
           // ladder relaxes from there, and every row it adds says which filter gave way. Serving a partial strict read
@@ -3351,29 +3798,50 @@ async function getHandler(
             // Owner, 15 Dec: the strict filters are finished below this anchor, and a page that underfills ends short.
             // It does not borrow the next rung to fill itself; the rung it hands on rides in the cursor this page
             // returns, and the next request walks that rung from the last row served here.
-            // Owner, 17 Dec, via main: the promise follows the capped set. When the cap is what shortened this page and
-            // nothing more is below the anchor, there is no next page to promise - the read returned rows and the cap
-            // removed them, which is an end, not a retry.
-            strictContinuationHasNext = cappedStrict ? (cappedStrict.hasMore || strictReadsFull) : true;
+            // Owner, 17 Dec, via main: the promise follows the capped set. Rows the cap removed are still in that set
+            // (row 271): they are served on later pages, three to a company, so they are a next page to promise.
+            strictContinuationHasNext = cappedStrict ? (strictReadsFull || cappedRowsLeft) : true;
             // Owner, 16 Dec, via main: a SHORT page only means the reader's filters are finished when the read itself
             // came back short. A full read whose rows were filtered afterwards (an excluded skill, the eligibility
             // authority) is a short page for a different reason, and treating it as the end minted a rung and abandoned
             // every eligible row below this anchor - a silent truncation of the reader's own filter set. When the read
             // was full the walk stays strict: the short page is served, and the cursor stays on the last row served.
             // The ladder keeps the case it was meant for, a genuinely exhausted strict set.
-            strictWalkContinues = windowFull;
+            strictWalkContinues = windowFull || cappedRowsLeft;
             skipTierContinuation = strictWalkContinues || tierBudgetLeftMs <= 0;
           } else if (feedCursor) {
-            // Nothing strict is left below this anchor. The batch walks the ladder from its first rung, and serves that
-            // one rung only: an empty page cannot promise another, and the page must never show two rungs at once.
-            rungWalk = true;
-            rungWalkStart = null;
-            skipTierContinuation = tierBudgetLeftMs <= 0;
+            const waiting = await findHeld();
+            if (!waiting) {
+              // The held rows could not be read. The same answer as a strict read that did not answer: ask again.
+              degradedReason = "continuation-timeout";
+              poolReadHasFailed = true; // so that a deep page does not answer "end of list"
+              strictContinuationHasNext = true;
+              strictContinuationCovered = true;
+              cursorPageServed = true;
+              skipTierContinuation = true;
+            } else if (waiting.length > 0) {
+              strictContinuationRows = capJobsPerCompanyPage(waiting, COMPANY_CAP_PER_PAGE, pageSize).page;
+              const onPage = new Set<string>(strictContinuationRows.map((j: any) => servedKey(j.id)));
+              heldNames = heldNames.filter((name) => !onPage.has(name));
+              heldPage = true;
+              strictContinuationCovered = true;
+              cursorPageServed = true;
+              strictWalkContinues = heldNames.length > 0;
+              strictContinuationHasNext = strictWalkContinues;
+              skipTierContinuation = strictWalkContinues || tierBudgetLeftMs <= 0;
+            } else {
+              // Nothing strict is left below this anchor. The batch walks the ladder from its first rung, and serves that
+              // one rung only: an empty page cannot promise another, and the page must never show two rungs at once.
+              rungWalk = true;
+              rungWalkStart = null;
+              skipTierContinuation = tierBudgetLeftMs <= 0;
+            }
           }
         } else {
           // Still no answer after the retry: say so, and keep the cursor. hasNextPage stays true because we do not
           // know the end - answering "no more rows" here is the one thing this route must never do on a guess.
           degradedReason = "continuation-timeout";
+          poolReadHasFailed = true;
           strictContinuationHasNext = true;
           log.warn("Strict continuation did not answer after a retry; marked degraded and kept the cursor", {
             budgetMs: Math.max(1200, FALLBACK_RESERVE_MS),
@@ -3390,16 +3858,23 @@ async function getHandler(
     }
     if (strictSlow && !skipTierContinuation) {
       log.warn("Strict pool slow; continuing with the rest of the tier budget", {
-        strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
+        strictMs, strictReadMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
       });
     } else if (strictSlow) {
       log.warn("Strict pool slow and the tier budget is spent; serving the strict rows", {
-        strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
+        strictMs, strictReadMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
       });
     }
     // The ladder runs against what is left of this request's budget rather than a fixed slice of it, so a slow strict
     // pool shortens the rungs instead of cancelling them (tierDeadline above is that deadline).
     const tierStart = Date.now();
+    // Row 279: the budget was spent before a rung was asked. That is not the end of the list, so the next request asks again.
+    if (tierContinuationOn && tierBudgetLeftMs <= 0) {
+      // A page that walks a rung has no rows here: the same answer as a rung read that failed, and the client keeps its cursor.
+      if (rungWalk) rungReadFailed = cursorPageServed = true;
+      // A short strict page keeps its rows, and its cursor is the last row served.
+      else if (!dbPaging && !poolReadHasFailed && (feedCursor ? cursorPageServed : cappedJobs.length <= to)) strictWalkContinues = strictContinuationHasNext = true;
+    }
     if (tierContinuationOn && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
       // filter stays strict, and the feed steps down one filter at a time. Explicit filter-bar choices relax the
@@ -3522,11 +3997,15 @@ async function getHandler(
       // honest is unchanged - declaredOrder is only the filters this reader actually set, so a page one with nothing
       // to step stays the empty list it is, and a page that served nothing because its reads failed is degraded and
       // never reaches here.
+      // Only a POOL TIMEOUT suppresses the walk (26 Dec 2026): that answer has its own single widening, and stepping the
+      // ladder over it would serve rows from two different rules at once. Every OTHER degraded reason must still walk.
+      // `!degradedReason` was the gate until lean-text-skip existed, and it turned a relaxation of the match set into a
+      // 503 for a reader whose page one composed to nothing - the one outcome that is never allowed.
       if (
         !rungWalk &&
         from === 0 &&
         !feedCursor && !rankedCursor && !dbCursor && !tailCursor &&
-        !degradedReason && !poolWindowServed &&
+        degradedReason !== "pool-timeout" && degradedReason !== "pool-timeout-fallback" && !poolWindowServed &&
         cappedJobs.length === 0 &&
         declaredOrder.length > 0
       ) {
@@ -3554,7 +4033,9 @@ async function getHandler(
         // load that paints two cards and stops reads as the end of the list, whatever the cursor says. The walk now
         // steps while the page is SHORT, and it accumulates: the next rung's rows are added to the ones already on the
         // page, never instead of them.
-        const servedIds = new Set<string>();
+        // Seeded with the ranked pool: page one serves it in rank order, so a rung read by date can meet its rows again.
+        // A degraded pool is not what page one served, so it seeds nothing.
+        const servedIds = new Set<string>(degradedReason ? [] : cappedJobs.map((j: any) => String(j.id)));
         const servedRungs: Relaxation[] = [];
         let extraRungs = 0;
         // The walk's own budget is the smaller of a flat cap and what is left of the route's deadline (25 Dec 2026,
@@ -3587,14 +4068,17 @@ async function getHandler(
               : feedCursor
                 ? { at: feedCursor.at, id: String(feedCursor.id) }
                 : null;
+          // Rows the walk already served, as the cursor names them. The read is wider by that number, so dropping them
+          // leaves the page this rung would have had. Only the other-countries rung can meet one (see the mint).
+          const named = new Set(spec.worldwideOnly ? feedCursor?.served : []);
           const readRung = (budgetMs: number) => readTerminalRead(() => withQueryBudget(
             buildPoolQuery(tierAnswersFor(rung), false, false,
-              rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize, keyset: true } : undefined,
+              rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize + named.size, keyset: true } : undefined,
               { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly), undefined, undefined, undefined, false,
               // `dropYearsBands` has to travel with the rung: it is what turns this read into the one that serves the
               // rows the band cannot see (25 Dec 2026). Without it the experience rung is planned, walked, and reads
               // exactly what the strict read already read - an empty page over an empty page.
-              { excludeStrict: spec.excludeStrict, limit: pageSize + 1, dropJobFunction: spec.dropJobFunction, dropYearsBands: spec.dropYearsBands }),
+              { excludeStrict: spec.excludeStrict, limit: pageSize + 1 + named.size, dropJobFunction: spec.dropJobFunction, dropYearsBands: spec.dropYearsBands }),
             budgetMs,
           ));
           let rungOutcome = await readRung(Math.max(RUNG_READ_FLOOR_MS, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())));
@@ -3614,7 +4098,8 @@ async function getHandler(
             idx = -1;
             break;
           }
-          const rawRung: any[] = rungOutcome.result?.data || [];
+          ladderRungsWalked.push(rung);
+          const rawRung: any[] = (rungOutcome.result?.data || []).filter((row: any) => !named.has(servedKey(row.id))).slice(0, pageSize + 1);
           // The T7 hard guarantee, same as the fan-out's: never a restricted-region or on-site row from the other-countries rung.
           // A rung that dropped the place must not have its rows dropped again here by the row-level location
           // predicate: that is how the place rung came to serve nothing on every build before this change, whatever
@@ -3625,8 +4110,7 @@ async function getHandler(
           if (admittedRung.length > 0) {
             // The same cap the page keeps everywhere else. A rung is exactly where one employer's bulk import arrives
             // unshared - a relaxed read is the one that admits rows the strict filters dropped - so it takes its share
-            // of the page like any other producer, and a rung whose capped set ends hands on to the next rung instead
-            // of promising another page of the same rows.
+            // of the page like any other producer.
             const cappedRung = capJobsPerCompanyPage(admittedRung, COMPANY_CAP_PER_PAGE, pageSize);
             // Only rows this page does not already carry: a rung's read can return a row an earlier rung served, and a
             // page that repeats an id is worse than a short one.
@@ -3643,13 +4127,12 @@ async function getHandler(
               if (!tierProvenance) tierProvenance = new Map();
               tierProvenance.set(String(row.id), { tier: declaredOrder.indexOf(rung) + 1, relaxations: [rung] });
             }
-            // `hasMore` is about the rung's OWN read (`survivors.length > pageSize`), not about this page: a rung whose
-            // read returns more rows than the page has room left for reports hasMore: false while the slice cuts some of
-            // its rows, and the cursor then advances past rows nobody ever saw (25 Dec 2026, reviewer). If this batch's
-            // rows did not all fit, the cursor has to stay on this rung.
+            // The rung goes on while its RAW read came back full: admission and the company cap shorten the page, never
+            // the rung (the strict walk's rule, `strictReadsFull`). It also goes on when this batch's rows did not all
+            // fit, or the cursor advances past rows nobody ever saw (25 Dec 2026, reviewer).
             const servedBefore = served.length;
             served = [...served, ...fresh].slice(0, pageSize);
-            more = cappedRung.hasMore || servedBefore + fresh.length > pageSize;
+            more = rawRung.length > pageSize || servedBefore + fresh.length > pageSize;
             servedRung = rung;
             servedRungs.push(rung);
             idx += 1;
@@ -3709,6 +4192,7 @@ async function getHandler(
           return { kind: "ok" as const, rows: tierRows || [] };
         },
         apply: (relaxation, index, tierRows) => {
+          ladderRungsWalked.push(relaxation as Relaxation);
           const spec = relaxTier[relaxation as Relaxation]!;
           const rankedAll = rankPool(tierRows, tierAnswersFor(relaxation));
           // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
@@ -4043,12 +4527,19 @@ async function getHandler(
     const jobDescIdsAsked = new Set<string>(paginatedJobs.map((r: any) => String(r.id)).filter(Boolean));
     const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
     let jobDescReadMs = 0;
+    // What the deferred read answered from, carried onto the timing line below (27 Dec 2026). A fast path that
+    // silently fell back on every row and one that worked on a partly-filled column are the same latency and the
+    // same payload without these two counts, which is the failure mode of a green workflow that queues nothing.
+    let jobDescFromColumn = 0;
+    let jobDescFromText = 0;
     // The budget's fallback used to be an empty map, which the reader could not tell from "this posting has no body".
     // It is now one `unavailable` entry per id asked for, so a timeout states itself instead of going quiet.
+    // The read itself is the deferred one: the label comes from `description_chars`, and only rows whose length was
+    // never measured (or whose length read failed) pay for a body.
     const descMapPromise = (jobDescIdsAsked.size > 0
-      ? raceWithBudget(readStoredDescriptions(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, unavailableStoredMap([...jobDescIdsAsked]))
-      : Promise.resolve(unavailableStoredMap([]))
-    ).then((m) => { jobDescReadMs = Date.now() - jobDescStart; return m; });
+      ? raceWithBudget(readDeferredDescriptions(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, { map: unavailableStoredMap([...jobDescIdsAsked]), fromColumn: 0, fromText: 0 })
+      : Promise.resolve({ map: unavailableStoredMap([]), fromColumn: 0, fromText: 0 })
+    ).then((r) => { jobDescReadMs = Date.now() - jobDescStart; jobDescFromColumn = r.fromColumn; jobDescFromText = r.fromText; return r.map; });
     if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
       const hydrateStart = Date.now();
       timing.begin("hydrate");
@@ -4176,14 +4667,14 @@ async function getHandler(
       if (uncovered.length > 0) {
         const refillStart = Date.now();
         const refillBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
-        const refillMap = await raceWithBudget(readStoredDescriptions(supabaseAdmin, uncovered), refillBudget, unavailableStoredMap(uncovered));
-        for (const [id, read] of refillMap) descMap.set(id, read);
-        serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length}"`);
+        const refill = await raceWithBudget(readDeferredDescriptions(supabaseAdmin, uncovered), refillBudget, { map: unavailableStoredMap(uncovered), fromColumn: 0, fromText: 0 });
+        for (const [id, read] of refill.map) descMap.set(id, read);
+        serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length},fromColumn=${refill.fromColumn},fromText=${refill.fromText}"`);
       }
       for (const row of paginatedJobs as any[]) {
         hydrateScoreInputRow(row, descMap.get(String(row.id)));
       }
-      serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},refill=${uncovered.length}"`);
+      serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},fromColumn=${jobDescFromColumn},fromText=${jobDescFromText},refill=${uncovered.length}"`);
     }
 
     timing.rows("rankedRows", cappedJobs.length);
@@ -4216,7 +4707,9 @@ async function getHandler(
     }
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
-    tierProvenance = markDegradedRows(paginatedJobs as any[], tierProvenance, degradedReason);
+    tierProvenance = markDegradedRows(paginatedJobs as any[], tierProvenance, degradedReason, cheapReadRows.length > 0
+      ? { ids: new Set(cheapReadRows.map((j) => String(j.id))), dropped: droppedByCheapRead() }
+      : undefined);
     // What the boundary is drawn from, per row. A bridged chip (cyber-security, mobile-dev) is answered entirely by
     // title terms because ingestion never writes those slugs, so its rows are stored devops, engineering or other and
     // no value set can name them - the fact is per row, not per request. The stamp comes from the same spec the query
@@ -4413,7 +4906,8 @@ async function getHandler(
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
-      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      // The helper needs the row's address to recognise Keka when the read carries no source.
+      const originalSalary = salaryForDisplay({ ...row, apply_url: row.apply_url ?? openRowApplyUrlById.get(String(row.id)) });
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {
@@ -4450,9 +4944,6 @@ async function getHandler(
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Derived from the FULL row BEFORE the lean strip (the client used to compute these from the row's own skills/description).
           role_category: row.role_category || detectRoleCategory(row.title || "Untitled Position", row.category || "engineering", row.skills),
-          top_keywords: Array.isArray(row.top_keywords) && row.top_keywords.length > 0
-            ? row.top_keywords.slice(0, 8)
-            : extractTopKeywords(row.title || "Untitled Position", row.description, row.skills, 8),
           // Lean list row: the description and raw skills stay server-side (scoring above already read them); detail is fetched on open.
           // The state the body read came to, carried on the row the reader gets (25 Dec 2026). Both routes hydrated the
           // row and then built the payload field by field, so the state was written and dropped on the way out: a card
@@ -4619,8 +5110,11 @@ async function getHandler(
     // rungs keeps them: a relaxed row's own reason is more specific than this one.
     // Put back into ladder order: the page is served in score order, so the order rows arrive in says nothing about
     // which filter gave way first, and this summary must never claim the country opened before the category.
-    const servedRelaxations = orderRelaxations(Array.from(new Set(
-      paginatedJobs.map((j: any) => tierProvenance?.get(j.id)?.relaxations?.[0]).filter((r): r is Relaxation => Boolean(r)),
+    const servedRelaxations = countryReadDropped.length > 0 ? countryReadDropped : orderRelaxations(Array.from(new Set(
+      paginatedJobs.flatMap((j: any) => {
+        const reasons = tierProvenance?.get(j.id)?.relaxations ?? [];
+        return (reasons[0] as string) === DEGRADED_RELAXATION ? reasons : reasons.slice(0, 1);
+      }),
     )));
     // A (owner, 13 Dec): a degraded answer with no rows is a failure dressed as a success. Measured live on build
     // 0b3a67ed: 2 of 5 sequential and 4 of 8 concurrent personalized requests answered 200 with jobs: [] and
@@ -4628,7 +5122,7 @@ async function getHandler(
     // own eligibility filter AFTER the "we served something" decision was made on the raw query rows. Emptiness is
     // judged here, on the page that is actually going out, so every later stage (tail, continuation, ladder) still
     // gets its chance to fill it first. A healthy empty page (no degraded reason) is untouched.
-    if (formattedJobs.length === 0 && degradedReason && from >= RECOMMENDED_POOL_SIZE) {
+    if (formattedJobs.length === 0 && degradedReason && from >= RECOMMENDED_POOL_SIZE && !poolReadHasFailed) {
       // Same rule as the cheap-read branch above: a window that starts past the ranked pool cannot be reached by
       // retrying, so the answer is the end of the list rather than a retry prompt the caller can never satisfy.
       log.warn("Degraded answer composed to zero rows past the ranked pool; answering the end of the list", { reason: degradedReason, from, page, pageSize });
@@ -4652,7 +5146,33 @@ async function getHandler(
       // read it. That is the false "no jobs found" again, so this stays a 503 with a retry prompt. Do not turn this into
       // an empty state: the last-resort read above is the only thing allowed to rescue this page, and only when it
       // actually brings rows back.
+      // An ANSWERED-EMPTY read is not a failure (28 Dec 2026). The 503 below is right for a read that never answered -
+      // a retry prompt for something that might work next time. It is wrong for a read that looked and found nothing,
+      // because it asks the reader to retry a search whose answer is already known, which is the false-empty's mirror
+      // image. The guard is the cheap read's own state, `answered-empty`, not a row count: a count cannot tell that
+      // apart from a read cut off at its budget or one that came back with an error.
+      if (cheapAnsweredEmpty) {
+        log.warn("Degraded answer composed to zero rows from a read that answered; serving an empty page, not a retry", { reason: degradedReason });
+        serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
+        return respond(
+          {
+            jobs: [],
+            totalCount: null,
+            nextCursor: null,
+            hasNextPage: false,
+            personalized: isPersonalized || hasResume,
+            isPro,
+            page,
+            pageSize,
+            referenceInstant: new Date().toISOString(),
+          },
+          // The same shape the branch above answers an honest end of the list with: no degraded notice, because there is
+          // nothing here to retry and nothing behind the page. What happened is in the log line and the timing mark.
+          { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
+        );
+      }
       log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
+      logPoolDegradedAnswer(503, 0);
       serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
       return respond(
         // `degraded` names the RULE (a degraded answer composed to zero rows), and that is what every consumer already
@@ -4829,7 +5349,13 @@ async function getHandler(
               // served 0 new rows while hasNextPage stayed true and the cursors alternated 65 and 69 characters. The
               // reader saw the same jobs with "load more" still offered, forever. A page that cannot advance ends the
               // list, with the same answer the working case gives when the pool runs out: no cursor, hasNextPage false.
-              const lastServedHere = paginatedJobs[paginatedJobs.length - 1];
+              // The page's lowest position, not its last element (26 Dec 2026): the rows are re-ordered for printing
+              // before this runs, so the last card is whichever printed the lowest number, and reading it as the
+              // position called an advancing page stuck and ended the list with rows still in the corpus.
+              const servedLowest = lowestServedAnchor(paginatedJobs as any[]);
+              const lastServedHere = servedLowest
+                ? { ...(paginatedJobs[paginatedJobs.length - 1] as any), posted_at: servedLowest.at, id: servedLowest.id }
+                : paginatedJobs[paginatedJobs.length - 1];
               const last = lastServedHere;
               // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: a rung read that did not answer served
               // nothing, and the position it handed back was the one it was given - the same rung at the same anchor,
@@ -4867,15 +5393,18 @@ async function getHandler(
               // The advance check, after the mint decision: a strict page has to move the reader's anchor down, and a
               // rung page has to move that rung's anchor down (or hand the walk to a different rung).
               if (feedCursor) {
-                const advanced = rungPage
-                  ? mintedRung !== cursorRung || rungAnchorAdvances(cursorRungAnchor, mintedRungAnchor)
+                const advanced = heldPage || rungPage
+                  ? heldPage || mintedRung !== cursorRung || rungAnchorAdvances(cursorRungAnchor, mintedRungAnchor)
                   : cursorAdvances(feedCursor, { at: (lastServedHere as any).posted_at ?? null, id: String(lastServedHere.id) });
-                if (!advanced) {
+                // A page whose own read did not answer has nothing to advance on: its rows are the pool's, by page number, and an
+                // anchor taken from them can jump over rows that this walk has not served (row 271).
+                if (!advanced || degradedReason === "continuation-timeout") {
                   cursorStuck = true;
                   return {};
                 }
               }
-              if (!fullPage && mintedRung && rungProbe) {
+              // An anchor means the rung is part-way through a full read, which is proof enough: the probe reads the top.
+              if (!fullPage && mintedRung && !mintedRungAnchor && rungProbe) {
                 // The page came up short, so the rung it would hand on has to prove it has a row AT ITS TOP: a rung is
                 // entered at its own top now, not below the reader's anchor. A rung that does not is passed over
                 // (nothing was served from it, so no page shows two rungs), and when none of them has anything the list
@@ -4892,9 +5421,36 @@ async function getHandler(
               // A rung page keeps the reader's own anchor: the strict walk is exactly where it was, and the rung's
               // position rides in the rung segment instead. Every cursor this route mints is signed over all four fields,
               // the rung's anchor included.
-              const mintedAt = rungPage && feedCursor ? feedCursor.at : last.posted_at ?? null;
-              const mintedId = rungPage && feedCursor ? feedCursor.id : String(last.id);
-              return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor }, cursorSecret) };
+              // A saved country admits worldwide-remote rows, and the other-countries rung has no complement for them: it
+              // reads them again from its own top. So only those rows are named, and an explicit country names none.
+              // The place rung serves them too, and a place that names no country leaves the other-countries rung with no
+              // complement (row 389). Any other rung's row is outside a filter that rung keeps, so it is not named.
+              const namesRows = !countryCodeParam && Boolean(answers.country || answers.countryCode || answers.locations?.length);
+              const gaveWay = (j: any) => tierProvenance?.get(String(j.id))?.relaxations ?? [];
+              const meetsAgain = (j: any) => gaveWay(j).length === 0 || gaveWay(j).includes("place");
+              let served = servedNames(feedCursor?.served, namesRows ? paginatedJobs.filter((j: any) => meetsAgain(j) && j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")) : []);
+              // A held page keeps it too: its rows are above the anchor, and the names say which of them are left.
+              let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
+              let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);
+              // Page one's own limit orders rows and drops none, so the ones it passed over are held from here.
+              if (!feedCursor && !mintedRung) {
+                const position = (j: any) => ({ at: j.posted_at ?? null, id: String(j.id) });
+                const shown = new Set<string>([...(from > 0 ? displayOrdered(cappedJobs).slice(0, from) : []), ...paginatedJobs].map((j: any) => String(j.id)));
+                const above = cappedJobs
+                  .filter((j: any) => cursorAdvances(position(j), { at: mintedAt, id: mintedId }))
+                  .sort((a: any, b: any) => (cursorAdvances(position(a), position(b)) ? -1 : 1));
+                const passed = above.filter((j: any) => !shown.has(String(j.id)));
+                heldNames = passed.slice(0, FEED_TAIL_HELD_MAX).map((j: any) => servedKey(j.id));
+                // More than the cursor can name: the walk starts at the last one it names, and the rows this page already
+                // showed below that are named as served, so the walk does not show them again.
+                if (passed.length > FEED_TAIL_HELD_MAX) {
+                  const stop = position(passed[FEED_TAIL_HELD_MAX - 1]);
+                  mintedAt = stop.at;
+                  mintedId = stop.id;
+                  served = servedNames(served, paginatedJobs.filter((j: any) => cursorAdvances(stop, position(j))));
+                }
+              }
+              return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor, served, held: mintedRung || !cursorSecret ? [] : heldNames }, cursorSecret) };
             })();
     // ONE place decides what this page's continuation is (22 Dec). The ladder speaks first because its handover is the
     // stronger promise: a rung cursor continues a filtered walk that the ranked pool knows nothing about. Where the
@@ -4912,6 +5468,12 @@ async function getHandler(
             ),
           }
         : ladderContinuation;
+    // An empty page whose rungs all answered says the ladder was walked to its end (27 Dec 2026). It is not degraded:
+    // every read answered and the answer is that nothing matched. Without it this page and the page whose rung read did
+    // not answer are the same bytes to a reader and to anything watching, and only a re-read of the same URL tells them
+    // apart - which is how the live shape was found (build c53e1b142180: 200, 0 rows, `x-cm-relaxed: none`).
+    const ladderExhausted = formattedJobs.length === 0 && !degradedReason && !rungReadFailed
+      && ladderRungsWalked.length > 0;
     const payload: Record<string, any> = {
       // Owner, 25 Dec 2026 (feed order: "PAGE re-sort now"): the page goes out in the order of the number each card
       // prints, inside the runs the route already decided (exact category, tier). The cursors above read paginatedJobs,
@@ -4931,6 +5493,9 @@ async function getHandler(
       ...(orderDepth ? { orderDepth } : {}),
       // A page built from one arm has seen less of the corpus than one built from two, and the body says so.
       ...(poolArmsPartial ? { poolArms: "one" } : {}),
+      // The rungs that answered, on a page that served nothing: the empty page names the ladder it walked instead of
+      // reading as "nothing matches, we looked nowhere".
+      ...(ladderExhausted ? { ladder: "exhausted", ladderRungs: ladderRungsWalked } : {}),
       // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
       // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
       ...(tailFailed || cursorTerminalFailed || rungReadFailed
@@ -5009,6 +5574,15 @@ async function getHandler(
       // "no more rows" to every consumer, including one that never reads the marker. So the marked answer carries true,
       // and the cursor the client holds stays a way to ask (owner, 15 Dec).
       ...(degradedReason === "continuation-timeout" ? { hasNextPage: true } : {}),
+      // Row 444 (27 Dec): the pool-timeout fallback is the same "we do not know", on a continuation only - the read that
+      // would have answered this page did not answer, so a short page from it is not evidence that the list ended.
+      // Measured live on buildId 6b27029c5bda: country_code=IN with jobType=full-time, level=senior and
+      // workModel=remote answered 200 in 4.75s with x-cm-degraded: pool-timeout-fallback and ONE row, no hasNextPage,
+      // and the identical URL seventeen seconds later served 25. Gated on a cursor because that is what makes true a
+      // promise the client can act on: it holds the cursor it sent. On a first page there is nothing to hand back - the
+      // marker and the page's own notice (26 Dec) are the notice there, and minting a cursor from a fallback read is a
+      // separate question this row does not answer.
+      ...(degradedReason === "pool-timeout-fallback" && searchParams.get("cursor") ? { hasNextPage: true } : {}),
       // Last word on the flag, and it belongs to the reads that did not answer: a tail, terminal or rung read that
       // failed is not evidence that the list ended, so nothing below may dress it as one (owner, 15 Dec). The answer is
       // still marked degraded; the client keeps its cursor and asks again.
@@ -5059,16 +5633,24 @@ async function getHandler(
     // single-row probe has just confirmed has rows behind it. That probe is one extra read, on the last dated page of
     // a walk, paid to stop the route promising pages it cannot fill.
     payload.hasNextPage = handedNullHead ? true : payload.hasNextPage === true;
+    if (degradedReason) logPoolDegradedAnswer(200, formattedJobs.length);
     return respond(payload, { headers: {
       // Always set, `none` when nothing relaxed: absence used to mean both "nothing gave way" and "the shared
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
       // A last-resort answer names the rung that gave way, and only that rung: the location filter is on the ladder, so
       // it is named when the reader had one. Skill exclusions are not a rung and are not named; the x-cm-degraded
       // marker is what says this answer is a slow one either way.
+      // The filters that the cheap read dropped are named beside it.
       "x-cm-relaxed": lastResortWidened
-        ? (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "none")
-        : servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
+        ? [locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "", ...(servedRelaxations.length > 1 ? servedRelaxations : [])].filter(Boolean).join(",") || "none"
+        : servedRelaxations.length > 0 ? servedRelaxations.join(",") : ladderExhausted ? "exhausted" : "none",
       ...(degradedReason ? { "x-cm-degraded": degradedReason } : {}),
+      // A rung read that did not answer already names itself in the body (`degraded: tail-unavailable`, `degradedRead:
+      // "rung"`, `retryRead: "rung"`, 22 Dec) but nowhere in the headers, because this set was only ever written from
+      // `degradedReason` and a failed rung read does not set one. Measured on build c53e1b142180: rare-city-trio
+      // answered 200 with 0 rows and an empty header set while the body said `tail-unavailable`, so every header-only
+      // reader - an operator's curl, the feed probe, a client gate - saw an empty page with no reason at all.
+      ...(!degradedReason && rungReadFailed ? { "x-cm-degraded-reason": "rung-unavailable" } : {}),
       // Which serve this was, for the client's report. Not part of Server-Timing: that header carries one coarse
       // total for a reader whose session did not resolve, and a guest served from the cached degraded pool still has
       // to be able to say the degradation was not its own.

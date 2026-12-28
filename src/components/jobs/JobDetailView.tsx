@@ -11,6 +11,7 @@ function applyLinkTitle(applyUrl: string | null | undefined): string {
     : `${label}. Initial URL only; ownership and redirects not verified.`;
 }
 import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
+import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
 import { descriptionStateOf } from "@/lib/jobs/descriptionRead";
 
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -33,6 +34,7 @@ import { getSiteUrl } from "@/lib/siteUrl";
 import CompanyLogo from "@/components/CompanyLogo";
 import { useCookieNoticeHeight } from "@/components/CookieNotice";
 import type { CompanyFactKey } from "@/lib/company-profile/types";
+import type { ResumePresenceState } from "@/lib/resume/presenceRules";
 import type { User } from "@supabase/supabase-js";
 import {
   ArrowLeft,
@@ -89,7 +91,7 @@ export function getReportJobMailto(job: { id: string; title: string; company?: s
 
 export function formatRelativeTime(dateStr?: string | null): string {
   // One renderer, and the future clamp with it: a posted_at in the future used to render as
-  // "Just now" here too (owner report 9 Dec). The detail page still shows the employer's posted date.
+  // "Just now" here too (owner report 9 Dec).
   return postedAgeLabel(dateStr);
 }
 
@@ -110,6 +112,8 @@ interface JobDetailViewProps {
   onBack: () => void;
   onRetryUnlock?: () => void;
   isRetryingUnlock?: boolean;
+  /** The read of the full job is still running, so an empty description means nothing yet. */
+  descriptionLoading?: boolean;
   similarJobs?: LiveJob[];
   onSelectJob?: (job: LiveJob) => void;
   /** Row 44 rollout: a Similar card whose logo has no source left to render reports its job id so the
@@ -125,7 +129,7 @@ interface JobDetailViewProps {
   preferredCompanyTypes?: string[];
 }
 
-export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
+export type ResumeState = "loading" | ResumePresenceState;
 
 type ScoreTile = { label: string; value: number | null; overall?: boolean };
 
@@ -341,6 +345,7 @@ export default function JobDetailView({
   onBack,
   onRetryUnlock,
   isRetryingUnlock = false,
+  descriptionLoading = false,
   similarJobs,
   onSelectJob,
   onSimilarLogoUnresolved,
@@ -354,7 +359,13 @@ export default function JobDetailView({
   // Row 334: what the server said about its own read of the body, so the absence below is worded for what it is.
   // Absent on any payload built before the state existed; those keep the older sentence rather than guessing.
   const descriptionState = descriptionStateOf(job);
-  const descriptionUnavailable = descriptionState === "unavailable";
+  // A read that never answers must not say "loading" for ever.
+  const descriptionSettled = useSettlesAfter(descriptionLoading, SETTLE_BOUND_MS);
+  // With no text on the page, only "empty" says that none is stored. Any other state, a failed read or a read that never
+  // answered says that it did not reach us.
+  const descriptionUnavailable = descriptionSettled || (descriptionState ? descriptionState !== "empty" : Boolean(job.proUnlockError));
+  // A failed read is not a plan: only a 403 is the server saying that this reader has no Pro.
+  const readsDescriptions = isPro && job.proUnlockError?.status !== 403;
   // Unknown plan: the plan-gated facts render neither a value nor a lock, so nothing in that slot until the answer.
   const hidePlanSlots = planUnknown === true;
   // While the plan is unread the lock chrome is not rendered either: a lock that unlocks is the same wrong claim
@@ -481,6 +492,7 @@ export default function JobDetailView({
     : hasComputedScore && !hasConfirmedResume ? "ready"
     // A read that has overstayed the window settles on the unavailable sentence rather than checking forever.
     : resumeState === "loading" ? (loadingSettled ? "unavailable" : "loading")
+    : resumeState === "failed" ? "unavailable"
     : resumeState === "unconfirmed" ? "unconfirmed"
     : !hasConfirmedResume ? "none"
     : diagnostics && hasComputedScore ? "ready"
@@ -531,13 +543,16 @@ export default function JobDetailView({
   const unstated = job.matchBreakdown?.unstated;
   // Owner, 21 Dec (option (a)): the panel draws the same four shares the card draws, so the bars add up to the number
   // here as well. A row served before the shares existed falls back to its own parts, so an old response is not blank.
-  const shareOf = (key: "skills" | "experience" | "seniority" | "industry"): number | null => {
+  // The panel draws from the same key list the shares do (26 Dec 2026), so a part the scorer records cannot be left
+  // undrawn here while it is counted in the number above.
+  const shareOf = (key: (typeof SHARE_KEYS)[number]): number | null => {
     const shares = job.matchBreakdown?.shares;
     if (shares && typeof shares[key] === "number") return shares[key];
+    if (key === "role") return null;
     return job.matchBreakdown ? job.matchBreakdown[key] : null;
   };
-  const creditedPart = (key: "skills" | "experience" | "seniority" | "industry"): boolean =>
-    Boolean(job.matchBreakdown?.shares && job.matchBreakdown?.credited?.[key]);
+  const creditedPart = (key: (typeof SHARE_KEYS)[number]): boolean =>
+    Boolean(job.matchBreakdown?.shares && job.matchBreakdown?.credited?.[key as "skills" | "experience" | "seniority" | "industry"]);
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
         { label: "Skills", value: shareOf("skills"), unknownLabel: "—", note: unstatedNote(unstated?.skills), credited: creditedPart("skills") },
@@ -551,6 +566,11 @@ export default function JobDetailView({
           credited: creditedPart("seniority"),
         },
         { label: "Industry", value: shareOf("industry"), unknownLabel: "—", note: unstatedNote(unstated?.industry), credited: creditedPart("industry") },
+        // The title's credit is a part of its own, drawn only on a row that has one, so today's four-part panel is
+        // unchanged for every other row.
+        ...(typeof shareOf("role") === "number"
+          ? [{ label: SHARE_LABELS.role, value: shareOf("role"), unknownLabel: "—", note: "", credited: false }]
+          : []),
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
@@ -566,7 +586,7 @@ export default function JobDetailView({
   // floor cannot turn a row with nothing measured into one that draws bars.
   const floorPart = prefParts ? floorPartValue(matchScore, job.matchBreakdown) : null;
   if (prefParts && floorPart !== null) prefParts.push({ label: FLOOR_PART_LABEL, value: floorPart, unknownLabel: "—", note: "", credited: false });
-  const showResumeNudge = scoreState === "ready" && !resumeFeedsScore;
+  const showResumeNudge = scoreState === "ready" && !resumeFeedsScore && resumeState !== "failed";
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).
@@ -575,7 +595,8 @@ export default function JobDetailView({
 
   // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
   // from a feed) renders nothing at all: no dangling "· " in the header and no empty pill on mobile.
-  const postedAge = formatRelativeTime(job.postedAt || job.date);
+  // postedAt only. A tracked job has none on purpose, and its `date` is the day the reader applied.
+  const postedAge = formatRelativeTime(job.postedAt);
 
   const sections = useMemo(() => {
     const derived = extendedDescriptionSections(job.description);
@@ -1360,7 +1381,13 @@ export default function JobDetailView({
               <div className="text-[15px] leading-[24px] text-[#0F172A] max-w-[720px] whitespace-pre-wrap break-words">
                 {jobDescriptionText(job.description)}
               </div>
-            ) : isUnlocked ? (
+            ) : readsDescriptions && descriptionLoading && !descriptionSettled ? (
+              <div data-testid="detail-description-loading" role="status" aria-label="Loading job description" className="space-y-3 max-w-[720px] animate-pulse">
+                <div className="w-full h-4 bg-slate-100 rounded" />
+                <div className="w-5/6 h-4 bg-slate-100 rounded" />
+                <div className="w-4/6 h-4 bg-slate-100 rounded" />
+              </div>
+            ) : readsDescriptions ? (
               // Row 256, then row 334. This block used to print "This posting didn't include a description" for every
               // Pro row without a body, which is a claim about the source made on evidence that was only ever about us:
               // a failed read and a posting that genuinely carries no text arrived here identically. The server now
@@ -1377,7 +1404,7 @@ export default function JobDetailView({
                       ? "No description is stored for this posting."
                       : "This posting didn't include a description."}
                 </p>
-                {job.applyUrl ? (
+                {isUnlocked && job.applyUrl ? (
                   <p>
                     The complete details and application instructions are on{" "}
                     <a

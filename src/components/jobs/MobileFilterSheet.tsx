@@ -17,6 +17,8 @@ import {
 import { JobFilterValues } from "./JobFilterBar";
 import { useCategoryCatalog } from "./useCategoryCatalog";
 import { filtersLocked } from "@/lib/jobs/filterLock";
+import { salaryFloorBands } from "@/lib/jobs/filterValueLabels";
+import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 
 interface MobileFilterSheetProps {
   isOpen: boolean;
@@ -32,6 +34,8 @@ interface MobileFilterSheetProps {
   planUnknown?: boolean;
   /** A tap on a locked field calls this with the field's name; the page opens the paywall. Absent = nothing locked. */
   onLockedFilterTap?: (label: string) => void;
+  /** Currency the salary floor is expressed in; falls back to the selected country's default, then USD. */
+  salaryCurrency?: string | null;
 }
 
 export default function MobileFilterSheet({
@@ -45,6 +49,7 @@ export default function MobileFilterSheet({
   isPro = true,
   planUnknown = false,
   onLockedFilterTap,
+  salaryCurrency,
 }: MobileFilterSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
@@ -579,12 +584,9 @@ export default function MobileFilterSheet({
                   <div className="grid grid-cols-2 gap-2">
                     {[
                       { val: "", label: "Any" },
-                      { val: "50000", label: "$50k+" },
-                      { val: "80000", label: "$80k+" },
-                      { val: "100000", label: "$100k+" },
-                      { val: "120000", label: "$120k+" },
-                      { val: "150000", label: "$150k+" },
-                      { val: "200000", label: "$200k+" },
+                      ...salaryFloorBands(
+                        resolveFloorCurrency({ saved: salaryCurrency, countryCode: draft.countryCode }) ?? "USD"
+                      ),
                     ].map((item) => (
                       <button
                         key={item.val || "any-salary"}

@@ -55,4 +55,26 @@ describe("a withheld detail explains itself", () => {
     expect(screen.getByText("Details are locked. Retry")).toBeTruthy();
     expect(screen.queryByText(/not found|no longer available/i)).toBeNull();
   }, 20000);
+
+  // Owner, 27 Dec 2026: the tapped row has no description because the list leaves it out. The page said that the posting
+  // had none while the read was still running, and "Job descriptions are part of Pro." to a Pro reader when it failed.
+  it.each([["withheld", true], ["not found", false]])("a tap shows loading while the read runs, and then says that it did not load: %s", async (_name, masked) => {
+    let answer: (job: null) => void = () => {};
+    h.byId = () => new Promise((resolve) => { answer = resolve; });
+    h.byIdMasked = masked;
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await settle();
+    const cards = await screen.findAllByRole("heading", { name: /Fixture Analyst 1/ }, { timeout: 10000 });
+    await act(async () => { fireEvent.click(cards[0]); });
+    expect(await screen.findByTestId("detail-description-loading", {}, { timeout: 10000 })).toBeTruthy();
+    expect(screen.queryByText(/didn't include a description/)).toBeNull();
+
+    await act(async () => { answer(null); });
+    await flush();
+    expect(await screen.findByText("We couldn't load this posting's description just now.", {}, { timeout: 10000 })).toBeTruthy();
+    expect(screen.queryByTestId("detail-description-loading")).toBeNull();
+    expect(screen.queryByText("Job descriptions are part of Pro.")).toBeNull();
+  }, 20000);
 });

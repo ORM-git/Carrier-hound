@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { skillValuePart } from "../skillKey";
 import { computeFitDiagnostics, toFitInput } from "@/lib/matcher/scoring";
-import { scoreJobRecommendation } from "../recommendations";
+import { profileFromCandidateRow } from "@/lib/onboarding/resumeProfile";
+import { buildRelevancePrefilter, isRelevantToProfile, rankJobsByRecommendation, scoreJobRecommendation } from "../recommendations";
+import { extractTitleTerms } from "../titleTerms";
 
 /**
  * Owner report 16 Dec: a resume can carry its skills under its own headings, and the parser keeps the line as written.
@@ -86,5 +88,48 @@ describe("row 62: the fit path reads the same value part as the server", () => {
     const vue = fit(["Frameworks & Libraries: Vue"]);
     expect(vue.matchedSkills).not.toContain("React");
     expect(vue.score).toBeLessThan(plain.score);
+  });
+});
+
+/**
+ * Row 62, 27 Dec 2026: the score read the value, and the choice of jobs did not. The relevance gate, the SQL pool behind
+ * it and the title terms of Top 10 compared the stored line, so a skill under a heading admitted no job. The read of a
+ * stored resume removes the headings it knows; these two are not on its list.
+ */
+describe("row 62: a resume that stores two skills under headings gets the jobs that ask for them", () => {
+  const HEADED = ["Tooling & DevOps: Kubernetes", "Data & Streaming: Kafka"];
+  const BARE = ["Kubernetes", "Kafka"];
+  const answers = (skills: string[]) => ({ experienceLevel: "mid", resumeProfile: profileFromCandidateRow({ skills }) }) as any;
+  const JOBS = [
+    { id: "1", title: "Kubernetes Specialist", category: "", skills: ["Kubernetes", "Kafka", "Terraform"] },
+    { id: "2", title: "Kafka Specialist", category: "", skills: ["Kafka"] },
+    { id: "3", title: "Pottery Specialist", category: "", skills: ["Glazing"] },
+  ] as any[];
+  const feed = (skills: string[]) => rankJobsByRecommendation(JOBS, answers(skills), 0).map((j) => [j.id, j.matchScore]);
+
+  it("the stored text keeps its heading, which is what the reader sees", () => {
+    expect(answers(HEADED).resumeProfile.skills).toEqual(HEADED);
+  });
+
+  it("both headed skills admit their job, with the score of the bare skill", () => {
+    expect(feed(HEADED).map(([id]) => id)).toEqual(["1", "2"]);
+    expect(feed(HEADED)).toEqual(feed(BARE));
+  });
+
+  it("a bare skill still matches, and a skill nobody asks for still admits nothing", () => {
+    expect(isRelevantToProfile(JOBS[0], answers(["Kubernetes"]))).toBe(true);
+    expect(isRelevantToProfile(JOBS[2], answers(HEADED))).toBe(false);
+    expect(feed(["Tooling & DevOps: Ansible"])).toEqual([]);
+  });
+
+  it("the SQL pool and the Top 10 title terms ask for the skill and not for the heading", () => {
+    expect(buildRelevancePrefilter(answers(HEADED))!.terms).toEqual(["kubernetes", "kafka"]);
+    expect(extractTitleTerms([], HEADED)).toEqual(BARE);
+  });
+
+  it("the browser's fallback score counts a headed skill that only the job's title names", () => {
+    const score = (skill: string) => computeFitDiagnostics({ name: "A", headline: "", skills: [skill], experience: [], education: [] } as any, { id: "3", title: "Glazing Specialist" } as any).breakdown.skillScore;
+    expect(score("Craft & Studio: Glazing")).toBe(score("Glazing"));
+    expect(score("Glazing")).toBeGreaterThan(score("Craft & Studio: Weaving"));
   });
 });

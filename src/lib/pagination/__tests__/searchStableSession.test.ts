@@ -173,7 +173,7 @@ describe("flag", () => {
 
   it("OFF: the response keys are exactly today's", async () => {
     expect(Object.keys((await call(NEWEST)).json)).toEqual(
-      ["jobs", "totalCount", "totalCountScope", "nextCursor", "hasNextPage", "hasMore", "page", "pageSize", "isPro", "appliedEligibility"]);
+      ["jobs", "jobFunctionFilter", "totalCount", "totalCountScope", "nextCursor", "hasNextPage", "hasMore", "page", "pageSize", "isPro", "appliedEligibility"]);
   });
 });
 
@@ -218,6 +218,27 @@ describe("session: neither skipped nor repeated", () => {
     expect(ids).not.toContain(uid(4));
     expect(ids).not.toContain(uid(9));
     expect(pages[1]).toEqual([uid(5), uid(6)]);
+  });
+
+  it("a cursor that cannot be read does not lose the session page: the continuation holds the position", async () => {
+    ON();
+    const p1 = await call(NEWEST);
+    reorder();
+    const p2 = await call(`${NEWEST}&page=2&cursor=not-a-cursor`, { [SESSION_HEADER]: p1.json.session.continuation[0] });
+    expect(p2.json.session).toEqual({ page: 2 });
+    expect(p2.json.jobs.map((j: any) => j.id)).toEqual([uid(4), uid(5), uid(6)]);
+  });
+
+  it("past the page bound, a good session page is served and a bad one is refused (row 512)", async () => {
+    ON();
+    const token = (await call(NEWEST)).json.session.continuation[0];
+    const deep = `${NEWEST}&page=101&cursor=not-a-cursor`;
+    const served = await call(deep, { [SESSION_HEADER]: token });
+    expect(served.status).toBe(200);
+    expect(served.json.jobs.map((j: any) => j.id)).toEqual([uid(4), uid(5), uid(6)]);
+    const refused = await call(deep, { [SESSION_HEADER]: `${token.slice(0, -2)}${token.endsWith("AA") ? "BB" : "AA"}` });
+    expect(refused.status).toBe(400);
+    expect(refused.json).toEqual((await call(`${NEWEST}&page=101`)).json);
   });
 
   for (const [label, flag] of [["default", null], ["flag off", false]] as const) {

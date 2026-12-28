@@ -13,6 +13,7 @@ import {
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
+  normalizeDate,
 } from '../utils/sanitizer';
 
 // Oracle Cloud HCM (Recruiting Cloud) candidate-experience REST, confirmed live 2026-12-01 on jpmc.fa.oraclecloud.com:
@@ -169,7 +170,6 @@ export class OracleCloudAdapter implements SourceAdapter {
       const location = cleanText(Array.from(new Set(locs)).join('; ') || 'Unspecified');
       const wt = (r.WorkplaceTypeCode || r.WorkplaceType || '').toUpperCase();
       const remote = wt === 'REMOTE' || detectRemote(title, location);
-      const posted = r.PostedDate ? new Date(r.PostedDate) : null;
       const applyUrl = `https://${host}/hcmUI/CandidateExperience/en/sites/${site}/job/${id}`;
       out.push({
         source: 'oracle',
@@ -194,7 +194,7 @@ export class OracleCloudAdapter implements SourceAdapter {
         salary_min: null,
         salary_max: null,
         category: source.category || detectCategory(title, [r.JobFamily || '', r.JobFunction || '']),
-        posted_at: posted && !isNaN(posted.getTime()) ? posted.toISOString() : null,
+        posted_at: normalizeDate(r.PostedDate),
         discovered_at: nowIso,
         last_seen_at: nowIso,
         verified: true,

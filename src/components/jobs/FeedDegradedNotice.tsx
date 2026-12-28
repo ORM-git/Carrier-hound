@@ -22,6 +22,8 @@ export default function FeedDegradedNotice({
   needsResume = false,
   resumeUnknown = false,
   scored = false,
+  servedCount,
+  pageSize,
 }: {
   reason?: string | null;
   /** The last N days of postings, when the server narrowed this page to a posted_at window. */
@@ -52,6 +54,18 @@ export default function FeedDegradedNotice({
    * the disclosure stays.
    */
   scored?: boolean;
+  /**
+   * The rows this answer actually served, and how many a full page holds.
+   *
+   * Owner report, 26 Dec, from a screenshot of his own feed: one card under a line claiming the list was "wider
+   * than your filters". The claim was false in the only way that mattered to him - the list was NARROWER than the
+   * request. Measured live the same night on a cold Pro session: three cards under that sentence while the very
+   * same request, made from the same page a second later, answered 25 rows. A wider SET and a shorter LIST are
+   * both true of the fallback, and the reader is looking at the list, so a short fallback page says it stopped
+   * short instead of claiming breadth it does not show.
+   */
+  servedCount?: number;
+  pageSize?: number;
 }) {
   // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
   // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
@@ -159,14 +173,38 @@ export default function FeedDegradedNotice({
   }
   if (reason === "pool-timeout") {
     // Main, 20 Dec: the plain pool is not the cheap corpus-wide fallback. It carries the reader's own filters (route.ts:
-    // "the same plain query as before, carrying the unchanged user filters"), so the one thing it does not carry is the
-    // ranking - and "wider than your filters" would be a false statement about a list that kept them. Its own sentence,
-    // same register as the others, and no card says it: the marking the 14 Dec decision relied on was removed on 15 Dec,
-    // so this line is the reader's only notice that the order is not theirs.
+    // "the same plain query as before, carrying the unchanged user filters"), so the one thing the read does not carry is the
+    // ranking - and "wider than your filters" would be a false statement about a list that kept them.
+    // Owner, 27 Dec (row 270): the route ranks this page now, so the sentence that said it was not ranked is gone.
     return (
       <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
-        <span data-testid="feed-degraded-pool">
-          This list isn&apos;t ranked right now, so the order may look off.
+        {windowSpan}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="feed-degraded-retry"
+            className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
+  // A fallback that served less than a page is a short list, whatever its pool was. See servedCount above.
+  // Row 387: a tail that did not answer is the same fact to a reader as a page that came up short - the list stopped
+  // before the jobs it should show - and it is the one reason that reaches this component with no rows of its own.
+  // So it takes the existing sentence rather than falling through to "wider than your filters", which would be false
+  // about a list that is shorter than the reader's filters asked for.
+  const shortFallback =
+    reason === "tail-unavailable" ||
+    (typeof servedCount === "number" && typeof pageSize === "number" && servedCount > 0 && servedCount < pageSize);
+  if (shortFallback) {
+    return (
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-short">
+          Search is slow right now, so this list stopped short of the jobs it should show.
         </span>
         {windowSpan}
         {onRetry && (

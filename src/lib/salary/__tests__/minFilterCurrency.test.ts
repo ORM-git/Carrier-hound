@@ -53,6 +53,25 @@ describe("salaryMinToUsdYearly", () => {
   });
 });
 
+describe("currencies the feed carries have a rate of their own", () => {
+  // Added 27 Dec 2026 with the four Gulf/Malaysian rates. The Keka adapter now stores the currency the board states
+  // (AED, SAR, KWD, MYR appear on live boards), and a currency with no rate matches nothing, so without these the
+  // rows would have left floor-filtered results as a side effect of storing truer data.
+  const floor = () => salaryMinToUsdYearly(2_000_000, "INR"); // ~23,810 USD a year
+
+  it("an AED row above an INR floor matches and one below it does not", () => {
+    const above = { currency: "AED", salary_period: "monthly", salary_min: 12000 }; // ~144k AED/yr, ~39k USD
+    const below = { currency: "AED", salary_period: "monthly", salary_min: 5000 }; // ~60k AED/yr, ~16k USD
+    expect(matchesOrExpression(salaryMinOrExpression(floor()), above)).toBe(true);
+    expect(matchesOrExpression(salaryMinOrExpression(floor()), below)).toBe(false);
+  });
+
+  it("a currency with no rate still matches nothing, which is the behaviour that did not change", () => {
+    const unmatched = { currency: "XXX", salary_period: "yearly", salary_min: 99_000_000 };
+    expect(matchesOrExpression(salaryMinOrExpression(floor()), unmatched)).toBe(false);
+  });
+});
+
 describe("the same numeric target in two currencies selects different rows", () => {
   it("2,000,000 read as INR keeps the rows a rupee target should keep", () => {
     expect(selected(2_000_000, "INR")).toEqual([rows[0], rows[2], rows[4]]);

@@ -43,7 +43,7 @@ const good = log(
   'good.log',
   [
     '=== oracle: 11 boards (detail mode: 1 request per posting)',
-    '--- oracle: 30 boards visited, 30171 postings fetched, 7257 rows with no body found, 2234 had a body to write, 2234 written',
+    '--- oracle: 30 of 297 boards visited, 30171 postings fetched, 7257 rows with no body found, 2234 had a body to write, 2234 written',
     'Done. {"oracle":{"boards":30,"written":2234}}',
     '',
   ].join('\n')
@@ -62,7 +62,7 @@ assert.notStrictEqual(
 
 // Cell 4 - a truncated or corrupt summary must not pass just because the line starts with "Done.".
 assert.notStrictEqual(
-  gate(log('corrupt.log', '--- oracle: 1 boards visited, 0 postings fetched\nDone. {"oracle":\n')).code,
+  gate(log('corrupt.log', '--- oracle: 1 of 297 boards visited, 0 postings fetched\nDone. {"oracle":\n')).code,
   0,
   'a summary that does not parse fails the gate'
 );
@@ -70,14 +70,14 @@ assert.notStrictEqual(
 // Cell 5 - the summary has to be the LAST line, because that is the line the workflow copies. Numbers printed after
 // it would mean the workflow copies something that is not the summary.
 assert.notStrictEqual(
-  gate(log('trailing.log', '--- oracle: 1 boards visited, 0 postings fetched\nDone. {"oracle":{}}\nstill working...\n')).code,
+  gate(log('trailing.log', '--- oracle: 1 of 297 boards visited, 0 postings fetched\nDone. {"oracle":{}}\nstill working...\n')).code,
   0,
   'a summary that is not the last line fails the gate'
 );
 
 // Cell 6 - trailing blank lines are normal (console.log adds one) and must not fail it.
 assert.strictEqual(
-  gate(log('blanks.log', '--- oracle: 1 boards visited, 0 postings fetched\nDone. {"oracle":{}}\n\n\n')).code,
+  gate(log('blanks.log', '--- oracle: 1 of 297 boards visited, 0 postings fetched\nDone. {"oracle":{}}\n\n\n')).code,
   0,
   'trailing blank lines are not a failure'
 );
@@ -85,5 +85,31 @@ assert.strictEqual(
 // Cell 7 - a missing log is an error, not a pass.
 assert.notStrictEqual(gate(path.join(dir, 'nope.log')).code, 0, 'a missing log fails the gate');
 
+// Cell 8 - the production log that failed on 26 Dec 2026 (run 51985149373, careerplug): the real per-source line and the
+// real summary, with the out-of-time reason on stderr where the workflow's `tee` never sees it. This is the cell that
+// would have caught the divergence, so it is built from the job log rather than from the parser's expectation.
+assert.strictEqual(
+  gate(
+    log(
+      'careerplug-real.log',
+      [
+        '--- careerplug: 78 of 297 boards visited, 4042 postings fetched, 47 rows with no body found, 2 had a body to write, 2 written, 45 still with no body anywhere, 35 came back with no body at the source, 394 rows had no posting date, 2 dates fetched, 2 filled, 0 differ and were left alone',
+        '',
+        'Done. {"careerplug":{"boards":78,"boards_total":297,"fetch_failed":0,"fetched":4042,"candidates":47,"attempted":2,"written":2,"still_missing":45,"posted_at_fillable":394,"posted_at_fetched":2,"posted_at_differs":0,"posted_at_written":2,"empty_at_source":35,"refused_no_body":0,"boards_refused":0}}',
+        '',
+      ].join('\n')
+    )
+  ).code,
+  0,
+  'the real careerplug record from 26 Dec is a completed fire, not a silent stop'
+);
+
+// Cell 9 - the shape before #3470 still passes, so a producer that has not moved yet is not failed by the gate.
+assert.strictEqual(
+  gate(log('legacy.log', '--- oracle: 1 boards visited, 0 postings fetched\nDone. {"oracle":{}}\n')).code,
+  0,
+  'the pre-#3470 per-source shape is still accepted'
+);
+
 fs.rmSync(dir, { recursive: true, force: true });
-console.log('backfill exit gate test: 7 checks passed');
+console.log('backfill exit gate test: 9 checks passed');

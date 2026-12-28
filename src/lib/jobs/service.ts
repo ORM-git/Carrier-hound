@@ -11,11 +11,12 @@ import { CANDIDATE_MATCH_TERM_CAP, extractTitleTerms } from "@/lib/jobs/titleTer
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { proUnlockJobTitle } from "@/lib/jobs/proUnlockJobTitle";
+import { descriptionStateOf } from "@/lib/jobs/descriptionRead";
 import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParams, normalizeCompanyTypes, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
 import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
-import { feedFailureReasonFromServerError, type FeedFailureReason } from "./feedFailureReason";
+import { feedFailureReasonFromServerError, SEARCH_DEADLINE_REASON, type FeedFailureReason } from "./feedFailureReason";
 import type { ScoreBasis } from "./scoreBasis";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
@@ -507,7 +508,7 @@ export const PUBLIC_SELECT_COLUMNS =
   "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, experience_years_min, experience_years_max";
 
 import { capJobsPerCompany } from "./capping";
-import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
+import { jobTypeOrClause, sendableWorkModel, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
 import { readForbiddenSurface, type ForbiddenSurface } from "./forbiddenSurface";
@@ -587,7 +588,11 @@ async function readErrorBody(res: Response): Promise<{ error: string | null; deg
  * on 15 Dec. A continuation timeout is not here: that answer continues a list the reader already has, and the notice
  * is a page-level statement about the list itself.
  */
-const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback"]);
+// `lean-text-skip` joined on 26 Dec: on a pool-cache hit whose text read failed, the route serves the cached rows
+// instead of re-reading the pool, and on a Pro free-text search that re-read would have widened its OR to description
+// matches. The list can therefore hold fewer matches than the same request returned before, which is a relaxation the
+// reader is entitled to see for the same reason the pool fallbacks are.
+const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback", "lean-text-skip"]);
 
 function raisesDegradedNotice(reason: unknown): boolean {
   return typeof reason === "string" && NOTICE_DEGRADED_REASONS.has(reason);
@@ -950,7 +955,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         // An explicit clear travels too: without the parameter the route falls back to the saved value.
         if (jobType) recParams.set("jobType", jobType);
-        if (workModel && workModel !== "all") recParams.set("workModel", workModel);
+        if (workModel) recParams.set("workModel", workModel); // "all" too: a clear, as for the job type above
         if (countryCode) recParams.set("country_code", countryCode);
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);
@@ -970,6 +975,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
         if (company && company.trim() && company.toLowerCase() !== "all") recParams.set("company", company.trim());
         if (search && search.trim()) recParams.set("search", search.trim());
+        // The reader's own sort (26 Dec 2026). The route has to be told which order to build: it never read a sort at
+        // all, so `newest` and `match` asked the same question and the page re-ordered the twenty-five rows it had.
+        // Sent in the server's own vocabulary (`sort`), not the client's (`sortBy`), which the search route uses.
+        if (sortBy) recParams.set("sort", sortBy);
 
         // A failed request is a retryable error, never a silently unpersonalized or empty feed.
         // The stall guard bounds the wait: a hung request becomes the same retryable degraded
@@ -1142,6 +1151,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
             ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           } as GetJobsResult;
+          if (rows.length === 0 && degradedReasonName === SEARCH_DEADLINE_REASON) {
+            // This request found no page, not zero matches. Return the named Retry state without another request.
+            return { retryable: false, result: { ...result, isDegraded: true, error: "degraded", failureReason: "search-deadline" } };
+          }
           if (degraded && rows.length === 0) return { retryable: true, degradedEmpty: result };
           // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
           // a degraded full page is a plain-pool fallback and renders as a normal list.
@@ -1202,7 +1215,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (normLevel) params.set("level", normLevel);
       }
       if (jobType && jobType !== "all") params.set("jobType", jobType);
-      if (workModel && workModel !== "all") params.set("workModel", workModel);
+      const sentWorkModel = sendableWorkModel(workModel);
+      if (sentWorkModel && sentWorkModel !== "all") params.set("workModel", sentWorkModel);
       if (effectiveDatePosted) params.set("datePosted", effectiveDatePosted);
       appendFeedConstraintParams(params, feedConstraints);
       appendRequiredYearsParams(params, requiredYears);
@@ -1380,6 +1394,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             error: "unknown-category",
             invalidCategory: String(badBody.category || category || ""),
           };
+        }
+        // Row 463: only an old or typed link carries a job-function name that the taxonomy does not have. That page keeps
+        // the empty card it had. "bad-request" would show "a temporary issue" and a retry that cannot succeed.
+        if (badBody?.code === "UNKNOWN_JOB_FUNCTION_CATEGORY") {
+          return { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false };
         }
         // A 400 that is not an unknown category is a caller error too: the request the page built is malformed (an
         // invalid industry or excluded-skills param). The public-preview query below would answer it with a
@@ -2197,7 +2216,8 @@ export function openRowsRequestParams(input: {
   if (input.remoteOnly) params.set("remoteOnly", "true");
   if (input.location && input.location !== "all") params.set("location", input.location);
   if (input.jobType && input.jobType !== "all") params.set("jobType", input.jobType);
-  if (input.workModel && input.workModel !== "all") params.set("workModel", input.workModel);
+  const sentWorkModel = sendableWorkModel(input.workModel);
+  if (sentWorkModel && sentWorkModel !== "all") params.set("workModel", sentWorkModel);
   if (input.datePosted) params.set("datePosted", input.datePosted);
   if (input.countryCode && input.countryCode !== "all") params.set("country_code", input.countryCode);
   if (input.salaryMin) params.set("salaryMin", String(input.salaryMin));
@@ -2685,6 +2705,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
                 scoreBasis: job.scoreBasis ?? null,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
+                // Why there is no body, when there is none. The page words the absence from it.
+                descriptionState: descriptionStateOf(job),
               },
               };
             }

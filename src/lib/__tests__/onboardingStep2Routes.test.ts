@@ -125,6 +125,9 @@ function makeAdmin(opts: {
 
 let rateAllowed = true;
 const rateKeys: string[] = [];
+// Per-key control, so a cell can spend one counter without spending the other (#3680).
+let rateBlockedKeys = new Set<string>();
+let rateCounts = new Map<string, number>();
 
 beforeEach(() => {
   process.env[FLAG] = "true";
@@ -133,10 +136,16 @@ beforeEach(() => {
   vi.mocked(getSupabaseAdminClient).mockClear();
   rateAllowed = true;
   rateKeys.length = 0;
+  rateBlockedKeys = new Set<string>();
+  rateCounts = new Map<string, number>();
   (globalThis as any).__mockRateLimitClient = {
     rpc: async (_n: string, args: any) => {
       rateKeys.push(args.p_key);
-      return { data: { allowed: rateAllowed, retry_after: rateAllowed ? 0 : 120, current_count: 1 }, error: null };
+      const allowed = rateAllowed && !rateBlockedKeys.has(args.p_key);
+      return {
+        data: { allowed, retry_after: allowed ? 0 : 120, current_count: rateCounts.get(args.p_key) ?? 1 },
+        error: null,
+      };
     },
   };
 });
@@ -252,6 +261,26 @@ describe("POST /api/onboarding/resume", () => {
     expect(state.admin.calls.removes).toContainEqual([`${USER_ID}/onboarding/old.pdf`]);
     expect(state.admin.calls.removes).toContainEqual([`${USER_ID}/onboarding/stale.pdf`]);
     expect(rateKeys).toEqual(expect.arrayContaining([`onboarding_resume:user:${USER_ID}`, "onboarding_resume:ip:1.2.3.4"]));
+  });
+
+  it("admits an account's first upload when the IP ceiling is spent (#3680)", async () => {
+    // The row: a fresh account on a shared egress address. Its own counter is at 1 - this request is its first - so
+    // the IP ceiling must not refuse it; the IP's first-upload budget answers instead.
+    state.admin = makeAdmin();
+    rateBlockedKeys.add("onboarding_resume:ip:1.2.3.4");
+    const res = await postResume(resumeReq(new File([PDF], "My CV.pdf", { type: RESUME_MIME.pdf })));
+    expect(res.status).toBe(200);
+    expect(rateKeys).toContain("onboarding_resume:ip-first:1.2.3.4");
+  });
+
+  it("still refuses an account that has already uploaded when the IP ceiling is spent", async () => {
+    state.admin = makeAdmin();
+    rateBlockedKeys.add("onboarding_resume:ip:1.2.3.4");
+    rateCounts.set(`onboarding_resume:user:${USER_ID}`, 2);
+    const res = await postResume(resumeReq(new File([PDF], "My CV.pdf", { type: RESUME_MIME.pdf })));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("120");
+    expect(rateKeys).not.toContain("onboarding_resume:ip-first:1.2.3.4");
   });
 
   it("rejects a file whose magic bytes don't match (no upload)", async () => {

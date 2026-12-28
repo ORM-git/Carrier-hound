@@ -29,7 +29,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .source_claims import claim_boards, claims_enabled, release_boards
+from .source_claims import claim_boards, claims_enabled, record_degraded, release_boards
 from .engine import (
     DEFAULT_SEEDS_PATH,
     SupabaseSetDiffWriter,
@@ -349,21 +349,36 @@ def expiry_read_gate(board_info: dict[str, Any]) -> tuple[bool, str]:
     return (verdict.get("complete") is True and reason in PROVEN_READ_REASONS), reason
 
 
-async def jobs_expiry_reason_supported(client: httpx.AsyncClient, writer: Any) -> bool:
-    """Whether the jobs table has `expiry_reason` (22 Dec). One probe per run; anything but a clean 200 is a no.
+async def jobs_expiry_column_supported(client: httpx.AsyncClient, writer: Any, column: str) -> bool:
+    """Whether the jobs table has one audit column (22 Dec for expiry_reason, 27 Dec for expired_at).
 
-    Expiry must not fail because a column is missing: the PATCH that carries the reason is the same one that expires
-    the rows, so a rejected column would silently stop expiry rather than record it.
+    Expiry must not fail because a column is missing: the PATCH that carries the stamp is the same one that expires
+    the rows, so a rejected column would silently stop expiry rather than record it. One probe per run per column, and
+    anything but a clean 200 is a no.
     """
     try:
         resp = await client.get(
             f"{writer.base_url}/jobs",
-            params={"select": "expiry_reason", "limit": "1"},
+            params={"select": column, "limit": "1"},
             headers=writer.headers,
         )
         return resp.status_code == 200
     except Exception:
         return False
+
+
+async def jobs_expiry_reason_supported(client: httpx.AsyncClient, writer: Any) -> bool:
+    """Whether the jobs table has `expiry_reason`."""
+    return await jobs_expiry_column_supported(client, writer, "expiry_reason")
+
+
+async def jobs_expired_at_supported(client: httpx.AsyncClient, writer: Any) -> bool:
+    """Whether the jobs table has `expired_at` (27 Dec 2026, migration 20261225c).
+
+    The python lane stamped the reason and never the instant, so a row it expired could say which rule took it but not
+    when - and the ingest's own board sweep stamped neither. A cohort audit needs both from every path.
+    """
+    return await jobs_expiry_column_supported(client, writer, "expired_at")
 
 
 async def run_master_ingestion(
@@ -588,6 +603,20 @@ async def run_master_ingestion(
                 claimed, claim_degraded = await claim_boards(
                     claim_client, credentials[0], credentials[1], wanted, claim_run_id
                 )
+            if claim_degraded and credentials is not None:
+                async with httpx.AsyncClient(timeout=30) as degraded_client:
+                    recorded = await record_degraded(
+                        degraded_client,
+                        credentials[0],
+                        credentials[1],
+                        claim_run_id,
+                        len(wanted),
+                        "claim function unavailable or answered unusably",
+                    )
+                print(
+                    f"   \U0001F512 [Source Claims] degraded; "
+                    f"{'cron_run_logs row written' if recorded else 'cron_run_logs row NOT written'}"
+                )
             held = 0 if claim_degraded else len(wanted) - len(claimed)
             if held or claim_degraded:
                 print(
@@ -633,6 +662,7 @@ async def run_master_ingestion(
                     "fetched": rep["fetched"],
                     "error": rep["error"],
                     "unchanged": rep.get("unchanged", False),
+                    "truncated": bool(rep.get("truncated")),
                 }
             )
             if not rep["completed"] or rep["status"] == "failed":
@@ -781,6 +811,7 @@ async def run_master_ingestion(
             # Probed lazily, on the first board that is actually about to expire: a run where nothing is eligible
             # (a cohort of partial-coverage boards, say) must make no request at all, and it used to make none.
             expiry_reason_supported: bool | None = None
+            expired_at_supported: bool | None = None
             persisted_keys = set(tuple(k) for k in db_stats.get("persisted_source_keys") or [])
 
             for bsid, b_info in board_status_map.items():
@@ -884,11 +915,17 @@ async def run_master_ingestion(
                 # Run safe per-board stale job expiration
                 if expiry_reason_supported is None:
                     expiry_reason_supported = await jobs_expiry_reason_supported(client, writer)
+                if expired_at_supported is None:
+                    expired_at_supported = await jobs_expired_at_supported(client, writer)
                 expiry_payload: dict[str, Any] = {"is_active": False, "status": "expired"}
                 if expiry_reason_supported:
                     # Why this row died, on the row (22 Dec). Written only when the probe above confirms the column,
                     # so a database without it still expires instead of failing the PATCH.
                     expiry_payload["expiry_reason"] = f"python_expire:{verdict_reason}"
+                if expired_at_supported:
+                    # When it died, beside why (27 Dec). The same probe rule: a database without the column still
+                    # expires rather than failing the PATCH.
+                    expiry_payload["expired_at"] = datetime.now(timezone.utc).isoformat()
                 try:
                     exp_resp = await client.patch(
                         f"{writer.base_url}/jobs",
@@ -951,6 +988,8 @@ async def run_master_ingestion(
                        duplicate_skipped=len(dups),
                        race_skipped=raced,
                        inserted=len(keys & key_sets["inserted_source_keys"]), updated=len(keys & key_sets["updated_source_keys"]),
+                       verified=len({(str(j.get("source_id") or ""), str(j.get("source_job_id") or "")) for j in rep["jobs"] if j.get("verified")}
+                                    & (key_sets["inserted_source_keys"] | key_sets["updated_source_keys"])),
                        # not persisted for a reason other than rejection/duplicate (stopped writes, withheld writes)
                        failed=(len(keys) - rej - len(dups) - raced - len(persisted)) if writes_attempted else 0,
                        expired=expired_by_source.get(src["source"], 0))
@@ -1213,6 +1252,27 @@ def ingest_run_status(report: dict[str, Any]) -> str:
     return "success"
 
 
+def run_family_summary(report: dict[str, Any]) -> dict[str, Any]:
+    """What each source family fetched, wrote, failed and left unread, from the report's own source rows."""
+    families: dict[str, dict[str, int]] = {}
+    failed_boards = []
+    for src in report.get("sources") or []:
+        fam = families.setdefault(str(src.get("source_type") or "unknown"), dict.fromkeys(
+            ("boards", "boards_failed", "boards_truncated", "fetched", "inserted", "updated", "verified"), 0))
+        fam["boards"] += 1
+        fam["boards_truncated"] += bool(src.get("truncated"))
+        for key in ("fetched", "inserted", "updated", "verified"):
+            fam[key] += int(src.get(key) or 0)
+        if not src.get("completed"):
+            fam["boards_failed"] += 1
+            failed_boards.append({"source": src.get("source"), "error": str(src.get("error") or "")[:200]})
+    return {
+        "families": families,
+        "failed_boards": failed_boards,
+        "truncated_boards": (report.get("workday") or {}).get("truncated_boards") or [],
+    }
+
+
 def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = None) -> bool:
     """Write this cohort's row into ingest_runs, the table the source-health gate reads.
 
@@ -1230,7 +1290,9 @@ def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = 
         key = src.get("source")
         if key:
             per_source[key] = int(src.get("inserted") or 0) + int(src.get("updated") or 0)
+    total_active = sum(per_source.values())
     per_source["coverage"] = coverage
+    per_source["summary"] = run_family_summary(report)  # a reserved key: every reader already skips it as a source
     started, finished = report.get("started_at"), report.get("finished_at")
     duration = None
     try:
@@ -1242,11 +1304,9 @@ def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = 
         "finished_at": finished,
         "duration_seconds": duration,
         "companies_processed": len(sources),
-        "total_active": sum(per_source[k] for k in per_source if k != "coverage"),
-        "total_verified": sum(
-            int(s.get("inserted") or 0) + int(s.get("updated") or 0)
-            for s in sources if s.get("source_type") in ("greenhouse", "lever", "ashby")
-        ),
+        "total_active": total_active,
+        # Counted from the rows' own `verified` flag: a list of three families read 0 for every Workday run.
+        "total_verified": sum(int(s.get("verified") or 0) for s in sources),
         "per_source_counts": per_source,
         "status": status,
     }

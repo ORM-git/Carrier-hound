@@ -277,7 +277,7 @@ const CONFIG = {
   autoOpenDelayMs: 1200,
   offerMinutes: 10, // the offer really ends when the timer hits zero (owner, 14 Dec 2026: ten minutes, "wohi rakho")
   showOncePerUser: true, // add ?resetoffer to the URL to see it again
-  checkoutUrl: null as string | null, // discount is UI/state only; never a payment-amount change
+  checkoutUrl: null as string | null, // no separate checkout URL: the discount is applied by the order request, where the server re-validates the offer and sets the amount (src/app/api/billing/razorpay/order/route.ts). It is not a display-only value.
   spinMs: 5400,
   fullTurns: 6,
   storageKey: "cm_offer_v1",
@@ -868,6 +868,15 @@ export default function PricingOffer({
 
     const onClaimClick = () => {
       haptic.tap(35);
+      /* The claim recorded nothing at all, so the funnel's "claimed" was inferred from a click on a button that
+         fired no event. One event, on the claim, carrying the offer id when the reader has one: a signed-out spin
+         is local and has none until they sign in and the page reads the offer back. */
+      phCapture("offer_claimed", {
+        surface: "result",
+        offer: CONFIG.offer,
+        offer_id: current?.offerId ?? null,
+        signed_in: isAuthed,
+      });
       if (CONFIG.checkoutUrl) {
         location.href = CONFIG.checkoutUrl;
         return;

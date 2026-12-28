@@ -19,9 +19,9 @@ const job = { id: "shadow-1", title: "Frontend Engineer", company: "Acme", descr
 const lines = (spy: any, prefix: string) => spy.mock.calls.map((c: any[]) => String(c[0])).filter((l: string) => l.startsWith(prefix));
 
 describe("the score version pair", () => {
-  it("is 17 now and 16 is still reachable", () => {
-    expect(MATCH_SCORE_VERSION).toBe(17);
-    expect(PREVIOUS_MATCH_SCORE_VERSION).toBe(16);
+  it("is 19 now and 18 is still reachable", () => {
+    expect(MATCH_SCORE_VERSION).toBe(19);
+    expect(PREVIOUS_MATCH_SCORE_VERSION).toBe(18);
   });
 
   it("caps the sample at 40 rows and spreads it across the request", () => {
@@ -47,15 +47,22 @@ describe("the score version pair", () => {
 
   it("scores a sampled row by both versions and logs the pair only when they differ", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    // 24 Dec: 17 and 16 disagree on a posting that states nothing and whose title is the reader's own role - 17 gives it
-    // the role credit and 16 gave it 0 - so that row is the one logged and counted as changed. (The old aliased-skill
-    // resume is no longer the differing case: it states its skills, so 17 leaves it exactly where 16 had it.)
+    // 19 moves a shared vocabulary table (which words put a resume in a field), not an arithmetic path inside the
+    // scorer: the previous scorer reads the same field set from the same resume, so 19 and 18 agree on every row and
+    // the pair writes no line. The row below is the one 17-vs-18 disagreed on (a posting that lists ten skills, one of
+    // them the reader's, under the reader's own role); it is kept because AGREEMENT on it is now the property to pin -
+    // same number from both versions, nothing logged, nothing counted as changed. That the pair line IS written when
+    // the two versions disagree is pinned by the summary cell below, which calls logScoreVersionPair directly.
     const aliased = createScoreShadow(1);
-    const silentJob = { id: "shadow-1", title: "Software Engineer", category: "engineering" } as any;
+    const silentJob = { id: "shadow-1", title: "Software Engineer", category: "engineering", skills: ["Python", ...Array.from({ length: 9 }, (_, i) => `Unheld ${i}`)] } as any;
     const silentAnswers = { ...answers(["Python", "Go"], 1), roles: ["Software Engineer"] } as any;
-    // No job titles on the resume: with one, the industry part becomes stated and 17 and 16 agree again.
+    // No job titles on the resume: with one, the industry part becomes stated and carries the row on its own.
     silentAnswers.resumeProfile.jobTitles = [];
     const current = scoreJobRecommendation(silentJob, silentAnswers, NOW, { shadow: aliased, shadowIndex: 0 });
+    // Asked for directly, the previous scorer must answer the same number: the shadow's zero is agreement, not a
+    // second scorer that never ran.
+    const previous = scoreJobRecommendation(silentJob, silentAnswers, NOW, { scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 | 16 | 17 | 18 | 19 });
+    expect(previous.score).toBe(current.score);
     // Canonical resume against a posting that STATES its level: both versions agree on all four parts, so no pair line
     // is written for it. (The plain `job` no longer qualifies as the agreeing control: since 24 Dec, 16 reads a level
     // from the resume's years and gives an unstated level 0.45, so on a row where either side is silent the two
@@ -67,10 +74,8 @@ describe("the score version pair", () => {
     scoreJobRecommendation(statedJob, statedAnswers as any, NOW, { shadow: canonicalShadow, shadowIndex: 0 });
     const pairLines = lines(spy, "[ScoreVersion] v");
     spy.mockRestore();
-    expect(pairLines).toHaveLength(1);
-    expect(pairLines[0]).toContain(`v${MATCH_SCORE_VERSION}=${current.score}`);
-    expect(pairLines[0]).toContain("job=shadow-1");
-    expect(aliased.summary()).toMatchObject({ sampled: 1, changed: 1 });
+    expect(pairLines).toHaveLength(0);
+    expect(aliased.summary()).toMatchObject({ sampled: 1, changed: 0, meanDelta: 0, maxDelta: 0 });
     expect(canonicalShadow.summary()).toMatchObject({ sampled: 1, changed: 0, meanDelta: 0, maxDelta: 0 });
   });
 
@@ -101,6 +106,6 @@ describe("the score version pair", () => {
     const out = spy.mock.calls.map((c) => String(c[0]));
     spy.mockRestore();
     expect(out[0]).toBe("[ScoreVersion] request=recommended-page sampled=40 changed=7 meanDelta=3.21 maxDelta=41.60");
-    expect(out[1]).toBe("[ScoreVersion] v17=70 v16=60 job=abc");
+    expect(out[1]).toBe("[ScoreVersion] v19=70 v18=60 job=abc");
   });
 });

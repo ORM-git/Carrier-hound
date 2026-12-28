@@ -256,7 +256,6 @@ def compute_content_fingerprint(row: dict[str, Any]) -> str:
         str(row.get("remote_scope") or "").strip(),
         str(row.get("remote_eligibility") or "").strip(),
         str(row.get("job_type") or "").strip(),
-        str(row.get("category") or "").strip(),
         str(row.get("role_category") or "").strip(),
         str(row.get("status") or "active").strip(),
         str(bool(row.get("is_active", True))),
@@ -430,6 +429,10 @@ def partition_set_diff(
                 existing = candidates[0]
 
         if existing is None:
+            # A new row's first_seen_at is this fetch, so its posting date is not later than this fetch (row 281).
+            posted, seen = parse_timestamp(job.get("posted_at")), parse_timestamp(job.get("last_seen_at"))
+            if posted is not None and seen is not None and posted > seen:
+                job["posted_at"] = job["last_seen_at"]
             to_insert.append(job)
             continue
 
@@ -1015,7 +1018,7 @@ class SupabaseSetDiffWriter:
 
         db_columns = {
             "company", "company_id", "title", "location", "country", "country_code",
-            "remote", "is_remote", "remote_scope", "remote_eligibility", "job_type", "category",
+            "remote", "is_remote", "remote_scope", "remote_eligibility", "job_type",
             "role_category", "top_keywords", "skills", "salary_text", "salary_min",
             "salary_max", "salary_period", "currency", "description", "apply_url", "logo_url",
             "source", "source_type", "source_id", "source_job_id", "source_url",
@@ -1041,7 +1044,7 @@ class SupabaseSetDiffWriter:
             quoted_sids = ",".join(f'"{sid}"' for sid in sids)
             q_url = (
                 f"{self.base_url}/jobs"
-                f"?select=id,company,company_id,title,posted_at,location,country,country_code,currency,remote,is_remote,remote_scope,remote_eligibility,job_type,category,role_category,status,description,logo_url,apply_url,salary_text,salary_min,salary_max,salary_period,is_active,verified,source,source_id,source_type,source_job_id,source_url,source_priority,dedupe_hash,top_keywords,skills,canonical_domain,last_seen_at{YEARS_SELECT if years_columns_enabled() else ''}"
+                f"?select=id,company,company_id,title,posted_at,first_seen_at,location,country,country_code,currency,remote,is_remote,remote_scope,remote_eligibility,job_type,category,role_category,status,description,logo_url,apply_url,salary_text,salary_min,salary_max,salary_period,is_active,verified,source,source_id,source_type,source_job_id,source_url,source_priority,dedupe_hash,top_keywords,skills,canonical_domain,last_seen_at{YEARS_SELECT if years_columns_enabled() else ''}"
                 f"&or=(source_job_id.in.({quoted_sids}))"
             )
             try:

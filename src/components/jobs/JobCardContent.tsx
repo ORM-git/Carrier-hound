@@ -13,6 +13,7 @@ import { cityLabel, locationSummary } from "@/lib/jobs/locationParts";
 import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
+import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
@@ -142,7 +143,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // The resume prompt. Only a signed-in reader with no resume, on a row the scorer never saw: a row that was scored
   // (a real 0 included) is an answer, and an unknown plan is a different state that a resume cannot change. The ring
   // keeps its short state; this line is the sentence, at a width that holds it without an ellipsis.
-  const showResumePrompt = Boolean(signedIn && resumeMissing && !scoreUnavailable && !scoreIsComputed(matchScore, job.scoreBasis));
+  // Row 409: a row whose resume read failed says nothing about a resume, whatever the page knows about the reader.
+  const resumeReadFailed = job.scoreBasis === "read-failed";
+  const showResumePrompt = Boolean(signedIn && resumeMissing && !resumeReadFailed && !scoreUnavailable && !scoreIsComputed(matchScore, job.scoreBasis));
   /* Owner report, 20 Dec: on a Free account one card showed 86% under a PREVIEW band while the two below it said
      "Not scored yet" and "Upload your resume to get the score", so the list read as a scorer that had failed on two
      rows. The 86 is the demo's example number, printed only on the rows the demo window has opened; the rows below it
@@ -150,7 +153,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
      this card's own number comes with the resume - instead of reporting a failure. A reader past the demo, with no
      example on the page, keeps the original sentence, because for them it is accurate. */
   const exampleScoreFraming = Boolean(scoreDescription);
-  const unscoredLabel = scoreUnavailable ? "Plan unconfirmed" : exampleScoreFraming ? "Score needs your resume" : "Not scored yet";
+  const unscoredLabel = scoreUnavailable ? "Plan unconfirmed" : exampleScoreFraming && !resumeReadFailed ? "Score needs your resume" : "Not scored yet";
   const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to get the score.";
   // The phone chip holds 115px of text at 360; "Ahmedabad, Gujarat, India" needs 183px and was cut to "Ahmedabad, G...".
   // The chip prints the city and the detail keeps the full place (Main, 14 Dec). Never blank: the city, then the
@@ -255,14 +258,16 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
     const shares = job.matchBreakdown.shares;
     if (shares) {
       const credited = job.matchBreakdown.credited || {};
-      const labels = { skills: "Skills", experience: "Experience", seniority: "Seniority", industry: "Industry" } as const;
-      for (const key of ["skills", "experience", "seniority", "industry"] as const) {
+      // The bars come from the same key list the shares do (26 Dec 2026). A surface with its own four-key list drew
+      // fewer bars than the number had parts the moment the title's credit became a share.
+      for (const key of SHARE_KEYS) {
         const value = shares[key];
         if (typeof value !== "number") continue;
         // A part the posting does not state is drawn too: its share is the credit the scorer gave it, in a lighter fill,
         // so the reader sees what the silence was worth instead of a part that quietly vanished.
-        if (value === 0 && !credited[key] && job.matchBreakdown[key] === null) continue;
-        whyBars.push({ label: labels[key], value, credited: Boolean(credited[key]) });
+        const stated = (job.matchBreakdown as unknown as Record<string, unknown>)[key];
+        if (value === 0 && !(credited as Record<string, true | undefined>)[key] && stated === null) continue;
+        whyBars.push({ label: SHARE_LABELS[key], value, credited: Boolean((credited as Record<string, true | undefined>)[key]) });
       }
     } else {
       // Rows served before the shares existed still draw their own parts, so an old cached response is not a blank panel.
@@ -656,15 +661,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       // without contradicting the ring.
                                       const tier = matchTier(cardScore);
                                       const verdict = tier ? MATCH_TIER_CARD_LABEL[tier] : null;
-                                      // Owner, 21 Dec (option (a) with a stated floor): when the number is the display
-                                      // minimum rather than the measured sum, the card says so. An unstated floor is what
-                                      // would invert the order - a rejected 35 above a genuine 16 - and a stated one is a
-                                      // route from the explanation to the number.
-                                      const floored = job.matchBreakdown?.floorApplied === true;
                                       return (
                                         <>
                                           {verdict ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div> : null}
-                                          {floored ? <div data-testid="card-score-floor" className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 mt-0.5">minimum</div> : null}
                                         </>
                                       );
                                     })()}
@@ -768,10 +767,6 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW</span>
                                       ) : mobileVerdict ? (
                                         <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">{mobileVerdict}</span>
-                                      ) : null}
-                                      {/* Same rule as the laptop panel: a floored number says it is a minimum. */}
-                                      {job.matchBreakdown?.floorApplied === true ? (
-                                        <span data-testid="mobile-card-score-floor" className="text-[8px] font-semibold uppercase tracking-wider text-[#94A3B8] leading-none">minimum</span>
                                       ) : null}
                                     </div>
                                     );

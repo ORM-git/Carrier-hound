@@ -230,7 +230,7 @@ async function runUndatedRelativeTimeBehaviorTest() {
   assert.strictEqual(formatRelativeTime(sixDaysAgo), "6 days ago");
   // Owner, 20 Dec 2026 (via main): past thirty days the label carries the REAL age. This suite pinned the
   // old constant too, so the literal was fixed in two places: the vitest cell (cardAge.test.ts) and here.
-  assert.strictEqual(formatRelativeTime(ninetyDaysAgo), "Posted 3 mo ago");
+  assert.strictEqual(formatRelativeTime(ninetyDaysAgo), "3 mo ago");
 
   // A date in the future is a bad clock: clamped to "Just now" and logged once, never a negative age.
   const nextWeek = new Date(now + 7 * 24 * 3600 * 1000).toISOString();

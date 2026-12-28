@@ -4,20 +4,34 @@ name: Job Function Facet Snapshot Refresh
 # sheet shows beside each section and pill. Same pattern and same reasoning as the Radar aggregate refresh: the numbers
 # come from jobs the ingest wrote, so the moment a rebuild is worth paying for is the moment an ingest completes.
 #
-# The trigger is `workflow_run` on the ingest pipelines and nothing else - no cron trigger in this file at all. GitHub's
-# own scheduler stopped delivering for this repo on 11 Dec 2026 (see workers/ingest-ts-trigger/src/index.ts), so a cron
-# here would be a claim that never fires, and the trigger worker only dispatches what FALLBACK_WORKFLOWS names.
-# Ingest-driven is also the correct cadence on its own terms: between two ingest runs the counts do not move.
-
+# ONE trigger, and it is the worker's clock (28 Dec 2026).
+#
+# This workflow used to fire on `workflow_run: completed` for both ingest pipelines as well, so it rebuilt the snapshot
+# the instant an ingest finished - which is the moment the ingest's own writes, its vacuum backlog and any follow-on
+# backfill are all at their heaviest. Measured 27-28 Dec: the same function ran 58.4 s, then 75.0 s, then 107.0 s across
+# one night, worst recorded 144.0 s against a 150 s cap, while a backfill was writing the same database. Corpus growth
+# cannot explain a doubling in one night; contention can.
+#
+# So the rebuild moves to the next tick instead of the peak. The cost, stated rather than implied: the counts can be up
+# to one cron interval behind an ingest instead of immediate, against a freshness bound of twelve hours
+# (FACET_SNAPSHOT_FRESH_MS). The number of rebuilds does not change - the gate still rebuilds once per ingest, because
+# it compares `computed_at` against the newest completed ingest - only when each one runs.
+#
+# The cron is not decoration and it is now the only delivery path: measured live on build 9b4f5c9af45c, the snapshot the
+# route was serving was 108-109 minutes old, because this workflow had no clock of its own. GitHub's own scheduler has
+# not delivered this repo's crons since 11 Dec 2026 (see workers/ingest-ts-trigger/src/index.ts), so the cron here is
+# only real because the trigger worker dispatches this file - it is in FALLBACK_WORKFLOWS at cadenceMinutes 30, and a
+# test asserts that pairing so the cron and the registration cannot drift apart.
+#
+# What this does NOT fix: if the contended window lasts longer than the interval, a rebuild 30 minutes later lands in
+# the same contention. That is the aggregate's problem, not the scheduler's - the second branch of the card.
+#
+# A tick that finds nothing new stays cheap: scripts/refresh-job-function-facets.ts skips when the row already carries
+# the newest completed ingest and is inside FACET_SNAPSHOT_FRESH_MS, so a no-op costs two small reads instead of the
+# 6.9s GROUP BY.
 on:
-  workflow_run:
-    workflows:
-      - "Scaled Job Ingestion & Cleanup Pipeline"
-      - "Python Job Ingestion (every 6 hours)"
-    types:
-      - completed
-    branches:
-      - main
+  schedule:
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -54,10 +68,16 @@ jobs:
       # A warning, never a gate (owner decision, 23 Dec): a deny introduced by a corpus change cannot be fixed at
       # this moment, and blocking the write would only leave a stale snapshot. The pull-request check is where a deny
       # gets fixed; this step exists so the same number turns up in the run log without costing anyone a red pipeline.
+      #
+      # It reads the snapshot the step above just wrote and does not call job_function_facet_counts again (owner
+      # decision, 26 Dec): both steps were running the same whole-corpus aggregate seconds apart, so every ingest cycle
+      # paid for it twice. The fallback is the snapshot's own computed_at - older than the bound below means this run's
+      # refresh did not write, so the check runs the function rather than reporting on another day's numbers.
       - name: Report taxonomy denies (does not block the write)
         if: always()
         continue-on-error: true
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FACETS_SNAPSHOT_MAX_AGE_SECONDS: "900"
         run: npx tsx scripts/check-job-function-taxonomy-coverage.ts

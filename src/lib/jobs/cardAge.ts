@@ -64,11 +64,9 @@ const RELATIVE_LITERALS = new Set(["today", "recently", "recently posted"]);
  * nothing at all, which is what hides the detail header's separator instead of leaving it dangling.
  * A date in the future is clamped to "Just now" and logged once per value.
  *
- * Owner, 20 Dec 2026 (via main): a posting older than thirty days shows its REAL age. This used to
- * keep main's "Posted recently", which is a false statement about a two-month-old posting and the
- * one thing a reader uses the age for is deciding whether it is still worth applying to. A feed
- * literal still reads "Posted recently" - a literal is not a date, and inventing an age for it
- * would be worse than the vague wording.
+ * Owner, 20 Dec 2026 (via main): a date older than thirty days shows its REAL age. Owner, 27 Dec 2026: with no "Posted"
+ * in front. For a job with no posting date the server sends the day we first saw it, so the word claims a date that the
+ * job does not have.
  */
 export function postedAgeLabel(
   postedAt: string | null | undefined,
@@ -88,11 +86,5 @@ export function postedAgeLabel(
     }
     return "Just now";
   }
-  // Owner, 20 Dec 2026 (via main): a posting older than thirty days shows its REAL age. This branch used to
-  // return "Posted recently", which is a false statement about a two-month-old posting, and the age is what a
-  // reader uses to decide whether the posting is still worth their time. Everything newer keeps the bare
-  // relative wording it always had.
-  const hours = Math.floor(Math.max(now - at, 0) / 3_600_000);
-  if (hours >= 24 * 30) return `Posted ${relativeAge(at, now)}`;
   return relativeAge(at, now);
 }
