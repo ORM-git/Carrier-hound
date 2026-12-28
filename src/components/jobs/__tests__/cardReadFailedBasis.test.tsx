@@ -46,6 +46,6 @@ describe("a card whose resume read failed", () => {
 
   it("still prompts a reader with no resume on a row nobody scored", () => {
     const { container } = renderCard("not-computed");
-    expect(container.textContent).toContain("Upload your resume to get the score.");
+    expect(container.textContent).toContain("Upload your resume to see the score.");
   });
 });

@@ -713,7 +713,7 @@ describe("GET /api/jobs/demo", () => {
     // list read gave it (owner, 19 Dec).
     expect(one.jobs[0].comp_masked).toBe(false);
     expect(one.jobs[0].location).toBe("Toronto, ON");
-    expect(one.jobs[0].score).toBe(86);
+    expect(one.jobs[0].score).toBe(95);
 
     // The first card PAST the open window, asked for on its own: still masked, and its rung of the ladder follows its
     // place in the tour. Derived from the constant, so moving the window moves the case with it. Read off the request
@@ -820,7 +820,7 @@ describe("the score the demo shows", () => {
     // Spelled out as well as derived: a change to the ladder is a change to what every guest sees, so it has to be a
     // deliberate edit to this line and not only to the constant. One rung per card the page can hold, so a full page
     // still reads as a ranking instead of one number repeated from the tenth row on.
-    expect(body.jobs.map((j: any) => j.score)).toEqual([86, 81, 78, 74, 71, 69, 66, 63, 61, 58]);
+    expect(body.jobs.map((j: any) => j.score)).toEqual([95, 92, 89, 84, 81, 78, 74, 71, 69, 66]);
     expect(open.score).toBe(DEMO_DUMMY_SCORES[0]);
     expect(open.comp_masked).toBe(false);
     // Scored and masked at once: the number is not part of what the mask withholds.
