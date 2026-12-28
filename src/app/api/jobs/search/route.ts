@@ -2485,10 +2485,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     // pageSize travels with the entry: the cache refuses to store a short page (owner, 13 Dec: "list rukna nhi chyiye").
+    // A page the route had to build on a fallback is not stored either (28 Dec 2026). `verifiedOrderDropped` means the
+    // strict verified-first read did not produce this page - it is date-ordered instead, by the timeout fallback or by
+    // the skip flag - and `relatedAppended` means it was topped up past the strict set. The rows are fine for the reader
+    // who asked for them; storing them would hand that fallback page to every other reader of the same query for its
+    // whole 120 s life, which is the one way a single degraded read becomes everybody's.
     if (!rowsCache.hit) {
-      const storeStarted = Date.now();
-      await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
-      dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - storeStarted);
+      if (verifiedOrderDropped || relatedAppended) {
+        dbTiming.rowsCacheState = "skipped-degraded";
+      } else {
+        const storeStarted = Date.now();
+        await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
+        dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - storeStarted);
+      }
     }
 
     // ---- Relaxation ladder (owner, 13 Dec) ---------------------------------------------------------------

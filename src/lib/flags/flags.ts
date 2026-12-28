@@ -58,6 +58,13 @@ export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
     reason: "The corrected years-band behaviour is the default because the pair it reads is being backfilled; an explicit false/0/off/no turns it off without a code change (owner, 25 Dec).",
   },
   {
+    envVar: "SIGNED_IN_SHARED_CACHE_ENABLED",
+    // Owner, 28 Dec 2026: the signed-in row cache goes on before ad traffic. It goes on by deploying code rather than
+    // by editing the Pages env map, for the same reason as the guest demo below, and the kill switch is the same shape:
+    // any explicit value that is not exactly "true" turns it off without a deploy.
+    reason: "The signed-in row cache is on when nothing is set, so the flip is a reviewed deploy; any explicit value other than \"true\" is the kill switch (owner, 28 Dec 2026).",
+  },
+  {
     envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED",
     // Owner, 14 Dec: the demo goes live by deploying code, not by editing the Pages env map, because a PATCH there
     // round-trips sixteen secret_text entries that come back empty. Unset = on; "0" is the kill switch.

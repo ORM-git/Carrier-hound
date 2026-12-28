@@ -7,6 +7,7 @@
  */
 import { filterSignature, KEY_PREFIX } from "@/lib/checklist/sharedCacheContract";
 import { getRedis, type RedisAdapter } from "@/lib/cache/redis";
+import { isFlagEnabled } from "@/lib/flags/flags";
 
 export const MAX_AGE_SECONDS = 120;
 export type Tier = "guest" | "free" | "pro";
@@ -91,7 +92,18 @@ export async function signedInRowsCache(
   // cache that misses were indistinguishable from outside, which is how a cache that has never served a hit survived a
   // day of investigation: the only trace was a db mark that looked the same either way.
   const say = opts.onState ?? (() => {});
-  if (env(SIGNED_IN_CACHE_FLAG) !== "true") {
+  // The flag is read through the registry, not off the raw string (28 Dec 2026): `SHIP_ON_FLAGS` is how this repo turns
+  // a flag on without editing the Pages env map, and a module that compares the variable itself cannot see that list -
+  // the cache stayed off with the flag named there, which is the same class of defect as a control that renders and a
+  // route that ignores it. An explicit value other than "true" is still the kill switch, and a value the registry does
+  // not know how to read falls back to the old comparison rather than throwing on a cache path.
+  let flagOn: boolean;
+  try {
+    flagOn = isFlagEnabled(SIGNED_IN_CACHE_FLAG, { [SIGNED_IN_CACHE_FLAG]: env(SIGNED_IN_CACHE_FLAG) });
+  } catch {
+    flagOn = env(SIGNED_IN_CACHE_FLAG) === "true";
+  }
+  if (!flagOn) {
     say("skipped-flag-off");
     return ROWS_PASS;
   }
