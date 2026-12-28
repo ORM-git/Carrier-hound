@@ -10,9 +10,25 @@ import { clearCandidateProfileMemoryCache, getCandidateProfile } from "@/lib/res
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => { throw new Error("each read is given its client"); } }));
 
 const FILE = "u-1/onboarding/resume.pdf";
+// 28 Dec 2026: the feed's onboarding door now reads the profile and its upload pointer in one embedded read, so this
+// stub answers the shape PostgREST returns - the profile row with `onboarding_resume_uploads` attached - when the SELECT
+// asks for the embed. A stub that answered only the profile would say "no resume" for a reader who has one.
 const clientFor = (tables: Record<string, any>): any => ({
   from: (table: string) => {
-    const b: any = { select: () => b, eq: () => b, maybeSingle: async () => ({ data: tables[table] ?? null, error: null }) };
+    const b: any = {
+      select: (cols?: string) => {
+        b.__cols = String(cols ?? "");
+        return b;
+      },
+      eq: () => b,
+      maybeSingle: async () => {
+        const row = tables[table] ?? null;
+        if (row && table === "onboarding_resume_profiles" && String(b.__cols ?? "").includes("onboarding_resume_uploads(")) {
+          return { data: { ...row, onboarding_resume_uploads: tables.onboarding_resume_uploads ?? null }, error: null };
+        }
+        return { data: row, error: null };
+      },
+    };
     return b;
   },
 });
