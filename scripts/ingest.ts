@@ -80,7 +80,7 @@ import { deriveScoringInputs, needsScoringInputsDerivation, readScoringInputs, s
 import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
-import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import { buildSourceRunEvidence, classifyFetchError, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import type { Completeness, FetchEvidence } from '@/lib/ingestion/fetchEvidence';
 import { cursorPagesFromEnv, loadBoardCursor, nextCursorRow, planCursorVisit, saveBoardCursor, type BoardCursorRow } from '../src/lib/ingestion/boardCursor';
 import { closeAllowedByVerdict, verdictReason } from '@/lib/ingestion/expiryGate';
@@ -5854,11 +5854,14 @@ async function main() {
         console.warn(`   [Source Blocked] ${source.name} (${source.type}): the site answered a bot challenge, not a failure. The board stays in rotation and is not counted against. ${err.message}`);
       }
       // Row 78: a failed run is evidence too (page_error), and shields jobs from expiry.
+      // 28 Dec 2026: the class and the HTTP status travel with the failure. A null status on a page_error used to be
+      // indistinguishable from every other failure, which is why one lever board failed identically for a week before
+      // anyone could name the cause.
       if (supabase && !isDryRun) {
         await recordSourceEvidence(supabase, {
           source: source.type, board: source.target, startedAt: sourceStartedAt,
           finishedAt: new Date().toISOString(),
-          outcome: { ok: false },
+          outcome: { ok: false, ...classifyFetchError(err) },
         });
       }
       console.warn(`   ⚠️ [Source Warning] Failed/timed out processing ${source.name}: ${err.message}`);
