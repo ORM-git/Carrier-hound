@@ -70,6 +70,9 @@ PARTIAL_COVERAGE_SOURCES: frozenset[str] = frozenset({"workday", "amazon", "micr
 #: run. A run of them across different tenants is what a shut-out looks like. At a 12-board cap this can cost at
 #: most a few requests before the cohort gives up.
 WORKDAY_STOP_AFTER_CONSECUTIVE_REFUSALS = 8
+#: Cumulative terminal 429s before the Workday cohort stops: at least this many, and at least half of the boards
+#: attempted. A streak alone is not the signal - one completion in the middle of a shut-out resets it to zero.
+WORKDAY_MIN_CUMULATIVE_429S = 4
 
 
 def evaluate_count_drop_guard(
@@ -498,6 +501,7 @@ async def run_master_ingestion(
             nonlocal wd_stopped
             completed_in_run = 0
             consecutive_refusals = 0
+            cumulative_429s = 0
             reports: list[dict[str, Any]] = []
             started = time.monotonic()
             per_board_worst = fetchers_mod.get_workday_tenant_spacing_seconds() + fetchers_mod.WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS
@@ -561,19 +565,36 @@ async def run_master_ingestion(
                     completed_in_run += 1
                 consecutive_refusals = 0 if rep["completed"] else consecutive_refusals + 1
                 # Stop the cohort only when the refusals stop looking per-tenant and start looking like the run
-                # itself being shut out. The old rule stopped after ANY refusal that followed a completion, on the
-                # theory of a positional ceiling ("boards 1-2 complete, the 3rd is refused in two of three fires",
-                # 23 Dec). Measured 24 Dec (run 51682022379) contradicts that: freseniusmedicalcare was refused 11
-                # of 11 requests as the FIRST board, ensemblehp was served 200s as the SECOND, galderma was refused
-                # 11 of 11 as the THIRD. Refusal is per-tenant, not positional, so one refusal says nothing about
-                # the next board. Keeping the old rule with a 12-board cap would end the run at two boards and the
-                # spreading this exists for would never happen.
+                # itself being shut out. The positional theory this replaced ("boards 1-2 complete, the 3rd is
+                # refused in two of three fires", 23 Dec) was contradicted on 24 Dec (run 51682022379):
+                # freseniusmedicalcare was refused 11 of 11 requests as the FIRST board, ensemblehp was served 200s
+                # as the SECOND, galderma was refused 11 of 11 as the THIRD. Refusal is per-tenant, not positional,
+                # so one refusal says nothing about the next board - and a run of them across different tenants is
+                # what a shut-out looks like.
                 #
-                # The safety it was protecting - not hammering an IP that is being refused - is kept, but only
-                # where the evidence would support it: a run of consecutive refusals across different tenants,
-                # which is what a shut-out looks like. At 12 boards this can cost at most a handful of requests.
-                if not rep["completed"] and consecutive_refusals >= WORKDAY_STOP_AFTER_CONSECUTIVE_REFUSALS:
-                    wd_stopped = {"after": sid, "deferred": len(wd_chosen) - i - 1}
+                # Consecutive refusals alone are not enough either (28 Dec, run 52240557983): 8 of 12 boards were
+                # refused and the guard never fired, because `devoted` completed in the middle and reset the streak
+                # to zero. One board slipping through in twelve is not the wall lifting. So the streak rule stays
+                # and a cumulative one is added: at least WORKDAY_MIN_CUMULATIVE_429S terminal 429s, and they are at
+                # least half of the boards attempted. On a replay of run 52240557983 that stops after 8 attempts
+                # with its 4 completions kept; run 52220955923 stops at 7 instead of 12. The safety the original
+                # rule protected - not hammering an IP that is being refused - is kept, and reached sooner.
+                if not rep["completed"] and rep["measures"]["error_class"] == "rate_limited_429":
+                    cumulative_429s += 1
+                cumulative_wall = (
+                    cumulative_429s >= WORKDAY_MIN_CUMULATIVE_429S
+                    and 2 * cumulative_429s >= len(reports)
+                )
+                if cumulative_wall or consecutive_refusals >= WORKDAY_STOP_AFTER_CONSECUTIVE_REFUSALS:
+                    wd_stopped = {
+                        "after": sid,
+                        "deferred": len(wd_chosen) - i - 1,
+                        "reason": "cumulative_429s" if cumulative_wall else "consecutive_incomplete",
+                        "attempted": len(reports),
+                        "completed": completed_in_run,
+                        "terminal_429s": cumulative_429s,
+                        "consecutive_incomplete": consecutive_refusals,
+                    }
                     wd_deferred.extend(workday_schedule.rate_limited_stop(wd_chosen[i + 1:]))
                     break
             if not dry_run:
