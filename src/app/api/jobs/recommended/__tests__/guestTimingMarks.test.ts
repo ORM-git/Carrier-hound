@@ -55,7 +55,15 @@ describe("a cheap read says which of the two facts it is", () => {
     // desc, so it read the same whether the query was cut off at 273 ms or answered with zero rows in 273 ms. The pool
     // read already answers this with `poolshape;desc="rows=N,bytes=B,kind=timeout|ok"`; the cheap read now names the
     // same two facts on the timing path a signed-in caller receives.
-    expect(route).toMatch(/cheap;dur=\$\{Date\.now\(\) - cheapStart\};desc="kind=\$\{cheapOutcome\.kind\},rows=\$\{cheap\.length\}"/);
+    // 28 Dec 2026: `kind` and `rows` were still two facts a reader had to combine, and `kind=ok,rows=0` came out the
+    // same for an answered-empty read and an errored one. The mark now names the state, and `kind`/`rows` stay beside it
+    // so a mark recorded before this change still reads the way it did.
+    expect(route).toMatch(/cheap;dur=\$\{Date\.now\(\) - cheapStart\};desc="state=\$\{cheapState\},kind=\$\{cheapOutcome\.kind\},rows=\$\{cheap\.length\}"/);
+    // The first attempt's error gets its own mark, because a successful retry replaces the outcome `cheap` reports.
+    expect(route).toMatch(/cheapfirst;dur=\$\{Date\.now\(\) - cheapStart\};desc="state=error"/);
+    for (const state of ["answered-empty", "cut-off", "error", "answered", "no-row-list"]) {
+      expect(route, `the cheap mark cannot say ${state}`).toContain(`"${state}"`);
+    }
     expect(route).toMatch(/\$\{name\}shape;dur=\$\{Date\.now\(\) - shapeStart\};desc="rows=\$\{rows\},bytes=\$\{bytes\},kind=/);
   });
 });

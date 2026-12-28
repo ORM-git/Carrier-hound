@@ -2145,6 +2145,55 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    // The cheap read's outcome in one word (28 Dec 2026). `kind` and `rows` together cannot separate the three facts
+    // that decide the answer: a read that looked and found nothing is the reader's answer, a read cut off at its budget
+    // is ours to retry, and a read that came back with an error is a different failure again. Each cell below forces one
+    // of them and reads the mark, because the mark is what a live 503 gets diagnosed from.
+    it("a cheap read that answered with no rows is marked answered-empty, never cut-off", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "an answered read with no rows was marked as a cut-off").toContain("state=answered-empty");
+        expect(marks, "the same mark claimed the read was cut off").not.toContain("state=cut-off");
+        expect(marks).toContain("rows=0");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("a cheap read that was cut off is marked cut-off, never answered-empty", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(6);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "a read that never answered was marked as an answered-empty read").toContain("state=cut-off");
+        expect(marks, "a cut-off read claimed the corpus had nothing").not.toContain("state=answered-empty");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("a cheap read that came back with an error is marked error, not answered-empty", async () => {
+      // The read the 25 Dec retry exists for: `kind=ok` with `rows=0` was the same mark whether the read found nothing
+      // or came back with a PostgREST error, and only one of those means the corpus is empty for this reader.
+      const restore = await hangThenErrorJobsQueries(1, 4);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "an errored read was marked as an answered-empty read").toContain("state=error");
+        expect(marks, "an errored read claimed the corpus had nothing").not.toContain("state=answered-empty");
+      } finally {
+        restore();
+      }
+    }, 25000);
+
     // Rows 195 and 323: a pool read that FAILED (it did not run out of time) went past every fallback above. An error
     // answered a bare 503 with no x-cm-degraded, and an answer with no row list answered an empty, finished feed.
     const failJobsReads = async (count: number, answer: () => Promise<any>) => {
@@ -2217,6 +2266,21 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     }, 25000);
 
     // Past the ranked pool too: a read that failed says nothing about where the list ends, so page 41 is not an empty end.
+    it("a read that came back with no row list is marked no-row-list, not answered-empty", async () => {
+      // The keeper's defect (28 Dec 2026): `kind=ok` with zero rows called a read that carried no row list at all
+      // `answered-empty`, and rows 195/323 is the cell that reds for it - the guard then serves an empty feed where the
+      // 503 belongs. This is the mark's own cell for that read, so the misclassification cannot come back unnoticed.
+      const restore = await failJobsReads(99, () => Promise.resolve({ data: null, error: null }));
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
+        const marks = res.headers.get("Server-Timing") || "";
+        expect(marks, "a read with no row list was marked as an answered-empty read").toContain("state=no-row-list");
+        expect(marks, "a read with no row list claimed the corpus had nothing").not.toContain("state=answered-empty");
+      } finally {
+        restore();
+      }
+    }, 25000);
+
     it.each(FAILED_READS)("rows 195 and 323: when every read answers %s, each page is the 503 that asks for a retry, never an empty feed", async (_name, answer) => {
       for (const tok of ["tok-pro-with-answers", "tok-free-with-answers", ""]) {
         for (const query of ["page=1&pageSize=5", "page=3&pageSize=5", "page=41&pageSize=25", "page=41&pageSize=25&category=engineering"]) {
