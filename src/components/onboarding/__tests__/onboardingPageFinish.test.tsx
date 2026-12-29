@@ -8,6 +8,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
 import { hasFirstJobsMarker } from "../onboardingMarkers";
 
+const ownedPlan = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/billing/ownedPlan", () => ({ getOwnedPlan: ownedPlan }));
+
 const USER_ID = "fixture-user-onboarding";
 const router = { replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() };
 let search = new URLSearchParams();
@@ -23,7 +26,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => router, useSearchParams: ()
 const hardNavigate = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/navigation/hardNavigate", () => ({ hardNavigate: (url: string) => hardNavigate(url) }));
 vi.mock("@/lib/supabase/client", () => ({
-  createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "fixture-token" } } }) } }),
+  createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "fixture-token", user: { id: USER_ID } } } }) } }),
 }));
 vi.mock("@/lib/auth/onboarding", () => ({
   checkAccountOnboardingCompleted: async () => completed,
@@ -68,6 +71,7 @@ async function reachFinish() {
 }
 
 beforeEach(() => {
+  ownedPlan.mockReset();
   search = new URLSearchParams();
   completed = false;
   localStorage.clear();
@@ -377,6 +381,7 @@ describe("Onboarding finish on the way to payment", () => {
 
 it("paid setup waits for a validated role save before opening the resume step", async () => {
   search.set("paidSetup", "1");
+  ownedPlan.mockResolvedValue({ status: "owned", plan: "monthly" });
   const save = vi.fn().mockResolvedValueOnce(new Response("{}", { status: 400 }))
     .mockResolvedValueOnce(saveOk());
   vi.stubGlobal("fetch", save);
@@ -397,4 +402,22 @@ it("paid setup waits for a validated role save before opening the resume step", 
   fireEvent.click(next);
   await screen.findByTestId("btn-onboarding-finish");
   expect(hardNavigate).not.toHaveBeenCalled();
+});
+
+it.each(["none", "error"])("ignores a forged paidSetup flag when plan lookup returns %s", async status => {
+  search.set("paidSetup", "1");
+  ownedPlan.mockResolvedValue({ status, plan: null });
+  const save = vi.fn(async () => saveOk());
+  vi.stubGlobal("fetch", save);
+  render(<OnboardingPage />);
+  const next = await screen.findByTestId("btn-onboarding-step1-next");
+  expect(ownedPlan).toHaveBeenCalledWith("fixture-token");
+  // The ordinary flow retains the reader's saved roles and does not mark
+  // completion on Continue, even when the query string claims payment.
+  fireEvent.click(next);
+  await screen.findByTestId("btn-onboarding-finish");
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({
+    roles: ["Backend Engineer"], complete: false,
+  });
 });

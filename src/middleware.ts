@@ -951,9 +951,7 @@ async function middlewareImpl(request: NextRequest) {
             for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
             return toCategoryStep;
           }
-          const gateDestination = paidGate === "paid"
-            ? `/onboarding?paidSetup=1&next=${encodeURIComponent(pathname + search)}`
-            : onboardingRedirectFor(`${pathname}${search}`);
+          const gateDestination = onboardingRedirectFor(`${pathname}${search}`);
           const redirect = NextResponse.redirect(new URL(gateDestination, request.url));
           for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
           return redirect;
@@ -971,11 +969,9 @@ async function middlewareImpl(request: NextRequest) {
           // like every other read in this block.
           const resumeState = await evaluateResumeGate(adminClient, userId);
           if (resumeState === "missing") {
-            const target = new URL(resumeStepRedirectFor(`${pathname}${search}`), request.url);
-            if (await evaluatePaidGate(adminClient, userId) === "paid") {
-              target.searchParams.set("paidSetup", "1");
-            }
-            const toResumeStep = NextResponse.redirect(target);
+            const toResumeStep = NextResponse.redirect(
+              new URL(resumeStepRedirectFor(`${pathname}${search}`), request.url)
+            );
             for (const cookie of response.cookies.getAll()) toResumeStep.cookies.set(cookie);
             return toResumeStep;
           }

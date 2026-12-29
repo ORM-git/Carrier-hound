@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { getOwnedPlan } from "@/lib/billing/ownedPlan";
 import { createClient } from "@/lib/supabase/client";
 import { checkAccountOnboardingCompleted, markAccountOnboardingCompleted, syncParsedResumeFactsAtCommit } from "@/lib/auth/onboarding";
 import {
@@ -78,7 +79,8 @@ function OnboardingPageInner() {
 
   const mode = searchParams.get("mode") || searchParams.get("edit");
   const isEditMode = mode === "edit" || mode === "true";
-  const paidSetup = !isEditMode && searchParams.get("paidSetup") === "1";
+  const requestedPaidSetup = !isEditMode && searchParams.get("paidSetup") === "1";
+  const [verifiedPaidUser, setVerifiedPaidUser] = useState<string | null>(null);
   const paymentFollowsSetup = !isEditMode && /^\/pricing(?:[?#]|$)/.test(next);
   // Owner, 12 Dec 2026: "Resume ko mandatory kardo". The resume is required for every onboarding arrival now, not
   // only the demo funnel's paid path that first asked for it: the feed and the match score are built from it, so an
@@ -94,6 +96,7 @@ function OnboardingPageInner() {
   const resumeArrival = searchParams.get("step") === "2";
   const [currentStep, setCurrentStep] = useState<1 | 2>(resumeArrival ? 2 : 1);
   const [userId, setUserId] = useState<string | undefined>(undefined);
+  const paidSetup = requestedPaidSetup && verifiedPaidUser === userId;
   const [authToken, setAuthToken] = useState<string | undefined>(undefined);
   const [checkingAuth, setCheckingAuth] = useState(true);
   // The check threw, ran out of time, or came back from sign-in with no session. The reader gets a screen with buttons.
@@ -205,6 +208,14 @@ function OnboardingPageInner() {
           })().catch(() => {});
         }
 
+        // The URL requests a check. Only a plan owned by the authenticated
+        // session can change how the form saves or skip the ordinary redirect.
+        const verified = requestedPaidSetup && !!session?.access_token &&
+          session.user?.id === user.id &&
+          (await getOwnedPlan(session.access_token)).status === "owned";
+        if (!isMounted || refused) return;
+        setVerifiedPaidUser(verified ? user.id : null);
+
         const isCompleted = await checkAccountOnboardingCompleted(supabase, user.id, { readTombstones: false });
         // Both resume stores, read for EVERY account and not only a completed one (row 405, 26 Dec 2026). They used to
         // be read inside the completed branch below, so an account that owns a parsed, confirmed resume but does not read
@@ -225,7 +236,7 @@ function OnboardingPageInner() {
           candidateConfirmed: Boolean(resumeCandidate?.confirmedAt),
           presence: resumePresence,
         });
-        if (!paidSetup && storedResume.bounceToFeed) {
+        if (!verified && storedResume.bounceToFeed) {
           if (isCompleted && replacedByFeed(next)) markOnboardingReplaced();
           router.replace(next);
           return;
@@ -244,7 +255,7 @@ function OnboardingPageInner() {
         if (prefs) {
           setExistingPrefs(prefs);
 
-          if ((!paidSetup || resumeArrival) && Array.isArray(prefs.roles) && prefs.roles.length > 0) {
+          if ((!verified || resumeArrival) && Array.isArray(prefs.roles) && prefs.roles.length > 0) {
             setRoles(prefs.roles);
           }
           if (Array.isArray(prefs.employmentTypes) && prefs.employmentTypes.length > 0) {
@@ -289,7 +300,7 @@ function OnboardingPageInner() {
       isMounted = false;
       clearTimeout(deadline);
     };
-  }, [router, signInHref, next, isEditMode, paidSetup, resumeArrival]);
+  }, [router, signInHref, next, isEditMode, requestedPaidSetup, resumeArrival]);
 
   // Logout handler
   const handleLogout = async () => {
