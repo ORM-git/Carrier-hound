@@ -585,7 +585,10 @@ class DryRunZeroWriteTests(unittest.TestCase):
         self.assertEqual(baseline_req.url.params["source_id"], f"eq.{BOARD}")
         self.assertEqual(expiry_req.url.params["source_id"], f"eq.{BOARD}")
         body = json.loads(expiry_req.content)
-        self.assertEqual(body["expiry_reason"], "python_expire:all_pages_ok_total_matches")
+        # 29 Dec 2026: the column carries the BUCKET (src/lib/jobs/expiryReason.ts), not this lane's verdict. The
+        # verdict travels in the expiry report instead, because a CHECK constraint closes the vocabulary and
+        # `python_expire:<verdict>` is not a value in it.
+        self.assertEqual(body["expiry_reason"], "unseen")
         self.assertIn("expired_at", body, "the probe answered 200, so the PATCH carries the instant")
         cutoff = expiry_req.url.params["last_seen_at"].removeprefix("lt.")
         parsed_cutoff = datetime.fromisoformat(cutoff)

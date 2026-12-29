@@ -533,7 +533,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual(report["expiry_reports"][0]["status"], "completed")
         self.assertEqual(len(self.patches), 1)
         body = json.loads(self.patch_bodies[0])
-        self.assertEqual(body["expiry_reason"], "python_expire:all_pages_ok_total_matches")
+        # 29 Dec 2026: the column carries the BUCKET (src/lib/jobs/expiryReason.ts), not this lane's verdict. The
+        # verdict travels in the expiry report instead, because a CHECK constraint closes the vocabulary and
+        # `python_expire:<verdict>` is not a value in it.
+        self.assertEqual(body["expiry_reason"], "unseen")
         # And when, beside why (27 Dec): a cohort audit needs the instant from every path that expires a row, and this
         # lane wrote the reason without it.
         self.assertIn("expired_at", body, "the expiry PATCH carries no expired_at")
