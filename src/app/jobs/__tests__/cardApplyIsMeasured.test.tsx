@@ -144,4 +144,65 @@ describe("a card-level Apply is measured", () => {
       "a card Apply reported itself as the detail's Apply").toBe(0);
     expect(applyClicks().length).toBeGreaterThan(0);
   });
+
+  it("a requisition Apply inside the openings list reports the employer outcome, and stays a new-tab ATS link", async () => {
+    // Two rows sharing company and title are one card standing for two requisitions, and each requisition carries its
+    // own Apply link to the employer's own site. That apply fired nothing at all: `card_apply_clicked` only saw the
+    // card's own pill, and no detail open means no `job_viewed` either - so a Pro reader converting from the expander
+    // was invisible in both events. Red before this card: zero events for the click.
+    h.isPro = true;
+    h.proDefinitive = true;
+    h.transport = async () => page([
+      fixtureJob(1, { company: "Samecorp", title: "Same Role", applyUrl: "https://ats.example/req-1" } as any),
+      fixtureJob(2, { company: "Samecorp", title: "Same Role", applyUrl: "https://ats.example/req-2" } as any),
+    ], false, 2);
+    await mount();
+
+    await act(async () => { fireEvent.click(screen.getByTestId("openings-toggle")); });
+    await settle();
+
+    const list = screen.getByTestId("openings-list");
+    const reqApply = Array.from(list.querySelectorAll("a"))
+      .find((a) => a.textContent?.trim() === "Apply") as HTMLAnchorElement | undefined;
+    expect(reqApply, "the expander rendered no requisition apply link").toBeTruthy();
+    await act(async () => { fireEvent.click(reqApply!); });
+    await settle();
+
+    const clicks = applyClicks();
+    expect(clicks.length, "a requisition apply left no trace").toBeGreaterThan(0);
+    expect(clicks[0].props).toMatchObject({ surface: "card", outcome: "employer" });
+    // The measurement must not have changed the link: same destination, still a new tab, still no tab opener.
+    expect(reqApply!.getAttribute("href")).toBe("https://ats.example/req-1");
+    expect(reqApply!.getAttribute("target")).toBe("_blank");
+    expect(reqApply!.getAttribute("rel")).toBe("noopener noreferrer");
+    // And the click still does not bubble to the card: no detail opened, so no `job_viewed`.
+    expect(viewed().length, "the requisition apply opened a detail").toBe(0);
+  });
+
+  it("the phone layout's requisition Apply reports its own surface, so the two layouts stay separable", async () => {
+    h.isPro = true;
+    h.proDefinitive = true;
+    h.desktop = false;
+    h.transport = async () => page([
+      fixtureJob(1, { company: "Samecorp", title: "Same Role", applyUrl: "https://ats.example/req-1" } as any),
+      fixtureJob(2, { company: "Samecorp", title: "Same Role", applyUrl: "https://ats.example/req-2" } as any),
+    ], false, 2);
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await settle();
+
+    await act(async () => { fireEvent.click(screen.getByTestId("openings-toggle")); });
+    await settle();
+
+    const list = screen.getByTestId("openings-list-mobile");
+    const reqApply = Array.from(list.querySelectorAll("a"))
+      .find((a) => a.textContent?.trim() === "Apply") as HTMLAnchorElement | undefined;
+    expect(reqApply, "the phone expander rendered no requisition apply link").toBeTruthy();
+    await act(async () => { fireEvent.click(reqApply!); });
+    await settle();
+
+    const clicks = applyClicks();
+    expect(clicks.length, "a phone requisition apply left no trace").toBeGreaterThan(0);
+    expect(clicks[0].props).toMatchObject({ surface: "card-mobile", outcome: "employer" });
+  });
 });
