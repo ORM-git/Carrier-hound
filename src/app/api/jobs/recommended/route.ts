@@ -102,7 +102,7 @@ import {
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
 } from "@/lib/jobs/jobFunctionFilterV3";
-import { cursorAdvances, FEED_TAIL_HELD_MAX, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
+import { cursorAdvances, FEED_TAIL_BELOW_READ_ROWS, FEED_TAIL_HELD_MAX, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
 import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor, servedKey, servedNames } from "@/lib/pagination/feedTailCursorSigning";
@@ -3691,14 +3691,14 @@ async function getHandler(
       const arms: Array<"country" | "remote" | undefined> = strictPoolArms ? ["country", "remote"] : [undefined];
       const outcomes = await Promise.all(arms.map((arm) => withQueryBudget(
         buildPoolQuery(
-          answers, false, false, { cursor: { postedAt: below.at, id: below.id }, from: 0, to: FEED_TAIL_HELD_MAX - 1, keyset: true },
+          answers, false, false, { cursor: { postedAt: below.at, id: below.id }, from: 0, to: FEED_TAIL_BELOW_READ_ROWS - 1, keyset: true },
           strictFilters, false, undefined, arm, poolIntent, false, undefined, false, eligibilityOmitted,
         ),
         Math.min(1200, TIER_QUERY_CAP_MS),
       )));
       // An error, no answer in time, or an answer with no row list (poolReadFailed) is unknown, not empty.
       if (outcomes.some((o) => o.kind !== "ok" || poolReadFailed(o))) return null;
-      return mergePoolArms(outcomes.map((o: any) => o.result.data), FEED_TAIL_HELD_MAX);
+      return mergePoolArms(outcomes.map((o: any) => o.result.data), FEED_TAIL_BELOW_READ_ROWS);
     };
     /** The held rows, from the pool. Null when they could not be read, which is not evidence that they are gone. */
     const findHeld = async (): Promise<any[] | null> => {
@@ -3718,7 +3718,7 @@ async function getHandler(
         if (!rows) return null;
         found = admitRows(rows).filter(isHeld);
         if (found.length > 0) break;
-        below = rows.length >= FEED_TAIL_HELD_MAX ? lowestServedAnchor(rows) : null;
+        below = rows.length >= FEED_TAIL_BELOW_READ_ROWS ? lowestServedAnchor(rows) : null;
       }
       return found;
     };
@@ -4452,7 +4452,12 @@ async function getHandler(
           // shows is still proof that the query had more rows, and filtering first reported the end of the list early
           // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
           tailHasNext = rawTail.length > take;
-          const data: any[] = admitRows(rawTail).filter((j: any) => !seenIds.has(j.id));
+          // `seenIds` is this page; `servedBelow` is every row the walk already showed on an earlier page, carried in
+          // the cursor (29 Dec 2026). The tail used to consult only the page in hand, so a row the ranked pages had
+          // already served came back here - measured live: 18 of 18 repeats were a ranked page first and a tail page
+          // again, never tail to tail, because the tail's anchor is a position in the POOL and a row served outside the
+          // pool is not excluded by where the pool ends.
+          const data: any[] = admitRows(rawTail).filter((j: any) => !seenIds.has(j.id) && !servedBelow.has(servedKey(j.id)));
           tailRows = data.slice(0, take);
 
         } else {
@@ -4503,7 +4508,18 @@ async function getHandler(
       if (rankedWalk && rankedOrder && !rankedHandover && !tailPageByCursor && !cursorPageServed && !dbPaging && !cachedIds && !poolWindowServed) {
         const windowRows = rankedOrder.slice(from, from + pageSize * 2);
         rankedWindowRows = capJobsPerCompanyPage(windowRows, COMPANY_CAP_PER_PAGE, pageSize).page;
-        rankedWindowNextOff = from + windowRows.length;
+        // The next offset is the row AFTER the last one this page SERVED, not the end of the window (29 Dec 2026).
+        // The window is twice the page so the per-company cap can backfill, and advancing by the window's length
+        // skipped every row between the last served row and the window's end: a live signed-in 25-page walk read
+        // r1|25, r1|75, r1|125 ... while each page served 25, so rows 25-49, 50-74 and so on were served by no page at
+        // all - about 175 unreachable rows in the first eight pages. Examined is not served: a row the cap did not need
+        // was never shown to anyone, so the next page must still offer it. When the cap fills the page from the front
+        // this is the same number as before; when it backfills, or drops the whole window, it is smaller and honest.
+        const lastServedRow = rankedWindowRows.length > 0 ? rankedWindowRows[rankedWindowRows.length - 1] : null;
+        const lastServedIndex = lastServedRow
+          ? windowRows.findIndex((row: any) => row && String(row.id) === String(lastServedRow.id))
+          : -1;
+        rankedWindowNextOff = lastServedIndex >= 0 ? from + lastServedIndex + 1 : from + windowRows.length;
       }
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
       paginatedJobs = tailPageByCursor || cursorPageServed
@@ -4539,8 +4555,15 @@ async function getHandler(
         tailPageRows = rankContinuation(tailRows, answers, scoredAt, {
           roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
         });
-        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, tailPageRows)];
+        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, tailPageRows)].slice(0, pageSize);
       }
+      // A page is a page (29 Dec 2026). The ranked window and the tail append were each bounded and their sum was
+      // not, so a page that handed over to the tail answered with 50 rows for a pageSize of 25 - measured on a live
+      // signed-in walk, page 9. The client renders what it is given, so the extra rows are not free: they are rows the
+      // next page will offer again, because the cursor resumes from the served position and the tail was never
+      // consulted for the rest. One invariant, applied once after both appends in this branch, so no later assembly
+      // path can add rows back over the size.
+      if (paginatedJobs.length > pageSize) paginatedJobs = paginatedJobs.slice(0, pageSize);
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
     // Order, per-company cap, slice and the tail append. When the tail runs this also contains its own DB read, so a
@@ -5513,14 +5536,12 @@ async function getHandler(
               // A rung page keeps the reader's own anchor: the strict walk is exactly where it was, and the rung's
               // position rides in the rung segment instead. Every cursor this route mints is signed over all four fields,
               // the rung's anchor included.
-              // A saved country admits worldwide-remote rows, and the other-countries rung has no complement for them: it
-              // reads them again from its own top. So only those rows are named, and an explicit country names none.
-              // The place rung serves them too, and a place that names no country leaves the other-countries rung with no
-              // complement (row 389). Any other rung's row is outside a filter that rung keeps, so it is not named.
-              const namesRows = !countryCodeParam && Boolean(answers.country || answers.countryCode || answers.locations?.length);
-              const gaveWay = (j: any) => tierProvenance?.get(String(j.id))?.relaxations ?? [];
-              const meetsAgain = (j: any) => gaveWay(j).length === 0 || gaveWay(j).includes("place");
-              let served = servedNames(feedCursor?.served, namesRows ? paginatedJobs.filter((j: any) => meetsAgain(j) && j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")) : []);
+              // Every row this page served is named (29 Dec 2026). It used to name only the worldwide-remote rows a
+              // saved country admits, because the other-countries rung reads those again from its own top - but a name
+              // is a promise that no later read shows that row again, and the tail now reads the names, so the whole
+              // page has to be in them. A superset is safe: it can only exclude more, and a row that was served is a
+              // row no page should show twice.
+              let served = servedNames(feedCursor?.served, paginatedJobs);
               // A held page keeps it too: its rows are above the anchor, and the names say which of them are left.
               let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
               let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);

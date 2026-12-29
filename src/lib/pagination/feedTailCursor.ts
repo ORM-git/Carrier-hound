@@ -47,10 +47,39 @@ const FEED_TAIL_TAG = "t1";
 const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
-/** The names a cursor may carry: 8 characters each, so 100 of them keep the query string under 1,000 characters. */
-export const FEED_TAIL_SERVED_MAX = 100;
-/** 200 held names, 1,600 characters. When the list is full, a page ends before the next row that it would have to name. */
-export const FEED_TAIL_HELD_MAX = 200;
+/**
+ * How many served names a cursor may carry (29 Dec 2026: 100 -> 400).
+ *
+ * The names are what stops a later read serving a row an earlier page already showed. A 25-page walk at pageSize 25
+ * serves about 600 rows, and the repeats a live signed-in walk measured were up to fourteen pages apart - so a hundred
+ * names covered only the first four pages and the rest repeated. 400 covers a 16-page walk at 25 rows a page, which is
+ * deeper than a reader scrolls; past it the oldest names fall out and a repeat becomes possible again, which is the
+ * behaviour every page had before this. A cursor that cannot carry the names never becomes an error: an absent or
+ * shorter set simply excludes less.
+ */
+export const FEED_TAIL_SERVED_MAX = 400;
+/**
+ * 600 held names, 4,800 characters. When the list is full, a page ends before the next row that it would have to name.
+ *
+ * The ceiling is measured, not picked (30 Dec 2026). Against the deployed feed, a request with a deliberately long query
+ * string was accepted at 64,000 bytes and refused at 66,000 with "Header overflow", so the deployment's limit sits
+ * between the two. 700 names in total is 5,600 characters plus the position and the signature - under a tenth of that
+ * limit, with room for every other parameter the feed sends.
+ *
+ * It was 200 because the repeats measured 73 to 207 rows behind their first service, and a set covering four pages of
+ * 25 would not reach the far end of that. 600 covers roughly twenty-four pages, which is past the measured depth with
+ * headroom.
+ */
+export const FEED_TAIL_HELD_MAX = 600;
+/**
+ * How many raw rows one recovery read below the pool asks for (30 Dec 2026).
+ *
+ * Deliberately not FEED_TAIL_HELD_MAX, and it was that by accident for one commit. The cap is how many names a cursor
+ * can carry; this is how far one read reaches, and tying them meant raising the cap tripled every recovery read on the
+ * request path without widening the reach the recovery was written against. Three rounds of 200 reach 600 raw rows
+ * below the pool's oldest row, which is the reach its comment claims.
+ */
+export const FEED_TAIL_BELOW_READ_ROWS = 200;
 const FEED_TAIL_NAMES = new RegExp(`^((?:[0-9a-f]{8}){0,${FEED_TAIL_SERVED_MAX}})(?:-((?:[0-9a-f]{8}){1,${FEED_TAIL_HELD_MAX}}))?$`);
 /** The names segment: `served`, then `-held` when there is any. Empty when there is neither. */
 export const namesSegment = (c: FeedTailCursor): string =>

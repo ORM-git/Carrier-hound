@@ -19,13 +19,16 @@ describe("row 271: the cursor names the rows the company limit held back", () =>
     // A cursor that hands on a rung carries no held names (route.ts), so nothing longer than this is ever minted.
     const all = names(FEED_TAIL_SERVED_MAX + FEED_TAIL_HELD_MAX);
     const c = { at: "2026-12-20T10:00:00.123456+00:00", id, served: all.slice(0, FEED_TAIL_SERVED_MAX), held: all.slice(FEED_TAIL_SERVED_MAX) };
-    expect([c.held.length, c.held.every((n) => n.length === 8)]).toEqual([200, true]);
+    expect([c.held.length, c.held.every((n) => n.length === 8)]).toEqual([FEED_TAIL_HELD_MAX, true]);
     const raw = await signFeedTailCursor(c, "secret");
-    expect(raw.length).toBe(2498);
+    // 98 characters of position and signature, plus 8 per name. It was 2,498 at 300 names; the ceiling moved to 700
+    // names on 30 Dec 2026 because the repeats measured 73 to 207 rows behind their first service, and the measured
+    // query-string limit on the deployment is between 64,000 and 66,000 bytes - 5,698 is far under it.
+    expect(raw.length).toBe(98 + (FEED_TAIL_SERVED_MAX + FEED_TAIL_HELD_MAX) * 8);
     expect(parseFeedTailCursor(raw)).toEqual(c);
     expect(await readFeedTailCursor(raw, "secret")).toEqual(c);
     // The last held name is under the signature too, and one name over the limit is no cursor.
-    expect(await readFeedTailCursor(raw.replace(c.held[199], "00000000"), "secret")).toBeNull();
+    expect(await readFeedTailCursor(raw.replace(c.held[FEED_TAIL_HELD_MAX - 1], "00000000"), "secret")).toBeNull();
     expect(await readFeedTailCursor(await signFeedTailCursor({ ...c, held: [...c.held, servedKey("one-more")] }, "secret"), "secret")).toBeNull();
   });
 
