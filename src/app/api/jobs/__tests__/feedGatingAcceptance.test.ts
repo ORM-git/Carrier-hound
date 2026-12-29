@@ -302,6 +302,12 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     // was read; that difference is the score pipeline's, not a public field going missing. Everything else is still
     // compared field for field below, which is what this cell is for.
     const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown", "scoreBasis", "descriptionState"];
+    // 29 Dec 2026: the category provenance trio joins the allowance. A signed-in reader's row now states where its
+    // category came from and which taxonomy cell it landed in (`categorySource`, `jobFunctionCategory`,
+    // `jobFunctionSection`); a guest row carries none of the three, because nothing is attributed to a reader who has
+    // not been classified against. That is the score pipeline's own provenance, not a public field going missing - the
+    // public fields are still compared field for field below.
+    const CATEGORY_KEYS = ["categorySource", "jobFunctionCategory", "jobFunctionSection"];
     // Owner, 16 Dec: on the recommended feed the Free reader's one open card carries identity a guest's row cannot,
     // so those keys are dropped for that row only - and the row is pinned to be exactly one and to be the open one.
     // Any Free body may carry identity on its open rows and nowhere else (owner, 19 Dec: five open per page one is the
@@ -316,7 +322,7 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     const OPEN_KEYS = ["company", "companyId", "company_id", "companyDomain", "companyLogoUrl", "logoUrl", "logo_url", "comp_masked", "applyUrl", "applyDestination"];
     for (const id of ALL) {
       const allow = openFreeIds.includes(id) ? OPEN_KEYS : [];
-      expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow]));
+      expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS, ...CATEGORY_KEYS, ...allow])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS, ...CATEGORY_KEYS, ...allow]));
       for (const k of PUBLIC) expect(p[id][k], `${route} ${id} ${k}`).toEqual(f[id][k]);
       expect(p[id].salary).toBe(f[id].salary);
     }

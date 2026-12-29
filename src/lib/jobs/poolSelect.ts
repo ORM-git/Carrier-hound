@@ -11,6 +11,9 @@
  * What a trim can and cannot take: all twenty base columns are read by the ranking path (see the test's recorded set),
  * so the list is already the scoring list. The only columns that could go are ones whose removal changes a score or a
  * card field, which is a decision, not a cleanup.
+ *
+ * The ranking path and the card share these columns. The card reads category_source before trusting
+ * a stored category for its label.
  */
 export type PoolSelectOptions = {
   /** False on the public table (no service key): it has no description, skills or company columns. */
@@ -34,7 +37,7 @@ export type PoolSelectOptions = {
 
 const BASE_COLUMNS =
   "id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type, salary_text, " +
-  "salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code, " +
+  "salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, category_source, country, country_code, " +
   // The years pair ingest fills (25 Dec 2026). NOT min/max_experience_years: those are NULL on every active row, so
   // selecting them costs transfer and answers nothing. The band filter and the card's years chip both read this pair.
   "experience_years_min, experience_years_max";
@@ -79,6 +82,8 @@ export function poolSelectColumns(options: PoolSelectOptions): string {
   // Both taxonomy columns, on EVERY service-key read (24 Dec 2026). `job_function_category` used to ride only when a
   // pick was active, written for a world where the card did not read it. It reads it now: the label chain is
   // section -> category -> nothing, and the category is the coarser half of the coverage.
+  // (29 Dec: the chain now reads the section, then a specific rules classification, then the job-function
+  // category; the shape of the argument above is unchanged.)
   //
   // These are TAXONOMY values, not the legacy `job.category`. Both columns exist and they are different vocabularies;
   // the card must never pick up the legacy one, which is the bug this replaced.
@@ -98,6 +103,8 @@ export function poolSelectColumns(options: PoolSelectOptions): string {
   // `job_function_section` is a text column on `jobs` (migration 20261220a:35). There is NO `job_function_pill`
   // column - the pill lives in `public.job_function_pill_map`, a per-title lookup table - so the row carries the
   // section only, and a row with no section prints no label rather than a guessed one.
+  // (29 Dec: the row now carries the section and its fallback fields; the rule that a missing section prints
+  // nothing rather than a guess is unchanged.)
   if (hasServiceKey && !columns.includes("job_function_section")) {
     columns += ", job_function_section";
   }

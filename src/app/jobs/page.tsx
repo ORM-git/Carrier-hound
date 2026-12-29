@@ -1,5 +1,6 @@
 "use client";
 
+import { CANONICAL_CATEGORIES, resolveCategorySlug } from "@/lib/taxonomy";
 import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { isTextFieldEventTarget } from "@/lib/dom/closestEventTarget";
@@ -280,10 +281,27 @@ function getTagColorClass(text: string): string {
  *
  * The second argument is `job.jobFunctionCategory` - the TAXONOMY column. Never `job.category`, which is the legacy
  * 23-value classifier and is the bug this replaced.
+ *
+ * 29 Dec 2026 update to the 24 Dec rule above. On /jobs?category=ai, the chip said "AI & Machine Learning"
+ * while sectionless cards said "Software/Internet/AI". Keep the section first. Only categorySource === "rules"
+ * permits a canonical name for a specific stored category before the taxonomy category. Never print the raw
+ * category. "other", unknown slugs and legacy rows keep the original fallback chain on both layouts.
  */
-function getCardLabelPills(section?: string | null, taxonomyCategory?: string | null): string[] {
+function getCardLabelPills(
+  section?: string | null,
+  taxonomyCategory?: string | null,
+  category?: string | null,
+  categorySource?: string | null,
+): string[] {
   const pick = (v?: string | null) => (typeof v === "string" ? v.trim() : "");
-  const label = pick(section) || pick(taxonomyCategory);
+  const sectionLabel = pick(section);
+  if (sectionLabel) return [sectionLabel];
+  if (categorySource === "rules" && category && category !== "other") {
+    const slug = resolveCategorySlug(category);
+    const name = CANONICAL_CATEGORIES.find((c) => c.slug === slug)?.name;
+    if (name) return [name];
+  }
+  const label = pick(taxonomyCategory);
   return label ? [label] : [];
 }
 
@@ -5612,7 +5630,7 @@ function JobsPageInner() {
                         // at once (row 10). isEarlyApplicant bounds the age itself.
                         const isRecent = Boolean(isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
-                        const companyPills = getCardLabelPills(job.jobFunctionSection, job.jobFunctionCategory);
+                        const companyPills = getCardLabelPills(job.jobFunctionSection, job.jobFunctionCategory, job.category, job.categorySource);
 
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the

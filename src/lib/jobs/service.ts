@@ -83,10 +83,15 @@ export interface LiveJob {
    */
   experience?: string | null;
   category: string;
+  /** Only a rules classification may supply the card label when the section is missing. */
+  categorySource?: string | null;
   /**
    * The taxonomy a job-function pick selected on, when one is active (24 Dec). The card prints this in place of
    * `category`, which is the old classifier: under a Healthcare pick 12 of 100 rows read other/engineering/sales and
    * the card contradicted the filter the reader had just chosen. Null on every request without a pick.
+   *
+   * 29 Dec 2026. This remains the fallback for legacy rows and "other". A signed-in recommended row can
+   * carry it without an active pick. A guest response can omit it when the taxonomy is unavailable.
    */
   jobFunctionCategory?: string | null;
   /**
@@ -100,6 +105,10 @@ export interface LiveJob {
    *
    * There is no `job_function_pill` column: the pill lives in `public.job_function_pill_map`, a per-title lookup, and
    * a feed read does not join it. So the section is the whole of what a row can say.
+   *
+   * 29 Dec 2026. A section still wins. Without one, the card may use a canonical name only for a specific
+   * rules classification, so "ai" can say "AI & Machine Learning" without trusting the old QA label.
+   * Otherwise it uses jobFunctionCategory when available.
    */
   jobFunctionSection?: string | null;
   /**
