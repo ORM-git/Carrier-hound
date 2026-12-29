@@ -851,7 +851,7 @@ export default function PricingOffer({
         fill("clock", shown.text);
         if (!bar.isConnected) {
           if (timer) clearInterval(timer);
-          timer = undefined;
+          timer = null;
           return;
         }
         bar.classList.toggle("urgent", left < 60000);
