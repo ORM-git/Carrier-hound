@@ -28,7 +28,9 @@ describe("a salary filter excludes a row whose period was only inferred", () => 
       const { q, calls } = rec();
       applySalaryMin(q, 50000, mode);
       expect(String(calls[0][1])).toBe(INFERRED_PERIOD_EXCLUSION);
-      expect(calls).toHaveLength(2);
+      // OFF emits the comparability group alone (main, 29 Dec 2026: an un-normalised floor narrows nothing);
+      // ON adds the converted floor as a second or().
+      expect(calls).toHaveLength(mode ? 2 : 1);
     }
   });
 
@@ -44,9 +46,9 @@ describe("a salary filter excludes a row whose period was only inferred", () => 
     expect(comparable({ salary_period_inferred: null })).toBe(true);
   });
 
-  it("still keeps unknown salaries inside the floor expression itself", () => {
+  it("still keeps unknown salaries inside the floor expression, in the mode that has one", () => {
     const { q, calls } = rec();
-    applySalaryMin(q, 50000, false);
+    applySalaryMin(q, 50000, true);
     expect(String(calls[1][1]).split(",")).toContain("salary_min.is.null");
   });
 });

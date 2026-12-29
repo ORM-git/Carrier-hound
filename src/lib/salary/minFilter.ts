@@ -70,12 +70,22 @@ export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string
  */
 export const INFERRED_PERIOD_EXCLUSION = "salary_period_inferred.is.null,salary_period_inferred.eq.false";
 
+/**
+ * With normalisation OFF, a floor narrows NOTHING: no row is compared, every row is kept, and the route's own
+ * `x-cm-salary-floor: unapplied` disclosure says so. This replaced a bare `salary_min >= value`, which measured an INR
+ * figure and an hourly figure against a USD-yearly number - and the first attempt at a guard excluded every row that
+ * was not already in the floor's unit, which would have taken the Indian corpus away from an Indian reader the moment
+ * they set a floor. Comparing units without converting them cannot be made correct, so the un-normalised path does not
+ * compare at all. SALARY_MIN_NORMALIZED_ENABLED is what converts, and that decision stays with the flag.
+ */
 export function applySalaryMin(query: any, minVal: number, normalized: boolean): any {
-  // Two or-groups: PostgREST ANDs successive or() calls, so the row must be comparable AND clear the floor.
+  // The comparability group is the one thing both modes share: a row whose period was only inferred is never compared.
   const comparable = query.or(INFERRED_PERIOD_EXCLUSION);
-  if (!normalized) return comparable.or(`salary_min.is.null,salary_min.gte.${minVal}`);
+  if (!normalized) return comparable;
+  // Normalised: PostgREST ANDs successive or() calls, so the row must be comparable AND clear the floor.
   return comparable.or(`salary_min.is.null,${salaryMinOrExpression(minVal)}`);
 }
+
 
 /**
  * The same comparison the query makes, for one row: is this row's STATED salary below the floor?

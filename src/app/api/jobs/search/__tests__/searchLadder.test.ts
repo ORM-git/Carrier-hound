@@ -328,7 +328,14 @@ describe("the salary floor never relaxes itself (owner, 13 Dec)", () => {
   beforeEach(() => {
     state.tables.jobs = [BELOW];
     state.tables.jobs_public = [BELOW];
+    // 29 Dec 2026, main's option-2 ruling: the floor narrows a row ONLY in the comparing mode. With
+    // SALARY_MIN_NORMALIZED_ENABLED off, applySalaryMin emits no floor clause at all, so a stated 123,456 row is
+    // served to a 500,000 floor and there is nothing left to "keep out" - the decided behaviour, pinned by
+    // continuationPool's OFF cell and by src/lib/salary/__tests__/unnormalizedFloorComparesLikeWithLike.test.ts.
+    // The claim this describe makes is about the mode that compares, so it runs in it.
+    process.env.SALARY_MIN_NORMALIZED_ENABLED = "true";
   });
+  afterAll(() => { delete process.env.SALARY_MIN_NORMALIZED_ENABLED; });
 
   it("a floor keeps a stated-below-floor row out, and the page says the floor is what is left", async () => {
     const body = await (await getGuest("salaryMin=500000&category=engineering&page=1&pageSize=10&sortBy=newest")).json();

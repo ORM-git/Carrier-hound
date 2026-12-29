@@ -239,13 +239,21 @@ describe("a salary floor survives the pool timing out", () => {
      got a page built from rows the floor then removed - a 503, or the near-empty page another lane measured on a Pro
      account carrying salaryMin=1200000. The pool applies the floor (route.ts:1234-1241) and so does the deadline
      fallback (deadlineFallback.ts:357); the cheap read was the only one of the three that did not. The fixture is
-     deliberately half below the floor and newer, so an unfiltered read is visibly wrong rather than merely short. */
-  it("serves only rows at or above the reader's floor from the cheap read", async () => {
+     deliberately half below the floor and newer, so an unfiltered read is visibly wrong rather than merely short.
+
+     29 Dec 2026, main's option-2 ruling: the floor is the CONVERTED one. With SALARY_MIN_NORMALIZED_ENABLED off,
+     applySalaryMin emits no floor clause at all, because comparing an INR figure and an hourly figure against a
+     USD-yearly number cannot be made correct, and a guard that excluded the rows it could not convert would take the
+     Indian corpus away from an Indian reader. So this describe now has one cell per mode: OFF is the decided
+     behaviour (nothing is compared, the newest below-floor rows are served) and ON is the original claim (only rows
+     at or above the floor can fill the page). The fixture's period is `yearly`, the value the column's CHECK allows;
+     it was `year`, which no branch of the ON expression matches. */
+  it("narrows nothing when normalisation is off, so the newest rows are served whatever their salary", async () => {
     const hour = 3600e3;
     const mk = (id: string, salary: number, ageHours: number) => job(id, {
       title: `Frontend Developer ${id}`,
       location: "Bengaluru, India", country_code: "IN", country: "IN",
-      salary_min: salary, salary_max: salary + 20000, currency: "USD", salary_period: "year", salary_text: `$${salary}`,
+      salary_min: salary, salary_max: salary + 20000, currency: "USD", salary_period: "yearly", salary_text: `$${salary}`,
       posted_at: new Date(base + ageHours * hour).toISOString(),
     });
     // The wrong rows outnumber the cheap read's window (pageSize 50, so range(0, 51) - 52 rows). With 40 of them the
@@ -259,16 +267,54 @@ describe("a salary floor survives the pool timing out", () => {
       jobs: rows, jobs_public: rows, subscriptions: [],
       user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
     };
-    // Past the whole request, not only past the pool's cap (row 187): a pool that answers at 4.5s is SERVED, and with
-    // it served none of these cells ever reaches the cheap read it names - the page they assert on was the pool's own
-    // answer, which carries every filter, so removing the filter from the backup read changed nothing (row 532,
-    // measured by mutation: served ids identical with the clause removed). The location cell above already waits 20s.
     state.poolDelayMs = 20000;
     try {
       const { status, body } = await call("&salaryMin=100000&salaryMinCurrency=USD");
       expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
       expect(body.jobs.length).toBeGreaterThan(0);
       const served = body.jobs.map((j: any) => j.id);
+      // The decided behaviour: every row is kept because no row was compared. 60 of the newest rows are below the
+      // floor and some of them are on the page - this is the half that reds if anyone re-adds a bare
+      // `salary_min >= value` to the un-normalised path, which is the defect this file was written to catch.
+      expect(served.filter((id: string) => id.startsWith("low-")).length, JSON.stringify(served.slice(0, 5))).toBeGreaterThan(0);
+      // OPEN, morning question (not changed tonight): the response's own disclosure - x-cm-salary-floor: unapplied -
+      // counts only rows the floor could not COMPARE (no salary, inferred period, unknown currency);
+      // salaryFloorUnapplied returns false for a stated USD salary that is merely below the floor. So this page says
+      // nothing about the floor having been ignored. "Should the salary filter say out loud that it could not compare"
+      // is the owner's call, so this cell pins the rows, not the header.
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  }, 15000);
+
+  it("serves only rows at or above the reader's floor from the cheap read, with normalisation on", async () => {
+    // The mode that converts. Set here rather than globally so the OFF cell above sees the real default.
+    process.env.SALARY_MIN_NORMALIZED_ENABLED = "true";
+    const hour = 3600e3;
+    const mk = (id: string, salary: number, ageHours: number) => job(id, {
+      title: `Frontend Developer ${id}`,
+      location: "Bengaluru, India", country_code: "IN", country: "IN",
+      salary_min: salary, salary_max: salary + 20000, currency: "USD", salary_period: "yearly", salary_text: `$${salary}`,
+      posted_at: new Date(base + ageHours * hour).toISOString(),
+    });
+    // The wrong rows outnumber the cheap read's window (pageSize 50, so range(0, 51) - 52 rows). With 40 of them the
+    // read returned 40 wrong rows and 12 right ones, the JS filter removed the 40, and the page still filled - so the
+    // cell stayed green with the floor removed from the read (row 532, measured by mutation). 60 wrong rows cannot fill
+    // that window at all, so the page can only fill if the READ asked for the floor.
+    const below = Array.from({ length: 60 }, (_, i) => mk(`low-${i}`, 50000, i + 100));     // newest, all below the floor
+    const above = Array.from({ length: 40 }, (_, i) => mk(`high-${i}`, 150000, i + 1));     // older, all above it
+    const rows = [...below, ...above];
+    state.tables = {
+      jobs: rows, jobs_public: rows, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
+    };
+    state.poolDelayMs = 20000;
+    try {
+      const { status, body } = await call("&salaryMin=100000&salaryMinCurrency=USD");
+      expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
+      expect(body.jobs.length).toBeGreaterThan(0);
+      const served = body.jobs.map((j: any) => j.id);
+      console.log("DEBUG degraded", body.degraded, "n", served.length);
       expect(served.filter((id: string) => id.startsWith("low-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
       // And the page is filled from the rows the floor admits: the read has to carry the floor for this to be possible,
       // because the newest 60 rows are all below it. This is the half that fails when the clause is removed.
@@ -276,6 +322,7 @@ describe("a salary floor survives the pool timing out", () => {
       expect(served.every((id: string) => id.startsWith("high-")), JSON.stringify(served.slice(0, 5))).toBe(true);
     } finally {
       state.poolDelayMs = 0;
+      delete process.env.SALARY_MIN_NORMALIZED_ENABLED;
     }
   }, 15000);
 });

@@ -39,13 +39,16 @@ describe("min salary normalization ($50k+ means USD per year)", () => {
 
 describe("applySalaryMin flag behavior", () => {
   const rec = () => { const calls: any[] = []; const q: any = new Proxy({}, { get: (_t, k) => (...a: any[]) => { calls.push([k, ...a]); return q; } }); return { q, calls }; };
-  it("OFF: the comparability group plus one or() that keeps unknown salaries and applies the floor", () => {
+  // This cell has now changed twice, and the history is the point. It first asserted a bare `salary_min.gte.50000` on
+  // the OFF path - that assertion WAS the defect (Codex review, 29 Dec 2026, verified). It then asserted a guarded
+  // clause, which excluded every row outside the floor's unit and would have taken the Indian corpus from an Indian
+  // reader with a floor. The behaviour main settled on: with normalisation off a floor narrows nothing, so the OFF
+  // path emits the comparability group and no floor clause at all. The row-level cells in
+  // unnormalizedFloorComparesLikeWithLike.test.ts are what fail if a comparison comes back.
+  it("OFF: the comparability group alone, because an un-normalised floor narrows nothing", () => {
     const { q, calls } = rec();
     applySalaryMin(q, 50000, false);
-    expect(calls).toEqual([
-      ["or", "salary_period_inferred.is.null,salary_period_inferred.eq.false"],
-      ["or", "salary_min.is.null,salary_min.gte.50000"],
-    ]);
+    expect(calls).toEqual([["or", "salary_period_inferred.is.null,salary_period_inferred.eq.false"]]);
   });
   it("ON: the same comparability group plus the converted branches", () => {
     const { q, calls } = rec();
@@ -55,18 +58,21 @@ describe("applySalaryMin flag behavior", () => {
   });
   // Both directions, because only the pair proves the filter still filters: a null salary is unknown, not too low,
   // and a stated salary below the floor must still be excluded.
+  // Main's decision, 29 Dec 2026: with normalisation OFF a floor narrows nothing, so the OFF path emits no floor
+  // clause and a row with no salary is returned because every row is. The null branch is still what keeps such a row
+  // in the NORMALISED mode, which is where it can be compared.
   it("a job with no salary recorded is returned by a minSalary filter", () => {
-    const { q, calls } = rec();
-    applySalaryMin(q, 50000, false);
-    const expr = String(calls[1][1]);
-    expect(expr.split(",")).toContain("salary_min.is.null");
+    const off = rec();
+    applySalaryMin(off.q, 50000, false);
+    expect(off.calls.map((c) => String(c[1])).join(" ")).not.toContain("salary_min.gte.");
     const normalized = rec();
     applySalaryMin(normalized.q, 50000, true);
     expect(String(normalized.calls[1][1]).split(",")).toContain("salary_min.is.null");
   });
-  it("a job whose salary is stated but below the floor is still excluded", () => {
+  it("a job whose salary is stated but below the floor is still excluded, in the mode that compares", () => {
     const { q, calls } = rec();
-    applySalaryMin(q, 50000, false);
+    // ON: the only mode that compares a stated salary against the floor. OFF narrows nothing by decision.
+    applySalaryMin(q, 50000, true);
     const expr = String(calls[1][1]);
     const floor = Number(expr.match(/salary_min\.gte\.(\d+)/)![1]);
     expect(floor).toBe(50000);

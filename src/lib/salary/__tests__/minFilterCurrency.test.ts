@@ -91,7 +91,9 @@ describe("the same numeric target in two currencies selects different rows", () 
 });
 
 describe("applySalaryMin keeps its two modes", () => {
-  it("passes the converted threshold through in both modes", () => {
+  // Main, 29 Dec 2026: the converted threshold belongs to the mode that compares. With normalisation OFF the floor
+  // narrows nothing, so emitting a converted number there is the bug this cell used to pin.
+  it("passes the converted threshold through in the mode that compares", () => {
     const calls: any[] = [];
     const query: any = {
       not: () => query,
@@ -105,14 +107,15 @@ describe("applySalaryMin keeps its two modes", () => {
       },
     };
     applySalaryMin(query, salaryMinToUsdYearly(2_000_000, "INR"), false);
-    // calls[0] is the comparability group; the floor expression is the second or().
+    // OFF: the comparability group only. No converted floor is emitted at all.
+    expect(calls).toHaveLength(1);
     expect(calls[0][0]).toBe("or");
     expect(String(calls[0][1])).toContain("salary_period_inferred");
-    const raw = String(calls[1][1]);
+    expect(String(calls[0][1])).not.toContain("salary_min.gte.");
+    applySalaryMin(query, salaryMinToUsdYearly(2_000_000, "INR"), true);
+    // ON: comparability group, then the floor with unknown salaries kept and the converted INR threshold.
+    const raw = String(calls[2][1]);
     expect(raw).toContain("salary_min.is.null"); // unknown salaries are kept, not excluded
     expect(Number(raw.match(/salary_min\.gte\.([\d.]+)/)![1])).toBeCloseTo(23809.52, 1);
-    applySalaryMin(query, salaryMinToUsdYearly(2_000_000, "INR"), true);
-    expect(String(calls[3][1])).toContain("salary_min.is.null");
-    expect(String(calls[3][1])).toContain("salary_min.gte.2000000");
   });
 });
