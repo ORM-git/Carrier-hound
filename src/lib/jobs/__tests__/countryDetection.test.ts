@@ -78,3 +78,29 @@ describe("the ambiguity classes stay null", () => {
     expect(detectCountryCode("Hybrid")).toBeNull();
   });
 });
+
+/**
+ * A missing location is not a worldwide-remote one (29 Dec 2026).
+ *
+ * `'unspecified'` sat in REMOTE_ANYWHERE_LOCATIONS, so a board that gave no location at all resolved to the sentinel
+ * code - the same value a board that said "Remote / Worldwide / EMEA" gets. The sentinel is a real code: it passes
+ * every guard and matches every country filter, so a row whose board said nothing was treated as worldwide-remote.
+ * Measured on the live API with eligibility off: 33 of 75 rows on an India search were the sentinel, 16 of them
+ * on-site, and of 11,037 on-site sentinel rows only 166 carried any country or city signal.
+ *
+ * Both directions are asserted. The first is the fix; the second is the one a careless edit breaks, because the
+ * owner's rule (9 Dec) is that a bare remote or region-only location IS remote-anywhere and keeps the sentinel.
+ */
+describe("a location the board never gave is not remote-anywhere", () => {
+  it("no longer claims the sentinel for 'unspecified'", () => {
+    expect(detectCountryCode("unspecified")).toBeNull();
+    expect(detectCountryCode("Unspecified")).toBeNull();
+    expect(detectCountryCode("  unspecified  ")).toBeNull();
+  });
+
+  it("still claims it for a board that says remote, worldwide or a region", () => {
+    for (const location of ["Remote", "Worldwide", "EMEA", "Anywhere", "Work from anywhere", "Global"]) {
+      expect(detectCountryCode(location), `${location} must keep the sentinel`).toBe("XX");
+    }
+  });
+});

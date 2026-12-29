@@ -1018,7 +1018,13 @@ export function detectCountryCode(
     // Spelled wrong by the source: observed on a rippling board on 21 Dec, where the label was "Wordwide" and the
     // row stored no country at all. A misspelling is not ambiguity, so it resolves the way the word it means does.
     'wordwide',
-    'distributed', 'all regions', 'multiple locations', 'various locations', 'location tbd', 'tbd', 'unspecified',
+    // 'unspecified' is deliberately NOT here (29 Dec 2026). A board that gave no location at all was being
+    // resolved as remote-anywhere, so the sentinel - a real code that passes every guard and matches every country
+    // filter - stood for two opposite things: "Remote / Worldwide / EMEA" and "the board told us nothing". A missing
+    // location is what the NULL country means, so it resolves to null now. Removing this member moves those rows out
+    // of the sentinel arm of the country filter: the sentinel count falls and the null-country count rises by the
+    // same rows. That is the trade - a missing location is not a worldwide one.
+    'distributed', 'all regions', 'multiple locations', 'various locations', 'location tbd', 'tbd',
     'emea', 'apac', 'latam', 'americas', 'europe', 'eu', 'european union', 'north america', 'asia', 'africa',
     'middle east',
   ]);
