@@ -55,12 +55,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 1.0,
     },
     {
-      url: `${baseUrl}/worldwide`,
-      lastModified: lastContentChange(["src/app/worldwide"]),
-      changeFrequency: "daily",
-      priority: 0.8,
-    },
-    {
       url: `${baseUrl}/pricing`,
       lastModified: lastContentChange(["src/app/pricing"]),
       changeFrequency: "weekly",

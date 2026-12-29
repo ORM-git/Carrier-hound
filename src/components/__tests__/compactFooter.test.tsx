@@ -20,7 +20,6 @@ describe('public footer', () => {
     expect(screen.queryByRole('heading', { name: 'Legal' })).toBeNull();
     const links: Array<[string, string]> = [
       ['Live Job Search', '/jobs'],
-      ['Worldwide Remote', '/worldwide'],
       ['Pricing & Plans', '/pricing'],
       ['Log In', '/login'],
       ['Get Started', '/signup?next=%2Fjobs'],

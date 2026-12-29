@@ -39,7 +39,6 @@ const SUITE_CLASSIFICATIONS = Object.freeze({
   "scripts/test-radar-concurrency.ts": "offline",
   "scripts/test-account-delete-parallel.ts": "offline",
   "scripts/test-rate-limits.ts": "offline",
-  "scripts/test-worldwide-view.ts": "offline",
   "scripts/test-domain-resolution.ts": "offline",
   "scripts/test-env-guards.ts": "offline",
   "scripts/test-sentry-config.ts": "offline",

@@ -152,7 +152,6 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-account-export.ts", command: "npx tsx scripts/test-account-export.ts", classification: "offline" },
   { name: "scripts/test-rate-limits.ts", command: "npx tsx scripts/test-rate-limits.ts", classification: "offline" },
   { name: "scripts/test-route-budget.ts", command: "npx tsx scripts/test-route-budget.ts", classification: "offline" },
-  { name: "scripts/test-worldwide-view.ts", command: "npx tsx scripts/test-worldwide-view.ts", classification: "offline" },
   { name: "scripts/test-domain-resolution.ts", command: "npx tsx scripts/test-domain-resolution.ts", classification: "offline" },
   { name: "scripts/test-env-guards.ts", command: "npx tsx scripts/test-env-guards.ts", classification: "offline" },
   { name: "scripts/test-sentry-config.ts", command: "npx tsx scripts/test-sentry-config.ts", classification: "offline" },

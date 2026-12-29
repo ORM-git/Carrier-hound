@@ -170,6 +170,18 @@ export function retiredResourcesPathRedirect(pathname: string): "/jobs" | null {
   return null;
 }
 
+/**
+ * Destination for a retired /worldwide link, or null when the path is not one. The worldwide directory - the
+ * company list at /worldwide - was removed on the owner's call, 29 Dec 07:03 ("Ye wala page hatao"). Old links,
+ * shares and search results still point into it, so every /worldwide path goes to the feed instead of a 404,
+ * exactly as the /remote section does. A .html alias is not redirected here, for the same reason the /jobs rule
+ * leaves it alone: it is an alias of a route and is gated as that route.
+ */
+export function retiredWorldwidePathRedirect(pathname: string): "/jobs" | null {
+  if (pathname === "/worldwide" || pathname.startsWith("/worldwide/")) return "/jobs";
+  return null;
+}
+
 export function isGatedHtmlAlias(pathname: string): boolean {
   const canonical = canonicalRoutePath(pathname);
   if (canonical === pathname) return false;
@@ -731,6 +743,15 @@ async function middlewareImpl(request: NextRequest) {
     : retiredResourcesPathRedirect(pathname.toLowerCase());
   if (retiredResourcesPath) {
     return NextResponse.redirect(new URL(`${retiredResourcesPath}${search}`, request.url), 301);
+  }
+
+  // 1a-quater. The retired worldwide directory: /worldwide and anything under it are gone, so an old link lands
+  // on the feed rather than a 404 (owner, 29 Dec 2026: "Ye wala page hatao").
+  const retiredWorldwidePath = pathname.toLowerCase().endsWith(".html")
+    ? null
+    : retiredWorldwidePathRedirect(pathname.toLowerCase());
+  if (retiredWorldwidePath) {
+    return NextResponse.redirect(new URL(`${retiredWorldwidePath}${search}`, request.url), 301);
   }
 
   // 1b. CSRF same-origin barrier (Backend sheet rank 60): reject mutating
