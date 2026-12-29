@@ -236,22 +236,10 @@ export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
     reason: "10ms post-unmount focus restore inside useEffect cleanup after body scroll unlock",
   },
   {
-    file: "src/components/resume/CoverLetterModal.tsx",
-    kind: "timeout",
-    snippetMatch: "setCopied(false)",
-    reason: "Transient 2s copy-button badge reset inside click handler (separate from effect cleanup)",
-  },
-  {
     file: "src/components/resume/ResumeUploadAndConfirm.tsx",
     kind: "timeout",
     snippetMatch: "setIsSaved(false)",
     reason: "Transient 4s save-badge reset inside submit handler",
-  },
-  {
-    file: "src/components/resume/TailorResumeModal.tsx",
-    kind: "timeout",
-    snippetMatch: "setCopied(false)",
-    reason: "Transient 2s copy-button badge reset inside click handler (separate from effect cleanup)",
   },
 ];
 

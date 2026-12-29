@@ -56,7 +56,7 @@
 - **Coverage**:
   1. `getIndefiniteArticle` grammar resolution ("an Intern", "a Software Engineer").
   2. Cover letter duty grounding: role duties are strictly grounded in candidate profile; duty sentence omitted when profile role lacks duties.
-  3. `CoverLetterModal`: neutral notice (`data-testid="cover-letter-ai-notice"`) displayed on failure; verified facts badge preserved.
+  3. `CoverLetterModal` (deleted 29 Dec 2026 with its last entry points): its neutral-notice and badge checks were removed with the component. The sanitizer it relied on is still asserted by `scripts/test-ai-fallback-and-cover-letter.ts`.
   4. User-facing sanitization: `GROQ_API_KEY` leak neutralization replaces any error message containing secrets with `"AI is temporarily unavailable. Your verified rules-based version is ready."`
   5. Server-side logging integrity preserved in `serviceHandler.ts`.
 - **Limitation**: Live LLM generation is **NOT TESTED**: this task had no `GROQ_API_KEY`, and whether one is configured in production is **not verified**.

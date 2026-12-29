@@ -4,8 +4,10 @@
 // answer saw "Unlock AI Resume Tailoring" and a /pricing CTA.
 //
 // 29 Dec 2026: the card's two tailoring buttons were removed, so the component can no longer open that modal at all
-// and the forwarding path those cells observed is unreachable. The paywall property itself is asserted in
-// topTenRealChildren.test.tsx, which renders the modal directly. This file now pins the removal.
+// and the forwarding path those cells observed is unreachable. Later the same day the modal itself was DELETED with
+// its last entry points, so nothing can render that paywall anywhere; topTenRealChildren.test.tsx's modal cases went
+// with it, and scripts/test-free-paywall-ai-gating.ts asserts both component files are absent. This file pins the
+// removal.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";

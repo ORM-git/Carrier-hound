@@ -300,22 +300,11 @@ async function runCoverLetterCacheVersioningSuite() {
   const freshValidation = validateCoverLetter(validRead!.fullText, marketingCandidate, jobListing);
   assert.strictEqual(freshValidation.valid, true);
 
-  // Static code inspection: ensure CoverLetterModal.tsx contains zero `isValidated ?? true`
-  const modalSource = fs.readFileSync(
-    path.resolve(__dirname, "../src/components/resume/CoverLetterModal.tsx"),
-    "utf-8"
-  );
-  assert.strictEqual(
-    modalSource.includes("cached.isValidated ?? true"),
-    false,
-    "CoverLetterModal.tsx MUST NOT contain 'cached.isValidated ?? true'"
-  );
-  assert.strictEqual(
-    modalSource.includes("remote.isValidated ?? true"),
-    false,
-    "CoverLetterModal.tsx MUST NOT contain 'remote.isValidated ?? true'"
-  );
-  console.log("  -> [PASS-LOCAL] Version-current cache served; verified zero '?? true' fallbacks in modal.");
+  // The two static checks on CoverLetterModal.tsx are gone with the component (29 Dec 2026, deleted with its last
+  // entry points). What they guarded - a stored letter being treated as validated when the flag is absent - is still
+  // guarded where it lives: the cache round trip above, and TEST E below, which refuses an export on a failed
+  // validation through the same library the remaining surfaces use.
+  console.log("  -> [PASS-LOCAL] Version-current cache served; modal static checks retired with the component.");
 
   // ----------------------------------------------------------------------------
   // TEST E: Export (PDF, TXT, DOC, Copy) blocked when text fails validation

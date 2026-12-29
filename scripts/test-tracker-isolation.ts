@@ -432,7 +432,9 @@ async function runIsolationSuite() {
   // Auth switch occurs before the async operation resolves (User A logs out, User B logs in)
   activeSessionOwner = userB_UUID;
 
-  // Guard execution simulation (matches TailorResumeModal handleGenerateAi logic):
+  // The guard the deleted TailorResumeModal used to apply, kept here as the LIBRARY's contract rather than the
+  // component's: this is the only place the scoped tailored-resume key is asserted, so the assertions below still
+  // test something real even though the component that motivated them is gone (29 Dec 2026).
   const shouldSaveResult = (capturedOwner: string | null, currentOwner: string | null) => {
     return capturedOwner === currentOwner;
   };
@@ -460,7 +462,9 @@ async function runIsolationSuite() {
   const stalePropUserId = userA_UUID;
   const currentVerifiedSessionUserId = userB_UUID;
 
-  // Function simulating TailorResumeModal's owner resolution logic (zero fallback to prop)
+  // Owner resolution as the library requires it (zero fallback to a stale prop). TailorResumeModal implemented this
+  // and is deleted; the rule it encoded is still the contract the scoped key depends on, and this is where it is
+  // asserted.
   const resolveOwner = (sessionUserId: string | null, propUserId?: string | null): string | null => {
     // Verified session ALWAYS takes precedence; a null/failed session never resurrects an old prop
     return sessionUserId ?? (propUserId === "guest" ? "guest" : null);

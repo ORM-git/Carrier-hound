@@ -173,32 +173,13 @@ async function main() {
   }
 
   // ============================================================================
-  // TEST 3: Neutral notice on AI enhance failure in CoverLetterModal.tsx
+  // TEST 3: removed 29 Dec 2026
   // ============================================================================
-  console.log("TEST 3: CoverLetterModal neutral notice & badge retention...");
-
-  const coverModalPath = path.resolve(process.cwd(), "src/components/resume/CoverLetterModal.tsx");
-  const coverModalCode = fs.readFileSync(coverModalPath, "utf-8");
-
-  // Must have data-testid="cover-letter-ai-notice"
-  if (!coverModalCode.includes('data-testid="cover-letter-ai-notice"')) {
-    failures.push("CoverLetterModal missing data-testid='cover-letter-ai-notice' for AI failure notice");
-  }
-
-  // Must have small neutral styling: bg-slate-50 border-slate-200 text-slate-700 text-xs
-  if (!coverModalCode.includes("bg-slate-50") || !coverModalCode.includes("text-slate-700")) {
-    failures.push("CoverLetterModal notice does not use small neutral slate styling");
-  }
-
-  // Must retain "Grounded in verified facts" badge
-  if (!coverModalCode.includes("Grounded in verified facts")) {
-    failures.push("CoverLetterModal missing 'Grounded in verified facts' badge text");
-  }
-
-  // Must manage aiNotice state
-  if (!coverModalCode.includes("aiNotice") || !coverModalCode.includes("setAiNotice")) {
-    failures.push("CoverLetterModal does not manage aiNotice state");
-  }
+  // It read CoverLetterModal.tsx and asserted its AI-failure notice, its badge text and its aiNotice state. The
+  // component is DELETED (its last entry points went with #4121), so the subject is gone, not the concern: the
+  // sanitizer below is what keeps a raw provider error out of a reader's face, and it is still asserted here on the
+  // library that the remaining surfaces use. A reintroduced modal fails scripts/test-free-paywall-ai-gating.ts, which
+  // now asserts both component files are absent.
 
   // ============================================================================
   // TEST 4: Leak neutralization - sanitizeUserFacingAiError
@@ -243,19 +224,10 @@ async function main() {
   // ============================================================================
   console.log("TEST 5: UI component inspection for GROQ_API_KEY leaks...");
 
-  const tailorModalPath = path.resolve(process.cwd(), "src/components/resume/TailorResumeModal.tsx");
-  const tailorModalCode = fs.readFileSync(tailorModalPath, "utf-8");
-
+  // TailorResumeModal is deleted (29 Dec 2026) with its last entry points; the WhyMatchPanel half of this check is
+  // the live surface and is unchanged.
   const whyMatchPath = path.resolve(process.cwd(), "src/components/dashboard/WhyMatchPanel.tsx");
   const whyMatchCode = fs.readFileSync(whyMatchPath, "utf-8");
-
-  // Check TailorResumeModal for sanitization
-  if (!tailorModalCode.includes("sanitizeUserFacingAiError")) {
-    failures.push("TailorResumeModal.tsx does not call sanitizeUserFacingAiError on error messages");
-  }
-  if (!tailorModalCode.includes("GENERIC_AI_UNAVAILABLE_MESSAGE")) {
-    failures.push("TailorResumeModal.tsx does not reference GENERIC_AI_UNAVAILABLE_MESSAGE");
-  }
 
   // Check WhyMatchPanel for sanitization
   if (!whyMatchCode.includes("sanitizeUserFacingAiError")) {
@@ -265,10 +237,7 @@ async function main() {
     failures.push("WhyMatchPanel.tsx does not reference GENERIC_AI_UNAVAILABLE_MESSAGE");
   }
 
-  // Verify that neither UI component hardcodes GROQ_API_KEY in its code
-  if (tailorModalCode.includes("GROQ_API_KEY")) {
-    failures.push("TailorResumeModal.tsx contains direct reference to GROQ_API_KEY");
-  }
+  // Verify the remaining UI component does not hardcode GROQ_API_KEY in its code
   if (whyMatchCode.includes("GROQ_API_KEY")) {
     failures.push("WhyMatchPanel.tsx contains direct reference to GROQ_API_KEY");
   }

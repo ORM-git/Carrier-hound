@@ -86,7 +86,7 @@ Entries allowlisted in `scripts/test-lifecycle-cleanup.ts` (`LIFECYCLE_ALLOWLIST
 
 9. **`src/lib/jobs/poolArmHedge.ts`** (`setTimeout(() => { ... args.readFastArm() ... })`): the hedged pool arm arms one timer inside a Promise executor and clears it in the `finally()` of the same `Promise.race` it guards, so it is cleared on every outcome - the hedged answer, the primary answer, a rejection, or an abandoned request. The scanner pairs clears by same-scope AST text and does not follow a clear that sits in a `.finally()` callback, hence the entry.
 
-5. **Transient imperative UX / focus-restore `setTimeout` calls:** Event-triggered one-shot timers with no recurring loop: `src/app/onboarding/page.tsx` (`router.push(next)` 400ms redirect after save), `src/components/onboarding/CountryPickerModal.tsx` & `src/components/onboarding/JobFunctionBottomSheet.tsx` (50ms post-unmount focus restore to opener element), `src/components/jobs/JobDetailView.tsx` (2.5s copy feedback), `src/components/profile/ProfileDrawers.tsx` (`previousActive.focus()` 10ms post-unmount focus restore inside `useEffect` cleanup), `src/components/resume/CoverLetterModal.tsx` & `src/components/resume/TailorResumeModal.tsx` (`setCopied(false)` inside click handlers, separate from their `useEffect` cleanups), and `src/components/resume/ResumeUploadAndConfirm.tsx` (`setIsSaved(false)`).
+5. **Transient imperative UX / focus-restore `setTimeout` calls:** Event-triggered one-shot timers with no recurring loop: `src/app/onboarding/page.tsx` (`router.push(next)` 400ms redirect after save), `src/components/onboarding/CountryPickerModal.tsx` & `src/components/onboarding/JobFunctionBottomSheet.tsx` (50ms post-unmount focus restore to opener element), `src/components/jobs/JobDetailView.tsx` (2.5s copy feedback), `src/components/profile/ProfileDrawers.tsx` (`previousActive.focus()` 10ms post-unmount focus restore inside `useEffect` cleanup), and `src/components/resume/ResumeUploadAndConfirm.tsx` (`setIsSaved(false)`).
 
 ---
 
@@ -126,9 +126,7 @@ Entries allowlisted in `scripts/test-lifecycle-cleanup.ts` (`LIFECYCLE_ALLOWLIST
 | `src/components/monitoring/GlobalErrorReporter.tsx` | `window.addEventListener("error", "unhandledrejection")` | `window.removeEventListener` (both, PR #447 verified) | CLEAN |
 | `src/components/profile/ProfileDrawers.tsx` | Focus `window.setTimeout`; `window.addEventListener("keydown")` | `window.clearTimeout`; `window.removeEventListener` | CLEAN |
 | `src/components/radar/cmGlobe/bootDeadline.ts` | Boot quiet timer (8s) and boot abort timer (60s) | `clearTimeout` through the `stop()` that `startBootDeadline` returns, called on the first frame and in the effect teardown | ALLOWLISTED (canceller returned and stored) |
-| `src/components/resume/CoverLetterModal.tsx` | `window.addEventListener("careermonke_auth_updated")`; `onAuthStateChange`; 2s copy `setTimeout` | `window.removeEventListener`; `authListener?.unsubscribe()` | CLEAN |
 | `src/components/resume/ResumeUploadAndConfirm.tsx` | 4s save-badge `setTimeout` in submit handler | Transient submit-triggered UX reset | CLEAN |
-| `src/components/resume/TailorResumeModal.tsx` | `window.addEventListener("careermonke_auth_updated")`; `onAuthStateChange`; 2s copy `setTimeout` | `window.removeEventListener`; `authListener?.unsubscribe()` | CLEAN |
 | `src/components/shell/AppIconRail.tsx` | `window.addEventListener("careermonke_detail_open")` | `window.removeEventListener` | CLEAN |
 | `src/components/shell/AppTopBar.tsx` | `window.addEventListener("keydown")` | `window.removeEventListener` | CLEAN |
 | `src/components/shell/LoggedInAppShell.tsx` | `window.addEventListener("storage")` | `window.removeEventListener` | CLEAN |
