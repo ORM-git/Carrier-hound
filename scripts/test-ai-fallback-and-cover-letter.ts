@@ -173,31 +173,18 @@ async function main() {
   }
 
   // ============================================================================
-  // TEST 3: Neutral notice on AI enhance failure in CoverLetterModal.tsx
+  // TEST 3: the tailoring modals are gone, and stay gone
   // ============================================================================
-  console.log("TEST 3: CoverLetterModal neutral notice & badge retention...");
-
-  const coverModalPath = path.resolve(process.cwd(), "src/components/resume/CoverLetterModal.tsx");
-  const coverModalCode = fs.readFileSync(coverModalPath, "utf-8");
-
-  // Must have data-testid="cover-letter-ai-notice"
-  if (!coverModalCode.includes('data-testid="cover-letter-ai-notice"')) {
-    failures.push("CoverLetterModal missing data-testid='cover-letter-ai-notice' for AI failure notice");
-  }
-
-  // Must have small neutral styling: bg-slate-50 border-slate-200 text-slate-700 text-xs
-  if (!coverModalCode.includes("bg-slate-50") || !coverModalCode.includes("text-slate-700")) {
-    failures.push("CoverLetterModal notice does not use small neutral slate styling");
-  }
-
-  // Must retain "Grounded in verified facts" badge
-  if (!coverModalCode.includes("Grounded in verified facts")) {
-    failures.push("CoverLetterModal missing 'Grounded in verified facts' badge text");
-  }
-
-  // Must manage aiNotice state
-  if (!coverModalCode.includes("aiNotice") || !coverModalCode.includes("setAiNotice")) {
-    failures.push("CoverLetterModal does not manage aiNotice state");
+  // 29 Dec 2026: the owner's rule is that AI tailoring and tailored cover letters appear nowhere on the site, any page,
+  // any plan. CoverLetterModal had no importer left, so it was deleted; this used to inspect its notice testid, its
+  // slate styling and its "Grounded in verified facts" badge, and those assertions died with the file. What replaces
+  // them is the only thing still worth asserting: the file must not come back.
+  console.log("TEST 3: the tailored-cover-letter modal stays deleted...");
+  {
+    const coverModalPath = path.resolve(process.cwd(), "src/components/resume/CoverLetterModal.tsx");
+    if (fs.existsSync(coverModalPath)) {
+      failures.push("CoverLetterModal.tsx is back; AI tailoring must appear nowhere on the site");
+    }
   }
 
   // ============================================================================
@@ -243,19 +230,15 @@ async function main() {
   // ============================================================================
   console.log("TEST 5: UI component inspection for GROQ_API_KEY leaks...");
 
+  // TailorResumeModal was deleted on 29 Dec 2026 with the tailoring feature (no importer left), so the two
+  // assertions that read its source are gone with it; the file's absence is asserted in TEST 3's neighbour below.
   const tailorModalPath = path.resolve(process.cwd(), "src/components/resume/TailorResumeModal.tsx");
-  const tailorModalCode = fs.readFileSync(tailorModalPath, "utf-8");
+  if (fs.existsSync(tailorModalPath)) {
+    failures.push("TailorResumeModal.tsx is back; AI tailoring must appear nowhere on the site");
+  }
 
   const whyMatchPath = path.resolve(process.cwd(), "src/components/dashboard/WhyMatchPanel.tsx");
   const whyMatchCode = fs.readFileSync(whyMatchPath, "utf-8");
-
-  // Check TailorResumeModal for sanitization
-  if (!tailorModalCode.includes("sanitizeUserFacingAiError")) {
-    failures.push("TailorResumeModal.tsx does not call sanitizeUserFacingAiError on error messages");
-  }
-  if (!tailorModalCode.includes("GENERIC_AI_UNAVAILABLE_MESSAGE")) {
-    failures.push("TailorResumeModal.tsx does not reference GENERIC_AI_UNAVAILABLE_MESSAGE");
-  }
 
   // Check WhyMatchPanel for sanitization
   if (!whyMatchCode.includes("sanitizeUserFacingAiError")) {
@@ -265,10 +248,7 @@ async function main() {
     failures.push("WhyMatchPanel.tsx does not reference GENERIC_AI_UNAVAILABLE_MESSAGE");
   }
 
-  // Verify that neither UI component hardcodes GROQ_API_KEY in its code
-  if (tailorModalCode.includes("GROQ_API_KEY")) {
-    failures.push("TailorResumeModal.tsx contains direct reference to GROQ_API_KEY");
-  }
+  // Verify the remaining UI component does not hardcode GROQ_API_KEY in its code
   if (whyMatchCode.includes("GROQ_API_KEY")) {
     failures.push("WhyMatchPanel.tsx contains direct reference to GROQ_API_KEY");
   }

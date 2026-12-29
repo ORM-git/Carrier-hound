@@ -25,7 +25,6 @@ vi.mock("@/lib/api/stats", () => ({ useLiveStats: () => ({ totalJobs: 852 }) }))
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
 import TopTenCompatibleJobs from "../TopTenCompatibleJobs";
-import TailorResumeModal from "@/components/resume/TailorResumeModal";
 
 const diagnostics = {
   score: 82,
@@ -111,21 +110,7 @@ describe("the panel's own chrome while the plan is unknown", () => {
   });
 });
 
-describe("the tailoring modal on its own read", () => {
-  it("a non-definitive read renders the skeleton, not the paywall", async () => {
-    billing.getProAccessStatus.mockResolvedValue({ isPro: false, isDefinitive: false, status: "unknown" });
-    render(
-      <TailorResumeModal open onOpenChange={() => {}} candidate={candidate} job={job as any} userId="u-1" />
-    );
-    await waitFor(() => expect(screen.queryByText("Unlock AI Resume Tailoring")).toBeNull());
-    expect(screen.queryByText("Unlock AI tailoring")).toBeNull();
-  });
-
-  it("a definitive Free read still renders the paywall", async () => {
-    billing.getProAccessStatus.mockResolvedValue({ isPro: false, isDefinitive: true, status: "none" });
-    render(
-      <TailorResumeModal open onOpenChange={() => {}} candidate={candidate} job={job as any} userId="u-1" />
-    );
-    await waitFor(() => expect(screen.getByText("Unlock AI Resume Tailoring")).toBeTruthy());
-  });
-});
+// 29 Dec 2026: the two cells that mounted TailorResumeModal are gone with the component. The owner's rule is that AI
+// tailoring and tailored cover letters appear nowhere on the site, so the modal had no importer left and was deleted;
+// the card that used to open it is still guarded by the "does not render it" assertion in
+// scripts/test-free-paywall-ai-gating.ts, which now also fails if the file comes back.

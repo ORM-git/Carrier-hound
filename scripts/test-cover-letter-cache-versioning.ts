@@ -300,22 +300,12 @@ async function runCoverLetterCacheVersioningSuite() {
   const freshValidation = validateCoverLetter(validRead!.fullText, marketingCandidate, jobListing);
   assert.strictEqual(freshValidation.valid, true);
 
-  // Static code inspection: ensure CoverLetterModal.tsx contains zero `isValidated ?? true`
-  const modalSource = fs.readFileSync(
-    path.resolve(__dirname, "../src/components/resume/CoverLetterModal.tsx"),
-    "utf-8"
-  );
-  assert.strictEqual(
-    modalSource.includes("cached.isValidated ?? true"),
-    false,
-    "CoverLetterModal.tsx MUST NOT contain 'cached.isValidated ?? true'"
-  );
-  assert.strictEqual(
-    modalSource.includes("remote.isValidated ?? true"),
-    false,
-    "CoverLetterModal.tsx MUST NOT contain 'remote.isValidated ?? true'"
-  );
-  console.log("  -> [PASS-LOCAL] Version-current cache served; verified zero '?? true' fallbacks in modal.");
+  // 29 Dec 2026: CoverLetterModal.tsx had no importer left and was deleted with the tailoring feature (owner's rule:
+  // AI tailoring and tailored cover letters appear nowhere on the site). The two "?? true" assertions died with the
+  // file; the guard that survives is that it must not come back, because a restored modal would restore the fallback.
+  const modalPath = path.resolve(__dirname, "../src/components/resume/CoverLetterModal.tsx");
+  assert.strictEqual(fs.existsSync(modalPath), false, "CoverLetterModal.tsx is back; AI tailoring must appear nowhere on the site");
+  console.log("  -> [PASS-LOCAL] Version-current cache served; the deleted cover-letter modal has not come back.");
 
   // ----------------------------------------------------------------------------
   // TEST E: Export (PDF, TXT, DOC, Copy) blocked when text fails validation
