@@ -6,7 +6,7 @@ import { PREPAID_PRICE_SUMMARY } from "@/config/plans";
 
 export const metadata = {
   title: "Terms and Conditions | Career Monke",
-  description: "Terms and conditions of service for Career Monke job discovery and AI resume tailoring platform.",
+  description: "Terms and conditions of service for the Career Monke job discovery platform.",
   alternates: {
     canonical: "https://careermonke.com/terms-and-conditions",
   },
