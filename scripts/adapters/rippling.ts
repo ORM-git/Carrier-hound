@@ -179,7 +179,7 @@ export class RipplingAdapter implements SourceAdapter {
     const publishTruncation = (index: number) => {
       if (!ctx) return;
       ctx.report = {
-        pages: [...pageLog, { index, status: 'error', httpStatus: null, jobsReturned: 0 }],
+        pages: [...pageLog, { index, status: 'error', httpStatus: null, jobsReturned: 0, error: 'page cap reached with a full page in hand: the board answered, the walk stopped' }],
         reportedTotal,
       };
     };

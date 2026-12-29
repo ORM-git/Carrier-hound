@@ -126,7 +126,7 @@ export class LeverAdapter implements SourceAdapter {
       // walk with a full page in hand, and that truncation must reach the run record instead of vanishing.
       if (ctx) {
         ctx.report = {
-          pages: [...pageLog, { index: pageCount, status: 'error', httpStatus: null, jobsReturned: 0 }],
+          pages: [...pageLog, { index: pageCount, status: 'error', httpStatus: null, jobsReturned: 0, error: `page cap reached at ${ceiling} with a full page in hand: the board answered, the walk stopped` }],
           reportedTotal: null,
         };
       }

@@ -78,15 +78,16 @@ export class EightfoldAdapter implements SourceAdapter {
       const url = `https://${host}/api/pcsx/search?domain=${encodeURIComponent(domain)}&query=&start=${all.length}&num=${PAGE}`;
       const data = await politeFetchJson<{ status?: number; data?: { positions?: EightfoldPosition[]; count?: number } }>(url);
       if (!data || data.status !== 200 || !data.data || !Array.isArray(data.data.positions)) {
-        ctx?.report?.pages.push({ index: page, status: 'error', httpStatus: null, jobsReturned: 0 });
-        throw new Error(`eightfold ${host}: unexpected response on page ${page}`);
+        const why = `eightfold ${host}: unexpected response on page ${page}`;
+        ctx?.report?.pages.push({ index: page, status: 'error', httpStatus: null, jobsReturned: 0, error: why });
+        throw new Error(why);
       }
       const items = data.data.positions;
       ctx?.report?.pages.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: items.length });
       if (typeof data.data.count === 'number') total = data.data.count;
       all.push(...items);
       if (items.length === 0 || (total !== null && all.length >= total)) break;
-      if (page === MAX_PAGES - 1) ctx?.report?.pages.push({ index: page + 1, status: 'error', httpStatus: null, jobsReturned: 0 });
+      if (page === MAX_PAGES - 1) ctx?.report?.pages.push({ index: page + 1, status: 'error', httpStatus: null, jobsReturned: 0, error: `page cap reached at ${MAX_PAGES} with a full page in hand: the board answered, the walk stopped` });
     }
     if (ctx?.report) ctx.report.reportedTotal = total;
 
