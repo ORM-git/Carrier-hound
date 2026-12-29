@@ -38,7 +38,30 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
 
+      # Bootstrap, and only bootstrap. On the card that installs this gate, the default branch does not
+      # carry scripts/review-gate.py yet, so there is nothing to run and nothing to judge. A check that
+      # structurally cannot pass must not fail: it says so, concludes neutral, and claims nothing about the
+      # pull request. The condition is the script's absence on the checked-out default branch and nothing
+      # else - when the script is there, the step below runs and its answer stands, including a no.
+      - name: Say so and post a neutral check while the gate is not on the default branch
+        if: ${{ hashFiles('scripts/review-gate.py') == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          head_sha=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name=review-gate \
+            -f head_sha="$head_sha" \
+            -f status=completed \
+            -f conclusion=neutral \
+            -f 'output[title]=The gate is not on the default branch yet' \
+            -f 'output[summary]=scripts/review-gate.py is not on the default branch, so this run has no gate to run and says nothing about this pull request. It is the bootstrap for the card that installs the gate: from the first pull request event after it lands, the script is on the default branch and this step never runs again.'
+
       - name: Decide and post the review-gate check
+        if: ${{ hashFiles('scripts/review-gate.py') != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

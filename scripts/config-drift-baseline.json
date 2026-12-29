@@ -47,6 +47,7 @@
     ".github/workflows/job-function-taxonomy-guard.yml": "198d9bf97b2eef7da67b702e4fbdfb53fcc481edc7abbf016b35dc46687de88e",
     ".github/workflows/deploy-drift.yml": "eecdf25349f184e7c4818db9bc29418e27053f20cca97b3edf3f4c89ed1c875d",
     ".github/workflows/scheduler-probe.yml": "fdb5962317f3b9a1fd60d5fbcba09323615b931f401d1ad8967fbd90b0dac5fd",
-    ".github/workflows/review-gate-override.yml": "8980ee05db6a27dbbce3d373710473a9812d49101d3ace5a5aff53d27d0088a2"
+    ".github/workflows/review-gate-override.yml": "8980ee05db6a27dbbce3d373710473a9812d49101d3ace5a5aff53d27d0088a2",
+    ".github/workflows/review-gate.yml": "a02609fffc6ef0aa21f2e4a0b3f1a495e7dac2a18650cb6428894ac46e4ed8d0"
   }
 }

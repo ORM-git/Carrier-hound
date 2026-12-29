@@ -89,7 +89,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/scheduler-probe.yml` | Scheduler probe: a throwaway 21:41Z cron that echoes and writes a step summary, to tell a dead slot from a dead workflow (no checkout, no secrets, no writes) |
 | `.github/workflows/deploy-drift.yml` | Deploy Drift Check: compares production's served commit to main's head every 15 minutes and fails past a 20-minute build window (read only, no secret) |
 | `.github/workflows/review-gate-override.yml` | The gate's emergency path: a dispatch that pins the head and records the reason in the check summary, so a bypass is a readable artefact rather than an admin merge |
-| `.github/workflows/review-gate.yml` | The merge rule as a check: reads the verdict comments and fails closed on a missing, stale, wrong-head or withdrawn verdict, so a merge cannot land without a GO at the head |
+| `.github/workflows/review-gate.yml` | The merge rule as a check: reads the verdict comments and fails closed on a missing, stale, wrong-head or withdrawn verdict, so a merge cannot land without a GO at the head. While the script itself is not yet on the default branch - only the card that installs it - the run posts a neutral `review-gate` check saying so instead of failing for a reason it cannot pass |
 
 Adding a workflow means adding it to the covered list in `scripts/check-config-drift.ts` and to this table in the same
 patch, then regenerating the baseline.
