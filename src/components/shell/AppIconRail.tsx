@@ -176,6 +176,15 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/resume",
     icon: FileText,
     isActive: (p) => p === "/resume",
+    // Owner, 29 Dec 2026, verbatim: "Ike tracker is locked 1 want ki resume should also be locked for free users". The
+    // rail gates on this one field (see `gated` below), so Resume takes exactly the path Tracker takes: the label reads
+    // "Resume: Pro feature", the padlock shows, data-locked is set, and the href stays /resume. No new mechanism.
+    //
+    // Be clear about what this does NOT do, so nobody reads "Resume locked for Free" and assumes the route is closed:
+    // /resume has no paywall redirect. A Free reader who types the URL still reaches the page, and must, because the
+    // resume upload lives there and stays available to Free. The gap between the label and the route is deliberate and
+    // was left for the owner; closing it needs a guard that lets the upload through and blocks the rest, not this flag.
+    proOnly: true,
   },
   {
     id: "tracker",

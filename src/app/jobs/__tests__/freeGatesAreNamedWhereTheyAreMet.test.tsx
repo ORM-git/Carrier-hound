@@ -70,4 +70,25 @@ describe("a gate is named where the reader meets it", () => {
     expect(screen.getByLabelText("Tracker")).toBeTruthy();
     expect(screen.queryByLabelText("Tracker: Pro feature")).toBeNull();
   });
+
+  // Owner, 29 Dec 2026: "Ike tracker is locked 1 want ki resume should also be locked for free users". The same pair as
+  // Tracker above, because the rail gates both on the same field. What this does NOT pin is the route: /resume has no
+  // paywall redirect and a Free reader who types it still gets in, which is deliberate - the upload lives there and
+  // stays available to Free. The label promises the plan; the route is a separate decision the owner has not made.
+  it("Free: the sidebar's Resume item reads as gated before it is clicked", async () => {
+    h.isPro = false;
+    await mount("/jobs");
+    const resume = screen.getByLabelText("Resume: Pro feature");
+    expect(resume.getAttribute("data-locked")).toBe("true");
+    // The destination does not change: the gate is the label, exactly as it is for Tracker.
+    expect(resume.getAttribute("href")).toBe("/resume");
+    expect(screen.queryByLabelText("Resume")).toBeNull();
+  });
+
+  it("Pro: the Resume item is an ordinary destination again", async () => {
+    h.isPro = true;
+    await mount("/jobs");
+    expect(screen.getByLabelText("Resume")).toBeTruthy();
+    expect(screen.queryByLabelText("Resume: Pro feature")).toBeNull();
+  });
 });
