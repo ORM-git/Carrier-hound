@@ -9,6 +9,7 @@ import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { readFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { parseRankedFeedCursor } from "@/lib/pagination/rankedFeedCursor";
 import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
@@ -8733,4 +8734,98 @@ describe("a row with no posting date carries no posting clock", () => {
     // And the label is still computed, from the one clock it may claim.
     expect(route.match(/formatPostedDate\(row\.posted_at\)/g) ?? []).toHaveLength(2);
   });
+});
+
+// The ranked cursor a reader's tab already holds (30 Dec 2026). The names now ride the cursor in an `r2|` tag, and the
+// invariant main set is that a five-field `r1|` cursor minted before the change still pages: it must serve the page
+// after its position, and it must not re-serve what that page already showed. The unit cells in
+// `src/lib/pagination/__tests__/rankedCursorNames.test.ts` prove the decoder reads r1; this one proves the ROUTE walks
+// from one, which is the half a decoder cell cannot see.
+describe("an r1 ranked cursor already in a tab still pages", () => {
+  const secret = () => process.env.SUPABASE_SERVICE_ROLE_KEY || null;
+
+  /**
+   * The signing algorithm as it was before the names rode the cursor, reproduced here so the cell can mint a cursor the
+   * old code would have minted. If the module's derivation changes, this cell is the one that says an old tab stopped
+   * paging - which is the whole point of it.
+   */
+  async function legacySignature(body: string, key: string): Promise<string> {
+    const enc = new TextEncoder();
+    const digest = await crypto.subtle.digest("SHA-256", enc.encode(`cm-feed-tail-cursor-v1:${key}`));
+    const imported = await crypto.subtle.importKey("raw", digest, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", imported, enc.encode(body))).slice(0, 16);
+    let binary = "";
+    for (const b of sig) binary += String.fromCharCode(b);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  it("serves the page after the cursor's own position, not the page number's", async () => {
+    const day = 86_400_000;
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+      title: `Backend Engineer ${i + 1}`,
+      company: `Company ${i + 1}`,
+      company_id: `co_${i + 1}`,
+      category: "engineering",
+      job_type: "full-time",
+      remote: true,
+      remote_scope: "worldwide",
+      remote_eligibility: null,
+      country_code: "IN",
+      country: "India",
+      location: "Bengaluru, India",
+      status: "active",
+      is_active: true,
+      verified: true,
+      posted_at: new Date(Date.now() - (i + 1) * day).toISOString(),
+      created_at: new Date(Date.now() - (i + 1) * day).toISOString(),
+      salary_min: 100000, salary_max: 150000, currency: "INR", salary_period: "year", salary_text: "10L - 15L",
+      apply_url: `https://careers.example.com/${i + 1}`,
+      description: `Description ${i + 1}`,
+      skills: ["Python"],
+      logo_url: `https://cdn.example.com/${i + 1}.png`,
+    }));
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+
+    const url = (page: number, cursor?: string) =>
+      `http://localhost/api/jobs/recommended?page=${page}&pageSize=25&sortBy=match${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+
+    // Page one, as this build mints it: an r2 cursor carrying the position and the names. Its pool fingerprint is the
+    // one the route itself computed, so the cursor minted below cannot be rejected for naming a different pool.
+    const page1 = await (await recommendedRoute(req(url(1), "tok-user-no-answers"))).json();
+    const minted: string = page1.nextCursor;
+    expect(minted.startsWith("r2|"), `page one minted ${minted.slice(0, 8)}`).toBe(true);
+    const position = parseRankedFeedCursor(minted)!;
+
+    // The cursor a tab minted before this change, anchored on the SIXTH row rather than the end of a page. That anchor
+    // is what makes the cell discriminating: a cursor the route accepts serves the rows after row 6, and a cursor it
+    // rejects falls back to the page number and serves rows 26-50. Anchoring at the end of page one made both of those
+    // the same page, which is how this cell passed with r1 support stripped (keeper, 30 Dec).
+    //
+    // `off` is the index the route STARTS serving from, not the last one it served (`route.ts:2068`, and the mint
+    // writes `off: to + 1` at `route.ts:5603`). Six rows are served by the anchor row, so off is 6; writing 5 here
+    // told the route to start at the anchor itself, and the cell failed with the mutation reverted too (keeper).
+    const anchor = rows[5];
+    const body = `r1|6|${position.pool}|${anchor.posted_at}|${anchor.id}`;
+    const legacy = `${body}|${await legacySignature(body, secret()!)}`;
+
+    const cursorPage = await (await recommendedRoute(req(url(2, legacy), "tok-user-no-answers"))).json();
+    const served: string[] = (cursorPage.jobs || []).map((j: any) => j.id);
+    expect(served.length, `an r1 cursor served no page: ${JSON.stringify(cursorPage).slice(0, 300)}`).toBeGreaterThan(0);
+
+    // 1. It starts where the cursor points: the row after the anchor, not the row a page number would start at.
+    expect(served[0], "the r1 cursor was not honoured: this page starts at the page number's row, not the cursor's")
+      .toBe(rows[6].id);
+
+    // 2. And it is not the page the URL's number would have served. Same shape as the first assertion, stated as the
+    //    comparison the keeper asked for, so a fallback to the offset is visible as itself.
+    const offsetPage = await (await recommendedRoute(req(url(2), "tok-user-no-answers"))).json();
+    const offsetIds: string[] = (offsetPage.jobs || []).map((j: any) => j.id);
+    expect(offsetIds.length).toBeGreaterThan(0);
+    expect(served, "an r1 cursor served exactly the offset page, which is what a rejected cursor does").not.toEqual(offsetIds);
+
+    // 3. Nothing the reader already saw comes back: the rows above the anchor are not re-served.
+    expect(served.filter((id) => rows.slice(0, 6).some((r) => r.id === id))).toEqual([]);
+  }, 25000);
 });
