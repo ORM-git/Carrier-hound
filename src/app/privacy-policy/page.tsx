@@ -39,7 +39,7 @@ export default function PrivacyPolicyPage() {
             <strong>Account Information:</strong> Name, email address, password, account preferences, and professional profiles.
           </li>
           <li>
-            <strong>User Content:</strong> Resumes, CVs, cover letters, or career text fragments uploaded in PDF or Word formats to execute our AI resume optimization features.
+            <strong>User Content:</strong> Resumes, CVs, or career text fragments uploaded in PDF or Word formats to execute our AI resume optimization features.
           </li>
           <li>
             <strong>Payment Information:</strong> For processing subscription plans, we collect non-sensitive transaction data (such as billing address, country of origin, and selected plan). We do not collect or store your complete credit/debit card numbers, UPI PINs, or netbanking credentials.
@@ -86,7 +86,7 @@ export default function PrivacyPolicyPage() {
             <strong>Who receives it:</strong> our AI processing provider, Groq, Inc. (GroqCloud API), over an encrypted connection. The request is made from our servers; your data is never sent to an AI provider directly from your browser, and AI provider keys are never exposed to your device.
           </li>
           <li>
-            <strong>What it is used for:</strong> solely to generate the score, tailored resume, or cover letter you requested. We do not use your resume content to train models, and we do not send it to any other AI provider.
+            <strong>What it is used for:</strong> solely to generate the score you requested. We do not use your resume content to train models, and we do not send it to any other AI provider.
           </li>
           <li>
             <strong>What is stored:</strong> the generated result is saved to your account so you can download it again. Your uploaded resume files are stored in private cloud storage accessible only to your account until you delete them or close your account; account data is deleted after a 30-day period following account closure.

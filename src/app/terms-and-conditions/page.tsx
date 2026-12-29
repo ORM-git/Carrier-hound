@@ -41,10 +41,7 @@ export default function TermsPage() {
             <strong>Personalized job matching:</strong> your profile and preferences are matched and ranked against the full listing database, including curated Top 10 matches and match explanations.
           </li>
           <li>
-            <strong>AI resume tools:</strong> resume parsing, match scoring against a specific job description, and AI-tailored resume generation.
-          </li>
-          <li>
-            <strong>AI cover letters:</strong> per-job cover letter generation grounded in your resume and the job description.
+            <strong>AI resume tools:</strong> resume parsing and match scoring against a specific job description.
           </li>
           <li>
             <strong>Search, alerts, and tracking:</strong> filtered job search, saved jobs, application tracking, and email digests of new matches.
