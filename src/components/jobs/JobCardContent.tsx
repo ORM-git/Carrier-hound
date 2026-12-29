@@ -241,14 +241,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
    * A card-level Apply, measured (main, 28 Dec 2026). It used to leave no trace: the only apply event was the DETAIL's
    * own (`page.tsx:5027`), so a card apply was invisible even on the Pro path, and `handleLockedAction` captured
    * nothing at all - so the 3 readers who tried to apply and hit a paywall were counted as readers who did nothing.
-   * The outcome is what makes it useful: "detail" opened a job, "paywall" and "signup" did not.
+   * The outcome is what makes it useful: "detail" opened a job, "plans" and "signup" did not, and "employer" left
+   * for the employer's own ATS from a requisition inside the openings list - the one apply the other three cannot see.
    */
-  const trackCardApply = (surface: "card" | "card-mobile", outcome: "detail" | "plans" | "signup") =>
+  const trackCardApply = (surface: "card" | "card-mobile", outcome: "detail" | "plans" | "signup" | "employer") =>
     phCapture("card_apply_clicked", { jobId: job.id, surface, outcome });
 
   // The requisitions behind this card, when it stands for more than one. Every one keeps its own location and
   // its own apply link, so a card that says "7 openings" can always produce the seven (owner, 13 Dec).
-  const openingsList = (testId: string) => openingsOpen && (openings?.count ?? 1) > 1 && (openingsRows?.length ?? 0) > 0 ? (
+  const openingsList = (testId: string, surface: "card" | "card-mobile") => openingsOpen && (openings?.count ?? 1) > 1 && (openingsRows?.length ?? 0) > 0 ? (
     <ul data-testid={testId} className="mt-2 space-y-1 text-[13px] font-semibold text-[#1E293B]">
       {(openingsRows ?? []).map((req) => (
         <li key={req.id} data-requisition-id={req.id} className="flex items-center gap-2 min-w-0">
@@ -258,11 +259,18 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
               site for the reader the paywall covers (owner, 25 Dec 2026). A guest included - see the Apply button
               above for the reason. */}
           {req.applyUrl && isPro ? (
+            // A Pro reader applying from the expander is a real apply - it leaves for the employer's own ATS - and it
+            // fired nothing at all before this: `card_apply_clicked` only saw the card's own pill, and `job_viewed`
+            // only sees a detail open, which this never sets. An apply that leaves no trace is the one event that
+            // cannot be reconstructed later (main, 29 Dec 2026).
             <a
               href={req.applyUrl}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                trackCardApply(surface, "employer");
+              }}
               className="shrink-0 text-blue-600 underline-offset-2 hover:underline"
             >
               Apply
@@ -526,7 +534,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   </div>
                                 </div>
 
-                                {openingsList("openings-list")}
+                                {openingsList("openings-list", "card")}
 
                                 {whyBlock}
 
@@ -596,8 +604,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     // same label, same arrow as the link it replaces: only the destination changes, and it
                                     // is the destination the card body already uses. A guest is not exempt - logging out
                                     // would take the same five cards, so the link would still be a way to the job without
-                                    // an account (owner, 25 Dec: "band kardo"). Pro keeps the employer link, and a row the
-                                    // server did not open keeps the locked control.
+                                    // an account (owner, 25 Dec: "band kardo"). What that decision left: Pro never reaches
+                                    // this branch (a Pro Apply opens the detail), so no reader's card-level Apply points
+                                    // at the employer any more. The only employer link left on a card is a requisition's
+                                    // own, inside the openings list, and that one is Pro's. A row the server did not open
+                                    // keeps the locked control in the branch below.
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -976,7 +987,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   )}
                                 </span>
                               </div>
-                              {openingsList("openings-list-mobile")}
+                              {openingsList("openings-list-mobile", "card-mobile")}
                               {whyBlock}
 
                               {/* Same box as the laptop line, and the same one the fact chips above it use. Gated off when the
