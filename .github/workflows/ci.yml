@@ -363,8 +363,8 @@ jobs:
       - name: Bundle Size Budget
         run: npm run check:budget
 
-  script-suites:
-    name: Script Test Suites (shard ${{ matrix.shard }}/3)
+  script-suites-1:
+    name: Script Test Suites (shard 1/3)
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
@@ -373,14 +373,11 @@ jobs:
     # registered suites that read `out/` - test-url-state-assertions.ts and test-zoom-reflow.ts - both land in shard 3,
     # which is the job below and still waits for the artifact. Nothing else here depended on the build. The suite split
     # itself is unchanged: three shards, same membership, scripts/test-suite-shards.ts still proves the coverage.
-
-    strategy:
-      # Report every shard's result even when one fails: a red shard should not
-      # hide whether the other two were green.
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-
+    #
+    # The shard number is written into the job rather than taken from a matrix: with the path gate on the job, a false
+    # `if` skips it before the matrix expands, and `${{ matrix.shard }}` in the name then shows up unevaluated - a
+    # skipped check indistinguishable from a job that never ran. Splitting the block keeps the split and makes the skip
+    # name itself.
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -408,7 +405,51 @@ jobs:
         # Every registered suite still runs exactly once per run; the shard only
         # decides which job runs it. scripts/test-suite-shards.ts proves the
         # split covers the list with no gap and no duplicate.
-        run: npm run test:suite -- --shard ${{ matrix.shard }}/3
+        run: npm run test:suite -- --shard 1/3
+
+  script-suites-2:
+    name: Script Test Suites (shard 2/3)
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Shards 1 and 2 run no suite that reads the static export, so they no longer wait for the build job: the two
+    # registered suites that read `out/` - test-url-state-assertions.ts and test-zoom-reflow.ts - both land in shard 3,
+    # which is the job below and still waits for the artifact. Nothing else here depended on the build. The suite split
+    # itself is unchanged: three shards, same membership, scripts/test-suite-shards.ts still proves the coverage.
+    #
+    # The shard number is written into the job rather than taken from a matrix: with the path gate on the job, a false
+    # `if` skips it before the matrix expands, and `${{ matrix.shard }}` in the name then shows up unevaluated - a
+    # skipped check indistinguishable from a job that never ran. Splitting the block keeps the split and makes the skip
+    # name itself.
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Setup Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pytest
+        # scripts/test-python-identity-contract.ts is a pytest wrapper: it runs scripts/scraper/test_identity_contract.py
+        # through `python3 -m pytest`. The old single job had pytest installed before it reached the suites.
+        run: pip install pytest
+
+      - name: Run Test Suite shard (test:suite)
+        # Every registered suite still runs exactly once per run; the shard only
+        # decides which job runs it. scripts/test-suite-shards.ts proves the
+        # split covers the list with no gap and no duplicate.
+        run: npm run test:suite -- --shard 2/3
 
   script-suites-export:
     name: Script Test Suites (shard 3/3, static export)
@@ -450,22 +491,17 @@ jobs:
       - name: Run Test Suite shard 3 (test:suite)
         run: npm run test:suite -- --shard 3/3
 
-  unit-tests:
-    name: Unit Tests (vitest, shard ${{ matrix.shard }}/2)
+  unit-tests-1:
+    name: Unit Tests (vitest, shard 1/2)
     needs: changes
     if: needs.changes.outputs.src == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # vitest splits the collected test files across the shards, so every test
-    # still runs once per pull request: same files, same setup file, same
-    # config, nothing skipped and nothing excluded.
-    strategy:
-      # A red shard must not cancel the other one: the coverage job needs both
-      # reports, and a cancelled shard would hide whether its tests pass.
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-
+    # The shard number is written into the job, not read from a matrix, on purpose: a job-level `if` that is false
+    # skips the job before GitHub expands the matrix, so a name holding `${{ matrix.shard }}` is reported with that
+    # expression unevaluated - a skipped check nobody can tell from a job that never ran. The split itself is unchanged:
+    # vitest still deals the collected test files across two shards, every test runs once per pull request, and
+    # scripts/test-suite-shards.ts still proves the coverage.
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -479,7 +515,7 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Unit Tests (test:unit, shard ${{ matrix.shard }}/2)
+      - name: Run Unit Tests (test:unit, shard 1/2)
         # vitest.shard.config.ts is vitest.config.ts with the whole-suite
         # thresholds switched off and the json reporter on: a third of the suite
         # cannot meet the whole-suite numbers on its own, and the merged report
@@ -487,15 +523,59 @@ jobs:
         run: >-
           npm run test:unit --
           --config vitest.shard.config.ts
-          --shard ${{ matrix.shard }}/2
+          --shard 1/2
           --coverage
-          --coverage.reportsDirectory=coverage-shard-${{ matrix.shard }}
+          --coverage.reportsDirectory=coverage-shard-1
 
       - name: Upload the shard's coverage
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-shard-${{ matrix.shard }}
-          path: coverage-shard-${{ matrix.shard }}/
+          name: coverage-shard-1
+          path: coverage-shard-1/
+          if-no-files-found: error
+          retention-days: 1
+
+  unit-tests-2:
+    name: Unit Tests (vitest, shard 2/2)
+    needs: changes
+    if: needs.changes.outputs.src == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The shard number is written into the job, not read from a matrix, on purpose: a job-level `if` that is false
+    # skips the job before GitHub expands the matrix, so a name holding `${{ matrix.shard }}` is reported with that
+    # expression unevaluated - a skipped check nobody can tell from a job that never ran. The split itself is unchanged:
+    # vitest still deals the collected test files across two shards, every test runs once per pull request, and
+    # scripts/test-suite-shards.ts still proves the coverage.
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Unit Tests (test:unit, shard 2/2)
+        # vitest.shard.config.ts is vitest.config.ts with the whole-suite
+        # thresholds switched off and the json reporter on: a third of the suite
+        # cannot meet the whole-suite numbers on its own, and the merged report
+        # in the coverage job below is where those numbers are checked.
+        run: >-
+          npm run test:unit --
+          --config vitest.shard.config.ts
+          --shard 2/2
+          --coverage
+          --coverage.reportsDirectory=coverage-shard-2
+
+      - name: Upload the shard's coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-2
+          path: coverage-shard-2/
           if-no-files-found: error
           retention-days: 1
 
@@ -548,7 +628,7 @@ jobs:
 
   coverage-gate:
     name: Coverage Gate (merged from 2 shards)
-    needs: [changes, unit-tests]
+    needs: [changes, unit-tests-1, unit-tests-2]
     if: needs.changes.outputs.src == 'true'
     # Needs the shards' reports. A failed shard leaves this job skipped, which
     # fails the gate below instead of checking two thirds of the suite quietly.
@@ -590,7 +670,7 @@ jobs:
     # nobody is merging. `!cancelled()` keeps the gate honest for real failures and
     # quiet for deliberate cancellations.
     if: ${{ !cancelled() }}
-    needs: [changes, static-checks, python-scraper, build, script-suites, script-suites-export, unit-tests, coverage-gate, deadlock-retry-postgres]
+    needs: [changes, static-checks, python-scraper, build, script-suites-1, script-suites-2, script-suites-export, unit-tests-1, unit-tests-2, coverage-gate, deadlock-retry-postgres]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
