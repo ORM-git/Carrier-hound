@@ -1,7 +1,10 @@
 # Next.js
 .next/
 out/
-build/
+# Anchored (29 Dec 2026): `build/` without the leading slash matched `src/lib/build/` and `src/components/build/`, so a
+# new SOURCE file in either was silently ignored - a plain `git add` skipped it and the commit looked complete. Only the
+# repository-root build output is meant here. scripts/test-source-paths-not-ignored.ts keeps it that way.
+/build/
 dist/
 .svelte-kit/
 
