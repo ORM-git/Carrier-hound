@@ -76,13 +76,15 @@ describe("the phone card's preview score", () => {
     expect(screen.queryByText("Upload your resume to see the score.")).toBeNull();
   });
 
-  it("a Pro card shows neither the badge nor the label, and keeps the upload link", () => {
+  // Re-cut 29 Dec 2026: the owner's sentence locks the resume section on every plan, so a Pro card with no resume
+  // carries the same preview badge as Free and the chip no longer leads to /resume. Duet's own text for this file
+  // could not be transferred out of its UI; this cell pins the behaviour we verified against the same change.
+  it("a Pro card with no resume shows the preview badge and label, and no upload link", () => {
     renderCard({ isPro: true });
-    expect(screen.queryByTestId("mobile-card-score-preview")).toBeNull();
-    expect(screen.queryByTestId("card-score-verdict")).toBeNull();
-    // Pro has paid: the body chip is the upload link, and the preview path must not have taken it away.
-    const prompt = screen.getByTestId("card-resume-prompt-mobile");
-    expect(within(prompt).getByRole("link").getAttribute("href")).toBe("/resume");
+    const badge = screen.getByTestId("mobile-card-score-preview");
+    expect(within(badge).getByTestId("card-score-verdict").textContent).toBe("PREVIEW SCORE");
+    expect(screen.queryByTestId("card-resume-prompt-mobile")).toBeNull();
+    expect(document.querySelector('a[href="/resume"]')).toBeNull();
   });
 
   it("a phone card that carries a computed score is unchanged", () => {

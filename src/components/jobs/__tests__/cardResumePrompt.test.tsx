@@ -89,12 +89,15 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(screen.queryAllByText(PROMPT)).toHaveLength(0);
   });
 
-  it("lets a Pro reader with no resume reach upload on desktop and mobile", () => {
-    renderCard({ isPro: true, resumeMissing: true });
-    for (const id of ["card-resume-prompt", "card-resume-prompt-mobile"]) {
-      const link = screen.getByTestId(id).querySelector("a");
-      expect(link?.getAttribute("href"), id).toBe("/resume");
-    }
+  /* Re-cut 29 Dec 2026. This cell held a Pro card to an open /resume link and the next Pro cell to no preview, which is the
+     state the owner's sentence is about: "resume section ko lock kardo", "jahan wo preview score b udhar dikhana". */
+  it("gives a Pro reader with no resume the same preview at both widths, and no link to the resume page", () => {
+    const { container } = renderCard({ isPro: true, resumeMissing: true, index: 1 });
+    expect(container.querySelector('[data-testid="card-score-preview-number"]')?.textContent).toBe("92%");
+    expect(container.querySelector('[data-testid="mobile-card-score-preview"]')?.getAttribute("aria-label")).toBe("Preview score: 92%, not your own yet");
+    expect(screen.getAllByText("PREVIEW SCORE")).toHaveLength(2);
+    expect(screen.queryByText("Not scored yet")).toBeNull();
+    expect(container.querySelector('a[href="/resume"]')).toBeNull();
   });
 
   /* The lock: this chip was the last control on the card that led out of the funnel to the free /resume page, while
@@ -116,15 +119,18 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
 
   /* The other state that draws the laptop chip: while the demo's example score is on the page the panel names the
      resume instead of carrying the preview, so the chip is what the reader sees - and it is locked there too. */
-  it("locks the laptop chip while the example score is on the page", () => {
+  it.each([["Free", false], ["Pro", true]])("locks the chip for a %s reader while the example score is on the page", (_plan, isPro) => {
     const { container } = renderCard({
+      isPro,
       resumeMissing: true,
       scoreDescription: "Example score: what your match will look like once your resume is in.",
     });
-    const chip = container.querySelector('[data-testid="card-resume-prompt"]');
-    expect(chip).toBeTruthy();
-    expect(chip!.textContent?.trim()).toBe("Add your resume for your own score.");
-    expect(chip!.querySelector("a")).toBeNull();
+    for (const id of ["card-resume-prompt", "card-resume-prompt-mobile"]) {
+      const chip = container.querySelector(`[data-testid="${id}"]`);
+      expect(chip?.textContent?.trim(), id).toBe("Add your resume for your own score.");
+      expect(chip!.querySelector("svg"), id).toBeTruthy();
+      expect(chip!.querySelector("a"), id).toBeNull();
+    }
   });
 
   /* The ladder is read by the card's position in the list, so a card further down reads its own rung rather than the
@@ -186,13 +192,18 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
   });
 
 
-  it("never shows a Pro reader the preview number, and puts the link in the card body", () => {
-    const { container } = renderCard({ isPro: true, resumeMissing: true });
+  /* The number is an example, so it may stand only where a Pro reader has no resume and no answer. */
+  it.each([
+    ["has a resume", { resumeMissing: false }, "not-computed"],
+    ["has a computed score", { matchScore: 41 }, "computed"],
+    ["has a computed zero", { matchScore: 0 }, "computed-zero"],
+    ["has a plan that is not confirmed", { scoreUnavailable: true }, "not-computed"],
+    ["has a resume read that failed", {}, "read-failed"],
+  ])("never shows the preview number to a Pro reader who %s", (_state, props, scoreBasis) => {
+    const { container } = renderCard({ isPro: true, resumeMissing: true, ...props }, { ...base, scoreBasis } as LiveJob);
     expect(container.querySelector('[data-testid="card-score-preview"]')).toBeNull();
     expect(container.querySelector('[data-testid="mobile-card-score-preview"]')).toBeNull();
-    const chip = container.querySelector('[data-testid="card-resume-prompt"]');
-    expect(chip!.closest('[data-testid="card-score-preview"]')).toBeNull();
-    expect(chip!.querySelector("a")!.getAttribute("href")).toBe("/resume");
+    expect(container.textContent).not.toMatch(/preview score|95%/i);
   });
 
   it("says nothing to a reader who has a resume", () => {

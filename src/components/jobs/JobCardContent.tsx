@@ -3,7 +3,6 @@
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import { phCapture } from "@/lib/analytics/posthog";
 import React from "react";
-import Link from "next/link";
 import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
@@ -164,22 +163,13 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
      for the same reason. Two states are deliberately outside it - an unconfirmed plan and a failed resume read - and
      so is a row that carries a computed score: a preview cannot answer any of those. */
   // Free readers only. A Pro reader has paid, so the slot keeps its real empty state and the body chip is the upload link.
-  const showPreviewScore = showResumePrompt && !exampleScoreFraming && !isPro;
+  const showPreviewScore = showResumePrompt && !exampleScoreFraming;
   const previewScore = demoDummyScore(index);
   const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to see the score.";
-  // Keep upload taps separate from the feed row's click handler.
-  const resumeLink = (className: string) => (
-    <Link
-      href="/resume"
-      className={className}
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
-      {resumePromptText}
-    </Link>
-  );
   const resumeChipClass = "inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]";
-  const resumeChip = isPro ? resumeLink(resumeChipClass) : (
+  // Owner, 29 Dec 2026: "resume section ko lock kardo". The chip is locked on every plan; it never leads out of the
+  // feed. A Pro reader can still upload from the menu, Profile and the job detail.
+  const resumeChip = (
     <span className={resumeChipClass}>
       <Lock className="w-3 h-3" aria-hidden="true" />
       {resumePromptText}
