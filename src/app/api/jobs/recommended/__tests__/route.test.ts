@@ -6636,6 +6636,43 @@ describe("6. A degraded answer never ships an empty page", () => {
     }
   }, 25000);
 
+  // 29 Dec 2026, the boundary the guard got wrong. The guard asked "is the candidate list empty" when the question is
+  // "is the page short": admitRows kept 6 of 26 on a measured cheap read, the guard was false, the top-up never ran and
+  // six rows went out as the page. This is the one-survivor case, and the fixture detail that makes it a cell rather
+  // than decoration is the eligible row's AGE: the cheap read is newest-first and bounded, so an older eligible row
+  // never comes back at all and the guard would see an empty list in both variants. The survivor here is newer than the
+  // rows that get dropped, so it is inside the read's window and admission leaves exactly one row on the page.
+  it("a cheap page left with one admissible row still tops up", async () => {
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const restore = await hangFirstJobsQueries(3);
+    try {
+      const freshestEligible = {
+        ...eligibleIndia[0],
+        posted_at: new Date(Date.now() - 0.1 * 24 * 60 * 60 * 1000).toISOString(),
+        created_at: new Date(Date.now() - 0.1 * 24 * 60 * 60 * 1000).toISOString(),
+      };
+      state.tables.jobs = [freshestEligible, ...foreignOnsite];
+      state.tables.jobs_public = [freshestEligible, ...foreignOnsite];
+      state.tables.user_preferences = state.tables.user_preferences.map((p: any) =>
+        p.user_id === "u_free_answers" ? { ...p, locations: ["India"], country_code: "IN", country: "India" } : p
+      );
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers")
+      );
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      // One survivor is short of pageSize, so the top-up must run. Before this fix it did not: the guard only fired on
+      // an EMPTY candidate list, so a page of one went out as the page.
+      expect(res.headers.get("Server-Timing")).toContain("cheaptopup;dur=");
+      const servedIds = (body.jobs || []).map((j: any) => j.id);
+      expect(servedIds).toContain("in-eng-1");
+      expect(servedIds).not.toContain("us-0");
+    } finally {
+      restore();
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  });
+
   const hangFirstJobsQueries = async (hangCount: number) => {
     const { createClient } = await import("@supabase/supabase-js");
     const db: any = (createClient as any)();
