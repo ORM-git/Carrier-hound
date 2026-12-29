@@ -22,7 +22,12 @@ from scripts.scraper.persistence import sanitize_future_posted_at
 
 FAKE_URL = "https://unit-test-project.supabase.co"
 FAKE_KEY = "fake-service-role-key-for-tests-0123456789"
-FUTURE = "2026-12-30T00:00:00+00:00"
+
+# Computed, not written down (29 Dec 2026). This was the literal "2026-12-30T00:00:00+00:00", which was 19 days ahead
+# when the file was written and inside the one-day tolerance by the 29th - the sanitizer correctly stopped firing on it
+# and two cells went red on a suite whose code was working. A hardcoded future date is a test that expires; this one
+# expired at 2026-12-29T00:00:00Z, when now + FUTURE_POSTED_AT_TOLERANCE first crossed it.
+FUTURE = (datetime.now(timezone.utc) + timedelta(days=19)).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
 
 
 def row(n: int = 1, **over) -> dict:
@@ -114,6 +119,29 @@ class WriterTests(unittest.TestCase):
         self.assertEqual(stats["inserted"], 1)
         self.assertEqual(posts[0][0]["posted_at"], midnight)
         self.assertEqual(stats["posted_at_sanitized"], [])
+
+    def test_the_writer_runs_the_sanitizer_on_the_rows_it_is_given(self):
+        """The wiring, not the outcome.
+
+        The other cells here assert what a future date becomes; they would all still pass if the writer stopped calling
+        the sanitizer and something else happened to leave the value alone. This one fails if the call is removed: the
+        spy is the only way the row list reaches the sanitizer, and if `sync_jobs_set_diff` stops calling it the spy is
+        never invoked and the count is zero.
+        """
+        calls = []
+        real = engine.sanitize_future_posted_at
+
+        def spy(jobs, *a, **kw):
+            calls.append(len(jobs))
+            return real(jobs, *a, **kw)
+
+        engine.sanitize_future_posted_at = spy
+        try:
+            stats, _, _ = self.sync([row()], [])
+        finally:
+            engine.sanitize_future_posted_at = real
+        self.assertEqual(calls, [1], "the writer passes every row through the sanitizer exactly once")
+        self.assertEqual(len(stats["posted_at_sanitized"]), 1, "and the stat it returns is the one recorded")
 
     def test_an_existing_row_is_not_redated_by_a_feed_that_keeps_saying_future(self):
         """The stored date is usable, so the row keeps it: clamping to the fetch time would move it every run."""
