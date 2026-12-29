@@ -536,7 +536,7 @@ function OnboardingPageInner() {
         // SPEC 20 (29 Dec): the role-derived category is a real inference and is still recorded, but when the roles
         // imply nothing the handoff records that the step was answered rather than storing the product default as if
         // the reader had chosen it.
-        writeDemoCategoryCookie(categoryForRoles(roles) ?? "");
+        writeDemoCategoryCookie(categoryForRoles(roles) ?? "", userId ?? null);
       }
 
       /* Straight to the feed, by replacing the document rather than by a client-side route change. A soft navigation

@@ -16,8 +16,19 @@
  * alternative is a profile write, which is a schema change.
  */
 
+import { resolveCategorySlug } from "@/lib/taxonomy";
+
 /** The picked category. Read by the gate and by the page. */
 export const DEMO_CATEGORY_COOKIE = "cm_demo_category";
+
+/**
+ * Whose pick it is (29 Dec 2026).
+ *
+ * The cookie has no owner of its own, and a browser can be shared: without this, one reader's pick seeds the next
+ * reader's account and the second reader is never asked. The owner cookie carries the user id the pick was made under,
+ * and the gate adopts a pick only when it is unstamped (written before this existed) or stamped with the same id.
+ */
+export const DEMO_CATEGORY_OWNER_COOKIE = "cm_demo_category_owner";
 
 /**
  * Set by the gate on the one request it serves to an unpaid, not-yet-onboarded reader. Short-lived on purpose: it
@@ -56,6 +67,40 @@ export const DEMO_DEFAULT_CATEGORY = "engineering";
  * which answers "" for it.
  */
 export const DEMO_CATEGORY_NO_PICK = "__none__";
+
+/**
+ * True when the value is one of the catalog's own slugs (29 Dec 2026).
+ *
+ * The pick is the one input a reader can edit by hand - it is a cookie - and it is then sent to the route as `category`,
+ * which answers 400 UNKNOWN_CATEGORY for anything it cannot honour. So a value that is not a catalog slug is not a
+ * pick: the writer stores the no-pick sentinel instead, and the gate treats a hand-set value as no answer rather than
+ * passing it through to a 400.
+ */
+export function isCatalogCategory(value: string | null | undefined): boolean {
+  // The same resolver the routes use, so "accepted here" and "not a 400 there" are one question. A slug and an alias
+  // both pass - the demo's own default is the alias "engineering", which the taxonomy resolves to "software" - and
+  // anything the route would refuse is refused here too.
+  return Boolean(resolveCategorySlug((value || "").trim()));
+}
+
+/**
+ * The pick this browser may be credited with, for this reader (29 Dec 2026).
+ *
+ * A pick is adopted when it is unstamped or stamped with the same user id, and only when it is a catalog slug or the
+ * no-pick sentinel. Anything else - another reader's pick on a shared browser, or a hand-set value - is no answer.
+ */
+export function adoptedCategory(
+  rawCategory: string | null | undefined,
+  rawOwner: string | null | undefined,
+  userId: string | null | undefined
+): string {
+  const value = (rawCategory || "").trim();
+  if (!value) return "";
+  const owner = (rawOwner || "").trim();
+  if (owner && userId && owner !== userId) return "";
+  if (value === DEMO_CATEGORY_NO_PICK) return value;
+  return isCatalogCategory(value) ? value : "";
+}
 
 /** The reader's actual pick, or "" when the cookie is absent or holds the no-pick sentinel. */
 export function demoCategoryPick(raw: string | null | undefined): string {
@@ -101,10 +146,19 @@ export function hasDemoWindowMarker(cookieHeader: string | null | undefined): bo
  * never turn that default into a stored pick. The default is applied where it is read (demoCategoryOrDefault), which is
  * the only place it belongs.
  */
-export function writeDemoCategoryCookie(category: string): void {
+export function writeDemoCategoryCookie(category: string, userId?: string | null): void {
   if (typeof document === "undefined") return;
-  const value = encodeURIComponent(demoCategoryPick(category) || DEMO_CATEGORY_NO_PICK);
+  const picked = demoCategoryPick(category);
+  // Only a catalog slug is a pick (29 Dec 2026): anything else is stored as "answered, nothing picked" rather than
+  // handed to the route as a category it will refuse.
+  const value = encodeURIComponent(isCatalogCategory(picked) ? picked : DEMO_CATEGORY_NO_PICK);
   document.cookie = `${DEMO_CATEGORY_COOKIE}=${value}; path=/; max-age=${CATEGORY_COOKIE_MAX_AGE_SECONDS}; samesite=lax; secure`;
+  // Stamped with the reader it belongs to, so a shared browser cannot credit one reader's pick to another.
+  if (userId) {
+    document.cookie = `${DEMO_CATEGORY_OWNER_COOKIE}=${encodeURIComponent(userId)}; path=/; max-age=${CATEGORY_COOKIE_MAX_AGE_SECONDS}; samesite=lax; secure`;
+  } else {
+    document.cookie = `${DEMO_CATEGORY_OWNER_COOKIE}=; path=/; max-age=0; samesite=lax; secure`;
+  }
 }
 
 /**

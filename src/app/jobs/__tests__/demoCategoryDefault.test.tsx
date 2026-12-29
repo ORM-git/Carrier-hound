@@ -24,7 +24,10 @@ import JobsPage from "@/app/jobs/page";
 const realFetch = globalThis.fetch;
 
 const clearCookies = () => {
-  for (const name of ["cm_demo_window", "cm_demo_category"]) document.cookie = `${name}=; path=/; max-age=0`;
+  // The owner stamp is a cookie of its own and its name starts with the category cookie's name, so a jar cleared by
+  // substring would leave the stamp behind and the next cell would read it. Named in full for that reason.
+  for (const name of ["cm_demo_window", "cm_demo_category", "cm_demo_category_owner"])
+    document.cookie = `${name}=; path=/; max-age=0`;
 };
 
 beforeAll(installBrowserStandIns);
@@ -102,6 +105,9 @@ describe("the category step opens on the default", () => {
     await flush();
 
     await waitFor(() => expect(screen.getByTestId("demo-category-step")).toBeTruthy());
-    expect(document.cookie).not.toContain("cm_demo_category");
+    // Asserted on the exact cookie, `name=`, not on the bare name: the owner stamp (`cm_demo_category_owner`) has the
+    // category cookie's name as its prefix, so a substring assertion cannot tell the two apart and would fail on a
+    // cookie this cell was never written about.
+    expect(document.cookie).not.toContain("cm_demo_category=");
   });
 });
