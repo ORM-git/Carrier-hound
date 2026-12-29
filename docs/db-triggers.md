@@ -63,4 +63,5 @@ trigger: companies_logo_review_guard | 20261123_company_logo_review_state.sql | 
 trigger: raw_source_snapshots_no_update | 20261130a_raw_source_snapshots.sql | raw_source_snapshots
 trigger: trg_job_function_stamp_on_insert | 20261224a_job_function_stamp_trigger.sql | jobs
 trigger: trg_job_pool_sync | 20261225e_jobs_pool_sync_trigger.sql | jobs
+trigger: trg_job_function_tags_follow_job | 20261229g_job_function_tags_many_per_job.sql | jobs
 ```
