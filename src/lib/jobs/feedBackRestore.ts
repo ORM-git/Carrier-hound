@@ -29,6 +29,15 @@ export interface FeedSnapshot {
    * is correct for a list that had reached its end.
    */
   c?: string | null;
+  /**
+   * The rows on screen came from a truncated answer (a degraded serve or the server's fallback pool), so "no
+   * continuation" in it is not proof of the end of the list (29 Dec 2026).
+   *
+   * Without it a restored list could show the end-of-list line over rows that were cut when the reader left, because
+   * the flag lived only in page state and a snapshot carried the rows without it. Absent on a snapshot written before
+   * this field existed: `false` is the old behaviour, and a list that truly ended is not truncated.
+   */
+  t?: boolean;
 }
 
 export function saveFeedSnapshot(input: Omit<FeedSnapshot, "id" | "a">, now: number = Date.now()): boolean {

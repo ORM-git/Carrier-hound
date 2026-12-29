@@ -673,7 +673,7 @@ function JobsPageInner() {
     isPro,
     userId: user?.id ?? null,
     rows: liveJobs,
-    onUnlocked: (rows) => setLiveJobs(rows),
+    onUnlocked: (rows) => applyFeedRows(rows, false, "keep"),
     onFailure: () => {
       setProUnlockFailed(true);
       console.warn("[jobs] Pro unlock after the entitlement landed failed; the cards stay masked");
@@ -732,6 +732,22 @@ function JobsPageInner() {
   // is not proof of the end of the list. The end line cannot gate on a total any more (FEED_NO_COUNT answers null for
   // every reader), so it gates on a clean answer that said there is nothing more (main, 29 Dec 2026).
   const [feedAnswerTruncated, setFeedAnswerTruncated] = useState<boolean>(false);
+  // The flag above describes the rows on screen, so it is written ONLY where rows are written: one helper, called by
+  // every path that applies an answer. The keeper's audit (29 Dec 2026) found three paths that applied rows and left
+  // this flag alone - the restore, the refill .then and the pagination append - so a truncated answer could leave a
+  // stale `false` behind and the end line could claim the end over a cut page. There is no second place to forget now.
+  //   replace: the answer that produced these rows is the whole list, so its flag is the list's flag
+  //   append:  rows accumulate, so the list is truncated if it already was or if this page was
+  //   keep:    the same answer's rows rewritten in place (a Pro unlock, a detail reconcile) - nothing to say
+  const feedAnswerTruncatedRef = useRef<boolean>(false);
+  const applyFeedRows = useCallback((rows: LiveJob[], truncated: boolean, mode: "replace" | "append" | "keep") => {
+    liveJobsRef.current = rows;
+    setLiveJobs(rows);
+    if (mode === "keep") return;
+    const next = mode === "append" ? feedAnswerTruncatedRef.current || truncated : truncated;
+    feedAnswerTruncatedRef.current = next;
+    setFeedAnswerTruncated(next);
+  }, []);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
   // The server narrowed this page to the last N days of postings because the full query hit its statement timeout.
@@ -2421,13 +2437,14 @@ function JobsPageInner() {
       seenCursorsRef.current = new Set();
       seenJobIdsRef.current = new Set();
       scrollAnchorRef.current = null;
-      liveJobsRef.current = restored.r;
       restoreScrollYRef.current = restored.s;
       setLoadMoreError(false);
       setAutoLoadPaused(false);
       setLoadingMore(false);
       setPage(restored.p);
-      setLiveJobs(restored.r);
+      // The snapshot carries the truncation of the answer it was taken from, so a list that was cut when the reader
+      // left is still cut when they come back. Absent on a snapshot written before that field existed = not truncated.
+      applyFeedRows(restored.r, Boolean(restored.t), "replace");
       rowsOwnerRef.current = user?.id ?? null;
       setFeedKeyOnScreen(visibleKey);
       setAppliedFilterValues(filterValuesRef.current);
@@ -2478,7 +2495,7 @@ function JobsPageInner() {
     // stale-but-plausible list to be wrong about.
     const keptRowsAnswerThisQuestion = keepRowsOnScreen && sameVisibleQuery;
     setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
-    setFeedAnswerTruncated(false);
+    // No reset here: the flag describes the rows on screen, and those rows outlive the attempt that replaced nothing.
     // A reason and a wait belong to the answer that carried them: a new attempt starts unnamed, so a failure that
     // arrives without a name cannot inherit the last one's sentence.
     setFeedFailureReason(null);
@@ -2566,8 +2583,7 @@ function JobsPageInner() {
         } else if (isCurrentAttempt()) {
           setFeedAnsweredFor(startedAt);
           lastWireRef.current = { key: wireKey, at: Date.now() };
-          liveJobsRef.current = res.jobs;
-          setLiveJobs(res.jobs);
+          applyFeedRows(res.jobs, Boolean(res.isDegraded || res.widerSet), "replace");
           rowsOwnerRef.current = user?.id ?? null;
           // These rows answer the question this run asked: the strip may label them with it, and the next filter
           // change is the only thing that can make them stale again.
@@ -2591,7 +2607,6 @@ function JobsPageInner() {
           }
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
-          setFeedAnswerTruncated(Boolean(res.isDegraded || res.widerSet));
           setHasNextPage(Boolean(res.hasNextPage));
           setBelowFloorAvailable(Boolean(res.belowFloorAvailable));
           // Owner, 14 Dec: a fallback page never becomes the reader's anchor. Its rows were not part of the ranked
@@ -2660,7 +2675,6 @@ function JobsPageInner() {
           // because noticeReason prefers it.
           setScoresUnavailableKey(scoresUnavailablePage ? visibleKey : null);
           setFeedWiderSet(Boolean(res.widerSet));
-          setFeedAnswerTruncated(Boolean(res.isDegraded || res.widerSet));
           setFeedDegradedReason(res.degradedReason ?? null);
           // Per response, so a new search clears a window the previous one was served under.
           setFeedWindowDays(typeof res.windowedDays === "number" && res.windowedDays > 0 ? res.windowedDays : null);
@@ -2752,8 +2766,7 @@ function JobsPageInner() {
             .then((res) => {
               if (isCurrentAttempt() && !res.error && !(res.isDegraded && res.jobs.length === 0)) {
                 setFeedAnsweredFor(startedAt);
-                liveJobsRef.current = res.jobs;
-                setLiveJobs(res.jobs);
+                applyFeedRows(res.jobs, Boolean(res.isDegraded || res.widerSet), "replace");
                 rowsOwnerRef.current = user?.id ?? null;
                 setFeedKeyOnScreen(visibleKey);
                 setAppliedFilterValues(filterValuesRef.current);
@@ -2970,8 +2983,7 @@ function JobsPageInner() {
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
           // Any cursor the server issued is a way forward we hold, whatever a later answer says.
           if (res.nextCursor) lastGoodCursorRef.current = res.nextCursor;
-          liveJobsRef.current = nextRows;
-          setLiveJobs(nextRows);
+          applyFeedRows(nextRows, Boolean(res.isDegraded || res.widerSet), "append");
           setHasNextPage(Boolean(res.hasNextPage));
           // A page whose continuation went missing does not advance the counter: Retry re-asks this same request, so the
           // page number and the cursor it holds stay in step.
@@ -4065,6 +4077,7 @@ function JobsPageInner() {
       p: loadedPageRef.current,
       n: hasNextPageRef.current,
       s: window.scrollY,
+      t: feedAnswerTruncatedRef.current,
       // The way forward, not the position in a numbered list: a restored page resumes by cursor when there is one.
       c: cursorRef.current ?? lastGoodCursorRef.current ?? null,
     });
@@ -4498,7 +4511,7 @@ function JobsPageInner() {
   }, [scoreSnap, liveJobs]);
   // A detail fetch with a newer score-input revision makes that card's feed score stale: invalidate it there too.
   useEffect(() => {
-    if (selectedJob) setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob, SCORE_REVISION_CHECK_ENABLED));
+    if (selectedJob) applyFeedRows(reconcileFeedWithDetail(liveJobsRef.current, selectedJob, SCORE_REVISION_CHECK_ENABLED), false, "keep");
   }, [selectedJob]);
   // Paid-only score: entitlement is applied before any feed/remembered score reaches the detail (see detailJobForEntitlement).
   const detailJob = useMemo(() => detailJobForEntitlement(selectedJob, liveJobs, isPro, scoreSnap), [selectedJob, liveJobs, scoreSnap, isPro]);
