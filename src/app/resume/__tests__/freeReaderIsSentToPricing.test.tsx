@@ -54,6 +54,7 @@ vi.mock("@/components/resume/ResumeUploadAndConfirm", () => ({ default: () => nu
 vi.mock("@/components/ui/ConfirmDialog", () => ({ default: () => null }));
 
 import ResumePage from "@/app/resume/page";
+import ManualResumePage from "@/app/resume/manual/page";
 
 beforeEach(() => {
   h.pro = { isPro: false, isDefinitive: true };
@@ -82,6 +83,28 @@ describe("who reaches the resume page", () => {
     h.pro = { isPro: false, isDefinitive: false };
     render(<ResumePage />);
     await waitFor(() => expect(screen.queryByTestId("desktop-resume-tools")).not.toBeNull());
+    expect(h.replace).not.toHaveBeenCalledWith(expect.stringContaining("/pricing"));
+  });
+
+  // The manual route is the same benefit one URL over: it produces a resume, which produces a score. A gate on /resume
+  // that left this open would be a false lock, and a typed URL does not need an entry point (main, 29 Dec 2026).
+  it("sends a Free reader off the manual entry route too, and back to it", async () => {
+    render(<ManualResumePage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume%2Fmanual"));
+  });
+
+  it("keeps a Pro reader on the manual entry route", async () => {
+    h.pro = { isPro: true, isDefinitive: true };
+    render(<ManualResumePage />);
+    await waitFor(() => expect(screen.queryByText("Resume details")).not.toBeNull());
+    expect(h.replace).not.toHaveBeenCalledWith(expect.stringContaining("/pricing"));
+  });
+
+  // Fail open on this route as well: the read has not answered, so nothing is sold.
+  it("serves the manual entry route when the plan has not answered", async () => {
+    h.pro = { isPro: false, isDefinitive: false };
+    render(<ManualResumePage />);
+    await waitFor(() => expect(screen.queryByText("Resume details")).not.toBeNull());
     expect(h.replace).not.toHaveBeenCalledWith(expect.stringContaining("/pricing"));
   });
 

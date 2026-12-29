@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
+import RedirectToPricing from "@/components/billing/RedirectToPricing";
 import MobileResumeDesktopNotice from "@/components/resume/MobileResumeDesktopNotice";
 import ResumeUploadAndConfirm from "@/components/resume/ResumeUploadAndConfirm";
 import {
@@ -40,26 +41,6 @@ import {
   ChevronUp,
   MoreHorizontal,
 } from "lucide-react";
-
-/**
- * The resume page is a Pro surface (owner, 29 Dec 2026: "resume section ko lock kardo"). A Free reader who asks for
- * it is sent to the one screen where a plan is actually bought, carrying /resume as the way back once payment is
- * confirmed. Same exit as the tracker's paywall (owner, 17 Dec 2026: "wherever a paywall appears, take them to the
- * pricing page"), which is the pattern this copies rather than a second lock style.
- *
- * The divergence from the tracker is deliberate (main, 29 Dec 2026): the tracker fails CLOSED on a plan read that has
- * not answered, and this page fails OPEN. The two mistakes are not the same size. Failing closed here would tell a
- * paying Pro reader to buy what they already own, which reads as alarm or a support message; failing open briefly
- * shows a Free reader a page they should not have. One costs a customer's confidence, the other costs a page view.
- * So this component is reached only by a read that came back and said Free - never by a read that never came back.
- */
-function RedirectToPricing({ next }: { next: string }) {
-  const router = useRouter();
-  useEffect(() => {
-    router.replace(`/pricing?next=${encodeURIComponent(next)}`);
-  }, [router, next]);
-  return null;
-}
 
 function ResumeSkeleton({ user, isPro, authResolved = false }: { user?: User | null; isPro?: boolean; authResolved?: boolean }) {
   return (
@@ -334,7 +315,8 @@ export default function ResumePage() {
   //
   // Fail open (main, 29 Dec 2026): only a read that came back and said Free sends the reader to pricing. An unknown
   // plan serves the page, which is the opposite of the tracker's bound-and-fail-closed gate, and the reason is who
-  // pays for each mistake - see RedirectToPricing above. A Free reader is caught as soon as the answer lands, and a
+  // pays for each mistake - the reasoning lives in the shared RedirectToPricing component, which /resume/manual uses
+  // too. A Free reader is caught as soon as the answer lands, and a
   // Pro reader whose billing read blips keeps their resume instead of being sold what they own.
   if (user && isProDefinitive && !isPro) {
     return <RedirectToPricing next="/resume" />;
