@@ -18,9 +18,13 @@ vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).fu
 vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
 // Do not remove: this mock is what makes the "no scorable resume" cell a cell. The harness's client fails every read, and a
 // failed read used to look the same as no resume, so the cell passed without testing the reader it names (row 409).
+// A mutable holder so one cell can be a reader who HAS a resume. Every other cell here is the no-resume reader, and
+// without a way to flip it the "a Pro reader with a resume still prints the number" guard could not exist in this file.
+const { resumePresence } = vi.hoisted(() => ({ resumePresence: { current: null as unknown } }));
 vi.mock("@/lib/resume/presence", async () => {
   const actual = await vi.importActual<typeof import("@/lib/resume/presence")>("@/lib/resume/presence");
-  return { ...actual, fetchOnboardingResumePresence: async () => actual.NO_ONBOARDING_RESUME };
+  resumePresence.current = actual.NO_ONBOARDING_RESUME;
+  return { ...actual, fetchOnboardingResumePresence: async () => resumePresence.current as never };
 });
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
@@ -33,6 +37,8 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/jobs");
   h.user = { id: "fx-pro", email: "pro@example.invalid" };
   h.isPro = true;
+  // Every cell in this file is the Pro reader with no resume unless it says otherwise.
+  resumePresence.current = { hasUpload: false, usable: false, storagePath: null };
 });
 afterEach(() => {
   cleanup();
@@ -169,11 +175,17 @@ describe("a degraded feed answer that carries rows", () => {
     expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
   });
 
-  // Owner, 13 Dec: every served row prints its number, wider-than-filters answers included, because the route now
-  // orders a degraded page by the number each row prints (route.ts, displayOrdered: "order by that number, so the
-  // list agrees with the numbers on its cards"). The 12 Dec suppression is what this replaces: it hid a number the
-  // sort had started using. What still may not happen: a numberless wider set shows the unavailable state (pinned
-  // below), never 0, and never the add-a-resume prompt.
+  // Owner, 13 Dec: every served row prints its number, wider-than-filters answers included, because the route orders a
+  // degraded page by the number each row prints (route.ts, displayOrdered: "order by that number, so the list agrees
+  // with the numbers on its cards"). The 12 Dec suppression is what that replaced: it hid a number the sort had
+  // started using.
+  //
+  // 29 Dec 2026: the cells below are the ONE state where that no longer holds. A Pro reader with no resume gets
+  // "Upload your resume to see the score." in the score's own slot instead of the number, on a wider-than-filters row
+  // and on a clean one alike, and that is a deliberate exception to the 13 Dec rule rather than drift. The numberless
+  // wider set is a different state and is pinned separately below: it still shows the unavailable state, never 0, and
+  // it never shows the add-a-resume prompt, because a resume cannot change a list that was never ranked against the
+  // reader. A Pro reader who HAS a resume still prints the number - the last cell in this describe is that guard.
   it("gives a Pro reader with no resume the sentence, not the number, on a wider-than-filters row", async () => {
     h.transport = async () => ({
       ...page([fixtureJob(1, { matchScore: 50 } as never), fixtureJob(2, { matchScore: 50 } as never)], false, 2),
@@ -221,8 +233,9 @@ describe("a degraded feed answer that carries rows", () => {
     expect(document.body.textContent).not.toContain("+Score");
   });
 
-  // The other half of the same proof: a clean answer keeps printing its numbers. Without this, a change that hid every
-  // score everywhere would still pass the test above.
+  // The other half of the same proof: a reader who HAS a resume keeps printing the numbers. Without this, a change that
+  // hid every score for every Pro reader would still pass the cells above. This is the one cell in the file whose
+  // reader has a resume, which is why it is the guard: every other cell here is a Pro reader with no resume.
   it("gives that same reader the sentence, not the number, on a clean answer too", async () => {
     h.transport = async () => page([fixtureJob(1, { matchScore: 50 } as never), fixtureJob(2, { matchScore: 50 } as never)], false, 2);
     render(<JobsPage />);
@@ -234,5 +247,19 @@ describe("a degraded feed answer that carries rows", () => {
     expect(document.body.textContent).toContain("Upload your resume to see the score.");
     expect(document.body.textContent).not.toMatch(/MATCH/);
     expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
+  });
+
+  it("still prints the number for a Pro reader who has a resume", async () => {
+    // The guard the comment above claims: the sentence is for the reader with no resume, not for every Pro reader. Flip
+    // the one thing that differs and the number must come back, or a change that hid every Pro score would pass the
+    // cells above without a single red.
+    resumePresence.current = { hasUpload: true, usable: true, storagePath: "resumes/fx-pro/cv.pdf" };
+    h.transport = async () => page([fixtureJob(1, { matchScore: 50 } as never), fixtureJob(2, { matchScore: 50 } as never)], false, 2);
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
+    expect(document.body.textContent).toMatch(/50\s*%/);
+    expect(document.body.textContent).not.toContain("Upload your resume to see the score.");
   });
 });
