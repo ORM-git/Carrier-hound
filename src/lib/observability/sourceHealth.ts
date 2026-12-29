@@ -1527,3 +1527,104 @@ export function evaluateSourceFreshness(
     staleSources.length || neverSeenSources.length ? "degraded" : insufficientEvidenceSources.length ? "insufficient_evidence" : "healthy";
   return { status, referenceTime, staleSources, neverSeenSources, unknownSources, insufficientEvidenceSources };
 }
+
+
+/**
+ * A feature a run said it had degraded, and how many runs in the window said so (29 Dec 2026).
+ *
+ * Why this exists: `recordDegradation` in scripts/ingest.ts puts a failure in a map, prints a log line, and then the
+ * run row is written with `error = 'degraded: <feature>: <reason>'` and `status = 'warning'`. The workflow still
+ * concludes green, because nothing about a degradation sets the exit code, and freshness counts a warning row as a
+ * visit. So a repair that had stopped working was reported in the one place nothing read. Measured 28-29 Dec 2026: the
+ * category fill read failed with "upstream request timeout" on three of five consecutive ingest runs and every gate
+ * stayed green.
+ */
+export interface DegradedFeatureReading {
+  feature: string;
+  /** Completed runs in the window whose row carried this feature. */
+  runs: number;
+  /** The newest run that named it. */
+  newestAt: string | null;
+  /** That run's reason for this feature. */
+  reason: string;
+}
+
+export interface DegradedRunsReading {
+  /** present: at least one completed run degraded. none: they answered and none did. unknown: nothing to read. */
+  status: "present" | "none" | "unknown";
+  runsExamined: number;
+  runsWithDegradation: number;
+  features: DegradedFeatureReading[];
+  reason?: string;
+}
+
+const DEGRADED_ERROR_PREFIX = "degraded:";
+
+/**
+ * Read the degraded notes out of a run's `error` column.
+ *
+ * The ingest composes them as `degraded: <feature>: <reason>; <feature>: <reason>` and then appends any other note it
+ * was given with the same separator - so a part with no colon is somebody else's note, not a degradation. A reason may
+ * itself contain a colon; only the first one separates the feature from it.
+ */
+export function parseDegradedNotes(error: string | null | undefined): Array<{ feature: string; reason: string }> {
+  const text = typeof error === "string" ? error.trim() : "";
+  if (!text.toLowerCase().startsWith(DEGRADED_ERROR_PREFIX)) return [];
+  const body = text.slice(DEGRADED_ERROR_PREFIX.length).trim();
+  if (!body) return [];
+  const notes: Array<{ feature: string; reason: string }> = [];
+  for (const part of body.split(";")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const at = trimmed.indexOf(":");
+    if (at <= 0) continue;
+    const feature = trimmed.slice(0, at).trim();
+    if (!feature) continue;
+    notes.push({ feature, reason: trimmed.slice(at + 1).trim() });
+  }
+  return notes;
+}
+
+const degradedStamp = (at: string | null): number => {
+  const parsed = Date.parse(String(at || ""));
+  return Number.isFinite(parsed) ? parsed : -Infinity;
+};
+
+/**
+ * Which features the window's completed runs reported as degraded.
+ *
+ * The whole window, not the newest cycle: a repair that fails every other run is exactly the shape being looked for,
+ * and a clean cycle in between must not hide it.
+ */
+export function evaluateDegradedRuns(runs: readonly IngestRunSnapshot[]): DegradedRunsReading {
+  const list = Array.isArray(runs) ? runs.filter((r) => r && typeof r === "object") : [];
+  const completed = list.filter((r) => !(r.status === "running" && !r.finished_at));
+  if (completed.length === 0) {
+    return { status: "unknown", runsExamined: 0, runsWithDegradation: 0, features: [], reason: "no completed ingest run in the window" };
+  }
+  const byFeature = new Map<string, DegradedFeatureReading>();
+  let runsWithDegradation = 0;
+  for (const run of completed) {
+    const notes = parseDegradedNotes(run.error);
+    if (notes.length === 0) continue;
+    runsWithDegradation += 1;
+    const at = typeof run.finished_at === "string" ? run.finished_at : typeof run.started_at === "string" ? run.started_at : null;
+    for (const note of notes) {
+      const seen = byFeature.get(note.feature);
+      if (!seen) {
+        byFeature.set(note.feature, { feature: note.feature, runs: 1, newestAt: at, reason: note.reason });
+        continue;
+      }
+      seen.runs += 1;
+      if (degradedStamp(at) >= degradedStamp(seen.newestAt)) {
+        seen.newestAt = at;
+        seen.reason = note.reason || seen.reason;
+      }
+    }
+  }
+  const features = [...byFeature.values()].sort((a, b) => b.runs - a.runs || a.feature.localeCompare(b.feature));
+  if (features.length === 0) {
+    return { status: "none", runsExamined: completed.length, runsWithDegradation: 0, features: [] };
+  }
+  return { status: "present", runsExamined: completed.length, runsWithDegradation, features };
+}

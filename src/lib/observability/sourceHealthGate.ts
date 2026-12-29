@@ -16,6 +16,7 @@
  */
 import type {
   BlockedBoardsReading,
+  DegradedRunsReading,
   WatchdogReading,
   CronRunReading,
   SourceFreshnessResult,
@@ -49,6 +50,11 @@ export interface SourceHealthGateInput {
    * behaviour exactly, like the two readings above it.
    */
   watchdog?: WatchdogReading;
+  /**
+   * What the window's completed runs recorded as degraded (29 Dec 2026). Absent keeps the previous behaviour exactly,
+   * like the readings above it - a caller that has not been taught to read it cannot change the gate by omission.
+   */
+  degradedRuns?: DegradedRunsReading;
 }
 
 export interface SourceHealthGateDecision {
@@ -80,6 +86,25 @@ function fallbackNote(b: BlockedBoardsReading): string {
     `${fb.cycleId ?? "standalone"}, finished ${fb.asOf}), so this count is that older cycle's, not the last fire's`
   );
 }
+
+/**
+ * The line a degraded run produces. A warning, never a failure: a degradation sets no exit code on the run itself, so
+ * making the gate red for it would report a working ingest as a broken one (agent decision, 29 Dec 2026).
+ */
+export const degradedRunsNotice = (d: DegradedRunsReading): string => {
+  const named = d.features
+    .slice(0, 5)
+    .map(
+      (f) =>
+        `${f.feature} (${f.runs} run(s)${f.newestAt ? `, newest ${f.newestAt}` : ""}${f.reason ? `: ${f.reason}` : ""})`
+    );
+  const more = d.features.length > named.length ? ` and ${d.features.length - named.length} more` : "";
+  return (
+    `${d.runsWithDegradation} of ${d.runsExamined} completed ingest run(s) in the window recorded a degraded feature: ` +
+    `${named.join("; ")}${more}. The run concludes green anyway - a degradation sets no exit code - so this warning ` +
+    `is the only place a person sees it`
+  );
+};
 
 export const blockedBoardsNotice = (b: BlockedBoardsReading): string => {
     const named = b.boards.slice(0, 8).map((board) => `${board.name} (${board.type}${board.reason ? `: ${board.reason}` : ""})`);
@@ -169,6 +194,7 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
   // keeps its exit code; this only stops the challenge from being one.
   const warnings: string[] = [];
   if (input.blockedBoards?.status === "blocked") warnings.push(blockedBoardsNotice(input.blockedBoards));
+  if (input.degradedRuns?.status === "present") warnings.push(degradedRunsNotice(input.degradedRuns));
   if (notes.length === 0 && warnings.length === 0) return decision;
   return {
     ...decision,
