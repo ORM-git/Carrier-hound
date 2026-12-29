@@ -99,7 +99,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 
 <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
 ```guard
-baseline-count: 87
+baseline-count: 88
 table: addon_packs | 20261103_plans_addons_usage.sql
 table: admin_audit_log | 20261020_admin_audit_log.sql
 table: admin_flag_overrides | 20261210b_admin_flag_overrides.sql
@@ -188,6 +188,7 @@ table: user_events | 20261202a_user_events.sql
 table: user_preferences | 20261008_phase4_user_preferences_and_onboarding.sql
 table: web_vitals | 20261105b_web_vitals.sql
 table: webhook_events | 20261019_webhook_events.sql
+table: job_function_pill_phrases | 20261229g_job_function_tags_many_per_job.sql
 ```
 
 ## Views: the tree against production
