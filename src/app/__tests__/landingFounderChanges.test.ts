@@ -24,6 +24,15 @@ describe("landing page: founder's three changes", () => {
     );
   });
 
+  it("drops the tailoring claim from the comparison row", () => {
+    // Owner, 29 Dec 2026: no "AI tailor resume or tailored cover letter" anywhere on the site. The row said
+    // "Hours spent tailoring bullets"; it says "rewriting" now. Both halves are asserted - the new string is
+    // present and the old one is gone - because a cell that only checks the absence would pass on a page that had
+    // lost the row entirely.
+    expect(page).toContain("Hours spent rewriting every bullet");
+    expect(page).not.toContain("Hours spent tailoring bullets");
+  });
+
   it("no longer offers See my Ideal Match anywhere on the page", () => {
     expect(page.includes("See my Ideal Match")).toBe(false);
   });
