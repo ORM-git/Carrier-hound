@@ -973,6 +973,21 @@ let schemaDetectionError: string | null = null;
 const degradedFeatures = new Map<string, string>();
 
 /** Record a feature that degraded, and log it once. Never throws: a reporting path must not fail a run. */
+/**
+ * Boards read through an adapter's fallback this run, by `<source type>: <what it read instead>` (29 Dec 2026).
+ *
+ * Kept apart from `degradedFeatures` because it is a fact about a subset of the corpus, not about a feature of the run:
+ * rippling is read from api.rippling.com's v1 list on every board because ats.rippling.com answers a Cloudflare
+ * challenge on every path. The warning line already existed and only lived in the log; this puts the count on the run
+ * row (`coverage.degraded_reads`) so the run's own record says which boards did not come from their board API.
+ */
+const degradedReads = new Map<string, number>();
+
+function recordDegradedRead(sourceType: string, reason: string): void {
+  const key = `${sourceType}: ${reason}`;
+  degradedReads.set(key, (degradedReads.get(key) ?? 0) + 1);
+}
+
 function recordDegradation(feature: string, err: unknown): void {
   const reason = err instanceof Error ? err.message : String(err);
   degradedFeatures.set(feature, reason);
@@ -5872,6 +5887,8 @@ async function main() {
           // Board success tracking & Job Disappearance Detection for ATS boards are queued here and
           // written in batches by flushIngestBookkeeping. The decisions are unchanged; only the
           // writes moved out of the per-source path.
+          const degradedRead = (fetchCtx as { degradedRead?: string } | undefined)?.degradedRead;
+          if (degradedRead) recordDegradedRead(source.type, degradedRead);
           if (isAts && supabase && !isDryRun) {
             healthQueue.push({ atsType: source.type, target: source.target, companyId, jobCount: validJobs.length });
             const disappearanceCheck: DisappearanceCheck = {
@@ -6117,6 +6134,12 @@ async function main() {
   const workers = Array.from({ length: poolSize }, () => worker());
   await Promise.all(workers);
 
+  // One line for the run, not one per board: the count is the fact, and a board-by-board warning is how this stayed
+  // invisible in the log for a week.
+  for (const [key, boards] of degradedReads) {
+    console.warn(`   \u26a0\ufe0f [Degraded Read] ${boards} board(s) read through a fallback - ${key}`);
+  }
+
   // Release what this run held, and record the visit for the cadence rule that comes later. A run that dies before
   // this point leaves claims that expire with the run's own lifetime, which is why the TTL is the job timeout.
   if (claimRunId && claimedIds.length && supabase) {
@@ -6202,6 +6225,7 @@ async function main() {
     slice_size: sliceIds.length,
     next_index: nextIndex,
     order: orderedByVisitAge ? 'visit_age' : 'config',
+    ...(degradedReads.size > 0 ? { degraded_reads: Object.fromEntries(degradedReads) } : {}),
     unvisited_promoted: unvisitedPromoted,
     unvisited_deferred: unvisitedDeferred,
     ...(deferredQueue.length > 0 ? { deferred_queue: deferredQueue } : {}),
