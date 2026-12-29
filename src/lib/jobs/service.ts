@@ -1013,12 +1013,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // An explicit clear travels too: without the parameter the route falls back to the saved value.
         if (jobType) recParams.set("jobType", jobType);
         if (workModel) recParams.set("workModel", workModel); // "all" too: a clear, as for the job type above
-        // One spelling of the country, not two. This line used to send the same value again as `country_code`
-        // beside the `countryCode` set above; the route reads countryCode first, so the second spelling was inert -
-        // which is exactly why it had to go: an inert second copy is a line a future edit can change while the
-        // request keeps answering the first one, and the difference shows up as a filter that did nothing.
-        // (The search builder below still sends `country_code` alone. Both routes read both spellings, so each
-        // request names its country once; unifying the two builders is a separate change.)
+        // The country travels under BOTH spellings, and they are not duplicates (29 Dec 2026).
+        // `countryCode` above is the reader's effective country - the saved row when they have not chosen, their
+        // choice when they have - and the route uses it to scope the feed. `country_code` is set only when the caller
+        // passed an explicit country, and the route's strict filter reads that spelling alone: it is what drops the
+        // worldwide-remote rows a country-filtered page must not show. Removing it as a duplicate was measured and
+        // wrong - countryCode=IN alone returned five rows where the page had three, the two extra being worldwide
+        // remote postings. (The search builder sends `country_code` alone; that route reads all three spellings.)
+        if (countryCode) recParams.set("country_code", countryCode);
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);
         appendRequiredYearsParams(recParams, requiredYears);

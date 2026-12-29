@@ -21,7 +21,7 @@ import { parseExperienceLevels } from "@/lib/jobs/experienceLevels";
  * they are listed separately. Two groups, because "not a filter" is two different facts:
  *
  * 1. Address-bar aliases. /jobs writes these into its own URL, reads them back and translates them before it calls a
- *    route: `city` -> `location` (page.tsx:1360), `type` -> `jobType` (:1362), `remote` -> `remoteOnly` (:1356),
+ *    route: `city` -> `location` (page.tsx:1358), `type` -> `jobType` (:1360), `remote` -> `remoteOnly` (:1356),
  *    `years` -> `yearsMin`/`yearsMax` (yearsFromUrlParam). No route reads any of them. Listing them as known would
  *    wave through a name the API ignores - the hole this module exists to close - so they are allowed here instead,
  *    which is what keeps a page that forwards its own address bar from being answered with a 400. A saved bookmark,
