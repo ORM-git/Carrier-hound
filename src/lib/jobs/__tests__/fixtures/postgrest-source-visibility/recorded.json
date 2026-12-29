@@ -80,8 +80,8 @@
     "body": ""
   },
   "PATCH /profiles?user_id=eq.aaaaaaaa-0000-4000-8000-000000000001 | prefer= | accept= | role=service_role": {
-    "status": 400,
-    "contentRange": null,
-    "body": "{\"code\":\"PGRST102\",\"details\":null,\"hint\":null,\"message\":\"Empty or invalid json\"}"
+    "status": 204,
+    "contentRange": "*/*",
+    "body": ""
   }
 }

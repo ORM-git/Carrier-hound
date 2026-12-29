@@ -77,7 +77,16 @@ async function shim(input: RequestInfo | URL, init?: RequestInit): Promise<Respo
   if (LIVE) {
     const headers: Record<string, string> = {};
     for (const h of ["authorization", "prefer", "accept", "content-type"]) { const v = req.headers.get(h); if (v) headers[h] = v; }
-    const res = await realFetch(`${LIVE}${rest}`, { method: req.method, headers });
+    // A write's body is part of the exchange (29 Dec 2026). This forwarded the method and the headers and dropped the
+    // body, so every write reached the local PostgREST empty and was answered 400 `PGRST102 Empty or invalid json` -
+    // the fixture recorded a harness fault as if it were the route's answer. `markProfileSeen` is the write that
+    // surfaced it. GET and HEAD send none, and passing an empty string to them is not the same request.
+    const sendsBody = req.method !== "GET" && req.method !== "HEAD";
+    const res = await realFetch(`${LIVE}${rest}`, {
+      method: req.method,
+      headers,
+      ...(sendsBody ? { body: await req.text() } : {}),
+    });
     ex = { status: res.status, contentRange: res.headers.get("content-range"), body: await res.text() };
     if (RECORD) recorded[key] = ex;
   } else {
