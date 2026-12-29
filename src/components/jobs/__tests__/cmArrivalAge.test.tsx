@@ -93,16 +93,21 @@ describe("CM arrival age (first_seen_at), never employer posting time", () => {
     expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Added 6 days ago");
     expect(screen.getAllByText("Analyst").length).toBeGreaterThan(0);
   });
-  it("shows Recently for a missing arrival even when postedAt exists", () => {
+  // Owner's rule, 29 Dec 2026: an unknown arrival prints NOTHING. It used to print "Recently", which is a recency
+  // claim about a date the card does not have - and the employer's postedAt is not a substitute, because a job the
+  // employer published in October may have been first seen by us yesterday. The assertion is absence, not a
+  // substitute word: a card that printed any other filler would fail here too.
+  it("prints nothing for a missing arrival, even when postedAt exists", () => {
     card({ postedAt: "2026-10-01T00:00:00Z" });
-    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Recently");
+    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("");
   });
-  it("shows Recently for an arrival more than five minutes in the future", () => {
+  // A future arrival is a bad clock, never "Just now" and never a recency claim: the helper's own rule. Absence again.
+  it("prints nothing for an arrival more than five minutes in the future", () => {
     card({ firstSeenAt: new Date(NOW + 5 * 60_000 + 1).toISOString() });
-    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Recently");
+    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("");
   });
-  it("shows Recently for an unparseable arrival", () => {
+  it("prints nothing for an unparseable arrival", () => {
     card({ firstSeenAt: "garbage", postedAt: "2026-10-01T00:00:00Z" });
-    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Recently");
+    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("");
   });
 });
