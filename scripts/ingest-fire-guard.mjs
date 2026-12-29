@@ -13,6 +13,20 @@
  *    reported and does not block, because a record nobody updates must not stop every future fire.
  *  - A run that finished successfully inside the recency window is a duplicate fire. A green run whose own
  *    guard skipped the ingest jobs did no work and does not count.
+ *  - UNLESS that run was cut by the deadline rather than finishing its cycle. A truncated run left work undone, so
+ *    the fire queued behind it has something to do and is admitted - once. A truncated run that was itself admitted
+ *    behind its predecessor does not admit another: the admission must not become a back-to-back chain, which is the
+ *    pressure the recency window exists to prevent.
+ *
+ * The concurrency block is not part of this. ingest.yml already says cancel-in-progress: false on the group
+ * ingest-pipeline, and a scheduled fire that arrives during a run is created and waits in pending. Run 52437097699
+ * on 29 Dec was exactly that: created for the 04:17Z cron, held by the group while a dispatch ran, and started at
+ * 04:42:29Z - 25 minutes and 29 seconds late, with github_run_id 52437097699 and no manual dispatch behind it. It
+ * was not dropped. It was late.
+ *
+ * A late fire is worse than a missing one. It starts the moment its predecessor ends, finds a successful run that
+ * finished zero minutes ago inside the recency window, and is skipped - so it consumes a run, reports green and
+ * ingests nothing. That is the case this change admits, once, and only when the predecessor was cut by its deadline.
  *
  * Usage (the workflow builds the input from the Actions API and the run's own record):
  *   node scripts/ingest-fire-guard.mjs /tmp/ingest-fire-guard-input.json
@@ -25,6 +39,14 @@ export const HEARTBEAT_FRESH_MINUTES = 15;
 
 /** Age past which a run without a heartbeat is a stuck record rather than a working one. */
 export const STALE_MINUTES = 180;
+
+/**
+ * A fire admitted behind a deadline-cut run starts within minutes of that run ending, because that is what the
+ * queue does. A scheduled fire starts on its own clock, well after the previous run ended. So the gap between a
+ * run's start and its predecessor's end is how an admitted fire is told apart from a scheduled one - and how a
+ * second consecutive admission is refused without needing a marker written anywhere.
+ */
+export const CHAIN_GUARD_MINUTES = 15;
 
 function minutesSince(nowMs, iso) {
   if (!iso) return null;
@@ -43,7 +65,8 @@ function minutesSince(nowMs, iso) {
  * @param {number} [input.stale_minutes]     age past which a heartbeat-less run is stuck
  * @param {number} [input.heartbeat_fresh_minutes]
  * @param {Array}  [input.in_progress]       [{ id, started_at, ingest_jobs, heartbeat_at }]
- * @param {Array}  [input.completed]         [{ id, started_at, ingest_jobs_succeeded }]
+ * @param {number} [input.chain_guard_minutes] minutes after a predecessor's end within which a run counts as queued
+ * @param {Array}  [input.completed]         [{ id, started_at, ended_at, ingest_jobs_succeeded, truncated }]
  * @returns {{skip: boolean, reason: string, warnings: string[]}}
  */
 export function decideFireGuard(input) {
@@ -54,6 +77,9 @@ export function decideFireGuard(input) {
   const freshMinutes = Number.isFinite(data.heartbeat_fresh_minutes)
     ? data.heartbeat_fresh_minutes
     : HEARTBEAT_FRESH_MINUTES;
+  const chainMinutes = Number.isFinite(data.chain_guard_minutes)
+    ? data.chain_guard_minutes
+    : CHAIN_GUARD_MINUTES;
   const selfId = data.run_id == null ? null : String(data.run_id);
   const warnings = [];
 
@@ -91,20 +117,62 @@ export function decideFireGuard(input) {
     );
   }
 
-  for (const run of Array.isArray(data.completed) ? data.completed : []) {
-    if (!run || run.id == null) continue;
-    const id = String(run.id);
-    if (selfId !== null && id === selfId) continue;
+  const completedRuns = (Array.isArray(data.completed) ? data.completed : [])
+    .filter((run) => run && run.id != null && String(run.id) !== selfId)
     // A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
-    if (!(Number(run.ingest_jobs_succeeded) > 0)) continue;
-    const age = minutesSince(nowMs, run.started_at);
-    if (age !== null && age <= recentMinutes) {
+    .filter((run) => Number(run.ingest_jobs_succeeded) > 0)
+    .filter((run) => {
+      const age = minutesSince(nowMs, run.started_at);
+      return age !== null && age <= recentMinutes;
+    })
+    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
+
+  if (completedRuns.length > 0) {
+    const newest = completedRuns[0];
+    const id = String(newest.id);
+
+    // Truncation is the one fact that separates "this fire is a duplicate" from "this fire has work to do".
+    // It comes from the run's own record. A missing record proves nothing, so it keeps today's behaviour.
+    const truncated = newest.truncated === true;
+
+    if (!truncated) {
+      const why = newest.truncated === false
+        ? 'its own record says the cycle completed'
+        : 'its own record does not prove the cycle was cut short';
       return {
         skip: true,
-        reason: `Run ${id} finished successfully within ${recentMinutes} min: skipping this fire.`,
+        reason: `Run ${id} finished successfully within ${recentMinutes} min and ${why}: skipping this fire.`,
         warnings,
       };
     }
+
+    // One admission only. An admitted fire is one that started within the chain bound of its predecessor's end;
+    // admitting again behind it would chain deadline-cut runs back to back for as long as the deadline keeps
+    // cutting them, which is the database pressure this window exists to prevent.
+    const previous = completedRuns.find(
+      (run) => Date.parse(run.started_at) < Date.parse(newest.started_at)
+    );
+    if (previous && previous.ended_at) {
+      const gap = (Date.parse(newest.started_at) - Date.parse(previous.ended_at)) / 60000;
+      if (Number.isFinite(gap) && gap <= chainMinutes) {
+        return {
+          skip: true,
+          reason:
+            `Run ${id} was cut by the deadline, but it was itself admitted behind run ${previous.id} ` +
+            `(started ${Math.max(0, Math.round(gap))} min after it ended): refusing a second consecutive ` +
+            `admission, so a cut run cannot become a permanent back-to-back chain.`,
+          warnings,
+        };
+      }
+    }
+
+    return {
+      skip: false,
+      reason:
+        `Run ${id} was cut by the deadline rather than finishing its cycle, so this fire has work to do: ` +
+        `admitted once, on that basis.`,
+      warnings,
+    };
   }
 
   return { skip: false, reason: 'No working run and no recent successful run: this fire runs.', warnings };

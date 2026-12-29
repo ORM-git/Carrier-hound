@@ -228,6 +228,66 @@ async function main() {
       /select\(\.status != "completed"\)/.test(workflow));
   }
 
+  // --- a queued fire behind a deadline-cut run -------------------------------------------------------------
+  //
+  // The concurrency block already queues a fire that arrives during a run (ingest.yml: cancel-in-progress false,
+  // group ingest-pipeline), and run 52437097699 on 29 Dec sat in pending behind a dispatch to prove it. What made
+  // those queued fires vanish was this guard skipping them on a successful predecessor. These cells are the
+  // admission rule: a truncated predecessor leaves work, a completed one does not, and the admission happens once.
+  {
+    // No run in progress: the admission rule is about a predecessor that has already finished.
+    const base = { run_id: '1234', now: NOW, recent_minutes: 50, in_progress: [], completed: [] };
+    const truncatedOnly = decideFireGuard({
+      ...base,
+      completed: [
+        { id: '900', started_at: at(40), ended_at: at(5), ingest_jobs_succeeded: 1, truncated: true },
+      ],
+    });
+    check('a fire queued behind a deadline-cut run is admitted', truncatedOnly.skip === false, truncatedOnly);
+    check('and says the predecessor was cut by the deadline',
+      /cut by the deadline/.test(truncatedOnly.reason), truncatedOnly.reason);
+    check('and says the admission is a single one', /admitted once/.test(truncatedOnly.reason), truncatedOnly.reason);
+
+    const completedCycle = decideFireGuard({
+      ...base,
+      completed: [
+        { id: '900', started_at: at(40), ended_at: at(5), ingest_jobs_succeeded: 1, truncated: false },
+      ],
+    });
+    check('a predecessor that finished its cycle still skips the fire', completedCycle.skip === true, completedCycle);
+    check('and says the cycle completed', /cycle completed/.test(completedCycle.reason), completedCycle.reason);
+
+    const unknown = decideFireGuard({
+      ...base,
+      completed: [{ id: '900', started_at: at(40), ended_at: at(5), ingest_jobs_succeeded: 1 }],
+    });
+    check('a predecessor whose record does not prove truncation skips the fire', unknown.skip === true, unknown);
+    check('and says the record does not prove it',
+      /does not prove the cycle was cut short/.test(unknown.reason), unknown.reason);
+
+    const chained = decideFireGuard({
+      ...base,
+      completed: [
+        { id: '901', started_at: at(45), ended_at: at(6), ingest_jobs_succeeded: 1, truncated: true },
+        { id: '900', started_at: at(48), ended_at: at(46), ingest_jobs_succeeded: 1, truncated: true },
+      ],
+    });
+    check('a truncated run that was itself admitted does not admit another', chained.skip === true, chained);
+    check('and names the second consecutive admission',
+      /second consecutive admission/.test(chained.reason), chained.reason);
+    check('and names the predecessor it was admitted behind', /behind run 900/.test(chained.reason), chained.reason);
+
+    const scheduledBehindCut = decideFireGuard({
+      ...base,
+      completed: [
+        { id: '901', started_at: at(45), ended_at: at(6), ingest_jobs_succeeded: 1, truncated: true },
+        { id: '900', started_at: at(200), ended_at: at(100), ingest_jobs_succeeded: 1, truncated: true },
+      ],
+    });
+    check('a truncated run that started long after its predecessor is not a chain',
+      scheduledBehindCut.skip === false, scheduledBehindCut);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }
