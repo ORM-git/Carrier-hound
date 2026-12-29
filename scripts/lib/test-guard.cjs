@@ -468,12 +468,23 @@ function executeSuiteList(suitesToRun, options) {
     } else {
       if (!quiet) {
         console.error(`❌ [FAIL]    ${suite.name} (${elapsed}) — exit code ${res.status}`);
-        const tail = output
+        const lines = output
           .split("\n")
           .map((l) => l.trim())
-          .filter(Boolean)
-          .slice(-5)
-          .join("\n             ");
+          .filter(Boolean);
+        // The head as well as the tail (29 Dec 2026). Node prints an AssertionError's object after its message, so the
+        // last five lines of a failing script are `actual:` / `expected:` and a stack frame, and the one line that says
+        // WHAT failed is the first one - it was being cut off, and the shard reported a script name with no reason.
+        // A gate that names the script and not the reason is barely better than no gate.
+        const head = lines.find((l) =>
+          /^(?:AssertionError|Error|TypeError|ReferenceError|RangeError|SyntaxError|FAIL:|❌|✗)/.test(l)
+        );
+        const tail = lines.slice(-5).join("\n             ");
+        // The head only when the tail does not already carry it, so a short failure is not printed twice and a long
+        // one does not lose its actual/expected pair.
+        if (head && !tail.includes(head)) {
+          console.error(`             ${head}`);
+        }
         if (tail) {
           console.error(`             ${tail}`);
         }

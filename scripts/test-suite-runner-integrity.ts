@@ -43,5 +43,40 @@ check(
   )
 );
 
+// 5. A failing script's own sentence reaches the shard log, not only the last five lines (29 Dec 2026).
+// The shard printed `actual: false, expected: true` and nothing else, because Node prints an AssertionError's object
+// after its message and the runner kept only the tail. This runs the real runner against a child that fails the same
+// way and reads what it printed.
+{
+  const { executeSuiteList } = require("./lib/test-guard.cjs");
+  const written: string[] = [];
+  const realError = console.error;
+  const realLog = console.log;
+  console.error = (...args: unknown[]) => { written.push(args.map(String).join(" ")); };
+  console.log = () => {};
+  try {
+    executeSuiteList(
+      [{
+        name: "scripts/fixture-assertion-failure.ts",
+        // Shaped like a real failure: the sentence first, then enough stack frames that the last five lines no longer
+        // contain it - which is exactly the shape that lost the reason in the shard.
+        command: `node -e "console.log('AssertionError [ERR_ASSERTION]: Server HTML must render AppTopBar'); for (let i = 0; i < 8; i++) console.log('    at frame' + i); console.log('  actual: false'); console.log(' expected: true'); process.exit(1)"`,
+        classification: "offline",
+      }],
+      { allowlist: [], customDenied: [] }
+    );
+  } finally {
+    console.error = realError;
+    console.log = realLog;
+  }
+  const printed = written.join("\n");
+  check(
+    "a failing suite's assertion sentence reaches the log",
+    printed.includes("Server HTML must render AppTopBar")
+  );
+  // The control: the tail is still there, so the head was added rather than replacing what a reader already had.
+  check("and the tail it printed before is still printed", printed.includes("expected: true"));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
