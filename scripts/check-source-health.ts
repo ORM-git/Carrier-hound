@@ -75,8 +75,18 @@ async function readRadarDataAsOf(): Promise<string | null> {
 }
 
 // Row 46: the failing run also emails the owner (SOURCE_HEALTH_ALERT_EMAIL, else EARLY_ACCESS_NOTIFY_EMAIL) through the
-// existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash. This step
-// passes neither variable, so on this workflow the call is an attempt that ends in a notice, not a delivered email.
+// existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash.
+//
+// Corrected 29 Dec 2026: this comment used to say the step "passes neither variable, so ... the call is an attempt that
+// ends in a notice, not a delivered email". That stopped being true when source-health-cron.yml gained the env block -
+// the step passes APPS_SCRIPT_MAIL_URL, APPS_SCRIPT_MAIL_SECRET and SOURCE_HEALTH_ALERT_EMAIL, so the alert is live,
+// and the comment was telling a reader the opposite of the truth about the only alert this workflow sends.
+//
+// What is true: the alert is attempted on every failing run, and the reply is the mail route's word for it. `sent`
+// means the route accepted the send (or answered "already", which is its dedupe saying this exact alert was delivered
+// before). Whether it then arrived in an inbox is not something this script can see - it has the route's answer and
+// nothing else - so it does not claim it. A notice is printed when the variables are missing or the dispatch fails,
+// which is the one case the reader of a red run needs to be told about.
 async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise<void> {
   const runUrl = process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
     ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
