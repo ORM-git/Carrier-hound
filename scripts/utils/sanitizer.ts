@@ -1060,9 +1060,18 @@ export function detectCountryCode(
     .replace(/^remote\s*[-\u2013\u2014:,()\[\]]*\s*/, '')
     .replace(/[)\]]$/, '')
     .trim();
+  /* A country the location text does not assert is not a restriction (29 Dec 2026). The sentinel used to fire only
+     when the board supplied no country field at all (`!atsCountryCode && ...`), so a row whose location read "Remote"
+     and whose board also carried a country was stamped with that country. A board's country field is a fact about the
+     employer's address, not about who may apply: read as a restriction it deleted every remote row that stated one from
+     every other country's search. Owner's own report, 29 Dec 10:39 - "Proo me jo pills ka dikkat tha wo usko thk
+     karoo" - measured as a Pro reader with job function Marketing + Remote + country India getting 24 rows, none of
+     them matching, with the country params dropped and the 11 strict rows served.
+     What still wins, deliberately: a country the LOCATION TEXT names - "Remote - US", "Remote (DE)" - is resolved above
+     by the qualified-remote branch and is a restriction, so it never reaches this block. #4173's rule is unchanged for
+     those rows; this only stops an employer's address from being read as an eligibility rule. */
   if (
-    !atsCountryCode &&
-    (REMOTE_ANYWHERE_LOCATIONS.has(lower) || REMOTE_ANYWHERE_LOCATIONS.has(regionKey) || /^\d+\s+locations?$/.test(regionKey))
+    REMOTE_ANYWHERE_LOCATIONS.has(lower) || REMOTE_ANYWHERE_LOCATIONS.has(regionKey) || /^\d+\s+locations?$/.test(regionKey)
   ) {
     return COUNTRY_REMOTE_ANYWHERE_CODE;
   }

@@ -139,7 +139,12 @@ async function runTestSuite() {
   // ---------------------------------------------------------------------------
   console.log('\n--- Test 5: ATS Field Integration ---');
   testCase('ATS string country: "United States"', detectCountryCode('Hybrid', 'United States'), 'US');
-  testCase('ATS ISO code string: "CA"', detectCountryCode('Remote', 'CA'), 'CA');
+  // 29 Dec 2026: a bare `Remote` no longer inherits the board's country. A board's country field is a fact about the
+  // employer's address, not a restriction on who may apply; read as one it deleted every remote row that stated a
+  // country from every other country's search (owner's report, 29 Dec 10:39). The sentinel says "remote, no country
+  // asserted". The Hybrid and In-Office cases around this one still take the board's country, because those are work
+  // models and the board's country is the only geography they carry.
+  testCase('ATS ISO code string: "CA" with a bare Remote -> XX', detectCountryCode('Remote', 'CA'), 'XX');
   testCase('ATS object with country: { country: "Germany" }', detectCountryCode('Hybrid', { country: 'Germany' }), 'DE');
   testCase('ATS object with countryCode: { countryCode: "IN" }', detectCountryCode('In-Office', { countryCode: 'IN' }), 'IN');
   testCase('ATS object country fallback: { country: "France" }', detectCountryCode('', { country: 'France' }), 'FR');
@@ -267,7 +272,14 @@ async function runTestSuite() {
   testCase('TBD -> XX', detectCountryCode('TBD'), 'XX');
   testCase('2 Locations -> XX', detectCountryCode('2 Locations'), 'XX');
   testCase('Multiple Locations -> XX', detectCountryCode('Multiple Locations'), 'XX');
-  testCase('Remote + ATS CA keeps the real country', detectCountryCode('Remote', 'CA'), 'CA');
+  // Retired 29 Dec 2026 for the same reason: `Remote` + a board country is the employer's address, not a restriction.
+  // The row below it is the half that must NOT move - a country the location TEXT names still wins over the board.
+  testCase('Remote + ATS CA -> XX, the board country is not a restriction', detectCountryCode('Remote', 'CA'), 'XX');
+  testCase('Remote - US beats a board country of DE', detectCountryCode('Remote - US', 'DE'), 'US');
+  // A two-letter code in brackets is the ambiguous case the map refuses on purpose (DE is Delaware as well as Germany),
+  // so it stays null - it is not a statement that the board's country wins. A name in the text does resolve.
+  testCase('Remote (DE) stays null: the code is ambiguous', detectCountryCode('Remote (DE)', 'US'), null);
+  testCase('Remote - Germany beats a board country of US', detectCountryCode('Remote - Germany', 'US'), 'DE');
 
   // Country-qualified remote is a real country, not remote-anywhere.
   console.log('\n--- Test 12b: Country-Qualified Remote Resolves ---');

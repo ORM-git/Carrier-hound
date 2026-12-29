@@ -104,3 +104,37 @@ describe("a location the board never gave is not remote-anywhere", () => {
     }
   });
 });
+
+/**
+ * A country the location text does not assert is not a restriction (29 Dec 2026).
+ *
+ * Owner's own report, 29 Dec 10:39: "Proo me jo pills ka dikkat tha wo usko thk karoo." Measured as a Pro reader with
+ * job function Marketing + Remote + past 3 days + country India: 24 rows, none of them matching the filters, with the
+ * country params dropped and the 11 strict rows served. The pills were right; the country predicate was reading an
+ * employer's address as an eligibility rule.
+ *
+ * The sentinel used to fire only when the board supplied no country field, so a row whose location read "Remote" and
+ * whose board also carried a country was stamped with that country and then deleted from every other country's search.
+ *
+ * #4173's rule is unchanged and these cells keep it: a country the LOCATION TEXT names - "Remote - US", "Remote -
+ * Germany" - is the employer saying where the job is limited to, and it wins over the board's field. Only an inherited
+ * country stops being read as a restriction.
+ */
+describe("a remote row's board country is an address, not a restriction", () => {
+  it("a bare Remote with a board country is remote-anywhere, not the board's country", () => {
+    expect(detectCountryCode("Remote", "CA")).toBe("XX");
+    expect(detectCountryCode("remote", { countryCode: "US" })).toBe("XX");
+    expect(detectCountryCode("Worldwide", "DE")).toBe("XX");
+  });
+
+  it("a country the location text names still wins over the board's field", () => {
+    expect(detectCountryCode("Remote - US", "DE")).toBe("US");
+    expect(detectCountryCode("Remote - Germany", "US")).toBe("DE");
+  });
+
+  it("a work model is not a geography, so the board's country still applies to it", () => {
+    expect(detectCountryCode("Hybrid", "United States")).toBe("US");
+    expect(detectCountryCode("In-Office", { countryCode: "IN" })).toBe("IN");
+    expect(detectCountryCode("", { country: "France" })).toBe("FR");
+  });
+});
