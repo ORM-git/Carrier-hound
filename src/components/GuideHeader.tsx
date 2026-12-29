@@ -109,14 +109,17 @@ export default function GuideHeader({ minimal = false }: { minimal?: boolean } =
   return (
     <>
       <header className="sticky top-0 z-40 bg-white border-b border-[#E2E8F0] h-16 w-full">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between gap-2 sm:gap-4">
           {/* Left: Brand Logo */}
           <Link
             href="/"
             aria-label="Career Monke Home"
             className="flex items-center shrink-0 min-h-[44px] rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
           >
-            <BrandIcon variant="full" width={36} height={44} className="h-9 w-auto" priority />
+            {/* Main, 29 Dec 2026: at 390 a guest's row was 402 wide - "Get started" sat 12px past the viewport and
+                Chrome shrink-to-fit scaled the whole page down to hide it. 360 is the width that matters here, so the
+                wordmark takes the smaller size below sm and returns to 36px from sm up. */}
+            <BrandIcon variant="full" width={36} height={44} className="h-8 w-auto sm:h-9" priority />
           </Link>
 
           {/* Centre / Left Nav Links: Desktop */}
@@ -281,13 +284,15 @@ export default function GuideHeader({ minimal = false }: { minimal?: boolean } =
               <>
                 <Link prefetch={false}
                   href="/login"
-                  className="inline-flex items-center justify-center h-10 px-4 rounded-full text-[14px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-all duration-200 min-h-[44px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+                  /* Below sm the two pills give up their padding and a point of type size rather than a control: the
+                     row still has to hold both of them plus the wordmark at 360. Tap height stays 44. */
+                  className="inline-flex items-center justify-center h-10 px-3 sm:px-4 rounded-full text-[13px] sm:text-[14px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-all duration-200 min-h-[44px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                 >
                   Log in
                 </Link>
                 <Link prefetch={false}
                   href="/signup?next=%2Fjobs"
-                  className="inline-flex items-center justify-center h-10 px-5 rounded-full text-[14px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-all duration-200 min-h-[44px] sm:min-h-[40px] shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
+                  className="inline-flex items-center justify-center h-10 px-3 sm:px-5 rounded-full text-[13px] sm:text-[14px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-all duration-200 min-h-[44px] sm:min-h-[40px] shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
                 >
                   Get started
                 </Link>
