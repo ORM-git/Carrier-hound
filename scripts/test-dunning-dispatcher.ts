@@ -140,6 +140,33 @@ async function main() {
     check("'already' reply stamped as sent", s.sent === 1 && s.failed === 0 && stamped);
   }
 
+  // 7b. "already" and a failure are different answers from the same route, and only one of them is a delivery.
+  // The route dedupes on the send it is given, so "already" means this exact message is already on record - a
+  // delivered email. Counting it as a failure would leave it retrying forever: the route would answer "already" on
+  // every attempt and the row would never drain. The pair below is what pins that reading rather than asserting it in
+  // a comment: the same row, two replies, and only the dedupe hit is stamped.
+  {
+    const row = {
+      id: "row-6", user_id: "u6", provider: "razorpay", subscription_id: null,
+      failure_reason: null, grace_period_expires_at: null,
+      metadata: { recipient_email: "user@example.com" }, created_at: "2026-11-06T00:00:00Z",
+    };
+
+    stubFetch("already");
+    const dedupeSb = new FakeSupabase();
+    dedupeSb.rows = [{ ...row }];
+    const dedupe = await dispatchQueuedDunningEmails({ supabase: dedupeSb as any, mailer: MAILER, now: new Date("2026-11-06T12:00:00Z") });
+    const dedupeStamped = dedupeSb.updates.some((u) => u.values.dunning_email_sent_at);
+    check("a dedupe hit is a delivery: stamped, counted sent, not retried", dedupe.sent === 1 && dedupe.failed === 0 && dedupeStamped);
+
+    stubFetch("error");
+    const failSb = new FakeSupabase();
+    failSb.rows = [{ ...row }];
+    const failed = await dispatchQueuedDunningEmails({ supabase: failSb as any, mailer: MAILER, now: new Date("2026-11-06T12:00:00Z") });
+    const failStamped = failSb.updates.some((u) => u.values.dunning_email_sent_at);
+    check("a failed send is NOT a delivery: unstamped, counted failed", failed.sent === 0 && failed.failed === 1 && !failStamped);
+  }
+
   // 8. Empty outbox is a no-op
   {
     stubFetch("ok");
