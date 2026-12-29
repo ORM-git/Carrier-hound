@@ -425,7 +425,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     </div>
 
                                     {/* Title: 20px / 600 / 24px line-height with ellipsis */}
-                                    <h2 className="text-[20px] font-semibold text-[#0F172A] leading-[24px] truncate my-0" title={job.title}>
+                                    {/* Two lines below the width where the sidebar is permanently present (xl): at 768 with the sidebar open the
+                                        title box is 202px against a 304px title and the single-line ellipsis cut it. The two-line
+                                        height is fixed so a long title does not shift the card; at xl and above the box is wide and the
+                                        single-line ellipsis stays. */}
+                                    <h2 className="text-[20px] font-semibold text-[#0F172A] leading-[24px] line-clamp-2 min-h-[48px] xl:line-clamp-1 xl:min-h-0 my-0" title={job.title}>
                                       {job.title}
                                     </h2>
 
