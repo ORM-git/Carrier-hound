@@ -786,9 +786,18 @@ export default function PricingPage() {
                   // highlight has wo line ko hi hoga" - the highlight belongs to the 98% line and only to that line).
                   // What is left on a tile is the selection state, which is the reader's choice rather than a
                   // recommendation. The desktop card keeps its own highlight at lg, untouched.
-                  selectedPlan === plan.id
-                    ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
-                    : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+                  // Owner, 29 Dec 2026, circling the SELECTED Monthly tile: "usko b normal color kardo bus uska border
+                  // line me wohi color laga dena andar ko white rakho". So Monthly's lime lives on its border, always -
+                  // selected or not. When it is the selection it shows lime and no blue, because the lime already says
+                  // both "this is the recommended one" and "this is the one you are on", and the detail card below
+                  // prints the chosen plan's name and price, so selection does not rest on the tile border alone.
+                  // Weekly and Quarterly keep the blue selection border. The 2px border and 7px padding match the
+                  // selected geometry, so the tile's outer size is unchanged and only the colour moves.
+                  plan.id === "monthly"
+                    ? "border-2 border-[#D4F73A] bg-white px-[7px] py-[7px] text-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                    : selectedPlan === plan.id
+                      ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
+                      : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
                 )}
               >
                 <input
