@@ -54,6 +54,7 @@ import { FEED_RATE_LIMIT, searchRateLimitStore, type SharedLimitResult } from "@
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint } from "@/lib/countries";
+import { SEARCH_FILTER_PARAMS, unhonouredLevelValue, unknownFilterParam } from "@/lib/jobs/filterParamGuard";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { planRungs, rungLabels, RUNG_RELAXATION, LADDER_RUNGS, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, MAX_RUNGS_PER_PAGE, type LadderRung } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
@@ -257,6 +258,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     const { searchParams } = new URL(req.url);
+    // A parameter this route cannot honour is a 400, not an unfiltered page (29 Dec 2026). `minSalary=2000000`
+    // used to answer the same ids as no filter at all, so a misspelled filter looked like a filter that did
+    // nothing. Same shape as the sourceType refusal below, and the same reason.
+    const unknownParam = unknownFilterParam(searchParams, SEARCH_FILTER_PARAMS);
+    if (unknownParam) {
+      return NextResponse.json(
+        { error: `Unknown filter parameter: ${unknownParam}`, code: "UNKNOWN_FILTER_PARAM" },
+        { status: 400 },
+      );
+    }
     const rawInput = searchParams.get("q") || searchParams.get("search") || "";
     const rawQuery = isLegacy ? rawInput : rawInput.slice(0, 100);
     const category = searchParams.get("category") || "";
@@ -1483,6 +1494,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (jobTypeClause) query = query.or(jobTypeClause);
 
     if (filterBar.level && filterBar.level.trim() && filterBar.level.toLowerCase() !== "all") {
+      // A level the route cannot name is a 400. applyExperienceLevelQuery returns the query untouched for a value
+      // that names no level, so `level=mid` used to answer an unfiltered page under a filter bar that said "Mid".
+      const unhonouredLevel = unhonouredLevelValue(filterBar.level);
+      if (unhonouredLevel) {
+        return NextResponse.json(
+          { error: `Unknown level: ${unhonouredLevel}`, code: "UNKNOWN_FILTER_VALUE" },
+          { status: 400 },
+        );
+      }
       query = applyExperienceLevelQuery(query, filterBar.level);
     }
 

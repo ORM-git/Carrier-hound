@@ -1013,7 +1013,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // An explicit clear travels too: without the parameter the route falls back to the saved value.
         if (jobType) recParams.set("jobType", jobType);
         if (workModel) recParams.set("workModel", workModel); // "all" too: a clear, as for the job type above
-        if (countryCode) recParams.set("country_code", countryCode);
+        // One spelling of the country, not two. This line used to send the same value again as `country_code`
+        // beside the `countryCode` set above; the route reads countryCode first, so the second spelling was inert -
+        // which is exactly why it had to go: an inert second copy is a line a future edit can change while the
+        // request keeps answering the first one, and the difference shows up as a filter that did nothing.
+        // (The search builder below still sends `country_code` alone. Both routes read both spellings, so each
+        // request names its country once; unifying the two builders is a separate change.)
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);
         appendRequiredYearsParams(recParams, requiredYears);
