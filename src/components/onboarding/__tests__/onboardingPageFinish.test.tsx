@@ -386,16 +386,15 @@ it("a paidSetup=1 arrival with no owned plan is not a paid setup: no completion 
   // path), the save that does happen carries complete:false, and the exit is the ordinary one.
   search.set("paidSetup", "1");
   ownedPlan.mockResolvedValue({ status: "none" });
-  const save = vi.fn(async () => saveOk());
+  const save = vi.fn(async (_url: string, _init?: RequestInit) => saveOk());
   vi.stubGlobal("fetch", save);
   // The page makes other reads through fetch; only the preference save carries a body with `complete` in it.
   const preferenceSaves = () =>
-    save.mock.calls.filter(([, init]) => typeof (init as RequestInit | undefined)?.body === "string" &&
-      ((init as RequestInit).body as string).includes("complete"));
+    save.mock.calls.filter(([, init]) => typeof init?.body === "string" && (init.body as string).includes("complete"));
   render(<OnboardingPage />);
   const next = await screen.findByTestId("btn-onboarding-step1-next");
   fireEvent.click(next);
-  const bodies = () => preferenceSaves().map(([, init]) => JSON.parse((init as RequestInit).body as string));
+  const bodies = () => preferenceSaves().map(([, init]) => JSON.parse(String(init?.body)));
   // Whatever the ordinary path writes - and on this step it writes as soon as the resume step is reached - it never
   // carries the completion marker, because this reader has not paid.
   for (const body of bodies()) expect(body.complete).toBe(false);
