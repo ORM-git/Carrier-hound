@@ -232,11 +232,20 @@ async function run() {
     classifyJob.includes('NEXT_PUBLIC_SUPABASE_URL') && classifyJob.includes('SUPABASE_SERVICE_ROLE_KEY'),
     'the classify job has no env block naming NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY; the script exits 1 without them'
   );
+  // 29 Dec 2026: this used to pin `inputs.classify_since || github.run_started_at`. `github.run_started_at` is not a
+  // value the github context carries - it rendered as the empty string, the script refused its own empty `--since`, and
+  // the job failed on every dispatch that did not name a window by hand (runs 250 and 251). The old assertion passed
+  // the whole time, because it pinned the shape of a broken default rather than the fact that the default is real.
+  // So it now pins the captured instant AND that the fallback is not a github context property.
+  const capturedInstant = /id: run_start\b[\s\S]{0,400}?run: echo "now=\$\(date -u \+%Y-%m-%dT%H:%M:%SZ\)" \|\| true/.test(pythonWorkflow)
+    || /run: echo "now=\$\(date -u \+%Y-%m-%dT%H:%M:%SZ\)" >> "\$GITHUB_OUTPUT"/.test(pythonWorkflow);
   check(
-    'the classify window can be named by a repair dispatch, and defaults to the run start',
+    'the classify window can be named by a repair dispatch, and otherwise defaults to a captured run start',
     pythonWorkflow.includes('classify_since') &&
-      pythonWorkflow.includes('inputs.classify_since || github.run_started_at'),
-    'the classify step cannot be pointed at a chosen window, so rows a broken fire left unclassified need a hand-run script with no run record'
+      pythonWorkflow.includes('inputs.classify_since || steps.run_start.outputs.now') &&
+      pythonWorkflow.includes('id: run_start') &&
+      capturedInstant,
+    'the classify step cannot be pointed at a chosen window, or its default is not a real captured instant, so rows a broken fire left unclassified need a hand-run script with no run record'
   );
 
   // ---- 8. The reclass CSV carries the stamp its hand-applied update must write -------------------------
