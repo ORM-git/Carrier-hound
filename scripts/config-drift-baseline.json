@@ -37,7 +37,7 @@
     ".github/workflows/radar-refresh-cron.yml": "1787ea2dfeaf1a2c5492a1cbe247646300c22ce57391a2a98280676987f1c077",
     ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
-    ".github/workflows/workflow-failure-alert.yml": "2766b04597e7597e2332ba192187520b1371eafbd330f137fb61fb4eaeb83dea",
+    ".github/workflows/workflow-failure-alert.yml": "cfe9249507983ec19d307bdaca1270f0e7a54d837364cd9567b4e0799d9b2d58",
     ".github/workflows/dead-link-dry-run.yml": "1c8e146e29006dc8a81e53e2b6c60c29338f8a1fadc4a696c855bdd636b4b9b8",
     ".github/workflows/oracle-thin-once.yml": "fd48f6531d06f4e30359abebc0c44ede2d4b85810e779ee4f6c0a4b71a71aa96",
     ".github/workflows/enrich-worker.yml": "62dba94a5e64d4174d065378d1d6c7135713bd535e26597c6b4503321eeb2bc8",
