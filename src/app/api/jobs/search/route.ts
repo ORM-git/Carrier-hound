@@ -401,6 +401,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // The floor's currency needs the saved value even when it is USD, and the country for when there is no saved value
     // at all (18 Dec). userSalaryCurrency above drops USD on purpose, because it is a display override.
     let userSalaryCurrencyRaw: string | undefined;
+    // Resolved once for the whole request (30 Dec 2026): the query and the below-floor marking must compare in the same
+    // currency, and the marking block is outside the scope the query is built in, so the value is declared here and
+    // assigned at the one place that resolves it.
+    let resolvedFloorCurrency: ReturnType<typeof resolveFloorCurrency>;
     let userCountryCode: string | undefined;
     let userEligibilityPref = true;
 
@@ -1569,19 +1573,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // the user chose carries their own currency (Preferences target salary) and comparing an INR target as if it were
     // USD let almost every rupee row through. A request that names no currency reads the profile's, then its country's,
     // then USD - see resolveFloorCurrency.
+    // The floor's currency is resolved ONCE for the request (30 Dec 2026). The query resolved it from the request, then
+    // the saved profile, then the profile's country; the below-floor marking resolved it again from the request alone.
+    // So for a reader whose currency came from their profile, the query compared one number and the "Salary" chip was
+    // decided on another - the rows served did not change, which rows were marked as below the floor did. One value,
+    // used by both, so a later edit cannot make them disagree again.
+    resolvedFloorCurrency = resolveFloorCurrency({
+      requested: searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency"),
+      saved: userSalaryCurrencyRaw,
+      countryCode: userCountryCode,
+    });
+
     if (filterBar.salaryMin) {
       if (hasServiceKey) {
         const minVal = parseInt(filterBar.salaryMin, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          // What the request said, then what the profile saved, then the profile's country, then USD (18 Dec): a
-          // profile with a floor and no currency used to reach here as null and be read as dollars, which is the case
-          // #1477 exists for.
-          const floorCurrency = resolveFloorCurrency({
-            requested: searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency"),
-            saved: userSalaryCurrencyRaw,
-            countryCode: userCountryCode,
-          });
-          const minUsdYearly = salaryMinToUsdYearly(minVal, floorCurrency);
+          const minUsdYearly = salaryMinToUsdYearly(minVal, resolvedFloorCurrency);
           query = applySalaryMin(query, minUsdYearly, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
       }
@@ -2597,7 +2604,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // Reader-requested widening past the floor: those rows carry the same provenance a rung's rows carry, so the card
     // says "Salary" instead of presenting a below-floor job as a strict match.
     if (belowFloor) {
-      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), (searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency")));
+      // The same currency the query compared with - not a second reading of the request.
+      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), resolvedFloorCurrency);
       const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
       for (const r of rows as any[]) {
         if (salaryBelowFloor(r, floorUsdYearly)) marked.set(String(r.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
