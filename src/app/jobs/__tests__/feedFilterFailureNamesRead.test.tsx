@@ -172,6 +172,18 @@ describe("a pool timeout with nothing to serve says so instead of asking for a r
   }, 20000);
 });
 
+describe("the bad-request reason is one rule in one place", () => {
+  // The helper the page calls at its set-site, asserted on its own so it is not a documented export nobody exercises.
+  it("names exactly the answer a 400 gives, and nothing else", async () => {
+    const { isBadRequest } = await import("@/lib/jobs/feedFailureReason");
+    expect(isBadRequest("bad-request")).toBe(true);
+    expect(isBadRequest("forbidden")).toBe(false);
+    expect(isBadRequest("unknown-category")).toBe(false);
+    expect(isBadRequest(null)).toBe(false);
+    expect(isBadRequest(undefined)).toBe(false);
+  });
+});
+
 describe("a caller error keeps the card and loses the retry that cannot work", () => {
   // 29 Dec 2026. A 400 means the request the page built is malformed; the service answers it once, without a retry
   // (feedCallerErrorOneRequest), because the same request fails identically every time. The card used to say "a

@@ -112,6 +112,7 @@ import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 import {
   DEADLINE_EMPTY_SENTENCE,
   feedFailureSentence,
+  isBadRequest,
   isJobFunctionFilterConflict,
   isDeadlineEmpty,
   isDeadlineReadTimeout,
@@ -2694,7 +2695,7 @@ function JobsPageInner() {
           // Per response, so a new search clears a window the previous one was served under.
           setFeedWindowDays(typeof res.windowedDays === "number" && res.windowedDays > 0 ? res.windowedDays : null);
           setFeedFailureReason(res.failureReason ?? null);
-          setFeedBadRequest(res.error === "bad-request");
+          setFeedBadRequest(isBadRequest(res.error));
           setFeedRetryAtMs(typeof res.retryAfterMs === "number" ? Date.now() + res.retryAfterMs : null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
