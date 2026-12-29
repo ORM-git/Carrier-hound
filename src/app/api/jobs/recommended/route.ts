@@ -4503,7 +4503,18 @@ async function getHandler(
       if (rankedWalk && rankedOrder && !rankedHandover && !tailPageByCursor && !cursorPageServed && !dbPaging && !cachedIds && !poolWindowServed) {
         const windowRows = rankedOrder.slice(from, from + pageSize * 2);
         rankedWindowRows = capJobsPerCompanyPage(windowRows, COMPANY_CAP_PER_PAGE, pageSize).page;
-        rankedWindowNextOff = from + windowRows.length;
+        // The next offset is the row AFTER the last one this page SERVED, not the end of the window (29 Dec 2026).
+        // The window is twice the page so the per-company cap can backfill, and advancing by the window's length
+        // skipped every row between the last served row and the window's end: a live signed-in 25-page walk read
+        // r1|25, r1|75, r1|125 ... while each page served 25, so rows 25-49, 50-74 and so on were served by no page at
+        // all - about 175 unreachable rows in the first eight pages. Examined is not served: a row the cap did not need
+        // was never shown to anyone, so the next page must still offer it. When the cap fills the page from the front
+        // this is the same number as before; when it backfills, or drops the whole window, it is smaller and honest.
+        const lastServedRow = rankedWindowRows.length > 0 ? rankedWindowRows[rankedWindowRows.length - 1] : null;
+        const lastServedIndex = lastServedRow
+          ? windowRows.findIndex((row: any) => row && String(row.id) === String(lastServedRow.id))
+          : -1;
+        rankedWindowNextOff = lastServedIndex >= 0 ? from + lastServedIndex + 1 : from + windowRows.length;
       }
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
       paginatedJobs = tailPageByCursor || cursorPageServed
@@ -4539,8 +4550,15 @@ async function getHandler(
         tailPageRows = rankContinuation(tailRows, answers, scoredAt, {
           roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
         });
-        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, tailPageRows)];
+        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, tailPageRows)].slice(0, pageSize);
       }
+      // A page is a page (29 Dec 2026). The ranked window and the tail append were each bounded and their sum was
+      // not, so a page that handed over to the tail answered with 50 rows for a pageSize of 25 - measured on a live
+      // signed-in walk, page 9. The client renders what it is given, so the extra rows are not free: they are rows the
+      // next page will offer again, because the cursor resumes from the served position and the tail was never
+      // consulted for the rest. One invariant, applied once after both appends in this branch, so no later assembly
+      // path can add rows back over the size.
+      if (paginatedJobs.length > pageSize) paginatedJobs = paginatedJobs.slice(0, pageSize);
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
     // Order, per-company cap, slice and the tail append. When the tail runs this also contains its own DB read, so a
