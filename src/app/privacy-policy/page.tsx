@@ -4,7 +4,7 @@ import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 
 export const metadata = {
   title: "Privacy Policy | Career Monke",
-  description: "Privacy policy and data protection terms for Career Monke job discovery and AI resume tailoring service.",
+  description: "Privacy policy and data protection terms for the Career Monke job discovery service.",
   alternates: {
     canonical: "https://careermonke.com/privacy-policy",
   },
@@ -76,7 +76,7 @@ export default function PrivacyPolicyPage() {
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">3. How Our AI Features Process Your Resume Data</h2>
         <p className="mb-2">
-          Career Monke&apos;s AI features (resume match scoring, AI resume tailoring, and AI cover letter generation) run only when you explicitly start them for a specific job. This is how your data flows when they run:
+          Career Monke&apos;s AI features (resume match scoring) run only when you explicitly start them for a specific job. This is how your data flows when they run:
         </p>
         <ul className="list-disc pl-5 space-y-2 mb-2">
           <li>
