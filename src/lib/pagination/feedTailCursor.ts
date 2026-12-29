@@ -59,8 +59,19 @@ const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
  * shorter set simply excludes less.
  */
 export const FEED_TAIL_SERVED_MAX = 400;
-/** 200 held names, 1,600 characters. When the list is full, a page ends before the next row that it would have to name. */
-export const FEED_TAIL_HELD_MAX = 200;
+/**
+ * 600 held names, 4,800 characters. When the list is full, a page ends before the next row that it would have to name.
+ *
+ * The ceiling is measured, not picked (30 Dec 2026). Against the deployed feed, a request with a deliberately long query
+ * string was accepted at 64,000 bytes and refused at 66,000 with "Header overflow", so the deployment's limit sits
+ * between the two. 700 names in total is 5,600 characters plus the position and the signature - under a tenth of that
+ * limit, with room for every other parameter the feed sends.
+ *
+ * It was 200 because the repeats measured 73 to 207 rows behind their first service, and a set covering four pages of
+ * 25 would not reach the far end of that. 600 covers roughly twenty-four pages, which is past the measured depth with
+ * headroom.
+ */
+export const FEED_TAIL_HELD_MAX = 600;
 const FEED_TAIL_NAMES = new RegExp(`^((?:[0-9a-f]{8}){0,${FEED_TAIL_SERVED_MAX}})(?:-((?:[0-9a-f]{8}){1,${FEED_TAIL_HELD_MAX}}))?$`);
 /** The names segment: `served`, then `-held` when there is any. Empty when there is neither. */
 export const namesSegment = (c: FeedTailCursor): string =>

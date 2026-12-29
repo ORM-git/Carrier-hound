@@ -249,6 +249,22 @@ describe("a rung starts without the rows the walk already served", () => {
     expect(later.flatMap((p) => p.ids).filter((id) => first.ids.includes(id))).toEqual([]);
   });
 
+  it("four pages serve distinct rows with no gaps and never more than the page size", async () => {
+    // The reviewer's cell (30 Dec 2026): a fixed list walked four pages through the route's own arithmetic, asserting
+    // the three ways a walk can lie - a repeat, a gap, or a page bigger than the page size - rather than the page a
+    // single cell happens to name.
+    const rows = Array.from({ length: 80 }, (_, i) => row(i, { title: "Backend Developer", category: "engineering" }));
+    serve(rows);
+    const pages = await walk("&category=engineering", { pageSize: 25, max: 4 });
+    expect(pages.length, `the walk stopped early: ${render(pages)}`).toBeGreaterThanOrEqual(4);
+    for (const p of pages) expect(p.ids.length, `page ${p.n} served more than the page size: ${render(pages)}`).toBeLessThanOrEqual(25);
+    expectHonestPages(pages);
+    const all = pages.flatMap((p) => p.ids);
+    expect(new Set(all).size, `a row was served twice: ${render(pages)}`).toBe(all.length);
+    // No gaps: the four pages together are exactly the fixture, every row once.
+    expect(all.slice().sort(), `rows were skipped: ${render(pages)}`).toEqual(rows.map((r) => r.id).sort());
+  });
+
   it("within the cap, does not serve a row again on a rung's first page, in the ranked pool or past it", async () => {
     // Every fifth row is worldwide-remote and reads "India": the strict walk serves it, some of them past the cut-down
     // pool. Every fifth row after it is worldwide-remote and reads no country: only the rung can serve it.
