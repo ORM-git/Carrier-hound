@@ -174,7 +174,7 @@ describe("a degraded feed answer that carries rows", () => {
   // list agrees with the numbers on its cards"). The 12 Dec suppression is what this replaces: it hid a number the
   // sort had started using. What still may not happen: a numberless wider set shows the unavailable state (pinned
   // below), never 0, and never the add-a-resume prompt.
-  it("prints the number a wider-than-filters row carries", async () => {
+  it("gives a Pro reader with no resume the sentence, not the number, on a wider-than-filters row", async () => {
     h.transport = async () => ({
       ...page([fixtureJob(1, { matchScore: 50 } as never), fixtureJob(2, { matchScore: 50 } as never)], false, 2),
       widerSet: true,
@@ -183,7 +183,12 @@ describe("a degraded feed answer that carries rows", () => {
     await flush();
 
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
-    expect(document.body.textContent).toMatch(/50\s*%/);
+    // Owner, 29 Dec 2026, verbatim: "If nhi he to wahan likhdo ki upload your resume to see the score." That
+    // instruction supersedes the 13 Dec rule that every served row prints its number, for THIS ONE STATE only: a Pro
+    // reader with no resume gets the sentence in the score's own slot and no number. Free is untouched and still shows
+    // the preview number. This is a deliberate exception, not drift - do not "restore" the 50% here without asking.
+    expect(document.body.textContent).toContain("Upload your resume to see the score.");
+    expect(document.body.textContent).not.toMatch(/50\s*%/);
     expect(document.body.textContent).not.toContain("Scored on your preferences");
     expect(document.body.textContent).not.toContain("+Score");
   });
@@ -218,13 +223,16 @@ describe("a degraded feed answer that carries rows", () => {
 
   // The other half of the same proof: a clean answer keeps printing its numbers. Without this, a change that hid every
   // score everywhere would still pass the test above.
-  it("still prints the score for the same rows on a clean answer", async () => {
+  it("gives that same reader the sentence, not the number, on a clean answer too", async () => {
     h.transport = async () => page([fixtureJob(1, { matchScore: 50 } as never), fixtureJob(2, { matchScore: 50 } as never)], false, 2);
     render(<JobsPage />);
     await flush();
 
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
-    expect(document.body.textContent).toMatch(/MATCH/);
+    // Same owner instruction and the same one-state exception as the cell above: the reader has no resume and is on
+    // Pro, so the score slot carries the sentence rather than the number, on a clean answer as well as a wider one.
+    expect(document.body.textContent).toContain("Upload your resume to see the score.");
+    expect(document.body.textContent).not.toMatch(/MATCH/);
     expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
   });
 });
