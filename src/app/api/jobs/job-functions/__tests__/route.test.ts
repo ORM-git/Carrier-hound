@@ -249,6 +249,25 @@ describe("the static taxonomy path (23 Dec)", () => {
     expect(missing.headers.get("server-timing") || "").toContain("missing");
   }, 30000);
 
+  // The snapshot read and the merge are the only two pieces of work in this handler a reader can wait on, and one mark
+  // around the handler could only report their sum (29 Dec 2026). Both get their own clock, and the definition gets a
+  // third, so a slow tree build cannot be read as a slow merge.
+  it("times the snapshot read and the merge separately, so the header says which half the wait is in", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.snapshotRows = [
+      { category: "Software/Internet/AI", section: "Backend Engineering", pill: null, jobs: 300 },
+    ];
+    h.snapshotComputedAt = new Date().toISOString();
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions?mark=stages"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("server-timing") || "";
+    expect(timing).toContain("facetsnapshot");
+    expect(timing).toContain("taxdef");
+    expect(timing).toContain("taxmerge");
+    // The merge names its inputs and its output, so "0ms" cannot be a mark that silently did nothing.
+    expect(timing).toMatch(/taxmerge;dur=\d+;desc="cats=\d+,counts=1,out=\d+"/);
+  }, 30000);
+
   it("validates a filter name against the definition, not against this hour's counts", async () => {
     h.env = staticEnv();
     h.snapshotRows = [{ category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 40 }];
