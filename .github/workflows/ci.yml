@@ -243,6 +243,15 @@ jobs:
       - name: Config Drift Check
         run: npx tsx scripts/check-config-drift.ts
 
+      - name: Lockfile Entry Integrity Check
+        # Reads package-lock.json and fails on an entry that names neither a version nor a resolved tarball - a
+        # hollow entry installs nothing and pins nothing, so the tree CI builds is not the tree that was reviewed.
+        # The root entry and `link: true` workspace entries are skipped; an entry with `resolved` but no `version`
+        # is reported rather than failed, because a git or file dependency can legitimately look like that.
+        # Offline, about a second.
+        run: npx tsx scripts/test-lockfile-entry-integrity.ts
+
+
       - name: Admin Errors Contract Check
         # Reads the migration, the schema dump, the admin route and page, and exercises
         # src/lib/monitoring/errorEvents.ts through tsx. Offline, about two seconds.
