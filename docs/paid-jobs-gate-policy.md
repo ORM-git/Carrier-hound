@@ -49,3 +49,20 @@ preference requirement before resume upload - are a separate change, tracked on 
 The decision, the reasoning and the acceptance list above are the code lane's, taken verbatim from the pull request
 that first recorded them, which was closed unmerged because it contained no files. The two conditions under "make it
 honest" are the main agent's framing of the same requirement.
+
+## What a real preview environment would need - not built
+
+**Status: not built. This is a definition of work nobody has agreed to do, not a plan that exists.**
+
+Written by the code lane in its own words, when it declined to walk four flows it could not run rather than claim a
+verification it had not done.
+
+1. A target that actually executes server code and middleware - a Cloudflare preview deploy of the branch, or
+   `next start` on a box with more than one core. The Netlify static export cannot host them, and a branch with a
+   server layout does not even build there.
+2. Env: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, plus Razorpay
+   **test mode** key id, key secret and webhook secret.
+3. A test Supabase project carrying `profiles`, `user_preferences`, `onboarding_resume_profiles` and `profiles.plan`,
+   seeded with three accounts: unpaid with no preferences and no resume; paid with no preferences and no resume; and
+   promo-granted, where the plan is set by a grant rather than by a payment row.
+4. Somewhere for the resume upload to land, since the step-2 walk needs a real readable resume.
