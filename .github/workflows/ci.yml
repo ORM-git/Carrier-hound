@@ -135,7 +135,7 @@ jobs:
           flag scripts '^scripts/'
           flag python  '\.py$'
           flag sql     '^(supabase/|.*\.sql$)'
-          flag config  '^(package\.json|package-lock\.json|next\.config\.[a-z]+|tsconfig[^/]*\.json|\.node-version|vitest\.config\.[a-z]+|eslint\.config\.[a-z]+|middleware\.ts)$'
+          flag config  '^(package\.json|package-lock\.json|next\.config\.[a-z]+|next-env\.d\.ts|postcss\.config\.[a-z]+|tailwind\.config\.[a-z]+|tsconfig[^/]*\.json|\.node-version|vitest\.config\.[a-z]+|eslint\.config\.[a-z]+|middleware\.ts|public/)'
 
           echo "files considered: $(printf '%s\n' "${files}" | wc -l)"
           for key in src scripts python sql config; do
@@ -292,7 +292,7 @@ jobs:
   build:
     name: Build & Budgets
     needs: changes
-    if: needs.changes.outputs.src == 'true' || needs.changes.outputs.config == 'true'
+    if: needs.changes.outputs.src == 'true' || needs.changes.outputs.config == 'true' || needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -409,7 +409,7 @@ jobs:
     # serves pages out of `out/`, and scripts/test-zoom-reflow.ts fails outright when `out/` is missing. It is a
     # separate job so shards 1 and 2 above do not wait for the build to finish before they start.
     needs: [changes, build]
-    if: needs.changes.outputs.scripts == 'true'
+    if: needs.changes.outputs.scripts == 'true' || needs.changes.outputs.src == 'true' || needs.changes.outputs.config == 'true'
 
     steps:
       - name: Checkout Code
