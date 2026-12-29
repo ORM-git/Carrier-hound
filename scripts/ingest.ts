@@ -1262,7 +1262,12 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}, board_seen_table=${hasBoardSeenTable}, bulk_update_fn=${hasBulkUpdateFunction}`);
+  // 29 Dec 2026: the two flags that decide whether a run can write its own summary and its own board coverage were
+  // the only two on this line that were never printed - so a run that wrote NULL into those four columns could not say
+  // why, and neither could its log. A capability line that reports fifteen flags and not the two that decided the
+  // outcome is the same defect as a probe that fails silently, one layer up: the description of the decision left out
+  // the decision. Every other entry here carries its value, and these two now do as well.
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, run_summary_cols=${hasRunSummaryColumns}, completed_boards_col=${hasCompletedBoardsColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}, board_seen_table=${hasBoardSeenTable}, bulk_update_fn=${hasBulkUpdateFunction}`);
 }
 
 /**
