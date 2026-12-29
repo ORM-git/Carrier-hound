@@ -54,9 +54,28 @@ const PHRASES: ReadonlyArray<readonly [string, string]> = [
 /** Words that name engineering as a discipline and no occupation. "engineer" alone is not a job. */
 const GENERIC_ENGINEERING_NOUNS = new Set(["engineer", "engineering", "developer", "programmer"]);
 
-/** Engineering domains that are not software. A title carrying one of these is not filed as software. */
+/**
+ * Engineering domains that are not software. A title carrying one of these is not filed as software.
+ *
+ * Split in two (29 Dec 2026) because three of the words are also ordinary software-title words, and the single list
+ * declined real software jobs: "Power BI Developer" and "Power Platform Developer" (power), "Process Automation
+ * Developer" (process) and "Quality Automation Engineer" (quality) all stopped being filed as software, so they dropped
+ * out of the software filter. The word was not wrong, its reach was.
+ *
+ * The unambiguous half keeps its whole-title reach: a title that says hardware, mechanical or civil is not software
+ * wherever the word sits ("Mechanical Design Engineer" declines on the word alone).
+ *
+ * The ambiguous half reaches only immediately before the engineering noun - "Quality Engineer", "Process Engineer",
+ * "Power Engineer" - so "Quality Automation Engineer" and "Power BI Developer" keep software while the genuine
+ * non-software use of the same word still declines. Adjacency is what separates them: the ambiguity is in the word,
+ * and a word that is also a software word only decides when it is the thing being named.
+ */
 const NON_SOFTWARE_ENGINEERING_DOMAIN =
-  /\b(hardware|mechanical|civil|structural|electrical|electronic|manufacturing|industrial|chemical|aerospace|automotive|maintenance|quality|water|wastewater|environmental|materials|process|welding|machining|tooling|packaging|hvac|energy|power|facilities)\b/i;
+  /\b(hardware|mechanical|civil|structural|electrical|electronic|manufacturing|industrial|chemical|aerospace|automotive|maintenance|water|wastewater|environmental|materials|welding|machining|tooling|packaging|hvac|energy|facilities)\b/i;
+
+/** The domains whose words are also ordinary software-title words: these decide only directly before the noun. */
+const AMBIGUOUS_ENGINEERING_DOMAIN =
+  /\b(?:quality|process|power)\s+(?:engineer|engineering|developer|programmer)\b/i;
 
 const QUALIFIER_PREFIX = /^(?:head|vp|vice president|director|lead|chief) of /;
 const LEVEL_TOKENS = new Set(["intern", "internship", "trainee", "apprentice"]);
@@ -97,7 +116,7 @@ export function classifyOccupation(input: { title?: string | null; employerIndus
   // a bare "Engineer", "Head of Engineering" and "VP, Engineering" keep software, which the 40-title fixture pins
   // and which is right - an engineering leader at a healthcare company is still an engineering leader.
   if (all.length > 0 && all.every(([p]) => GENERIC_ENGINEERING_NOUNS.has(p))
-      && NON_SOFTWARE_ENGINEERING_DOMAIN.test(normalized)) {
+      && (NON_SOFTWARE_ENGINEERING_DOMAIN.test(normalized) || AMBIGUOUS_ENGINEERING_DOMAIN.test(normalized))) {
     return out(null, all.map(([phrase, slug]) => ({ phrase, slug })),
       "a generic engineering noun plus a non-software engineering domain: the discipline decides, not software");
   }

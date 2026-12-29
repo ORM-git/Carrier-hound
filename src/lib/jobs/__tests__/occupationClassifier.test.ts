@@ -235,6 +235,21 @@ describe("a non-software engineering domain is not software (29 Dec 2026)", () =
     expect(classifyOccupation({ title: "VP, Engineering" }).occupationCode).toBe("software");
     expect(classifyOccupation({ title: "GTM Engineer" }).occupationCode).toBe("software");
   });
+  // The control set had no ambiguous word in it, which is why it could not see the defect (29 Dec 2026). Each of these
+  // carries a word that is also a software word, and each is a real software job: it must stay software.
+  it("keeps software when the domain word is a software word too", () => {
+    for (const title of ["Power BI Developer", "Power Platform Developer", "Process Automation Developer",
+                         "Quality Automation Engineer"]) {
+      expect(classifyOccupation({ title }).occupationCode, title).toBe("software");
+    }
+  });
+  // The other half of that rule: the same three words still decline when they name the discipline itself, so narrowing
+  // the reach did not quietly delete them from the list.
+  it("still declines the ambiguous words when they are the discipline named", () => {
+    for (const title of ["Quality Engineer", "Process Engineer", "Power Engineer"]) {
+      expect(classifyOccupation({ title }).occupationCode, title).toBeNull();
+    }
+  });
   it("keeps a specific role phrase whatever the domain word", () => {
     expect(classifyOccupation({ title: "Data Engineer" }).occupationCode).toBe("data-analytics");
     expect(classifyOccupation({ title: "Sales Engineer" }).occupationCode).toBe("sales");
