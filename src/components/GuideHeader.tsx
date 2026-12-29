@@ -86,7 +86,6 @@ export default function GuideHeader({ minimal = false }: { minimal?: boolean } =
     await signOutUser();
     setUser(null);
     setAccountOpen(false);
-    setDrawerOpen(false);
     router.push("/");
   };
 
