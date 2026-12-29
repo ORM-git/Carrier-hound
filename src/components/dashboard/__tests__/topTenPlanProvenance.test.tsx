@@ -4,8 +4,9 @@
 // answer saw "Unlock AI Resume Tailoring" and a /pricing CTA.
 //
 // 29 Dec 2026: the card's two tailoring buttons were removed, so the component can no longer open that modal at all
-// and the forwarding path those cells observed is unreachable. The paywall property itself is asserted in
-// topTenRealChildren.test.tsx, which renders the modal directly. This file now pins the removal.
+// and the forwarding path those cells observed is unreachable. This file now pins the removal, and the absence guard
+// in scripts/test-free-paywall-ai-gating.ts fails if the modal file comes back. The paywall property the old cells were
+// about has no replacement here: the component they rendered is deleted, so nothing holds it any more.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -54,9 +55,13 @@ async function renderCard(props: any) {
 
 // 29 Dec 2026: the card's "AI Resume" and "Cover Letter" buttons are gone, so this file can no longer open the
 // tailoring modal by clicking one - and the component's isPro forwarding it used to observe is unreachable code now.
-// The plan-provenance cells therefore moved to the property they were really about, which is that a non-definitive
-// plan never renders a paywall; topTenRealChildren.test.tsx holds that assertion by rendering the modal directly.
-// What is pinned here is the removal itself, so a button cannot come back unnoticed.
+// The cells that opened the modal are deleted with it: TailorResumeModal had no importer left, and its two cells in
+// topTenRealChildren.test.tsx, the in-browser mount in test-url-state-assertions.ts, and the source checks in the
+// paywall and cover-letter suites all went with the file. Nothing renders in its place, so the paywall property has no
+// replacement assertion anywhere. What is genuinely lost is a class of coverage - a client component surviving an auth
+// switch and a stale response - and it has no browser-level equivalent until tailoring returns. What is pinned here is
+// the removal itself, so a button cannot come back unnoticed, together with the panel-chrome cells in
+// topTenRealChildren.test.tsx and the file-absence guard in scripts/test-free-paywall-ai-gating.ts.
 describe("the job card offers no AI tailoring entry point", () => {
   it("a Pro reader with a ranked job gets no AI Resume button, no Cover Letter button, and no tailoring modal", async () => {
     await renderCard({ isPro: true, isProDefinitive: true });
