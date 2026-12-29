@@ -19,7 +19,8 @@ vi.mock("@/lib/navigation/hardNavigate", async (importOriginal) => {
   const real = (await importOriginal()) as Record<string, unknown>;
   return { ...real, hardNavigate: (url: string) => mHard.navigate(url) };
 });
-vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
+/* The gate must not mount the app header: this sentinel is what the page would render if it ever did again. */
+vi.mock("@/components/GuideHeader", () => ({ default: () => <header data-testid="app-header" /> }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { getSession: async () => ({ data: { session: m.session } }), signOut: m.signOut } }),
 }));
@@ -51,6 +52,7 @@ describe("/auth/accept-terms", () => {
     window.history.replaceState(null, "", "/auth/accept-terms?returnTo=%2Fjobs");
     render(<AcceptTermsPage />);
     const box = await screen.findByTestId("accept-terms-checkbox");
+    expect(screen.queryByTestId("app-header")).toBeNull();
     const go = screen.getByTestId("accept-terms-continue") as HTMLButtonElement;
     expect(go.disabled).toBe(true);
     fireEvent.click(box);

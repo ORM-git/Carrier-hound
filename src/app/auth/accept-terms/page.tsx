@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { awaitWithBound, hardNavigate, TERMINAL_BOUND_MS } from "@/lib/navigation/hardNavigate";
-import GuideHeader from "@/components/GuideHeader";
 import { createClient } from "@/lib/supabase/client";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { needsTermsAcceptance } from "@/lib/auth/terms";
@@ -99,8 +98,10 @@ export default function AcceptTermsPage() {
   };
 
   return (
+    /* A bare gate, the way /login and /signup already render: the card on the page background and nothing else. The
+       app header used to sit above it, which made this the one account screen that opened with the whole site's
+       navigation around a single checkbox. No nav, no sidebar, no footer - just the card. */
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col font-sans">
-      <GuideHeader />
       <main className="flex-1 flex items-center justify-center px-4 py-8">
         <div
           data-testid="accept-terms-card"
