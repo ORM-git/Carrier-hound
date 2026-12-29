@@ -375,6 +375,8 @@ export default function PricingOffer({
     let claimedRestoreTimer: ReturnType<typeof setTimeout> | undefined;
     let eligibleAutoOpenTimer: ReturnType<typeof setTimeout> | undefined;
     let resetOpenTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let startUnmounted = false;
     let rafSpin = 0;
     let rafConfetti = 0;
 
@@ -1142,19 +1144,49 @@ export default function PricingOffer({
       (async () => {
         isAuthed = true;
         accessToken = token;
-        let res: Response;
-        try {
-          res = await fetch("/api/billing/offer", {
-            headers: { Authorization: `Bearer ${accessToken}` },
-          });
-        } catch {
-          showOfferState("unavailable", "network");
-          return;
+        // Three attempts, not one (29 Dec 2026). The read used to be a single fetch with no timeout and no retry, and
+        // its first non-OK answer was terminal for the whole page load: one transient 503 from the shared rate limiter
+        // - or a 500, or a network throw - became the page's answer for its entire life, which is why a reader saw
+        // "We could not load your discount just now" and it never cleared. Every one of those failures is exactly the
+        // kind a second attempt a few hundred milliseconds later survives. The copy is honest and stays; what changes
+        // is that one failure is no longer treated as the answer.
+        const RETRY_DELAYS_MS = [300, 900];
+        const RETRY_AFTER_CAP_MS = 2000;
+        let res: Response | null = null;
+        let lastFailure = "network";
+        let retryAfterMs: number | null = null;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          if (attempt > 0) {
+            // Retry-After is honoured but capped: a 30s wait is longer than a reader stays on the page, and the point
+            // of the cap is that the strip must not appear while the page is still working.
+            const delay = Math.min(retryAfterMs ?? RETRY_DELAYS_MS[attempt - 1], RETRY_AFTER_CAP_MS);
+            retryAfterMs = null;
+            await new Promise<void>((resolve) => {
+              retryTimer = setTimeout(resolve, delay);
+            });
+            if (startUnmounted) return;
+          }
+          try {
+            res = await fetch("/api/billing/offer", {
+              headers: { Authorization: `Bearer ${accessToken}` },
+            });
+          } catch {
+            res = null;
+            lastFailure = "network";
+            continue;
+          }
+          if (res.ok) break;
+          lastFailure = `http_${res.status}`;
+          // 401 means the token is not usable, so a retry cannot fix it and the page has its own signed-out path.
+          if (res.status === 401) break;
+          const header = Number(res.headers.get("Retry-After"));
+          retryAfterMs = Number.isFinite(header) && header > 0 ? header * 1000 : null;
         }
-        if (!res.ok) {
-          // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE. A signed-in page never falls back to the local
-          // guest offer: that displayed 40% off while the order, fail-closed, charged the list price.
-          showOfferState("unavailable", `http_${res.status}`);
+        if (startUnmounted) return;
+        if (!res || !res.ok) {
+          // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE, after the last attempt. A signed-in page never falls back
+          // to the local guest offer: that displayed 40% off while the order, fail-closed, charged the list price.
+          showOfferState("unavailable", lastFailure);
           return;
         }
         const body = await res.json().catch(() => ({}));
@@ -1251,6 +1283,8 @@ export default function PricingOffer({
       if (claimedRestoreTimer !== undefined) clearTimeout(claimedRestoreTimer);
       if (eligibleAutoOpenTimer !== undefined) clearTimeout(eligibleAutoOpenTimer);
       if (resetOpenTimer !== undefined) clearTimeout(resetOpenTimer);
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      startUnmounted = true;
       cancelAnimationFrame(rafSpin);
       cancelAnimationFrame(rafConfetti);
       started.current = false;
