@@ -22,6 +22,7 @@ import {
   validateCoverLetter,
 } from "../src/lib/resume/tailor";
 import { tailorProfileForJobWithAts } from "../src/lib/resume/atsScorer";
+import { stripComments } from "../src/lib/testing/sourceText";
 import {
   validateResumeUploadFile,
   extractTextFromFile,
@@ -108,6 +109,30 @@ async function runSuite() {
   // =========================================================================
   // 1. STATIC XSS SINK AUDIT ACROSS src/
   // =========================================================================
+/**
+ * Every sink-shaped hit in a piece of source text, by line.
+ *
+ * The text is stripped of comments first: this guard used to match the WORD, so a comment explaining why a sink is
+ * safe reddened the build and the cheapest way out was to reword the comment - which is how a guard teaches people to
+ * write around it. Line numbers survive the strip, so a hit still points at the real line.
+ */
+function sinkHitsIn(source: string): { line: number; text: string }[] {
+  const hits: { line: number; text: string }[] = [];
+  stripComments(source)
+    .split(/\r?\n/)
+    .forEach((line, idx) => {
+      const hit =
+        /\bdangerouslySetInnerHTML\b/.test(line) ||
+        /\binsertAdjacentHTML\b/.test(line) ||
+        /\bdocument\.write\s*\(/.test(line) ||
+        /\beval\s*\(/.test(line) ||
+        /\bnew\s+Function\s*\(/.test(line) ||
+        (/\binnerHTML\b/.test(line) && !line.includes('container.innerHTML = ""'));
+      if (hit) hits.push({ line: idx + 1, text: line.trim() });
+    });
+  return hits;
+}
+
   console.log("--- 1. Static XSS Sink Audit across src/ ---");
   const srcFiles = walkFiles(path.resolve(process.cwd(), "src"));
   const dangerousSinkHits: string[] = [];
@@ -123,27 +148,34 @@ async function runSuite() {
     if (ALLOWED_DOM_SINK_FILES.has(rel)) {
       continue;
     }
+    // Code, not prose (29 Dec 2026). This guard matched the WORD, so a comment explaining why a sink is safe reddened
+    // the build: #4201 failed on a test comment that named the property while asserting on something else, and the
+    // first fix - rewording the comment - is exactly the wrong lesson to teach. stripComments() blanks `//` and
+    // `/* */` and keeps every line number, so a reported hit still points at the real line.
     const content = fs.readFileSync(file, "utf8");
     const lines = content.split(/\r?\n/);
-    lines.forEach((line, idx) => {
-      if (
-        /\bdangerouslySetInnerHTML\b/.test(line) ||
-        /\binsertAdjacentHTML\b/.test(line) ||
-        /\bdocument\.write\s*\(/.test(line) ||
-        /\beval\s*\(/.test(line) ||
-        /\bnew\s+Function\s*\(/.test(line)
-      ) {
-        dangerousSinkHits.push(`${rel}:${idx + 1}: ${line.trim()}`);
-      }
-      if (/\binnerHTML\b/.test(line) && !line.includes('container.innerHTML = ""')) {
-        dangerousSinkHits.push(`${rel}:${idx + 1}: ${line.trim()}`);
-      }
-    });
+    sinkHitsIn(content).forEach((hit) => dangerousSinkHits.push(`${rel}:${hit.line}: ${hit.text}`));
   }
 
   check(
     dangerousSinkHits.length === 0,
     `Zero unsafe DOM sinks (dangerouslySetInnerHTML, insertAdjacentHTML, document.write, eval, new Function) across ${srcFiles.length} src/ files`
+  );
+
+  // The scan reads code, so the two directions are proved rather than assumed: a real sink in code is still caught, and
+  // the same words in a comment are not. Without the second half, "make the guard ignore comments" is a claim about a
+  // change nobody checked - and the first half is what stops it becoming a guard that catches nothing.
+  check(
+    sinkHitsIn(`el.innerHTML = userHtml;`).length === 1,
+    "a sink written in code is still a hit after comments are stripped"
+  );
+  check(
+    sinkHitsIn(`// we deliberately use dangerouslySetInnerHTML here; see the escaping below`).length === 0,
+    "a sink named only in a comment is not a hit"
+  );
+  check(
+    sinkHitsIn(`const f = (s: string) => eval(s);`).length === 1,
+    "eval in code is still a hit, so the guard has not gone quiet"
   );
 
   // =========================================================================
