@@ -190,8 +190,14 @@ export default function FeedDegradedNotice({
     // "the same plain query as before, carrying the unchanged user filters"), so the one thing the read does not carry is the
     // ranking - and "wider than your filters" would be a false statement about a list that kept them.
     // Owner, 27 Dec (row 270): the route ranks this page now, so the sentence that said it was not ranked is gone.
+    // 29 Dec: and that left the branch with NO sentence at all - a window and a Try again over a list that never said
+    // what had happened to it. Main's wording, verbatim, and the lane's with one noun changed: "match order" is our
+    // word, "match score" is the number the card itself shows, so the sentence points at something the reader can see.
     return (
       <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-pool">
+          This list came from a wider pool, so it is not sorted by your match score.
+        </span>
         {windowSpan}
         {onRetry && (
           <button
