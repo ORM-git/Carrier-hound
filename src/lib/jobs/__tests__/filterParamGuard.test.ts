@@ -44,6 +44,47 @@ describe("an unknown filter parameter is refused, not ignored", () => {
   });
 });
 
+describe("an analytics identifier is not a filter, and never a refusal", () => {
+  // Every name added 29 Dec 2026 to NON_FILTER_EXACT, one cell each so a regression names the name rather than the
+  // list. Both routes are covered by asking both parameter lists: the routes call this one function, each with its own.
+  const ANALYTICS = [
+    "mc_cid",
+    "mc_eid",
+    "mkt_tok",
+    "igshid",
+    "igsh",
+    "twclid",
+    "ttclid",
+    "gbraid",
+    "wbraid",
+    "yclid",
+    "s_kwcid",
+    "_ga",
+    "_gl",
+    "irclickid",
+    "epik",
+    "oly_enc_id",
+    "wickedid",
+  ];
+
+  it.each(ANALYTICS)("lets %s through on both routes, ignored", (name) => {
+    expect(unknownFilterParam(new URLSearchParams(`${name}=tracker`), SEARCH_FILTER_PARAMS)).toBeNull();
+    expect(unknownFilterParam(new URLSearchParams(`${name}=tracker`), RECOMMENDED_FILTER_PARAMS)).toBeNull();
+  });
+
+  it("still refuses a name that is not analytics, on both routes", () => {
+    // The control for the cells above: without it this describe would pass for a guard that refuses nothing.
+    expect(unknownFilterParam(new URLSearchParams("locaton=1"), SEARCH_FILTER_PARAMS)).toBe("locaton");
+    expect(unknownFilterParam(new URLSearchParams("locaton=1"), RECOMMENDED_FILTER_PARAMS)).toBe("locaton");
+    // And that refusal is a 400 rather than an ignored name: both routes branch on this function's return value.
+    for (const file of ["src/app/api/jobs/recommended/route.ts", "src/app/api/jobs/search/route.ts"]) {
+      const route = readFileSync(join(process.cwd(), file), "utf8");
+      expect(route).toContain("unknownFilterParam(searchParams");
+      expect(route).toContain('code: "UNKNOWN_FILTER_PARAM"');
+    }
+  });
+});
+
 describe("a level the route cannot name is refused, not silently dropped", () => {
   it("names the value it cannot honour", () => {
     // "mid" is a real alias (LEVEL_ALIASES), so it is honoured and must not be refused - the measured oddity for

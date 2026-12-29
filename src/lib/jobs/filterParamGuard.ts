@@ -178,7 +178,52 @@ export const RECOMMENDED_FILTER_PARAMS: readonly string[] = KNOWN_FILTER_PARAMS;
 
 /** Query parameters that belong to analytics, not to the product. Never refused. */
 const NON_FILTER_PREFIXES: readonly string[] = ["utm_", "_rsc", "__next"];
-const NON_FILTER_EXACT: readonly string[] = ["fbclid", "gclid", "msclkid", "ref", "referrer"];
+
+/**
+ * Analytics identifiers a mail client, an ad platform or a social app appends to a link. Never refused, never honoured.
+ *
+ * These are the names this code has seen in real circulation: Mailchimp's `mc_cid`/`mc_eid`, Marketo's `mkt_tok`,
+ * Instagram's `igshid`/`igsh`, the click ids of TikTok, Twitter/X, Google Ads' newer `gbraid`/`wbraid`, Yahoo, Amazon,
+ * Microsoft's `msclkid`, plus Google Analytics' own `_ga`/`_gl` and the affiliate networks' `irclickid`, `epik`,
+ * `oly_enc_id` and `wickedid`.
+ *
+ * The reason they are here rather than refused: this module's own words are that a guard which answers a reader's own
+ * saved link with a 400 is worse than one that ignores a name it does not know. A tracking identifier is not a filter
+ * and cannot be misspelled into one - there is no filter it was meant to be - so the misspelling rule does not reach
+ * it. Refusing one would turn every campaign link, newsletter and shared post into an error card.
+ *
+ * `_ga` and `_gl` are listed one by one on purpose. A bare `_` prefix would swallow any future name starting with an
+ * underscore, which is how a real parameter would be lost rather than refused - the opposite mistake, and a silent
+ * one. If a new analytics name arrives, add the name.
+ */
+const NON_FILTER_EXACT: readonly string[] = [
+  "fbclid",
+  "gclid",
+  "msclkid",
+  "ref",
+  "referrer",
+  // Mail and marketing platforms.
+  "mc_cid",
+  "mc_eid",
+  "mkt_tok",
+  // Social apps.
+  "igshid",
+  "igsh",
+  "twclid",
+  "ttclid",
+  // Google Ads' newer click ids.
+  "gbraid",
+  "wbraid",
+  "yclid",
+  // Analytics and affiliate networks.
+  "_ga",
+  "_gl",
+  "s_kwcid",
+  "irclickid",
+  "epik",
+  "oly_enc_id",
+  "wickedid",
+];
 
 /**
  * The first parameter the route cannot honour, or null when every parameter is one it reads.

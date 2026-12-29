@@ -112,6 +112,7 @@ import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 import {
   DEADLINE_EMPTY_SENTENCE,
   feedFailureSentence,
+  isBadRequest,
   isJobFunctionFilterConflict,
   isDeadlineEmpty,
   isDeadlineReadTimeout,
@@ -759,6 +760,8 @@ function JobsPageInner() {
   const [feedOrder, setFeedOrder] = useState<"ranked" | "recency" | null>(null);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
+  /** The route refused the request the page built (400). Not a temporary fault: the same request cannot succeed. */
+  const [feedBadRequest, setFeedBadRequest] = useState(false);
   // The server narrowed this page to the last N days of postings because the full query hit its statement timeout.
   // The route has computed this since #1571/#1573 and the page dropped it, so a list that stops early for a time cut
   // looked like a list that simply ends. Kept as the number the server named, never re-derived here.
@@ -2700,6 +2703,7 @@ function JobsPageInner() {
           // Per response, so a new search clears a window the previous one was served under.
           setFeedWindowDays(typeof res.windowedDays === "number" && res.windowedDays > 0 ? res.windowedDays : null);
           setFeedFailureReason(res.failureReason ?? null);
+          setFeedBadRequest(isBadRequest(res.error));
           setFeedRetryAtMs(typeof res.retryAfterMs === "number" ? Date.now() + res.retryAfterMs : null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
@@ -5429,6 +5433,7 @@ function JobsPageInner() {
                         <AlertCircle className="w-6 h-6" />
                       </div>
                       <h3 className="text-base font-bold text-[#0F172A]">Couldn&apos;t load jobs</h3>
+                      {!feedBadRequest && (
                       <p className="text-xs text-[#475569] max-w-sm mx-auto" data-testid="feed-failure-copy">
                         {/* A pool timeout with nothing to serve is not a fault and a retry cannot fix it: the same
                             filters spend the same budget and fail the same way. Say what is true, and offer the one
@@ -5440,6 +5445,7 @@ function JobsPageInner() {
                           : feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
                             "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>
+                      )}
                       {hasActiveFilters && !isJobFunctionFilterConflict(feedFailureReason) && (
                         /* What the reader's own filters are, beside the failure: a degraded answer is not evidence that
                            the city has no jobs, and the two must not read as one claim.
@@ -5451,7 +5457,7 @@ function JobsPageInner() {
                         </p>
                       )}
                       <div className="pt-2">
-                        {poolTimeoutNoRetry ? (
+                        {poolTimeoutNoRetry || feedBadRequest ? (
                           /* The empty state's own Reset control, unchanged, in the slot the Retry would have used:
                              retrying this filter set is the one thing that cannot help. */
                           <button

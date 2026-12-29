@@ -172,18 +172,43 @@ describe("a pool timeout with nothing to serve says so instead of asking for a r
   }, 20000);
 });
 
-describe("a caller error still takes the card it always took", () => {
-  it("a 400 the page sent by mistake keeps the card, its generic sentence and its Retry", async () => {
-    // The route answers 400 for a malformed param; the service answers it once, without a retry (see
-    // feedCallerErrorOneRequest). Nothing about the reader's surface changes: the card, the generic sentence and the
-    // Retry are the same as before that change, because the field-level message is still an open design decision.
+describe("the bad-request reason is one rule in one place", () => {
+  // The helper the page calls at its set-site, asserted on its own so it is not a documented export nobody exercises.
+  it("names exactly the answer a 400 gives, and nothing else", async () => {
+    const { isBadRequest } = await import("@/lib/jobs/feedFailureReason");
+    expect(isBadRequest("bad-request")).toBe(true);
+    expect(isBadRequest("forbidden")).toBe(false);
+    expect(isBadRequest("unknown-category")).toBe(false);
+    expect(isBadRequest(null)).toBe(false);
+    expect(isBadRequest(undefined)).toBe(false);
+  });
+});
+
+describe("a caller error keeps the card and loses the retry that cannot work", () => {
+  // 29 Dec 2026. A 400 means the request the page built is malformed; the service answers it once, without a retry
+  // (feedCallerErrorOneRequest), because the same request fails identically every time. The card used to say "a
+  // temporary issue querying the jobs directory" and offer a Retry anyway - a claim about our data for a request we
+  // will never accept, and a control guaranteed to fail. Both are gone; the card itself stays.
+  it("a 400 the page sent by mistake draws the card without a Retry or a temporary-issue sentence", async () => {
     h.transport = async () => ({ jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "bad-request" });
     render(<JobsPage />);
     await flush();
 
     await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
-    expect(screen.getByTestId("feed-failure-copy").textContent || "").toContain("temporary issue querying the jobs directory");
-    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
+    expect(screen.queryByText(/temporary issue querying the jobs directory/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  }, 20000);
+
+  it("offers the control that can change the answer when the reader has filters", async () => {
+    // The same swap the pool-timeout card makes: the empty state's own Reset control in the slot the Retry had.
+    window.history.replaceState(null, "", "/jobs?location=San%20Francisco");
+    h.transport = async () => ({ jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "bad-request" });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    expect(screen.queryByRole("button", { name: /Reset active filters/ })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
   }, 20000);
 });
 
