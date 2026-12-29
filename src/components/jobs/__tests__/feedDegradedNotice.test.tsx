@@ -212,4 +212,23 @@ describe("a short fallback page does not claim breadth", () => {
     expect(screen.queryByTestId("feed-degraded-short")).toBeNull();
     expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
   });
+
+  it("says the list is newest-first when the answer's own order says so, even with nothing degraded", () => {
+    // Main, 29 Dec 2026: the route has published `order` all along and the page never read it, so an answer that was
+    // healthy and simply served newest-first printed its scores under no line. Same sentence the deadline branch uses
+    // for the same fact - the reader asked for matches and is looking at the newest jobs.
+    render(<FeedDegradedNotice reason={null} recencyOrder onRetry={() => {}} />);
+
+    const text = screen.getByTestId("feed-degraded-recency").textContent || "";
+    expect(text).toMatch(/newest jobs rather than your ranked matches/i);
+    expect(screen.getByTestId("feed-degraded-retry")).toBeTruthy();
+  });
+
+  it("keeps the reason's own sentence when a recency answer was also degraded", () => {
+    // A degraded reason still wins: it knows more than the order does, and two sentences about the same list would
+    // contradict each other.
+    render(<FeedDegradedNotice reason="deadline-fallback" scored recencyOrder />);
+    expect(screen.getByTestId("feed-degraded-deadline")).toBeTruthy();
+    expect(screen.queryByTestId("feed-degraded-recency")).toBeNull();
+  });
 });

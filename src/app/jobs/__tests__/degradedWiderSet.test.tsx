@@ -263,3 +263,51 @@ describe("a degraded feed answer that carries rows", () => {
     expect(document.body.textContent).not.toContain("Upload your resume to see the score.");
   });
 });
+
+describe("an answer served newest-first while the reader asked for matches", () => {
+  // Main, 29 Dec 2026: the route has published `order` on every answer all along and the page never read it, so a
+  // healthy answer that was simply ordered by recency printed its scores under no line at all. The line is the
+  // deadline branch's own sentence, not new copy.
+  it("says so even when nothing was degraded", async () => {
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { matchScore: 68 }), fixtureJob(2, { matchScore: 56 })], false, 2),
+      order: "recency" as const,
+    });
+    render(<JobsPage />);
+    await flush();
+
+    const line = await screen.findByTestId("feed-degraded-recency");
+    expect(line.textContent).toMatch(/newest jobs rather than your ranked matches/i);
+    expect(screen.queryByTestId("feed-degraded-deadline")).toBeNull();
+  });
+
+  it("says nothing when the answer is in the order the reader asked for", async () => {
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { matchScore: 68 }), fixtureJob(2, { matchScore: 56 })], false, 2),
+      order: "ranked" as const,
+    });
+    render(<JobsPage />);
+    await flush();
+
+    // The list really rendered: a null notice on an empty page would prove nothing.
+    expect((await screen.findAllByTestId("job-card")).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("feed-degraded-recency")).toBeNull();
+  });
+
+  it("never raises it for the reader's own newest sort", async () => {
+    window.history.replaceState(null, "", "/jobs?sort=newest");
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { matchScore: 68 }), fixtureJob(2, { matchScore: 56 })], false, 2),
+      order: "recency" as const,
+    });
+    render(<JobsPage />);
+    await flush();
+
+    // The list really rendered: a null notice on an empty page would prove nothing.
+    expect((await screen.findAllByTestId("job-card")).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("feed-degraded-recency")).toBeNull();
+  });
+});

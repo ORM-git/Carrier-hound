@@ -24,6 +24,7 @@ export default function FeedDegradedNotice({
   scored = false,
   servedCount,
   pageSize,
+  recencyOrder = false,
 }: {
   reason?: string | null;
   /** The last N days of postings, when the server narrowed this page to a posted_at window. */
@@ -66,6 +67,15 @@ export default function FeedDegradedNotice({
    */
   servedCount?: number;
   pageSize?: number;
+  /**
+   * The answer says it was served in recency order while the reader asked for matches (main, 29 Dec 2026).
+   *
+   * The route has published this fact all along (`order`), and the page never read it: the notice was raised by a
+   * degraded REASON, so an answer that was fine and simply chosen a different order printed its scores under no line
+   * at all. This is that case, and it borrows the sentence the deadline branch already uses for the same fact - the
+   * reader is looking at the newest jobs rather than their ranked matches - rather than adding new copy.
+   */
+  recencyOrder?: boolean;
 }) {
   // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
   // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
@@ -151,6 +161,25 @@ export default function FeedDegradedNotice({
             : "Search is slow right now, so this list stopped at the jobs found so far."}
         </span>
         {windowSpan}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="feed-degraded-retry"
+            className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (recencyOrder) {
+    return (
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-recency">
+          This list shows the newest jobs rather than your ranked matches.
+        </span>
         {onRetry && (
           <button
             type="button"
