@@ -426,7 +426,15 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      - name: Note this run's start
+        # The instant this job's clock started, captured as a value the next step can read. The workflow used to name
+        # `github.run_started_at` here, which is not a value the github context carries: it rendered as the empty
+        # string on every dispatch that did not pass `classify_since`, and the classify step then refused its own
+        # empty argument - run 251 (06:15Z) and run 250 (04:00Z) both died there, before reading a row.
+        id: run_start
+        run: echo "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - name: Classify the rows this run inserted
         # Scoped to this run's own start, so classifying older rows stays a separate, deliberate act.
         # Empty on every normal path, so the window is this run's own start; a repair dispatch names the window instead.
-        run: npx tsx scripts/classify-run-rows.ts --since "${{ inputs.classify_since || github.run_started_at }}"
+        run: npx tsx scripts/classify-run-rows.ts --since "${{ inputs.classify_since || steps.run_start.outputs.now }}"
