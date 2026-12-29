@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
+import { stripComments } from "@/lib/testing/sourceText";
 import { join, relative } from "node:path";
 
 /**
@@ -47,7 +48,9 @@ describe("every entry point into /signup carries a destination", () => {
     for (const file of sourceFiles(SRC)) {
       const rel = relative(process.cwd(), file).split("\\").join("/");
       if (ALLOWED.has(rel)) continue;
-      const lines = readFileSync(file, "utf8").split("\n");
+      // Code only: a comment that names the path is prose, and reddening on prose teaches the next person to
+      // reword their comment instead of fixing the guard.
+      const lines = stripComments(readFileSync(file, "utf8")).split("\n");
       lines.forEach((line, index) => {
         // A `/signup` that is not followed by a query string, in any quote style.
         if (/\/signup(?=["'`])/.test(line)) {
