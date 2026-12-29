@@ -95,6 +95,13 @@ describe("a store says whether the store took it", () => {
   it("a write the store refused is store-refused, not miss-stored", async () => {
     // Before this change both of these answered `miss-stored`, which is why "it stored and then missed" could not be
     // told apart from "it never stored".
-    expect(await run(false)).toEqual(["miss", "store-refused"]);
+    // The word now carries the cause (28 Dec 2026): the bare "store-refused" covered a disabled adapter, a bad token, a
+    // non-200 and a Redis error body alike. The assertion is on the word and its prefix, not on the cause, because this
+    // cell's stub adapter is whatever the file wires - the cause itself is pinned in storeRefusedReason.test.ts.
+    // Hyphens join the parts, not `|` and `:`: every desc passes through `appendServerTiming`, which deletes anything
+    // outside [A-Za-z0-9 _.-], so a colon-separated state reached the wire with its separators gone.
+    const states = await run(false);
+    expect(states[0]).toBe("miss");
+    expect(states[states.length - 1]).toMatch(/^(miss-)?store-refused-[a-z0-9-]+$/);
   });
 });

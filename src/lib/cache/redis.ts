@@ -44,6 +44,35 @@ export interface RedisAdapter {
   isEnabled(): boolean;
 }
 
+/**
+ * The last failure this isolate saw from the store, sanitised for a header (28 Dec 2026).
+ *
+ * `set` answers a boolean, so every failure - a non-200, a Redis error body, a bad token, a disabled adapter - reached the
+ * caller as the same `false`, and the only word available to report was "refused". Measured live on build c1fc0226fc6d:
+ * four identical signed-in reads, `rowscache` = `store-refused` every time, and nothing anywhere said which of those it
+ * was. The reason is kept here rather than returned, so the adapter's contract and every caller stay unchanged.
+ */
+let lastFailure: string | null = null;
+
+function describeFailure(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  // A header value, so it must survive the one sanitiser every desc passes through: `appendServerTiming`
+  // (`serverTiming.ts:101`) drops everything outside [A-Za-z0-9 _.-], which would have deleted the colon in
+  // `redis HTTP 401` and left `redis HTTP 401` glued to whatever came before it. So the token is built in that
+  // alphabet from the start: spaces and colons become hyphens, anything else becomes a hyphen, and it is bounded.
+  return message.replace(/[^A-Za-z0-9 ._-]/g, "-").replace(/[\s.]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+}
+
+/** The reason the last store call failed in this isolate, or null when the last one did not. */
+export function peekRedisFailure(): string | null {
+  return lastFailure;
+}
+
+/** Test helper: forget the recorded failure. */
+export function _resetRedisFailureForTests(): void {
+  lastFailure = null;
+}
+
 /** Observability is best-effort too: a failing hook must not break fail-open reads. */
 function notifyError(hook: ((err: unknown) => void) | undefined, err: unknown): void {
   try {
@@ -97,8 +126,10 @@ class UpstashRestRedis implements RedisAdapter {
       if (!res.ok) throw new Error(`redis HTTP ${res.status}`);
       const body = (await res.json()) as { result?: unknown; error?: string };
       if (body.error) throw new Error(`redis error: ${body.error}`);
+      lastFailure = null;
       return { result: body.result ?? null, failed: false };
     } catch (err) {
+      lastFailure = describeFailure(err);
       notifyError(this.onError, err);
       return { result: null, failed: true };
     }
