@@ -217,11 +217,14 @@ export default function AppTopBar({
           )}
         </div>
       </div>
+      {/* 29 Dec 2026 (owner: "This bar should be same for all the tabs"): the bar row is 56px on every tab. On /jobs the
+          tabs used to sit inside that row, which is why the feed's content started lower than the rest; they now have
+          their own row beneath the bar, inside the same sticky header, and the header grows by that row instead. */}
       <header
         data-testid="app-top-bar"
-        className={`sticky top-0 z-tk-header h-14 bg-white border-b border-[#E2E8F0] w-full ${keepSecondRow ? "" : "max-md:hidden"}`}
+        className={`sticky top-0 z-tk-header bg-white border-b border-[#E2E8F0] w-full ${tabs && tabs.length > 0 ? "" : "h-14"} ${keepSecondRow ? "" : "max-md:hidden"}`}
       >
-        <div className="h-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4">
+        <div className="h-14 max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4">
           {/* =================================================================== */}
           {/* LEFT: Mobile Hamburger + Page Label + Tabs (on /jobs)               */}
           {/* =================================================================== */}
@@ -277,37 +280,6 @@ export default function AppTopBar({
               </nav>
             )}
 
-            {/* Breadcrumb separator between Page Label and Tabs */}
-            {tabs && tabs.length > 0 && (
-              <span className="text-[#475569] font-semibold text-lg hidden sm:inline select-none leading-none">
-                ›
-              </span>
-            )}
-
-            {/* Optional Tabs (e.g. Recommended | Saved | Applied | External) */}
-            {tabs && tabs.length > 0 && (
-              <div className="hidden sm:flex items-center gap-1 sm:gap-2 ml-1 sm:ml-3 overflow-x-auto no-scrollbar">
-                {tabs.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={tab.onClick}
-                    className={`relative h-14 min-h-[44px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 text-[14px] cursor-pointer whitespace-nowrap transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                      tab.active
-                        ? "font-bold text-[#0F172A] after:absolute after:bottom-0 after:left-2 after:right-2 after:h-[2px] after:bg-[#0F172A]"
-                        : "font-medium text-[#475569] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    {tab.count !== undefined && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-[#0F172A] text-white leading-none">
-                        {tab.count}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
 
           {/* =================================================================== */}
@@ -464,6 +436,33 @@ export default function AppTopBar({
                   <X className="w-4 h-4" />
                 </button>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Tabs row: the /jobs feed's own row, below the 56px bar, so the bar itself is identical on every tab. */}
+        {tabs && tabs.length > 0 && (
+          <div data-testid="app-top-bar-tabs" className="hidden sm:block border-t border-[#F1F5F9] bg-white">
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={tab.onClick}
+                  className={`relative h-10 min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 text-[14px] cursor-pointer whitespace-nowrap transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                    tab.active
+                      ? "font-bold text-[#0F172A] after:absolute after:bottom-0 after:left-2 after:right-2 after:h-[2px] after:bg-[#0F172A]"
+                      : "font-medium text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-[#0F172A] text-white leading-none">
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              ))}
             </div>
           </div>
         )}

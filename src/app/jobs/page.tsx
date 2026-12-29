@@ -5040,7 +5040,9 @@ function JobsPageInner() {
           // and the plan pill, so a reader we cannot place is not told they are on Free. Live check 14 Dec showed
           // the promo rendering on /jobs while the entitlement read was stalled.
           isPro={isProDefinitive ? isPro : undefined}
-          hidePlanPill
+          // 29 Dec 2026 (owner: "This bar should be same for all the tabs"): the bar carries the same right cluster as
+          // every other tab - avatar, name, plan pill - so `hidePlanPill` is gone. It was the only reason /jobs showed
+          // an avatar alone.
           prefetchMode="intent"
           // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).
           mobileTabs={isListView ? jobTabs : undefined}
