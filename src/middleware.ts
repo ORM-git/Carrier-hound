@@ -968,10 +968,25 @@ async function middlewareImpl(request: NextRequest) {
             for (const cookie of response.cookies.getAll()) toResumeStep.cookies.set(cookie);
             return toResumeStep;
           }
-          // Only a verified answer is cached. The cookie skips this whole gate for a day, so caching one whose resume
-          // read failed would let that failure stand for 24 hours; a reader is never blocked by the miss, they just
-          // get the gate asked again on the next load.
           if (resumeState === "present") {
+            // The category is a browser cookie, not a fact on the account (owner, 29 Dec 2026: "In the sign in page if
+            // the user have signup not signed in then usko b catagory select karaoo .. okk kuch aur gadbad mat
+            // kardena"). So a reader who signed up on another device - or whose cookie is gone - reaches the feed with
+            // no category at all, and the gate never asked, because it only looked at onboarding and the resume. A
+            // completed account with a readable resume and no category cookie is sent to the same step the unpaid
+            // branch uses; nothing else about the flow changes, and a reader who has the cookie is served as before.
+            //
+            // Asked before the pass is cached, so the gate keeps asking until the category exists: the cookie below
+            // is what skips this block for a day, and setting it on a reader with no category would be the one way
+            // this step could be skipped for good.
+            if (!request.cookies.get(DEMO_CATEGORY_COOKIE)?.value) {
+              const toCategoryStep = NextResponse.redirect(new URL(categoryStepHref(`${pathname}${search}`), request.url));
+              for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
+              return toCategoryStep;
+            }
+            // Only a verified answer is cached. The cookie skips this whole gate for a day, so caching one whose resume
+            // read failed would let that failure stand for 24 hours; a reader is never blocked by the miss, they just
+            // get the gate asked again on the next load.
             response.cookies.set(ONBOARDING_DONE_COOKIE, "1", {
               path: "/",
               maxAge: 60 * 60 * 24,

@@ -124,16 +124,20 @@ beforeEach(() => {
   };
 });
 
-const signedInRequest = (path: string) => {
+const signedInRequest = (path: string, opts: { category?: boolean } = {}) => {
   const request = new NextRequest("http://localhost:3000" + path, { headers: {} });
   request.cookies.set("sb-testref-auth-token", "session");
   request.cookies.set("sb-access-token", "tok-reader");
+  // A category is only present when a cell asks for one (29 Dec 2026). It is not a default: on the unpaid branch the
+  // cookie is the difference between the category step and a served feed, so a default would have rewritten those
+  // cells rather than holding a neighbour still. The category gate's own cells live in jobsCategoryGate.test.ts.
+  if (opts.category) request.cookies.set("cm_demo_category", "engineering");
   return request;
 };
 
-const run = async (path: string) => {
+const run = async (path: string, opts: { category?: boolean } = {}) => {
   const { middleware } = await import("@/middleware");
-  return middleware(signedInRequest(path));
+  return middleware(signedInRequest(path, opts));
 };
 
 const location = (res: Response) => res.headers.get("location") || "";
@@ -225,7 +229,8 @@ describe("payment before onboarding", () => {
 
   it("never asks a finished account to pay: onboarding completion is what grandfathers it", async () => {
     db.mode = "completed";
-    const feed = await run("/jobs");
+    // A finished reader who has picked a category: the card this changes is the category step, not this one.
+    const feed = await run("/jobs", { category: true });
     expect(feed.headers.get("location")).toBeNull();
     const onboarding = await run("/onboarding?next=%2Fjobs");
     expect(location(onboarding)).toContain("/jobs");

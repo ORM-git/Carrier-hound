@@ -122,16 +122,20 @@ beforeEach(() => {
   };
 });
 
-const signedInRequest = (path = "/jobs") => {
+const signedInRequest = (path = "/jobs", opts: { category?: boolean } = {}) => {
   const request = new NextRequest("http://localhost:3000" + path, { headers: {} });
   request.cookies.set("sb-testref-auth-token", "session");
   request.cookies.set("sb-access-token", "tok-reader");
+  // A reader who has picked a category (29 Dec 2026). Every cell in this file is about the RESUME decision, so the
+  // category is held still as picked unless a cell says otherwise - the same discipline as holding onboarding at
+  // "completed". The category cells themselves live in jobsCategoryGate.test.ts.
+  if (opts.category !== false) request.cookies.set("cm_demo_category", "engineering");
   return request;
 };
 
-const run = async (path = "/jobs") => {
+const run = async (path = "/jobs", opts: { category?: boolean } = {}) => {
   const { middleware } = await import("@/middleware");
-  return middleware(signedInRequest(path));
+  return middleware(signedInRequest(path, opts));
 };
 
 describe("/jobs resume gate", () => {

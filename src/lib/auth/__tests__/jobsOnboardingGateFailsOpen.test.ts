@@ -113,16 +113,19 @@ beforeEach(() => {
 });
 
 /** A signed-in request. The sb-*-auth-token cookie is what the gate looks for. */
-const signedInRequest = (path = "/jobs") => {
+const signedInRequest = (path = "/jobs", opts: { category?: boolean } = {}) => {
   const request = new NextRequest("http://localhost:3000" + path, { headers: {} });
   request.cookies.set("sb-testref-auth-token", "session");
   request.cookies.set("sb-access-token", "tok-reader");
+  // A category is present only when a cell asks for one (29 Dec 2026): the completed-account cells here are about the
+  // onboarding read answering, not about the category step, so they hold the category still as picked.
+  if (opts.category) request.cookies.set("cm_demo_category", "engineering");
   return request;
 };
 
-const run = async (path = "/jobs") => {
+const run = async (path = "/jobs", opts: { category?: boolean } = {}) => {
   const { middleware } = await import("@/middleware");
-  return middleware(signedInRequest(path));
+  return middleware(signedInRequest(path, opts));
 };
 
 describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
@@ -220,7 +223,7 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
 
   it("reports nothing when the onboarding read succeeds", async () => {
     db.mode = "completed";
-    const completedRes = await run();
+    const completedRes = await run("/jobs", { category: true });
     expect(completedRes.headers.get("location")).toBeNull();
     expect(completedRes.status).toBeLessThan(300);
     expect(db.gateReports).toEqual([]);
