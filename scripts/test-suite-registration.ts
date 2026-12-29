@@ -36,6 +36,7 @@ export const NOT_IN_SUITES: Readonly<Record<string, string>> = {
   'scripts/test-10m-schema-step1-rehearsal.ts': 'live postgres rehearsal of the 10m schema step',
   'scripts/test-16a-rollback-concurrency.ts': 'live postgres: two concurrent writers against a real database',
   'scripts/test-autorenew-plans-postgres.ts': 'live postgres: applies the autorenew migration to a scratch database',
+  'scripts/test-autorenew-agreed-amount.mjs': 'live postgres: applies 20261229d to a scratch database and drives the renewal function through it (initdb required)',
   'scripts/test-jobs-feed-page-equivalence.ts': 'live postgres: boots a cluster and compares the feed-page RPC against the route predicate; run before applying 20261229c',
   'scripts/test-postgres-migration-rollback-fixture.ts': 'live postgres: builds the rollback fixture against a cluster',
   'scripts/test-db-table-rls.ts': 'needs DATABASE_URL; without it it reports nothing and passes vacuously',
