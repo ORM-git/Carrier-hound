@@ -47,7 +47,12 @@ const JOB_LISTING_FEATURES = [
    without choosing still buys Monthly at ₹799. The phone highlight is a claim about value, not a pre-ticked
    purchase; making Quarterly the default would change what that tap charges and is the owner's call, not ours. */
 const HIGHLIGHT_PLAN_DESKTOP = "monthly";
-const HIGHLIGHT_PLAN_PHONE = "quarterly";
+/* Owner, 29 Dec 2026, later the same evening: the highlight moved off the 3-month plan and back onto Monthly on the
+   phone too, so both widths recommend the same plan. Highlight means the recommendation, not the selection: the lime
+   tile and the "Recommended for you" banner are a static badge about which plan the page suggests, while the blue
+   border is the dynamic one that follows whatever the reader picks. They are deliberately different signals, so a
+   reader who picks Quarterly gets a blue Quarterly next to a lime Monthly - "you picked this, we recommend that". */
+const HIGHLIGHT_PLAN_PHONE = "monthly";
 
 const policyLinks = [
   { href: "/terms-and-conditions", label: "Terms & Conditions" },
@@ -664,7 +669,10 @@ export default function PricingPage() {
         <h1 className="text-2xl md:text-3xl lg:text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
           Plans and pricing
         </h1>
-        <p className="mt-1.5 md:mt-4 lg:mt-1 text-sm md:text-base text-slate-600 dark:text-slate-400 leading-snug md:leading-relaxed">
+        {/* Owner, 29 Dec 2026: this is the "boards" line, and the ask for it is one line at phone widths, not a
+            highlight. At 11px the sentence measures 293px against a ~305px text column at 360, so it holds plain. The
+            words are his and are unchanged. */}
+        <p className="mt-2 md:mt-4 lg:mt-1 max-w-[520px] mx-auto w-full px-0 md:px-1 text-left text-[11px] leading-[16px] md:text-sm md:leading-snug lg:text-base lg:leading-relaxed font-medium md:font-normal text-[#090E34] md:text-slate-600 md:dark:text-slate-400 dark:text-white">
           <span className="">Full access to jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
@@ -689,13 +697,13 @@ export default function PricingPage() {
             only desktop highlights it. */}
         <p
           data-testid="pricing-proof-line"
-          // Owner, 29 Dec 2026: this line has to sit on ONE line on the phone, in the same plain dark text it has now
-          // (no lime, no pill). At 360 the text column is 310px and the line is 303px at 11px, so 11px with a 14px
-          // icon and a 4px gap is the largest size that fits without touching the words; 12px needs ~331px and would
-          // not fit even with a 12px icon. md and lg are untouched.
-          className="mt-2 md:mt-3 max-w-[520px] mx-auto w-full px-0 md:px-1 flex items-start gap-1 md:gap-2.5 text-left text-[11px] leading-[16px] md:text-[15px] md:leading-[22px] font-medium text-[#090E34] dark:text-white lg:mx-0 lg:mt-2 lg:w-fit lg:max-w-none lg:items-center lg:gap-2 lg:rounded-[10px] lg:bg-[#D4F73A] lg:px-3 lg:py-2 lg:text-sm lg:leading-[22px] lg:font-semibold lg:dark:text-[#090E34] xl:text-base xl:leading-[22px]"
+          // Owner, 29 Dec 2026: this is the line that carries the lime pill, and it has to stay on ONE line at 360 and
+          // 390. At 11px the sentence is 303px and the column at 360 is 328px, so the pill's own padding and the icon
+          // have to fit in 25px: 4px each side, a 12px icon and a 4px gap. The font stays at the 11px he already
+          // accepted; it is the padding that gives way, which is the trade he asked for.
+          className="mt-2 md:mt-3 max-w-[520px] mx-auto w-full px-1 flex items-start gap-1 md:gap-2.5 text-left rounded-[10px] bg-[#D4F73A] text-[11px] leading-[16px] md:text-[15px] md:leading-[22px] font-medium text-[#090E34] dark:text-[#090E34] lg:mx-0 lg:mt-2 lg:w-fit lg:max-w-none lg:items-center lg:gap-2 lg:rounded-[10px] lg:bg-[#D4F73A] lg:px-3 lg:py-2 lg:text-sm lg:leading-[22px] lg:font-semibold xl:text-base xl:leading-[22px]"
         >
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5 md:h-[22px] md:w-[22px] lg:h-[18px] lg:w-[18px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3 w-3 md:h-[22px] md:w-[22px] lg:h-[18px] lg:w-[18px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="12" cy="12" r="10" />
             <circle cx="12" cy="12" r="6" />
             <circle cx="12" cy="12" r="2" />
