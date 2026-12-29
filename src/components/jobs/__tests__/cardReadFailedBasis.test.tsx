@@ -44,8 +44,12 @@ describe("a card whose resume read failed", () => {
     expect(container.textContent).not.toMatch(/resume/i);
   });
 
-  it("still prompts a reader with no resume on a row nobody scored", () => {
+  it("still answers a reader with no resume on a row nobody scored - with the preview badge, not a sentence", () => {
+    // Re-cut 29 Dec 2026 on the owner's instruction ("Jidhar preview score he udhar upload your resume mat likho.").
+    // The contrast this cell draws with the two above is unchanged: a failed read says nothing, a reader with no resume
+    // gets their own state. What carries that state is the preview badge now, not the upload line.
     const { container } = renderCard("not-computed");
-    expect(container.textContent).toContain("Upload your resume to see the score.");
+    expect(container.querySelector('[data-testid="card-score-preview"]')).toBeTruthy();
+    expect(container.textContent).not.toContain("Upload your resume to see the score.");
   });
 });

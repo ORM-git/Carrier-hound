@@ -105,9 +105,13 @@ describe("a reader whose resume read failed is not told to upload one", () => {
     expect(document.body.textContent).not.toMatch(PROMPT);
   });
 
-  it("but a reader with no resume still is, once both stores have answered", async () => {
+  it("but a reader with no resume is still shown their own state, once both stores have answered", async () => {
+    // Re-cut 29 Dec 2026 on the owner's instruction ("Jidhar preview score he udhar upload your resume mat likho."):
+    // the card answers this reader with the preview badge now, not with a sentence asking for a resume. The state this
+    // cell guards - "answered, so not a failure" - is unchanged; the surface that carries it is.
     await open();
-    expect(screen.getAllByTestId("card-resume-prompt").length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("card-score-preview").length).toBeGreaterThan(0);
+    expect(screen.queryAllByTestId("card-resume-prompt")).toHaveLength(0);
   });
 });
 

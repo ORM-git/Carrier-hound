@@ -61,20 +61,19 @@ function renderCard(overrides: Record<string, any> = {}) {
 afterEach(cleanup);
 
 describe("the phone card's preview score", () => {
-  it("a Free card shows the round badge, the PREVIEW SCORE label, and his line below it - once", () => {
+  it("a Free card shows the round badge and the PREVIEW SCORE label, and no line beside them", () => {
+    // Re-cut 29 Dec 2026 on the owner's instruction, verbatim: "Jidhar preview score he udhar upload your resume mat
+    // likho." The badge and the label are untouched; the line that sat below the badge is gone from the phone card.
     renderCard();
     const badge = screen.getByTestId("mobile-card-score-preview");
     // The round badge itself, drawn by the card's own gauge.
     expect(badge.querySelector("svg")).toBeTruthy();
     // The label the laptop panel carries, same words, same testid.
     expect(within(badge).getByTestId("card-score-verdict").textContent).toBe("PREVIEW SCORE");
-    // His line sits below the badge, out of it: the badge keeps the ring's own width so the sentence cannot widen it
-    // into the card's edge, and the body chip does not also render it.
-    const prompt = screen.getByTestId("card-resume-prompt-mobile");
-    expect(prompt.textContent).toBe("Upload your resume to see the score.");
+    // Nothing asks for a resume beside the number any more - inside the badge or below it.
     expect(within(badge).queryByTestId("card-resume-prompt-mobile")).toBeNull();
-    expect(badge.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByTestId("card-resume-prompt-mobile")).toHaveLength(1);
+    expect(screen.queryAllByTestId("card-resume-prompt-mobile")).toHaveLength(0);
+    expect(screen.queryByText("Upload your resume to see the score.")).toBeNull();
   });
 
   it("a Pro card shows neither the badge nor the label, and keeps the upload link", () => {
