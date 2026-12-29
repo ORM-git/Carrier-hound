@@ -108,22 +108,75 @@ export interface CategoryFillResult extends CategoryFillPlan {
  * the write is never overwritten - the guard covers both populations, and it is the provenance, not the value, that
  * says whether this pass owns the row.
  */
+/**
+ * Rows one response may carry, whatever the caller asked for (29 Dec 2026).
+ *
+ * Measured against production: `limit=2000` returns 1000 rows and HTTP 200. The gateway caps the response, so every
+ * budget above this was a budget the pass believed it had. It also made `truncated` a lie - it is computed as
+ * `rows.length >= limit`, and 1000 >= 2000 is false, so a read that stopped at a third of its budget reported itself
+ * complete. Paging at the cap and keeping the budget as a budget is what makes the number honest.
+ */
+export const CATEGORY_FILL_PAGE = 1000;
+
+/**
+ * The unclassified rows, read by keyset instead of by offset into a sort (29 Dec 2026).
+ *
+ * The read this replaced was `order by created_at` over the whole queue with a `limit`, which cannot page a backlog:
+ * Postgres sorts the matching set and the gateway gives up first. Production shows the cost - `category fill: category
+ * fill read failed: upstream request timeout` on 28 Dec at 10:21, 15:05 and 17:08, and a queue that had not moved in
+ * five hours. A keyset reads from a position instead: the first page is still a sort-free walk down `created_at`, and
+ * every page after it starts where the last one stopped, so the work per page is the page and not the backlog.
+ *
+ * The order is unchanged (newest first, or oldest first when the caller scopes to a run), and `id` breaks ties so two
+ * rows written in the same millisecond cannot make a page repeat or skip.
+ */
+async function readUnclassified(
+  supabase: any,
+  opts: { since?: string; limit: number; ascending: boolean }
+): Promise<{ rows: CategoryFillRow[]; truncated: boolean }> {
+  const rows: CategoryFillRow[] = [];
+  let cursor: { created_at: string; id: string } | null = null;
+  while (rows.length < opts.limit) {
+    const pageSize = Math.min(CATEGORY_FILL_PAGE, opts.limit - rows.length);
+    // Filters first, then the order and the page: the builder is thenable at `.limit()`, so anything chained after it
+    // is a property of the promise, not of the query.
+    let query = supabase
+      .from("jobs")
+      .select("id, title, created_at")
+      .or("category.is.null,category_source.is.null")
+      .eq("is_active", true)
+      .not("title", "is", null);
+    if (opts.since) query = query.gte("created_at", opts.since);
+    if (cursor) {
+      // The same shape as keysetAfterFilter in src/lib/pagination/cursor.ts, minus the null arm: jobs.created_at is
+      // not null, so there is no null bucket to keep ahead of the cursor.
+      const within = opts.ascending
+        ? `created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`
+        : `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`;
+      query = query.or(within);
+    }
+    const { data, error } = await query
+      .order("created_at", { ascending: opts.ascending })
+      .order("id", { ascending: opts.ascending })
+      .limit(pageSize);
+    if (error) throw new Error(`category fill read failed: ${error.message}`);
+    const page = (data || []) as Array<CategoryFillRow & { created_at: string }>;
+    rows.push(...page.map((row) => ({ id: row.id, title: row.title })));
+    if (page.length < pageSize) return { rows, truncated: false };
+    const last = page[page.length - 1];
+    cursor = { created_at: last.created_at, id: last.id };
+  }
+  return { rows, truncated: true };
+}
+
 export async function fillMissingCategories(
   supabase: any,
   opts: { limit?: number; dryRun?: boolean } = {}
 ): Promise<CategoryFillResult> {
   const limit = Math.max(1, Math.min(opts.limit ?? CATEGORY_FILL_DEFAULT_LIMIT, 2000));
-  const { data, error } = await supabase
-    .from("jobs")
-    .select("id, title")
-    .or("category.is.null,category_source.is.null")
-    .eq("is_active", true)
-    .not("title", "is", null)
-    .order("created_at", { ascending: false })
-    .limit(limit);
-  if (error) throw new Error(`category fill read failed: ${error.message}`);
+  const { rows } = await readUnclassified(supabase, { limit, ascending: false });
 
-  const plan = planCategoryFill((data || []) as CategoryFillRow[]);
+  const plan = planCategoryFill(rows);
   if (opts.dryRun) return { ...plan, filled: 0, failed: 0, unchanged: 0, byCategory: {} };
 
   // Grouped writes: one statement per (category, chunk of ids), not one per row.
@@ -184,20 +237,11 @@ export async function fillCategoriesForRun(
     throw new Error(`category run fill needs a readable --since instant, got ${JSON.stringify(opts.since)}`);
   }
   const limit = Math.max(1, Math.min(opts.limit ?? CATEGORY_FILL_RUN_LIMIT, 20000));
-  const { data, error } = await supabase
-    .from("jobs")
-    .select("id, title")
-    .or("category.is.null,category_source.is.null")
-    .eq("is_active", true)
-    .not("title", "is", null)
-    .gte("created_at", since)
-    .order("created_at", { ascending: true })
-    .limit(limit);
-  if (error) throw new Error(`category run fill read failed: ${error.message}`);
-
-  const rows = (data || []) as CategoryFillRow[];
+  // The same keyset read as the repair sweep, oldest first and scoped to the run that inserted the rows (29 Dec 2026).
+  // `truncated` now means the budget ran out with the queue still full, which is the only thing it was ever meant to
+  // say; before, a 5,000 budget read 1,000 rows and reported itself complete.
+  const { rows, truncated } = await readUnclassified(supabase, { since, limit, ascending: true });
   const plan = planCategoryFill(rows);
-  const truncated = rows.length >= limit;
   if (opts.dryRun) {
     return { ...plan, filled: 0, failed: 0, unchanged: 0, byCategory: {}, since, truncated };
   }
