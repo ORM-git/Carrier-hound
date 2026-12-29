@@ -1,0 +1,41 @@
+name: Review Gate Override
+
+# The emergency path for the merge gate, and the only one: a workflow dispatch with a required reason,
+# which posts a `review-gate` success for the pull request head with that reason in the check summary.
+# Deliberately not an admin merge - the artefact is the point, and a bypass nobody can read afterwards
+# is not an override.
+#
+# Refuses a reason shorter than a sentence, so "hotfix" does not explain itself.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number to override the gate for'
+        required: true
+        type: string
+      reason:
+        description: 'Why the gate is being overridden. Recorded in the check summary, visible on the pull request.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+
+jobs:
+  override:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+
+      - name: Post the override
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr }}
+          REASON: ${{ inputs.reason }}
+          ACTOR: ${{ github.actor }}
+        run: python3 scripts/review-gate-override.py
