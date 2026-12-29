@@ -65,7 +65,7 @@ function fakeClient(opts: { batch: Reply[]; batchFn?: (rows: any[]) => Reply; si
  * job_descriptions upsert. It records how many scoring_inputs writes happened and what the last one carried, so a
  * test can tell "no write" from "a write of nothing".
  */
-function fakeWithWrites(opts: { batch: Reply[]; single: () => Reply }) {
+function fakeWithWrites(opts: { batch: Reply[]; single: (item?: any) => Reply }) {
   const log: any = { batchCalls: 0, singleCalls: 0, descriptions: 0, scoringWrites: 0, lastScoring: null as any };
   const client = {
     from(table: string) {
@@ -82,7 +82,7 @@ function fakeWithWrites(opts: { batch: Reply[]; single: () => Reply }) {
         }),
         insert: (_rows: any[]) => ({
           select: (_cols: string) => ({
-            maybeSingle: async () => { log.singleCalls++; return opts.single(); },
+            maybeSingle: async () => { log.singleCalls++; return opts.single(_rows[0]); },
             then: (resolve: any, reject: any) => {
               const reply = opts.batch[Math.min(log.batchCalls, opts.batch.length - 1)];
               log.batchCalls++;
@@ -241,6 +241,25 @@ async function main() {
     { hasJobDescriptionsTable: true, batchChunk: [{ source_job_id: 'j9', title: 'Family Support Worker', description: BODY, source: 'paylocity', category: 'other' } as any], retryDelayMs: 0 }
   );
   check('the row-by-row fallback fills the value too, not only the batch', single.log.scoringWrites === 1, single.log);
+
+  // ---- 9b. The merged description path still covers a row that landed through the fallback -------------
+  // Commit 2 of this card deleted the single-row description upsert: a row that lands through the isolation pass now
+  // gets its body from the same batched upsert as every other row. That is a merge, not a coverage loss, and this
+  // cell is the difference between the two - two rows land one statement at a time, and their bodies go out in one
+  // upsert rather than two. Without it, "the call site disappeared" could only be argued from reading the code.
+  const merged = fakeWithWrites({
+    batch: [{ error: TIMEOUT }, { error: TIMEOUT }],
+    single: (it: any) => ({ data: { id: `id-${it.source_job_id}`, source_job_id: it.source_job_id, scoring_inputs: { v: 1, skills: ['x'], requiredYearsMin: 3 } } }),
+  });
+  const mergedStats = stats();
+  await insertNewJobs(
+    merged.client,
+    items(2),
+    mergedStats,
+    { hasJobDescriptionsTable: true, batchChunk: items(2).map((it) => ({ ...it, description: BODY, source: 'paylocity', category: 'other' })) as any, retryDelayMs: 0 }
+  );
+  check('two rows that land through the fallback are counted inserted', mergedStats.inserted === 2 && mergedStats.failed === 0, mergedStats);
+  check('and their bodies go out in one upsert, not one per row', merged.log.descriptions === 1, merged.log);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

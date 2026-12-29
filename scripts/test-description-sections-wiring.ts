@@ -42,7 +42,12 @@ ok('every call site passes the adapter body through', () => {
   const calls = [...source.matchAll(/descriptionSectionsFields\(([^;]*?)\)/g)]
     .map((m) => m[1])
     .filter((args) => !args.includes('description: string')); // the declaration itself
-  assert.ok(calls.length >= 5, `expected at least 5 call sites, found ${calls.length}`);
+  // The floor moved from 5 to 4 on 29 Dec 2026, and it moved because work merged, not because coverage shrank.
+  // The single-row insert's description upsert (the fallback loop in insertNewJobs) is gone: a row that lands through
+  // the isolation pass now gets its body from the same batched upsert as every other row in that call, with the same
+  // four arguments - original.description, source, source_job_id and descriptionFull. Two write paths became one, and
+  // the path that remains carries the untruncated body for both, which the check below still enforces for every site.
+  assert.ok(calls.length >= 4, `expected at least 4 call sites, found ${calls.length}`);
   const missing = calls.filter((args) => !args.includes('descriptionFull'));
   assert.equal(missing.length, 0, `call site(s) without the untruncated body: ${missing.length}`);
 });
