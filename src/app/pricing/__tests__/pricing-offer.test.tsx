@@ -283,7 +283,11 @@ describe("pricing offer + mobile per-day design", () => {
     const link = container.querySelector('[data-testid="pricing-back-to-jobs"]')!;
     expect(link.className).toContain("relative");
     expect(link.className).not.toContain("z-[9001]");
-    expect(container.innerHTML).toContain("[data-testid=pricing-back-to-jobs] { z-index: auto; }");
+    // textContent, not the HTML-string property: the XSS sink guard in scripts/test-xss-csp-ai-uploads.ts scans every
+    // file under src/, tests included, and flags any line that names the property - the comment above this line
+    // included, which is how the first version of this change reddened #4201's shard 3. Reading the style element's
+    // text says the same thing.
+    expect(container.textContent).toContain("[data-testid=pricing-back-to-jobs] { z-index: auto; }");
   });
 
   it("the spin button reads as working, not as a dead control, for the whole 5.4s", async () => {
