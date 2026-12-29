@@ -38,7 +38,9 @@ const pagesRequested = () => h.calls.map((c) => c.page);
 const loadMoreButton = () => screen.queryByRole("button", { name: /Load More Positions|Retry|Loading Positions/ });
 /** Full pages of 25 in server order, always reporting more. */
 const endless = async ({ page: p }: any) => page(jobs(range((p - 1) * 25 + 1, p * 25)), true);
-const cursorPage = (ids: number[], nextCursor: string | null, hasNextPage = true): GetJobsResult => ({ jobs: jobs(ids), totalCount: 500, hasNextPage, nextCursor });
+// FEED_NO_COUNT answers `totalCount: null` on every list read (feedNoCount.ts), so that is the shape these pages use:
+// a cell that feeds a numeric total is a cell pinning a state the server does not send (main, 29 Dec 2026).
+const cursorPage = (ids: number[], nextCursor: string | null, hasNextPage = true): GetJobsResult => ({ jobs: jobs(ids), totalCount: null, hasNextPage, nextCursor });
 
 /** Delivers an IntersectionObserver entry only for the matching observed elements, as a real scroll does. */
 function fire(match: (el: HTMLElement) => boolean) {
@@ -604,7 +606,9 @@ describe("reset and isolation", () => {
 
 describe("visible first-page end and idle continuation recovery", () => {
   it("shows a scoped end even when the first page is the entire eligible list", async () => {
-    h.transport = async () => ({ jobs: jobs(range(1,25)), totalCount:25, hasNextPage:false, nextCursor:null });
+    // The production shape: FEED_NO_COUNT sends no total at all. This cell used to feed `totalCount: 25`, which is why
+    // it stayed green while the end line was unreachable for every real reader (main, 29 Dec 2026).
+    h.transport = async () => ({ jobs: jobs(range(1,25)), totalCount:null, hasNextPage:false, nextCursor:null });
     await mount();
     expect(uniqueTitles()).toHaveLength(25);
     expect(screen.getByTestId("jobs-list-end").textContent).toContain("this recommended list for your current search and filters");
@@ -657,15 +661,18 @@ describe("a degraded answer is not the end of the list", () => {
     expect(screen.queryByTestId("jobs-list-end")).toBeNull();
   });
 
-  it("shows the production shape before the fix: rows, no line, and no way to continue", async () => {
+  it("a truncated answer that carries no anchor says nothing, because it is not an end", async () => {
+    // Re-based 29 Dec (main): this used to pin the pre-fix silence as "the production shape". Silence here is correct
+    // and stays - the answer came from the server's fallback pool (`widerSet`), so it is a cut page, and claiming the
+    // end over a cut page is the lie the old count gate was protecting against. What changed is that a CLEAN answer
+    // now gets the line; this one is not clean.
     h.transport = async () => degraded(false);
     await mount();
     expect(uniqueTitles()).toEqual(names(range(1, 25)));
-    // No sentence - which is why nobody could see the stop in a screenshot.
     expect(screen.queryByTestId("jobs-list-end")).toBeNull();
     await tail(false);
     await flush();
-    // And nothing to continue with: the feed ends here without saying so.
+    // And nothing to continue with: this read has no anchor to ask from.
     expect(pagesRequested()).toEqual([1]);
   });
 });

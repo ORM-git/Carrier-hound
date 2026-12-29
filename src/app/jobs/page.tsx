@@ -728,6 +728,10 @@ function JobsPageInner() {
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
   // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
+  // The last answer was a truncated one - a degraded serve, or the server's fallback pool - so "no continuation" in it
+  // is not proof of the end of the list. The end line cannot gate on a total any more (FEED_NO_COUNT answers null for
+  // every reader), so it gates on a clean answer that said there is nothing more (main, 29 Dec 2026).
+  const [feedAnswerTruncated, setFeedAnswerTruncated] = useState<boolean>(false);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
   // The server narrowed this page to the last N days of postings because the full query hit its statement timeout.
@@ -2474,6 +2478,7 @@ function JobsPageInner() {
     // stale-but-plausible list to be wrong about.
     const keptRowsAnswerThisQuestion = keepRowsOnScreen && sameVisibleQuery;
     setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
+    setFeedAnswerTruncated(false);
     // A reason and a wait belong to the answer that carried them: a new attempt starts unnamed, so a failure that
     // arrives without a name cannot inherit the last one's sentence.
     setFeedFailureReason(null);
@@ -2586,6 +2591,7 @@ function JobsPageInner() {
           }
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
+          setFeedAnswerTruncated(Boolean(res.isDegraded || res.widerSet));
           setHasNextPage(Boolean(res.hasNextPage));
           setBelowFloorAvailable(Boolean(res.belowFloorAvailable));
           // Owner, 14 Dec: a fallback page never becomes the reader's anchor. Its rows were not part of the ranked
@@ -2654,6 +2660,7 @@ function JobsPageInner() {
           // because noticeReason prefers it.
           setScoresUnavailableKey(scoresUnavailablePage ? visibleKey : null);
           setFeedWiderSet(Boolean(res.widerSet));
+          setFeedAnswerTruncated(Boolean(res.isDegraded || res.widerSet));
           setFeedDegradedReason(res.degradedReason ?? null);
           // Per response, so a new search clears a window the previous one was served under.
           setFeedWindowDays(typeof res.windowedDays === "number" && res.windowedDays > 0 ? res.windowedDays : null);
@@ -5832,10 +5839,13 @@ function JobsPageInner() {
                           )}
                         </div>
                       )}
-                      {/* Only claim the end when we know it: with an unknown count a short page is not proof of
-                          the end, and "You've reached the end of this list" over a truncated feed is a lie the
-                          reader cannot check. */}
-                      {activeTab === "recommended" && !belowFloorAvailable && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
+                      {/* Only claim the end when it is an end: the server said there is nothing more, and the
+                          answer that said it was a clean one. The count used to be the test, but FEED_NO_COUNT
+                          answers null to every reader (feedNoCount.ts), so requiring a known total meant this line
+                          never rendered in production - the list simply stopped (main, 29 Dec 2026). A truncated
+                          serve still says nothing: "You've reached the end of this list" over a cut page is a lie
+                          the reader cannot check. */}
+                      {activeTab === "recommended" && !belowFloorAvailable && !canLoadMore && !feedAnswerTruncated && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>
