@@ -18,12 +18,23 @@
  * the build; signing stays in feedTailCursorSigning.ts (server only), the same split the tail cursor already uses.
  */
 import { fnv1aHex } from "@/lib/matcher/scoring";
+import { FEED_TAIL_SERVED_MAX } from "@/lib/pagination/feedTailCursor";
 
 export interface RankedFeedCursor {
   /** How many rows of the ranked pool the reader has already been served. */
   off: number;
   /** The pool this position belongs to: 8 hex characters over the pool's row ids, in pool order. */
   pool: string;
+  /**
+   * Rows this walk has already served, as short names (29 Dec 2026). Same meaning and same encoding as the tail
+   * cursor's `served`: it says what not to show again, never where to stand.
+   *
+   * Why it has to ride here too: the ranked region is where most of a walk's rows come from, and the cursor a reader
+   * holds during that region was the only one in the walk carrying no names. So every row the ranked pages served was
+   * invisible to the tail they later handed over to - measured live, 18 of 18 repeats were a ranked page first and a
+   * tail page again, never tail to tail. The names were being built on every page and thrown away at the mint.
+   */
+  served?: string[];
   /**
    * The anchor of the last row served, carried so a walk that runs out of ranked pool can hand over to the tail without
    * re-reading the pool to find where it stopped. Null when that row had no posted_at.
@@ -32,7 +43,13 @@ export interface RankedFeedCursor {
   id: string;
 }
 
+/**
+ * Two tags, on purpose. `r1` is the five-field cursor a reader's tab may still be holding; `r2` adds the served names.
+ * A distinct tag rather than a sixth field, because a sixth field is exactly what a signed `r1` already has - the
+ * signature - and the two would be indistinguishable.
+ */
 const RANKED_TAG = "r1";
+const RANKED_TAG_NAMED = "r2";
 const POOL_PRINT = /^[0-9a-f]{8}$/;
 const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -52,8 +69,15 @@ export function poolFingerprint(rows: Array<{ id?: unknown }> | null | undefined
   return fnv1aHex(`${list.length}:${ids}`).padStart(8, "0");
 }
 
+/** The names segment: 8 hex characters per row, the same shape the tail cursor uses. Empty when there are none. */
+export function rankedNamesSegment(c: RankedFeedCursor): string {
+  return (c.served ?? []).slice(0, FEED_TAIL_SERVED_MAX).join("");
+}
+
 export function encodeRankedFeedCursor(c: RankedFeedCursor): string {
-  return [RANKED_TAG, String(c.off), c.pool, c.at ?? "", c.id].join("|");
+  // Always the named tag: a cursor minted without names is still a cursor that says "these are the rows to avoid",
+  // and an empty list is honest. `r1` remains readable and is never minted again.
+  return [RANKED_TAG_NAMED, String(c.off), c.pool, c.at ?? "", c.id, rankedNamesSegment(c)].join("|");
 }
 
 export function parseRankedFeedCursor(raw?: string | null): RankedFeedCursor | null {
@@ -61,7 +85,12 @@ export function parseRankedFeedCursor(raw?: string | null): RankedFeedCursor | n
   const parts = raw.split("|");
   // Five parts is an unsigned cursor; six is a signed one. Parsing stays signature-agnostic, exactly as the tail cursor's
   // does, so a caller can inspect a cursor it already holds - only the route decides to trust one.
-  if ((parts.length !== 5 && parts.length !== 6) || parts[0] !== RANKED_TAG) return null;
+  // r1: five fields, or six with the signature. r2: six fields, or seven with the signature.
+  const tag = parts[0];
+  const named = tag === RANKED_TAG_NAMED;
+  if (!named && tag !== RANKED_TAG) return null;
+  const bodyLen = named ? 6 : 5;
+  if (parts.length !== bodyLen && parts.length !== bodyLen + 1) return null;
   // `String(off) !== parts[1]` rejects "07", "+7" and " 7": a position is a position, and a cursor we did not write is not
   // one we guess at.
   const off = Number.parseInt(parts[1], 10);
@@ -71,5 +100,10 @@ export function parseRankedFeedCursor(raw?: string | null): RankedFeedCursor | n
   const at = parts[3] ? parts[3].replace(/ (\d{2}:?\d{2})$/, "+$1") : null;
   if (at !== null && !FEED_TAIL_TS.test(at)) return null;
   if (!FEED_TAIL_ID.test(parts[4])) return null;
-  return { off, pool: parts[2], at, id: parts[4] };
+  if (!named) return { off, pool: parts[2], at, id: parts[4] };
+  // A names segment that is not a whole number of 8-hex names is a cursor we did not write: drop the names rather than
+  // the cursor, because the position is still good and losing it would cost the reader their place.
+  const names = parts[5] ?? "";
+  const served = /^(?:[0-9a-f]{8})*$/.test(names) ? names.match(/.{8}/g) ?? [] : [];
+  return { off, pool: parts[2], at, id: parts[4], served };
 }

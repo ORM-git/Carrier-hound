@@ -3717,7 +3717,9 @@ async function getHandler(
     let heldPage = false;
     const poolIds = new Set<string>((rawJobs || []).map((j: any) => String(j.id)));
     // Page one can serve a row below the anchor it hands on (see the mint). The cursor names it, and it is not read again.
-    const servedBelow = new Set<string>(feedCursor?.served ?? []);
+    // Both cursors can carry names (29 Dec 2026). A ranked page hands over to the tail, and the cursor the reader held
+    // during the ranked region is an r2 one - so the rows it names are exactly the rows the tail must not show again.
+    const servedBelow = new Set<string>([...(feedCursor?.served ?? []), ...(rankedCursor?.served ?? [])]);
     const admitUnserved = (rows: any[]) => admitRows(rows).filter((j: any) => servedBelow.size === 0 || !servedBelow.has(servedKey(j.id)));
     const holdPage = (rows: any[], need: number) =>
       capPageHolding(rows, COMPANY_CAP_PER_PAGE, need, FEED_TAIL_HELD_MAX - heldNames.length, (j: any) => poolIds.has(String(j.id)));
@@ -5576,7 +5578,9 @@ async function getHandler(
               // is a promise that no later read shows that row again, and the tail now reads the names, so the whole
               // page has to be in them. A superset is safe: it can only exclude more, and a row that was served is a
               // row no page should show twice.
-              let served = servedNames(feedCursor?.served, paginatedJobs);
+              // Seeded from whichever cursor the reader arrived with: on the hand-off page that is the ranked one, and
+              // its names are the only record of what the ranked region served.
+              let served = servedNames(feedCursor?.served ?? rankedCursor?.served, paginatedJobs);
               // A held page keeps it too: its rows are above the anchor, and the names say which of them are left.
               let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
               let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);
@@ -5630,7 +5634,15 @@ async function getHandler(
       : rankedHandsOn
         ? {
             nextCursor: await signRankedFeedCursor(
-              { off: to + 1, pool: poolPrint, at: (paginatedJobs[paginatedJobs.length - 1] as any).posted_at ?? null, id: String(paginatedJobs[paginatedJobs.length - 1].id) },
+              {
+                off: to + 1,
+                pool: poolPrint,
+                at: (paginatedJobs[paginatedJobs.length - 1] as any).posted_at ?? null,
+                id: String(paginatedJobs[paginatedJobs.length - 1].id),
+                // The ranked cursor carries the names too, so a walk that hands over to the tail still knows what the
+                // ranked region showed. Without this the names were built on every page and dropped at the mint.
+                served: servedNames(rankedCursor?.served, paginatedJobs),
+              },
               cursorSecret,
             ),
           }

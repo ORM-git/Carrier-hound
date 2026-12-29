@@ -890,7 +890,7 @@ export async function cheapDegradedResponse(
       // ranked cursor continues the ranked walk the reader was already in, an echoed or minted tail cursor continues
       // recency, and a page that carries no cursor promises nothing.
       ...(anchor.nextCursor
-        ? { orderNext: (anchor.nextCursor === incomingCursor && String(incomingCursor).startsWith("r1|") ? "ranked" : "recency") as "ranked" | "recency" }
+        ? { orderNext: (anchor.nextCursor === incomingCursor && (String(incomingCursor).startsWith("r1|") || String(incomingCursor).startsWith("r2|")) ? "ranked" : "recency") as "ranked" | "recency" }
         : {}),
       totalCount: null,
       degraded: reason,
