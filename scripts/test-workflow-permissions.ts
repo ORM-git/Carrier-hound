@@ -27,6 +27,9 @@ const WRITE_ALLOWLIST: { [file: string]: string[] } = {
   "workflow-failure-alert.yml": ["issues: write"],
   // Claude Code commits to a branch, opens and updates pull requests, and comments on them.
   "claude.yml": ["contents: write", "pull-requests: write", "issues: write"],
+  // Posts a `review-gate` success on the record when a person overrides the gate, with their reason in
+  // the check summary.
+  "review-gate-override.yml": ["checks: write"],
 };
 
 function text(n: string) { return fs.readFileSync(DIR + "/" + n, "utf8"); }
