@@ -102,7 +102,7 @@ export default function HomePage() {
 <p className="kicker">Scanning 2.8 million jobs everyday</p>
 <h1 className="h1"><span className="w w1">Start</span> <span className="w w2">jobma<span className="xs">x</span><span className="xb" id="bigX">X</span>ing</span> <span className="w w3">with AI</span></h1>
 </div>
-<p className="sub">Find AI-matched jobs from employers, tailored to fit your actual skills</p>
+<p className="sub">Find jobs from employers that match your actual skills</p>
 
 <div className="deck-zone">
 <div className="jobs">
@@ -155,7 +155,7 @@ export default function HomePage() {
 <h3 className="vs-h old">Usual Grind</h3><h3 className="vs-h new">Career Monke</h3>
 <p className="vs-c old" style={{ gridRow: '3', '--r': '0' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>800+ applicants per listing</span></p>
 <p className="vs-c new" style={{ gridRow: '3', '--r': '0' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="11" height="11"><use href="#ic-ok" /></svg></span><span>Jobs matched to your resume</span></p>
-<p className="vs-c old" style={{ gridRow: '4', '--r': '1' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>Hours spent tailoring bullets</span></p>
+<p className="vs-c old" style={{ gridRow: '4', '--r': '1' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>Hours spent rewriting every bullet</span></p>
 <p className="vs-c new" style={{ gridRow: '4', '--r': '1' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="11" height="11"><use href="#ic-ok" /></svg></span><span>A match score for every role</span></p>
 <p className="vs-c old" style={{ gridRow: '5', '--r': '2' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>Resumes lost in the void</span></p>
 <p className="vs-c new" style={{ gridRow: '5', '--r': '2' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="11" height="11"><use href="#ic-ok" /></svg></span><span>Verified listings only</span></p>

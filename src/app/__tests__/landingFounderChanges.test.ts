@@ -14,10 +14,13 @@ const css = readFileSync("src/styles/careermonke-landing-v2.css", "utf8");
 
 describe("landing page: founder's three changes", () => {
   it("uses her exact hero subline", () => {
+    // Re-cut 29 Dec 2026: the owner removed "AI-matched" and "tailored" from the site, and this is the line the
+    // sweep lane gave as the replacement, verbatim. The cell keeps its job - the subline is exactly his words,
+    // not a paraphrase - with the words he now wants.
     const sub = page.match(/<p className="sub">([^<]*)<\/p>/);
     expect(sub).toBeTruthy();
     expect(sub![1]).toBe(
-      "Find AI-matched jobs from employers, tailored to fit your actual skills"
+      "Find jobs from employers that match your actual skills"
     );
   });
 
