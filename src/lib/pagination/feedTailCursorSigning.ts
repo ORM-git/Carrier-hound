@@ -13,9 +13,13 @@ const FEED_TAIL_TAG = "t1";
 
 /** One row's name in `served`: 8 hex characters over the whole id. */
 export const servedKey = (id: unknown): string => poolFingerprint([{ id }]);
-/** The names a page hands on: the ones it was given, then its own. The first names win: a rung starts at the newest rows. */
+/** The names a page hands on: the ones it was given, then its own, capped to the NEWEST. The last names win: a re-serve repeats the rows nearest the hand-off, not the ones at the top of the rung. */
 export const servedNames = (before: string[] | undefined, rows: Array<{ id?: unknown }>): string[] =>
-  [...new Set([...(before ?? []), ...rows.map((r) => servedKey(r.id))])].slice(0, FEED_TAIL_SERVED_MAX);
+  // The NEWEST names, not the oldest (29 Dec 2026). The rows at risk of being served twice are the ones nearest the
+  // hand-off, and a walk that keeps its oldest 400 hands over pages 1-16 while evicting the pages immediately before it -
+  // measured on a 25-page walk, that is exactly where the last repeats came from. `slice(-MAX)` looks arbitrary; it is
+  // not, and turning it back into `slice(0, MAX)` re-serves the hand-off page.
+  [...new Set([...(before ?? []), ...rows.map((r) => servedKey(r.id))])].slice(-FEED_TAIL_SERVED_MAX);
 
 /**
  * The cursor is signed (owner, 15 Dec, via main).

@@ -90,6 +90,18 @@ describe("the names ride the ranked cursor", () => {
     expect(await readRankedFeedCursor(signed, "another-secret")).toBeNull();
   });
 
+  it("keeps the NEWEST names when the cap bites, because those are the ones the hand-off re-serves", () => {
+    const older = Array.from({ length: FEED_TAIL_SERVED_MAX }, (_, i) => servedKey(`old-${i}`));
+    // RAW ids, not names. The first cut of this cell passed `servedKey(...)` strings as `{ id }`, so servedNames hashed
+    // the hash and none of the expected names could appear - the cell was red on the correct code (runner, 30 Dec).
+    const newestIds = Array.from({ length: 25 }, (_, i) => `new-${i}`);
+    const newest = newestIds.map((id) => servedKey(id));
+    const kept = servedNames(older, newestIds.map((id) => ({ id })));
+    expect(kept.length).toBe(FEED_TAIL_SERVED_MAX);
+    for (const name of newest) expect(kept).toContain(name);
+    expect(kept).not.toContain(older[0]);
+  });
+
   it("caps the names the same way the tail cursor does", () => {
     const many = Array.from({ length: FEED_TAIL_SERVED_MAX + 50 }, (_, i) => poolFingerprint([{ id: `row-${i}` }]));
     const parsed = parseRankedFeedCursor(encodeRankedFeedCursor({ ...position, served: many }));
