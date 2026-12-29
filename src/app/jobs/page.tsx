@@ -728,6 +728,9 @@ function JobsPageInner() {
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
   // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
+  // The filters this page gave up, named by the server (route.ts:5684 -> service.ts `relaxed`). Carried to the notice so
+  // the reader can tell which of their own filters the list stopped applying - the row's "never mix silently" rule.
+  const [feedRelaxedLabels, setFeedRelaxedLabels] = useState<string[]>([]);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
   // The server narrowed this page to the last N days of postings because the full query hit its statement timeout.
@@ -758,7 +761,8 @@ function JobsPageInner() {
   // retryRead) and the page showed NOTHING for it - the answer carried rows: 0, so the service never raised widerSet,
   // and the reason is not one of the notice's own. The reader's list simply stopped. The notice it mounts is the one
   // that already exists for a list that stopped short; no new sentence, and the same notice a cut page shows.
-  const noticeWiderSet = feedWiderSet || showScoresNotice || feedDegradedReason === "tail-unavailable";
+  const noticeWiderSet =
+    feedWiderSet || showScoresNotice || feedDegradedReason === "tail-unavailable" || feedRelaxedLabels.length > 0;
   const noticeReason = feedDegradedReason ?? (showScoresNotice ? "scores-unavailable" : null);
   // Owner walk, 19 Dec: a deadline-fallback page told a reader with a failed resume parse two stories at once - the
   // line above the list said the ranking timed out, the cards said "Upload your resume to get the score", and a retry
@@ -2654,6 +2658,7 @@ function JobsPageInner() {
           // because noticeReason prefers it.
           setScoresUnavailableKey(scoresUnavailablePage ? visibleKey : null);
           setFeedWiderSet(Boolean(res.widerSet));
+          setFeedRelaxedLabels(res.relaxed?.labels ?? []);
           setFeedDegradedReason(res.degradedReason ?? null);
           // Per response, so a new search clears a window the previous one was served under.
           setFeedWindowDays(typeof res.windowedDays === "number" && res.windowedDays > 0 ? res.windowedDays : null);
@@ -5566,6 +5571,7 @@ function JobsPageInner() {
                            anything and carries no scores, so it must not be described as a widened search. */
                         <FeedDegradedNotice
                           reason={noticeReason}
+                          relaxedLabels={feedRelaxedLabels}
                           windowDays={noticeWindowDays}
                           servedCount={displayedJobs.length}
                           pageSize={FEED_PAGE_SIZE}
