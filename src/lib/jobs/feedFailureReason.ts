@@ -33,6 +33,16 @@ export const isJobFunctionFilterConflict = (reason: string | null | undefined): 
 
 export const isPoolTimeoutEmpty = (reason: string | null | undefined): boolean => reason === "pool-timeout-empty";
 
+/**
+ * A request the route refused as malformed: a 400 the page itself built (29 Dec 2026).
+ *
+ * The service answers a 400 once, without a retry, because the same request cannot succeed (see
+ * feedCallerErrorOneRequest). The card used to offer a Retry anyway and say "a temporary issue querying the jobs
+ * directory" - a claim about our data for a request that will fail identically every time it is sent. A retry that
+ * cannot work is a worse lie than the refusal, so this reason draws the card without one.
+ */
+export const isBadRequest = (reason: string | null | undefined): boolean => reason === "bad-request";
+
 /** What that card says instead: the truth about the wait, and the one control that can change the answer. */
 export const POOL_TIMEOUT_EMPTY_SENTENCE =
   "This filter set is taking too long to search. Clearing a filter will make it faster.";
