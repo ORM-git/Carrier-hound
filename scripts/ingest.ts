@@ -275,6 +275,22 @@ export function resumeIndexFromCursor(sliceIds: readonly string[], lastSourceId:
 }
 
 /**
+ * What the next visit will actually do, in words (29 Dec 2026).
+ *
+ * With the visit order on there is no positional resume at all: the slice is ordered longest-wait-first, so the
+ * sources a cut run did not reach keep their older last-attempt stamp and sort ahead of everything it did reach.
+ * The record still carries `next_index: 0`, and a Coverage line that reads "next visit resumes at 0" makes that look
+ * like a cursor reset that strands sources for a turn. It was read that way on 29 Dec 2026 by a reader with the
+ * eight-run table in front of him, who then asked for a resume mechanism that already existed. The line names the
+ * mode instead, so the next reader does not have to read this file to find out.
+ */
+export function coverageResumeClause(order: 'visit_age' | 'config' | undefined, nextIndex: number): string {
+  return order === 'visit_age'
+    ? 'next visit ordered longest-wait-first, no positional resume'
+    : `next visit resumes at ${nextIndex}`;
+}
+
+/**
  * Where a slice resumes: the index just after the last source this run actually attempted, so a cut run continues
  * instead of starting over. Returns 0 when every source in the slice was attempted.
  */
@@ -4718,7 +4734,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       `- cycle: ${CYCLE_ID ?? '-'}`,
       `- started: ${summary.startedAt}  finished: ${summary.completedAt}  duration: ${summary.durationSeconds}s`,
       `- sources: ${shardProgress.sources_attempted} of ${shardProgress.slice_size} attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_written} wrote rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}`,
-      `- next visit starts at source index: ${shardProgress.next_index}`,
+      `- ${coverageResumeClause(shardProgress.order, shardProgress.next_index)}`,
       `- jobs: fetched ${shardProgress.jobs_fetched}, written ${shardProgress.jobs_written}`,
       '',
       `- blocked: ${summary.totalBlocked || 0} board(s) turned away by a bot challenge - kept in rotation, not counted as failures`,
@@ -6380,7 +6396,7 @@ async function main() {
     console.log(`AI Enrichment:    ${describeAiEnrichment(summary.aiEnrichment)}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
-  console.log(`Coverage:         ${shardProgress.sources_attempted}/${shardProgress.slice_size} sources attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_written} wrote rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}, next visit resumes at ${shardProgress.next_index}`);
+  console.log(`Coverage:         ${shardProgress.sources_attempted}/${shardProgress.slice_size} sources attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_written} wrote rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}, ${coverageResumeClause(shardProgress.order, shardProgress.next_index)}`);
   console.log(`======================================================\n`);
 
   // The same numbers in a file the workflow uploads, so they outlive the log.
