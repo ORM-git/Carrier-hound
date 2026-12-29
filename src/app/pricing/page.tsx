@@ -278,10 +278,6 @@ export default function PricingPage() {
     setPromoBusy(false);
   }
   // "Use promo code" on the entry choice: bring the promo box into view (no autofocus on touch devices).
-  // The offer widget also reports whether this reader can still reach the wheel; the "Try your luck"
-  // entry below the promo box renders from that, so the discount stays reachable after the entry
-  // sheet has been dismissed instead of only during the first moment of the first visit.
-  const [offerEligible, setOfferEligible] = useState(false);
   useEffect(() => {
     const onUsePromo = () => {
       const el = document.getElementById("promo-code");
@@ -289,14 +285,8 @@ export default function PricingPage() {
       el.scrollIntoView({ block: "center", behavior: "smooth" });
       if (window.matchMedia("(pointer: fine)").matches) (el as HTMLInputElement).focus({ preventScroll: true });
     };
-    const onOfferEligible = (e: Event) =>
-      setOfferEligible(Boolean((e as CustomEvent<{ eligible?: boolean }>).detail?.eligible));
     document.addEventListener("cm:use-promo", onUsePromo);
-    document.addEventListener("cm:offer-eligible", onOfferEligible);
-    return () => {
-      document.removeEventListener("cm:use-promo", onUsePromo);
-      document.removeEventListener("cm:offer-eligible", onOfferEligible);
-    };
+    return () => document.removeEventListener("cm:use-promo", onUsePromo);
   }, []);
   useEffect(() => {
     const onClaimed = (e: Event) => {
@@ -640,14 +630,17 @@ export default function PricingPage() {
   ];
 
   const pricingContent = (
-    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-2 md:pt-[13px] pb-8 flex flex-col gap-4 md:gap-12 cm-pricing-font">
+    <div data-cm-align="pricing-column" className="w-full max-w-5xl lg:max-w-[1264px] mx-auto px-4 lg:px-8 pt-2 md:pt-[13px] lg:pt-2 pb-8 flex flex-col gap-4 md:gap-12 cm-pricing-font">
+      {/* Desktop (lg+) puts the heading block and the promo row side by side. Below lg this wrapper and the notices
+          wrapper inside it are display:contents, so every child stays a direct item of the column above. */}
+      <div className="contents lg:flex lg:w-full lg:flex-wrap lg:items-end lg:gap-x-8">
       {/* Header */}
-      <header className="text-center max-w-2xl mx-auto">
+      <header className="text-center max-w-2xl mx-auto lg:mx-0 lg:min-w-0 lg:max-w-none lg:flex-1 lg:text-left">
         {/* A way back to the feed without paying (main, 15 Dec). A reader who has just seen the demo and the plans has
             no other exit that does not involve buying: the page carries ?next but nothing followed it, so the one step
             the funnel depends on - coming back to the feed - had no control. Honours ?next when the arrival carried
             one, otherwise the jobs feed. */}
-        <div className="mb-2 md:mb-4 text-left">
+        <div className="mb-2 md:mb-4 lg:mb-1 text-left">
           <Link
             // Back means the list the reader came from, never the job they tapped: ?next carries that job's path
             // because a confirmed payment returns to it, and honouring it here reopened the detail instead of the
@@ -664,10 +657,10 @@ export default function PricingPage() {
             Back to jobs
           </Link>
         </div>
-        <h1 className="text-3xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
+        <h1 className="text-3xl lg:text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
           Plans and pricing
         </h1>
-        <p className="mt-2 md:mt-4 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+        <p className="mt-2 md:mt-4 lg:mt-1 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
           <span className="">Full access to jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
@@ -688,12 +681,26 @@ export default function PricingPage() {
             We couldn&apos;t check which plan you already own. Reload before you buy, so you don&apos;t pay twice for the same plan.
           </p>
         )}
+        {/* The owner's proof line, read before the plans (29 Dec). Same words and icon as when it sat under the card;
+            only desktop highlights it. */}
+        <p
+          data-testid="pricing-proof-line"
+          className="mt-3 max-w-[520px] mx-auto w-full px-1 flex items-start gap-2.5 text-left text-[15px] leading-[22px] font-medium text-[#090E34] dark:text-white lg:mx-0 lg:mt-2 lg:w-fit lg:max-w-none lg:items-center lg:gap-2 lg:rounded-[10px] lg:bg-[#D4F73A] lg:px-3 lg:py-2 lg:text-sm lg:leading-[22px] lg:font-semibold lg:dark:text-[#090E34] xl:text-base xl:leading-[22px]"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[22px] w-[22px] lg:h-[18px] lg:w-[18px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="12" cy="12" r="10" />
+            <circle cx="12" cy="12" r="6" />
+            <circle cx="12" cy="12" r="2" />
+          </svg>
+          <span>It takes 98% of our users 3 months to find their dream job</span>
+        </p>
       </header>
 
+      <div className="contents lg:order-1 lg:mt-5 lg:flex lg:basis-full lg:flex-col lg:gap-4 lg:empty:hidden">
       {returnTo && (
         <p
           data-testid="pricing-return-to-job"
-          className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400"
+          className="md:-mt-6 lg:mt-0 text-center lg:text-left text-sm text-slate-600 dark:text-slate-400"
         >
           {isJobReturnPath(returnTo)
             ? user
@@ -712,20 +719,21 @@ export default function PricingPage() {
           so a reader does not scroll past it and pay twice; the same-session notice above already covers the one
           this browser just started. */}
       {!pendingPayment && user?.id && <UnconfirmedOrdersNotice userId={user.id} />}
+      </div>
 
       {isBillingEnabled && promoCode && (
-        <p className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
+        <p className="md:-mt-6 lg:mt-0 lg:shrink-0 text-center lg:text-right text-sm lg:leading-[38px] text-slate-600 dark:text-slate-400">
           Code {promoCode} applied.{" "}
           <button type="button" onClick={removePromo} className="underline font-medium text-[#2563EB]">Remove code</button>
         </p>
       )}
       {isBillingEnabled && !promoCode && (
-        <form className="md:-mt-8 mx-auto flex w-full max-w-[520px] flex-nowrap md:flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
+        <form className="md:-mt-8 mx-auto flex w-full max-w-[520px] flex-nowrap md:flex-wrap items-center justify-center gap-2 text-sm lg:mx-0 lg:mt-0 lg:shrink-0 lg:min-h-[38px] lg:w-auto lg:justify-end" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
           <label htmlFor="promo-code" className="sr-only md:not-sr-only text-slate-600 dark:text-slate-400">Have a promo code?</label>
           <input id="promo-code" value={promoInput} onChange={(e) => { setPromoInput(e.target.value); if (promoMsg) { setPromoMsg(""); setPromoNeedsSignIn(false); } }} maxLength={24} autoComplete="off" placeholder="Promo code" className="w-full min-w-0 flex-1 md:w-40 md:flex-none rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:bg-transparent dark:text-white" />
           <button type="submit" disabled={promoBusy || !promoInput.trim()} className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-800 disabled:opacity-50 dark:text-white">Apply</button>
           {promoMsg && (
-            <p role="status" data-testid="pricing-promo-message" className="w-full text-center text-xs text-red-600">
+            <p role="status" data-testid="pricing-promo-message" className="w-full text-center text-xs text-red-600 lg:max-w-[380px] lg:text-right">
               {promoMsg}
               {promoNeedsSignIn && (
                 <>
@@ -743,23 +751,11 @@ export default function PricingPage() {
           )}
         </form>
       )}
-      {isBillingEnabled && !promoCode && offerEligible && (
-        <p className="md:-mt-3 text-center text-sm text-slate-600 dark:text-slate-400">
-          No code?{" "}
-          <button
-            type="button"
-            data-testid="pricing-try-luck"
-            onClick={() => document.dispatchEvent(new CustomEvent("cm:try-luck"))}
-            className="font-medium text-[#2563EB] underline underline-offset-2"
-          >
-            Try your luck
-          </button>
-        </p>
-      )}
+      </div>
 
-      {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.
-          md+: the three cards side by side, unchanged. */}
-      <fieldset data-testid="mobile-plan-picker" className="md:-mt-8 md:-mb-6 max-w-[520px] mx-auto w-full">
+      {/* Below lg: one radio group picks the plan; only the selected card (and its Buy button) shows.
+          lg+: the group is not drawn and the three cards sit side by side, each carrying its own name and price. */}
+      <fieldset data-testid="mobile-plan-picker" className="lg:hidden md:-mt-8 md:-mb-6 max-w-[520px] mx-auto w-full">
         <legend className="sr-only">Choose a plan</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
@@ -808,7 +804,7 @@ export default function PricingPage() {
         </div>
       </fieldset>
 
-      <section aria-label="Plans" className="grid grid-cols-1 gap-5 items-stretch min-[0px]:max-w-[520px] min-[0px]:mx-auto min-[0px]:w-full">
+      <section aria-label="Plans" className="grid grid-cols-1 gap-5 items-stretch min-[0px]:max-w-[520px] min-[0px]:mx-auto min-[0px]:w-full lg:mt-1.5 lg:max-w-none lg:grid-cols-3">
         {paidPlansToDisplay.map((plan) => {
           const isPopular = plan.id === "monthly";
           const durationDays = PLAN_PRICING[plan.id].duration_days;
@@ -828,24 +824,24 @@ export default function PricingPage() {
               key={plan.id}
               data-plan-card={plan.id}
               className={cnTokens(
-                "flex flex-col rounded-2xl p-6 bg-white dark:bg-slate-950 min-w-0",
+                "flex flex-col rounded-2xl p-6 lg:flex lg:p-5 bg-white dark:bg-slate-950 min-w-0",
                 selectedPlan !== plan.id && "min-[0px]:hidden",
                 isPopular
-                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 min-[0px]:border-[#D4F73A] min-[0px]:shadow-[0_10px_30px_rgba(140,170,0,0.18)]"
-                  : "border border-slate-200 dark:border-slate-800 min-[0px]:border-2 min-[0px]:border-[#2563EB]"
+                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 min-[0px]:border-[#D4F73A] min-[0px]:shadow-[0_10px_30px_rgba(140,170,0,0.18)] lg:-mt-[38px]"
+                  : "border border-slate-200 dark:border-slate-800 min-[0px]:border-2 min-[0px]:border-[#2563EB] lg:border-[#E2E8F0] lg:dark:border-slate-800"
               )}
             >
               {isPopular && (
-                <div className=" -mx-6 -mt-6 mb-5 md:mb-3 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
+                <div className=" -mx-6 -mt-6 mb-5 md:mb-3 lg:-mx-5 lg:-mt-5 lg:mb-5 lg:h-[38px] lg:rounded-t-[14px] lg:leading-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
                   ❤️ Recommended for you
                 </div>
               )}
-              <div className="hidden items-center justify-between gap-2 min-h-[28px] min-[0px]:min-h-0">
+              <div className="hidden lg:flex items-center justify-between gap-2 min-h-[28px] min-[0px]:min-h-0">
                 <h2 className="text-xl min-[0px]:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
                 {planState === "current" && (
                   <span
                     data-testid="pricing-current-plan"
-                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300"
+                    className="inline-flex lg:hidden items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300"
                   >
                     Your current plan
                   </span>
@@ -855,22 +851,41 @@ export default function PricingPage() {
                     Most popular
                   </span>
                 )}
+                {offer && (
+                  <span className="rounded-full bg-[#D4F73A] px-[7px] py-1 text-[11px] font-bold leading-none text-[#0B0B0B]">
+                    −{offer.offer}%
+                  </span>
+                )}
               </div>
+
+              {/* lg+ without an offer: the two figures the plan picker shows below lg, on the card itself. With an offer
+                  the block below takes over at every width. */}
+              {!offer && (
+                <div data-testid="pricing-desktop-price" className="hidden lg:block mt-1">
+                  <div className="text-[17px] leading-[22px] font-semibold text-[#090E34] dark:text-white pb-2.5 border-b border-[#E2E8F0] dark:border-slate-800">
+                    {formatPriceINR(plan.price)}{MOBILE_PLAN_DISPLAY[plan.id].short}
+                  </div>
+                  <strong className="mt-3 block text-[44px] leading-none font-bold tracking-[-0.02em] text-[#090E34] dark:text-white whitespace-nowrap">
+                    {perDayINR(plan.price, durationDays)}
+                    <span className="text-base font-medium tracking-normal text-[#64748B] dark:text-slate-400 ml-1">/day</span>
+                  </strong>
+                </div>
+              )}
 
               {/* Mobile (<md): owner's per-day framing. The discount shown here is display only; checkout charges the configured price. */}
               {(() => {
                 const discounted = !!offer;
                 const shownPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
                 return (
-                  <div className={cnTokens(" mt-4", !discounted && "hidden")}>
-                    <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] border-b border-[#E2E8F0] dark:border-slate-800">
+                  <div className={cnTokens(" mt-4 lg:mt-1", !discounted && "hidden")}>
+                    <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] lg:pb-2.5 border-b border-[#E2E8F0] dark:border-slate-800">
                       {discounted && <s className="text-[#64748B] mr-1">{formatPriceINR(plan.price)}</s>}
                       <b className="font-semibold">{formatPriceINR(shownPrice)}</b>{" "}
                       <span className="text-sm text-[#64748B] dark:text-slate-400">
                         {discounted ? MOBILE_PLAN_DISPLAY[plan.id].first : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
                       </span>
                     </div>
-                    <div className="mt-[14px] flex items-baseline gap-2.5 flex-wrap">
+                    <div className="mt-[14px] lg:mt-3 flex items-baseline gap-2.5 flex-wrap">
                       <strong className="text-[44px] leading-none font-bold tracking-[-0.02em] text-[#090E34] dark:text-white whitespace-nowrap">
                         {perDayINR(shownPrice, durationDays)}
                         <span className="text-base font-medium tracking-normal text-[#64748B] dark:text-slate-400 ml-1">/day</span>
@@ -908,7 +923,7 @@ export default function PricingPage() {
                 {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
               </p>
 
-              <ul className="mt-[23px] md:mt-3 space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
+              <ul className="mt-[23px] md:mt-3 lg:order-1 lg:mt-5 space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
                 {JOB_LISTING_FEATURES.map((feature) => (
                   <li key={feature} className="flex items-start gap-2.5 min-[0px]:gap-3">
                     <svg
@@ -936,7 +951,7 @@ export default function PricingPage() {
                 ))}
               </ul>
 
-              <div className="mt-7 md:mt-4">
+              <div className="mt-7 md:mt-4 lg:mt-3">
                 {isPopular && isAutoRenewEnabled && isBillingEnabled && !offer && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
@@ -973,7 +988,7 @@ export default function PricingPage() {
                       "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed min-[0px]:bg-[#2563EB] min-[0px]:text-white min-[0px]:hover:bg-[#1D4ED8] min-[0px]:dark:bg-[#2563EB] min-[0px]:dark:text-white",
                       isPopular
                         ? "bg-[#2563EB] text-white hover:bg-[#1D4ED8]"
-                        : "bg-[#090E34] text-white hover:bg-slate-800 dark:bg-white dark:text-[#090E34] dark:hover:bg-slate-200"
+                        : "bg-[#090E34] text-white hover:bg-slate-800 dark:bg-white dark:text-[#090E34] dark:hover:bg-slate-200 lg:border lg:border-[#2563EB] lg:bg-white lg:text-[#2563EB] lg:hover:bg-[#EFF6FF] lg:dark:bg-transparent lg:dark:text-white lg:dark:hover:bg-slate-900"
                     )}
                   >
                     {loadingCheckout === plan.id ? (
@@ -1011,22 +1026,12 @@ export default function PricingPage() {
         })}
       </section>
 
-      {/* Owner's pricing HTML (5 Dec): proof line under the plan card, mobile framing. */}
-      <p className=" max-w-[520px] mx-auto w-full mt-[18px] px-1 flex items-start gap-2.5 text-[15px] leading-[22px] font-medium text-[#090E34] dark:text-white">
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[22px] w-[22px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
-          <circle cx="12" cy="12" r="10" />
-          <circle cx="12" cy="12" r="6" />
-          <circle cx="12" cy="12" r="2" />
-        </svg>
-        <span>It takes 98% of our users 3 months to find their dream job</span>
-      </p>
-
       {/* FAQ */}
-      <section aria-labelledby="pricing-faq-heading" className="w-full max-w-3xl min-[0px]:max-w-[520px] mx-auto">
-        <h2 id="pricing-faq-heading" className="text-xl min-[0px]:leading-[normal] font-semibold text-[#090E34] dark:text-white text-center min-[0px]:text-left">
+      <section aria-labelledby="pricing-faq-heading" className="mt-[18px] md:mt-0 w-full max-w-3xl min-[0px]:max-w-[520px] mx-auto lg:grid lg:max-w-none lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:items-start lg:gap-x-5">
+        <h2 id="pricing-faq-heading" className="text-xl min-[0px]:leading-[normal] font-semibold text-[#090E34] dark:text-white text-center min-[0px]:text-left lg:pt-3">
           Frequently asked questions
         </h2>
-        <div className="mt-8 min-[0px]:mt-2 divide-y divide-slate-200 dark:divide-slate-800 border-y min-[0px]:border-t-0 border-slate-200 dark:border-slate-800">
+        <div className="mt-8 min-[0px]:mt-2 lg:mt-0 divide-y divide-slate-200 dark:divide-slate-800 border-y min-[0px]:border-t-0 border-slate-200 dark:border-slate-800">
           {faqItems.map((item) => (
             <details key={item.q} className="group py-5 min-[0px]:py-4">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm min-[0px]:leading-[normal] font-medium text-[#0F172A] dark:text-white [&::-webkit-details-marker]:hidden">
@@ -1042,7 +1047,7 @@ export default function PricingPage() {
       </section>
 
       {/* Final-sale note and policy links */}
-      <div className="w-full max-w-3xl min-[0px]:max-w-[520px] mx-auto text-center space-y-3 min-[0px]:space-y-0 text-xs leading-[18px] text-[#64748B] dark:text-slate-400">
+      <div className="w-full max-w-3xl min-[0px]:max-w-[520px] lg:max-w-none mx-auto text-center space-y-3 min-[0px]:space-y-0 text-xs leading-[18px] text-[#64748B] dark:text-slate-400">
         <p className="font-semibold min-[0px]:font-bold text-[13px] min-[0px]:text-[#0F172A] text-[#090E34] dark:text-white min-[0px]:mb-2">
           All sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded. See the{" "}
           <Link href="/refund-policy" className="underline underline-offset-2 hover:text-[#2563EB]">
