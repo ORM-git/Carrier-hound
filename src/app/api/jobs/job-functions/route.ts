@@ -140,7 +140,11 @@ export async function GET(request: Request) {
   // The definition from the repo plus a counts snapshot, and never `job_function_facet_counts`: that is a GROUP BY over the
   // whole jobs table, measured at 9.2-9.8s, for an answer that is the same for every reader (row 321). It runs only in
   // scripts/refresh-job-function-facets.ts, which writes the snapshot. A missing snapshot is still a complete answer.
+  // The definition is rebuilt from the static JSON on every call. It is small (a few hundred rows) but it is NOT free,
+  // and without its own mark its cost would land inside `taxmerge` and read as merge time (29 Dec 2026).
+  const defStarted = Date.now();
   const base = curatedTree();
+  mark("taxdef", Date.now() - defStarted, `cats=${base.length}`);
   const snapshotStarted = Date.now();
   let counts: FacetCountRow[] | null = null;
   let snapshotState = "missing";
@@ -183,6 +187,9 @@ export async function GET(request: Request) {
     }
   }
 
+  // The merge, on its own clock and separate from the snapshot read above (29 Dec 2026). The two are the only work in
+  // this handler that can cost a reader anything, and one mark around the handler could only ever report their sum.
+  const mergeStarted = Date.now();
   const tree = counts ? mergeCounts(base, counts) : base;
   const filtered = (p_category.length || p_section.length)
     ? tree
@@ -193,6 +200,8 @@ export async function GET(request: Request) {
         })
         .filter((c) => c.sections.length > 0)
     : tree;
+
+  mark("taxmerge", Date.now() - mergeStarted, `cats=${tree.length},counts=${counts?.length ?? 0},out=${filtered.length}`);
 
   if ((p_category.length || p_section.length) && filtered.length === 0) {
     return withMarks(NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 }));
