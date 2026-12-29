@@ -57,7 +57,12 @@ export function friendlyAuthError(error: AuthErrorLike, flow: "signin" | "signup
   }
   if (flow === "signin") {
     // Same message for wrong password, unknown email and Google-only accounts (no account enumeration).
-    return "Incorrect email or password. If you joined with Google, use Continue with Google.";
+    // 29 Dec 2026: this sentence used to say "use Continue with Google", and no page has a control with that label -
+    // the login page's button reads "Sign in with Google" and the signup page's reads "Sign up with Google". The
+    // message is shared by both, so it names the provider and not a button: any label it named would be wrong on one
+    // of the two pages it appears on. (Paths are written out in words here on purpose: a source guard scans for a bare
+    // signup path to catch a link that leaves the funnel, and it cannot tell a comment from a link.)
+    return "Incorrect email or password. If you joined with Google, use the Google button to sign in.";
   }
   if (flow === "update") {
     return "Could not update your password. Your reset link may have expired, so please request a new one.";
