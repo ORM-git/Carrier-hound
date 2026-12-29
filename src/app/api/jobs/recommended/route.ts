@@ -4406,8 +4406,11 @@ async function getHandler(
       rankedHandover = true;
       orderNextWord = "recency";
       orderDepth = "past-ranked-pool";
-      from = 0;
-      to = pageSize - 1;
+      // 29 Dec 2026: this used to restart at 0, so the page after the ranked walk re-served the rows the walk had
+      // already shown - the wraps in a 40-page guest walk all start here. Resuming at rankedOrder.length continues
+      // into the pool the walk had not reached.
+      from = rankedOrder.length;
+      to = from + pageSize - 1;
     }
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
@@ -4503,7 +4506,14 @@ async function getHandler(
       if (rankedWalk && rankedOrder && !rankedHandover && !tailPageByCursor && !cursorPageServed && !dbPaging && !cachedIds && !poolWindowServed) {
         const windowRows = rankedOrder.slice(from, from + pageSize * 2);
         rankedWindowRows = capJobsPerCompanyPage(windowRows, COMPANY_CAP_PER_PAGE, pageSize).page;
-        rankedWindowNextOff = from + windowRows.length;
+        // 29 Dec 2026: `from + windowRows.length` advanced by the WINDOW (2x page size) while the page served at most
+        // pageSize rows, so every window boundary skipped a page's worth of rows - rows 50-74 in a 25-row walk were
+        // served by no page at all. Advance past the last row actually served; when the cap left the window short,
+        // keep the old arithmetic so the remaining rows are not skipped either.
+        rankedWindowNextOff =
+          rankedWindowRows.length < pageSize
+            ? from + windowRows.length
+            : from + windowRows.indexOf(rankedWindowRows[rankedWindowRows.length - 1]) + 1;
       }
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
       paginatedJobs = tailPageByCursor || cursorPageServed
@@ -5525,7 +5535,7 @@ async function getHandler(
               let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
               let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);
               // Page one's own limit orders rows and drops none, so the ones it passed over are held from here.
-              if (!feedCursor && !mintedRung) {
+              if (!feedCursor && !mintedRung && !rankedHandover) {
                 const position = (j: any) => ({ at: j.posted_at ?? null, id: String(j.id) });
                 const shown = new Set<string>([...(from > 0 ? displayOrdered(cappedJobs).slice(0, from) : []), ...paginatedJobs].map((j: any) => String(j.id)));
                 const above = cappedJobs
