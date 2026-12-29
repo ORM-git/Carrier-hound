@@ -52,7 +52,6 @@ const HIGHLIGHT_PLAN_DESKTOP = "monthly";
    tile and the "Recommended for you" banner are a static badge about which plan the page suggests, while the blue
    border is the dynamic one that follows whatever the reader picks. They are deliberately different signals, so a
    reader who picks Quarterly gets a blue Quarterly next to a lime Monthly - "you picked this, we recommend that". */
-const HIGHLIGHT_PLAN_PHONE = "monthly";
 
 const policyLinks = [
   { href: "/terms-and-conditions", label: "Terms & Conditions" },
@@ -775,8 +774,7 @@ export default function PricingPage() {
         <legend className="sr-only">Choose a plan</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
-            const isPhoneHighlight = plan.id === HIGHLIGHT_PLAN_PHONE;
-            const durationDays = PLAN_PRICING[plan.id].duration_days;
+              const durationDays = PLAN_PRICING[plan.id].duration_days;
             const discounted = !!offer;
             const tabPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
             return (
@@ -784,15 +782,13 @@ export default function PricingPage() {
                 key={plan.id}
                 className={cnTokens(
                   "relative rounded-xl border px-2 py-2 flex flex-col items-center justify-center text-center cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#2563EB] has-[:focus-visible]:ring-offset-2",
-                  // The highlighted plan keeps the lime on the tile itself: below lg this row is the only place the
-                  // recommendation can be seen without the reader first picking that plan.
-                  isPhoneHighlight
-                    ? selectedPlan === plan.id
-                      ? "border-2 border-[#2563EB] bg-[#D4F73A] px-[7px] py-[7px] text-[#090E34]"
-                      : "border-[#D4F73A] bg-[#D4F73A] text-[#090E34]"
-                    : selectedPlan === plan.id
-                      ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
-                      : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+                  // No plan carries a highlight on the phone (owner, 29 Dec 2026: "Highlight kuch nhi rahega okk
+                  // highlight has wo line ko hi hoga" - the highlight belongs to the 98% line and only to that line).
+                  // What is left on a tile is the selection state, which is the reader's choice rather than a
+                  // recommendation. The desktop card keeps its own highlight at lg, untouched.
+                  selectedPlan === plan.id
+                    ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
+                    : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
                 )}
               >
                 <input
@@ -830,7 +826,6 @@ export default function PricingPage() {
       <section aria-label="Plans" className="grid grid-cols-1 gap-5 items-stretch min-[0px]:max-w-[520px] min-[0px]:mx-auto min-[0px]:w-full lg:mt-1.5 lg:max-w-none lg:grid-cols-3">
         {paidPlansToDisplay.map((plan) => {
           const isPopular = plan.id === HIGHLIGHT_PLAN_DESKTOP;
-          const isPhoneHighlight = plan.id === HIGHLIGHT_PLAN_PHONE;
           const durationDays = PLAN_PRICING[plan.id].duration_days;
           const planRank = (OWNED_PLAN_RANK as Record<string, number>)[plan.id] ?? 0;
           const ownedRank = ownedPlan ? OWNED_PLAN_RANK[ownedPlan] : 0;
@@ -850,12 +845,9 @@ export default function PricingPage() {
               className={cnTokens(
                 "flex flex-col rounded-2xl p-6 lg:flex lg:p-5 bg-white dark:bg-slate-950 min-w-0",
                 selectedPlan !== plan.id && "min-[0px]:hidden",
-                // Below lg only the selected card is drawn, so its edge says one of two things: lime when it is the
-                // plan this width recommends, blue when it is the one the reader picked. Every border/shadow utility
-                // here is scoped to a width so the two sets cannot fight each other.
-                isPhoneHighlight
-                  ? "min-[0px]:border-2 min-[0px]:border-[#D4F73A] min-[0px]:shadow-[0_10px_30px_rgba(140,170,0,0.18)]"
-                  : "min-[0px]:border-2 min-[0px]:border-[#2563EB] min-[0px]:shadow-none",
+                // Below lg only the selected card is drawn, and with no plan highlight on the phone its edge says
+                // one thing only: blue, the plan the reader picked.
+                "min-[0px]:border-2 min-[0px]:border-[#2563EB] min-[0px]:shadow-none",
                 // lg+: the card set the desktop has always drawn, unchanged.
                 isPopular
                   ? "lg:border-2 lg:border-[#D4F73A] lg:shadow-lg lg:shadow-blue-600/10 lg:-mt-[38px]"
@@ -865,14 +857,6 @@ export default function PricingPage() {
               {/* Desktop highlight: unchanged markup, on Monthly, lg only. */}
               {isPopular && (
                 <div className=" hidden lg:block -mx-6 -mt-6 mb-5 md:mb-3 lg:-mx-5 lg:-mt-5 lg:mb-5 lg:h-[38px] lg:rounded-t-[14px] lg:leading-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
-                  ❤️ Recommended for you
-                </div>
-              )}
-              {/* Phone highlight: the same words, compact, on the 3-month plan. One line of lime costs ~30px and is the
-                  highlight the owner asked for, so it stays above the price and the CTA; what had to move below the
-                  CTA was the seven-line feature list, which is what pushed the button off the screen. */}
-              {isPhoneHighlight && (
-                <div className=" lg:hidden -mx-6 -mt-6 mb-3 bg-[#D4F73A] px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
                   ❤️ Recommended for you
                 </div>
               )}
