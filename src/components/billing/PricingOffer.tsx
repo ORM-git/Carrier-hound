@@ -834,13 +834,26 @@ export default function PricingOffer({
       bar.classList.add("show");
       setBarSpace(true);
       const tick = () => {
+        // A timer can outlive the nodes it writes to (29 Dec 2026). `$` is non-null-asserted, so a teardown between
+        // two ticks threw "Cannot set properties of null" out of the component - it surfaced once a test kept the page
+        // alive past the moment it unmounted, and a reader navigating away mid-countdown would hit it in production.
+        // The interval is cleared on unmount below; this guard covers the tick already in flight.
         const left = Math.max(0, expiresAt - Date.now());
         const shown = offerCountdown(left);
-        $("cmMin").textContent = shown.primary;
-        $("cmMinUnit").textContent = shown.primaryUnit;
-        $("cmSec").textContent = shown.secondary;
-        $("cmSecUnit").textContent = shown.secondaryUnit;
+        const set = (id: string, value: string) => {
+          const node = document.getElementById(id);
+          if (node) node.textContent = value;
+        };
+        set("cmMin", shown.primary);
+        set("cmMinUnit", shown.primaryUnit);
+        set("cmSec", shown.secondary);
+        set("cmSecUnit", shown.secondaryUnit);
         fill("clock", shown.text);
+        if (!bar.isConnected) {
+          if (timer) clearInterval(timer);
+          timer = undefined;
+          return;
+        }
         bar.classList.toggle("urgent", left < 60000);
         if (left <= 0) expire();
       };
@@ -1179,7 +1192,9 @@ export default function PricingOffer({
           lastFailure = `http_${res.status}`;
           // 401 means the token is not usable, so a retry cannot fix it and the page has its own signed-out path.
           if (res.status === 401) break;
-          const header = Number(res.headers.get("Retry-After"));
+          // A mocked or malformed answer may carry no headers at all; a throw here would escape the component instead
+          // of becoming the failure the reader is told about.
+          const header = Number(res.headers?.get?.("Retry-After"));
           retryAfterMs = Number.isFinite(header) && header > 0 ? header * 1000 : null;
         }
         if (startUnmounted) return;
@@ -1284,6 +1299,7 @@ export default function PricingOffer({
       if (eligibleAutoOpenTimer !== undefined) clearTimeout(eligibleAutoOpenTimer);
       if (resetOpenTimer !== undefined) clearTimeout(resetOpenTimer);
       if (retryTimer !== undefined) clearTimeout(retryTimer);
+      if (timer) clearInterval(timer);
       startUnmounted = true;
       cancelAnimationFrame(rafSpin);
       cancelAnimationFrame(rafConfetti);

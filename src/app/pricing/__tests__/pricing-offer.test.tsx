@@ -999,7 +999,10 @@ describe("signed-in offer (server API)", () => {
     mockFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: "OFFER_UNAVAILABLE" }) });
     await mount();
     await act(async () => {
-      vi.advanceTimersByTime(2000);
+      // Async advance: the read retries at 300ms then 900ms and each attempt resumes on a microtask, so a synchronous
+      // advance runs the timers without letting the awaits between them settle - the note was still empty when the
+      // cell looked. The claim below is unchanged.
+      await vi.advanceTimersByTimeAsync(2000);
     });
     // The guest flow would have opened the wheel and shown 40% off that the charge never honours.
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
@@ -1191,7 +1194,9 @@ describe("signed-in offer (server API)", () => {
     mockFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: "x", code: "OFFER_UNAVAILABLE" }) });
     await mount();
     await act(async () => {
-      vi.advanceTimersByTime(1300);
+      // Async advance: the read retries at 300ms then 900ms and each attempt resumes on a microtask, so a synchronous
+      // advance runs the timers without letting the awaits settle. The claim below is unchanged.
+      await vi.advanceTimersByTimeAsync(1300);
     });
     // Before this, the page silently ran the guest flow: 40% off on screen, list price on the Razorpay sheet.
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
