@@ -118,10 +118,23 @@ class UpstashRestRedis implements RedisAdapter {
   // Per-call outcome (no shared instance state): concurrent calls on one adapter cannot see each other's failure.
   private async callOutcome(args: Array<string | number>): Promise<{ result: unknown; failed: boolean }> {
     try {
-      const path = args.map((a) => encodeURIComponent(String(a))).join("/");
-      const res = await this.fetchImpl(`${this.base}/${path}`, {
+      // The command travels in the BODY, never in the request line (29 Dec 2026).
+      //
+      // It used to be `${base}/${args.map(encodeURIComponent).join("/")}`, which put the whole command in the path. A
+      // SET carries the entire serialized entry, and a signed-in search entry is ~46 KB of JSON; percent-encoding its
+      // quotes, braces and colons makes it larger again, so the request line went past what the edge in front of
+      // Upstash accepts and every write was answered HTTP 431 Request Header Fields Too Large. Measured live on build
+      // 514f6f82be7c, three signed-in reads of /api/jobs/search?limit=25: `rowscache` desc
+      // `store-refused-redis-HTTP-431` on all three, 178/248/239 ms - the shared cache had never stored anything, on
+      // any build, because no entry of that size could fit in a URL.
+      //
+      // The REST API takes the command as a JSON array in the POST body, which leaves only the host in the path. Every
+      // command funnels through here - get, set, del, incr and runScript - so one shape covers all of them, and none of
+      // them can be too large for a URL again.
+      const res = await this.fetchImpl(`${this.base}/`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${this.token}` },
+        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(args),
       });
       if (!res.ok) throw new Error(`redis HTTP ${res.status}`);
       const body = (await res.json()) as { result?: unknown; error?: string };
@@ -170,8 +183,10 @@ class UpstashRestRedis implements RedisAdapter {
   }
 
   async runScript(script: string, keys: string[], args: Array<string | number>): Promise<unknown> {
-    // Upstash's REST shape: the EVAL command, then <script> <numkeys> <key...> <arg...>, one path segment each. A script is a few
-    // hundred characters, well inside the URL bound, and the adapter's own encoder handles the quotes and newlines.
+    // Upstash's REST shape: the EVAL command, then <script> <numkeys> <key...> <arg...>. This used to justify the
+    // shape by saying a script is "a few hundred characters, well inside the URL bound" - true of the script and not of
+    // its ARGV, and the URL bound turned out to be the thing that broke every SET. Since the transport moved to a JSON
+    // body (29 Dec 2026) none of this touches the request line, so the size of a script's arguments stops mattering.
     return this.call(["EVAL", script, keys.length, ...keys, ...args]);
   }
 }

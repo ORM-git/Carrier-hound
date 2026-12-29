@@ -38,19 +38,21 @@ describe("flag overrides, shared copy", () => {
     process.env.UPSTASH_REDIS_REST_URL = "https://example.upstash.io";
     process.env.UPSTASH_REDIS_REST_TOKEN = "tok";
     resetRedisForTests();
-    const bodies: string[] = [];
+    const calls: { url: string; body: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: any) => {
-      bodies.push(String(url) + " " + String(init?.body ?? ""));
+      calls.push({ url: String(url), body: String(init?.body ?? "") });
       return new Response(JSON.stringify({ result: 1 }), { status: 200, headers: { "content-type": "application/json" } });
     });
 
     const out = await invalidateFlagOverridesShared();
 
     expect(out).toEqual({ ok: true, enabled: true });
-    const sent = bodies.join(" ").toLowerCase();
-    expect(sent).toContain("del");
-    // The command travels in the REST path, so the key arrives URL-encoded.
-    expect(sent).toContain(encodeURIComponent(FLAG_OVERRIDES_REDIS_KEY).toLowerCase());
+    expect(calls).toHaveLength(1);
+    // The command travels in the BODY since 29 Dec 2026, so the key arrives raw and nothing percent-encodes it.
+    expect(JSON.parse(calls[0].body)).toEqual(["DEL", FLAG_OVERRIDES_REDIS_KEY]);
+    expect(calls[0].body).not.toContain("%3A");
+    // And the path carries the host and nothing else, so no part of the key can reach a request line.
+    expect(calls[0].url).toBe("https://example.upstash.io/");
   });
 
   it("reports a failed invalidation instead of assuming it landed", async () => {

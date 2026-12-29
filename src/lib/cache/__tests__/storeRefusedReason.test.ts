@@ -56,8 +56,10 @@ describe("a refused store says which refusal it was", () => {
     const redis = getRedis({
       url: "https://example.upstash.io",
       token: "t",
-      fetchImpl: async (url: string) => {
-        if (url.includes("/GET/")) return new Response(JSON.stringify({ result: null }), { status: 200 });
+      fetchImpl: async (_url: string, init?: RequestInit) => {
+        // The command is in the body since 29 Dec 2026, so this branches on the command rather than on the url.
+        const args = JSON.parse(String(init?.body ?? "[]")) as unknown[];
+        if (args[0] === "GET") return new Response(JSON.stringify({ result: null }), { status: 200 });
         return new Response(JSON.stringify({ result: "OK" }), { status: 200 });
       },
     });
