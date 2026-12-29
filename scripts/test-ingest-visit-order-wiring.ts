@@ -24,6 +24,7 @@ import {
   NEVER_VISITED_BUDGET_SECONDS,
   INGEST_VISIT_ORDER_FLAG,
   VISIT_HISTORY_RUNS,
+  coverageResumeClause,
 } from "./ingest";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -85,6 +86,28 @@ check(
 check(
   "an ordered run records next_index 0",
   /const nextIndex = orderedByVisitAge \? 0 :/.test(ingestSource)
+);
+
+// The record is correct; the sentence that described it was not (29 Dec 2026). An ordered run printed "next visit
+// resumes at 0", which reads as a cursor reset that strands every source the deadline cut. It was read that way by a
+// reader holding the eight-run table, who then asked for a resume mechanism that already exists. The ordering carries
+// the leftovers, so the line names the ordering instead of promising a position.
+check(
+  "the coverage line names the order when the visit order carried the resume",
+  coverageResumeClause("visit_age", 0) === "next visit ordered longest-wait-first, no positional resume"
+);
+check(
+  "and names the position when the slice is walked in config order",
+  coverageResumeClause("config", 12) === "next visit resumes at 12"
+);
+check(
+  "the Coverage print uses the clause rather than next_index alone",
+  /coverageResumeClause\(shardProgress\.order, shardProgress\.next_index\)/.test(ingestSource) &&
+    !/next visit resumes at \$\{shardProgress\.next_index\}/.test(ingestSource)
+);
+check(
+  "the uploaded report carries the same sentence, not the bare index",
+  !/next visit starts at source index/.test(ingestSource)
 );
 
 // The workflow comment that claimed one visit per source per day is the claim this work disproved.
