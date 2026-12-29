@@ -208,6 +208,21 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(panel!.textContent).not.toMatch(/\d+%/);
   });
 
+  /* Owner, 29 Dec 2026 (verbatim): "If nhi he to wahan likhdo ki upload your resume to see the score." That is
+     unconditional, so the reader's resume state outranks the row's score. A Pro reader with no resume gets the
+     sentence on a row that already carries a computed number, at both widths, and the number is not drawn. */
+  it("gives a Pro reader with no resume the sentence on a computed-score row, not the number", () => {
+    const { container } = renderCard(
+      { isPro: true, resumeMissing: true, matchScore: 88 },
+      { ...base, scoreBasis: "computed" } as LiveJob
+    );
+    expect(container.querySelector('[data-testid="card-score-prompt"]')?.textContent).toBe(PROMPT);
+    expect(container.querySelector('[data-testid="mobile-card-score-unavailable"]')?.textContent).toBe(PROMPT);
+    expect(container.querySelector('[data-testid="card-score"]')).toBeNull();
+    expect(container.querySelector('[data-testid="mobile-card-score"]')).toBeNull();
+    expect(container.textContent).not.toContain("88%");
+  });
+
   it("says nothing to a reader who has a resume", () => {
     renderCard({ resumeMissing: false });
     expect(screen.queryByText(PROMPT)).toBeNull();

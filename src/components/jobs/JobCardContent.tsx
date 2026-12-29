@@ -147,6 +147,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // Row 409: a row whose resume read failed says nothing about a resume, whatever the page knows about the reader.
   const resumeReadFailed = job.scoreBasis === "read-failed";
   const showResumePrompt = Boolean(signedIn && resumeMissing && !resumeReadFailed && !scoreUnavailable && !scoreIsComputed(matchScore, job.scoreBasis));
+  /* Owner, 29 Dec 2026 (verbatim): "If nhi he to wahan likhdo ki upload your resume to see the score." That is
+     unconditional, so the reader's resume state outranks the row's score: a Pro reader with no resume gets the
+     sentence even on a row that carries a computed number, which a number computed without a resume must not hide.
+     A failed read and an unconfirmed plan keep their own state, as before. Free keeps the preview ladder untouched. */
+  const readerHasNoResume = Boolean(signedIn && resumeMissing && !resumeReadFailed && !scoreUnavailable);
   /* Owner report, 20 Dec: on a Free account one card showed 86% under a PREVIEW band while the two below it said
      "Not scored yet" and "Upload your resume to get the score", so the list read as a scorer that had failed on two
      rows. The 86 is the demo's example number, printed only on the rows the demo window has opened; the rows below it
@@ -170,7 +175,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // score." A reader with no resume gets that sentence WHERE THE SCORE IS, on both layouts: the desktop panel instead of
   // its bare label, and the phone's score slot instead of its pill. That slot grows to fit the sentence rather than
   // shortening it, and neither fact-chip row repeats it, so the card states it once.
-  const panelCarriesResumePrompt = showResumePrompt && !showPreviewScore && !exampleScoreFraming;
+  const panelCarriesResumePrompt = (showResumePrompt || (readerHasNoResume && isPro)) && !showPreviewScore && !exampleScoreFraming;
   const resumeChipClass = "inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]";
   // Owner, 29 Dec 2026: "resume section ko lock kardo". The chip is the locked span on every plan; it never leads out
   // of the feed. A Pro reader can still upload from the menu, Profile and the job detail.
@@ -645,7 +650,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 if (!signedIn && !demoUnlocked && !demoScoreVisible) return null;
                                 // A computed 0 is an answer and prints 0%; only a row the scorer never saw keeps the
                                 // placeholder, and the wire's scoreBasis is what says which one this is.
-                                if (!scoreIsComputed(cardScore, job.scoreBasis)) {
+                                if (!scoreIsComputed(cardScore, job.scoreBasis) || panelCarriesResumePrompt) {
                                   // Owner, 28 Dec 2026: the slot a reader with no resume was shown read "NOT SCORED
                                   // YET" - a state, with no number. It now carries the preview number and his line, so
                                   // the card answers the question the feed exists for while still saying the number is
@@ -805,7 +810,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     if (!signedIn && !demoUnlocked && !demoScoreVisible) return null;
                                     // Same rule as the desktop panel: a computed 0 prints 0%, and the placeholder is
                                     // only for a row nobody scored (scoreIsComputed).
-                                    if (!scoreIsComputed(cardScore, job.scoreBasis)) {
+                                    if (!scoreIsComputed(cardScore, job.scoreBasis) || panelCarriesResumePrompt) {
                                       // Owner, 28 Dec 2026: same number as the laptop slot, drawn by the same gauge
                                       // the phone already uses for a score, so the two widths cannot disagree. The
                                       // band says PREVIEW for the same reason the laptop panel does.
