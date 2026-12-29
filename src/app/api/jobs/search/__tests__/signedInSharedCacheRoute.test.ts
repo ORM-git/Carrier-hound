@@ -330,11 +330,23 @@ describe("the rows cache says what it did (23 Dec)", () => {
       expect(res.status).toBe(200);
       // The strict verified-first read did not produce this page: it is date-ordered instead. Storing it would hand
       // that fallback page to every other reader of the same query for its whole 120 s life.
-      expect(state(res.timing)).toBe("skipped-degraded");
+      expect(state(res.timing)).toBe("skipped-verified-order");
       expect(db.rowsSets, "a fallback page was written to the shared cache").toBe(before);
     } finally {
       delete process.env.SEARCH_SKIP_VERIFIED_FIRST_ENABLED;
     }
+  });
+
+  it("a page topped up with related titles is not stored, and names that skip (29 Dec 2026)", async () => {
+    on();
+    db.tables.jobs = [job(1, "Photographer", ["camera"]), job(2, "Videographer", ["camera"]), job(3, "Photo Editor", ["camera"])];
+    db.tables.jobs_public = db.tables.jobs;
+    const before = db.rowsSets;
+    const res = await call(TOKENS.free1, "http://localhost/api/jobs/search?sortBy=match&pageSize=2&q=photographer");
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.text).jobs.map((j: any) => j.title)).toEqual(["Photographer", "Videographer"]);
+    expect(state(res.timing)).toBe("skipped-related-appended");
+    expect(db.rowsSets, "a related-title page was written to the shared cache").toBe(before);
   });
 
   it("says miss-stored, then hit, and the hit still answers with rows", async () => {
