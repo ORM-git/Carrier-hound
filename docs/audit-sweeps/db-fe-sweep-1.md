@@ -172,7 +172,8 @@
   - `supabase/migrations/20261010_lock_paid_jobs_data.sql` (`public.jobs_public` view masking paid columns).
   - `supabase/migrations/20261016_worldwide_company_counts.sql`, `supabase/migrations/20261101_lock_scraper_metadata.sql`, `supabase/migrations/20261106d_matview_refresh_log.sql` (`public.worldwide_company_counts` materialized view + `matview_refresh_log` + `refresh_worldwide_company_counts()`).
   - `supabase/migrations/20261107a_jobs_role_dedupe.sql` (`public.jobs_duplicate_roles` view `WITH (security_invoker = true)`, `service_role` only).
-  - `scripts/test-worldwide-view.ts`, `scripts/test-matview-staleness.ts`, `scripts/test-cross-source-dedupe.ts` (registered in `scripts/suite-runner.ts`), `scripts/db-health.sql`.
+  - `scripts/test-matview-staleness.ts`, `scripts/test-cross-source-dedupe.ts` (registered in `scripts/suite-runner.ts`), `scripts/db-health.sql`.
+  - The worldwide view's script test was verified here and was removed on 29 Dec 2026 together with the page it tested (owner: "Ye wala page hatao"), so it is no longer a live artifact.
 - **What Is Missing / Owner Sign-Off Action:**
   - **Owner step:** `20261016`, `20261101`, `20261106d`, `20261107a`, and `20261108a` carry `PENDING APPLICATION` / `NOT APPLIED` headers and must be applied and recorded in Supabase. *(Note: `PR #555` remains open to decouple the synchronous `ingest_runs` trigger refresh from `20261101`.)*
 

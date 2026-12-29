@@ -84,9 +84,12 @@ check(`className with outline-none and no focus replacement: ${outlineNone} (rat
 
 // ---- Row 46: landmarks ---------------------------------------------------------------------------------------
 const mainFiles = tsx.filter((f) => /<main[\s>]/.test(read(f)));
-check("at least 15 files declare a <main> landmark", mainFiles.length >= 15, String(mainFiles.length));
+// Floor lowered 15 -> 14 on 29 Dec 2026: the worldwide directory was removed (owner: "Ye wala page
+// hatao"), and its page and its client both declared a <main>. The check stays - only the count moves.
+check("at least 14 files declare a <main> landmark", mainFiles.length >= 14, String(mainFiles.length));
 const multiMain = tsx.filter((f) => (read(f).match(/<main[\s>]/g) || []).length > 1);
-const MULTI_MAIN_BASELINE = 2; // WorldwideClient, app/page.tsx: reviewed in docs, branches of one render
+const MULTI_MAIN_BASELINE = 1; // 1 since 29 Dec 2026: WorldwideClient was removed with the worldwide directory;
+                                // LoggedInAppShell.tsx is the one that remains.
 check(`files with more than one <main> in the source: ${multiMain.length} (ratchet <= ${MULTI_MAIN_BASELINE})`, multiMain.length <= MULTI_MAIN_BASELINE, multiMain.join(","));
 check("root layout does not wrap every page in a second <main>", !/<main[\s>]/.test(read("src/app/layout.tsx")));
 

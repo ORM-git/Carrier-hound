@@ -289,7 +289,7 @@ export default function HomePage() {
     owner-supplied footer exactly; a signed-in reader does not see this link. The header control above is
     deliberate (owner, 18 Dec): it keeps its "Sign in" label for both readers and /login hands a signed-in reader on. */}
 {signedIn !== true && <a href="/login">Member Sign In</a>}
-<a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
+<a href="mailto:support@careermonke.com">Support</a></div>
 <div><h4>Company</h4><a href="/about">About Us</a><a href="/contact">Contact Us</a><a href="/privacy-policy">Privacy Policy</a><a href="/terms-and-conditions">Terms &amp; Conditions</a><a href="/refund-policy">Refund Policy</a><a href="https://x.com/careermonke">X (Twitter)</a><a href="https://linkedin.com/company/careermonke">LinkedIn</a></div>
 </div>
 </div>

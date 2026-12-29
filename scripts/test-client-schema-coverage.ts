@@ -15,8 +15,6 @@ import {
   parseWorldwideCompanyRows,
 } from "../src/lib/api/clientSchemas";
 import { searchJobs } from "../src/lib/api/jobs";
-import { getWorldwideCompanies } from "../src/lib/api/worldwide";
-import { WORLDWIDE_COMPANIES } from "../src/data/companies";
 
 function assertThrowsSchemaError(fn: () => unknown, expectedSchema: string, label: string) {
   let caught: unknown;
@@ -207,61 +205,6 @@ async function testCallerSafeDegradation() {
     assert.ok(
       badFacetsRes.availableCountries.includes("United States"),
       "Malformed facet rows should fall back to static availableCountries list"
-    );
-
-    // 4. Worldwide valid + missing-view fallback
-    const okWorldwideClient = {
-      from: () => ({
-        select: () =>
-          Promise.resolve({
-            data: [{ name: "Stripe", slug: "stripe", country: "United States", active_job_count: 17 }],
-            error: null,
-          }),
-      }),
-    };
-    const wwOk = await getWorldwideCompanies(okWorldwideClient);
-    assert.equal(wwOk.find((c) => c.slug === "stripe")?.jobCount, 17);
-
-    const errWorldwideClient = {
-      from: () => ({
-        select: () => Promise.resolve({ data: null, error: { code: "42P01", message: "missing" } }),
-      }),
-    };
-    const wwFallback = await getWorldwideCompanies(errWorldwideClient);
-    assert.equal(wwFallback.length, WORLDWIDE_COMPANIES.length);
-
-    // 5. Worldwide caller-level safe degrade: one malformed active_job_count row MUST NOT throw;
-    //    WorldwidePage caller gets the static catalog fallback cleanly.
-    const oneMalformedRowClient = {
-      from: () => ({
-        select: () =>
-          Promise.resolve({
-            data: [
-              { name: "Stripe", slug: "stripe", country: "United States", active_job_count: 85 },
-              { name: "GitLab", slug: "gitlab", country: "United States", active_job_count: "bad" },
-            ],
-            error: null,
-          }),
-      }),
-    };
-    const wwDegraded = await getWorldwideCompanies(oneMalformedRowClient);
-    assert.equal(
-      JSON.stringify(wwDegraded),
-      JSON.stringify(WORLDWIDE_COMPANIES),
-      "One malformed worldwide row must degrade safely to static WORLDWIDE_COMPANIES fallback"
-    );
-
-    // Non-array malformed worldwide payload also degrades safely
-    const nonArrayWorldwideClient = {
-      from: () => ({
-        select: () => Promise.resolve({ data: { corrupt: true }, error: null }),
-      }),
-    };
-    const wwNonArrayDegraded = await getWorldwideCompanies(nonArrayWorldwideClient);
-    assert.equal(
-      JSON.stringify(wwNonArrayDegraded),
-      JSON.stringify(WORLDWIDE_COMPANIES),
-      "Non-array worldwide payload must degrade safely to static WORLDWIDE_COMPANIES fallback"
     );
 
     assert.ok(

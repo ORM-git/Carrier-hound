@@ -40,11 +40,6 @@ function LandingFooter() {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/worldwide" prefetch={false} className={landingFooterLinkClass}>
-                    Companies Hiring Worldwide
-                  </Link>
-                </li>
-                <li>
                   <Link href="/pricing" prefetch={false} className={landingFooterLinkClass}>
                     Pricing & Plans
                   </Link>
@@ -149,9 +144,6 @@ function LandingFooter() {
             <Link href="/terms-and-conditions" className={landingBottomLinkClass}>
               Terms
             </Link>
-            <Link href="/worldwide" className={landingBottomLinkClass}>
-              Worldwide Directory
-            </Link>
           </div>
         </div>
       </div>
@@ -185,11 +177,6 @@ export default function Footer({ isGuide = false }: FooterProps) {
               <li>
                 <Link href="/jobs" prefetch={false} className={publicFooterLinkClass}>
                   Live Job Search
-                </Link>
-              </li>
-              <li>
-                <Link href="/worldwide" prefetch={false} className={publicFooterLinkClass}>
-                  Worldwide Remote
                 </Link>
               </li>
               {/* The public footer is signed-out territory and /radar is a protected route, so it is not

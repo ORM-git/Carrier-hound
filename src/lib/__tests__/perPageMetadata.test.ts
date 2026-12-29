@@ -1,7 +1,8 @@
 /**
  * Per-page metadata row: every public client page must receive segment
  * metadata from a server layout (client pages cannot export metadata
- * themselves), and the worldwide server page must export its own.
+ * themselves). The worldwide server page's own cell went with the page on 29 Dec 2026, when the
+ * owner removed /worldwide.
  */
 import { describe, it, expect } from "vitest";
 import * as fs from "fs";
@@ -23,13 +24,6 @@ describe("per-page metadata", () => {
       expect(src).toContain("return children;");
     });
   }
-
-  it("worldwide server page exports metadata with canonical + OG", () => {
-    const src = fs.readFileSync("src/app/worldwide/page.tsx", "utf8");
-    expect(src).toContain("export const metadata");
-    expect(src).toContain('canonical: "/worldwide"');
-    expect(src).toContain("openGraph:");
-  });
 
   it("no public client page was converted to add metadata inline", () => {
     for (const route of SEGMENT_LAYOUTS) {

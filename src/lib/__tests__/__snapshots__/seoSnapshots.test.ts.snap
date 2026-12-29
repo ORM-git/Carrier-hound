@@ -90,11 +90,6 @@ exports[`SEO serialized output snapshots > sitemap route list is stable (volatil
     "url": "https://careermonke.com",
   },
   {
-    "changeFrequency": "daily",
-    "priority": 0.8,
-    "url": "https://careermonke.com/worldwide",
-  },
-  {
     "changeFrequency": "weekly",
     "priority": 0.7,
     "url": "https://careermonke.com/pricing",

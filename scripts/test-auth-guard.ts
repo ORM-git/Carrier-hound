@@ -3,7 +3,8 @@
  *
  * Offline verification suite for CareerMonke Server-Side & Client-Side Auth Guards:
  * 1. Guest hitting each protected route (/dashboard, /jobs, /resume, /tracker, /profile, /radar, /settings) is redirected.
- * 2. Public routes (/, /remote, /remote/engineering, /login, /signup, /pricing, /privacy, /privacy-policy, /terms-and-conditions, /worldwide) stay 200.
+ * 2. Public routes (/, /remote, /remote/engineering, /login, /signup, /pricing, /privacy, /privacy-policy, /terms-and-conditions) stay 200.
+ *    (/worldwide is not in that list any more: the page was removed on 29 Dec 2026 and the path 301s to the feed.)
  * 3. return-to parameter is validated (safe same-site relative paths allowed; open redirects / external URLs blocked).
  * 4. Expired sessions do not create infinite redirect loops.
  * 5. Negative control proves non-zero exit on invalid conditions.
@@ -112,7 +113,6 @@ async function runAuthGuardSuite() {
     "/privacy",
     "/privacy-policy",
     "/terms-and-conditions",
-    "/worldwide",
   ];
 
   for (const route of publicTestCases) {

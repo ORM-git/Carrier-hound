@@ -62,7 +62,6 @@ async function runParityTests() {
     ["Live Job Search", "/jobs"],
     ["Pricing", "/pricing"],
     ["Member Sign In", "/login"],
-    ["Worldwide Directory", "/worldwide"],
     ["About Us", "/about"],
     ["Privacy Policy", "/privacy-policy"],
     ["Refund Policy", "/refund-policy"],

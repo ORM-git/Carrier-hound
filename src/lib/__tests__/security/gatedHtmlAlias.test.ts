@@ -117,11 +117,31 @@ describe("middleware gates the .html alias exactly like the route", () => {
   });
 
   it("public routes are untouched in both forms", async () => {
-    for (const p of ["/worldwide", "/worldwide.html", "/pricing", "/pricing.html"]) {
+    // Re-cut 29 Dec 2026: /worldwide is no longer public - the page was removed on the owner's call and the path
+    // redirects to the feed, so it belongs with the retired routes below, not in this list.
+    for (const p of ["/pricing", "/pricing.html"]) {
       const res = await mw(p);
       expect(res.status, p).not.toBe(403);
       expect(res.headers.get("x-middleware-next"), p).toBe("1");
     }
+  });
+});
+
+describe("the retired worldwide directory redirects in middleware", () => {
+  // Owner, 29 Dec 2026 (verbatim): "Ye wala page hatao." The page is gone, so an old link, share or search result
+  // has to land on the feed instead of a 404 - the same treatment the /remote section got on 21 Dec. These cells are
+  // the whole protection: the route file is deleted, so nothing else would notice the redirect rule going away.
+  it("sends the page and anything under it to the feed", async () => {
+    for (const p of ["/worldwide", "/worldwide/", "/worldwide/openai", "/worldwide?page=2"]) {
+      const res = await mw(p);
+      expect(res.status, p).toBe(301);
+      expect(res.headers.get("location"), p).toContain("/jobs");
+    }
+  });
+
+  it("leaves a path that only starts with the word alone", async () => {
+    const res = await mw("/worldwides");
+    expect(res.status).not.toBe(301);
   });
 });
 

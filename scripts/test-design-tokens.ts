@@ -29,7 +29,6 @@ const BASELINE_HEADER_HREFS: Record<string, number> = {
   "/pricing": 4,
   // /radar is a protected route: the public header keeps only the signed-in entries, so 4 -> 2 (audit group 5).
   "/radar": 2,
-  "/worldwide": 4,
   "/settings?tab=preferences": 1,
   "/settings?tab=notifications": 1,
   "/settings?tab=billing": 1,
@@ -38,7 +37,6 @@ const BASELINE_HEADER_HREFS: Record<string, number> = {
 };
 const BASELINE_FOOTER_HREFS: Record<string, number> = {
   "/": 1,
-  "/worldwide": 3,
   "/pricing": 2,
   "/about": 4,
   "/login": 2,

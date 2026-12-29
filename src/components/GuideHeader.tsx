@@ -12,7 +12,6 @@ import {
   X,
   ChevronDown,
   Globe,
-  Building,
   Settings,
   Bell,
   CreditCard,
@@ -158,7 +157,6 @@ export default function GuideHeader() {
 
   const isJobsActive = pathname === "/jobs" || Boolean(pathname?.startsWith("/job-search"));
   const isPricingActive = pathname === "/pricing";
-  const isWorldwideActive = pathname === "/worldwide";
   const isRadarActive = pathname === "/radar";
   const isApplicationsActive = pathname === "/applications" || pathname === "/tracker";
 
@@ -229,15 +227,6 @@ export default function GuideHeader() {
                       <Globe className="w-4 h-4 text-[#2563EB]" />
                       <span>3D Job Radar</span>
                     </Link>
-                    <Link
-                      href="/worldwide"
-                      prefetch={false}
-                      onClick={() => setExploreOpen(false)}
-                      className={dropdownItemClass}
-                    >
-                      <Building className="w-4 h-4 text-[#475569]" />
-                      <span>Companies Hiring</span>
-                    </Link>
                   </div>
                 )}
               </div>
@@ -250,9 +239,6 @@ export default function GuideHeader() {
               </Link>
               <Link href="/pricing" prefetch={false} className={navLinkClass(isPricingActive)}>
                 Pricing
-              </Link>
-              <Link href="/worldwide" prefetch={false} className={navLinkClass(isWorldwideActive)}>
-                Worldwide
               </Link>
               {/* /radar is a protected route: a guest who followed it was bounced to /login, so the guest nav
                   does not offer it. Signed-in readers keep their Radar link below. */}
@@ -435,9 +421,6 @@ export default function GuideHeader() {
                 <Link href="/radar" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isRadarActive)}>
                   3D Job Radar
                 </Link>
-                <Link href="/worldwide" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isWorldwideActive)}>
-                  Companies Hiring
-                </Link>
               </>
             ) : (
               <>
@@ -446,9 +429,6 @@ export default function GuideHeader() {
                 </Link>
                 <Link href="/pricing" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isPricingActive)}>
                   Pricing
-                </Link>
-                <Link href="/worldwide" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isWorldwideActive)}>
-                  Worldwide Remote
                 </Link>
                 {/* No Radar entry for guests: /radar is in PROTECTED_ROUTES and sends them to /login. */}
               </>

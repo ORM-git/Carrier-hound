@@ -37,4 +37,10 @@
 # deployment ignores this file (see the /jobs/detail note in src/middleware.ts).
 /remote /jobs 301!
 /remote/* /jobs 301!
+
+# The worldwide directory was removed on the owner's call, 29 Dec 07:03 ("Ye wala page hatao"). Old links,
+# shares and search results go to the feed rather than a 404, exactly as /remote did on 21 Dec. Middleware
+# carries the same rule because this deployment ignores this file.
+/worldwide /jobs 301!
+/worldwide/* /jobs 301!
 /* /404.html 404
