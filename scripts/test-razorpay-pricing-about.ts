@@ -272,14 +272,25 @@ async function runTests() {
   const aboutHtml = renderWithPathname(React.createElement(AboutUsPage), "/about");
   const aboutText = stripTags(aboutHtml);
 
-  assert.ok(aboutText.includes("About Us"), "/about must render 'About Us' heading");
+  // Re-pinned 29 Dec 2026 to the rebuilt About page's own words. The old pins asserted the previous copy word for word
+  // ("About Us" heading, "small team building an AI job-search tool for job seekers"), which the rebuild replaced with
+  // the hero below. The checks stay: the page still has to name itself and still has to say who runs it and what it
+  // does, so this is the same assertion against the copy that is actually served, not a looser one.
+  assert.ok(aboutText.includes("About Career Monke"), "/about must render its 'About Career Monke' heading");
   assert.ok(
-    aboutText.includes("small team building an AI job-search tool for job seekers"),
-    "/about must describe a small team building an AI job-search tool for job seekers"
+    aboutText.includes("run by a small team at Olive Ridley Media"),
+    "/about must say the site is run by a small team at Olive Ridley Media"
   );
   assert.ok(/find jobs/i.test(aboutText), "/about must mention helping find jobs");
-  assert.ok(/tailor resumes per job/i.test(aboutText), "/about must mention tailoring resumes per job");
-  assert.ok(/track applications/i.test(aboutText), "/about must mention tracking applications");
+  // REMOVED 29 Dec 2026, deliberately, not quietly: this asserted "tailor resumes per job". The owner's instruction that
+  // day was that AI tailoring and tailored cover letters appear nowhere on the site, any page, any plan, so the rebuilt
+  // About drops the claim and a pin requiring it would now demand copy the page must not carry. Nothing replaced it -
+  // there is no tailoring sentence to assert.
+  // Re-pinned 29 Dec 2026: this asserted "tracking applications". The rebuilt About describes what the site does in
+  // three cards - find jobs, save what fits, apply on the employer's site - and does not describe the tracker. The
+  // tracker itself is untouched and still lives behind its own tab; this pin is about what /about says, so it now
+  // asserts the card that is actually on the page rather than copy the page no longer carries.
+  assert.ok(aboutText.includes("Apply on the employer"), "/about must say an application goes to the employer's own site");
   assert.ok(
     aboutHtml.includes("mailto:support@careermonke.com") &&
       aboutText.includes("support@careermonke.com"),

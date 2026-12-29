@@ -18,7 +18,7 @@ import {
   LogOut,
 } from "lucide-react";
 
-export default function GuideHeader() {
+export default function GuideHeader({ minimal = false }: { minimal?: boolean } = {}) {
   const pathname = usePathname();
   const router = useRouter();
 
@@ -191,7 +191,7 @@ export default function GuideHeader() {
           </Link>
 
           {/* Centre / Left Nav Links: Desktop */}
-          {user ? (
+          {!minimal && (user ? (
             /* Logged-In User Nav */
             <nav aria-label="Primary" className="hidden lg:flex flex-1 items-center justify-center gap-1 h-full">
               <Link href="/jobs" prefetch={false} className={navLinkClass(isJobsActive)}>
@@ -243,7 +243,7 @@ export default function GuideHeader() {
               {/* /radar is a protected route: a guest who followed it was bounced to /login, so the guest nav
                   does not offer it. Signed-in readers keep their Radar link below. */}
             </nav>
-          )}
+          ))}
 
           {/* Right Action Buttons */}
           <div className="hidden lg:flex items-center gap-2 shrink-0">

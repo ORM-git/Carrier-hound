@@ -13,7 +13,7 @@ export const metadata = {
 export default function PrivacyPolicyPage() {
   return (
     <div className="min-h-screen bg-white text-[#09090B] flex flex-col font-sans">
-      <GuideHeader />
+      <GuideHeader minimal />
       <main id="main-content" className="flex-1 py-16 px-6">
         <div className="max-w-[680px] mx-auto text-sm leading-relaxed text-[#4B5563] space-y-4">
           <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Privacy Policy", path: "/privacy-policy" }]} />
