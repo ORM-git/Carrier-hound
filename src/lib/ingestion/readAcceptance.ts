@@ -28,7 +28,14 @@ import type { FetchEvidence, IncompleteReason } from "./fetchEvidence";
 
 export const READ_ACCEPTANCE_VERSION = "read-acceptance-v1";
 
-export type ReadVerdict = "complete" | "interrupted" | "unproven" | "unread" | "unattributed";
+export type ReadVerdict =
+  | "complete"
+  | "interrupted"
+  | "unproven"
+  /** Whole board read, no total published (29 Dec 2026). Not `complete`: it never closes rows. */
+  | "whole_board"
+  | "unread"
+  | "unattributed";
 
 /** Reasons that mean the read did not finish: it errored, lost a page, was throttled, was capped, or never started. */
 export const INTERRUPTED_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
@@ -39,6 +46,16 @@ export const INTERRUPTED_REASONS: ReadonlySet<string> = new Set<IncompleteReason
   "page_gap",
   "capped",
 ]);
+
+/**
+ * Reasons that mean the read finished and DID see the whole board, on a shape that cannot publish a total.
+ *
+ * A set of its own, so a cleanup pass can tell "whole, unpriced" from "finished, unproven" - the first is a board we
+ * read completely and the second is a board we cannot judge. Neither closes rows: `unseenExpiryAllowed` admits only
+ * `complete` and `unattributed`, and that is deliberate (29 Dec 2026). The verdict and the label answer different
+ * questions; see `WHOLE_BOARD_FAMILIES` in fetchEvidence.ts for the full argument.
+ */
+export const WHOLE_BOARD_REASONS: ReadonlySet<string> = new Set<IncompleteReason>(["whole_board_no_total"]);
 
 /** Reasons that mean the read finished but cannot prove the board was seen whole. */
 const UNPROVEN_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
@@ -88,6 +105,7 @@ export function sourceIdToBoardKey(sourceId: string | null | undefined): string 
 export function classifyRead(complete: boolean, reason: string): ReadVerdict {
   if (complete) return "complete";
   if (INTERRUPTED_REASONS.has(reason)) return "interrupted";
+  if (WHOLE_BOARD_REASONS.has(reason)) return "whole_board";
   if (UNPROVEN_REASONS.has(reason)) return "unproven";
   // An unrecognised incomplete reason is not proof of anything either. Unknown shields.
   return "unproven";

@@ -101,6 +101,10 @@ export function buildSourceRunEvidence(input: SourceRunEvidenceInput): FetchEvid
     capped: input.capped ?? false,
     mappedJobs: input.outcome.ok ? input.outcome.mapped : 0,
     singleResponseSource: input.singleResponseSource ?? false,
+    // The family decides the whole-board label (29 Dec 2026): a board from a family whose adapter enumerates the
+    // whole listing in one request is recorded as `whole_board_no_total` rather than `total_unknown`, which says we
+    // cannot tell. The verdict stays incomplete either way - the label is not permission to close rows.
+    family: input.source,
     cursorPartial: report?.cursor?.partial ?? false,
   });
 }

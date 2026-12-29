@@ -21,7 +21,12 @@ export type IncompleteReason =
   // read: `total_unknown` has a switch that may let a read close rows, and this reason is not in it.
   | "mapping_loss"
   // A cursor visit (26 Dec 2026) that started or stopped mid-board: a slice of the listing by design, never a whole read.
-  | "cursor_partial";
+  | "cursor_partial"
+  // 29 Dec 2026: the board answered whole and publishes no total, because its adapter enumerates the entire listing in
+  // one request. It is still NOT complete - see WHOLE_BOARD_FAMILIES - but it is not `total_unknown` either: that
+  // reason means "we cannot tell", and for these families we can. Naming it is what lets the read be counted as a
+  // whole board without letting it close rows.
+  | "whole_board_no_total";
 /**
  * Reasons that mean a board's read failed outright, as distinct from finished-but-unproven. The
  * source-health gate counts these as failures and readAcceptance treats them as interrupted reads.
@@ -40,6 +45,64 @@ export const FAILED_READ_REASONS: ReadonlySet<string> = new Set<IncompleteReason
   "page_timeout",
 ]);
 
+/**
+ * Families whose adapter enumerates the whole board in one request, and the sentence that says why.
+ *
+ * A board in one of these families that returns every page successfully, with no gap, no cap, no mapping loss and no
+ * reported total, is a whole-board read whose total is merely unpublished. It is recorded as `whole_board_no_total`.
+ *
+ * **`complete` stays false.** This is a LABEL, not a verdict, and the two answer different questions:
+ *
+ *   - the label answers "was the board read whole?" - yes, for these families;
+ *   - the verdict answers "may this read close rows?" - and for a read with no provider-proven total the answer stays
+ *     no. The Python lane's row-80 gate already rules this way in code
+ *     (`scripts/scraper/fetch_stats_aggregator.py:125`: "only a provider-proven total is complete,
+ *     single_response_source never qualifies"), and this module agrees with it deliberately. Do not "fix" the
+ *     inconsistency by making these complete: that would let the expiry gate close rows on evidence the other lane
+ *     refuses to act on, and it would show up as a mystery expiry weeks later.
+ *
+ *   - `total_unknown` still closes rows when `TOTAL_UNKNOWN_CLOSES` is true (`expiryGate.ts`). That constant ships
+ *     false and is pinned by a cell; it is the owner's switch and it waits for his browser sample. Nothing here
+ *     touches it, and a board labelled `whole_board_no_total` is not affected by it either way.
+ *
+ * Adding a family means writing its proof. The cell in `__tests__/fetchEvidence.test.ts` fails on an entry with no
+ * sentence, so a family cannot arrive as a bare boolean.
+ */
+export const WHOLE_BOARD_FAMILIES: ReadonlyMap<string, string> = new Map([
+  [
+    "workable",
+    "One request to apply.workable.com/api/v1/widget/accounts/{slug}?details=true returns the account's whole job " +
+      "list: the adapter takes no ctx, has no page parameter and no loop, so one response is the board. Measured: a " +
+      "verified sample returned 80 jobs in one response (1global, 13 Dec 2026) and the corpus averages 211 jobs per " +
+      "board across 367 boards, so boards far past a 100-item cap come back whole. The residual risk is a widget cap " +
+      "above every board we hold; that is not ruled out, it is judged unlikely by those two numbers.",
+  ],
+  [
+    "paylocity",
+    "The board is one server-rendered HTML page and its rows are the window.pageData block inside it. The page does " +
+      "not paginate and the adapter reads that block once.",
+  ],
+  [
+    "breezy",
+    "One request to {slug}.breezy.hr/json?verbose=true returns the whole board, body included: no page parameter, no " +
+      "cursor, no loop.",
+  ],
+  [
+    "lever",
+    "Paginated, and the end of the listing is provable: it walks limit/skip until a page comes back short or empty, " +
+      "and reaching the page ceiling is recorded as an ERROR page rather than a whole one, so a truncated read cannot " +
+      "present as complete. The endpoint publishes no total, which is why this family lands here rather than in " +
+      "all_pages_ok_total_matches.",
+  ],
+  ["jazzhr", "One request returns the board's whole listing; the adapter has no pagination and no cursor."],
+  ["keka", "One request returns the board's whole listing; the adapter has no pagination and no cursor."],
+  [
+    "softgarden",
+    "One request returns the board's whole listing, and the adapter already writes reportedTotal: null explicitly; " +
+      "there is no pagination and no cursor.",
+  ],
+]);
+
 export type Completeness =
   | { complete: true; reason: "all_pages_ok_total_matches" | "single_response_source" }
   | { complete: false; reason: IncompleteReason };
@@ -52,8 +115,16 @@ export interface CompletenessInput {
   mappedJobs: number;
   /** A run/page cap stopped the fetch early. */
   capped?: boolean;
-  /** The source is declared to return the whole board in one response (no pagination, no total). */
+  /**
+   * The source is declared to return the whole board in one response (no pagination, no total).
+   *
+   * Never set in production: no adapter sets it, so it has only ever been exercised by tests. `WHOLE_BOARD_FAMILIES`
+   * is the declaration that is actually used, and it deliberately returns an INCOMPLETE verdict - see the comment
+   * there for why this flag and the gate answer different questions.
+   */
   singleResponseSource?: boolean;
+  /** The source family (the config `type`), for the per-family whole-board declaration. */
+  family?: string;
   /**
    * A cursor visit that did not both start at the top of the listing and reach its end (26 Dec 2026). Such a visit is
    * a slice of the board, so the rows it lacks say nothing about whether they are gone: it is never complete, whatever
@@ -78,6 +149,12 @@ export function evaluateBoardCompleteness(input: CompletenessInput): Completenes
     // total. Checked before the single-response exemption, because a source that returns its whole listing in one
     // response and loses rows in mapping is not a whole read either.
     if (input.mappedJobs < returned) return { complete: false, reason: "mapping_loss" };
+    // 29 Dec 2026: a family whose adapter enumerates the whole board in one request has answered whole; it simply
+    // publishes no total. Checked before the single-response exemption because this verdict is the stricter of the
+    // two - it stays incomplete - and the stricter one must win when both could apply.
+    if (input.family && WHOLE_BOARD_FAMILIES.has(input.family)) {
+      return { complete: false, reason: "whole_board_no_total" };
+    }
     if (input.singleResponseSource && pages.length === 1 && input.mappedJobs === returned) return { complete: true, reason: "single_response_source" };
     return { complete: false, reason: "total_unknown" };
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FETCH_EVIDENCE_VERSION, buildFetchEvidence, evaluateBoardCompleteness, type PageAttempt } from "../fetchEvidence";
+import { FETCH_EVIDENCE_VERSION, WHOLE_BOARD_FAMILIES, buildFetchEvidence, evaluateBoardCompleteness, type PageAttempt } from "../fetchEvidence";
+import { classifyRead, unseenExpiryAllowed } from "../readAcceptance";
 
 const ok = (index: number, jobs: number): PageAttempt => ({ index, status: "ok", httpStatus: 200, jobsReturned: jobs });
 const base = { source: "greenhouse", board: "acme", pipeline: "ts" as const, schemaMappingVersion: "gh-v3", startedAt: "2026-11-30T10:00:00.000Z", finishedAt: "2026-11-30T10:00:02.000Z" };
@@ -37,6 +38,68 @@ describe("row 78 fetch evidence (offline contract, unwired)", () => {
     expect(evaluateBoardCompleteness({ pages: [ok(0, 7)], reportedTotal: null, mappedJobs: 7 })).toEqual({ complete: false, reason: "total_unknown" });
     expect(evaluateBoardCompleteness({ pages: [ok(0, 7)], reportedTotal: null, mappedJobs: 7, singleResponseSource: true })).toEqual({ complete: true, reason: "single_response_source" });
     expect(evaluateBoardCompleteness({ pages: [ok(0, 7), ok(1, 1)], reportedTotal: null, mappedJobs: 8, singleResponseSource: true }).complete).toBe(false);
+  });
+
+  // ---- The whole-board label (29 Dec 2026) -----------------------------------------------------------
+  //
+  // 8,889 boards sat in `total_unknown` because their adapter enumerates the whole listing in one request and the
+  // board publishes no total. `total_unknown` says "we cannot tell"; for these families we can. The label changes,
+  // the verdict does not: every cell below asserts `complete: false`, because a read with no provider-proven total
+  // may not close rows - the Python row-80 gate refuses the same evidence and the two lanes must agree.
+
+  it("a whole-board family with no total is labelled, and is still not complete", () => {
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 211)], reportedTotal: null, mappedJobs: 211, family: "workable" })).toEqual({
+      complete: false,
+      reason: "whole_board_no_total",
+    });
+  });
+
+  it("a family that is not declared stays total_unknown, so the label cannot spread by accident", () => {
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 211)], reportedTotal: null, mappedJobs: 211, family: "greenhouse" })).toEqual({
+      complete: false,
+      reason: "total_unknown",
+    });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 211)], reportedTotal: null, mappedJobs: 211 })).toEqual({
+      complete: false,
+      reason: "total_unknown",
+    });
+  });
+
+  it("the label never masks a failure, a gap, a cap or a mapping loss", () => {
+    const failed = evaluateBoardCompleteness({
+      pages: [ok(0, 20), { index: 1, status: "timeout", httpStatus: null, jobsReturned: 0 }],
+      reportedTotal: null, mappedJobs: 20, family: "lever",
+    });
+    expect(failed).toEqual({ complete: false, reason: "page_timeout" });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 20), ok(2, 5)], reportedTotal: null, mappedJobs: 25, family: "lever" })).toEqual({ complete: false, reason: "page_gap" });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 20)], reportedTotal: null, mappedJobs: 20, capped: true, family: "lever" })).toEqual({ complete: false, reason: "capped" });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 23)], reportedTotal: null, mappedJobs: 18, family: "workable" })).toEqual({ complete: false, reason: "mapping_loss" });
+  });
+
+  it("a declared family that reports a total is judged on the total, not on the label", () => {
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 40)], reportedTotal: 40, mappedJobs: 40, family: "workable" })).toEqual({
+      complete: true,
+      reason: "all_pages_ok_total_matches",
+    });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 40)], reportedTotal: 41, mappedJobs: 40, family: "workable" })).toEqual({
+      complete: false,
+      reason: "total_mismatch",
+    });
+  });
+
+  it("every declared family carries a proof sentence, so a family cannot arrive as a bare boolean", () => {
+    for (const [family, proof] of WHOLE_BOARD_FAMILIES) {
+      expect(proof.length, `${family} has no proof sentence`).toBeGreaterThan(60);
+      expect(proof.trim(), `${family}'s proof is blank`).not.toBe("");
+    }
+    expect(WHOLE_BOARD_FAMILIES.size).toBe(7);
+  });
+
+  it("the read-acceptance verdict separates whole-from-unproven, and neither closes rows", () => {
+    expect(classifyRead(false, "whole_board_no_total")).toBe("whole_board");
+    expect(classifyRead(false, "total_unknown")).toBe("unproven");
+    expect(unseenExpiryAllowed("whole_board")).toBe(false);
+    expect(unseenExpiryAllowed("unproven")).toBe(false);
   });
 
   it("a page cap or run cap hit is incomplete even when every page was ok", () => {
