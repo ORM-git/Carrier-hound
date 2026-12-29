@@ -401,6 +401,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // The floor's currency needs the saved value even when it is USD, and the country for when there is no saved value
     // at all (18 Dec). userSalaryCurrency above drops USD on purpose, because it is a display override.
     let userSalaryCurrencyRaw: string | undefined;
+    // Resolved once for the whole request (30 Dec 2026): the query and the below-floor marking must compare in the same
+    // currency, and the marking block is outside the scope the query is built in, so the value is declared here and
+    // assigned at the one place that resolves it.
+    let resolvedFloorCurrency: ReturnType<typeof resolveFloorCurrency>;
     let userCountryCode: string | undefined;
     let userEligibilityPref = true;
 
@@ -1574,7 +1578,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // So for a reader whose currency came from their profile, the query compared one number and the "Salary" chip was
     // decided on another - the rows served did not change, which rows were marked as below the floor did. One value,
     // used by both, so a later edit cannot make them disagree again.
-    const resolvedFloorCurrency = resolveFloorCurrency({
+    resolvedFloorCurrency = resolveFloorCurrency({
       requested: searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency"),
       saved: userSalaryCurrencyRaw,
       countryCode: userCountryCode,
