@@ -1,24 +1,35 @@
 # Preview deployments are not building
 
-**Observed 29 Dec 2026, 08:44Z to 09:25Z, on the `carrier-hound` Cloudflare Pages project.**
+**Observed 29 Dec 2026, 08:20Z to 09:57Z, on the `carrier-hound` Cloudflare Pages project.**
 
 ## What was seen
 
-Twelve preview deployments were created for branch pushes in that window. **Every one of them is stuck at `queued` with `started_on: null`**, and none of the five stages (`queued`, `initialize`, `clone_repo`, `build`, `deploy`) has ever started on any of them.
+**Nineteen preview deployments** were created for branch pushes in that window, and **every one of them is stuck at `queued` with `started_on: null`** - none of the five stages (`queued`, `initialize`, `clone_repo`, `build`, `deploy`) has ever started on any of them. All nineteen are listed below; this is the whole set, not a sample.
 
-| deployment | environment | branch | latest stage | started |
+| deployment | branch | created | latest stage | started |
 |---|---|---|---|---|
-| `793a39b6` | preview | `pricing-desktop-three-cards` | queued / idle | never |
-| `8fabe5be` | preview | `row-country-remote-arm` | queued / idle | never |
-| `74014a3c` | preview | `ci/path-gated-matrix` | queued / idle | never |
-| `8c457c70` | preview | `row-category-gate-signin` | queued / idle | never |
-| `cc40111b` | preview | `cm/facet-stage-marks` | queued / idle | never |
-| `c332f580` | preview | `row-evidence-page-cause-v2` | queued / idle | never |
-| `85675b76` | preview | `row-rippling-fallback-visible-v2` | queued / idle | never |
-| `7896d63f` | preview | `fix-review-gate-cancel` | queued / idle | never |
-| `fe3b0118` | **production** | `main` (`89cd3f31`) | deploy / **success** | 09:29:33Z |
+| `4e66f270` | `fix-review-gate-cancel` | 08:20:43Z | queued / idle | never |
+| `8d14fa6e` | `row-rippling-fallback-visible-v2` | 08:22:21Z | queued / idle | never |
+| `1300ad0f` | `dependabot/github_actions/...` | 08:23:56Z | queued / idle | never |
+| `dd92c270` | `row-relaxed-filters-v2` | 08:26:52Z | queued / idle | never |
+| `2439e6e7` | `fix-topbar-name-jobs` | 08:33:47Z | queued / idle | never |
+| `026c6b6b` | `row-category-gate-signin` | 08:35:13Z | queued / idle | never |
+| `814dc8cd` | `ci/schema-probe-errors` | 08:38:38Z | queued / idle | never |
+| `7896d63f` | `fix-review-gate-cancel` | 08:44:11Z | queued / idle | never |
+| `85675b76` | `row-rippling-fallback-visible-v2` | 08:45:40Z | queued / idle | never |
+| `c332f580` | `row-evidence-page-cause-v2` | 08:46:22Z | queued / idle | never |
+| `0c27f3bd` | `row-category-gate-signin` | 08:47:39Z | queued / idle | never |
+| `cc40111b` | `cm/facet-stage-marks` | 08:50:00Z | queued / idle | never |
+| `3cd459c2` | `ci/path-gated-matrix` | 09:00:35Z | queued / idle | never |
+| `e5c52ac0` | `ci/path-gated-matrix` | 09:01:27Z | queued / idle | never |
+| `8c457c70` | `row-category-gate-signin` | 09:10:19Z | queued / idle | never |
+| `74014a3c` | `ci/path-gated-matrix` | 09:12:16Z | queued / idle | never |
+| `8fabe5be` | `row-country-remote-arm` | 09:26:11Z | queued / idle | never |
+| `793a39b6` | `pricing-desktop-three-cards` | 09:30:56Z | queued / idle | never |
+| `17aa5640` | `docs/preview-deploys-not-building` | 09:55:56Z | queued / idle | never |
+| `ca234f41` | **`main` (production)** | 09:57:05Z | build / **active** | 09:57:11Z |
 
-The production row is the comparison that matters: in the same window, on the same project, with the same `build_config`, a production deployment built and deployed normally. So this is not a project-wide build outage and not a bad commit.
+The last row is the comparison that matters: in the same window, on the same project, with the same `build_config`, a production deployment built and deployed normally - and earlier production deployments in the same period did the same (`fe3b0118` deployed at 09:29:33Z, `2396e925` at 08:51:49Z). So this is not a project-wide build outage and not a bad commit.
 
 ## What was ruled out
 
