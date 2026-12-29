@@ -345,6 +345,7 @@ async function run() {
   const onboardingPath = path.resolve(process.cwd(), "src/app/onboarding/page.tsx");
   const uploadPath = path.resolve(process.cwd(), "src/components/resume/ResumeUploadAndConfirm.tsx");
   const tailorPath = path.resolve(process.cwd(), "src/components/resume/TailorResumeModal.tsx");
+  const coverLetterPath = path.resolve(process.cwd(), "src/components/resume/CoverLetterModal.tsx");
   const whyMatchPath = path.resolve(process.cwd(), "src/components/dashboard/WhyMatchPanel.tsx");
   const fitModalPath = path.resolve(process.cwd(), "src/components/matcher/FitDiagnosticsModal.tsx");
   const topTenJobsPath = path.resolve(process.cwd(), "src/components/dashboard/TopTenCompatibleJobs.tsx");
@@ -424,13 +425,38 @@ async function run() {
     failures.push("dashboard/page.tsx must NOT claim 'Your match score is ready' for free users.");
   }
 
-  // TailorResumeModal neutral loading state
-  const tailorCode = fs.readFileSync(tailorPath, "utf-8");
-  if (!tailorCode.includes("isProUser === null")) {
-    failures.push("TailorResumeModal.tsx must render a neutral loading state while entitlement is unknown (null).");
+  // 29 Dec 2026: the two tailoring modals are DELETED, not merely unmounted. #4121 removed their last entry points
+  // (the "AI Resume" and "Cover Letter" buttons on the Top 10 card) and left the components rendered by nothing; the
+  // owner's instruction is that AI tailoring and tailored cover letters appear nowhere on the site, any plan, any
+  // page. The guard survives the deletion and is wider than it was: it used to assert the card does not mount them,
+  // and now also asserts the files are gone and that neither the card nor the feed card carries their wording, so a
+  // "restore the modal" change fails here before it can render anything.
+  for (const gonePath of [tailorPath, coverLetterPath]) {
+    if (fs.existsSync(gonePath)) {
+      failures.push(`${path.basename(gonePath)} must not exist: AI tailoring and tailored cover letters are removed from the site (29 Dec 2026).`);
+    }
   }
-  if (!tailorCode.includes("isProUser === false ? (")) {
-    failures.push("TailorResumeModal.tsx must render LockedPreview ONLY when isProUser === false.");
+  const feedCardPath = path.resolve(process.cwd(), "src/components/jobs/JobCardContent.tsx");
+  // Wording is checked with comments stripped, and the JSX tags are checked against the raw source. The reason
+  // comment #4121 left in the card names both removed buttons on purpose - "a card that stops offering AI tailoring
+  // must say why, and the owner's reasoning stays in the code" - so a check that forbids those words outright would
+  // red on the explanation of their absence, which is the one place they belong. A rendered label cannot live in a
+  // comment; a JSX tag cannot either.
+  const stripComments = (code: string): string =>
+    code.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|\s)\/\/[^\n]*/g, "$1 ");
+  const forbiddenTailoringStrings = ["AI Resume", "Cover Letter", "Tailor"];
+  for (const [label, code] of [["TopTenCompatibleJobs.tsx", topTenJobsCode], ["JobCardContent.tsx", fs.readFileSync(feedCardPath, "utf-8")]] as const) {
+    const codeOnly = stripComments(code);
+    for (const forbidden of forbiddenTailoringStrings) {
+      if (codeOnly.includes(forbidden)) {
+        failures.push(`${label} must not carry the removed tailoring surface outside a comment: found ${JSON.stringify(forbidden)}.`);
+      }
+    }
+    for (const tag of ["<TailorResumeModal", "<CoverLetterModal"]) {
+      if (code.includes(tag)) {
+        failures.push(`${label} must not render the removed tailoring modal: found ${JSON.stringify(tag)}.`);
+      }
+    }
   }
 
   // WhyMatchPanel CM blue check
@@ -451,7 +477,8 @@ async function run() {
   const freePreviewCode = fs.readFileSync(freePreviewPath, "utf-8");
   const lockedPreviewCode = fs.readFileSync(lockedPreviewPath, "utf-8");
   const fitModalCode = fs.readFileSync(fitModalPath, "utf-8");
-  const allPaywallCode = freePreviewCode + lockedPreviewCode + tailorCode + fitModalCode + dashboardCode + onboardingCode;
+  // The tailoring modals are gone (29 Dec 2026), so their copy can no longer be part of this surface scan.
+  const allPaywallCode = freePreviewCode + lockedPreviewCode + fitModalCode + dashboardCode + onboardingCode;
 
   const forbiddenClaims = [
     "Your match score is ready. Only you can't see it yet.",
