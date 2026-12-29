@@ -6,7 +6,7 @@ import { PREPAID_PRICE_SUMMARY } from "@/config/plans";
 
 export const metadata = {
   title: "Terms and Conditions | Career Monke",
-  description: "Terms and conditions of service for Career Monke job discovery and AI resume tailoring platform.",
+  description: "Terms and conditions of service for the Career Monke job discovery platform.",
   alternates: {
     canonical: "https://careermonke.com/terms-and-conditions",
   },
@@ -41,10 +41,7 @@ export default function TermsPage() {
             <strong>Personalized job matching:</strong> your profile and preferences are matched and ranked against the full listing database, including curated Top 10 matches and match explanations.
           </li>
           <li>
-            <strong>AI resume tools:</strong> resume parsing, match scoring against a specific job description, and AI-tailored resume generation.
-          </li>
-          <li>
-            <strong>AI cover letters:</strong> per-job cover letter generation grounded in your resume and the job description.
+            <strong>AI resume tools:</strong> resume parsing and match scoring against a specific job description.
           </li>
           <li>
             <strong>Search, alerts, and tracking:</strong> filtered job search, saved jobs, application tracking, and email digests of new matches.
@@ -70,13 +67,13 @@ export default function TermsPage() {
             <strong>Subscription plans:</strong>
             <ul className="list-disc pl-5 space-y-1 mt-1">
               <li>
-                <strong>Weekly:</strong> 7 days of premium access for a one-time payment of ₹499, including 15 resume + 15 cover letter sets per week (15 AI resume tailorings and 15 AI cover letters per 7-day period). Nothing renews automatically; access ends at the end of the 7 days unless another plan is bought.
+                <strong>Weekly:</strong> 7 days of premium access for a one-time payment of ₹499. Nothing renews automatically; access ends at the end of the 7 days unless another plan is bought.
               </li>
               <li>
-                <strong>Monthly:</strong> 30 days of premium access for a one-time payment of ₹799, including 60 resume + 60 cover letter sets per 30-day period (60 AI resume tailorings and 60 AI cover letters per 30-day period). Nothing renews automatically; access ends at the end of the 30 days unless another plan is bought.
+                <strong>Monthly:</strong> 30 days of premium access for a one-time payment of ₹799. Nothing renews automatically; access ends at the end of the 30 days unless another plan is bought.
               </li>
               <li>
-                <strong>Quarterly:</strong> 90 days of premium access for a one-time payment of ₹1,799, including 60 resume + 60 cover letter sets in each 30-day period of the 90 days (60 AI resume tailorings and 60 AI cover letters every 30 days, resetting at the start of each 30-day period). Nothing renews automatically; access ends at the end of the 90 days unless another plan is bought.
+                <strong>Quarterly:</strong> 90 days of premium access for a one-time payment of ₹1,799. Nothing renews automatically; access ends at the end of the 90 days unless another plan is bought.
               </li>
             </ul>
           </li>
@@ -86,9 +83,6 @@ export default function TermsPage() {
               Pricing page
             </Link>
             . Prices are confirmed at checkout before you pay.
-          </li>
-          <li>
-            One AI generation set is consumed when you run the AI resume tailoring or AI cover letter features, subject to a fair-use limit of 30 generations per day on every plan, counted across both tools and any add-on sets, with the day starting at midnight IST.
           </li>
           <li>
             <strong>Add-on packs:</strong> additional generation sets can only be added for additional usage on an active subscription; add-on sets are used only after your plan quota is exhausted and expire together with the subscription.
