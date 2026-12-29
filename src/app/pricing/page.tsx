@@ -788,7 +788,13 @@ export default function PricingPage() {
                   // recommendation. The desktop card keeps its own highlight at lg, untouched.
                   selectedPlan === plan.id
                     ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
-                    : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+                    : plan.id === "monthly"
+                      // Owner, 29 Dec 2026, on the Monthly tile: "usko b normal color kardo bus uska border line me wohi
+                      // color laga dena andar ko white rakho". So the fill goes back to white and the lime moves onto
+                      // the border. Same 2px border and same 7px padding as the selected state, so the tile's outer
+                      // size does not change - only the colour does.
+                      ? "border-2 border-[#D4F73A] bg-white px-[7px] py-[7px] text-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                      : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
                 )}
               >
                 <input
