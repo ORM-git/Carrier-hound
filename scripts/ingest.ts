@@ -3306,11 +3306,60 @@ export async function insertNewJobs(
             ({ data: insertedRows, error: insErr } = retriedDeadlock.value);
           }
 
+          // Landing the rows (29 Dec 2026). The batch is one statement; a batch that fails is split in half and each
+          // half tried as a batch, down to single rows, so one bad row costs its own statement instead of costing every
+          // other row on the board its batching. What that was worth: BAYADA Home Health Care wrote 43 new and 14
+          // changed rows with 100 statements - 43 + 43 + 14, one per new row, one for its body, one per changed row -
+          // because the whole batch went single, and the log said nothing about it.
+          // The accounting the budget depends on is unchanged: a row that fails is counted once, through
+          // recordInsertFailure, exactly as the row-by-row loop counted it. Statements on an all-bad batch go from N
+          // to 2N-1; with k bad rows out of N they go from N to O(k log N).
+          const landed: any[] = [];
+          let failedRows = 0;
+          const insertBatch = async (rows: any[]): Promise<void> => {
+            // A single row keeps the shape it always had - maybeSingle, one row back rather than an array - so the
+            // isolation pass writes exactly what the old row-by-row loop wrote, and a fake client that tells the two
+            // paths apart by that call still can.
+            const write = await jobsWrite(
+              () => (rows.length === 1
+                ? supabase.from('jobs').insert(rows).select('id, source_job_id, scoring_inputs').maybeSingle()
+                : supabase.from('jobs').insert(rows).select('id, source_job_id, scoring_inputs')),
+              { rows: rows.length }
+            );
+            if (write.status === 'deferred') {
+              countDeferred(stats, rows.length);
+              return;
+            }
+            const { data: batchRows, error: batchErr } = write.value;
+            if (!batchErr && batchRows) {
+              landed.push(...(Array.isArray(batchRows) ? batchRows : [batchRows]) as any[]);
+              return;
+            }
+            if (rows.length === 1) {
+              failedRows += 1;
+              recordInsertFailure(stats, rows[0], batchErr);
+              return;
+            }
+            const mid = Math.ceil(rows.length / 2);
+            await insertBatch(rows.slice(0, mid));
+            await insertBatch(rows.slice(mid));
+          };
+
           if (!insErr && insertedRows) {
-            stats.inserted += insertedRows.length;
-            for (const r of insertedRows as any[]) if (r.source_job_id) stats.writtenSourceJobIds?.add(r.source_job_id);
+            landed.push(...(insertedRows as any[]));
+          } else {
+            console.log(`   \u21b7 [Insert Fallback] ${opts.sourceName ?? 'source'}: batch insert of ${toInsert.length} row(s) failed (${insErr?.message ?? insErr}); retrying in halves down to single rows`);
+            await insertBatch(toInsert);
+            if (failedRows > 0) {
+              console.log(`   \u21b7 [Insert Fallback] ${opts.sourceName ?? 'source'}: ${failedRows} of ${toInsert.length} row(s) could not be inserted on their own either, and are counted against the write-error budget`);
+            }
+          }
+
+          if (landed.length > 0) {
+            stats.inserted += landed.length;
+            for (const r of landed) if (r.source_job_id) stats.writtenSourceJobIds?.add(r.source_job_id);
             if (hasJobDescriptionsTable) {
-              const descBatch = insertedRows
+              const descBatch = landed
                 .map((r: any) => {
                   const original = batchChunk.find((b) => b.source_job_id === r.source_job_id);
                   if (!original?.description) return null;
@@ -3330,63 +3379,14 @@ export async function insertNewJobs(
                   { rows: descBatch.length }
                 );
                 if (descWrite.status === 'deferred') countDeferred(stats, descBatch.length);
-                // A row can be written with its body already in hand and still carry no value - the batch write only
-                // derives from the in-memory row, and an insert that reached this branch through the retry or the
-                // fallback may not have. Derive for those rows alone; a row with a value is skipped without work.
                 await fillMissingScoringInputs(
                   supabase,
-                  (insertedRows as any[]).map((r: any) => ({
+                  landed.map((r: any) => ({
                     id: r.id as string,
                     existing: r.scoring_inputs,
                     original: batchChunk.find((b) => b.source_job_id === r.source_job_id),
                   }))
                 );
-              }
-            }
-          } else {
-            // Fallback: process row-by-row if a batch item conflicts
-            for (const singleItem of toInsert) {
-              const single = await jobsWrite(
-                () => supabase
-                  .from('jobs')
-                  .insert([singleItem])
-                  .select('id, source_job_id, scoring_inputs')
-                  .maybeSingle(),
-                { rows: 1 }
-              );
-              if (single.status === 'deferred') {
-                countDeferred(stats, 1);
-                continue;
-              }
-              const { data: singleRow, error: singleErr } = single.value;
-
-              if (!singleErr && singleRow) {
-                stats.inserted++;
-                if (hasJobDescriptionsTable) {
-                  const original = batchChunk.find((b) => b.source_job_id === singleRow.source_job_id);
-                  // Held in a local: the narrowing has to survive into the gated closure, where a property read off
-                  // `original` is no longer narrowed to a string.
-                  const singleBody = original?.description;
-                  if (original && singleBody) {
-                    const singleDesc = await jobsWrite(
-                      () => supabase.from('job_descriptions').upsert({
-                        job_id: singleRow.id,
-                        description_text: singleBody,
-                        ...descriptionCharsField(singleBody),
-                        updated_at: new Date().toISOString(),
-                        ...descriptionSectionsFields(singleBody, original.source, original.source_job_id, original.descriptionFull),
-                      }),
-                      { rows: 1 }
-                    );
-                    if (singleDesc.status === 'deferred') countDeferred(stats, 1);
-                    await fillMissingScoringInputs(supabase, [
-                      { id: singleRow.id as string, existing: (singleRow as any).scoring_inputs, original },
-                    ]);
-                  }
-                }
-              } else {
-                // Never fall back to an apply_url match: that row may belong to another identity.
-                recordInsertFailure(stats, singleItem, singleErr);
               }
             }
           }
