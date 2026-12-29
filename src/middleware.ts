@@ -1265,6 +1265,27 @@ export async function middleware(request: NextRequest) {
   let response = await withinMiddlewareDeadline(middlewareImpl(request), request);
   const middlewareMs = stopMiddleware();
 
+  /* The completion cookie is an optimisation for this browser, never a fact about it (29 Dec 2026). It is httpOnly, so
+     a client-side sign-out cannot clear it, and it used to outlive the session that earned it: on a shared machine - a
+     cyber cafe, a college lab, a friend's laptop, which is how a lot of readers first see this site - the next account
+     to sign in inherited the previous reader's "finished setup" and skipped the very gates the cookie exists to speed
+     up. It is cleared here, on the one path every response passes through, for the two ways a different person comes to
+     own this browser: a request with no session at all (sign-out, an expired session, an abandoned tab) and the sign-in
+     doors themselves, which is where a second account begins. The account's saved state stays the truth: whenever the
+     cookie is absent the gate reads the account again, so a lost cookie costs a read and never a skipped check. */
+  const noSession = !hasSupabaseAuthCookie(request);
+  const entryPath = request.nextUrl.pathname;
+  const atSignInDoor = entryPath === "/login" || entryPath === "/signup";
+  if ((noSession || atSignInDoor) && request.cookies.get(ONBOARDING_DONE_COOKIE)) {
+    response.cookies.set(ONBOARDING_DONE_COOKIE, "", {
+      path: "/",
+      maxAge: 0,
+      sameSite: "lax",
+      httpOnly: true,
+      secure: true,
+    });
+  }
+
   // Propagate x-request-id to downstream route handlers using Next's supported
   // NextResponse.next({ request: { headers } }) mechanism without constructing
   // `new NextRequest(request, ...)` (which consumes non-GET bodies in Cloudflare Workers
