@@ -85,7 +85,31 @@ export interface LiveJob {
   category: string;
   /** Only a rules classification may supply the card label when the section is missing. */
   categorySource?: string | null;
+  /**
+   * The taxonomy a job-function pick selected on, when one is active (24 Dec). The card prints this in place of
+   * `category`, which is the old classifier: under a Healthcare pick 12 of 100 rows read other/engineering/sales and
+   * the card contradicted the filter the reader had just chosen. Null on every request without a pick.
+   *
+   * 29 Dec 2026. This remains the fallback for legacy rows and "other". A signed-in recommended row can
+   * carry it without an active pick. A guest response can omit it when the taxonomy is unavailable.
+   */
   jobFunctionCategory?: string | null;
+  /**
+   * The taxonomy SECTION the row is filed under ("Backend Engineering", "System Reliability & Security"), carried on
+   * every service-key read since 24 Dec 2026. This is the card's label.
+   *
+   * It exists because nothing ever set `jobFunctionCategory` on a row either: the column was selected only under an
+   * active pick and no mapper ever copied it, so the card fell back to `category`, the legacy 23-value column, and a
+   * regulatory affairs role in a Healthcare feed printed "QA Testing". Null when the row has no section, which the
+   * card renders as no label at all - a missing label is honest, a wrong one is not.
+   *
+   * There is no `job_function_pill` column: the pill lives in `public.job_function_pill_map`, a per-title lookup, and
+   * a feed read does not join it. So the section is the whole of what a row can say.
+   *
+   * 29 Dec 2026. A section still wins. Without one, the card may use a canonical name only for a specific
+   * rules classification, so "ai" can say "AI & Machine Learning" without trusting the old QA label.
+   * Otherwise it uses jobFunctionCategory when available.
+   */
   jobFunctionSection?: string | null;
   /**
    * Whether the route's own category predicate admitted this row (recommended feed only, and only when a category
