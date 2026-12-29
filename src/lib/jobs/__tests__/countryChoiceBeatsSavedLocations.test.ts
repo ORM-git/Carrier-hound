@@ -32,8 +32,11 @@ const run = async (options: Record<string, unknown>) => {
 describe("a chosen country beats the saved locations", () => {
   it("does not send the saved locations beside the chosen country, and sends the chosen country", async () => {
     const url = await run({ countryCode: "US", countryChosen: true });
-    expect(url.searchParams.get("country_code")).toBe("US");
+    // Both spellings, and they are not duplicates (29 Dec 2026): `countryCode` is the effective country, and
+    // `country_code` is the one the route's strict filter reads. The behaviour this cell guards is unchanged: the
+    // chosen country is what the request carries.
     expect(url.searchParams.get("countryCode")).toBe("US");
+    expect(url.searchParams.get("country_code")).toBe("US");
     expect(url.searchParams.get("locations"), "the saved place must not ride along").toBeNull();
   });
 
