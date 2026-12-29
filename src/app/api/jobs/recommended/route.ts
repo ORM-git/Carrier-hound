@@ -4954,8 +4954,9 @@ async function getHandler(
     // that read the page's ids here, after hydration had finished, was the 901ms second half of a 1.7s wait.)
 
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
-      // Both signed-in card layouts need the same label inputs. Leave guest rows unchanged.
-      const cardLabelFields = isSignedIn && hasServiceKey ? {
+      // jobs_public has no job-function column. Keep the explicit null on that path.
+      // With a service key, only signed-in readers (Free and Pro) get the three label inputs.
+      const cardLabelFields = !hasServiceKey ? { jobFunctionCategory: null } : isSignedIn ? {
         categorySource: row.category_source ?? null,
         jobFunctionSection: row.job_function_section ?? null,
         jobFunctionCategory: row.job_function_category ?? null,

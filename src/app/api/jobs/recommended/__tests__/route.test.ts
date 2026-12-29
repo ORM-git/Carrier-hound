@@ -5459,7 +5459,7 @@ describe("recommended request phase telemetry", () => {
 
 describe("Narrow candidate query (no exact count; Pro-only columns hydrated for the returned page)", () => {
   // The candidate select on deployed main 2c09888c, for byte comparisons on the same rows.
-  const MAIN_COLS = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, first_seen_at, last_seen_at, posted_at, created_at, status, is_active, category, country, country_code, apply_url, description, skills, logo_url, company_id, companies(logo_url, domain)";
+  const MAIN_COLS = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, first_seen_at, last_seen_at, posted_at, created_at, status, is_active, category, category_source, country, country_code, apply_url, description, skills, logo_url, company_id, companies(logo_url, domain)";
   const WIDE = /\b(description|skills|apply_url|logo_url|companies|last_seen_at|status|is_active)\b/;
   const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
   const isHydrate = (q: any) => q.cols.startsWith("id, apply_url");

@@ -347,7 +347,7 @@ export async function cheapDegradedResponse(
     // description and the salary columns are here because a page from this path must be able to carry a real score
     // (owner, 15 Dec): a card that says "Not scored yet" is the state a reader reads as broken. description is the
     // expensive column, which is why the row count below is cut when this path has answers to score with.
-    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code, skills, description, experience_years_min, experience_years_max";
+    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, category_source, country, country_code, skills, description, experience_years_min, experience_years_max";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
     //
     // `company` joins that list for the one reader whose page will open rows, because those rows print it. The open
