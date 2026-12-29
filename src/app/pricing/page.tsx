@@ -689,9 +689,13 @@ export default function PricingPage() {
             only desktop highlights it. */}
         <p
           data-testid="pricing-proof-line"
-          className="mt-2 md:mt-3 max-w-[520px] mx-auto w-full px-1 flex items-start gap-2 text-left text-[13px] leading-[18px] md:gap-2.5 md:text-[15px] md:leading-[22px] font-medium text-[#090E34] dark:text-white lg:mx-0 lg:mt-2 lg:w-fit lg:max-w-none lg:items-center lg:gap-2 lg:rounded-[10px] lg:bg-[#D4F73A] lg:px-3 lg:py-2 lg:text-sm lg:leading-[22px] lg:font-semibold lg:dark:text-[#090E34] xl:text-base xl:leading-[22px]"
+          // Owner, 29 Dec 2026: this line has to sit on ONE line on the phone, in the same plain dark text it has now
+          // (no lime, no pill). At 360 the text column is 310px and the line is 303px at 11px, so 11px with a 14px
+          // icon and a 4px gap is the largest size that fits without touching the words; 12px needs ~331px and would
+          // not fit even with a 12px icon. md and lg are untouched.
+          className="mt-2 md:mt-3 max-w-[520px] mx-auto w-full px-0 md:px-1 flex items-start gap-1 md:gap-2.5 text-left text-[11px] leading-[16px] md:text-[15px] md:leading-[22px] font-medium text-[#090E34] dark:text-white lg:mx-0 lg:mt-2 lg:w-fit lg:max-w-none lg:items-center lg:gap-2 lg:rounded-[10px] lg:bg-[#D4F73A] lg:px-3 lg:py-2 lg:text-sm lg:leading-[22px] lg:font-semibold lg:dark:text-[#090E34] xl:text-base xl:leading-[22px]"
         >
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px] md:h-[22px] md:w-[22px] lg:h-[18px] lg:w-[18px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5 md:h-[22px] md:w-[22px] lg:h-[18px] lg:w-[18px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="12" cy="12" r="10" />
             <circle cx="12" cy="12" r="6" />
             <circle cx="12" cy="12" r="2" />
