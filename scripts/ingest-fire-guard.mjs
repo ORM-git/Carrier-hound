@@ -19,9 +19,14 @@
  *    pressure the recency window exists to prevent.
  *
  * The concurrency block is not part of this. ingest.yml already says cancel-in-progress: false on the group
- * ingest-pipeline, and a scheduled fire that arrives during a run is created and waits in pending - run
- * 52437097699 on 29 Dec was exactly that, pending for an hour behind a dispatch. What made those queued fires
- * disappear was this guard skipping them on a successful predecessor, not the queue dropping them.
+ * ingest-pipeline, and a scheduled fire that arrives during a run is created and waits in pending. Run 52437097699
+ * on 29 Dec was exactly that: created for the 04:17Z cron, held by the group while a dispatch ran, and started at
+ * 04:42:29Z - 25 minutes and 29 seconds late, with github_run_id 52437097699 and no manual dispatch behind it. It
+ * was not dropped. It was late.
+ *
+ * A late fire is worse than a missing one. It starts the moment its predecessor ends, finds a successful run that
+ * finished zero minutes ago inside the recency window, and is skipped - so it consumes a run, reports green and
+ * ingests nothing. That is the case this change admits, once, and only when the predecessor was cut by its deadline.
  *
  * Usage (the workflow builds the input from the Actions API and the run's own record):
  *   node scripts/ingest-fire-guard.mjs /tmp/ingest-fire-guard-input.json
