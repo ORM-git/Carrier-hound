@@ -257,7 +257,12 @@ async function runTestSuite() {
   testCase('Europe -> XX', detectCountryCode('Europe'), 'XX');
   testCase('Remote - EMEA -> XX', detectCountryCode('Remote - EMEA'), 'XX');
   testCase('Remote - Worldwide -> XX', detectCountryCode('Remote - Worldwide'), 'XX');
-  testCase('Unspecified -> XX', detectCountryCode('Unspecified'), 'XX');
+  // 29 Dec 2026: 'unspecified' was retired from this set, and this is the one line that changed with it. A board that
+  // gave no location at all was folded into remote-anywhere on 9 Dec by mistake: the sentinel is a real code, so a row
+  // whose board said nothing passed every guard and matched every country filter as if it had said "worldwide". The
+  // file's own comment reserves NULL for "we could not resolve this", which is exactly what a missing location is.
+  // The rule for every other member above is unchanged - a bare remote or a region-only label is still remote-anywhere.
+  testCase('Unspecified -> null, not the sentinel', detectCountryCode('Unspecified'), null);
   testCase('Location TBD -> XX', detectCountryCode('Location TBD'), 'XX');
   testCase('TBD -> XX', detectCountryCode('TBD'), 'XX');
   testCase('2 Locations -> XX', detectCountryCode('2 Locations'), 'XX');
