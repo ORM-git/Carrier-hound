@@ -171,6 +171,16 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const showPreviewScore = showResumePrompt && !exampleScoreFraming && !isPro;
   const previewScore = demoDummyScore(index);
   const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to see the score.";
+  /* 29 Dec 2026: on a row the scorer never saw - the deadline fallback's wider set - "Upload your resume to see the
+     score" promises something uploading cannot produce. The row stays unscored until the feed is ranked again, so the
+     reader is being told to do work that cannot help. That is the row's own fact and it belongs in the row's own slot,
+     in words a person understands, not the internal rung: nothing here says the reader did anything wrong, and nothing
+     says waiting will fix it, because neither is true. Owner's own wording for the resume case stays wherever a resume
+     is actually the blocker; this only takes its place on a row where it is not. */
+  const rowNeverRanked = job.scoreBasis === "not-computed";
+  const panelResumePromptText = rowNeverRanked && readerHasNoResume && isPro
+    ? "This job is outside the current ranking."
+    : resumePromptText;
   // Owner, 29 Dec 2026 (verbatim): "Resume dena padega ... If nhi he to wahan likhdo ki upload your resume to see the
   // score." A reader with no resume gets that sentence WHERE THE SCORE IS, on both layouts: the desktop panel instead of
   // its bare label, and the phone's score slot instead of its pill. That slot grows to fit the sentence rather than
@@ -702,7 +712,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           aren't available for this job yet" - no new copy is invented here. */}
                                       {panelCarriesResumePrompt ? (
                                         <p data-testid="card-score-prompt" className="text-[11px] font-semibold text-slate-200 leading-snug">
-                                          {resumePromptText}
+                                          {panelResumePromptText}
                                         </p>
                                       ) : (
                                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
@@ -854,7 +864,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                             data-state="resume-prompt"
                                             className="max-w-[132px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-100 flex items-center justify-center text-[11px] font-semibold leading-snug text-slate-600"
                                           >
-                                            {resumePromptText}
+                                            {panelResumePromptText}
                                           </span>
                                         );
                                       }

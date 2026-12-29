@@ -93,7 +93,12 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     // Re-cut 29 Dec 2026 on the owner's words: "Resume dena padega ... If nhi he to wahan likhdo ki upload your
     // resume to see the score." The sentence sits in the desktop score panel and in the phone's score slot - one
     // statement, one place - and nothing on the card links to /resume.
-    const { container } = renderCard({ isPro: true, resumeMissing: true });
+    // Re-cut again 29 Dec 2026: this cell now renders a row that CARRIES a computed score, because the owner's
+    // sentence is about a resume being the thing between the reader and the number. On a row the scorer never saw the
+    // sentence is false - uploading cannot produce a score the row will not get until the feed is ranked again - and
+    // the cell below pins what that row says instead.
+    const scored = { ...base, scoreBasis: "computed" } as unknown as LiveJob;
+    const { container } = renderCard({ isPro: true, resumeMissing: true, matchScore: 82 }, scored);
     const panel = container.querySelector('[data-testid="card-score-unavailable"]');
     expect(panel, "the Pro reader's desktop score panel did not render").toBeTruthy();
     expect(panel!.querySelector('[data-testid="card-score-prompt"]')!.textContent?.trim()).toBe(PROMPT);
@@ -105,6 +110,23 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(container.querySelector('[data-testid="card-resume-prompt"]')).toBeNull();
     expect(container.querySelector('[data-testid="card-resume-prompt-mobile"]')).toBeNull();
     expect(container.querySelector('a[href="/resume"]')).toBeNull();
+  });
+
+  it("a row the scorer never saw says so, and does not ask for a resume it cannot use", () => {
+    // 29 Dec 2026. On the deadline fallback's wider set the server never ranked the row: it stays unscored until the
+    // feed is ranked again, so "upload your resume to see the score" promises something uploading cannot produce. The
+    // line names the row's own fact in words a person understands - no internal rung, nothing implying the reader did
+    // anything wrong, and nothing implying waiting will fix it, because neither is true.
+    const { container } = renderCard({ isPro: true, resumeMissing: true });
+    const panel = container.querySelector('[data-testid="card-score-unavailable"]');
+    expect(panel, "the Pro reader's desktop score panel did not render").toBeTruthy();
+    const prompt = panel!.querySelector('[data-testid="card-score-prompt"]');
+    expect(prompt!.textContent?.trim()).toBe("This job is outside the current ranking.");
+    expect(panel!.textContent).not.toContain(PROMPT);
+    const phoneSlot = container.querySelector('[data-testid="mobile-card-score-unavailable"]');
+    expect(phoneSlot!.textContent?.trim()).toBe("This job is outside the current ranking.");
+    // And the promise is gone from the whole card, not just from the slot that says it loudest.
+    expect(screen.queryAllByText(PROMPT)).toHaveLength(0);
   });
 
   /* The lock: this chip was the last control on the card that led out of the funnel to the free /resume page, while
@@ -199,7 +221,11 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
   it("never shows a Pro reader the preview number, and never shows it beside the sentence", () => {
     // Re-cut 29 Dec 2026: the rule that a Pro reader gets no preview number is unchanged; what changed is that the
     // sentence now lives in the panel, and the two must never appear together (main's explicit check).
-    const { container } = renderCard({ isPro: true, resumeMissing: true });
+    // Re-cut again 29 Dec 2026: a computed-score row, because the sentence this cell is about now appears only where a
+    // resume is genuinely what stands between the reader and a number. On an unranked row the slot carries the reason
+    // line instead, and the "never beside a number" rule is pinned there by the cell above.
+    const scoredRow = { ...base, scoreBasis: "computed" } as unknown as LiveJob;
+    const { container } = renderCard({ isPro: true, resumeMissing: true, matchScore: 74 }, scoredRow);
     expect(container.querySelector('[data-testid="card-score-preview"]')).toBeNull();
     expect(container.querySelector('[data-testid="mobile-card-score-preview"]')).toBeNull();
     expect(container.querySelector('[data-testid="card-score-preview-number"]')).toBeNull();
