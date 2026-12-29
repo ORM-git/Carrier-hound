@@ -90,6 +90,16 @@ export interface FetchContext {
    */
   partialBodies?: boolean;
   /**
+   * What this adapter had to do instead of reading the board the normal way (29 Dec 2026).
+   *
+   * Rippling is the case that forced it: ats.rippling.com answers a host-wide Cloudflare challenge (403,
+   * `cf-mitigated: challenge`) to the human pages and to the v2 board API alike, so every board is read from
+   * api.rippling.com's v1 list instead. That works, and until now the only trace was a warning line in the middle of
+   * the run log, so nothing that reads the run's record could tell a board read through a fallback from one read the
+   * normal way. The string is the reason, and the ingest counts it per source type.
+   */
+  degradedRead?: string;
+  /**
    * Read this board from a saved position, at most `pageBudget` listing pages this visit (26 Dec 2026). Absent: the
    * adapter reads the whole listing as it always has. Only adapters that declare supportsCursor read it.
    */

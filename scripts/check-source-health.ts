@@ -22,7 +22,7 @@ import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { FAILED_READ_REASONS } from "../src/lib/ingestion/fetchEvidence";
-import { evaluateBlockedBoards, evaluateCronRuns, evaluateDegradedRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps, evaluateWatchdogRuns } from "../src/lib/observability/sourceHealth";
+import { evaluateBlockedBoards, evaluateCronRuns, evaluateDegradedReads, evaluateDegradedRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps, evaluateWatchdogRuns } from "../src/lib/observability/sourceHealth";
 import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
@@ -356,6 +356,10 @@ async function main() {
   // What the newest completed cycle lost to bot challenges. The count has been on the row since 1db4a143 and nothing
   // read it, which is how 494 Rippling boards stayed at zero through three green gates (21 Dec).
   const blockedBoards = evaluateBlockedBoards(data ?? []);
+  // Boards a run read through a fallback rather than from their own board API (29 Dec 2026). Reported, never judged:
+  // a board read from a fallback answered, so it is not a failure and it does not move the verdict. It is also not a
+  // normal read, and until this line existed the only trace was a warning in the middle of the ingest log.
+  const degradedReads = evaluateDegradedReads(data ?? []);
   // A run that needed the watchdog is not a clean visit (27 Dec 2026). Read beside blocked boards for the same reason:
   // the fact was on the row and nothing looked at it, so a hung board was silent.
   const watchdog = evaluateWatchdogRuns(data ?? []);
@@ -379,11 +383,23 @@ async function main() {
       successGaps,
       radarFreshness,
       blockedBoards,
+      degradedReads,
       cronRuns,
       watchdog,
       degradedRuns,
     })
   );
+
+  // Its own annotation, next to the blocked-board one and for the same reason: a fact that only exists inside a JSON
+  // blob on a green run is a fact nobody reads. Reported, never judged - it does not enter the gate decision.
+  if (degradedReads.status === "degraded") {
+    console.log(
+      `[DEGRADED-READS] ${degradedReads.boards} board(s) read through a fallback - ` +
+        degradedReads.reads.map((r) => `${r.key} (${r.boards})`).join("; ")
+    );
+  } else if (degradedReads.status === "unknown") {
+    console.log("[DEGRADED-READS] cannot say: the newest cycle's rows carry no degraded-read count");
+  }
 
   const decision = decideSourceHealthGate({
     health: result,

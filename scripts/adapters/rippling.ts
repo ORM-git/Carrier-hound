@@ -342,6 +342,9 @@ export class RipplingAdapter implements SourceAdapter {
         // row can be written without the body subset being read as a licence to expire anything (29 Dec 2026).
         ctx.partialListing = true;
         ctx.partialBodies = true;
+        // The same read, said in the terms the run's record can carry: this board did not come from the board API.
+        // A third field, not a replacement for either of the two above (29 Dec 2026, re-cut on the merge of #4146).
+        ctx.degradedRead = 'v1 list (ats.rippling.com answers a Cloudflare challenge on every path, the v2 board API included)';
       }
       const requested = stats.fetched;
       // A body under the floor is not written - the owner's stub rule - but the posting is still returned. Dropping
