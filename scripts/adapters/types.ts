@@ -87,6 +87,7 @@ export interface FetchContext {
    * keeps its meaning and still blocks expiry.
    */
   partialBodies?: boolean;
+  /**
    * What this adapter had to do instead of reading the board the normal way (29 Dec 2026).
    *
    * Rippling is the case that forced it: ats.rippling.com answers a host-wide Cloudflare challenge (403,
