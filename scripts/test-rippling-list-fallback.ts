@@ -14,7 +14,7 @@
  */
 import assert from "assert";
 import { RipplingAdapter, ripplingItemsFromV1, resetRipplingListState } from "./adapters/rippling";
-import { disappearanceSkipReason, listingIsPartial } from "./ingest";
+import { boardSeenPlanFor, disappearanceSkipReason, listingIsPartial } from "./ingest";
 import { DESCRIPTION_STUB_FLOOR, isStubDescription } from "./adapters/descriptionFetch";
 import { setPoliteTiming } from "./utils/polite-fetch";
 
@@ -358,6 +358,9 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   assert.deepStrictEqual(askedMixed, ["m2"], "and only the unknown posting cost a detail request");
   assert.strictEqual(mixed.find((j) => j.source_job_id === "mixed-m1")?.description, null, "the known row carries no body, which is what the update path already guards against");
   assert.strictEqual(mixedCtx.partialListing, true, "a mixed v1 board is partial too");
+  // 29 Dec 2026: the same board also declares its BODIES a subset, as a separate flag, because the listing flag blocks
+  // expiry and the board-seen row needs the body fact without the expiry consequence.
+  assert.strictEqual(mixedCtx.partialBodies, true, "and its bodies are declared a subset on their own flag");
 
   // --- the pipeline's own reading of a partial listing -------------------------------------------------------------
   // The rule cannot depend on the next adapter remembering it: an adapter-declared partial listing and a page the
@@ -369,6 +372,111 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   assert.strictEqual(listingIsPartial({ report: { pages: [{ status: "ok" }, { status: "error" }] } }), true, "a failed page is a truncated listing, whatever the adapter calls it");
   assert.strictEqual(disappearanceSkipReason(10, listingIsPartial({ partialListing: true }), 0), "incomplete", "and a partial listing skips expiry");
   assert.strictEqual(disappearanceSkipReason(10, listingIsPartial({}), 0), null, "while a complete one still expires");
+
+  // --- the shield, without the expiry -----------------------------------------------------------------------------
+  // 29 Dec 2026: every rippling board is read and none is ever stamped in public.job_board_seen - 495 distinct boards
+  // in job_fetch_evidence over seven days, 0 rows in the shield table. It is not a missing call. The v1 fallback
+  // declares the whole board a partial listing, the board-seen decision reads that flag, and it declines the stamp.
+  // The flag exists for a real reason (22 Dec: 124 live rows expired against a body-only pass) and that protection
+  // must survive this fix: the board answered, so it is live and gets its shield row, and nothing is expired against
+  // it. Both halves are asserted in one cell because fixing the stamp by re-enabling the expiry is the failure this
+  // cell exists for, and either half going red under a mutation is the only proof it tests both.
+  const SHIELD_V1 = JSON.stringify([
+    { uuid: "sh1", name: "Site Reliability Engineer", workLocation: { label: "Remote (United States)" } },
+    { uuid: "sh2", name: "Support Lead", workLocation: { label: "Austin, TX" } },
+  ]);
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /internal/\n", { status: 200 });
+    if (url.includes("ats.rippling.com/api/v2/board/")) {
+      return new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge" } });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) return new Response(DETAIL(url.split("/").pop() as string), { status: 200 });
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(SHIELD_V1, { status: 200 });
+    return new Response("not mocked", { status: 404 });
+  }) as any;
+  resetRipplingListState();
+  const shieldCtx: any = { report: { pages: [], reportedTotal: null } };
+  const shieldJobs = await new RipplingAdapter().fetchJobs({ ...src, id: "s", name: "Shield (Rippling)", target: "shieldco" }, shieldCtx);
+  assert.ok(shieldJobs.length > 0, "the board reads through the v1 fallback");
+  assert.strictEqual(shieldCtx.partialBodies, true, "the v1 body subset is declared on its own flag");
+  assert.strictEqual(shieldCtx.partialListing, true, "and the listing flag is untouched, so expiry stays blocked");
+  const shieldSkip = disappearanceSkipReason(shieldJobs.length, listingIsPartial(shieldCtx), 0);
+  const shieldPlan = boardSeenPlanFor({
+    check: {
+      sourceId: "rippling:shieldco",
+      atsType: "rippling",
+      target: "shieldco",
+      companyName: "Shield",
+      companyId: null,
+      returned: new Set(shieldJobs.map((j) => j.source_job_id as string)),
+      skipReason: shieldSkip,
+      closeVerdict: { complete: true, reason: "all_pages_ok_total_matches" } as any,
+      partialBodies: shieldCtx.partialBodies === true,
+    },
+    ids: [],
+    stats: {} as any,
+  } as any);
+  assert.strictEqual(shieldPlan.write, true, "a board whose listing was read whole gets its shield row");
+  assert.strictEqual(shieldPlan.expire, false, "and still nothing is expired against it");
+
+  // The other half of the split (29 Dec 2026): a board whose read was called incomplete for the BODIES alone still
+  // answered, so it is live and gets its row - and still expires nothing. A read that actually failed does not.
+  const incompleteShield = boardSeenPlanFor({
+    check: {
+      sourceId: "rippling:shieldco",
+      atsType: "rippling",
+      target: "shieldco",
+      companyName: "Shield",
+      companyId: null,
+      returned: new Set(shieldJobs.map((j) => j.source_job_id as string)),
+      skipReason: "incomplete",
+      closeVerdict: { complete: false, reason: "all_pages_ok_total_matches" } as any,
+      partialBodies: true,
+    },
+    ids: [],
+    stats: {} as any,
+  } as any);
+  assert.strictEqual(incompleteShield.write, true, "a body-only subset still answered, so the board is stamped");
+  assert.strictEqual(incompleteShield.expire, false, "and a body-only subset is no licence to expire");
+
+  // The listing read WHOLE and only the bodies a subset: the other half of the same split, and the one the 495
+  // rippling boards were in - read cleanly, stamped never.
+  const wholeListingShield = boardSeenPlanFor({
+    check: {
+      sourceId: "rippling:shieldco",
+      atsType: "rippling",
+      target: "shieldco",
+      companyName: "Shield",
+      companyId: null,
+      returned: new Set(shieldJobs.map((j) => j.source_job_id as string)),
+      skipReason: null,
+      closeVerdict: { complete: true, reason: "all_pages_ok_total_matches" } as any,
+      partialBodies: true,
+    },
+    ids: [],
+    stats: {} as any,
+  } as any);
+  assert.strictEqual(wholeListingShield.write, true, "a whole listing with a body subset still gets its shield row");
+  assert.strictEqual(wholeListingShield.expire, false, "and expires nothing: a body subset is not the board");
+
+  const failedShield = boardSeenPlanFor({
+    check: {
+      sourceId: "rippling:shieldco",
+      atsType: "rippling",
+      target: "shieldco",
+      companyName: "Shield",
+      companyId: null,
+      returned: new Set(shieldJobs.map((j) => j.source_job_id as string)),
+      skipReason: "incomplete",
+      closeVerdict: { complete: false, reason: "page_timeout" } as any,
+      partialBodies: true,
+    },
+    ids: [],
+    stats: {} as any,
+  } as any);
+  assert.strictEqual(failedShield.write, false, "a read that failed is not an answer, so no shield row");
+  assert.strictEqual(failedShield.expire, false, "and never an expiry");
 
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);

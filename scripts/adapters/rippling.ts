@@ -336,7 +336,13 @@ export class RipplingAdapter implements SourceAdapter {
     //      were actually asked for and every one of them came back without a body. A board whose postings were all
     //      already known is a success with unchanged rows, not a block.
     if (listSource === 'v1') {
-      if (ctx) ctx.partialListing = true;
+      if (ctx) {
+        // The listing flag is what blocks expiry and it stays exactly as it was: the 22 Dec re-read expired 124 live
+        // rows against a body-only pass. `partialBodies` is the same fact told separately, so the board's liveness
+        // row can be written without the body subset being read as a licence to expire anything (29 Dec 2026).
+        ctx.partialListing = true;
+        ctx.partialBodies = true;
+      }
       const requested = stats.fetched;
       // A body under the floor is not written - the owner's stub rule - but the posting is still returned. Dropping
       // the row instead is what left it unheartbeated and invisible to the next run's expiry decision.

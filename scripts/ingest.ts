@@ -84,6 +84,7 @@ import { shouldReplaceStoredBody, chunkStoredBodyIds } from '../src/lib/ingest/d
 
 import { buildSourceRunEvidence, classifyFetchError, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import type { Completeness, FetchEvidence } from '@/lib/ingestion/fetchEvidence';
+import { FAILED_READ_REASONS } from '@/lib/ingestion/fetchEvidence';
 import { cursorPagesFromEnv, loadBoardCursor, nextCursorRow, planCursorVisit, saveBoardCursor, type BoardCursorRow } from '../src/lib/ingestion/boardCursor';
 import { closeAllowedByVerdict, verdictReason } from '@/lib/ingestion/expiryGate';
 import { isTestPostingTitle } from '@/lib/ingest/testPostingTitle';
@@ -1376,6 +1377,12 @@ export type DisappearanceCheck = {
   returned: Set<string>;
   skipReason: 'empty' | 'incomplete' | null;
   /**
+   * The adapter read the whole listing but only part of the bodies (29 Dec 2026). Absent means the two were not
+   * distinguished, which is every adapter that never sets it. It shields and never expires: the board answered, so it
+   * is live, but a body-only pass is still no licence to expire rows it did not return.
+   */
+  partialBodies?: boolean;
+  /**
    * The read's completeness verdict - the same object recorded in job_fetch_evidence (26 Dec 2026). A close needs
    * closeAllowedByVerdict(closeVerdict); absent means no verdict was computed, and that never closes a row.
    */
@@ -1825,12 +1832,34 @@ export function boardSeenEntriesOutsideChecks(entries: BoardSeenEntry[], checks:
  * Pure on purpose: the row count and the "no per-job write" rule are properties of this decision, so they can be
  * tested without a fake Supabase. `write` is one board row per board per visit; `expire` is the ATS-only half.
  */
+/**
+ * Whether the board answered at all this visit, which is a different question from whether its listing can be trusted
+ * to expire rows (29 Dec 2026). A failed page is not an answer; a total that disagrees with the rows, or a board that
+ * publishes no total, still answered. The shield is a liveness stamp, so it asks this one.
+ */
+export function boardAnswered(verdict: Completeness | null | undefined): boolean {
+  return !!verdict && !FAILED_READ_REASONS.has(verdict.reason);
+}
+
 export function boardSeenPlanFor(entry: BoardSeenEntry): { write: boolean; expire: boolean; jobCount: number; reason: string } {
   const check = entry.check;
   const jobCount = check.returned?.size ?? 0;
   if (!check.sourceId) return { write: false, expire: false, jobCount, reason: 'no canonical source id' };
   if (!boardSeenQualifies(check.skipReason)) {
+    // A board that read its whole listing and only part of the bodies answered, and its rows are on the board, so it
+    // is live and gets its row. The expiry half stays blocked: `expire: false` here, and the listing flag that put
+    // skipReason at `incomplete` is untouched, so nothing this branch touches can expire a row (29 Dec 2026).
+    if (check.skipReason === 'incomplete' && check.partialBodies && boardAnswered(check.closeVerdict)) {
+      return { write: true, expire: false, jobCount, reason: 'listing answered, bodies were a subset; shield only' };
+    }
     return { write: false, expire: false, jobCount, reason: `listing was ${check.skipReason}` };
+  }
+  // The listing was read whole and only the bodies were a subset (29 Dec 2026). The board answered, so it is live and
+  // gets its row - that is what the shield is for - and nothing is expired against it, because a body-only pass is
+  // still not the board. Before the split, rippling boards were neither stamped nor expired: 495 read in seven days,
+  // 0 stamped, and their jobs died on their own dates after a clean read.
+  if (check.partialBodies) {
+    return { write: true, expire: false, jobCount, reason: 'listing read whole, bodies were a subset; shield only' };
   }
   const mode = entry.mode ?? 'expire';
   if (mode === 'shield') return { write: true, expire: false, jobCount, reason: 'shield only' };
@@ -5839,6 +5868,7 @@ async function main() {
                 stats.failed
               ),
               closeVerdict: runEvidence?.completeness ?? null,
+              partialBodies: (fetchCtx as { partialBodies?: boolean } | undefined)?.partialBodies === true,
             };
             detectQueue.push(disappearanceCheck);
             // Board-seen: the flush makes this board's decision once the whole board has been read. Queued for every
