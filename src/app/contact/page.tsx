@@ -23,7 +23,7 @@ export default function ContactUsPage() {
         <p className="text-xs text-gray-500 font-mono">Last updated: November 10, 2026</p>
 
         <p className="mb-2">
-          If you have any questions about our job discovery feeds, AI tools, subscription billing, or legal policies, please reach out to our team. We respond to all inquiries within 5-7 working days.
+          If you have any questions about our job discovery feeds, subscription billing, or legal policies, please reach out to our team. We respond to all inquiries within 5-7 working days.
         </p>
 
         <ul className="list-disc pl-5 space-y-2 mb-2">
