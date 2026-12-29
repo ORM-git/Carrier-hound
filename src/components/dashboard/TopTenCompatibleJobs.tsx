@@ -15,7 +15,6 @@ import {
   ShieldCheck,
   CheckCircle2,
 } from "lucide-react";
-import dynamic from "next/dynamic";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getLiveJobs, getTopRankedJobsForCandidate, LiveJob } from "@/lib/jobs/service";
 import { computeFitDiagnostics, FitDiagnosticsResult } from "@/lib/matcher/scoring";
