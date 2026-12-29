@@ -120,6 +120,15 @@ describe("Task 11: sponsorship filter (API only)", () => {
   it("no UI or default sends the parameter (no client source mentions it)", async () => {
     const { execSync } = await import("node:child_process");
     const hits = execSync('git grep -l "excludeSponsorshipNo" -- src', { encoding: "utf8" }).trim().split("\n");
-    expect(hits.sort()).toEqual(["src/app/api/jobs/search/__tests__/sponsorshipFilter.test.ts", "src/lib/flags/flags.ts", "src/lib/jobs/sponsorshipFilter.ts"]);
+    // 29 Dec 2026: src/lib/jobs/filterParamGuard.ts now names the parameter too - it is in the guard's list of names
+    // the routes read, which is what stops the new unknown-parameter 400 from refusing a filter the route honours.
+    // The cell still means what it meant: no UI and no default send it, and the only sources that mention it are the
+    // filter itself, its flag, its test, and that list of names.
+    expect(hits.sort()).toEqual([
+      "src/app/api/jobs/search/__tests__/sponsorshipFilter.test.ts",
+      "src/lib/flags/flags.ts",
+      "src/lib/jobs/filterParamGuard.ts",
+      "src/lib/jobs/sponsorshipFilter.ts",
+    ]);
   });
 });

@@ -424,7 +424,6 @@ function JobsPageInner() {
     section: "",
     pill: "",
   });
-  const [remoteOnly, setRemoteOnly] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("");
   const [selectedJobType, setSelectedJobType] = useState("");
@@ -440,6 +439,15 @@ function JobsPageInner() {
   }, []);
   const [selectedExperience, setSelectedExperience] = useState("");
   const [selectedWorkModel, setSelectedWorkModel] = useState("");
+  // One filter, one value, two controls (main, 29 Dec 2026): the remote toggle and the work-model select are the same
+  // filter, so they read and write the same state. Before this they were two booleans, and the address bar wrote both
+  // spellings - /jobs?remote=true&workModel=remote - which is one filter under two names.
+  // The toggle turning off clears the model only when the model IS "remote": it must not wipe a hybrid or on-site
+  // choice the select is showing.
+  const remoteOnly = isRemoteOnlyWorkModel(selectedWorkModel);
+  const setRemoteOnly = (next: boolean) => {
+    setSelectedWorkModel((current) => (next ? "remote" : isRemoteOnlyWorkModel(current) ? "" : current));
+  };
   const [selectedSalaryMin, setSelectedSalaryMin] = useState("");
   const [selectedSourceType, setSelectedSourceType] = useState("");
   const [selectedCompany, setSelectedCompany] = useState("");
@@ -1417,7 +1425,9 @@ function JobsPageInner() {
       setSelectedJobFunction({ category: qJobFunctionCategory, section: qJobFunctionSection, pill: qJobFunctionPill });
     }
     // A stale remote=true next to Remote + Hybrid/Onsite (written by the old handlers) is not a Remote-only link.
-    if (qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel))) setRemoteOnly(true);
+    // One value (main, 29 Dec 2026): a link that carries only the legacy remote=true restores the work model itself,
+    // so the filter the reader comes back to is the same one value the toggle and the select both read.
+    if (!qWorkModel && qRemote) setSelectedWorkModel("remote");
     if (qLocation) setSelectedLocation(qLocation);
     // The globe's city link (?city=..., written by /radar) is an explicit act, not a saved default: the reader
     // picked that city on the map. A saved Country=IN narrowing it is a contradiction - San Francisco plus IN
@@ -1512,8 +1522,12 @@ function JobsPageInner() {
     syncParam("type", selectedJobType);
     syncParam("datePosted", selectedDatePosted);
     syncParam("experience", selectedExperience);
-    syncParam("remote", remoteOnly ? "true" : null);
+    // One spelling (main, 29 Dec 2026). This wrote `remote` as well as `workModel`, so the phone sheet's address bar
+    // carried the same filter twice. `remote` is still READ on load, for links that already have it, and it is
+    // stripped here once the model has absorbed it - otherwise an old link keeps both spellings in the address bar
+    // after arrival, which is the same defect one step later.
     syncParam("workModel", selectedWorkModel);
+    syncParam("remote", null);
     syncParam("salaryMin", selectedSalaryMin);
     syncParam("sourceType", selectedSourceType);
     syncParam("company", selectedCompany);
@@ -1672,14 +1686,16 @@ function JobsPageInner() {
           pill: params.get("jobFunctionPill") || "",
         });
       }
-      setRemoteOnly(qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel)));
+      // The same one-value restore on Back/Forward: the model is the state, and a legacy remote=true with no model
+      // beside it restores "remote" rather than a boolean pointing at an empty model.
+      setSelectedWorkModel(qWorkModel || (qRemote ? "remote" : ""));
       setSelectedLocation(qLocation);
       setSelectedLevel(qLevel);
       setSelectedJobType(qType);
       setSelectedDatePosted(qDate);
       setSelectedExperience(qExp);
       setSelectedCountryCode(qCountry);
-      setSelectedWorkModel(qWorkModel);
+      // The work model was written here a second time, after the one-value restore above, and an empty value undid it.
       setSelectedSalaryMin(qSalaryMin);
       setSelectedSourceType(qSourceType);
       setSelectedCompany(qCompany);
@@ -4749,7 +4765,6 @@ function JobsPageInner() {
     if (patch.jobType !== undefined) setSelectedJobType(patch.jobType);
     if (patch.workModel !== undefined) {
       setSelectedWorkModel(patch.workModel);
-      setRemoteOnly(isRemoteOnlyWorkModel(patch.workModel));
     }
     if (patch.datePosted !== undefined) {
       setSelectedDatePosted(patch.datePosted);
@@ -4811,7 +4826,6 @@ function JobsPageInner() {
     setSelectedLevel(updated.level);
     setSelectedJobType(updated.jobType);
     setSelectedWorkModel(updated.workModel);
-    setRemoteOnly(isRemoteOnlyWorkModel(updated.workModel));
     setSelectedDatePosted(updated.datePosted);
     // The drawer's and the sheets' "Any time" reaches the stored window too (main, 28 Dec 2026): one behaviour
     // everywhere, so a reload cannot bring back a window the reader has just declined.

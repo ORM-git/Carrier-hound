@@ -65,6 +65,10 @@ describe("a saved-filter reader with a resume", () => {
   it("sends the reader's filters so the server can apply them", async () => {
     await call();
     const url = urls.find((u) => u.includes("/api/jobs/recommended"))!;
+    // Both spellings, on purpose (29 Dec 2026): `countryCode` scopes the feed, `country_code` is what the route's
+    // strict filter reads, and dropping the second was measured to let worldwide-remote rows into a country-filtered
+    // page (5 rows where the page had 3). This cell keeps pinning that the reader's country reaches the server.
+    expect(url).toContain("countryCode=IN");
     expect(url).toContain("country_code=IN");
     expect(url).toContain("jobType=full-time");
     expect(url).toContain("page=1");

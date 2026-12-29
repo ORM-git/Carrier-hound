@@ -1013,6 +1013,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // An explicit clear travels too: without the parameter the route falls back to the saved value.
         if (jobType) recParams.set("jobType", jobType);
         if (workModel) recParams.set("workModel", workModel); // "all" too: a clear, as for the job type above
+        // The country travels under BOTH spellings, and they are not duplicates (29 Dec 2026).
+        // `countryCode` above is the reader's effective country - the saved row when they have not chosen, their
+        // choice when they have - and the route uses it to scope the feed. `country_code` is set only when the caller
+        // passed an explicit country, and the route's strict filter reads that spelling alone: it is what drops the
+        // worldwide-remote rows a country-filtered page must not show. Removing it as a duplicate was measured and
+        // wrong - countryCode=IN alone returned five rows where the page had three, the two extra being worldwide
+        // remote postings. (The search builder sends `country_code` alone; that route reads all three spellings.)
         if (countryCode) recParams.set("country_code", countryCode);
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);

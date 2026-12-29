@@ -36,6 +36,7 @@ import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edg
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { omitsEligibilityPrefilter } from "@/lib/jobs/poolEligibilityOmission";
 import { eligibilityIndexedFilter, eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
+import { RECOMMENDED_FILTER_PARAMS, unhonouredLevelValue, unknownFilterParam } from "@/lib/jobs/filterParamGuard";
 import { applyReaderClauses, readerClausePlan } from "@/lib/jobs/readerClauses";
 import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
@@ -455,6 +456,25 @@ async function getHandler(
     };
 
     const { searchParams } = new URL(req.url);
+    // A parameter this route cannot honour is a 400, not an unfiltered page (29 Dec 2026), the same rule search now
+    // applies and the same error shape as the existing sourceType refusal.
+    const unknownParam = unknownFilterParam(searchParams, RECOMMENDED_FILTER_PARAMS);
+    if (unknownParam) {
+      return NextResponse.json(
+        { error: `Unknown filter parameter: ${unknownParam}`, code: "UNKNOWN_FILTER_PARAM" },
+        { status: 400 },
+      );
+    }
+    // A level the route cannot name is a 400 here, once, rather than a clause that quietly does not exist deeper in
+    // the pool builder: buildExperienceLevelOrClause returns null for a value that names no level, so `level=mid`
+    // used to answer the unfiltered feed under a filter bar that said "Mid".
+    const unhonouredLevel = unhonouredLevelValue(searchParams.get("level"));
+    if (unhonouredLevel) {
+      return NextResponse.json(
+        { error: `Unknown level: ${unhonouredLevel}`, code: "UNKNOWN_FILTER_VALUE" },
+        { status: 400 },
+      );
+    }
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
     let cfEnv: Record<string, any> | undefined;
