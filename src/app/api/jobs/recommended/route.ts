@@ -4452,7 +4452,12 @@ async function getHandler(
           // shows is still proof that the query had more rows, and filtering first reported the end of the list early
           // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
           tailHasNext = rawTail.length > take;
-          const data: any[] = admitRows(rawTail).filter((j: any) => !seenIds.has(j.id));
+          // `seenIds` is this page; `servedBelow` is every row the walk already showed on an earlier page, carried in
+          // the cursor (29 Dec 2026). The tail used to consult only the page in hand, so a row the ranked pages had
+          // already served came back here - measured live: 18 of 18 repeats were a ranked page first and a tail page
+          // again, never tail to tail, because the tail's anchor is a position in the POOL and a row served outside the
+          // pool is not excluded by where the pool ends.
+          const data: any[] = admitRows(rawTail).filter((j: any) => !seenIds.has(j.id) && !servedBelow.has(servedKey(j.id)));
           tailRows = data.slice(0, take);
 
         } else {
@@ -5531,14 +5536,12 @@ async function getHandler(
               // A rung page keeps the reader's own anchor: the strict walk is exactly where it was, and the rung's
               // position rides in the rung segment instead. Every cursor this route mints is signed over all four fields,
               // the rung's anchor included.
-              // A saved country admits worldwide-remote rows, and the other-countries rung has no complement for them: it
-              // reads them again from its own top. So only those rows are named, and an explicit country names none.
-              // The place rung serves them too, and a place that names no country leaves the other-countries rung with no
-              // complement (row 389). Any other rung's row is outside a filter that rung keeps, so it is not named.
-              const namesRows = !countryCodeParam && Boolean(answers.country || answers.countryCode || answers.locations?.length);
-              const gaveWay = (j: any) => tierProvenance?.get(String(j.id))?.relaxations ?? [];
-              const meetsAgain = (j: any) => gaveWay(j).length === 0 || gaveWay(j).includes("place");
-              let served = servedNames(feedCursor?.served, namesRows ? paginatedJobs.filter((j: any) => meetsAgain(j) && j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")) : []);
+              // Every row this page served is named (29 Dec 2026). It used to name only the worldwide-remote rows a
+              // saved country admits, because the other-countries rung reads those again from its own top - but a name
+              // is a promise that no later read shows that row again, and the tail now reads the names, so the whole
+              // page has to be in them. A superset is safe: it can only exclude more, and a row that was served is a
+              // row no page should show twice.
+              let served = servedNames(feedCursor?.served, paginatedJobs);
               // A held page keeps it too: its rows are above the anchor, and the names say which of them are left.
               let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
               let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);

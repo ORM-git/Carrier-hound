@@ -48,7 +48,17 @@ const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
 /** The names a cursor may carry: 8 characters each, so 100 of them keep the query string under 1,000 characters. */
-export const FEED_TAIL_SERVED_MAX = 100;
+/**
+ * How many served names a cursor may carry (29 Dec 2026: 100 -> 400).
+ *
+ * The names are what stops a later read serving a row an earlier page already showed. A 25-page walk at pageSize 25
+ * serves about 600 rows, and the repeats a live signed-in walk measured were up to fourteen pages apart - so a hundred
+ * names covered only the first four pages and the rest repeated. 400 covers a 16-page walk at 25 rows a page, which is
+ * deeper than a reader scrolls; past it the oldest names fall out and a repeat becomes possible again, which is the
+ * behaviour every page had before this. A cursor that cannot carry the names never becomes an error: an absent or
+ * shorter set simply excludes less.
+ */
+export const FEED_TAIL_SERVED_MAX = 400;
 /** 200 held names, 1,600 characters. When the list is full, a page ends before the next row that it would have to name. */
 export const FEED_TAIL_HELD_MAX = 200;
 const FEED_TAIL_NAMES = new RegExp(`^((?:[0-9a-f]{8}){0,${FEED_TAIL_SERVED_MAX}})(?:-((?:[0-9a-f]{8}){1,${FEED_TAIL_HELD_MAX}}))?$`);
