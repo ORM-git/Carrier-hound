@@ -7,13 +7,19 @@ import {
   countryEqualityApplies,
   countryEqualityOnly,
   countryFilter,
+  EXPLICIT_COUNTRY_REMOTE_ARM,
   explicitCountryConstraint,
+  explicitCountryExclusion,
   getCountryFilterClause,
   savedCountriesOrClause,
   savedCountriesSplitArms,
 } from "@/lib/countries";
 
 const REMOTE_ANYWHERE = "XX";
+// Main, 29 Dec 2026, on the owner's 9 Dec rule: a remote job matches every country search, whether it names no
+// country (XX) or states its employer's one. The pick's clause carries this arm in both forms, and every pin below
+// moved with it - the arm is a decision, not drift.
+const REMOTE_ARM = EXPLICIT_COUNTRY_REMOTE_ARM;
 
 const REMOTE =
   "remote.eq.true,remote_scope.eq.worldwide,remote_eligibility.eq.worldwide,location.ilike.%remote%,location.ilike.%worldwide%";
@@ -22,14 +28,14 @@ const REMOTE_BOOLEAN = "remote.eq.true,remote_scope.eq.worldwide,remote_eligibil
 describe("countryFilter", () => {
   it("keeps today's OR clause when the rule is off", () => {
     const f = countryFilter("IN", false);
-    expect(f).toEqual({ kind: "or", expr: getCountryFilterClause("IN") });
+    expect(f).toEqual({ kind: "or", expr: `${getCountryFilterClause("IN")},${REMOTE_ARM}` });
     if (f.kind === "or") expect(f.expr).toContain("location.ilike.%India%");
   });
 
-  it("with the rule on: the picked country, or no country at all, and no location text", () => {
-    expect(countryFilter("IN", true)).toEqual({ kind: "or", expr: `country_code.in.(IN,${REMOTE_ANYWHERE})` });
-    expect(countryFilter("in", true)).toEqual({ kind: "or", expr: `country_code.in.(IN,${REMOTE_ANYWHERE})` });
-    expect(countryFilter("  ae  ", true)).toEqual({ kind: "or", expr: `country_code.in.(AE,${REMOTE_ANYWHERE})` });
+  it("with the rule on: the picked country, or no country at all, or a remote row that states a country", () => {
+    expect(countryFilter("IN", true)).toEqual({ kind: "or", expr: `country_code.in.(IN,${REMOTE_ANYWHERE}),${REMOTE_ARM}` });
+    expect(countryFilter("in", true)).toEqual({ kind: "or", expr: `country_code.in.(IN,${REMOTE_ANYWHERE}),${REMOTE_ARM}` });
+    expect(countryFilter("  ae  ", true)).toEqual({ kind: "or", expr: `country_code.in.(AE,${REMOTE_ANYWHERE}),${REMOTE_ARM}` });
     const on = countryFilter("IN", true);
     if (on.kind === "or") {
       expect(on.expr).not.toContain("ilike");
@@ -97,21 +103,21 @@ describe("explicitCountryConstraint (recommended, picked country)", () => {
   it("multi-code pick with the rule on: in-list plus no country", () => {
     expect(explicitCountryConstraint(["IN", "AE"], "India", true)).toEqual({
       kind: "or",
-      expr: `country_code.in.(IN,AE,${REMOTE_ANYWHERE})`,
+      expr: `country_code.in.(IN,AE,${REMOTE_ANYWHERE}),${REMOTE_ARM}`,
     });
   });
 
   it("single-code pick with the rule on is the same shape", () => {
     expect(explicitCountryConstraint(["IN"], "India", true)).toEqual({
       kind: "or",
-      expr: `country_code.in.(IN,${REMOTE_ANYWHERE})`,
+      expr: `country_code.in.(IN,${REMOTE_ANYWHERE}),${REMOTE_ARM}`,
     });
   });
 
   it("rule off is the historical OR over every code", () => {
     expect(explicitCountryConstraint(["IN", "GB"], "India", false)).toEqual({
       kind: "or",
-      expr: `${getCountryFilterClause("IN")},${getCountryFilterClause("GB")}`,
+      expr: `${getCountryFilterClause("IN")},${getCountryFilterClause("GB")},${REMOTE_ARM}`,
     });
   });
 
@@ -147,21 +153,28 @@ describe("COUNTRY_EQUALITY_SAFE_CODES", () => {
   it("with the rule on, every safe country is the equality in-list and no location text", () => {
     for (const code of COUNTRY_EQUALITY_SAFE_CODES) {
       const f = countryFilter(code, true);
-      expect(f).toEqual({ kind: "or", expr: `country_code.in.(${code},${REMOTE_ANYWHERE})` });
+      expect(f).toEqual({ kind: "or", expr: `country_code.in.(${code},${REMOTE_ANYWHERE}),${REMOTE_ARM}` });
       if (f.kind === "or") expect(f.expr).not.toContain("ilike");
       expect(countryFilter(code.toLowerCase(), true)).toEqual(f);
     }
   });
 
-  it("with the rule on, a country outside the set keeps today's clause byte for byte", () => {
+  it("with the rule on, a country outside the set keeps the historical country clause and gains the same remote arm", () => {
+    // The location-text half is unchanged, byte for byte. The remote arm is appended to it too: the owner's rule is
+    // about the ROW, not about which clause shape the picked country happens to use, so a GB search admits a remote
+    // row that states the US for the same reason an IN search does.
     for (const code of ["GB", "AU", "DE", "CA", "SG", "MX", "GE"]) {
-      expect(countryFilter(code, true)).toEqual({ kind: "or", expr: getCountryFilterClause(code) });
+      expect(countryFilter(code, true)).toEqual({ kind: "or", expr: `${getCountryFilterClause(code)},${REMOTE_ARM}` });
     }
   });
 
-  it("with the rule off, nothing changes for any country", () => {
+  it("with the rule off, the country half is unchanged for every country and only the remote arm is new", () => {
+    // This pin used to read "nothing changes for any country". The flag decides the country half - equality in-list
+    // when it applies, location text when it does not - and that half is still byte for byte. What changed for every
+    // country, flag or no flag, is the remote arm (29 Dec decision), which is why the expectation is the historical
+    // clause plus the arm rather than the historical clause alone.
     for (const code of [...COUNTRY_EQUALITY_SAFE_CODES, "GB", "AU"]) {
-      expect(countryFilter(code, false)).toEqual({ kind: "or", expr: getCountryFilterClause(code) });
+      expect(countryFilter(code, false)).toEqual({ kind: "or", expr: `${getCountryFilterClause(code)},${REMOTE_ARM}` });
     }
   });
 
@@ -189,11 +202,94 @@ describe("COUNTRY_EQUALITY_SAFE_CODES", () => {
   it("an explicit pick follows the same rule", () => {
     expect(explicitCountryConstraint(["US", "AE"], "United States", true)).toEqual({
       kind: "or",
-      expr: `country_code.in.(US,AE,${REMOTE_ANYWHERE})`,
+      expr: `country_code.in.(US,AE,${REMOTE_ANYWHERE}),${REMOTE_ARM}`,
     });
     expect(explicitCountryConstraint(["GB"], "United Kingdom", true)).toEqual({
       kind: "or",
-      expr: getCountryFilterClause("GB"),
+      expr: `${getCountryFilterClause("GB")},${REMOTE_ARM}`,
     });
+  });
+});
+
+/**
+ * The remote arm (29 Dec 2026). The owner's 9 Dec rule is about ABSENCE: a remote job that names no country is
+ * remote anywhere and shows in every country search. The sentinel codes and a NULL country_code are both that
+ * absence, and both were being dropped by the pick's clause - the sentinel codes only because they are in the
+ * in-list, the nulls not at all - while the JS eligibility authority admitted them. A remote row that asserts a
+ * real country is a different shape and stays out until the owner says otherwise.
+ */
+describe("the remote arm of a country pick", () => {
+  /** The three shapes this card turns on, evaluated against the clause the route actually sends. */
+  const splitTop = (expr: string): string[] => {
+    const parts: string[] = [];
+    let depth = 0;
+    let cur = "";
+    for (const ch of expr) {
+      if (ch === "(") depth++;
+      if (ch === ")") depth--;
+      if (ch === "," && depth === 0) {
+        parts.push(cur);
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur) parts.push(cur);
+    return parts;
+  };
+  const rowMatches = (row: Record<string, any>, clause: string): boolean => {
+    const c = clause.trim();
+    const list = splitTop(c);
+    if (list.length > 1) return list.some((part) => rowMatches(row, part));
+    if (c.startsWith("and(")) return splitTop(c.slice(4, -1)).every((part) => rowMatches(row, part));
+    if (c.startsWith("or(")) return splitTop(c.slice(3, -1)).some((part) => rowMatches(row, part));
+    const inList = /^([a-z0-9_]+)\.in\.\((.*)\)$/i.exec(c);
+    if (inList) return inList[2].split(",").map((v) => v.trim()).includes(String(row[inList[1]] ?? ""));
+    const m = /^([a-z0-9_]+)\.(eq|is)\.(.*)$/i.exec(c);
+    if (!m) throw new Error(`cannot evaluate clause: ${c}`);
+    if (m[2].toLowerCase() === "eq") return String(row[m[1]] ?? "") === m[3];
+    return m[3] === "null" ? row[m[1]] === null || row[m[1]] === undefined : String(row[m[1]]) === m[3];
+  };
+  const indiaClause = () => {
+    const picked = explicitCountryConstraint(["IN"], "India", true);
+    return picked.kind === "or" ? picked.expr : "";
+  };
+
+  it("pins the exact clause: the country half, then the arm for a remote row that names no country", () => {
+    expect(indiaClause()).toBe(
+      `country_code.in.(IN,${REMOTE_ANYWHERE}),and(remote.eq.true,or(country_code.is.null,country_code.in.(XX,UNKNOWN,ALL,WW)))`
+    );
+    expect(indiaClause()).toBe(`country_code.in.(IN,${REMOTE_ANYWHERE}),${REMOTE_ARM}`);
+  });
+
+  it("admits a remote row with no country at all - the case the authority already allowed and the clause dropped", () => {
+    // The defect: isJobEligible's step 3 admits a remote row with no known country, but the pick's clause matched
+    // only the sentinel CODES, so a bare "Remote" row stored with a NULL country_code never reached the authority.
+    expect(rowMatches({ country_code: null, remote: true }, indiaClause())).toBe(true);
+    expect(rowMatches({ country_code: "UNKNOWN", remote: true }, indiaClause())).toBe(true);
+    expect(rowMatches({ country_code: "XX", remote: true }, indiaClause())).toBe(true);
+  });
+
+  it("keeps a remote row that asserts a real foreign country OUT, which is the boundary of the rule", () => {
+    // A remote row that says DE is a Germany row on its face. The sentinel rule is about rows that name no country,
+    // and widening this needs the owner's sign-off and a measurement, not an inference from the sentinel.
+    expect(rowMatches({ country_code: "DE", remote: true }, indiaClause())).toBe(false);
+    expect(rowMatches({ country_code: "US", remote: true }, indiaClause())).toBe(false);
+  });
+
+  it("admits nothing extra on site: the arm is remote-only", () => {
+    expect(rowMatches({ country_code: null, remote: false }, indiaClause())).toBe(false);
+    expect(rowMatches({ country_code: "DE", remote: false }, indiaClause())).toBe(false);
+    expect(rowMatches({ country_code: "IN", remote: false }, indiaClause())).toBe(true);
+  });
+
+  it("the complement negates the country half only, never the arm", () => {
+    // The other-countries rung ANDs this onto a read that already requires remote. If the arm were negated here, the
+    // rung would ask for `remote = true AND NOT remote = true` and serve nothing - the trap
+    // savedCountriesCountryExclusion documents for the saved-countries clause.
+    expect(explicitCountryExclusion(["IN"], "India", true)).toBe(`country_code.not.in.(IN,${REMOTE_ANYWHERE})`);
+    const historical = explicitCountryExclusion(["GB"], "United Kingdom", true);
+    expect(historical).not.toBeNull();
+    expect(historical).not.toContain("remote.eq");
   });
 });
