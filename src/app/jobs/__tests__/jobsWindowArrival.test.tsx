@@ -8,7 +8,7 @@
 // masked - and a reader without the mark is untouched.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -179,6 +179,32 @@ describe("a reader the gate served with a category already picked", () => {
     expect(live, "the reader's own list is on screen").toBeGreaterThanOrEqual(0);
     // Either the tour's card is gone from a filtered list, or it is below the reader's own rows - never above them.
     if (tour >= 0) expect(tour, "the tour's open card outranks the reader's pick").toBeGreaterThan(live);
+  });
+
+  it("lets a returning Free reader continue past 60 live Mumbai jobs", { timeout: 20000 }, async () => {
+    setCookie("cm_demo_window", "1");
+    setCookie("cm_demo_category", "engineering");
+    localStorage.setItem("cm.demo.tourDone.v1", "1");
+    window.history.replaceState(null, "", "/jobs?location=Mumbai");
+    stubDemoRoutes();
+    h.transport = async ({ page = 1 }) => ({
+      jobs: Array.from({ length: page === 4 ? 1 : 20 }, (_, i) =>
+        fixtureJob((page - 1) * 20 + i + 1, { location: "Mumbai, India" })),
+      totalCount: 61,
+      hasNextPage: page < 4,
+      nextCursor: page < 4 ? `after-${page}` : null,
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.body.textContent).toContain("Fixture Analyst 60"));
+    expect(h.calls.some(c => c.page === 4)).toBe(false);
+    const more = screen.queryByText("Load More Positions");
+    expect(more).toBeTruthy();
+    fireEvent.click(more!);
+    await waitFor(() => expect(document.body.textContent).toContain("Fixture Analyst 61"));
+    expect(h.calls).toContainEqual(expect.objectContaining({ page: 4, cursor: "after-3", location: "Mumbai" }));
+    expect(screen.queryByText("Load More Positions")).toBeNull();
   });
 
   // The half that keeps the test above honest: without the gate's mark, a signed-in unpaid reader is exactly where they

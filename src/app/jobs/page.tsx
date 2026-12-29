@@ -3685,13 +3685,11 @@ function JobsPageInner() {
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
-  // The demo has its own tail (demo-corpus-tail) and its own endpoint. The feed's tail is hidden for the whole demo
-  // funnel: measured live on 81668d3a, signed out, /demo?category=sales, "Load More Positions" was the only
-  // control on the page, called /api/jobs/recommended, got 25 rows back and appended none of them - a dead button with a
-  // "Loading more jobs..." line under it. Two controls that do different things at the bottom of one list is a bug
-  // waiting to be reported again, so the demo shows only the tail that works.
+  // The tour paginates demoFeed.rows itself. After pricing the list uses liveJobs
+  // even though the demo flag is still set, so it needs the live feed control.
   const showLoadMoreTail =
-    !demo && canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused);
+    (!demo || demoPhase === "post_pricing") && canLoadMore &&
+    (displayedJobs.length > 0 || loadMoreError || autoLoadPaused);
   // Seconds left of the wait a rate limit asked for; 0 for every other failure, and for a wait that has passed.
   const feedRetryWaitSeconds = useSecondsUntil(feedRetryAtMs);
   // A continuation that can still produce content is in flight while the column is still empty: a client-side
