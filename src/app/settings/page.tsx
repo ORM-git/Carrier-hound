@@ -477,9 +477,9 @@ function SettingsPageInner() {
               <span className="text-xs font-semibold text-[#636E93] block">
                 Signed-in Account
               </span>
-              <div className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-                <span>{user.email || "Authenticated User"}</span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <div className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                <span className="truncate min-w-0">{user.email || "Authenticated User"}</span>
+                <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                   Verified
                 </span>
               </div>
@@ -611,7 +611,7 @@ function SettingsPageInner() {
                 <button
                   type="button"
                   onClick={handleAddRole}
-                  className="h-11 px-4 bg-[#E8EEFE] hover:bg-[#DCE5FF] text-[#1C41BA] text-sm font-semibold rounded-full transition cursor-pointer"
+                  className="h-11 px-4 shrink-0 whitespace-nowrap bg-[#E8EEFE] hover:bg-[#DCE5FF] text-[#1C41BA] text-sm font-semibold rounded-full transition cursor-pointer"
                 >
                   + Add
                 </button>

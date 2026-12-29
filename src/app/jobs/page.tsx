@@ -5076,7 +5076,7 @@ function JobsPageInner() {
         <main
           id="main-content"
           data-testid="jobs-main-content"
-          className={`flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 space-y-3 pb-4 md:pb-32 lg:pb-12 ${isListView ? "lg:grid lg:grid-cols-[minmax(0,1fr)_316px] lg:grid-rows-[auto_1fr] lg:gap-x-8 lg:items-start lg:max-w-none" : ""}`}
+          className={`flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 space-y-3 pb-4 md:pb-32 lg:pb-12 ${isListView ? "xl:grid xl:grid-cols-[minmax(0,1fr)_316px] xl:grid-rows-[auto_1fr] xl:gap-x-8 xl:items-start xl:max-w-none" : ""}`}
         >
           {detailLoading || awaitingPlanTap || Boolean(selectedJob && planUnknown) ? (
             <div data-testid="job-detail-skeleton" className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto space-y-4 animate-pulse">
@@ -5341,7 +5341,7 @@ function JobsPageInner() {
               </div>
 
               {/* Jobs List Feed & Right Rail (Main Column ~1240px, Right Rail ~316px, Gap 32px on Desktop) */}
-              <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
+              <div className="flex flex-col xl:flex-row gap-8 items-start w-full min-w-0 xl:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
                   {bootstrapSlow && (
@@ -5900,7 +5900,7 @@ function JobsPageInner() {
               <aside
                 aria-label="Listing summary"
                 data-testid="jobs-right-panel"
-                className="hidden lg:block lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:self-stretch bg-white border-l border-[#E2E8F0] lg:-mr-8 lg:!-mt-4 lg:-mb-12 lg:min-h-[calc(100vh-56px)]"
+                className="hidden xl:block xl:col-start-2 xl:row-start-1 xl:row-span-2 xl:self-stretch bg-white border-l border-[#E2E8F0] xl:-mr-8 xl:!-mt-4 xl:-mb-12 xl:min-h-[calc(100vh-56px)]"
               >
                 <div className="sticky top-14 p-4 space-y-3 max-h-[calc(100vh-56px)] overflow-y-auto">
                   {/* User Profile & Subscription Card (signed-in only) */}

@@ -186,7 +186,7 @@ export default function JobFilterBar({
       aria-label={ariaLabel}
       {...(tourAnchor ? { "data-tour": "tour-filters" } : {})}
       title={`${label} is a Pro feature`}
-      className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-pointer hover:bg-[#F1F5F9] active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+      className="h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-pointer hover:bg-[#F1F5F9] active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
     >
       <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
       <span className="whitespace-nowrap">{label}</span>
@@ -440,7 +440,7 @@ export default function JobFilterBar({
                 aria-label={`Location filter: ${shown.countryCode ? `Country: ${shown.countryCode}` : (filters.location || "All")}`}
                 data-saved-preference={isSaved("countryCode") ? "true" : undefined}
                 title={isSaved("countryCode") ? savedTitle : undefined}
-                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                   filters.location || shown.countryCode
                     ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("countryCode") ? "border-dashed" : ""}`
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -558,7 +558,7 @@ export default function JobFilterBar({
                 onClick={() => handleOpenPopover("role")}
                 aria-expanded={activePopover === "role"}
                 aria-label={`Job category filter: ${appliedCategoryLabel || "All"}`}
-                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                   appliedCategoryLabel
                     ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -666,7 +666,7 @@ export default function JobFilterBar({
                 onClick={() => handleOpenPopover("level")}
                 aria-expanded={activePopover === "level"}
                 aria-label={`Level filter: ${filters.level || "All"}`}
-                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                   filters.level
                     ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -758,7 +758,7 @@ export default function JobFilterBar({
                 aria-label={`Job type filter: ${shown.jobType || "All"}`}
                 data-saved-preference={isSaved("jobType") ? "true" : undefined}
                 title={isSaved("jobType") ? savedTitle : undefined}
-                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                   shown.jobType
                     ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("jobType") ? "border-dashed" : ""}`
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -846,7 +846,7 @@ export default function JobFilterBar({
               onClick={() => handleOpenPopover("sort")}
               aria-expanded={activePopover === "sort"}
               aria-label={`Sort by: ${sortTriggerLabel}`}
-              className="h-8 px-2 lg:px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 hover:bg-[#F8FAFC] cursor-pointer shadow-2xs shrink-0 whitespace-nowrap"
+              className="h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 hover:bg-[#F8FAFC] cursor-pointer shadow-2xs shrink-0 whitespace-nowrap"
             >
               <ArrowUpDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               <span className="truncate max-w-[90px] sm:max-w-[130px]">{sortTriggerLabel}</span>
@@ -916,7 +916,7 @@ export default function JobFilterBar({
               aria-label={`Work model filter: ${shown.workModel || "All"}`}
                 data-saved-preference={isSaved("workModel") ? "true" : undefined}
                 title={isSaved("workModel") ? savedTitle : undefined}
-              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 shown.workModel
                   ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("workModel") ? "border-dashed" : ""}`
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -1007,7 +1007,7 @@ export default function JobFilterBar({
               aria-label={`Date posted filter: ${shown.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, shown.datePosted) : "Any time"}`}
               data-saved-preference={isSaved("datePosted") ? "true" : undefined}
               title={isSaved("datePosted") ? savedAppliedTitle : undefined}
-              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 shown.datePosted && shown.datePosted !== "all"
                   ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("datePosted") ? "border-dashed" : ""}`
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -1095,7 +1095,7 @@ export default function JobFilterBar({
               onClick={() => handleOpenPopover("experience")}
               aria-expanded={activePopover === "experience"}
               aria-label={`Experience filter: ${filters.experience || "All"}`}
-              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.experience && filters.experience !== "all"
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -1170,7 +1170,7 @@ export default function JobFilterBar({
               onClick={() => handleOpenPopover("salaryMin")}
               aria-expanded={activePopover === "salaryMin"}
               aria-label={`Min Salary filter: ${filters.salaryMin ? salaryFloorLabel(filters.salaryMin, salaryCurrency).replace("/year", "") : "All"}`}
-              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.salaryMin
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -1267,7 +1267,7 @@ export default function JobFilterBar({
               onClick={() => handleOpenPopover("sourceType")}
               aria-expanded={activePopover === "sourceType"}
               aria-label={`Source filter: ${filters.sourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, filters.sourceType) : "All"}`}
-              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.sourceType && filters.sourceType !== "all"
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
@@ -1348,7 +1348,7 @@ export default function JobFilterBar({
                 disabled
                 aria-label="Company filter: Pro feature"
                 title="Company filter is a Pro feature"
-                className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-not-allowed"
+                className="h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-not-allowed"
               >
                 <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
                 <span className="whitespace-nowrap">Company</span>
@@ -1362,7 +1362,7 @@ export default function JobFilterBar({
               onClick={() => handleOpenPopover("company")}
               aria-expanded={activePopover === "company"}
               aria-label={`Company filter: ${filters.company || "All"}`}
-              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 relative before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[6px] [@media(pointer:coarse)]:before:-inset-x-1 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.company && filters.company !== "all"
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
