@@ -1,5 +1,6 @@
 "use client";
 
+import { CANONICAL_CATEGORIES, resolveCategorySlug } from "@/lib/taxonomy";
 import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { isTextFieldEventTarget } from "@/lib/dom/closestEventTarget";
@@ -260,30 +261,23 @@ function getTagColorClass(text: string): string {
   return TINTS[index];
 }
 
-/**
- * The card's one label, from the taxonomy, or nothing at all.
- *
- * Owner, 24 Dec 2026: "accuracy badhaoo ek dam" - and the card he photographed said "QA Testing" on a regulatory
- * affairs role in a Healthcare feed. The label came from `job.category`, the legacy 23-value column, split on `·` or
- * `,` and title-cased, so every card on the site carried a classifier label that had been replaced.
- *
- * This reads the row's taxonomy SECTION instead, which is what the taxonomy actually files the job under. It never
- * falls back to `category`: a row with no section prints no label, because a missing label reads as "not known" and a
- * wrong one reads as a fact.
- *
- * The chain is section -> taxonomy category -> nothing. Both are taxonomy values, so both are accurate; the category is
- * the coarser one and it lifts the labelled share from 54.4% to 66.8% (SQL lane, 24 Dec). The remaining third is
- * genuinely unclassified and prints no label.
- *
- * The pill is NOT a fallback even though the taxonomy has one: `job_function_pill` is not a column on `jobs` (it is a
- * per-title row in `public.job_function_pill_map`) and a feed read does not join it.
- *
- * The second argument is `job.jobFunctionCategory` - the TAXONOMY column. Never `job.category`, which is the legacy
- * 23-value classifier and is the bug this replaced.
- */
-function getCardLabelPills(section?: string | null, taxonomyCategory?: string | null): string[] {
+// A legacy category once put "QA Testing" on a Healthcare card. Only a rules classification
+// can give a sectionless card a more specific label than its job-function category.
+function getCardLabelPills(
+  section?: string | null,
+  taxonomyCategory?: string | null,
+  category?: string | null,
+  categorySource?: string | null,
+): string[] {
   const pick = (v?: string | null) => (typeof v === "string" ? v.trim() : "");
-  const label = pick(section) || pick(taxonomyCategory);
+  const sectionLabel = pick(section);
+  if (sectionLabel) return [sectionLabel];
+  if (categorySource === "rules" && category && category !== "other") {
+    const slug = resolveCategorySlug(category);
+    const name = CANONICAL_CATEGORIES.find((c) => c.slug === slug)?.name;
+    if (name) return [name];
+  }
+  const label = pick(taxonomyCategory);
   return label ? [label] : [];
 }
 
@@ -5612,7 +5606,7 @@ function JobsPageInner() {
                         // at once (row 10). isEarlyApplicant bounds the age itself.
                         const isRecent = Boolean(isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
-                        const companyPills = getCardLabelPills(job.jobFunctionSection, job.jobFunctionCategory);
+                        const companyPills = getCardLabelPills(job.jobFunctionSection, job.jobFunctionCategory, job.category, job.categorySource);
 
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the
