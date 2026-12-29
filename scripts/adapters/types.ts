@@ -77,6 +77,17 @@ export interface FetchContext {
    */
   partialListing?: boolean;
   /**
+   * Set by an adapter that read the whole listing but only part of the bodies (29 Dec 2026).
+   *
+   * The two are different questions and one flag answered both. Rippling's v1 fallback returns every posting on the
+   * board and fills a body for a subset of them (the 24h reuse window, the cap, the deadline). Declaring that a
+   * partial *listing* blocked expiry - correctly - but it also blocked the board's `job_board_seen` row, which is a
+   * liveness stamp and not a removal decision. 495 rippling boards were read in seven days and not one was stamped,
+   * so their jobs expired on their dates after a clean read. This flag carries the body subset; `partialListing`
+   * keeps its meaning and still blocks expiry.
+   */
+  partialBodies?: boolean;
+  /**
    * Read this board from a saved position, at most `pageBudget` listing pages this visit (26 Dec 2026). Absent: the
    * adapter reads the whole listing as it always has. Only adapters that declare supportsCursor read it.
    */
