@@ -93,7 +93,6 @@ export default function GuideHeader({ minimal = false }: { minimal?: boolean } =
 
   const isJobsActive = pathname === "/jobs" || Boolean(pathname?.startsWith("/job-search"));
   const isPricingActive = pathname === "/pricing";
-  const isRadarActive = pathname === "/radar";
   const isApplicationsActive = pathname === "/applications" || pathname === "/tracker";
 
   const navLinkClass = (active: boolean) =>
