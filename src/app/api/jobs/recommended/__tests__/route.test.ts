@@ -9,6 +9,7 @@ import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { readFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { lateWriteStats } from "@/lib/jobs/latePoolCacheWrite";
 import { parseRankedFeedCursor } from "@/lib/pagination/rankedFeedCursor";
 import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
 
@@ -7021,19 +7022,26 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   const TOKEN = "tok-poolcache-pro";
   const USER_ID = "u_poolcache_pro";
   let store: Map<string, Response>;
-  let puts: string[];
-  // Scoped to the pool entry. A signed-in request now legitimately writes a second entry - the per-reader answers the
-  // deadline path scores from - so "this request wrote nothing anywhere" stopped being true, and it was never what
+  // ONE array for the whole describe, never reassigned (30 Dec 2026). A late write is scheduled after the response and
+  // can land after the cell that caused it has ended; when `puts` was reassigned per cell, that write appended to the
+  // NEXT cell's array and made cells red at heads that changed nothing in their file. Each cell now takes a watermark
+  // and reads only what landed after it, so a straggler lands in the same array and no cell can count it.
+  let puts: string[] = [];
+  let since = 0;
+  // Scoped to this cell's pool entries. A signed-in request legitimately writes a second entry - the per-reader answers
+  // the deadline path scores from - so "this request wrote nothing anywhere" stopped being true, and it was never what
   // these tests are about. What they are about is the POOL cache: no degraded answer is stored there, a hit changes no
   // row, and an empty pool writes no entry.
-  const poolPuts = () => puts.filter((u) => u.includes("feedpool"));
+  const poolPuts = () => puts.slice(since).filter((u) => u.includes("feedpool"));
 
   // Only the cells that need the excluded-skills filter on set it; this keeps a failing cell from leaking it onward.
   afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_KEYS; });
 
   beforeEach(() => {
     store = new Map();
-    puts = [];
+    // The watermark, not a fresh array: `puts` keeps everything the describe has ever written, so a write scheduled by
+    // the previous cell appends here and is simply not in this cell's slice.
+    since = puts.length;
     (globalThis as any).caches = {
       default: {
         match: async (req: Request) => {
@@ -7326,9 +7334,11 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     const pageOneIds: string[] = JSON.parse(await (await store.get(pageOneEntry!)!).text()).map((r: any) => r.id);
     expect(pageOneIds.length).toBeGreaterThan(25);
 
-    // Cold cache, so the cursor request has to read the pool itself rather than hit the entry above.
+    // Cold cache, so the cursor request has to read the pool itself rather than hit the entry above. The watermark
+    // moves with the clear: `puts` is never truncated, so this cell's second half counts only what the cursor request
+    // writes.
     store.clear();
-    puts.length = 0;
+    since = puts.length;
     const before = state.reads.length;
     const second = await recommendedRoute(
       req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=${encodeURIComponent(firstBody.nextCursor)}`, TOKEN)
@@ -7403,41 +7413,87 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   it("a request whose answer was the deadline page writes nothing, even after the abandoned handler finishes", async () => {
     // Owner, 14 Dec: a degraded answer must never populate a cache that healthy readers are served from.
     // withResponseDeadline detaches the losing branch rather than cancelling it, so the handler that lost the race
-    // keeps running; without the guard it reached this write up to a minute later. The first jobs read is delayed
-    // 1.5s against a 500ms deadline, so the answer is the deadline page at ~0.5s and the read resolves at ~1.5s. The
-    // test then waits 2s after the response: half a second past the earliest moment the abandoned handler could reach
-    // the write, which is enough for it to have written if the guard were missing (measured: it wrote within 2s).
+    // keeps running; without the guard it reached this write up to a minute later. The stalled cache read is held at a
+    // gate this cell opens itself, against a 500ms deadline, so the answer is the deadline page and the moment the
+    // abandoned handler walks on is the cell's to choose rather than the runner's.
     process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "500";
     const { createClient } = await import("@supabase/supabase-js");
     const db: any = (createClient as any)();
     (globalThis as any).__mockSupabaseClient = { ...db, from: (table: string) => db.from(table) };
     // The stall is the CACHE read, not the jobs read (21 Dec, the clamp): the query budget now expires before the
     // deadline, so a slow jobs query answers pool-timeout and never reaches the deadline page. The cache read is the
-    // one stage outside that budget, and stalling it keeps this cell's meaning exactly - the deadline answers at
-    // ~0.5s, the abandoned handler resumes at ~1.5s and walks on to the write the guard must refuse.
+    // one stage outside that budget, and holding it at a gate keeps this cell's meaning exactly - the deadline answers
+    // while the read is still held, and the abandoned handler resumes only when the cell lets it.
     const recordingCache = (globalThis as any).caches.default;
     let firstMatch = true;
+    // A gate the cell opens itself, rather than a 1500ms timer it hopes has elapsed (30 Dec 2026). The fixed sleep made
+    // this cell's meaning depend on the runner's load: on a busy shard the abandoned handler had not reached the write
+    // when the wait ended, and on an idle one it had, so the same commit could be red or green. The gate makes the
+    // stalled read a handle the cell can release and then wait on, so "the abandoned handler has finished" is a fact
+    // rather than a hope. What keeps that handler out of the next cell's count is the watermark, not a wait: `puts` is
+    // never truncated, and every cell reads only what landed after its own `since`.
+    let releaseMatch: () => void = () => {};
+    const matchGate = new Promise<void>((res) => { releaseMatch = res; });
     (globalThis as any).caches.default = {
       ...recordingCache,
       match: async (r: Request) => {
-        if (firstMatch) { firstMatch = false; await new Promise((res) => setTimeout(res, 1500)); }
+        if (firstMatch) { firstMatch = false; await matchGate; }
         return recordingCache.match(r);
       },
     };
     try {
+      const schedulesBefore = lateWriteStats.schedules;
+      const distinctReadsBefore = lateWriteStats.distinctReads;
       const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       const body = await res.json();
       expect(body.degraded).toBe("deadline-fallback");
+      // The counters are waited for, not sampled. The scheduling site is only reached once the abandoned handler
+      // resumes, so read at the response they are both zero and the cell goes red for being early rather than for the
+      // product being wrong (measured: schedules=0 at the response, schedules=1 distinctReads=1 puts=1 once the handler
+      // runs). The wait is bounded and then the assertion runs on the real number, so a genuine zero still fails here -
+      // it does not hang, and it does not quietly pass.
+      // ONE deadline for both waits, not one each (30 Dec 2026). Two 10s waits inside a 30s cell reached the cell's own
+      // timeout on a loaded shard without anything in the code being wrong - and a cell whose failure mode is "the test
+      // framework killed me" says nothing about the product. Once the gate opens the schedule is taken synchronously at
+      // route.ts:3026 and the put follows the in-flight read settling, so neither needs seconds: 6s across both is
+      // generous, and the failure message names the bound so a real zero still reads as a real zero.
+      const settleDeadline = Date.now() + 6000;
+      const waitForAtLeast = async (read: () => number, floor: number) => {
+        while (read() < floor && Date.now() < settleDeadline) await new Promise((r) => setTimeout(r, 25));
+        return read();
+      };
+      // AT LEAST one, not exactly one, and the reason is the guard's failure rather than the duplicate's innocence: with
+      // the guard in, a deadline request scheduled NOTHING at all (measured, 30 Dec) - it fired on the failed read's
+      // promise, so the live retry never scheduled - and zero is worse than any number of writes, because a pool left
+      // cold is paid again by every reader behind a slow answer. A second write under the same key is idempotent by
+      // construction: the key is a hash of the answers (`fnv1aHex(JSON.stringify(answers))`), so the same request cannot
+      // produce a different entry, and a different request cannot overwrite this one.
+      // Release the stalled read, then wait on it: the handler resumes when the gate opens and walks on to the
+      // scheduling site. Everything below waits for the counters rather than sampling them at the response, because at
+      // the response the abandoned handler has not run yet. The 250ms settle from #4232's version is deliberately not
+      // carried over: with the floor at >= 1 a second write is expected and is not a failure, so a wait to see whether
+      // one arrives would decide nothing.
+      releaseMatch();
+      await matchGate;
+      const scheduled = await waitForAtLeast(() => lateWriteStats.schedules - schedulesBefore, 1);
+      expect(scheduled, "a deadline answer scheduled no late pool write at all within 6s of the gate opening").toBeGreaterThanOrEqual(1);
+      // Asserted here rather than cited in the PR body: an unasserted counter is a comment.
+      expect(lateWriteStats.distinctReads - distinctReadsBefore, "no distinct read reached the scheduling site")
+        .toBeGreaterThanOrEqual(1);
       // The deadline page's own answer never becomes an entry. Ruled 30 Dec 2026: the strict read it stood in for does,
-      // because it is the same pool the key names, just after we stopped waiting for it - so the property is exactly
-      // one put, carrying the strict read's rows rather than the page's.
-      await new Promise((r) => setTimeout(r, 2000));
+      // because it is the same pool the key names, just after we stopped waiting for it - so the property is a put
+      // carrying the strict read's rows rather than the page's, and there is at least one of it.
+      const written = await waitForAtLeast(() => poolPuts().length, 1);
       const latePuts = poolPuts();
-      expect(latePuts, "the strict read that landed late is the one write this answer may make").toHaveLength(1);
-      const stored = await store.get(latePuts[0])!.json();
-      expect(Array.isArray(stored) && stored.length > 0, `the late write stored nothing usable: ${JSON.stringify(stored)}`).toBe(true);
-      expect(stored.map((r: any) => String(r.id)), "the deadline page's rows were stored instead of the pool's")
-        .not.toEqual((body.jobs || []).map((j: any) => String(j.id)));
+      expect(written, "the strict read that landed late wrote nothing within 6s of the gate opening").toBeGreaterThanOrEqual(1);
+      // Every key in this cell's put list, not the first: a second write carrying the deadline page's rows is exactly
+      // what this cell exists to catch, and reading only `latePuts[0]` would step over it.
+      for (const key of latePuts) {
+        const stored = await store.get(key)!.json();
+        expect(Array.isArray(stored) && stored.length > 0, `the late write stored nothing usable: ${key}`).toBe(true);
+        expect(stored.map((r: any) => String(r.id)), `the deadline page's rows were stored instead of the pool's: ${key}`)
+          .not.toEqual((body.jobs || []).map((j: any) => String(j.id)));
+      }
     } finally {
       delete (globalThis as any).__mockSupabaseClient;
       delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
@@ -7514,7 +7570,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     // No answers on record: nothing to cache, so the deadline path has nothing to read and no entry appears.
     state.tables.user_preferences = state.tables.user_preferences.filter((r: any) => r.user_id !== USER_ID);
     await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
-    expect(puts.filter((u) => u.includes("feedanswers"))).toHaveLength(0);
+    expect(puts.slice(since).filter((u) => u.includes("feedanswers"))).toHaveLength(0);
 
     // With answers: the entry carries the answers and nothing else - the explicit form of the invariant. The answers
     // cache may never hold a served page, so a degraded ANSWER cannot reach a later request through it.
@@ -7523,7 +7579,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       locations: ["Worldwide / Remote"], employment_types: ["full-time"], categories: [], onboarding_completed: true,
     }];
     await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
-    const answerPuts = puts.filter((u) => u.includes("feedanswers"));
+    const answerPuts = puts.slice(since).filter((u) => u.includes("feedanswers"));
     expect(answerPuts.length).toBeGreaterThan(0);
     const stored = JSON.parse(await (await store.get(answerPuts[0])!).text());
     expect(Array.isArray(stored)).toBe(false);

@@ -32,6 +32,34 @@
  * The rule this follows, for the next person who finds the window and reaches for the guard: if the failure is
  * invisible and bounded, do not buy a contract to remove it.
  */
+/**
+ * The late writes this isolate has scheduled and not yet seen settle, so a test can wait for them.
+ *
+ * Inert outside tests: `NODE_ENV !== "test"` leaves it empty and nothing reads it. It exists because a late write
+ * outlives the response by design, which in a test means it can outlive the cell that caused it and land in the next
+ * cell's bookkeeping - a put appearing in an array that was reset a moment ago. That made two route cells red at a head
+ * that changed nothing in their file, which is worse than a cell that cannot fail: a cell that is wrong only sometimes
+ * teaches people to skip reds.
+ */
+export const pendingLatePoolCacheWrites = new Set<Promise<boolean>>();
+const tracksPending = () => process.env.NODE_ENV === "test";
+
+/**
+ * How many late writes this isolate has scheduled, counted only under test (30 Dec 2026).
+ *
+ * One request must schedule at most one. A request whose pool read is retried can otherwise leave two live promises
+ * pointing at the same key - the retry's and the first one's - and both schedule a write. The writes carry the same key
+ * and the same rows, so it is benign in production, which is the reason to fix it calmly rather than the reason to leave
+ * it. Inert outside tests: the counter never moves and nothing reads it.
+ */
+export const lateWriteStats = { schedules: 0, distinctReads: 0 };
+/**
+ * The last promise the scheduling site handed us. A second, different promise reaching the site in the same isolate is
+ * the retry replacing a failed read - the case where a request-level guard would block the live read and turn a benign
+ * duplicate into no write at all. Counted so that question is answered by a number rather than by a reading.
+ */
+let lastReadScheduled: unknown = null;
+
 export function scheduleLatePoolCacheWrite(opts: {
   /** The pool read that missed the deadline. Its result is the same shape the healthy write reads. */
   inFlight: Promise<any> | null | undefined;
@@ -42,6 +70,13 @@ export function scheduleLatePoolCacheWrite(opts: {
 }): Promise<boolean> {
   const { inFlight, write, waitUntil } = opts;
   if (!inFlight || typeof inFlight.then !== "function") return Promise.resolve(false);
+  // Unconditional: one integer increment on a path that already does a network write, and an env gate made the cell
+  // read a delta of 0 in the worker that runs it (runner, 30 Dec).
+  lateWriteStats.schedules += 1;
+  if (inFlight !== lastReadScheduled) {
+    lastReadScheduled = inFlight;
+    lateWriteStats.distinctReads += 1;
+  }
   const settled = inFlight.then(
     async (result: any): Promise<boolean> => {
       try {
@@ -58,6 +93,10 @@ export function scheduleLatePoolCacheWrite(opts: {
     // A rejected read is not a pool either. This arm exists so the promise this function returns can never reject.
     () => false,
   );
+  if (tracksPending()) {
+    pendingLatePoolCacheWrites.add(settled);
+    void settled.finally(() => { pendingLatePoolCacheWrites.delete(settled); });
+  }
   if (waitUntil) {
     try {
       waitUntil(settled);

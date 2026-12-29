@@ -3016,6 +3016,12 @@ async function getHandler(
     //
     // What this is NOT: it does not make the cold read fast. It keeps one slow cold read from being paid again by every
     // reader who follows it inside the TTL. The read that needs fixing is the pool itself, ranked in Postgres.
+    // No "one per request" guard here, deliberately (30 Dec 2026, measured). A guard was tried and it blocked the LIVE
+    // schedule: the pool read is retried once when the first attempt fails, and the guard fired on the failed read's
+    // promise, so a deadline request scheduled nothing at all - a pool left cold for every reader behind it, which is
+    // worse than the duplicate it was fixing. Two writes for one request carry the same key and the same rows, and the
+    // failed read's schedule cannot write anything anyway: the write is gated on a complete, non-error read. So the
+    // duplicate is benign by construction, and `lateWriteStats` proves it rather than this comment asserting it.
     if (!poolCacheWritten && poolCacheKeyRequest && strictPoolInFlight) {
       void scheduleLatePoolCacheWrite({
         inFlight: strictPoolInFlight,
