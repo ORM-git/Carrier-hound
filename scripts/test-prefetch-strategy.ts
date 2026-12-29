@@ -26,7 +26,8 @@ const PREFETCH_OPTOUT_ALLOWLIST = new Set([
   // The opt-out is conditional (prefetchFor compares href to the current path),
   // never a blanket prefetch={false} on in-app navigation.
   "src/components/shell/AppIconRail.tsx",
-  "src/components/LandingTopArtifact.tsx",
+  // src/components/LandingTopArtifact.tsx was in this list until 29 Dec 2026, when it was deleted as a dead component.
+  // It is out because the file is gone, not because the rule changed: any file that ships must still opt out this way.
   "src/components/CookieNotice.tsx",
   // The drawer's own same-route links moved here when the phone drawer left
   // AppTopBar: the opt-out is the same conditional prefetchFor call, not a blanket one.

@@ -146,3 +146,8 @@ To prevent regressions, `scripts/test-token-generation-guard.ts` executes static
 - **Documentation Verification**: Automatically validates that this audit document exists, details all cataloged sites, and accurately bounds audit claims.
 
 The guard is registered append-only in `scripts/suite-runner.ts` and classified as `offline` in `scripts/lib/test-guard.cjs`.
+
+> **29 Dec 2026:** `src/components/LandingTopArtifact.tsx` and `src/components/LandingFeaturesSection.tsx` were
+> deleted. Nothing imported or rendered either of them; they were the last carriers of the old tailoring copy
+> on the site. References to them below are historical - the measurements they record still stand, the files
+> do not.

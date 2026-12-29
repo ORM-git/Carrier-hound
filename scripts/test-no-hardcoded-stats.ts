@@ -226,11 +226,11 @@ check("Top 10 server routes compute the active corpus with the visibility policy
 
 check("Landing source contains no hardcoded sample jobs (Tenable, 106,000, 141,333) and uses clear sample illustration", () => {
   const landingPath = path.resolve(process.cwd(), "src", "app", "page.tsx");
-  const artifactPath = path.resolve(process.cwd(), "src", "components", "LandingTopArtifact.tsx");
-  const demoPath = fs.existsSync(artifactPath) ? artifactPath : path.resolve(process.cwd(), "src", "components", "LandingInteractiveDemoSection.tsx");
   const landingContent = fs.readFileSync(landingPath, "utf8");
-  const demoContent = fs.readFileSync(demoPath, "utf8");
-  const combined = `${landingContent}\n${demoContent}`;
+  // 29 Dec 2026: this also scanned LandingTopArtifact.tsx (and its fallback LandingInteractiveDemoSection.tsx). Both are
+  // deleted - the artifact was a dead component nothing rendered. The rule is unchanged and still checked against the
+  // live landing page; there is simply no second file to check, and a missing file must not fail the rule.
+  const combined = landingContent;
 
   for (const forbidden of ["Tenable", "106,000", "141,333", "Cribl", "Interface AI", "November 14, 2024"]) {
     assert.strictEqual(
@@ -240,14 +240,11 @@ check("Landing source contains no hardcoded sample jobs (Tenable, 106,000, 141,3
     );
   }
 
-  assert.ok(
-    demoContent.includes("Demo with sample jobs") || demoContent.includes("Illustration - sample data"),
-    "Landing demo must clearly label sample data as illustration"
-  );
-  assert.ok(
-    !demoContent.includes('"Verified Employer"'),
-    "Landing demo must not contain 'Verified Employer'"
-  );
+  // 29 Dec 2026: the two assertions below read `demoContent` - the artifact component's source - and are retired with
+  // it. They required the demo to label its sample data and to avoid a "Verified Employer" string; the component that
+  // carried the demo is deleted and nothing renders a sample-job illustration from this repo any more. The rule they
+  // enforced (a sample must say it is a sample) still applies to any demo that comes back; there is nothing to assert
+  // against today, and asserting against a missing file is how a guard turns into a red that says nothing.
 });
 
 check("LandingJobHubStatsSection renders no fake numbers and hides on empty data", () => {

@@ -152,9 +152,10 @@ async function main() {
   const marketingFiles = [
     "src/app/page.tsx",
     "src/components/Footer.tsx",
-    "src/components/LandingFeaturesSection.tsx",
     "src/components/LandingJobsTickerStrip.tsx",
-    "src/components/LandingTopArtifact.tsx",
+    // LandingFeaturesSection.tsx and LandingTopArtifact.tsx were deleted on 29 Dec 2026 as dead components - nothing
+    // imported or rendered them. They are out of this list because the files are gone, not because the rule changed:
+    // every file that still ships must not point at /early-access.
     "src/components/CategorySelectModal.tsx",
   ];
 

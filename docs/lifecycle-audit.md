@@ -150,3 +150,8 @@ Entries allowlisted in `scripts/test-lifecycle-cleanup.ts` (`LIFECYCLE_ALLOWLIST
 | `src/lib/resume/useCandidateProfile.ts` | `subscribeCandidateProfile(...)` | Returned `unsubscribe()` called in `useEffect` cleanup | CLEAN |
 | `src/lib/salary/fx.ts` | Per-fetch `setTimeout` abort timer | `clearTimeout(timeoutId)` in `finally` | CLEAN |
 | `src/lib/sidebar.ts` | `useSidebarMode` `window.addEventListener(SIDEBAR_EVENT_KEY, "storage")` | `window.removeEventListener` (both) | CLEAN |
+
+> **29 Dec 2026:** `src/components/LandingTopArtifact.tsx` and `src/components/LandingFeaturesSection.tsx` were
+> deleted. Nothing imported or rendered either of them; they were the last carriers of the old tailoring copy
+> on the site. References to them below are historical - the measurements they record still stand, the files
+> do not.

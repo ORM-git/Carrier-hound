@@ -28,3 +28,8 @@ Deliberate strategy (engineering decision, open to owner review):
 `scripts/test-prefetch-strategy.ts` (CI) pins this strategy: no new
 `prefetch={false}` outside the curated allowlist, every curated client-fetch
 origin preconnected, local Inter CSS, class, valid WOFF2 and preload stay wired (including negative controls for missing hints).
+
+> **29 Dec 2026:** `src/components/LandingTopArtifact.tsx` and `src/components/LandingFeaturesSection.tsx` were
+> deleted. Nothing imported or rendered either of them; they were the last carriers of the old tailoring copy
+> on the site. References to them below are historical - the measurements they record still stand, the files
+> do not.

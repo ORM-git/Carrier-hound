@@ -61,3 +61,8 @@ owner decides otherwise.
 Revisit when: the landing freeze lifts, the two artifact images are
 right-sized, or a hero image/video, critical JSON payload, or third-party
 font is added above the fold on any entry page.
+
+> **29 Dec 2026:** `src/components/LandingTopArtifact.tsx` and `src/components/LandingFeaturesSection.tsx` were
+> deleted. Nothing imported or rendered either of them; they were the last carriers of the old tailoring copy
+> on the site. References to them below are historical - the measurements they record still stand, the files
+> do not.
