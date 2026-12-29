@@ -43,6 +43,13 @@ begin
  elsif op = 'gte' then s := format('%I >= %L', col, v #>> '{}');
  elsif op = 'lt' then s := format('%I < %L', col, v #>> '{}');
  elsif op = 'lte' then s := format('%I <= %L', col, v #>> '{}');
+ elsif op = 'in' then
+   -- PostgREST's list form, carried as an array of values (29 Dec 2026). The country clauses emit it - the picked codes
+   -- plus the remote-anywhere sentinel - and the remote arm's no-known-country set emits it too, so the AST has to be
+   -- able to say it. The list is bounded and the column is compared as text, exactly as the scalar ops above do; a NULL
+   -- column matches nothing, which is what `col in (...)` does in Postgres.
+   if jsonb_typeof(f->'vals') <> 'array' or jsonb_array_length(f->'vals') > 64 then raise exception 'filter_value' using errcode='22023'; end if;
+   s := format('%I::text = any(array(select jsonb_array_elements_text(%L::jsonb)))', col, (f->'vals')::text);
  else raise exception 'filter_op' using errcode='22023'; end if;
  if coalesce((f->>'not')::bool,false) then s := 'not (' || s || ')'; end if;  -- PostgREST not.<op>: NULL stays NULL, row excluded
  return s;
