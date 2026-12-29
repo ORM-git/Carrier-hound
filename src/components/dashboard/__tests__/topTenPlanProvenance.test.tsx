@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-// Sibling 4 of issue row 39. TopTenCompatibleJobs passed a bare `isPro` boolean into
-// TailorResumeModal, which treats a boolean prop as a definitive answer. With an unknown plan answer
-// that boolean is false, so the modal rendered "Unlock AI Resume Tailoring" with a /pricing CTA to a
-// paying user. While the answer is not definitive the component now forwards undefined and the modal
-// resolves the plan itself, which renders a skeleton rather than a paywall.
+// Sibling 4 of issue row 39 used to live here: TopTenCompatibleJobs passed a bare `isPro` boolean into
+// TailorResumeModal, which treats a boolean prop as a definitive answer, so a paying user with an unknown plan
+// answer saw "Unlock AI Resume Tailoring" and a /pricing CTA.
+//
+// 29 Dec 2026: the card's two tailoring buttons were removed, so the component can no longer open that modal at all
+// and the forwarding path those cells observed is unreachable. The paywall property itself is asserted in
+// topTenRealChildren.test.tsx, which renders the modal directly. This file now pins the removal.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 const ranked = vi.fn();
 vi.mock("next/link", () => ({ default: ({ href, children, ...p }: any) => <a href={typeof href === "string" ? href : "#"} {...p}>{children}</a> }));
@@ -44,26 +46,22 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-async function openTailor(props: any) {
+async function renderCard(props: any) {
   render(<TopTenCompatibleJobs candidate={{ id: "cand" } as any} {...props} />);
-  await waitFor(() => expect(screen.getByText("AI Resume")).toBeTruthy());
-  fireEvent.click(screen.getByText("AI Resume"));
-  await waitFor(() => expect(screen.getByTestId("dynamic-probe")).toBeTruthy());
+  // The ranked job has to be on screen first, or "no tailoring button" would pass on an empty card.
+  await waitFor(() => expect(screen.getByText("Role fx-1")).toBeTruthy());
 }
 
-describe("the dashboard passes a plan only when it is definitive", () => {
-  it("a non-definitive answer forwards no plan, so the modal resolves it itself", async () => {
-    await openTailor({ isPro: false, isProDefinitive: false });
-    expect(screen.getByTestId("dynamic-probe").getAttribute("data-pro")).toBe("undefined");
-  });
-
-  it("a definitive Free answer still forwards Free", async () => {
-    await openTailor({ isPro: false, isProDefinitive: true });
-    expect(screen.getByTestId("dynamic-probe").getAttribute("data-pro")).toBe("false");
-  });
-
-  it("a definitive Pro answer still forwards Pro", async () => {
-    await openTailor({ isPro: true });
-    expect(screen.getByTestId("dynamic-probe").getAttribute("data-pro")).toBe("true");
+// 29 Dec 2026: the card's "AI Resume" and "Cover Letter" buttons are gone, so this file can no longer open the
+// tailoring modal by clicking one - and the component's isPro forwarding it used to observe is unreachable code now.
+// The plan-provenance cells therefore moved to the property they were really about, which is that a non-definitive
+// plan never renders a paywall; topTenRealChildren.test.tsx holds that assertion by rendering the modal directly.
+// What is pinned here is the removal itself, so a button cannot come back unnoticed.
+describe("the job card offers no AI tailoring entry point", () => {
+  it("a Pro reader with a ranked job gets no AI Resume button, no Cover Letter button, and no tailoring modal", async () => {
+    await renderCard({ isPro: true, isProDefinitive: true });
+    expect(screen.queryByText("AI Resume")).toBeNull();
+    expect(screen.queryByText("Cover Letter")).toBeNull();
+    expect(screen.queryByTestId("dynamic-probe")).toBeNull();
   });
 });

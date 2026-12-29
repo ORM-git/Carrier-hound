@@ -386,7 +386,7 @@ export default function CoverLetterModal({
             <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-white backdrop-blur-xs">
                 <Sparkles className={`w-3 h-3 ${isGeneratingAi ? "animate-spin text-cyan-300" : "text-yellow-300"}`} />
-                {isGeneratingAi ? "Validating evidence..." : "1-Click Tailored Cover Letter"}
+                {isGeneratingAi ? "Validating evidence..." : "Cover Letter"}
               </span>
               {isValidated ? (
                 <span className="text-xs text-blue-200 flex items-center gap-1">

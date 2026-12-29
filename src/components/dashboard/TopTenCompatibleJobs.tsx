@@ -7,8 +7,6 @@ import {
   Building,
   MapPin,
   DollarSign,
-  FileText,
-  FileCheck2,
   ExternalLink,
   ChevronRight,
   ChevronDown,
@@ -17,14 +15,11 @@ import {
   ShieldCheck,
   CheckCircle2,
 } from "lucide-react";
-import dynamic from "next/dynamic";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getLiveJobs, getTopRankedJobsForCandidate, LiveJob } from "@/lib/jobs/service";
 import { computeFitDiagnostics, FitDiagnosticsResult } from "@/lib/matcher/scoring";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 
-const TailorResumeModal = dynamic(() => import("@/components/resume/TailorResumeModal"), { ssr: false });
-const CoverLetterModal = dynamic(() => import("@/components/resume/CoverLetterModal"), { ssr: false });
 import { addApplicationToTracker, getTrackedApplications, removeApplicationFromTracker } from "@/lib/tracker/storage";
 import { phCapture } from "@/lib/analytics/posthog";
 import CompanyLogo from "@/components/CompanyLogo";
@@ -73,8 +68,6 @@ export default function TopTenCompatibleJobs({
   };
 
   // Modals state
-  const [activeTailorJob, setActiveTailorJob] = useState<LiveJob | null>(null);
-  const [activeCoverLetterJob, setActiveCoverLetterJob] = useState<LiveJob | null>(null);
 
   const loadTopJobs = React.useCallback(async () => {
     setLoading(true);
@@ -286,30 +279,14 @@ export default function TopTenCompatibleJobs({
                   </div>
                 </div>
 
-                {/* Right: Per-Job AI Actions */}
+                {/* Right: per-job actions.
+                    Owner, 29 Dec 2026 (via main): AI tailoring and tailored cover letters must appear nowhere on the
+                    site, any page, any plan. Two entry points used to live here - an "AI Resume" button into
+                    TailorResumeModal and a "Cover Letter" button into CoverLetterModal - and they were removed with
+                    the state and render blocks they drove. Do not re-add them, and do not "restore" the modals into
+                    this card: the components still exist and are rendered directly by their own cells, which is the
+                    only place their paywall behaviour is still exercised. */}
                 <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 w-full md:w-auto justify-end">
-                  {/* Action 1: Generate AI Resume for this role */}
-                  <button
-                    type="button"
-                    onClick={() => setActiveTailorJob(job)}
-                    title="Reorder and highlight the skills you told us, matching this role"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition cursor-pointer shadow-2xs"
-                  >
-                    <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>AI Resume</span>
-                  </button>
-
-                  {/* Action 2: Generate Cover Letter */}
-                  <button
-                    type="button"
-                    onClick={() => setActiveCoverLetterJob(job)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer shadow-2xs"
-                    title="Generate a tailored cover letter grounded strictly in the facts you gave us"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Cover Letter</span>
-                  </button>
-
                   {/* Action 3: Bookmark */}
                   <button
                     type="button"
@@ -377,47 +354,6 @@ export default function TopTenCompatibleJobs({
         </div>
       )}
 
-      {/* Modals */}
-      {activeTailorJob && (
-        <TailorResumeModal
-          isPro={isProDefinitive ? isPro : undefined}
-          userId={userId ?? null}
-          open={Boolean(activeTailorJob)}
-          onOpenChange={(open) => !open && setActiveTailorJob(null)}
-          candidate={candidate}
-          job={{
-            id: activeTailorJob.id,
-            title: activeTailorJob.title,
-            company: activeTailorJob.company,
-            location: activeTailorJob.location,
-            category: activeTailorJob.category,
-            skills: activeTailorJob.skills,
-            description: activeTailorJob.description,
-          }}
-          onOpenCoverLetter={() => {
-            const j = activeTailorJob;
-            setActiveTailorJob(null);
-            setActiveCoverLetterJob(j);
-          }}
-        />
-      )}
-
-      {activeCoverLetterJob && (
-        <CoverLetterModal
-          isPro={isPro}
-          userId={userId ?? null}
-          open={Boolean(activeCoverLetterJob)}
-          onOpenChange={(open) => !open && setActiveCoverLetterJob(null)}
-          candidate={candidate}
-          job={{
-            id: activeCoverLetterJob.id,
-            title: activeCoverLetterJob.title,
-            company: activeCoverLetterJob.company,
-            location: activeCoverLetterJob.location,
-            description: activeCoverLetterJob.description,
-          }}
-        />
-      )}
     </div>
   );
 }
