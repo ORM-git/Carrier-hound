@@ -2,8 +2,14 @@
 
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
 import Link from "next/link";
-import { writeVersioned } from "@/lib/storage/versioned";
-import { readCookieConsent } from "@/lib/analytics/cookieConsent";
+import { usePathname } from "next/navigation";
+import {
+  readCookieConsent,
+  readCookieConsentOwner,
+  clearCookieConsent,
+  writeCookieConsentRecord,
+} from "@/lib/analytics/cookieConsent";
+import { readSessionCookieUserId } from "@/lib/auth/cookieSession";
 
 export const COOKIE_CONSENT_KEY = "cm_cookie_notice";
 /** Schema version of the stored consent payload (v0 was the legacy raw "true" string). */
@@ -75,14 +81,21 @@ export default function CookieNotice() {
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
   const noticeRef = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
 
   useEffect(() => {
     setMounted(true);
     try {
+      // Read the session here, at the decision, never at mount: a layout can keep this component
+      // mounted across a sign-in, and a foreign owner's record must not silence the banner.
+      const userId = readSessionCookieUserId(document.cookie);
+      const owner = readCookieConsentOwner();
+      if (owner && userId && owner !== userId) clearCookieConsent();
       const acknowledged = readCookieConsent();
       if (!acknowledged) {
         setVisible(true);
       } else {
+        setVisible(false);
         if (typeof document !== "undefined") {
           document.documentElement.style.setProperty("--cm-cookie-notice-height", "0px");
         }
@@ -90,7 +103,7 @@ export default function CookieNotice() {
     } catch {
       setVisible(false);
     }
-  }, []);
+  }, [pathname]);
 
   // Live measurement of actual banner height
   useEffect(() => {
@@ -121,7 +134,7 @@ export default function CookieNotice() {
 
   const handleDismiss = () => {
     try {
-      writeVersioned(COOKIE_CONSENT_KEY, COOKIE_CONSENT_VERSION, true);
+      writeCookieConsentRecord(true, readSessionCookieUserId(document.cookie));
       if (typeof document !== "undefined") {
         document.documentElement.style.setProperty("--cm-cookie-notice-height", "0px");
       }

@@ -13,29 +13,37 @@
        This mirrors readCookieConsent()/readVersioned() exactly, because a stamp that disagreed with the gate would
        either lose real errors or send unconsented ones: the record is a versioned localStorage envelope {v, data}, a
        version-0 value migrates as raw true/"true", and a record written by a newer build reads as no consent. */
-    function consented() {
+    function consentStamp() {
       try {
         var raw = window.localStorage.getItem(CONSENT_KEY);
-        if (raw === null) return false;
-        var v = 0, data = raw;
+        if (raw === null) return { consent: false, owner: null };
+        var v = 0, data = raw, owner = null;
         try {
           var parsed = JSON.parse(raw);
           if (parsed && typeof parsed === "object" && typeof parsed.v === "number" && "data" in parsed) {
             v = parsed.v; data = parsed.data;
+            owner = typeof parsed.owner === "string" && parsed.owner ? parsed.owner : null;
           } else {
             data = parsed;
           }
         } catch (e) { data = raw; }
-        if (v > 1) return false;
+        if (v > 1) return { consent: false, owner: owner };
         if (v === 0) data = data === true || data === "true";
-        return data === true;
-      } catch (e) { return false; }
+        return { consent: data === true, owner: owner };
+      } catch (e) { return { consent: false, owner: null }; }
+    }
+
+    /* Both stamps come from one read, so a tab changing consent between them cannot misattribute it. */
+    function consented() {
+      return consentStamp().consent;
     }
     function send(entry) {
       // Once the app's own capture has taken over, the early path is done: it owns errors only until the buffer is
       // drained, so a post-load error is not recorded twice (once here, once by installErrorCapture).
       if (window.__cmEarlyErrorStop) return;
-      entry.consent = consented();
+      var stamp = consentStamp();
+      entry.consent = stamp.consent;
+      entry.consentOwner = stamp.owner;
       if (typeof window.__cmEarlyErrorSink === "function") {
         try { window.__cmEarlyErrorSink(entry); return; } catch (e) {}
       }

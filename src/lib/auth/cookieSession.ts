@@ -127,3 +127,10 @@ export function readSessionCookieToken(req: Request): string | null {
   const token = session?.access_token;
   return typeof token === "string" && token.trim() ? token.trim() : null;
 }
+
+/** The signed-in user's id from a Cookie header, or null. Same helpers as the token path above. */
+export function readSessionCookieUserId(cookieHeader: string): string | null {
+  const value = sessionCookieValue(cookieMap(cookieHeader || ""));
+  const id = value ? decodeSession(value)?.user?.id : null;
+  return typeof id === "string" && id ? id : null;
+}
