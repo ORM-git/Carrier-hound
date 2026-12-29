@@ -7164,7 +7164,14 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       // a degraded page too - the cards there still need their bodies (row 334). Re-derived on 3e2db2a3 by running
       // this cell with the hydrate in its new place, not carried over from the previous base. A fourth is a duplicate.
       expect(races).toBe(3);
-      expect(poolPuts()).toHaveLength(0);
+      // Ruled 30 Dec 2026: a read that missed its deadline and then returned real rows is late, not degraded, and the
+      // late write stores it. What must never be stored is the degraded answer's own rows - so a put may exist here,
+      // and if it does it carries the strict pool, not the five rows this page served.
+      const latePuts = poolPuts();
+      if (latePuts.length) {
+        const stored = await store.get(latePuts[0])!.json();
+        expect(stored.length, `the hedged fallback's five rows were stored as the pool: ${JSON.stringify(stored)}`).not.toBe(5);
+      }
       expect((await response.json()).jobs).toHaveLength(5);
     } finally {
       delete (globalThis as any)[hedgeBudgetHook];
@@ -7420,9 +7427,16 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       const body = await res.json();
       expect(body.degraded).toBe("deadline-fallback");
-      expect(poolPuts().length).toBe(0);
+      // The deadline page's own answer never becomes an entry. Ruled 30 Dec 2026: the strict read it stood in for does,
+      // because it is the same pool the key names, just after we stopped waiting for it - so the property is exactly
+      // one put, carrying the strict read's rows rather than the page's.
       await new Promise((r) => setTimeout(r, 2000));
-      expect(poolPuts().length).toBe(0);
+      const latePuts = poolPuts();
+      expect(latePuts, "the strict read that landed late is the one write this answer may make").toHaveLength(1);
+      const stored = await store.get(latePuts[0])!.json();
+      expect(Array.isArray(stored) && stored.length > 0, `the late write stored nothing usable: ${JSON.stringify(stored)}`).toBe(true);
+      expect(stored.map((r: any) => String(r.id)), "the deadline page's rows were stored instead of the pool's")
+        .not.toEqual((body.jobs || []).map((j: any) => String(j.id)));
     } finally {
       delete (globalThis as any).__mockSupabaseClient;
       delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;

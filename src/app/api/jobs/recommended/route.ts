@@ -33,6 +33,7 @@ import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommended
 import { getRedis } from "@/lib/cache/redis";
 import { readFeedPrepool, writeFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
+import { scheduleLatePoolCacheWrite } from "@/lib/jobs/latePoolCacheWrite";
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { omitsEligibilityPrefilter } from "@/lib/jobs/poolEligibilityOmission";
 import { eligibilityIndexedFilter, eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
@@ -479,11 +480,16 @@ async function getHandler(
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
     let cfEnv: Record<string, any> | undefined;
+    // The Workers ExecutionContext, for the one thing it alone can do: hold the isolate open after the response has
+    // gone out. A pool read that misses the deadline can still land, and the cache entry it would fill is the only
+    // thing that stops the next load paying the same four seconds (see the late write below).
+    let cfCtx: { waitUntil?: (p: Promise<unknown>) => void } | null = null;
     try {
       const ctx = getRequestContext();
       if (ctx?.env) {
         cfEnv = ctx.env as Record<string, any>;
       }
+      cfCtx = ((ctx as any)?.ctx as { waitUntil?: (p: Promise<unknown>) => void }) ?? null;
     } catch {}
 
     // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
@@ -2983,10 +2989,39 @@ async function getHandler(
     poolArmsPartial = poolOutcome.kind === "ok" && Boolean((poolOutcome.result as any)?.armsPartial);
     // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard
     // way (a slow request that served one cheap row was cached for the whole TTL and served back seconds later). Every
-    // fallback path below is excluded by these conditions, and a request that took one writes nothing.
-    if (!abandoned.value && poolCacheName && poolCacheState === "miss" && poolOutcome.kind === "ok" && !poolOutcome.result?.error
-      && Array.isArray(poolOutcome.result?.data) && poolOutcome.result.data.length > 0) {
-      await writeEdgePayload(edgeCacheKey(req.url, poolCacheName), poolOutcome.result.data, POOL_CACHE_TTL_SECONDS);
+    // fallback path below is excluded by these conditions.
+    //
+    // "A request that took one writes nothing" was true here until 30 Dec 2026, and it is no longer: a pool read that
+    // missed its deadline and then returned real rows is LATE, not degraded - same query, same rows, just after we
+    // stopped waiting - and the late write below stores it. What stays at zero is anything the fallbacks produced: an
+    // errored read, an empty read, and the cheap or windowed rows a degraded page was served from. The distinction the
+    // next person needs: the late write stores the pool the key names, never the answer the reader was given.
+    // One key object for both writes. A late write and an on-time write have to be indistinguishable to every later
+    // reader, so they cannot be built by two calls that merely happen to agree today.
+    const poolCacheKeyRequest = poolCacheName ? edgeCacheKey(req.url, poolCacheName) : null;
+    // Narrowed once, so the write below reads the row list off a value TS knows is an answer rather than off the union.
+    const healthyPool = poolOutcome.kind === "ok" ? poolOutcome.result : null;
+    const poolCacheWritten = Boolean(!abandoned.value && poolCacheKeyRequest && poolCacheState === "miss" && healthyPool && !healthyPool.error
+      && Array.isArray(healthyPool.data) && healthyPool.data.length > 0);
+    if (poolCacheWritten && poolCacheKeyRequest && healthyPool) {
+      await writeEdgePayload(poolCacheKeyRequest, healthyPool.data, POOL_CACHE_TTL_SECONDS);
+    }
+    // The loop this closes (30 Dec 2026): a pool read that misses the deadline writes nothing, so the reader who missed
+    // it misses again on the next load and pays the same four seconds - while a reader whose read beat the clock writes
+    // once and then hits at 6-13ms for five minutes. Two stable states, and only the first read decides which one.
+    //
+    // The read is not aborted at the deadline: the late-pool wait below re-awaits this same promise and can still serve
+    // it, which is the proof it can still land. So when the healthy write did not happen, the read is left running under
+    // waitUntil and whatever it returns is stored under the same key.
+    //
+    // What this is NOT: it does not make the cold read fast. It keeps one slow cold read from being paid again by every
+    // reader who follows it inside the TTL. The read that needs fixing is the pool itself, ranked in Postgres.
+    if (!poolCacheWritten && poolCacheKeyRequest && strictPoolInFlight) {
+      void scheduleLatePoolCacheWrite({
+        inFlight: strictPoolInFlight,
+        waitUntil: cfCtx?.waitUntil ? cfCtx.waitUntil.bind(cfCtx) : null,
+        write: (rows) => writeEdgePayload(poolCacheKeyRequest, rows, POOL_CACHE_TTL_SECONDS),
+      });
     }
     // Owner, 16 Dec: a row that carries stored scoring inputs is scored from them and never from its text; a row that
     // does not is scored from its text exactly as today. That fallback is PER ROW on purpose - the backfill is running
