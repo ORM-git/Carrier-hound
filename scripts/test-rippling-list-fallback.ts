@@ -125,6 +125,16 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
     "no later board pays a refused request on the challenged host"
   );
 
+  // 29 Dec 2026: the fallback is a fact about the run, not a warning line. A board read this way did not come from
+  // its board API, and nothing that reads the run's record could tell it apart from a board read the normal way.
+  const degradedCtx: any = { report: { pages: [], reportedTotal: null } };
+  resetRipplingListState();
+  await new RipplingAdapter().fetchJobs({ ...src, id: "d", name: "Degraded (Rippling)", target: "degradedco" }, degradedCtx);
+  assert.ok(
+    typeof degradedCtx.degradedRead === "string" && degradedCtx.degradedRead.includes("Cloudflare challenge"),
+    "a v1 read declares itself a degraded read, with the reason"
+  );
+
   // --- a fallback that carries no body must not write rows ---------------------------------------------------------
   // 21 Dec, expo: the v2 list was challenged, the v1 list answered, and the per-posting detail pass produced no body
   // for any of the 15 postings. The adapter returned all 15 and the run wrote 15 rows that can only ever add to the

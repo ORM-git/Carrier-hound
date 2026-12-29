@@ -336,7 +336,11 @@ export class RipplingAdapter implements SourceAdapter {
     //      were actually asked for and every one of them came back without a body. A board whose postings were all
     //      already known is a success with unchanged rows, not a block.
     if (listSource === 'v1') {
-      if (ctx) ctx.partialListing = true;
+      if (ctx) {
+        ctx.partialListing = true;
+        // The same read, said in the terms the run's record can carry: this board did not come from the board API.
+        ctx.degradedRead = 'v1 list (ats.rippling.com answers a Cloudflare challenge on every path, the v2 board API included)';
+      }
       const requested = stats.fetched;
       // A body under the floor is not written - the owner's stub rule - but the posting is still returned. Dropping
       // the row instead is what left it unheartbeated and invisible to the next run's expiry decision.

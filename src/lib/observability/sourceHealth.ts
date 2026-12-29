@@ -1056,6 +1056,94 @@ export interface BlockedBoardsReading {
  * lost none, which is not the same as a row that cannot answer. Null or absent falls through to the JSONB, which is
  * the only source rows written before the migration have, and which stays correct for them.
  */
+// =============================================================================
+// DEGRADED READS (29 Dec 2026): a board that answered through a fallback did answer, and it is not a board read the
+// normal way. Rippling is the case that forced this: ats.rippling.com answers a host-wide Cloudflare challenge to the
+// human pages and to the v2 board API alike, so every rippling board is read from api.rippling.com's v1 list instead.
+// The boards are live and their rows are real, so this is not a failure and must not read as one; it is also not
+// "normal", and until now nothing that reads the run's record could tell the two apart - the only trace was a warning
+// line in the middle of the log, which is where a fact goes to be missed.
+//
+// Same three-state discipline as the blocked reading above: a run that recorded no fallback says `none`, a run that
+// cannot answer says `unknown`, and only a run that recorded one says `degraded`. A row written before this field
+// existed is `unknown`, never `none`.
+// =============================================================================
+
+export interface DegradedRead {
+  /** `<source type>: <what it read instead>`, exactly as the ingest recorded it. */
+  key: string;
+  boards: number;
+}
+
+export interface DegradedReadsReading {
+  status: "degraded" | "none" | "unknown" | "no_data";
+  reads: DegradedRead[];
+  boards: number;
+  asOf: string | null;
+  cycleId: string | null;
+}
+
+/** One run's degraded reads, or null when the row carries no answer at all. */
+export function degradedReadsOfRun(run: IngestRunSnapshot): { reads: DegradedRead[]; boards: number } | null {
+  const coverage = extractRunCoverage(run);
+  if (!coverage || typeof coverage !== "object") return null;
+  const raw = (coverage as Record<string, any>).degraded_reads;
+  if (!raw || typeof raw !== "object") return { reads: [], boards: 0 };
+  const reads: DegradedRead[] = Object.entries(raw)
+    .map(([key, value]) => ({ key, boards: Number(value) || 0 }))
+    .filter((read) => read.boards > 0);
+  return { reads, boards: reads.reduce((total, read) => total + read.boards, 0) };
+}
+
+/**
+ * The newest cycle's degraded reads, summed across its shards.
+ *
+ * A cycle is a completed row plus its siblings within 90 minutes, the same window the blocked reading uses and for the
+ * same reason: `cycle_id` is reused across fires, so grouping by id alone would merge a day of fires.
+ */
+export function evaluateDegradedReads(runs: readonly IngestRunSnapshot[]): DegradedReadsReading {
+  const empty: DegradedReadsReading = { status: "no_data", reads: [], boards: 0, asOf: null, cycleId: null };
+  if (!runs || runs.length === 0) return empty;
+  const stampOf = (run: IngestRunSnapshot): number =>
+    Date.parse(String(run?.finished_at || run?.started_at || "")) || 0;
+  const ordered = [...runs].sort((a, b) => stampOf(b) - stampOf(a));
+  const newest = ordered[0];
+  const newestCoverage = extractRunCoverage(newest);
+  const newestStart = stampOf(newest);
+  const newestCycle = newestCoverage?.cycle_id ? String(newestCoverage.cycle_id) : null;
+  const inCycle = ordered.filter((run) => {
+    if (Math.abs(stampOf(run) - newestStart) > 90 * 60 * 1000) return false;
+    if (!newestCycle) return run === newest;
+    const cov = extractRunCoverage(run);
+    return !!cov?.cycle_id && String(cov.cycle_id) === newestCycle;
+  });
+
+  const merged = new Map<string, number>();
+  let rowsWithAnswer = 0;
+  let rowsWithoutAnswer = 0;
+  for (const run of inCycle) {
+    const reading = degradedReadsOfRun(run);
+    if (!reading) {
+      rowsWithoutAnswer++;
+      continue;
+    }
+    rowsWithAnswer++;
+    for (const read of reading.reads) merged.set(read.key, (merged.get(read.key) ?? 0) + read.boards);
+  }
+  const reads = [...merged.entries()].map(([key, boards]) => ({ key, boards }));
+  const boards = reads.reduce((total, read) => total + read.boards, 0);
+  const base = {
+    reads,
+    boards,
+    asOf: new Date(newestStart).toISOString(),
+    cycleId: newestCycle,
+  };
+  if (boards > 0) return { status: "degraded", ...base };
+  if (rowsWithAnswer > 0) return { status: "none", ...base };
+  // Rows that exist and cannot answer, or no row with a coverage block at all: never reported as "none".
+  return { status: rowsWithoutAnswer > 0 ? "unknown" : "no_data", ...base };
+}
+
 export function blockedBoardsOfRun(run: IngestRunSnapshot): { count: number; boards: BlockedBoard[] } | null {
   const column = run?.blocked_boards;
   if (Array.isArray(column)) {

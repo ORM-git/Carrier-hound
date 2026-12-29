@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { decideSourceHealthGate, annotationError } from "@/lib/observability/sourceHealthGate";
 import {
   evaluateBlockedBoards,
+  evaluateDegradedReads,
+  degradedReadsOfRun,
   evaluateSourceFreshness,
   evaluateSourceHealth,
   type IngestRunSnapshot,
@@ -509,5 +511,58 @@ describe("annotationError", () => {
     expect(annotationError("a\nb")).toBe("::error::a%0Ab");
     expect(annotationError("50% of boards")).toBe("::error::50%25 of boards");
     expect(annotationError("a\rb")).toBe("::error::a%0Db");
+  });
+});
+
+describe("degraded reads: a board read through a fallback is not a board read the normal way (29 Dec 2026)", () => {
+  it("counts the boards a cycle read through a fallback, across its shards", () => {
+    const reading = evaluateDegradedReads([
+      run({
+        started_at: "2026-12-29T02:54:00.000Z",
+        finished_at: "2026-12-29T04:39:00.000Z",
+        per_source_counts: {
+          coverage: {
+            cycle_id: "c-deg",
+            degraded_reads: { "rippling: v1 list (ats.rippling.com answers a Cloudflare challenge)": 49 },
+          },
+        },
+      }),
+      run({
+        started_at: "2026-12-29T02:56:00.000Z",
+        finished_at: "2026-12-29T04:41:00.000Z",
+        per_source_counts: {
+          coverage: {
+            cycle_id: "c-deg",
+            degraded_reads: { "rippling: v1 list (ats.rippling.com answers a Cloudflare challenge)": 12 },
+          },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("degraded");
+    expect(reading.boards).toBe(61);
+    expect(reading.reads[0].key).toContain("rippling");
+    expect(reading.cycleId).toBe("c-deg");
+  });
+
+  it("says none when the cycle answered and recorded no fallback", () => {
+    const reading = evaluateDegradedReads([
+      run({ per_source_counts: { coverage: { cycle_id: "c-none", shard_id: 3 } } }),
+    ]);
+    expect(reading.status).toBe("none");
+    expect(reading.boards).toBe(0);
+  });
+
+  it("says unknown, never none, when the row cannot answer", () => {
+    const reading = evaluateDegradedReads([run({ per_source_counts: { summary: { failed: 0 } } })]);
+    expect(reading.status).toBe("unknown");
+  });
+
+  it("says no_data with no runs at all", () => {
+    expect(evaluateDegradedReads([]).status).toBe("no_data");
+  });
+
+  it("a row with no coverage block is not an answer", () => {
+    expect(degradedReadsOfRun(run({ per_source_counts: { summary: { failed: 0 } } }))).toBeNull();
+    expect(degradedReadsOfRun(run({ per_source_counts: { coverage: {} } }))).toEqual({ reads: [], boards: 0 });
   });
 });
