@@ -664,19 +664,19 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         {/* Owner, 28 Dec 2026 (app chat, verbatim): "preview score ko bhi ese round me rakho and
                                             'upload your resume to see the score' uskoo hata doo uskoo niche dikhaoo jiska blurred
                                             he". So the preview number sits in the same round badge a real score uses - the same
-                                            ring, the same size, the same lime arc - the PREVIEW SCORE label keeps its place under
-                                            it exactly as a real verdict does, and his line moves out of the badge to sit below
-                                            it on the card. Nothing new is drawn: the ring is the card's own component, and the
-                                            phone list already put its preview in it. */}
+                                            ring, the same size, the same lime arc - and the PREVIEW SCORE label keeps its place
+                                            under it exactly as a real verdict does. Nothing new is drawn: the ring is the card's
+                                            own component, and the phone list already put its preview in it.
+
+                                            Owner, 29 Dec 2026 (verbatim): "Jidhar preview score he udhar upload your resume mat
+                                            likho." The line that sat below this badge is gone from this panel. The badge, its
+                                            size, its place and the score are untouched - only the sentence is removed. */}
                                         <span data-testid="card-score-preview-number" className="flex items-center justify-center">
                                           <CircularMatchRing score={previewScore} size={76} strokeWidth={4} shape="circle" />
                                         </span>
                                         <span data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-200 mt-2">
                                           PREVIEW SCORE
                                         </span>
-                                        <p data-testid="card-resume-prompt" className="mt-3 text-[11px] font-semibold text-slate-300 leading-snug">
-                                          {resumePromptText}
-                                        </p>
                                       </div>
                                     );
                                   }
@@ -867,14 +867,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 </div>
                               </div>
 
-                              {/* His line, out of the badge block and full width under the top row: the badge keeps the ring's
-                                  own width, so the sentence cannot widen it into the card's edge (390px walk, 29 Dec 2026).
-                                  The body chip below is gated off whenever the badge renders, so it appears once. */}
-                              {showPreviewScore && (
-                                <p data-testid="card-resume-prompt-mobile" className="text-[11px] font-semibold text-[#475569] leading-snug">
-                                  {resumePromptText}
-                                </p>
-                              )}
+                              {/* Owner, 29 Dec 2026 (verbatim): "Jidhar preview score he udhar upload your resume mat likho."
+                                  The full-width line that sat under this badge is gone. The badge above keeps its ring, its
+                                  size and its place, and the body chip stays gated off in this state, so nothing is drawn
+                                  twice and no score changes. */}
 
                               {/* Title: 16px/700 below the top row */}
                               <h2 className="text-[16px] font-bold text-[#0F172A] leading-snug line-clamp-2 mt-1">

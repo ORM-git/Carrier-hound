@@ -173,8 +173,10 @@ describe("a reader with no resume", () => {
     expect(calls).toBe(1);
     expect(screen.queryByTestId("feed-degraded-scores")).toBeNull();
     expect(screen.getAllByTestId("job-card").length).toBe(2);
-    expect(screen.getAllByTestId("card-resume-prompt").length).toBeGreaterThan(0);
-    expect(screen.getAllByTestId("card-resume-prompt")[0].textContent).toMatch(/resume/i);
+    // Re-cut 29 Dec 2026 (owner: no upload line beside a preview score). The cards still carry the reader's state
+    // themselves - the preview badge does that now - and still print no page-level line.
+    expect(screen.getAllByTestId("card-score-preview").length).toBeGreaterThan(0);
+    expect(screen.queryAllByTestId("card-resume-prompt")).toHaveLength(0);
   }, 20000);
 });
 
@@ -199,6 +201,8 @@ describe("a reader whose resume did not parse", () => {
 
     expect(calls).toBe(1);
     expect(screen.queryByTestId("feed-degraded-scores")).toBeNull();
-    expect(screen.getAllByTestId("card-resume-prompt").length).toBeGreaterThan(0);
+    // Re-cut 29 Dec 2026: the card's own state is the preview badge; the sentence beside it is gone.
+    expect(screen.getAllByTestId("card-score-preview").length).toBeGreaterThan(0);
+    expect(screen.queryAllByTestId("card-resume-prompt")).toHaveLength(0);
   }, 20000);
 });

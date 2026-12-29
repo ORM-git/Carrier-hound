@@ -70,9 +70,12 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
   /* Owner, 28 Dec 2026, verbatim: "resume section ko bhi lock kardo jahan wo preview score b udhar dikhana okk and wo
      not scored yet wale part me likhna upload your resume to see the score". The slot that only named the empty state
      now carries the preview number and his line, and the sentence is no longer a link out of the funnel. */
-  it("prints the preview score in the slot, his line under it, and no failure state", () => {
+  it("prints the preview score in the slot, and no line under it, and no failure state", () => {
+    // Re-cut 29 Dec 2026 on the owner's instruction (verbatim: "Jidhar preview score he udhar upload your resume mat
+    // likho."). The badge, its number and its label stay exactly as they were; the sentence that used to sit under it
+    // is gone from this surface, so this cell now pins the badge AND the absence of the line. A cell that only stopped
+    // asserting the text would pass on a card that drew neither.
     const { container } = renderCard({ resumeMissing: true });
-    expect(screen.getAllByText(PROMPT).length).toBeGreaterThan(0);
     // "Not scored yet" was the state this slot used to print; the preview number is the answer now.
     expect(screen.queryByText("Not scored yet")).toBeNull();
     const panel = container.querySelector('[data-testid="card-score-preview"]');
@@ -80,10 +83,10 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     // The first card reads the head of the demo's ladder - the existing preview mechanism, not a new number.
     expect(panel!.querySelector('[data-testid="card-score-preview-number"]')!.textContent).toBe("95%");
     expect(panel!.textContent).toContain("PREVIEW SCORE");
-    // The sentence is one unbroken line of text, never cut with an ellipsis by the markup itself.
-    const line = container.querySelector('[data-testid="card-resume-prompt"]');
-    expect(line).toBeTruthy();
-    expect(line!.textContent?.trim()).toBe(PROMPT);
+    // Nothing beside the preview number asks for a resume any more, in this panel or anywhere on the card.
+    expect(panel!.querySelector('[data-testid="card-resume-prompt"]')).toBeNull();
+    expect(panel!.textContent).not.toContain(PROMPT);
+    expect(screen.queryAllByText(PROMPT)).toHaveLength(0);
   });
 
   it("lets a Pro reader with no resume reach upload on desktop and mobile", () => {
@@ -101,12 +104,14 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
      the score panel and its chip is not drawn at all, while the phone's chip is drawn - so the phone is the only card
      body in this state that could still carry the door, and this is the cell that fails if it comes back. */
   it("does not link to the resume page from a free reader's card", () => {
+    // Re-cut 29 Dec 2026: in this state the card no longer draws the prompt at all (owner: no upload line beside a
+    // preview score), so the door this cell guards is gone by construction. It still pins the absence of the link, and
+    // it now pins the badge, so a card that rendered nothing at all cannot pass it.
     const { container } = renderCard({ resumeMissing: true });
     expect(container.querySelector('a[href="/resume"]')).toBeNull();
-    // The phone chip is drawn in this state, so pin the element itself as well as the absence of a link.
-    const phone = container.querySelector('[data-testid="card-resume-prompt-mobile"]');
-    expect(phone).toBeTruthy();
-    expect(phone!.querySelector("a")).toBeNull();
+    expect(container.querySelector('[data-testid="card-score-preview"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="card-resume-prompt"]')).toBeNull();
+    expect(container.querySelector('[data-testid="card-resume-prompt-mobile"]')).toBeNull();
   });
 
   /* The other state that draws the laptop chip: while the demo's example score is on the page the panel names the
@@ -131,13 +136,15 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
 
   /* The phone carries the sentence under its badge now (owner, 28 Dec 2026: "uskoo niche dikhaoo jiska blurred he"),
      and the same number, drawn by the gauge the phone already uses for a score. */
-  it("shows the same number and the same line on the phone card", () => {
+  it("shows the same number, and no line, on the phone card", () => {
+    // Re-cut 29 Dec 2026 (owner: "Jidhar preview score he udhar upload your resume mat likho."). Same number, same
+    // badge; the full-width line that used to sit under it is gone.
     const { container } = renderCard({ resumeMissing: true });
     const phone = container.querySelector('[data-testid="mobile-card-score-preview"]');
     expect(phone).toBeTruthy();
     expect(phone!.getAttribute("aria-label")).toContain("95%");
-    const line = container.querySelector('[data-testid="card-resume-prompt-mobile"]');
-    expect(line!.textContent?.trim()).toBe(PROMPT);
+    expect(container.querySelector('[data-testid="card-resume-prompt-mobile"]')).toBeNull();
+    expect(container.textContent).not.toContain(PROMPT);
   });
 
   /* Owner report, 20 Dec: a Free feed with the demo's example score on the first card read as broken, because the
@@ -168,9 +175,12 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
 
   /* The boundary: past the demo there is no example on the page, so the card's own preview is what the slot carries
      and the example wording must not appear. */
-  it("keeps the card's own preview wording when no example score is on the page", () => {
-    renderCard({ resumeMissing: true });
-    expect(screen.getAllByText(PROMPT).length).toBeGreaterThan(0);
+  it("keeps the card's own preview when no example score is on the page, and writes no line beside it", () => {
+    // Re-cut 29 Dec 2026: the boundary this cell guards is still the same one (the card's own preview, not the demo's
+    // example wording), but the card no longer writes a sentence on that surface at all.
+    const { container } = renderCard({ resumeMissing: true });
+    expect(container.querySelector('[data-testid="card-score-preview"]')).toBeTruthy();
+    expect(screen.queryAllByText(PROMPT)).toHaveLength(0);
     expect(screen.queryByText("Score needs your resume")).toBeNull();
     expect(screen.queryByText("Add your resume for your own score.")).toBeNull();
   });
