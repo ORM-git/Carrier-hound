@@ -276,7 +276,7 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
 //   return identical ids. Guest vs signed-in may differ, because a guest gave no answers for the gate to apply.
 describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reader with no answers", () => {
   const PUBLIC = ["title", "location", "postedAt", "firstSeenAt", "country", "type", "remote", "remoteScope", "category"];
-  it.each(ROUTE_NAMES)("%s: same ids; guest vs Free differ only in salary, score and an open row's apply destination; Pro shares every public field", async (route) => {
+  it.each(ROUTE_NAMES)("%s: same ids; guest vs Free differ only in salary, score, card label inputs and open-row identity; Pro shares every public field", async (route) => {
     const [g, f, p] = await Promise.all(TIERS.map(async (t) => byId((await ROUTES[route](t)).body)));
     expect(Object.keys(g).sort()).toEqual(ALL);
     expect(Object.keys(f).sort()).toEqual(ALL);
@@ -302,6 +302,9 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     // was read; that difference is the score pipeline's, not a public field going missing. Everything else is still
     // compared field for field below, which is what this cell is for.
     const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown", "scoreBasis", "descriptionState"];
+    // Only readers whose cards can use these label inputs receive them. A null label input on a guest
+    // row says nothing because the guest card has no label chain to feed.
+    const LABEL_KEYS = route === "recommended" ? ["categorySource", "jobFunctionSection"] : [];
     // Owner, 16 Dec: on the recommended feed the Free reader's one open card carries identity a guest's row cannot,
     // so those keys are dropped for that row only - and the row is pinned to be exactly one and to be the open one.
     // Any Free body may carry identity on its open rows and nowhere else (owner, 19 Dec: five open per page one is the
@@ -316,9 +319,34 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     const OPEN_KEYS = ["company", "companyId", "company_id", "companyDomain", "companyLogoUrl", "logoUrl", "logo_url", "comp_masked", "applyUrl", "applyDestination"];
     for (const id of ALL) {
       const allow = openFreeIds.includes(id) ? OPEN_KEYS : [];
-      expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow]));
+      const keys = [...SALARY_KEYS, ...SCORE_KEYS, ...LABEL_KEYS, ...allow];
+      const guest = drop(g[id], keys);
+      if (route === "recommended") {
+        // With the service key the guest omits all three inputs. Pin that difference before
+        // comparing the remaining fields. Free and Pro both receive the same three keys.
+        for (const key of [...LABEL_KEYS, "jobFunctionCategory"]) expect(g[id]).not.toHaveProperty(key);
+        for (const job of [f[id], p[id]]) {
+          expect(job).toMatchObject({ categorySource: null, jobFunctionSection: null, jobFunctionCategory: null });
+        }
+        expect(drop(f[id], keys)).toEqual({ ...guest, jobFunctionCategory: null });
+      } else {
+        expect(drop(f[id], keys)).toEqual(guest);
+      }
       for (const k of PUBLIC) expect(p[id][k], `${route} ${id} ${k}`).toEqual(f[id][k]);
       expect(p[id].salary).toBe(f[id].salary);
+    }
+  });
+
+  it("recommended: a guest on jobs_public receives an explicit null jobFunctionCategory and no other label inputs", async () => {
+    // The service key belongs to the deployment. A guest without it reads jobs_public.
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    db.tables.jobs_public = db.tables.jobs;
+    const { body } = await ROUTES.recommended("guest");
+    expect(ids(body)).toEqual(ALL);
+    for (const job of body.jobs) {
+      expect(job).toHaveProperty("jobFunctionCategory", null);
+      expect(job).not.toHaveProperty("categorySource");
+      expect(job).not.toHaveProperty("jobFunctionSection");
     }
   });
 
