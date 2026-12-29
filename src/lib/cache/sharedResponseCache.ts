@@ -198,6 +198,13 @@ export async function signedInRowsCache(
         }
       }
     } catch {
+      // A GUARD RATHER THAN A SIGNAL WITH TODAY'S DATA (29 Dec 2026). The adapter is written so it does not throw:
+      // `redis.ts:119-125` makes `set()` `(await call(...)) === "OK"` and `callOutcome` (`:90-105`) swallows every
+      // failure, so a GET that fails comes back as `null` and lands on `miss-absent`, not here. What the code
+      // guarantees is narrower than "cannot happen": the try below contains `JSON.stringify(...)` and the read above
+      // contains `readValueDiagnostic(...)`, and a throw from either would land exactly here. So do not read a desc
+      // waiting for `get-failed` - with today's data these paths return rather than throw - and do not read the
+      // absence of it as proof the branch is dead.
       hit = null;
       missReason = "get-failed";
     }
@@ -235,6 +242,14 @@ export async function signedInRowsCache(
         } catch {
           // A failed write never touches the response, but it must not look like a plain miss either (23 Dec): a cache
           // whose writes are all failing is a different problem from one whose keys never match.
+          //
+          // A GUARD RATHER THAN A SIGNAL WITH TODAY'S DATA, and the reason `stored` above is the only signal there is
+          // (29 Dec 2026): `redis.ts:119-125` makes `set()` `(await call(...)) === "OK"` and `callOutcome` (`:90-105`)
+          // swallows every failure, so a refused write returns `false` and never throws - it is reported as
+          // `store-refused` (with its cause in the desc), not here. The accurate limit: this try contains
+          // `JSON.stringify(...)`, so a throw from it would reach this branch. With today's data these paths return
+          // rather than throw, so a store failure surfaces as `store-refused`; `store-failed` is not reachable today,
+          // and that is a statement about today's data, not about the code.
           say("store-failed");
         }
       },
