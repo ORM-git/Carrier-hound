@@ -4954,6 +4954,13 @@ async function getHandler(
     // that read the page's ids here, after hydration had finished, was the 901ms second half of a 1.7s wait.)
 
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
+      // The taxonomy the filter actually selected on, when a job-function pick is active (main, 24 Dec). The card
+      // printed `category` - the old 23-value classifier - under a chip that filtered on `job_function_category`,
+      // the 19 Jobright categories, so under Healthcare 12 of 100 rows read other/engineering/sales/data/hospitality
+      // and the card contradicted the filter the reader had just picked.
+      // Where it rode only when a pick was active and the card fell back to `category` otherwise, it now rides on
+      // every signed-in read (29 Dec): the label chain reads the section, then a rules classification, then this,
+      // and never the legacy column. The block moved here with the field.
       // jobs_public has no job-function column. Keep the explicit null on that path.
       // With a service key, only signed-in readers (Free and Pro) get the three label inputs.
       const cardLabelFields = !hasServiceKey ? { jobFunctionCategory: null } : isSignedIn ? {

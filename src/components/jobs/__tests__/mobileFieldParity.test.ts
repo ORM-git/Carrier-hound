@@ -10,6 +10,9 @@ function expectCanonicalMobileMode(source: string) {
   const mobile = source.slice(source.indexOf("MOBILE VIEW (under sm"), source.indexOf("function CircularMatchRing("));
   // One source for every fact (owner, 12 Dec): the card reads jobFacts, the same call the detail makes.
   expect(source).toContain("const facts = jobFacts(job);");
+  // Owner, 24 Dec: the card's label is the taxonomy section, never `job.category` - the legacy 23-value column, which
+  // printed "QA Testing" on a regulatory affairs role. The parity guard still holds: the mobile card carries a label,
+  // it is just the taxonomy one now, and the legacy value is refused below.
   // The phone uses the page's resolved card label, including the section and provenance checks.
   // Owner, 13 Dec: mobile chips are text only (the icon was decoration and cost the label its space).
   expect(mobile).toMatch(/\{facts\.workModel\}/);
