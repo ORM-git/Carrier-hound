@@ -1316,6 +1316,26 @@ def run_family_summary(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def per_source_counts(report: dict[str, Any]) -> dict[str, Any]:
+    """Per-board counts for the ingest_runs row: the visits the source-health gate reads (29 Dec 2026).
+
+    A board that was refused made no read, so it records no entry. It used to record 0, and 0 is a valid count
+    to the gate - a 429-refused board therefore proved its own visit on every run that refused it, which is a
+    green light over a source that has stopped answering. Left out, the board keeps its previous visit and goes
+    stale in the window like any board nobody read. A completed board that found nothing still records 0: it was
+    read, and nothing being posted is a fact about the board.
+    """
+    refused = {str(f.get("source")) for f in (report.get("rate_limited_sources") or []) if isinstance(f, dict)}
+    out: dict[str, Any] = {}
+    for src in report.get("sources") or []:
+        if not isinstance(src, dict):
+            continue
+        key = src.get("source")
+        if key and key not in refused:
+            out[str(key)] = int(src.get("inserted") or 0) + int(src.get("updated") or 0)
+    return out
+
+
 def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = None) -> bool:
     """Write this cohort's row into ingest_runs, the table the source-health gate reads.
 
@@ -1328,11 +1348,7 @@ def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = 
     coverage = python_run_coverage(report.get("cohort"), os.environ.get("GITHUB_RUN_ID"))
     status = ingest_run_status(report)
     sources = report.get("sources") or []
-    per_source: dict[str, Any] = {}
-    for src in sources:
-        key = src.get("source")
-        if key:
-            per_source[key] = int(src.get("inserted") or 0) + int(src.get("updated") or 0)
+    per_source: dict[str, Any] = per_source_counts(report)
     total_active = sum(per_source.values())
     per_source["coverage"] = coverage
     per_source["summary"] = run_family_summary(report)  # a reserved key: every reader already skips it as a source

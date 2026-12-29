@@ -165,3 +165,20 @@ class CohortResultTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RefusedBoardVisitTests(Base):
+    """29 Dec 2026: a refused board made no read, so it must record no visit."""
+
+    def test_per_source_counts_keeps_a_read_board_at_zero_and_drops_a_refused_one(self):
+        # THE CELL: it fails on the per-source entry, not on the job's colour. A refused board that records an
+        # entry proves its own visit to the source-health gate, which is a green light over a dead source.
+        report = {
+            "sources": [
+                {"source": "workday:a", "inserted": 0, "updated": 0},   # reached and refused
+                {"source": "workday:b", "inserted": 3, "updated": 1},   # read, wrote
+                {"source": "workday:c", "inserted": 0, "updated": 0},   # read, nothing posted: still a visit
+            ],
+            "rate_limited_sources": [{"source": "workday:a", "error": "HTTP 429"}],
+        }
+        self.assertEqual(run_ingestion.per_source_counts(report), {"workday:b": 4, "workday:c": 0})
