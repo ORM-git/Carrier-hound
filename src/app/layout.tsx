@@ -12,6 +12,7 @@ import SessionLossWatcher from "@/components/auth/SessionLossWatcher";
 import WebVitalsTracker from "@/components/analytics/WebVitalsTracker";
 import GlobalErrorReporter from "@/components/monitoring/GlobalErrorReporter";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
+import { StaleBuildWatcher } from "@/components/build/StaleBuildWatcher";
 import BlockedAccountNotice from "@/components/auth/BlockedAccountNotice";
 import CookieNotice from "@/components/CookieNotice";
 import FlashMessage from "@/components/ui/FlashMessage";
@@ -142,6 +143,7 @@ export default function RootLayout({
         <CookieNotice />
         <FlashMessage />
         <ServiceWorkerRegistrar />
+        <StaleBuildWatcher />
         <BackToTop />
         <ToastContainer
           position="bottom-right"
@@ -159,4 +161,3 @@ export default function RootLayout({
     </html>
   );
 }
-
