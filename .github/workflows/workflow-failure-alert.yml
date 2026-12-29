@@ -57,7 +57,11 @@ jobs:
   alert-on-cron-failure:
     name: Alert on Cron Failure
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'success' }}
+    # Failures only. Until 29 Dec 2026 this also ran on 'success', which meant a full checkout and `npm ci` for every
+    # green run of every watched workflow - fifty runs a day, on a runner pool that was starving the deploys - in order
+    # to close an issue that in the common case did not exist. The close still happens; it happens in the job below,
+    # which needs no dependencies.
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
     timeout-minutes: 5
 
     steps:
@@ -84,3 +88,31 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: npx tsx scripts/workflow-failure-alert.ts
+
+  close-on-recovery:
+    name: Close the rolling issue on a recovery
+    runs-on: ubuntu-latest
+    # A green run has nothing to report: its only effect is to close the issue a failure opened, and only when one is
+    # still open. One `gh issue list`, no checkout, no install. The title it looks for is the one the alerter creates
+    # (rollingIssueTitle in scripts/lib/workflow-failure-alert.ts) - this job must never invent a title of its own, or
+    # it will close nothing and the issue will sit open for ever while every run reports success.
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    timeout-minutes: 3
+    steps:
+      - name: Close the recovered workflow's rolling issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+        run: |
+          set -euo pipefail
+          title="Cron failure: ${WORKFLOW_NAME}"
+          gh issue list --label cron-failure --state open --limit 100 --json number,title > "${RUNNER_TEMP}/cron-alerts.json"
+          open_issue=$(jq -r --arg t "${title}" '.[] | select(.title == $t) | .number' "${RUNNER_TEMP}/cron-alerts.json" | head -n 1)
+          if [ -z "${open_issue}" ]; then
+            echo "No open cron-failure issue for '${WORKFLOW_NAME}': nothing to close."
+            exit 0
+          fi
+          gh issue close "${open_issue}" --reason completed \
+            --comment "Recovered: this workflow completed successfully on a later run, so its rolling issue closes. The next failure reopens it."
+          echo "Closed #${open_issue} for '${WORKFLOW_NAME}'."
