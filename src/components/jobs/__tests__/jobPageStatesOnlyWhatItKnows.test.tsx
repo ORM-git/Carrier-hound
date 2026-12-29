@@ -51,6 +51,17 @@ describe("a Pro reader's job page, with no description text", () => {
     expect(said()).toEqual([NOT_LOADED]);
   });
 
+  // Row 470: the close names a FAILED FETCH, not only a server that declares its own read unavailable. A rejection is
+  // the shape the reader meets on a bad connection. The read answers "masked" - not a found row carrying an empty
+  // description - so the page has no row to make an absence claim about.
+  it("a fetch that rejects is a masked read, not a row with no description", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new Error("network down");
+    }) as any;
+    const result = await readLiveJobById("j-rejects", true);
+    expect(result.status).toBe("masked");
+  });
+
   it("a failed read is not a plan, and a locked page still gives no way round its lock", () => {
     render(element({ proUnlockError: { status: 500 } }, { onRetryUnlock: () => {} }));
     expect(said()).toEqual([NOT_LOADED]);

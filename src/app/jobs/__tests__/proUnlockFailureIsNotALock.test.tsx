@@ -65,6 +65,14 @@ describe("row 471: the detail's banner says which failure it is", () => {
     expect(screen.queryByTestId("pro-unlock-locked")).toBeNull();
   });
 
+  it("the failed read offers a retry, not just a sentence", async () => {
+    // Row 471's close has two halves: the check-failed banner AND a retry. The banner is asserted above; this is the
+    // half that was never pinned.
+    await openDetailWith({ status: 500, message: "boom" });
+    expect(screen.getByTestId("pro-unlock-failed")).toBeTruthy();
+    expect(screen.queryByTestId("pro-unlock-retry-btn"), "a failed read with no way to ask again").toBeTruthy();
+  });
+
   it("a row carrying the old boolean keeps the lock wording", async () => {
     // `proUnlockError: true` predates the status and means what it always meant. Rows still arrive that way (the
     // Similar rail reads the flag as a lock signal), so the split must not reword them.
