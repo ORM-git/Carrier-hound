@@ -400,12 +400,9 @@ describe("pricing offer + mobile per-day design", () => {
     // The destination survived the drawer opening: opening it must not strip the reader's way back.
     expect(window.location.search).toContain("next=%2Fjobs%3Fid%3Dfx-1");
 
-    const entry = container.querySelector('[data-testid="pricing-try-luck"]') as HTMLButtonElement | null;
-    expect(entry).not.toBeNull();
-    await act(async () => {
-      entry!.click();
-    });
-    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    // The page's own "No code? Try your luck" line was removed on 29 Dec (owner); the drawer is the entry.
+    expect(container.querySelector('[data-testid="pricing-try-luck"]')).toBeNull();
+    expect(container.querySelector("#cmTryLuckBtn")).not.toBeNull();
 
     window.history.replaceState({}, "", "/");
   });
@@ -947,7 +944,7 @@ describe("signed-in offer (server API)", () => {
   //
   // "expired" can only mean an unpaid lapse: offerStatus answers "used" whenever the reader has a paid order. So this
   // state keeps the wheel on both entries, and the spin is what rewrites the row.
-  it("expired offer with no paid order: the wheel is offered again, on both entries", async () => {
+  it("expired offer with no paid order: the wheel is offered again in the drawer", async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "expired" }) });
     await mount();
     await act(async () => {
@@ -956,8 +953,8 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
     // Entry 1: the drawer's own button renders again, because offerLocked is not set for this state.
     expect(container.querySelector("#cmTryLuckBtn")).not.toBeNull();
-    // Entry 2: the page's link renders from cm:offer-eligible, which this state no longer withdraws.
-    expect(container.querySelector('[data-testid="pricing-try-luck"]')).not.toBeNull();
+    // The page's own link was the second entry until 29 Dec, when the owner removed that line.
+    expect(container.querySelector('[data-testid="pricing-try-luck"]')).toBeNull();
     // And no expired banner: the offer is not gone, so the page must not say it is.
     expect((container.querySelector("#cmBarNote")!.textContent || "")).not.toContain("has expired");
   });
