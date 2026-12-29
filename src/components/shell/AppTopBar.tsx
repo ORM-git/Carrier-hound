@@ -360,12 +360,15 @@ export default function AppTopBar({
                     <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs" data-ph-mask="">
                       {userInitial}
                     </div>
-                    {pathname !== "/jobs" && (
-                      // The display name falls back to the email's local part: masked in replays (data-ph-mask).
-                      <span className="font-bold text-[13px] text-[#0F172A] hidden lg:inline truncate max-w-[120px]" data-ph-mask="">
-                        {displayName}
-                      </span>
-                    )}
+                    {/* Owner, 29 Dec 2026, from the 1280 frames: /jobs showed the avatar and the pill with no name
+                        while every other page showed avatar, name and pill. The name is one text node in the account
+                        slot on every page now; the slot itself, the bar's height, the tabs row and the pill are
+                        untouched. It stays `hidden lg:inline`, so the phone bar is exactly as it was - at 390 both
+                        pages already showed avatar and pill with no name. The display name falls back to the email's
+                        local part: masked in replays (data-ph-mask). */}
+                    <span className="font-bold text-[13px] text-[#0F172A] hidden lg:inline truncate max-w-[120px]" data-ph-mask="">
+                      {displayName}
+                    </span>
                     <ChevronDown className={`w-3 h-3 text-[#475569] hidden sm:inline transition-transform ${open ? "rotate-180" : ""}`} />
                   </button>
                 )}
