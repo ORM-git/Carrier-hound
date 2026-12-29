@@ -998,7 +998,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       arrival, and the card renders exactly that. It used to manufacture "Recently" over
                                       the empty answer, so an unknown arrival claimed recency - and a future timestamp,
                                       which the helper calls a bad clock, claimed it too (owner's rule, 29 Dec 2026). */}
-                                  {footerText || formatRelativeTime(arrivalAt)}
+                                  {footerText || formatRelativeTime(arrivalAt ?? undefined)}
                                 </span>
 
                                 {footerActions || <div className="flex items-center gap-1.5">

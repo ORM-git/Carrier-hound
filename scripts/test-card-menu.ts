@@ -121,12 +121,20 @@ function run() {
   const hasNoAnyOrUnused = !jobsPageCode.includes("(job as any)") &&
     !jobsPageCode.includes("_contractEarly") &&
     cardCode.includes("const arrivalAt = cmArrivalAt(job);") &&
-    cardCode.includes('arrivalAt ? formatRelativeTime(arrivalAt) : "Recently"') &&
+    // 29 Dec 2026: this asserted the card's own fallback, `arrivalAt ? formatRelativeTime(arrivalAt) : "Recently"`.
+    // The owner's rule that day is that an unknown arrival prints NOTHING, so the card renders what the helper returns
+    // and manufactures no word of its own. The pin is the property, not the old expression: the helper is called with
+    // the card's arrival and there is no "Recently" literal left in the card.
+    cardCode.includes("formatRelativeTime(arrivalAt ?? undefined)") &&
+    // Match the ternary's fallback, not the word: the comment above the line quotes "Recently" to explain what was
+    // removed, and a bare-word check would fail on that prose - the same defect as a bare-name pin, in the other
+    // direction.
+    !cardCode.includes(': "Recently"') &&
     jobsPageCode.includes("formatRelativeTime={arrivalFooterLabel}") &&
     !jobsPageCode.includes("Recently posted") &&
     !jobsPageCode.includes("Just now");
   if (!hasCompanyPills || !hasNoAnyOrUnused) {
-    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash. Both layouts must use the section, a specific rules category or the job-function category, in that order, with no (job as any). The footer must use arrivalFooterLabel for a valid arrival and Recently otherwise.");
+    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash. Both layouts must use the section, a specific rules category or the job-function category, in that order, with no (job as any). The footer must use arrivalFooterLabel for a valid arrival and print nothing for an unknown one.");
   } else {
     console.log("  [PASS] Category pills: taxonomy label with soft tints by stable hash, legacy category refused, zero (job as any); card age from the single cardAge renderer on both viewports");
   }
