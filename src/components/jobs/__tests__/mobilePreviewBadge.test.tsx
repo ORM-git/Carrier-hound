@@ -76,13 +76,18 @@ describe("the phone card's preview score", () => {
     expect(screen.queryByText("Upload your resume to see the score.")).toBeNull();
   });
 
-  it("a Pro card shows neither the badge nor the label, and keeps the upload link", () => {
+  it("a Pro card shows neither the badge nor the label, and its score slot carries the resume sentence", () => {
+    // Re-cut 29 Dec 2026 (owner: "If nhi he to wahan likhdo"): a Pro reader with no resume gets no preview badge and
+    // no PREVIEW SCORE label - unchanged - and the phone's score slot itself now carries the sentence, in place of
+    // "Not scored yet", rather than the fact-chip row below.
     renderCard({ isPro: true });
     expect(screen.queryByTestId("mobile-card-score-preview")).toBeNull();
     expect(screen.queryByTestId("card-score-verdict")).toBeNull();
-    // Pro has paid: the body chip is the upload link, and the preview path must not have taken it away.
-    const prompt = screen.getByTestId("card-resume-prompt-mobile");
-    expect(within(prompt).getByRole("link").getAttribute("href")).toBe("/resume");
+    const slot = screen.getByTestId("mobile-card-score-unavailable");
+    expect(slot.getAttribute("data-state")).toBe("resume-prompt");
+    expect(slot.textContent?.trim()).toBe("Upload your resume to see the score.");
+    expect(screen.queryByTestId("card-resume-prompt-mobile")).toBeNull();
+    expect(screen.queryByText("Not scored yet")).toBeNull();
   });
 
   it("a phone card that carries a computed score is unchanged", () => {

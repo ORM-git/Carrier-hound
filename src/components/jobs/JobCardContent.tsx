@@ -3,7 +3,6 @@
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import { phCapture } from "@/lib/analytics/posthog";
 import React from "react";
-import Link from "next/link";
 import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
@@ -167,19 +166,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const showPreviewScore = showResumePrompt && !exampleScoreFraming && !isPro;
   const previewScore = demoDummyScore(index);
   const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to see the score.";
-  // Keep upload taps separate from the feed row's click handler.
-  const resumeLink = (className: string) => (
-    <Link
-      href="/resume"
-      className={className}
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
-      {resumePromptText}
-    </Link>
-  );
+  // Owner, 29 Dec 2026 (verbatim): "Resume dena padega ... If nhi he to wahan likhdo ki upload your resume to see the
+  // score." A reader with no resume gets that sentence WHERE THE SCORE IS, on both layouts: the desktop panel instead of
+  // its bare label, and the phone's score slot instead of its pill. That slot grows to fit the sentence rather than
+  // shortening it, and neither fact-chip row repeats it, so the card states it once.
+  const panelCarriesResumePrompt = showResumePrompt && !showPreviewScore && !exampleScoreFraming;
   const resumeChipClass = "inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]";
-  const resumeChip = isPro ? resumeLink(resumeChipClass) : (
+  // Owner, 29 Dec 2026: "resume section ko lock kardo". The chip is the locked span on every plan; it never leads out
+  // of the feed. A Pro reader can still upload from the menu, Profile and the job detail.
+  const resumeChip = (
     <span className={resumeChipClass}>
       <Lock className="w-3 h-3" aria-hidden="true" />
       {resumePromptText}
@@ -543,8 +538,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     sentence. Only the side padding differs from a fact chip: its 4px exists because a 1fr
                                     grid column clipped a longer label, and this line has no column to fit. Copy, the link
                                     target and the score logic are untouched. */}
-                                {/* The desktop preview panel already carries the prompt. Only free readers see a lock. */}
-                                {showResumePrompt && !showPreviewScore && (
+                                {/* The desktop score panel carries the prompt for a reader with no resume (owner, 29 Dec
+                                    2026), so the chip does not repeat it; the example-score state still needs the chip. */}
+                                {showResumePrompt && !showPreviewScore && !panelCarriesResumePrompt && (
                                   <p data-testid="card-resume-prompt" className="mt-2">
                                     {resumeChip}
                                   </p>
@@ -688,9 +684,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       {/* Owner, 13 Dec: the slot on a card is a pill, so it stays a few words. The
                                           longer explanation lives in the detail panel, which already says "Match details
                                           aren't available for this job yet" - no new copy is invented here. */}
-                                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
-                                        {unscoredLabel}
-                                      </span>
+                                      {panelCarriesResumePrompt ? (
+                                        <p data-testid="card-score-prompt" className="text-[11px] font-semibold text-slate-200 leading-snug">
+                                          {resumePromptText}
+                                        </p>
+                                      ) : (
+                                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
+                                          {unscoredLabel}
+                                        </span>
+                                      )}
                                     </div>
                                   );
                                 }
@@ -829,6 +831,21 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           </div>
                                         );
                                       }
+                                      // Owner, 29 Dec 2026: the sentence goes where the score is, on the phone too. This
+                                      // state's slot grows to hold it - a taller slot for a reader with no resume is
+                                      // honest, a shortened sentence is not. "Not scored yet" stays for the state it
+                                      // describes: a reader who has a resume and no computed score yet.
+                                      if (panelCarriesResumePrompt) {
+                                        return (
+                                          <span
+                                            data-testid="mobile-card-score-unavailable"
+                                            data-state="resume-prompt"
+                                            className="max-w-[132px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-100 flex items-center justify-center text-[11px] font-semibold leading-snug text-slate-600"
+                                          >
+                                            {resumePromptText}
+                                          </span>
+                                        );
+                                      }
                                       return (
                                         <span
                                           data-testid="mobile-card-score-unavailable"
@@ -963,8 +980,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                               {whyBlock}
 
                               {/* Same box as the laptop line, and the same one the fact chips above it use. Gated off when the
-                                  preview badge above already carries his line, so the sentence cannot render twice. */}
-                              {showResumePrompt && !showPreviewScore && (
+                                  preview badge above already carries his line, and when the score slot itself carries the
+                                  sentence (owner, 29 Dec 2026), so the sentence cannot render twice. */}
+                              {showResumePrompt && !showPreviewScore && !panelCarriesResumePrompt && (
                                 <p data-testid="card-resume-prompt-mobile" className="mt-2">
                                   {resumeChip}
                                 </p>
