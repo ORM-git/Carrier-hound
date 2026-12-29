@@ -1082,6 +1082,9 @@ async function middlewareImpl(request: NextRequest) {
       const isEditMode = modeParam === "edit" || modeParam === "true";
       if (!isEditMode) {
         if (adminClient) {
+          // A paid repair or checkout must reach the form even with legacy completion signals.
+          if (request.nextUrl.searchParams.get("paidSetup") === "1" &&
+              await evaluatePaidGate(adminClient, userId) === "paid") return response;
           const completed = await checkAccountOnboardingCompleted(adminClient, userId);
           if (completed) {
             // ...unless the account has no readable resume. The feed gate sends that reader here, so redirecting

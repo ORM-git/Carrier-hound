@@ -177,7 +177,7 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     expect(mockHandleProCheckout).toHaveBeenCalledWith(
       expect.objectContaining({
         planCode: "monthly",
-        redirectTarget: "/pricing",
+        redirectTarget: "/onboarding?paidSetup=1&next=%2Fjobs",
       })
     );
     expect(mockOpenRazorpaySubscription).not.toHaveBeenCalled();
@@ -217,7 +217,7 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     expect(mockOpenRazorpaySubscription).toHaveBeenCalledWith(
       expect.objectContaining({
         planCode: "monthly",
-        redirectTarget: "/pricing",
+        redirectTarget: "/onboarding?paidSetup=1&next=%2Fjobs",
       })
     );
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
@@ -243,7 +243,7 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     expect(mockHandleProCheckout).toHaveBeenCalledWith(
       expect.objectContaining({
         planCode: "weekly",
-        redirectTarget: "/pricing",
+        redirectTarget: "/onboarding?paidSetup=1&next=%2Fjobs",
       })
     );
     expect(mockOpenRazorpaySubscription).not.toHaveBeenCalled();
