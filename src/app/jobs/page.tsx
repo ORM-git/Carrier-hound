@@ -5861,7 +5861,7 @@ function JobsPageInner() {
                         // and nothing here waits for consent - the block simply leaves the notice's own measured height
                         // below the button. It is the variable alone, not a base padding plus it, so with no notice the
                         // block keeps exactly the spacing it had before.
-                        <div className="pt-4 text-center [overflow-anchor:none]" aria-live="polite">
+                        <div className="pt-4 pb-[var(--cm-cookie-notice-height,0px)] text-center [overflow-anchor:none]" aria-live="polite">
                           <div ref={loadMoreSentinelRef} data-testid="jobs-load-more-sentinel" aria-hidden="true" />
                           {loadMoreError && (
                             <p className="text-xs text-[#B91C1C] pb-2" role="alert">
