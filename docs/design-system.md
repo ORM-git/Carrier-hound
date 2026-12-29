@@ -35,7 +35,6 @@ groups and silently drops them.
 | `avatar.tsx` | User avatars |
 | `skeleton.tsx` | Loading skeletons (pair with `role="status"` announcements) |
 | `progress-bar.tsx` | Progress indication |
-| `auth-ui.tsx` | Auth form building blocks |
 | `typewriter-text.tsx` | Typewriter text effect |
 | `testimonial-card.tsx`, `testimonials-columns-1.tsx`, `marquee-01-utils` | Landing testimonials |
 | `wireframe-dotted-globe.tsx` | Globe visual |

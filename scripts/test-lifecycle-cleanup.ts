@@ -990,7 +990,10 @@ function main() {
     assert.ok(read("src/components/GlobeLiveStats.tsx").includes("cancelAnimationFrame("));
     const pvt = read("src/components/analytics/PageViewTracker.tsx");
     assert.ok(pvt.includes("cancelIdleCallback") && pvt.includes("clearTimeout("));
-    assert.ok(read("src/components/ui/auth-ui.tsx").includes("pauseTimeout"));
+    // 29 Dec 2026: auth-ui.tsx was deleted. Nothing imported it - not one import of the path exists in the repo - and
+    // it was where the "Continue with Google" label the shared wrong-password sentence copied had survived the button
+    // it described. Its Typewriter's pauseTimeout assertion goes with it; typewriter-text.tsx, the component actually
+    // in use, keeps the same assertion on the line below.
     assert.ok(read("src/components/ui/typewriter-text.tsx").includes("pauseTimeout"));
     const cb = read("src/app/auth/callback/page.tsx");
     assert.ok(cb.includes("hashTimeoutId") && cb.includes("fallbackTimeoutId") && cb.includes("clearTimeout("));
