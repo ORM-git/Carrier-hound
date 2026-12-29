@@ -2,7 +2,13 @@
 --
 -- STAGED, NOT APPLIED. This file is written and committed but has NOT been run against any database, including
 -- production. A schema change goes through the keeper's letter like every other migration; the keeper decides when
--- this runs. Do not apply it from a branch, a script, or a test.
+-- this runs.
+--
+-- WHAT ACTUALLY PREVENTS AN ACCIDENT, so this header is not mistaken for a mechanism: applying needs a database
+-- credential this branch does not carry, and no workflow in this repository applies migrations. The header is
+-- documentation for a person reading the file; the credential and the absent apply step are the control. If someone
+-- later adds a workflow that applies migrations, this file is unprotected from that moment and the header will not
+-- have stopped anything.
 --
 -- WHY THE CONSTRAINT (audit, 29 Dec 2026):
 --   The column comment defines three buckets — unseen, max-age, expires_at (src/lib/jobs/expiryReason.ts). Nothing in
@@ -24,6 +30,17 @@
 --   The 12 rows whose expires_at is LATER than expired_at are the only ones carrying information — a close before the
 --   date arrived — and if that count grows, something is closing rows early.
 --
+-- WHY NOT VALID THEN VALIDATE, rather than one ADD CONSTRAINT:
+--   Adding a validated constraint in one statement takes an ACCESS EXCLUSIVE lock on public.jobs and scans it under
+--   that lock. jobs is the largest table in the product and the feed reads it constantly, so that scan blocks the
+--   feed for its duration. Adding it NOT VALID takes SHARE UPDATE EXCLUSIVE for a moment - no scan, no blocking
+--   readers - and the separate VALIDATE below scans under SHARE UPDATE EXCLUSIVE, which does not block reads or
+--   writes. Same end state, and the expensive part no longer holds the table.
+--
+--   What the failure looks like: VALIDATE CONSTRAINT raises, and the message names the CONSTRAINT, not the row that
+--   broke it. Finding that row is a separate SELECT against the three allowed values. This file does not claim
+--   otherwise, and no comment here should be read as promising a row.
+--
 -- ROLLBACK:
 --   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_expiry_reason_check;
 --   Dropping it is safe: it forbids a value, it does not rewrite one.
@@ -37,9 +54,9 @@ BEGIN
     WHERE conrelid = 'public.jobs'::regclass
       AND conname = 'jobs_expiry_reason_check'
   ) THEN
-    -- NOT VALID, then validate separately below, so an existing row outside the vocabulary is reported by name
-    -- instead of failing the whole migration with no way to see which row it was. A NULL is allowed: the column is
-    -- nullable and rows expired before 25 Dec carry no reason at all.
+    -- NOT VALID, then validate separately below: that keeps the scan off the ACCESS EXCLUSIVE path (see the header).
+    -- A NULL is allowed - the column is nullable and rows expired before 25 Dec carry no reason at all - and the
+    -- three buckets are the vocabulary in src/lib/jobs/expiryReason.ts.
     ALTER TABLE public.jobs
       ADD CONSTRAINT jobs_expiry_reason_check
       CHECK (
@@ -50,8 +67,9 @@ BEGIN
 END
 $migration$;
 
--- Validate in its own statement. On a table with a row outside the vocabulary this raises with the failing rows
--- named by the constraint check, and the ADD above has already been rolled back with the transaction.
+-- Validate in its own statement, under SHARE UPDATE EXCLUSIVE. On a table with a row outside the vocabulary this
+-- raises and names the constraint; the row is a separate SELECT. The ADD above rolls back with the transaction, so a
+-- failed validate leaves no half-applied constraint behind.
 ALTER TABLE public.jobs VALIDATE CONSTRAINT jobs_expiry_reason_check;
 
 COMMIT;
