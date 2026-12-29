@@ -98,8 +98,9 @@ export class OracleCloudAdapter implements SourceAdapter {
       const data = await politeFetchJson<{ items?: { TotalJobsCount?: number; requisitionList?: OracleReq[] }[] }>(url);
       const it = data?.items?.[0];
       if (!it || !Array.isArray(it.requisitionList)) {
-        ctx?.report?.pages.push({ index: page, status: 'error', httpStatus: null, jobsReturned: 0 });
-        throw new Error(`oracle ${host}: unexpected response on page ${page}`);
+        const why = `oracle ${host}: unexpected response on page ${page}`;
+        ctx?.report?.pages.push({ index: page, status: 'error', httpStatus: null, jobsReturned: 0, error: why });
+        throw new Error(why);
       }
       ctx?.report?.pages.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: it.requisitionList.length });
       if (typeof it.TotalJobsCount === 'number') total = it.TotalJobsCount;

@@ -198,7 +198,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       // would fall back to one aggregate OK page and the truncation would never be recorded.
       if (ctx) {
         ctx.report = {
-          pages: [...pageLog, { index: pageCount, status: 'error', httpStatus: null, jobsReturned: 0 }],
+          pages: [...pageLog, { index: pageCount, status: 'error', httpStatus: null, jobsReturned: 0, error: 'page cap reached with a full page in hand: the board answered, the walk stopped' }],
           reportedTotal: totalFound,
         };
       }

@@ -87,7 +87,7 @@ describe("row 78 source-run evidence wiring helper", () => {
 
   it("a failed run is page_error evidence with zero mapped jobs", () => {
     const e = buildSourceRunEvidence({ ...base, outcome: { ok: false } });
-    expect(e.pages).toEqual([{ index: 0, status: "error", httpStatus: null, jobsReturned: 0 }]);
+    expect(e.pages).toEqual([{ index: 0, status: "error", httpStatus: null, jobsReturned: 0, error: null }]);
     expect(e.mappedJobs).toBe(0);
     expect(e.completeness).toEqual({ complete: false, reason: "page_error" });
   });
@@ -145,13 +145,13 @@ describe("a failed run records the class it met, not a blank", () => {
   // rejected. 4,527 rows sat in the feed behind it and the only way to learn the cause was to fetch the board by hand.
   it("a timeout is recorded as page_timeout", () => {
     const e = buildSourceRunEvidence({ ...base, outcome: { ok: false, errorClass: "timeout", httpStatus: null } });
-    expect(e.pages).toEqual([{ index: 0, status: "timeout", httpStatus: null, jobsReturned: 0 }]);
+    expect(e.pages).toEqual([{ index: 0, status: "timeout", httpStatus: null, jobsReturned: 0, error: "timeout" }]);
     expect(e.completeness).toEqual({ complete: false, reason: "page_timeout" });
   });
 
   it("a rate limit carries its status", () => {
     const e = buildSourceRunEvidence({ ...base, outcome: { ok: false, errorClass: "rate_limited", httpStatus: 429 } });
-    expect(e.pages).toEqual([{ index: 0, status: "rate_limited", httpStatus: 429, jobsReturned: 0 }]);
+    expect(e.pages).toEqual([{ index: 0, status: "rate_limited", httpStatus: 429, jobsReturned: 0, error: "rate_limited" }]);
     expect(e.completeness).toEqual({ complete: false, reason: "page_rate_limited" });
   });
 
