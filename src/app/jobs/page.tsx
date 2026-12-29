@@ -261,8 +261,32 @@ function getTagColorClass(text: string): string {
   return TINTS[index];
 }
 
-// A legacy category once put "QA Testing" on a Healthcare card. Only a rules classification
-// can give a sectionless card a more specific label than its job-function category.
+/**
+ * The card's one label, from the taxonomy, or nothing at all.
+ *
+ * Owner, 24 Dec 2026: "accuracy badhaoo ek dam" - and the card he photographed said "QA Testing" on a regulatory
+ * affairs role in a Healthcare feed. The label came from `job.category`, the legacy 23-value column, split on `·` or
+ * `,` and title-cased, so every card on the site carried a classifier label that had been replaced.
+ *
+ * This reads the row's taxonomy SECTION instead, which is what the taxonomy actually files the job under. It never
+ * falls back to `category`: a row with no section prints no label, because a missing label reads as "not known" and a
+ * wrong one reads as a fact.
+ *
+ * The chain is section -> taxonomy category -> nothing. Both are taxonomy values, so both are accurate; the category is
+ * the coarser one and it lifts the labelled share from 54.4% to 66.8% (SQL lane, 24 Dec). The remaining third is
+ * genuinely unclassified and prints no label.
+ *
+ * The pill is NOT a fallback even though the taxonomy has one: `job_function_pill` is not a column on `jobs` (it is a
+ * per-title row in `public.job_function_pill_map`) and a feed read does not join it.
+ *
+ * The second argument is `job.jobFunctionCategory` - the TAXONOMY column. Never `job.category`, which is the legacy
+ * 23-value classifier and is the bug this replaced.
+ *
+ * 29 Dec 2026 update to the 24 Dec rule above. On /jobs?category=ai, the chip said "AI & Machine Learning"
+ * while sectionless cards said "Software/Internet/AI". Keep the section first. Only categorySource === "rules"
+ * permits a canonical name for a specific stored category before the taxonomy category. Never print the raw
+ * category. "other", unknown slugs and legacy rows keep the original fallback chain on both layouts.
+ */
 function getCardLabelPills(
   section?: string | null,
   taxonomyCategory?: string | null,
