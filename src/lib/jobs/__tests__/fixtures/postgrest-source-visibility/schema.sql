@@ -30,6 +30,14 @@ CREATE TABLE public.jobs (
   -- Names and types as production has them. The seed rows state no years, which is what most active
   -- production rows do; the columns exist so the request can be answered at all.
   experience_years_min int, experience_years_max int,
+  -- Added 29 Dec with the card-label provenance read: the pool select now carries category_source, which production
+  -- has had since 14 Dec - scripts/ingest.ts:929 says so, and line 1126 probes for the column rather than assuming
+  -- it. There is no migration behind it: supabase/schema.generated.sql carries 179 migrations and no
+  -- category_source, and the only SQL that names the column is a NOT-APPLIED proposal. So the citation here is the
+  -- production probe, not a migration file, and that drift is tracked separately. Without the column the re-record
+  -- answers 400 "column jobs.category_source does not exist" - the same failure this file already records twice:
+  -- a fixture that cannot represent the request pins an error instead of a read.
+  category_source text,
   salary_text text, salary_min numeric, salary_max numeric, salary_period text, currency text DEFAULT 'USD',
   description text, skills text[], apply_url text, logo_url text,
   source text, source_type text, source_id text, source_job_id text, source_url text, source_priority smallint DEFAULT 2,
