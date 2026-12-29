@@ -97,7 +97,14 @@ export function adoptedCategory(
   const value = (rawCategory || "").trim();
   if (!value) return "";
   const owner = (rawOwner || "").trim();
-  if (owner && userId && owner !== userId) return "";
+  // Owner's rule, 29 Dec 2026: the category step must not be once-only, and after an account is deleted and someone
+  // signs up again it must still show. A pick carrying no stamp cannot say whose it is, so it is never adopted -
+  // accepting one is how a pick made before the stamp existed satisfied the gate for a different account on the same
+  // browser. This reverses the "per browser, not per account" decision recorded at the top of this file, because that
+  // decision cannot satisfy the rule above. It is safe to tighten only together with the two writers below: the gate
+  // stamps the owner before it shows the step, and the page keeps that stamp when it answers before the account has
+  // loaded.
+  if (!owner || !userId || owner !== userId) return "";
   if (value === DEMO_CATEGORY_NO_PICK) return value;
   return isCatalogCategory(value) ? value : "";
 }
@@ -156,7 +163,11 @@ export function writeDemoCategoryCookie(category: string, userId?: string | null
   // Stamped with the reader it belongs to, so a shared browser cannot credit one reader's pick to another.
   if (userId) {
     document.cookie = `${DEMO_CATEGORY_OWNER_COOKIE}=${encodeURIComponent(userId)}; path=/; max-age=${CATEGORY_COOKIE_MAX_AGE_SECONDS}; samesite=lax; secure`;
-  } else {
+  } else if (!/(?:^|;\s*)sb-[^=;]*-auth-token(?:\.\d+)?=/.test(document.cookie)) {
+    // A signed-out reader's answer has no owner to file it against, so the stamp is dropped. But when a session cookie
+    // IS present and no userId was passed, the page simply has not loaded the account yet: clearing the stamp here
+    // would leave an unstamped pick, and adoptedCategory() now refuses those - the reader would be sent back to this
+    // step on every load. The gate stamped this browser before showing the step, so that stamp stays.
     document.cookie = `${DEMO_CATEGORY_OWNER_COOKIE}=; path=/; max-age=0; samesite=lax; secure`;
   }
 }

@@ -949,6 +949,14 @@ async function middlewareImpl(request: NextRequest) {
             }
             const toCategoryStep = NextResponse.redirect(new URL(categoryStepHref(`${pathname}${search}`), request.url));
             for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
+            // 29 Dec 2026: the step is about to be shown, so the browser must not carry an earlier pick and must know
+            // whose answer this will be. Clearing the pick stops a stale one satisfying the gate on the next load;
+            // stamping the owner files the answer against this account even when the page answers before it has
+            // loaded the reader's account.
+            toCategoryStep.cookies.set(DEMO_CATEGORY_COOKIE, "", { path: "/", maxAge: 0, sameSite: "lax", httpOnly: false, secure: true });
+            if (userId) {
+              toCategoryStep.cookies.set(DEMO_CATEGORY_OWNER_COOKIE, userId, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", httpOnly: false, secure: true });
+            }
             return toCategoryStep;
           }
           const gateDestination = onboardingRedirectFor(`${pathname}${search}`);
@@ -1015,6 +1023,14 @@ async function middlewareImpl(request: NextRequest) {
             if (!cookieCategory && !accountCategory) {
               const toCategoryStep = NextResponse.redirect(new URL(categoryStepHref(`${pathname}${search}`), request.url));
               for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
+            // 29 Dec 2026: the step is about to be shown, so the browser must not carry an earlier pick and must know
+            // whose answer this will be. Clearing the pick stops a stale one satisfying the gate on the next load;
+            // stamping the owner files the answer against this account even when the page answers before it has
+            // loaded the reader's account.
+            toCategoryStep.cookies.set(DEMO_CATEGORY_COOKIE, "", { path: "/", maxAge: 0, sameSite: "lax", httpOnly: false, secure: true });
+            if (userId) {
+              toCategoryStep.cookies.set(DEMO_CATEGORY_OWNER_COOKIE, userId, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", httpOnly: false, secure: true });
+            }
               return toCategoryStep;
             }
             // Only a verified answer is cached. The cookie skips this whole gate for a day, so caching one whose resume
@@ -1275,15 +1291,22 @@ export async function middleware(request: NextRequest) {
      cookie is absent the gate reads the account again, so a lost cookie costs a read and never a skipped check. */
   const noSession = !hasSupabaseAuthCookie(request);
   const entryPath = request.nextUrl.pathname;
-  const atSignInDoor = entryPath === "/login" || entryPath === "/signup";
-  if ((noSession || atSignInDoor) && request.cookies.get(ONBOARDING_DONE_COOKIE)) {
-    response.cookies.set(ONBOARDING_DONE_COOKIE, "", {
-      path: "/",
-      maxAge: 0,
-      sameSite: "lax",
-      httpOnly: true,
-      secure: true,
-    });
+  // 29 Dec 2026: /auth/callback is a door too. A Google sign-in comes back through it and never passes /login or
+  // /signup, so a browser that already carried these cookies reached /jobs with them intact and the gate was skipped
+  // for the rest of their life.
+  const atSignInDoor =
+    entryPath === "/login" || entryPath === "/signup" || entryPath === "/auth/callback";
+  if (noSession || atSignInDoor) {
+    for (const name of [ONBOARDING_DONE_COOKIE, DEMO_CATEGORY_COOKIE, DEMO_CATEGORY_OWNER_COOKIE]) {
+      if (!request.cookies.get(name)) continue;
+      response.cookies.set(name, "", {
+        path: "/",
+        maxAge: 0,
+        sameSite: "lax",
+        httpOnly: true,
+        secure: true,
+      });
+    }
   }
 
   // Propagate x-request-id to downstream route handlers using Next's supported
