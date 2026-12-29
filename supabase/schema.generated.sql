@@ -22962,7 +22962,7 @@ AS $$
     UNION ALL
     (SELECT j.* FROM public.jobs j, anchor a
       WHERE j.status = 'active' AND j.verified IS NULL AND j.posted_at IS NULL
-        AND (NOT a.has OR (a.v IS NULL AND (a.t IS NULL AND j.id < a.i)))
+        AND (NOT a.has OR (a.v IS NULL AND (a.t IS NOT NULL OR (a.t IS NULL AND j.id < a.i))))
       ORDER BY j.id DESC LIMIT p_limit)
     UNION ALL
     -- verified IS TRUE: follows NULL, so an anchor in NULL leaves this whole arm.
@@ -22973,7 +22973,7 @@ AS $$
     UNION ALL
     (SELECT j.* FROM public.jobs j, anchor a
       WHERE j.status = 'active' AND j.verified IS TRUE AND j.posted_at IS NULL
-        AND (NOT a.has OR a.v IS NULL OR (a.v IS TRUE AND (a.t IS NULL AND j.id < a.i)))
+        AND (NOT a.has OR a.v IS NULL OR (a.v IS TRUE AND (a.t IS NOT NULL OR (a.t IS NULL AND j.id < a.i))))
       ORDER BY j.id DESC LIMIT p_limit)
     UNION ALL
     -- verified IS FALSE: last under `verified DESC`, so it follows both NULL and true.
@@ -22984,7 +22984,7 @@ AS $$
     UNION ALL
     (SELECT j.* FROM public.jobs j, anchor a
       WHERE j.status = 'active' AND j.verified IS FALSE AND j.posted_at IS NULL
-        AND (NOT a.has OR a.v IS NULL OR a.v IS TRUE OR (a.v IS FALSE AND (a.t IS NULL AND j.id < a.i)))
+        AND (NOT a.has OR a.v IS NULL OR a.v IS TRUE OR (a.v IS FALSE AND (a.t IS NOT NULL OR (a.t IS NULL AND j.id < a.i))))
       ORDER BY j.id DESC LIMIT p_limit)
   )
   SELECT * FROM page

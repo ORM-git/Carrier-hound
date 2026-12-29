@@ -74,6 +74,11 @@ function stop(): void {
 }
 
 const SEED = `
+-- The roles the migration's grant block names. A cluster without them cannot apply it, and the gate applies the real
+-- migration rather than a paraphrase of it.
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
 CREATE TABLE public.jobs (
   id uuid PRIMARY KEY,
   status text NOT NULL DEFAULT 'active',
@@ -100,32 +105,38 @@ INSERT INTO public.jobs (id, status, verified, posted_at, title) VALUES
 `;
 
 /**
- * The route's rule today, written out as SQL: the same order, the same keyset, evaluated as a filter.
+ * The route's predicate, transcribed from the live builder with its file and line beside every clause.
  *
- * `verified DESC` orders NULL first, then true, then false, so which arms come AFTER the anchor depends on the
- * anchor's own value: an anchor in NULL leaves both other arms, an anchor in true leaves only false, and an anchor in
- * false leaves nothing. The first version of this reference had that backwards and admitted NULL rows at every anchor,
- * which made the script agree with a deliberately broken function - a comparison is only worth what its reference is.
+ * `src/lib/pagination/cursor.ts:156-163` is `keysetAfterFilter`, and it is the thing the route actually calls. Its
+ * `within` string is, for a dated anchor:
+ *
+ *   posted_at.lt.<t>, and(posted_at.eq.<t>, id.lt.<id>), posted_at.is.null      // cursor.ts:159
+ *
+ * and for an undated anchor:
+ *
+ *   and(posted_at.is.null, id.lt.<id>)                                          // cursor.ts:160
+ *
+ * Note the third disjunct: it is **unconditional**. NULLS LAST puts an arm's undated rows after its dated ones, so a
+ * dated anchor leaves every undated row in its arm. The first version of this reference required the anchor itself to
+ * be undated, which is what let a wrong function through a green gate.
+ *
+ * The `verified` branches below are cursor.ts:161-163 verbatim: a NULL anchor leaves both other arms, a true anchor
+ * leaves false, a false anchor leaves nothing, and each same-arm case wraps the `within` above.
  */
 function referencePage(limit: number, anchor: { verified: string; at: string | null; id: string } | null): string[] {
-  const afterArms = anchor
-    ? anchor.verified === "NULL"
-      ? "(verified IS TRUE OR verified IS FALSE)"
-      : anchor.verified === "true"
-        ? "(verified IS FALSE)"
-        : "(false)"
-    : "";
-  // The anchor's own value as SQL. `IS NOT DISTINCT FROM 'NULL'` compares against the four-letter text, not against
-  // SQL NULL, which is how the first version of this reference lost the NULL arm entirely.
-  const anchorValue = anchor ? (anchor.verified === "NULL" ? "NULL" : anchor.verified) : "NULL";
-  const sameValue = anchor
+  const within = anchor
     ? anchor.at
-      ? `(verified IS NOT DISTINCT FROM ${anchorValue})
-         AND ((posted_at IS NOT NULL AND (posted_at, id) < ('${anchor.at}', '${anchor.id}'))
-              OR posted_at IS NULL)`
-      : `(verified IS NOT DISTINCT FROM ${anchorValue}) AND posted_at IS NULL AND id < '${anchor.id}'`
+      ? `(posted_at < '${anchor.at}' OR (posted_at = '${anchor.at}' AND id < '${anchor.id}') OR posted_at IS NULL)`
+      : `(posted_at IS NULL AND id < '${anchor.id}')`
     : "";
-  const keyset = anchor ? `AND (${afterArms} OR (${sameValue}))` : "";
+  const sameArm = (value: string) => `(verified IS ${value} AND ${within})`;
+  const keyset = anchor
+    ? anchor.verified === "NULL"
+      ? `AND (verified IS TRUE OR verified IS FALSE OR ${sameArm("NULL")})`
+      : anchor.verified === "true"
+        ? `AND (verified IS FALSE OR ${sameArm("TRUE")})`
+        : `AND (${sameArm("FALSE")})`
+    : "";
   const sql = `SELECT id FROM public.jobs WHERE status='active' ${keyset}
                ORDER BY verified DESC, posted_at DESC NULLS LAST, id DESC LIMIT ${limit};`;
   return psql(port, sql).split("\n").filter(Boolean);
