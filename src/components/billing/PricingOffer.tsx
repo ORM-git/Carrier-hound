@@ -1278,6 +1278,18 @@ export default function PricingOffer({
   return (
     <div id="cm-offer" data-cm-offer-locked={offerLocked ? "true" : undefined}>
       <style id="cm-offer-css">{OFFER_CSS}</style>
+      {/* Layering for the pricing page's back link, in plain text: this block is not JSX, so a quoted attribute
+          selector would reach the browser as &quot; and match nothing. Default is today's behaviour (above the
+          offer scrim, which is what keeps the link reachable while the sheet is open); a browser that supports
+          :has() instead keys it on the overlay's own state, so the link only sits on top while the sheet is up and
+          an old browser keeps the drawer bug rather than losing the sheet fix. #cmScrim.show, not the body's
+          cm-locked class: that class is not removed when the offer unmounts, so a reader who left with the sheet
+          open would come back to a link stuck on top of the drawer. */}
+      <style id="cm-back-link-layering">{`[data-testid=pricing-back-to-jobs] { z-index: 9001; }
+@supports selector(:has(a)) {
+  [data-testid=pricing-back-to-jobs] { z-index: auto; }
+  body:has(#cmScrim.show) [data-testid=pricing-back-to-jobs] { z-index: 9001; }
+}`}</style>
       <div className="cm-bar" id="cmBar" role="status">
         {!offerUnavailable && <div className="cm-bar-live">
           <div className="cm-bar-label">

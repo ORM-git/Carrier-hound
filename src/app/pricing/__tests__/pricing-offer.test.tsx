@@ -274,9 +274,16 @@ describe("pricing offer + mobile per-day design", () => {
     // position above the scrim - and the hit-test itself was verified in a browser before this shipped:
     // elementFromPoint at the link centre returned DIV.cm-scrim.show before, A|pricing-back-to-jobs after, and
     // still returned the scrim at the Buy button, so the overlay keeps blocking what it exists to block.
+    // 29 Dec 2026: the link no longer carries a z-index of its own. It was raised to z-[9001] to clear the offer
+    // scrim, and that also put it above the nav drawer (z-[61] panel, z-[60] backdrop) - a page link painting over an
+    // open drawer. The layering now lives in PricingOffer's style block: above the scrim by default, and keyed on
+    // #cmScrim.show where :has() is supported, so it is only on top while the sheet is up. jsdom does no hit-testing,
+    // so this cell pins the arrangement and not the layering; the layering was proved with elementFromPoint at 390
+    // four ways (drawer open, sheet open, scrolled, scrolled with the countdown bar) on the built page.
     const link = container.querySelector('[data-testid="pricing-back-to-jobs"]')!;
-    expect(link.className).toContain("z-[9001]");
     expect(link.className).toContain("relative");
+    expect(link.className).not.toContain("z-[9001]");
+    expect(container.innerHTML).toContain("[data-testid=pricing-back-to-jobs] { z-index: auto; }");
   });
 
   it("the spin button reads as working, not as a dead control, for the whole 5.4s", async () => {

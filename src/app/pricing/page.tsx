@@ -652,7 +652,7 @@ export default function PricingPage() {
             // a full-viewport overlay that does not look like it is doing anything, sitting on a navigation control.
             // Lifting the link above the scrim keeps it reachable while the scrim still blocks everything it exists to
             // block, Buy included - the scrim's geometry is untouched, which is the part that matters.
-            className="relative z-[9001] inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md"
+            className="relative inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md"
           >
             <span aria-hidden="true">&larr;</span>
             Back to jobs
