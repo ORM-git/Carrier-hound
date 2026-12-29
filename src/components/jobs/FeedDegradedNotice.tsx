@@ -39,7 +39,6 @@ function ReasonLine({
   servedCount,
   pageSize,
   recencyOrder = false,
-  relaxedLabels = [],
 }: {
   reason?: string | null;
   /** The last N days of postings, when the server narrowed this page to a posted_at window. */
