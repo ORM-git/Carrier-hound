@@ -429,4 +429,18 @@ jobs:
       - name: Classify the rows this run inserted
         # Scoped to this run's own start, so classifying older rows stays a separate, deliberate act.
         # Empty on every normal path, so the window is this run's own start; a repair dispatch names the window instead.
-        run: npx tsx scripts/classify-run-rows.ts --since "${{ inputs.classify_since || github.run_started_at }}"
+        #
+        # The window goes in the environment, not in an argument. `scripts/classify-run-rows.ts` documents its own
+        # default as `$RUN_STARTED_AT` when `--since` is not given, and an argument defeats it: an empty expression
+        # expands to `--since ""`, the empty argument is falsy, the fallback variable is unset, and the script exits 1
+        # on its own guard without classifying a row. Run 52445372845 on 29 Dec (dispatch, 04:00:43Z to 04:33:42Z)
+        # burned 33 minutes that way with the rows uncategorised, while 52438401595 passed the same step with a real
+        # instant. The guard was right; the caller never supplied the value.
+        #
+        # The echo is not decoration: if the context is empty again, the reason is the first line of the log instead of
+        # something to dig out of an annotation that says only "exit code 1".
+        env:
+          RUN_STARTED_AT: ${{ inputs.classify_since || github.run_started_at }}
+        run: |
+          echo "[classify] window start: ${RUN_STARTED_AT:-<empty - the script will refuse>}"
+          npx tsx scripts/classify-run-rows.ts

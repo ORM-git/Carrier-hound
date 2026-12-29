@@ -238,6 +238,20 @@ async function run() {
       pythonWorkflow.includes('inputs.classify_since || github.run_started_at'),
     'the classify step cannot be pointed at a chosen window, so rows a broken fire left unclassified need a hand-run script with no run record'
   );
+  // 29 Dec 2026: run 52445372845 spent 33 minutes and classified nothing because the window was passed as an
+  // argument, and an empty context made that `--since ""`. The script's documented default is $RUN_STARTED_AT when the
+  // flag is absent, and an empty argument is falsy, so the default never got a chance and the guard exited 1. The cell
+  // above could not catch it: it only asked whether the two names appear in the file.
+  check(
+    'the classify window travels in the environment, so the script own default can apply',
+    /RUN_STARTED_AT:\s*\$\{\{[^}]*classify_since[^}]*github\.run_started_at[^}]*\}\}/.test(classifyJob),
+    'the classify job does not set RUN_STARTED_AT from the dispatch window or the run start, so the script has no default to fall back to'
+  );
+  check(
+    'and the classify step does not pass the window as an argument that can arrive empty',
+    !/classify-run-rows\.ts[^\n]*--since/.test(classifyJob),
+    'the classify step still passes --since as an argument; an empty context expands to --since "" and the script exits 1 on its own guard'
+  );
 
   // ---- 8. The reclass CSV carries the stamp its hand-applied update must write -------------------------
   //
