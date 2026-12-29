@@ -658,9 +658,11 @@ describe("a rung keeps its walk until its own read runs dry", () => {
     } finally { state.failRead = null; }
   }, 60000);
 
-  it("the route accepts the largest cursor it can mint: 200 held names and 100 served ones", async () => {
-    // 25 newer rows that no cursor names, then the 200 held rows. A refused cursor reads as no cursor and serves the 25.
-    const rows = Array.from({ length: 225 }, (_, i) =>
+  it("the route accepts the largest cursor it can mint: every held name and every served one", async () => {
+    // 25 newer rows that no cursor names, then FEED_TAIL_HELD_MAX held rows. A refused cursor reads as no cursor and
+    // serves the 25. The fixture is built from the constant, not from the number it held when this was written: it was
+    // 225 rows and 200 held names, so the assertion followed the cap when the cap moved and the fixture did not.
+    const rows = Array.from({ length: 25 + FEED_TAIL_HELD_MAX }, (_, i) =>
       job(UID(300 + i), { title: "Content Writer", category: "writing", ...india, company: `co${i}`, company_id: `co${i}`, posted_at: at(i) }));
     serve(rows);
     const held = rows.slice(25);
@@ -671,7 +673,7 @@ describe("a rung keeps its walk until its own read runs dry", () => {
     const page = await onePage("&location=India&category=writing", largest, 25);
     expect(page.ids).toEqual(held.slice(0, 25).map((r: any) => r.id));
     expect(page.hasNextPage).toBe(true);
-    // The page after it is minted from this one: the same position and served names, and the 175 held rows that are left.
+    // The page after it is minted from this one: the same position and served names, and the held rows that are left.
     expect(parseFeedTailCursor(page.nextCursor!)).toMatchObject({ ...position, served, held: held.slice(25).map((r: any) => servedKey(r.id)) });
     const refused = await onePage("&location=India&category=writing", `${largest.slice(0, -1)}${largest.endsWith("0") ? "1" : "0"}`, 25);
     expect(refused.ids).toEqual(rows.slice(0, 25).map((r: any) => r.id));

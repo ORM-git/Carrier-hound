@@ -47,7 +47,6 @@ const FEED_TAIL_TAG = "t1";
 const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
-/** The names a cursor may carry: 8 characters each, so 100 of them keep the query string under 1,000 characters. */
 /**
  * How many served names a cursor may carry (29 Dec 2026: 100 -> 400).
  *
@@ -72,6 +71,15 @@ export const FEED_TAIL_SERVED_MAX = 400;
  * headroom.
  */
 export const FEED_TAIL_HELD_MAX = 600;
+/**
+ * How many raw rows one recovery read below the pool asks for (30 Dec 2026).
+ *
+ * Deliberately not FEED_TAIL_HELD_MAX, and it was that by accident for one commit. The cap is how many names a cursor
+ * can carry; this is how far one read reaches, and tying them meant raising the cap tripled every recovery read on the
+ * request path without widening the reach the recovery was written against. Three rounds of 200 reach 600 raw rows
+ * below the pool's oldest row, which is the reach its comment claims.
+ */
+export const FEED_TAIL_BELOW_READ_ROWS = 200;
 const FEED_TAIL_NAMES = new RegExp(`^((?:[0-9a-f]{8}){0,${FEED_TAIL_SERVED_MAX}})(?:-((?:[0-9a-f]{8}){1,${FEED_TAIL_HELD_MAX}}))?$`);
 /** The names segment: `served`, then `-held` when there is any. Empty when there is neither. */
 export const namesSegment = (c: FeedTailCursor): string =>

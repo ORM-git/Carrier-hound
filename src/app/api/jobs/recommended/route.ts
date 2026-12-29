@@ -102,7 +102,7 @@ import {
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
 } from "@/lib/jobs/jobFunctionFilterV3";
-import { cursorAdvances, FEED_TAIL_HELD_MAX, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
+import { cursorAdvances, FEED_TAIL_BELOW_READ_ROWS, FEED_TAIL_HELD_MAX, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
 import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor, servedKey, servedNames } from "@/lib/pagination/feedTailCursorSigning";
@@ -3691,14 +3691,14 @@ async function getHandler(
       const arms: Array<"country" | "remote" | undefined> = strictPoolArms ? ["country", "remote"] : [undefined];
       const outcomes = await Promise.all(arms.map((arm) => withQueryBudget(
         buildPoolQuery(
-          answers, false, false, { cursor: { postedAt: below.at, id: below.id }, from: 0, to: FEED_TAIL_HELD_MAX - 1, keyset: true },
+          answers, false, false, { cursor: { postedAt: below.at, id: below.id }, from: 0, to: FEED_TAIL_BELOW_READ_ROWS - 1, keyset: true },
           strictFilters, false, undefined, arm, poolIntent, false, undefined, false, eligibilityOmitted,
         ),
         Math.min(1200, TIER_QUERY_CAP_MS),
       )));
       // An error, no answer in time, or an answer with no row list (poolReadFailed) is unknown, not empty.
       if (outcomes.some((o) => o.kind !== "ok" || poolReadFailed(o))) return null;
-      return mergePoolArms(outcomes.map((o: any) => o.result.data), FEED_TAIL_HELD_MAX);
+      return mergePoolArms(outcomes.map((o: any) => o.result.data), FEED_TAIL_BELOW_READ_ROWS);
     };
     /** The held rows, from the pool. Null when they could not be read, which is not evidence that they are gone. */
     const findHeld = async (): Promise<any[] | null> => {
@@ -3718,7 +3718,7 @@ async function getHandler(
         if (!rows) return null;
         found = admitRows(rows).filter(isHeld);
         if (found.length > 0) break;
-        below = rows.length >= FEED_TAIL_HELD_MAX ? lowestServedAnchor(rows) : null;
+        below = rows.length >= FEED_TAIL_BELOW_READ_ROWS ? lowestServedAnchor(rows) : null;
       }
       return found;
     };
