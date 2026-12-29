@@ -23470,7 +23470,9 @@ BEGIN
       grace_period_end = v_new_grace,
       metadata = v_new_meta,
       currency = 'INR',
-      amount = v_expected_amount,
+      -- Live mode has already refused a cycle with no agreed amount, so this is never NULL here. Keep the
+      -- COALESCE anyway: a known amount must never be overwritten with NULL, whatever mode reached this line.
+      amount = COALESCE(v_expected_amount, v_sub.amount),
       updated_at = now()
     WHERE user_id = v_user_id
     RETURNING * INTO v_updated_sub;
@@ -23499,7 +23501,8 @@ BEGIN
       false,
       v_new_meta,
       'INR',
-      v_expected_amount,
+      -- Same value the previous definition wrote when nothing better was known.
+      COALESCE(v_expected_amount, v_plan_row.price_paise),
       now()
     )
     RETURNING * INTO v_updated_sub;
