@@ -39,6 +39,16 @@ const JOB_LISTING_FEATURES = [
   "Salary data where available",
 ];
 
+/* Which plan the page pushes is per width, and that is deliberate (owner, 29 Dec 2026).
+   lg+ keeps Monthly: the owner's 5 Dec pricing HTML put "❤️ Recommended for you" on Monthly, and nothing here
+   moves it. Below lg the owner asked for the 3-month plan to carry the highlight, so the two widths disagree.
+   What does NOT move is the plan a reader buys without choosing: selectedPlan starts at "monthly" (see
+   PLAN_PRICING, "Monthly ... Default selected") and stays monthly on both widths, so a reader who taps the CTA
+   without choosing still buys Monthly at ₹799. The phone highlight is a claim about value, not a pre-ticked
+   purchase; making Quarterly the default would change what that tap charges and is the owner's call, not ours. */
+const HIGHLIGHT_PLAN_DESKTOP = "monthly";
+const HIGHLIGHT_PLAN_PHONE = "quarterly";
+
 const policyLinks = [
   { href: "/terms-and-conditions", label: "Terms & Conditions" },
   { href: "/refund-policy", label: "Cancellation & Refund Policy" },
@@ -631,7 +641,7 @@ export default function PricingPage() {
             no other exit that does not involve buying: the page carries ?next but nothing followed it, so the one step
             the funnel depends on - coming back to the feed - had no control. Honours ?next when the arrival carried
             one, otherwise the jobs feed. */}
-        <div className="mb-2 md:mb-4 lg:mb-1 text-left">
+        <div className="mb-1 md:mb-4 lg:mb-1 text-left">
           <Link
             // Back means the list the reader came from, never the job they tapped: ?next carries that job's path
             // because a confirmed payment returns to it, and honouring it here reopened the detail instead of the
@@ -648,10 +658,13 @@ export default function PricingPage() {
             Back to jobs
           </Link>
         </div>
-        <h1 className="text-3xl lg:text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
+        {/* Phone type (owner, 29 Dec 2026): the heading, the subtitle and the proof line above the plans were set at
+            desktop sizes, and at 390px they used most of the screen before a single plan was on it. Same words, a
+            smaller size and tighter leading below md; md and lg keep the sizes they had. */}
+        <h1 className="text-2xl md:text-3xl lg:text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
           Plans and pricing
         </h1>
-        <p className="mt-2 md:mt-4 lg:mt-1 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+        <p className="mt-1.5 md:mt-4 lg:mt-1 text-sm md:text-base text-slate-600 dark:text-slate-400 leading-snug md:leading-relaxed">
           <span className="">Full access to jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
@@ -676,9 +689,9 @@ export default function PricingPage() {
             only desktop highlights it. */}
         <p
           data-testid="pricing-proof-line"
-          className="mt-3 max-w-[520px] mx-auto w-full px-1 flex items-start gap-2.5 text-left text-[15px] leading-[22px] font-medium text-[#090E34] dark:text-white lg:mx-0 lg:mt-2 lg:w-fit lg:max-w-none lg:items-center lg:gap-2 lg:rounded-[10px] lg:bg-[#D4F73A] lg:px-3 lg:py-2 lg:text-sm lg:leading-[22px] lg:font-semibold lg:dark:text-[#090E34] xl:text-base xl:leading-[22px]"
+          className="mt-2 md:mt-3 max-w-[520px] mx-auto w-full px-1 flex items-start gap-2 text-left text-[13px] leading-[18px] md:gap-2.5 md:text-[15px] md:leading-[22px] font-medium text-[#090E34] dark:text-white lg:mx-0 lg:mt-2 lg:w-fit lg:max-w-none lg:items-center lg:gap-2 lg:rounded-[10px] lg:bg-[#D4F73A] lg:px-3 lg:py-2 lg:text-sm lg:leading-[22px] lg:font-semibold lg:dark:text-[#090E34] xl:text-base xl:leading-[22px]"
         >
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[22px] w-[22px] lg:h-[18px] lg:w-[18px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px] md:h-[22px] md:w-[22px] lg:h-[18px] lg:w-[18px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="12" cy="12" r="10" />
             <circle cx="12" cy="12" r="6" />
             <circle cx="12" cy="12" r="2" />
@@ -750,6 +763,7 @@ export default function PricingPage() {
         <legend className="sr-only">Choose a plan</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
+            const isPhoneHighlight = plan.id === HIGHLIGHT_PLAN_PHONE;
             const durationDays = PLAN_PRICING[plan.id].duration_days;
             const discounted = !!offer;
             const tabPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
@@ -758,9 +772,15 @@ export default function PricingPage() {
                 key={plan.id}
                 className={cnTokens(
                   "relative rounded-xl border px-2 py-2 flex flex-col items-center justify-center text-center cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#2563EB] has-[:focus-visible]:ring-offset-2",
-                  selectedPlan === plan.id
-                    ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
-                    : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+                  // The highlighted plan keeps the lime on the tile itself: below lg this row is the only place the
+                  // recommendation can be seen without the reader first picking that plan.
+                  isPhoneHighlight
+                    ? selectedPlan === plan.id
+                      ? "border-2 border-[#2563EB] bg-[#D4F73A] px-[7px] py-[7px] text-[#090E34]"
+                      : "border-[#D4F73A] bg-[#D4F73A] text-[#090E34]"
+                    : selectedPlan === plan.id
+                      ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
+                      : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
                 )}
               >
                 <input
@@ -772,7 +792,7 @@ export default function PricingPage() {
                   className="sr-only"
                 />
                 {discounted && (
-                  <span className="absolute -top-[9px] right-2 rounded-full bg-[#D4F73A] px-[7px] py-1 text-[11px] font-bold leading-none text-[#0B0B0B]">
+                  <span className="absolute -top-[9px] right-2 rounded-full bg-[#D4F73A] px-[7px] py-1 text-[11px] font-bold leading-none text-[#0B0B0B] ring-1 ring-black/15">
                     −{offer.offer}%
                   </span>
                 )}
@@ -797,7 +817,8 @@ export default function PricingPage() {
 
       <section aria-label="Plans" className="grid grid-cols-1 gap-5 items-stretch min-[0px]:max-w-[520px] min-[0px]:mx-auto min-[0px]:w-full lg:mt-1.5 lg:max-w-none lg:grid-cols-3">
         {paidPlansToDisplay.map((plan) => {
-          const isPopular = plan.id === "monthly";
+          const isPopular = plan.id === HIGHLIGHT_PLAN_DESKTOP;
+          const isPhoneHighlight = plan.id === HIGHLIGHT_PLAN_PHONE;
           const durationDays = PLAN_PRICING[plan.id].duration_days;
           const planRank = (OWNED_PLAN_RANK as Record<string, number>)[plan.id] ?? 0;
           const ownedRank = ownedPlan ? OWNED_PLAN_RANK[ownedPlan] : 0;
@@ -817,16 +838,45 @@ export default function PricingPage() {
               className={cnTokens(
                 "flex flex-col rounded-2xl p-6 lg:flex lg:p-5 bg-white dark:bg-slate-950 min-w-0",
                 selectedPlan !== plan.id && "min-[0px]:hidden",
+                // Below lg only the selected card is drawn, so its edge says one of two things: lime when it is the
+                // plan this width recommends, blue when it is the one the reader picked. Every border/shadow utility
+                // here is scoped to a width so the two sets cannot fight each other.
+                isPhoneHighlight
+                  ? "min-[0px]:border-2 min-[0px]:border-[#D4F73A] min-[0px]:shadow-[0_10px_30px_rgba(140,170,0,0.18)]"
+                  : "min-[0px]:border-2 min-[0px]:border-[#2563EB] min-[0px]:shadow-none",
+                // lg+: the card set the desktop has always drawn, unchanged.
                 isPopular
-                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 min-[0px]:border-[#D4F73A] min-[0px]:shadow-[0_10px_30px_rgba(140,170,0,0.18)] lg:-mt-[38px]"
-                  : "border border-slate-200 dark:border-slate-800 min-[0px]:border-2 min-[0px]:border-[#2563EB] lg:border-[#E2E8F0] lg:dark:border-slate-800"
+                  ? "lg:border-2 lg:border-[#D4F73A] lg:shadow-lg lg:shadow-blue-600/10 lg:-mt-[38px]"
+                  : "lg:border lg:border-[#E2E8F0] lg:shadow-none lg:dark:border-slate-800"
               )}
             >
+              {/* Desktop highlight: unchanged markup, on Monthly, lg only. */}
               {isPopular && (
-                <div className=" -mx-6 -mt-6 mb-5 md:mb-3 lg:-mx-5 lg:-mt-5 lg:mb-5 lg:h-[38px] lg:rounded-t-[14px] lg:leading-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
+                <div className=" hidden lg:block -mx-6 -mt-6 mb-5 md:mb-3 lg:-mx-5 lg:-mt-5 lg:mb-5 lg:h-[38px] lg:rounded-t-[14px] lg:leading-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
                   ❤️ Recommended for you
                 </div>
               )}
+              {/* Phone highlight: the same words, compact, on the 3-month plan. One line of lime costs ~30px and is the
+                  highlight the owner asked for, so it stays above the price and the CTA; what had to move below the
+                  CTA was the seven-line feature list, which is what pushed the button off the screen. */}
+              {isPhoneHighlight && (
+                <div className=" lg:hidden -mx-6 -mt-6 mb-3 bg-[#D4F73A] px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
+                  ❤️ Recommended for you
+                </div>
+              )}
+              {/* Phone: one compact line saying which plan this card is and what it costs, right above the button.
+                  Without an offer the phone card drew no price at all (the tiles above carried it), and now that the
+                  feature list sits below the button that left a bare button in a box. With an offer the discounted
+                  block below already prints the price, so this line keeps only the name. */}
+              <div className="lg:hidden flex items-baseline justify-between gap-3">
+                <span className="text-[15px] font-semibold text-[#090E34] dark:text-white">{plan.name}</span>
+                {!offer && (
+                  <span className="text-[15px] font-semibold text-[#090E34] dark:text-white">
+                    {formatPriceINR(plan.price)}
+                    {MOBILE_PLAN_DISPLAY[plan.id].short}
+                  </span>
+                )}
+              </div>
               <div className="hidden lg:flex items-center justify-between gap-2 min-h-[28px] min-[0px]:min-h-0">
                 <h2 className="text-xl min-[0px]:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
                 {planState === "current" && (
@@ -914,7 +964,7 @@ export default function PricingPage() {
                 {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
               </p>
 
-              <ul className="mt-[23px] md:mt-3 lg:order-1 lg:mt-5 space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
+              <ul className="mt-5 md:mt-3 min-[0px]:order-4 lg:order-1 lg:mt-5 space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
                 {JOB_LISTING_FEATURES.map((feature) => (
                   <li key={feature} className="flex items-start gap-2.5 min-[0px]:gap-3">
                     <svg
@@ -942,7 +992,10 @@ export default function PricingPage() {
                 ))}
               </ul>
 
-              <div className="mt-7 md:mt-4 lg:mt-3">
+              {/* Phone: the CTA comes before the feature list. Seven feature lines sat between the plan tiles and
+                  the button, which is what put the button below the fold at 390px and 360px. The list still follows
+                  the button, so nothing is removed from the card. lg keeps the old order. */}
+              <div className="mt-4 md:mt-4 min-[0px]:order-3 lg:order-[0] lg:mt-3">
                 {isPopular && isAutoRenewEnabled && isBillingEnabled && !offer && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
