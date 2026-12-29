@@ -379,6 +379,33 @@ describe("Onboarding finish on the way to payment", () => {
   });
 });
 
+it("a paidSetup=1 arrival with no owned plan is not a paid setup: no completion in the save, and the ordinary path", async () => {
+  // The card exists because a client-supplied value was trusted once. The happy path is covered above; this is the
+  // future edit that loosens `verified` to read the URL alone, which every other cell here would still pass. A reader
+  // who owns nothing gets the ordinary visit: nothing is written when Next is pressed (that save belongs to the paid
+  // path), the save that does happen carries complete:false, and the exit is the ordinary one.
+  search.set("paidSetup", "1");
+  ownedPlan.mockResolvedValue({ status: "none" });
+  const save = vi.fn(async () => saveOk());
+  vi.stubGlobal("fetch", save);
+  // The page makes other reads through fetch; only the preference save carries a body with `complete` in it.
+  const preferenceSaves = () =>
+    save.mock.calls.filter(([, init]) => typeof (init as RequestInit | undefined)?.body === "string" &&
+      ((init as RequestInit).body as string).includes("complete"));
+  render(<OnboardingPage />);
+  const next = await screen.findByTestId("btn-onboarding-step1-next");
+  fireEvent.click(next);
+  const bodies = () => preferenceSaves().map(([, init]) => JSON.parse((init as RequestInit).body as string));
+  // Whatever the ordinary path writes - and on this step it writes as soon as the resume step is reached - it never
+  // carries the completion marker, because this reader has not paid.
+  for (const body of bodies()) expect(body.complete).toBe(false);
+  const finish = await screen.findByTestId("btn-onboarding-finish");
+  fireEvent.click(finish);
+  await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+  expect(bodies().length).toBeGreaterThan(0);
+  for (const body of bodies()) expect(body.complete).toBe(false);
+});
+
 it("paid setup waits for a validated role save before opening the resume step", async () => {
   search.set("paidSetup", "1");
   ownedPlan.mockResolvedValue({ status: "owned", plan: "monthly" });
