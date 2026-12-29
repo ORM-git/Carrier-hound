@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   profile: null as any,
   storedFile: null as string | null,
   pro: { isPro: false, isDefinitive: true } as any,
+  replace: vi.fn(),
 }));
 
 vi.mock("@/lib/resume/storage", () => ({
@@ -22,7 +23,7 @@ vi.mock("@/lib/resume/storage", () => ({
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "resume-user", email: "fixture@example.invalid" }) }));
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => h.pro }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: h.replace, push: vi.fn(), prefetch: vi.fn() }) }));
 vi.mock("@/lib/resume/tailor", () => ({ downloadAtsResumeDocx: vi.fn(), downloadAtsResumeText: vi.fn() }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({
   default: ({ children, isPro }: any) => (
@@ -46,7 +47,11 @@ beforeEach(() => {
   localStorage.clear();
   h.profile = null;
   h.storedFile = null;
-  h.pro = { isPro: false, isDefinitive: true };
+  // A Pro reader by default (29 Dec 2026): every cell in this file is about what the page draws, not about the plan,
+  // and a definitive Free answer no longer draws the page at all - it goes to the pricing page, which the last cell
+  // asserts. The two cells that are about the plan set their own answer.
+  h.pro = { isPro: true, isDefinitive: true };
+  h.replace.mockClear();
 });
 afterEach(() => cleanup());
 
@@ -107,12 +112,16 @@ describe("/resume when the file is stored but no profile row was confirmed", () 
     expect(screen.getByTestId("shell-plan").textContent).toBe("unknown");
   });
 
-  it("hands the header a definitive Free once the read answers", async () => {
+  // This cell used to assert that a definitive Free answer reached the header as "false". The resume page is Pro now
+  // (owner, 29 Dec: "resume section ko lock kardo"), so a reader whose read came back Free never reaches the header at
+  // all - the page hands them to pricing with /resume as the way back, and that is what this asserts instead.
+  it("sends a definitive Free answer to the pricing page instead of the header", async () => {
     h.pro = { isPro: false, isDefinitive: true };
     render(<ResumePage />);
     await flush();
 
-    await waitFor(() => expect(screen.getByTestId("shell-plan").textContent).toBe("false"));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume"));
+    expect(screen.queryByTestId("shell-plan")).toBeNull();
   });
 
   it("hands the header a definitive Pro once the read answers", async () => {

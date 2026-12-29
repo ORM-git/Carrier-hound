@@ -6,7 +6,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
-const state = { plan: async (): Promise<any> => ({ isPro: false, isDefinitive: false }) };
+const state = { plan: async (): Promise<any> => ({ isPro: false, isDefinitive: false }), replace: vi.fn() };
 
 vi.mock("@/lib/resume/storage", () => ({
   getCandidateProfile: async () => null,
@@ -16,7 +16,7 @@ vi.mock("@/lib/resume/storage", () => ({
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "resume-user", email: "fixture@example.invalid" }) }));
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: () => state.plan() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: state.replace, push: vi.fn(), prefetch: vi.fn() }) }));
 vi.mock("@/lib/resume/tailor", () => ({ downloadAtsResumeDocx: vi.fn(), downloadAtsResumeText: vi.fn() }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({
   default: ({ children, isPro }: any) => (
@@ -34,6 +34,7 @@ import ResumePage from "@/app/resume/page";
 
 beforeEach(() => {
   localStorage.clear();
+  state.replace.mockClear();
 });
 afterEach(cleanup);
 
@@ -54,10 +55,15 @@ describe("/resume with a billing read that never answers", () => {
     expect(screen.getByTestId("resume-shell-plan").textContent).toBe("unknown");
   });
 
-  it("still says Free once the answer is definitive", async () => {
+  // The two cells above are the fail-open case and both still pass: a plan that never answers serves the page.
+  // This cell is the opposite answer, and it used to assert that a definitive Free plan reached the shell as "false".
+  // That is the rule the resume lock replaces (owner, 29 Dec: "resume section ko lock kardo"), so the cell now asserts
+  // the new truth - a reader whose read came back Free never sees this page, and the shell is not drawn at all.
+  it("hands a definitive Free answer to the pricing page instead of the shell", async () => {
     state.plan = async () => ({ isPro: false, isDefinitive: true });
     render(<ResumePage />);
 
-    await waitFor(() => expect(screen.getByTestId("resume-shell-plan").textContent).toBe("false"));
+    await waitFor(() => expect(state.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume"));
+    expect(screen.queryByTestId("resume-shell-plan")).toBeNull();
   });
 });
