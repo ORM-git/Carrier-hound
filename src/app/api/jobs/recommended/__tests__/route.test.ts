@@ -7417,10 +7417,17 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     // ~0.5s, the abandoned handler resumes at ~1.5s and walks on to the write the guard must refuse.
     const recordingCache = (globalThis as any).caches.default;
     let firstMatch = true;
+    // A gate the cell opens itself, rather than a 1500ms timer it hopes has elapsed (30 Dec 2026). The fixed sleep made
+    // this cell's meaning depend on the runner's load: on a busy shard the abandoned handler had not reached the write
+    // when the 2s wait ended, and on an idle one it had, so the same commit could be red or green. The gate makes the
+    // stalled read a handle the cell can release and then wait on, so "the abandoned handler has finished" is a fact
+    // rather than a hope.
+    let releaseMatch: () => void = () => {};
+    const matchGate = new Promise<void>((res) => { releaseMatch = res; });
     (globalThis as any).caches.default = {
       ...recordingCache,
       match: async (r: Request) => {
-        if (firstMatch) { firstMatch = false; await new Promise((res) => setTimeout(res, 1500)); }
+        if (firstMatch) { firstMatch = false; await matchGate; }
         return recordingCache.match(r);
       },
     };
@@ -7431,7 +7438,18 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       // The deadline page's own answer never becomes an entry. Ruled 30 Dec 2026: the strict read it stood in for does,
       // because it is the same pool the key names, just after we stopped waiting for it - so the property is exactly
       // one put, carrying the strict read's rows rather than the page's.
-      await new Promise((r) => setTimeout(r, 2000));
+      // Release the stalled read, then wait for the abandoned handler to reach its write - bounded, and polled rather
+      // than slept: the handler resumes when the gate opens, and how long the rest of it takes is the runner's business,
+      // not the cell's. The straggler is drained here so it cannot land in the next cell's put list, which is what made
+      // "a request that ends degraded writes nothing" see a put it never made.
+      releaseMatch();
+      await matchGate;
+      const deadline = Date.now() + 10000;
+      while (poolPuts().length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      // Settle: a second write, if the guard were missing, would arrive right behind the first.
+      await new Promise((r) => setTimeout(r, 250));
       const latePuts = poolPuts();
       expect(latePuts, "the strict read that landed late is the one write this answer may make").toHaveLength(1);
       const stored = await store.get(latePuts[0])!.json();
