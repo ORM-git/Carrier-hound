@@ -757,6 +757,9 @@ function JobsPageInner() {
   // The order the server says this answer is in (29 Dec 2026). Read so a recency-ordered answer says so even when
   // nothing was degraded: a healthy answer can still be newest-first, and then the cards' scores are not a ranking.
   const [feedOrder, setFeedOrder] = useState<"ranked" | "recency" | null>(null);
+  // The filters this page gave up, named by the server (route.ts:5684 -> service.ts `relaxed`). Carried to the notice so
+  // the reader can tell which of their own filters the list stopped applying - the row's "never mix silently" rule.
+  const [feedRelaxedLabels, setFeedRelaxedLabels] = useState<string[]>([]);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
   // The server narrowed this page to the last N days of postings because the full query hit its statement timeout.
@@ -787,11 +790,16 @@ function JobsPageInner() {
   // retryRead) and the page showed NOTHING for it - the answer carried rows: 0, so the service never raised widerSet,
   // and the reason is not one of the notice's own. The reader's list simply stopped. The notice it mounts is the one
   // that already exists for a list that stopped short; no new sentence, and the same notice a cut page shows.
-  const noticeWiderSet = feedWiderSet || showScoresNotice || feedDegradedReason === "tail-unavailable";
   // An answer the server served newest-first while the reader asked for matches says so, whether or not anything
   // degraded: the reader asked for a ranked list and is looking at a chronological one (main, 29 Dec 2026). The
   // newest sort is the reader's own choice and never raises it.
   const noticeRecencyOrder = feedOrder === "recency" && sortBy !== "newest";
+  // A page that gave up one of the reader's filters raises the notice too, and that line is a separate fact from the
+  // order: it must render whether or not the recency branch fired, and whether or not anything degraded (29 Dec 2026,
+  // re-cut on #4147). A relaxed answer served newest-first is the combination that would drop it silently, which is
+  // what the cell in relaxedFiltersNamed.test.tsx pins.
+  const noticeWiderSet =
+    feedWiderSet || showScoresNotice || feedDegradedReason === "tail-unavailable" || feedRelaxedLabels.length > 0;
   const noticeReason = feedDegradedReason ?? (showScoresNotice ? "scores-unavailable" : null);
   // Owner walk, 19 Dec: a deadline-fallback page told a reader with a failed resume parse two stories at once - the
   // line above the list said the ranking timed out, the cards said "Upload your resume to get the score", and a retry
@@ -2696,6 +2704,7 @@ function JobsPageInner() {
           setScoresUnavailableKey(scoresUnavailablePage ? visibleKey : null);
           setFeedWiderSet(Boolean(res.widerSet));
           setFeedOrder(res.order ?? null);
+          setFeedRelaxedLabels(res.relaxed?.labels ?? []);
           setFeedDegradedReason(res.degradedReason ?? null);
           // Per response, so a new search clears a window the previous one was served under.
           setFeedWindowDays(typeof res.windowedDays === "number" && res.windowedDays > 0 ? res.windowedDays : null);
@@ -5609,6 +5618,7 @@ function JobsPageInner() {
                         <FeedDegradedNotice
                           reason={noticeReason}
                           recencyOrder={noticeRecencyOrder}
+                          relaxedLabels={feedRelaxedLabels}
                           windowDays={noticeWindowDays}
                           servedCount={displayedJobs.length}
                           pageSize={FEED_PAGE_SIZE}
