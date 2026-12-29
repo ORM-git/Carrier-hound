@@ -298,12 +298,27 @@ jobs:
               '. + [{id: $id, started_at: $started, ingest_jobs: $n, heartbeat_at: (if $hb == "" then null else $hb end)}]')
           done <<< "${INFLIGHT}"
 
-          # A run that finished successfully inside the recency window still means this fire is a duplicate.
+          # A run that finished successfully inside the recency window still means this fire is a duplicate - unless
+          # it was cut by the deadline rather than finishing its cycle. That is the difference between a duplicate and
+          # a fire with work to do, and it is read from the run's own record rather than inferred from its conclusion:
+          # a deadline-cut run exits green, so its colour says nothing about whether it finished.
+          RUN_ROWS='[]'
+          if [ -n "${SB_URL:-}" ] && [ -n "${SB_KEY:-}" ]; then
+            RUNS_RESP=$(curl -sS --max-time 15 \
+              "${SB_URL}/rest/v1/ingest_runs?select=coverage,per_source_counts,started_at&order=started_at.desc&limit=20" \
+              -H "apikey: ${SB_KEY}" -H "Authorization: Bearer ${SB_KEY}" || true)
+            if echo "${RUNS_RESP:-}" | jq -e 'type == "array"' >/dev/null 2>&1; then
+              RUN_ROWS="${RUNS_RESP}"
+            else
+              echo "::notice::ingest_runs unreadable for cycle completeness: a predecessor's truncation is not proven this fire."
+            fi
+          fi
+
           COMPLETED='[]'
           SINCE=$(date -u -d "${RECENT_MINUTES} minutes ago" +%Y-%m-%dT%H:%M:%SZ)
           FINISHED=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20&created=>=${SINCE}" \
-            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status == \"completed\" and .conclusion == \"success\") | \"\(.id) \(.run_started_at // .created_at)\"")
-          while read -r id started; do
+            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status == \"completed\" and .conclusion == \"success\") | \"\(.id) \(.run_started_at // .created_at) \(.updated_at)\"")
+          while read -r id started ended; do
             if [ -z "$id" ]; then
               continue
             fi
@@ -313,9 +328,23 @@ jobs:
             if [ "${N}" -eq 0 ]; then
               continue
             fi
+            # complete=true means the fire finished its cycle; anything else, or no row at all, means the guard has
+            # no proof it did - and "no proof" keeps today's behaviour rather than admitting on a guess.
+            # complete=true means the fire finished its cycle; complete=false means the deadline cut it; no value at
+            # all means the guard has no proof either way and keeps today's behaviour rather than admitting on a guess.
+            # jq's // treats false as absent, so the boolean is picked with an explicit null test.
+            TRUNC=$(echo "${RUN_ROWS}" | jq -r --arg id "${id}" '
+              [ .[]
+                | select((((.coverage.cycle_id // .per_source_counts.coverage.cycle_id) // "") | tostring) | startswith($id + "-"))
+                | (if .coverage.shard_progress.complete != null then .coverage.shard_progress.complete else .per_source_counts.coverage.shard_progress.complete end)
+              ]
+              | if length == 0 then "unknown"
+                elif .[0] == true then "false"
+                elif .[0] == false then "true"
+                else "unknown" end')
             COMPLETED=$(echo "${COMPLETED}" | jq -c \
-              --arg id "${id}" --arg started "${started}" --argjson n "${N}" \
-              '. + [{id: $id, started_at: $started, ingest_jobs_succeeded: $n}]')
+              --arg id "${id}" --arg started "${started}" --arg ended "${ended:-}" --argjson n "${N}" --arg t "${TRUNC}" \
+              '. + [{id: $id, started_at: $started, ended_at: (if $ended == "" then null else $ended end), ingest_jobs_succeeded: $n, truncated: (if $t == "true" then true elif $t == "false" then false else null end)}]')
           done <<< "${FINISHED}"
 
           jq -n \
@@ -325,10 +354,12 @@ jobs:
             --argjson heartbeat_fresh_minutes "${HEARTBEAT_FRESH_MINUTES}" \
             --argjson in_progress "${IN_PROGRESS}" \
             --argjson completed "${COMPLETED}" \
-            '{run_id: $run_id, recent_minutes: $recent_minutes, stale_minutes: $stale_minutes, heartbeat_fresh_minutes: $heartbeat_fresh_minutes, in_progress: $in_progress, completed: $completed}' \
+            --argjson chain_guard_minutes 15 \
+            '{run_id: $run_id, recent_minutes: $recent_minutes, stale_minutes: $stale_minutes, heartbeat_fresh_minutes: $heartbeat_fresh_minutes, chain_guard_minutes: $chain_guard_minutes, in_progress: $in_progress, completed: $completed}' \
             > "${RUNNER_TEMP}/ingest-fire-guard-input.json"
 
           DECISION=$(node scripts/ingest-fire-guard.mjs "${RUNNER_TEMP}/ingest-fire-guard-input.json")
+          echo "::notice::fire guard: skip=$(echo "${DECISION}" | jq -r '.skip') - $(echo "${DECISION}" | jq -r '.reason')"
           echo "${DECISION}" | jq -r '.reason'
           echo "${DECISION}" | jq -r '.warnings[]?' | while read -r w; do echo "::warning::${w}"; done
           SKIP=$(echo "${DECISION}" | jq -r '.skip')
