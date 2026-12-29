@@ -192,3 +192,8 @@ To bring the mobile performance score above 80 on CI runners without altering us
 | **Landing Page First-Load JS** | `1,229.0 KB` (up +1.2 KB from `fe51f03`) |
 | **Primary Suspect Merges** | PR #524 (+11.3 KB on policy routes), PR #515 (+3.6 KB on pricing), PR #500 (+358 B on landing) |
 | **Immediate Next Step** | Submit this investigation document as PR. Do not modify code, `ci.yml`, or `budgets/performance.json`. Await owner decision on Recommendation 1 (Supabase de-preloading) and Recommendation 3 (budget recalibration). |
+
+> **29 Dec 2026:** `src/components/LandingTopArtifact.tsx` and `src/components/LandingFeaturesSection.tsx` were
+> deleted. Nothing imported or rendered either of them; they were the last carriers of the old tailoring copy
+> on the site. References to them below are historical - the measurements they record still stand, the files
+> do not.

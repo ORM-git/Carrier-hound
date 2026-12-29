@@ -41,26 +41,17 @@ function runAudit() {
     console.log('  [PASS] FIX 2: ReviewCards removed (unused legacy component)');
   }
 
-  // TEST 3: Heading order fixes (LandingTopArtifact/LandingInteractiveDemoSection h2, ReviewCards h3, Footer h2)
-  const artifactPath = path.join(__dirname, '..', 'src', 'components', 'LandingTopArtifact.tsx');
-  const demoPath = fs.existsSync(artifactPath) ? artifactPath : path.join(__dirname, '..', 'src', 'components', 'LandingInteractiveDemoSection.tsx');
-  let demoContent = fs.readFileSync(demoPath, 'utf8');
+  // TEST 3: retired 29 Dec 2026 for the artifact half. LandingTopArtifact.tsx was deleted as a dead component (nothing
+  // imported or rendered it), so the heading order it was pinned for has no subject. The Footer half of the check is
+  // kept and still runs - the footer is live and its h2 hierarchy still matters.
   const footerPath = path.join(__dirname, '..', 'src', 'components', 'Footer.tsx');
   let footerContent = fs.readFileSync(footerPath, 'utf8');
-
-  if (isNegativeControl) {
-    demoContent = demoContent.replace(/<h2/g, '<h3');
-    footerContent = footerContent.replace(/<h2/g, '<h3');
-  }
-
-  const demoHasH2 = demoContent.includes('<h2 className="q"') || demoContent.includes('<h2 className="band-title"') || demoContent.includes('<h2 className="text-base font-semibold text-slate-900');
-  const reviewCardsHasH3 = !fs.existsSync(reviewCardsPath) || reviewCardsContent.includes('<h3');
+  if (isNegativeControl) footerContent = footerContent.replace(/<h2/g, '<h3');
   const footerHasH2 = footerContent.includes('<h2 className={landingColumnHeadingClass}>Navigation</h2>') || footerContent.includes('<h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">Navigation</h2>');
-
-  if (!demoHasH2 || !reviewCardsHasH3 || !footerHasH2) {
-    failures.push('FIX 3 FAIL: Heading hierarchy broken (expected specific h2 in LandingTopArtifact/Footer and h3 in ReviewCards).');
+  if (!footerHasH2) {
+    failures.push('FIX 3 FAIL: Footer heading hierarchy broken (expected its Navigation h2).');
   } else {
-    console.log('  [PASS] FIX 3: Heading hierarchy validated across LandingTopArtifact (h2), ReviewCards (h3), and Footer (h2)');
+    console.log('  [PASS] FIX 3: Footer heading hierarchy validated (the artifact component this also covered was deleted 29 Dec 2026)');
   }
 
   // TEST 4: Landing page has <main> outer wrapper
