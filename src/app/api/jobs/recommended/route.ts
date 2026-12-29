@@ -120,6 +120,7 @@ import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { readDeferredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
+import { markProfileSeen } from "@/lib/jobs/profileSeen";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -740,6 +741,10 @@ async function getHandler(
           signedInUserId = user.id;
           // The deadline answer needs the reader's identity to find the answers it cached (owner, 15 Dec).
           resolved.userId = user.id;
+          // The list builder builds for readers whose last read is inside three days, and this is its only writer.
+          // Detached on purpose: a dropped write costs one reader one build and the next read writes it again, so it
+          // must never hold the response or fail it.
+          void markProfileSeen(supabaseAdmin, user.id);
           // Independent per-user reads run together (owner report 6 Dec: personalized feed TTFB
           // 16.9s vs 0.65-1.09s plain). Entitlement, the display-score profile, the onboarding
           // preferences and the flag-gated resume profile used to be 3-5 sequential round trips
