@@ -185,6 +185,48 @@ export function unknownJobFunctionRefusal(unknown: { level: JobFunctionLevel; na
   };
 }
 
+/**
+ * The args a request may actually be filtered on, with every value the definition does not know REMOVED, plus the values
+ * that were removed (30 Dec 2026, row 442's honest half).
+ *
+ * An unresolvable value is a filter the app cannot apply. Applied anyway it is a predicate no row can match, which
+ * presents to a reader as "the filter ran and nothing matched" - a shared link that renders an empty feed and says it
+ * is working. The invariant this enforces: either a value resolves and filters, or it is reported as given up. There is
+ * no third state.
+ *
+ * The 25-to-19 vocabulary mapping is deliberately NOT here. `design` is a taxonomy slug whose category the job-function
+ * definition knows by a different name, and deciding which legacy category means which job function is a judgement
+ * about the taxonomy, not something this function may guess: a wrong map sends readers to the wrong jobs, which is worse
+ * than an honest empty state.
+ */
+export function jobFunctionArgsWithoutUnknown(input: {
+  category?: string | null;
+  section?: string | null;
+  pill?: string | null;
+}): { args: JobFunctionFilterArgs | null; dropped: Array<{ level: JobFunctionLevel; name: string }> } {
+  const index = canonicalJobFunctionNames();
+  const dropped: Array<{ level: JobFunctionLevel; name: string }> = [];
+  const keepKnown = (raw: string | null | undefined, level: JobFunctionLevel): string => {
+    const names = parseJobFunctionNames(raw);
+    if (!names.length) return "";
+    const known = index[level === "category" ? "categories" : level === "section" ? "sections" : "pills"];
+    const kept: string[] = [];
+    for (const name of names) {
+      const key = name.trim().replace(/\s+/g, " ").toLowerCase();
+      if (key === "all" || known.has(key)) kept.push(name);
+      else dropped.push({ level, name });
+    }
+    return kept.join(",");
+  };
+  const category = keepKnown(input.category, "category");
+  const section = keepKnown(input.section, "section");
+  const pill = keepKnown(input.pill, "pill");
+  return {
+    args: jobFunctionFilterArgs({ category, section, pill }),
+    dropped,
+  };
+}
+
 export function jobFunctionFilterArgs(input: {
   category?: string | null;
   section?: string | null;

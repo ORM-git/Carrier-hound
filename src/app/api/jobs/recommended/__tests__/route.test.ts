@@ -8843,3 +8843,48 @@ describe("an r1 ranked cursor already in a tab still pages", () => {
     expect(served.filter((id) => rows.slice(0, 6).some((r) => r.id === id))).toEqual([]);
   }, 25000);
 });
+
+// Row 442, the honest half (30 Dec 2026). A jobFunctionCategory value this definition does not know is a filter the app
+// cannot apply. Applied anyway it is a predicate no row can match, which reads to a reader as "the filter ran and nothing
+// matched" - a shared link that renders an empty feed and says it is working. The invariant: either it resolves and
+// filters, or it is reported as given up. No third state.
+describe("a job-function category the definition does not know", () => {
+  it("is dropped and reported, so the page shows rows instead of an empty applied filter", async () => {
+    const day = 86_400_000;
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+      title: `Backend Engineer ${i + 1}`,
+      company: `Company ${i + 1}`,
+      company_id: `co_${i + 1}`,
+      category: "engineering",
+      job_function_category: "Software Engineering",
+      job_type: "full-time",
+      remote: true,
+      remote_scope: "worldwide",
+      remote_eligibility: null,
+      country_code: "IN",
+      country: "India",
+      location: "Bengaluru, India",
+      status: "active",
+      is_active: true,
+      verified: true,
+      posted_at: new Date(Date.now() - (i + 1) * day).toISOString(),
+      created_at: new Date(Date.now() - (i + 1) * day).toISOString(),
+      salary_min: 100000, salary_max: 150000, currency: "INR", salary_period: "year", salary_text: "10L - 15L",
+      apply_url: `https://careers.example.com/${i + 1}`,
+      description: `Description ${i + 1}`,
+      skills: ["Python"],
+      logo_url: `https://cdn.example.com/${i + 1}.png`,
+    }));
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+
+    // "design" is a taxonomy slug. The job-function definition knows its own 19 categories by their own names, and
+    // "design" is not one of them, so this value resolves to nothing.
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&jobFunctionCategory=design"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.jobs.length, "an unresolvable category was applied as a filter and emptied the page").toBeGreaterThan(0);
+    expect(res.headers.get("x-cm-relaxed") || "", "the dropped filter was not reported").toContain("jobFunctionCategory");
+  }, 25000);
+});

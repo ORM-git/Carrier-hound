@@ -98,6 +98,7 @@ import {
   JOB_FUNCTION_SECTION_PARAM,
   jobFunctionArgsForReader,
   jobFunctionFilterArgs,
+  jobFunctionArgsWithoutUnknown,
   jobFunctionFilterServable,
   jobFunctionPickResolves,
   jobFunctionConflictDetail,
@@ -1221,11 +1222,17 @@ async function getHandler(
     // question. Live, 22 Dec: the feed ignored these three params entirely, so the sheet's section and pill levels
     // rendered, the client sent the pick, and the reader was shown the unfiltered feed with no signal - worse than the
     // dark state it replaced. The args a reader may actually use are gated the same way the search route gates them.
-    const jobFunctionArgs = jobFunctionFilterArgs({
+    // A value this definition does not know is dropped and reported, never applied as a filter that matches nothing
+    // (30 Dec 2026, row 442). `?jobFunctionCategory=design` used to reach the predicate as itself and answer an empty
+    // feed that still said the filter ran; a shared link is the way that happens, and an empty page that claims to be
+    // working is worse than one that admits it gave the filter up. `dropped` is named in x-cm-relaxed below.
+    const jobFunctionResolved = jobFunctionArgsWithoutUnknown({
       category: searchParams.get(JOB_FUNCTION_CATEGORY_PARAM),
       section: searchParams.get(JOB_FUNCTION_SECTION_PARAM),
       pill: searchParams.get(JOB_FUNCTION_PILL_PARAM),
     });
+    const jobFunctionArgs = jobFunctionResolved.args;
+    const jobFunctionDropped = jobFunctionResolved.dropped;
     const jobFunctionFlagOn = jobFunctionPillFilterEnabled(getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv));
     const jobFunctionArgsForQuery = jobFunctionArgsForReader({ args: jobFunctionArgs, hasServiceKey });
     const jobFunctionServable = jobFunctionFilterServable({
@@ -5261,6 +5268,12 @@ async function getHandler(
         return (reasons[0] as string) === DEGRADED_RELAXATION ? reasons : reasons.slice(0, 1);
       }),
     )));
+    // A job-function value the definition does not know was dropped before it could filter anything. It is named here,
+    // in the same header a reader's other relaxations travel in, so the page can say the filter was given up rather
+    // than showing an empty list as the answer.
+    if (jobFunctionDropped.length > 0 && !servedRelaxations.includes("jobFunctionCategory")) {
+      servedRelaxations.push("jobFunctionCategory");
+    }
     // A (owner, 13 Dec): a degraded answer with no rows is a failure dressed as a success. Measured live on build
     // 0b3a67ed: 2 of 5 sequential and 4 of 8 concurrent personalized requests answered 200 with jobs: [] and
     // x-cm-degraded: pool-timeout-fallback, because the cheap fallback's newest rows were all removed by the reader's
