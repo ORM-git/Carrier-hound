@@ -957,10 +957,51 @@ const degradedFeatures = new Map<string, string>();
 
 /** Record a feature that degraded, and log it once. Never throws: a reporting path must not fail a run. */
 function recordDegradation(feature: string, err: unknown): void {
-  const reason = err instanceof Error ? err.message : String(err);
+  // A PostgREST failure is a plain object with `message` and `code`, not an Error, so `String(err)` turns the one
+  // error a probe actually gets into "[object Object]" - a degradation recorded as nothing. Read the message off
+  // anything that carries one.
+  const reason =
+    err instanceof Error
+      ? err.message
+      : err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string'
+        ? String((err as { message: string }).message)
+        : String(err);
   degradedFeatures.set(feature, reason);
   console.warn(`   \u26a0\ufe0f [Degraded] ${feature}: ${reason}`);
 }
+/**
+ * True when a probe's error is PostgREST or Postgres saying the column is not there.
+ *
+ * A missing column is a supported state: the migrations are applied independently, and a run against a database
+ * that has not applied one must still work without it. Anything else is not that state.
+ */
+export function isMissingColumnError(err: unknown): boolean {
+  const code = String((err as { code?: unknown } | null)?.code ?? '');
+  if (code === 'PGRST204' || code === '42703') return true;
+  const message = String((err as { message?: unknown } | null)?.message ?? '');
+  return /column\s+"?[^"\s]+"?\s+does not exist|Could not find the '[^']+' column/i.test(message);
+}
+
+/**
+ * The answer to one capability probe, and the answer it must not swallow.
+ *
+ * 29 Dec 2026. Every probe in `detectSchemaCapabilities` was written `flag = !error`, which reads a permission
+ * denial, a timeout, a stale PostgREST schema cache and a genuinely absent column as the same answer: false. A
+ * production run finished `warning` with four NULL summary columns and an empty `error` column, and the database's
+ * own statement log showed why - the final UPDATE of the run row carried `total_failed`, `total_warnings` and
+ * `blocked_boards` and did not carry `completed_boards` at all, because that probe had answered false for a column
+ * the database serves. The run never wrote the column and never said it had not.
+ *
+ * So: a missing column stays false and stays silent, because that is a supported state. Any other error is a
+ * capability this run could not read, and it is recorded, which makes the run report `warning` at minimum rather
+ * than claiming success while its capabilities are unknown.
+ */
+export function probeAnswer(err: unknown, feature: string): boolean {
+  if (!err) return true;
+  if (!isMissingColumnError(err)) recordDegradation(feature, err);
+  return false;
+}
+
 /** Test seam: the real capability probe needs a live Supabase client. */
 export function __setIngestRunsCapabilityForTests(value: boolean): void {
   hasIngestRunsTable = value;
@@ -1092,77 +1133,77 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   degradedFeatures.clear();
   try {
     const { error: compErr } = await supabase.from('companies').select('id').limit(1);
-    hasCompaniesTable = !compErr;
+    hasCompaniesTable = probeAnswer(compErr, 'companies table');
     if (hasCompaniesTable) {
       const { error: compHvErr } = await supabase.from('companies').select('canonical_domain, category').limit(1);
-      hasHighVolumeCompanyColumns = !compHvErr;
+      hasHighVolumeCompanyColumns = probeAnswer(compHvErr, 'companies.canonical_domain, category');
     }
 
     const { error: descErr } = await supabase.from('job_descriptions').select('job_id').limit(1);
-    hasJobDescriptionsTable = !descErr;
+    hasJobDescriptionsTable = probeAnswer(descErr, 'job_descriptions table');
     if (hasJobDescriptionsTable) {
       const { error: secErr } = await supabase.from('job_descriptions').select('sections').limit(1);
-      hasDescriptionSectionsColumn = !secErr;
+      hasDescriptionSectionsColumn = probeAnswer(secErr, 'job_descriptions.sections');
     }
 
     // Migration 20261225c. Read beside the others so the stamp is written only where it can be.
     const { error: expiryStampErr } = await supabase.from('jobs').select('expired_at, expiry_reason').limit(1);
-    hasExpiryStampColumns = !expiryStampErr;
+    hasExpiryStampColumns = probeAnswer(expiryStampErr, 'jobs.expired_at, expiry_reason');
 
     const { error: runsErr } = await supabase.from('ingest_runs').select('id').limit(1);
-    hasIngestRunsTable = !runsErr;
+    hasIngestRunsTable = probeAnswer(runsErr, 'ingest_runs table');
     if (hasIngestRunsTable) {
       const { error: covErr } = await supabase.from('ingest_runs').select('coverage').limit(1);
-      hasCoverageColumn = !covErr;
+      hasCoverageColumn = probeAnswer(covErr, 'ingest_runs.coverage');
       // Migration 20261221a. Probed, not assumed: a run against a database that has not applied it must still write
       // its row, and it does, without the three columns.
       const { error: summaryErr } = await supabase.from('ingest_runs').select('total_failed, total_warnings, blocked_boards').limit(1);
-      hasRunSummaryColumns = !summaryErr;
+      hasRunSummaryColumns = probeAnswer(summaryErr, 'ingest_runs.total_failed, total_warnings, blocked_boards');
       // Migration 20261228c, probed on its own so the two can land independently.
       const { error: completedErr } = await supabase.from('ingest_runs').select('completed_boards').limit(1);
-      hasCompletedBoardsColumn = !completedErr;
+      hasCompletedBoardsColumn = probeAnswer(completedErr, 'ingest_runs.completed_boards');
     }
     {
       const { error: catSrcErr } = await supabase.from('jobs').select('category_source, category_model_version').limit(1);
-      hasCategoryProvenanceColumns = !catSrcErr;
+      hasCategoryProvenanceColumns = probeAnswer(catSrcErr, 'jobs.category_source, category_model_version');
     }
 
     const { error: verErr } = await supabase.from('jobs').select('verified').limit(1);
-    hasVerifiedColumn = !verErr;
+    hasVerifiedColumn = probeAnswer(verErr, 'jobs.verified');
 
     const { error: hvJobErr } = await supabase
       .from('jobs')
       .select('role_category, top_keywords, dedupe_hash, is_remote, source_priority')
       .limit(1);
-    hasHighVolumeJobColumns = !hvJobErr;
+    hasHighVolumeJobColumns = probeAnswer(hvJobErr, 'jobs role_category, top_keywords, dedupe_hash, is_remote, source_priority');
 
     const { error: normErr } = await supabase
       .from('jobs')
       .select('salary_annual_min, salary_annual_max, salary_period_inferred, salary_conversion_assumed, skill_requirements, skill_requirements_version')
       .limit(1);
-    hasNormalizationColumns = !normErr;
+    hasNormalizationColumns = probeAnswer(normErr, 'jobs salary_annual_* columns');
 
     const { error: eduLangErr } = await supabase
       .from('jobs')
       .select('education_language_requirements, education_language_requirements_version')
       .limit(1);
-    hasEduLangColumns = !eduLangErr;
+    hasEduLangColumns = probeAnswer(eduLangErr, 'jobs.education_language_requirements');
 
     const { error: empIdErr } = await supabase.from('jobs').select('employer_identity').limit(1);
-    hasEmployerIdentityColumn = !empIdErr;
+    hasEmployerIdentityColumn = probeAnswer(empIdErr, 'jobs.employer_identity');
     const { error: senExpErr } = await supabase.from('jobs').select('seniority_level').limit(1);
-    hasSeniorityExperienceColumns = !senExpErr;
+    hasSeniorityExperienceColumns = probeAnswer(senExpErr, 'jobs.seniority_level');
     const { error: eligErr } = await supabase.from('jobs').select('eligible_countries').limit(1);
     const { error: rtzErr } = await supabase.from('jobs').select('remote_timezone_constraint').limit(1);
-    hasRemoteTimezoneColumn = !rtzErr;
+    hasRemoteTimezoneColumn = probeAnswer(rtzErr, 'jobs.remote_timezone_constraint');
     const { error: jlErr } = await supabase.from('job_locations').select('job_id').limit(1);
-    hasJobLocationsTable = !jlErr;
-    hasEligibleCountriesColumn = !eligErr;
+    hasJobLocationsTable = probeAnswer(jlErr, 'job_locations table');
+    hasEligibleCountriesColumn = probeAnswer(eligErr, 'jobs.eligible_countries');
     const { error: dateProvErr } = await supabase.from('jobs').select('posted_at_tz_provenance').limit(1);
-    hasDateProvenanceColumn = !dateProvErr;
+    hasDateProvenanceColumn = probeAnswer(dateProvErr, 'jobs.posted_at_tz_provenance');
     // 20261216a: derived match-score inputs (skills + stated years, one value). Absent until the owner applies it.
     const { error: scoringInputsErr } = await supabase.from('jobs').select('scoring_inputs').limit(1);
-    hasScoringInputsColumn = !scoringInputsErr;
+    hasScoringInputsColumn = probeAnswer(scoringInputsErr, 'jobs.scoring_inputs');
     // 22 Dec 2026: the board-seen table and the bulk update function. Both are the owner's SQL; both are probed so a
     // database without them runs exactly as it did before, and so the ingest never writes to a table it has not seen.
     // The function probe is an empty call: p_updates = [] loops over no rows and returns no rows, so it proves the
@@ -1171,13 +1212,13 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     // leave the capability off rather than land in the catch below and blank every other capability with it.
     try {
       const { error: boardSeenErr } = await supabase.from('job_board_seen').select('source_id').limit(1);
-      hasBoardSeenTable = !boardSeenErr;
+      hasBoardSeenTable = probeAnswer(boardSeenErr, 'job_board_seen table');
     } catch {
       hasBoardSeenTable = false;
     }
     try {
       const { error: bulkFnErr } = await supabase.rpc('jobs_apply_updates', { p_updates: [] });
-      hasBulkUpdateFunction = !bulkFnErr;
+      hasBulkUpdateFunction = probeAnswer(bulkFnErr, 'bulk board-seen function');
     } catch {
       hasBulkUpdateFunction = false;
     }
@@ -1188,25 +1229,25 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       console.warn(`[Bulk Updates] ${INGEST_BULK_UPDATES_FLAG} is on but public.jobs_apply_updates(jsonb) is absent; updates stay one row per call.`);
     }
     const { error: appCntErr } = await supabase.from('jobs').select('applicant_count, applicant_count_source, applicant_count_at').limit(1);
-    hasApplicantCountColumns = !appCntErr;
+    hasApplicantCountColumns = probeAnswer(appCntErr, 'jobs applicant count columns');
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
       const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
-      hasSupplementalColumns = !supErr;
+      hasSupplementalColumns = probeAnswer(supErr, 'jobs supplemental columns');
       if (supErr) console.warn('[Supplemental] flag is on but the 20261204g columns are missing; nothing extra is written.');
     }
     if (process.env[OCCUPATION_FLAG] === 'true') {
       const { error: occErr } = await supabase.from('jobs').select('normalized_title, occupation_code, occupation_reason, occupation_evidence').limit(1);
-      hasOccupationColumns = !occErr;
+      hasOccupationColumns = probeAnswer(occErr, 'jobs occupation columns');
       if (occErr) console.warn('[Occupation] flag is on but 20261204f columns are missing; occupation is not written.');
     }
     if (process.env[WORK_AUTH_REQUIREMENTS_FLAG] === 'true') {
       const { error: waErr } = await supabase.from('jobs').select('work_authorization_requirements').limit(1);
-      hasWorkAuthColumn = !waErr;
+      hasWorkAuthColumn = probeAnswer(waErr, 'jobs work auth column');
       if (waErr) console.warn('[WorkAuth] flag is on but the 20261204e column is missing; nothing extra is written.');
     }
     if (process.env[JOB_CITY_FLAG] === 'true') {
       const { error: cityErr } = await supabase.from('jobs').select(JOB_CITY_COLUMNS.join(', ')).limit(1);
-      hasJobCityColumns = !cityErr;
+      hasJobCityColumns = probeAnswer(cityErr, 'jobs city columns');
       if (cityErr) console.warn('[Job City] flag is on but the 20261216b columns are missing; no city is written.');
     }
   } catch (err: any) {
