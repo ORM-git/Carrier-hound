@@ -655,7 +655,10 @@ function OnboardingPageInner() {
             isEditMode={isEditMode}
             onLogout={handleLogout}
             onNext={async () => {
-              if (isSaving || !roles.some(role => role.trim()) || !employmentTypes.length) return;
+              // The step answers its own press: OnboardingStep1 refuses an incomplete form and names the row that is
+              // missing (step1MissingRequirement.test.tsx). A second guard here duplicated that refusal without its
+              // message, so a page-level caller that bypassed the component was blocked in silence. One guard, and it
+              // is the one the reader can see.
               setProcessingError(null);
               if (paidSetup) {
                 setIsSaving(true);
