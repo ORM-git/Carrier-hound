@@ -22,15 +22,23 @@ import { createLogger } from "@/lib/observability/logger";
  */
 const ONBOARDING_DONE_COOKIE = "cm_onb_done";
 
-/** Clear the gate's cached answer on a response that changes onboarding state. */
+/**
+ * Clear the gate's cached answers on a response that changes onboarding state.
+ *
+ * 29 Dec 2026: the demo category pick is one of those answers. It is not keyed to an account on its own, so a pick
+ * that outlived the account it was made for would satisfy the gate for whoever signs up next - the owner's rule is
+ * that a deleted account's category step must show again.
+ */
 function clearOnboardingCache<T extends NextResponse>(response: T): T {
-  response.cookies.set(ONBOARDING_DONE_COOKIE, "", {
-    path: "/",
-    maxAge: 0,
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-  });
+  for (const name of [ONBOARDING_DONE_COOKIE, "cm_demo_category", "cm_demo_category_owner"]) {
+    response.cookies.set(name, "", {
+      path: "/",
+      maxAge: 0,
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+    });
+  }
   return response;
 }
 

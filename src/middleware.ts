@@ -1275,15 +1275,27 @@ export async function middleware(request: NextRequest) {
      cookie is absent the gate reads the account again, so a lost cookie costs a read and never a skipped check. */
   const noSession = !hasSupabaseAuthCookie(request);
   const entryPath = request.nextUrl.pathname;
-  const atSignInDoor = entryPath === "/login" || entryPath === "/signup";
-  if ((noSession || atSignInDoor) && request.cookies.get(ONBOARDING_DONE_COOKIE)) {
-    response.cookies.set(ONBOARDING_DONE_COOKIE, "", {
-      path: "/",
-      maxAge: 0,
-      sameSite: "lax",
-      httpOnly: true,
-      secure: true,
-    });
+  // 29 Dec 2026: /auth/callback is a door too. A Google sign-in comes back through it, never through /login or
+  // /signup, so a browser that already carried these cookies reached /jobs with them intact and the gate was skipped
+  // for the rest of their life. The owner's rule the same evening: the category step must not be once-only, and it
+  // must show again for an account that was deleted and signed up again.
+  const atSignInDoor =
+    entryPath === "/login" || entryPath === "/signup" || entryPath === "/auth/callback";
+  const carried = [
+    ONBOARDING_DONE_COOKIE,
+    DEMO_CATEGORY_COOKIE,
+    DEMO_CATEGORY_OWNER_COOKIE,
+  ].filter((name) => request.cookies.get(name));
+  if (noSession || atSignInDoor) {
+    for (const name of carried) {
+      response.cookies.set(name, "", {
+        path: "/",
+        maxAge: 0,
+        sameSite: "lax",
+        httpOnly: true,
+        secure: true,
+      });
+    }
   }
 
   // Propagate x-request-id to downstream route handlers using Next's supported

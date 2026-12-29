@@ -97,7 +97,12 @@ export function adoptedCategory(
   const value = (rawCategory || "").trim();
   if (!value) return "";
   const owner = (rawOwner || "").trim();
-  if (owner && userId && owner !== userId) return "";
+  // Owner's rule, 29 Dec 2026: the category step must not be once-only, and after an account is deleted and someone
+  // signs up again it must still show. A pick that carries no stamp cannot say whose it is, so it is never adopted:
+  // accepting it is what let one reader's pick, or a pick made before the stamp existed, satisfy the gate for a
+  // different account on the same browser. This reverses the "per browser, not per account" decision recorded at the
+  // top of this file - deliberately, because that decision cannot satisfy the rule above.
+  if (!owner || !userId || owner !== userId) return "";
   if (value === DEMO_CATEGORY_NO_PICK) return value;
   return isCatalogCategory(value) ? value : "";
 }
