@@ -51,6 +51,13 @@ const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ["frontend", "software"], ["front end", "software"], ["backend", "software"], ["back end", "software"], ["full stack", "software"], ["fullstack", "software"],
 ];
 
+/** Words that name engineering as a discipline and no occupation. "engineer" alone is not a job. */
+const GENERIC_ENGINEERING_NOUNS = new Set(["engineer", "engineering", "developer", "programmer"]);
+
+/** Engineering domains that are not software. A title carrying one of these is not filed as software. */
+const NON_SOFTWARE_ENGINEERING_DOMAIN =
+  /\b(hardware|mechanical|civil|structural|electrical|electronic|manufacturing|industrial|chemical|aerospace|automotive|maintenance|quality|water|wastewater|environmental|materials|process|welding|machining|tooling|packaging|hvac|energy|power|facilities)\b/i;
+
 const QUALIFIER_PREFIX = /^(?:head|vp|vice president|director|lead|chief) of /;
 const LEVEL_TOKENS = new Set(["intern", "internship", "trainee", "apprentice"]);
 /** Occupation-only slugs (not in CANONICAL_CATEGORIES). Emitted only through the flagged outputs below. */
@@ -83,6 +90,17 @@ export function classifyOccupation(input: { title?: string | null; employerIndus
 
   const words = ` ${normalized.replace(QUALIFIER_PREFIX, "").replace(/[-/&,]+/g, " ").split(/\s+/).filter((w) => !LEVEL_TOKENS.has(w)).join(" ")} `;
   const all = PHRASES.filter(([p]) => words.includes(` ${p} `));
+  // 29 Dec 2026: when the title names a NON-SOFTWARE engineering domain, a generic engineering noun no longer
+  // decides. Measured on two 200-row samples of live rows: "Senior Hardware Engineer", "Sr. Manufacturing Engineer",
+  // "Senior Water/Wastewater Engineer" and "Principal Data Center Design Engineer" were all filed as software on the
+  // strength of the word "engineer" alone. The domain word is what makes them not software, so it is required here:
+  // a bare "Engineer", "Head of Engineering" and "VP, Engineering" keep software, which the 40-title fixture pins
+  // and which is right - an engineering leader at a healthcare company is still an engineering leader.
+  if (all.length > 0 && all.every(([p]) => GENERIC_ENGINEERING_NOUNS.has(p))
+      && NON_SOFTWARE_ENGINEERING_DOMAIN.test(normalized)) {
+    return out(null, all.map(([phrase, slug]) => ({ phrase, slug })),
+      "a generic engineering noun plus a non-software engineering domain: the discipline decides, not software");
+  }
   // Generic engineering nouns ("engineer", "developer") only decide when no specific role phrase is present.
   const specific = all.filter(([, s]) => s !== "software");
   const hits = specific.length ? specific : all;

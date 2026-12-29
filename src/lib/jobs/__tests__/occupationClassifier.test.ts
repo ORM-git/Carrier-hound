@@ -221,3 +221,26 @@ describe("administrative slug (owner, 4 Dec)", () => {
     expect(OCCUPATION_FLAG).toBe("OCCUPATION_CLASSIFIER_ENABLED");
   });
 });
+
+describe("a non-software engineering domain is not software (29 Dec 2026)", () => {
+  it("drops software when the title names a hardware or civil discipline", () => {
+    for (const title of ["Senior Hardware Engineer", "Sr. Manufacturing Engineer", "Senior Water/Wastewater Engineer",
+                         "Senior Critical Environment Mechanical Engineer", "Mechanical Design Engineer", "Motor Quality Engineer"]) {
+      expect(classifyOccupation({ title }).occupationCode, title).toBeNull();
+    }
+  });
+  it("keeps software when no non-software domain is named - the 40-title fixture already pins these", () => {
+    expect(classifyOccupation({ title: "Engineer", employerIndustry: "finance" }).occupationCode).toBe("software");
+    expect(classifyOccupation({ title: "Head of Engineering" }).occupationCode).toBe("software");
+    expect(classifyOccupation({ title: "VP, Engineering" }).occupationCode).toBe("software");
+    expect(classifyOccupation({ title: "GTM Engineer" }).occupationCode).toBe("software");
+  });
+  it("keeps a specific role phrase whatever the domain word", () => {
+    expect(classifyOccupation({ title: "Data Engineer" }).occupationCode).toBe("data-analytics");
+    expect(classifyOccupation({ title: "Sales Engineer" }).occupationCode).toBe("sales");
+    expect(classifyOccupation({ title: "Software Engineer, Hardware Lab" }).occupationCode).toBe("software");
+  });
+  it("says why it declined instead of returning a silent null", () => {
+    expect(classifyOccupation({ title: "Senior Hardware Engineer" }).reason).toContain("non-software engineering domain");
+  });
+});
