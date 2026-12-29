@@ -4954,6 +4954,12 @@ async function getHandler(
     // that read the page's ids here, after hydration had finished, was the 901ms second half of a 1.7s wait.)
 
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
+      // Both signed-in card layouts need the same label inputs. Leave guest rows unchanged.
+      const cardLabelFields = isSignedIn && hasServiceKey ? {
+        categorySource: row.category_source ?? null,
+        jobFunctionSection: row.job_function_section ?? null,
+        jobFunctionCategory: row.job_function_category ?? null,
+      } : {};
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
       // The helper needs the row's address to recognise Keka when the read carries no source.
@@ -4978,12 +4984,7 @@ async function getHandler(
           salary_display: displaySalary,
           salary_original: originalSalary,
           category: row.category || "other",
-          // The taxonomy the filter actually selected on, when a job-function pick is active (main, 24 Dec). The card
-          // printed `category` - the old 23-value classifier - under a chip that filtered on `job_function_category`,
-          // the 19 Jobright categories, so under Healthcare 12 of 100 rows read other/engineering/sales/data/hospitality
-          // and the card contradicted the filter the reader had just picked. Present only when a pick is active; the
-          // card falls back to `category` otherwise.
-          jobFunctionCategory: row.job_function_category || null,
+          ...cardLabelFields,
           remote: Boolean(row.remote),
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
@@ -5044,6 +5045,7 @@ async function getHandler(
         salary_display: isSignedIn ? displaySalary : null,
         salary_original: isSignedIn ? originalSalary : null,
         category: row.category || "other",
+        ...cardLabelFields,
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,

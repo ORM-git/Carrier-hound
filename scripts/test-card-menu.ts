@@ -32,7 +32,7 @@ function run() {
     // QA2 9 Dec: the control must break the path the audit pins, which is now arrivalAgeLabel on
     // firstSeenAt. Corrupting formatDesktopPillTime (no longer used) proved nothing.
     jobsPageCode = jobsPageCode.replace(/arrivalAgeLabel\(job\.firstSeenAt\)/g, "formatBrokenPillTime(job.postedAt)");
-    jobsPageCode = jobsPageCode.replace(/getCardLabelPills\(job\.jobFunctionSection, job\.jobFunctionCategory\)/g, "getCardLabelPills((job as any))");
+    jobsPageCode = jobsPageCode.replace(/getCardLabelPills\(job\.jobFunctionSection, job\.jobFunctionCategory, job\.category, job\.categorySource\)/g, "getCardLabelPills((job as any))");
     menuCompCode = menuCompCode.replace(/Already Applied/g, "");
     menuCompCode = menuCompCode.replace(/navigator\.share/g, "undefinedShare");
     menuCompCode = menuCompCode.replace(/getReportJobMailto/g, "");
@@ -109,7 +109,9 @@ function run() {
   const hasCompanyPills = cardCode.includes("data-testid=\"job-card-category-pills\"") &&
     cardCode.includes("companyPills.length > 0 &&") &&
     cardCode.includes("getTagColorClass(pill)") &&
-    jobsPageCode.includes("getCardLabelPills(job.jobFunctionSection, job.jobFunctionCategory)") &&
+    jobsPageCode.includes("getCardLabelPills(job.jobFunctionSection, job.jobFunctionCategory, job.category, job.categorySource)") &&
+    jobsPageCode.includes("companyPills={companyPills}") &&
+    cardCode.includes("{companyPills[0]}</span>") &&
     !jobsPageCode.includes("getCompanyTagPills(job.category)") &&
     jobsPageCode.includes("bg-blue-50 text-[#1D4ED8]") &&
     jobsPageCode.includes("bg-emerald-50 text-emerald-800") &&
@@ -124,7 +126,7 @@ function run() {
     !jobsPageCode.includes("Recently posted") &&
     !jobsPageCode.includes("Just now");
   if (!hasCompanyPills || !hasNoAnyOrUnused) {
-    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash from the job's taxonomy section, falling back to its taxonomy category, and never from the legacy job.category column, with no (job as any). The footer must use arrivalFooterLabel for a valid arrival and Recently otherwise.");
+    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash. Both layouts must use the section, a specific rules category or the job-function category, in that order, with no (job as any). The footer must use arrivalFooterLabel for a valid arrival and Recently otherwise.");
   } else {
     console.log("  [PASS] Category pills: taxonomy label with soft tints by stable hash, legacy category refused, zero (job as any); card age from the single cardAge renderer on both viewports");
   }
