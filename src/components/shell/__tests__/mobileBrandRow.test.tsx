@@ -33,7 +33,9 @@ describe("shared mobile brand row", () => {
     const bar = screen.getByTestId("app-top-bar");
     expect(row.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bar.className).toContain("sticky top-0");
-    expect(bar.className).toContain("h-14");
+    // 29 Dec 2026: the header keeps its 56px content box and grows by the notch inset, so the class is a calc now.
+    // The property this guards is "the bar is 3.5rem tall plus the safe-area inset", not "the class says h-14".
+    expect(bar.className).toMatch(/h-\[calc\(3\.5rem_\+_env\(safe-area-inset-top\)\)\]/);
     expect(screen.getByRole("button", { name: "For You" })).toBeTruthy();
   });
   it("guests get the same profile link (the profile page sends them to login and back)", () => {

@@ -5895,7 +5895,8 @@ function JobsPageInner() {
 
                 {/* Right Rail Column: about 316px, sticky, hidden on mobile */}
               </div>
-              {/* Right panel (desktop >=1024px only): continuous white surface, listing-only content.
+              {/* Right panel (xl and up, 1280px+): continuous white surface, listing-only content. It used to start at lg, which
+                  squeezed the card text column into about 50px on a 1024px laptop; below xl the feed takes the width.
                   Hidden below lg, so moving it out of the list row cannot change mobile/tablet. */}
               <aside
                 aria-label="Listing summary"
