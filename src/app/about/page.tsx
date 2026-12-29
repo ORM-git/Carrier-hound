@@ -2,7 +2,6 @@ import React from "react";
 import Link from "next/link";
 import { Search, BookmarkCheck, ExternalLink, ArrowRight, Mail } from "lucide-react";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 
 export const metadata = {
@@ -147,8 +146,6 @@ export default function AboutUsPage() {
           </div>
         </section>
       </main>
-
-      <Footer />
     </div>
   );
 }
