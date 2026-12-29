@@ -125,6 +125,9 @@ export interface ParsedJobUrlState {
   jobType: string;
   datePosted: string;
   experience: string;
+  // One filter, one value (main, 29 Dec 2026): the work model is the state, and `remoteOnly` is what it means when it
+  // is "remote". The old `remote=true` spelling is still READ, for links that carry it, and is never written again.
+  workModel: string;
   remoteOnly: boolean;
   sortBy: "newest" | "match";
   activeTab: "recommended" | "saved" | "applied" | "external";
@@ -137,6 +140,7 @@ export function parseJobUrlParams(searchParamsString: string): ParsedJobUrlState
   const qSearch = params.get("search") || params.get("q") || "";
   const qCategory = params.get("category") || params.get("categories") || "";
   const qRemote = params.get("remote") === "true";
+  const qWorkModel = params.get("workModel") || (qRemote ? "remote" : "");
   const qLocation = params.get("location") || "";
   const qLevel = params.get("level") || "";
   const qType = params.get("type") || params.get("jobType") || "";
@@ -165,7 +169,8 @@ export function parseJobUrlParams(searchParamsString: string): ParsedJobUrlState
     jobType: qType,
     datePosted: qDate,
     experience: qExp,
-    remoteOnly: qRemote,
+    workModel: qWorkModel,
+    remoteOnly: qWorkModel.toLowerCase() === "remote",
     sortBy: qSort === "match" ? "match" : "newest",
     activeTab,
     jobId: qId || null,
@@ -199,8 +204,11 @@ export function serializeJobUrlParams(state: Partial<ParsedJobUrlState>): string
   if (state.experience && state.experience.trim()) {
     params.set("experience", state.experience.trim());
   }
-  if (state.remoteOnly) {
-    params.set("remote", "true");
+  // The one spelling. `remote=true` was written here beside workModel, which is one filter under two names; it is
+  // still parsed above for old links and is never written again.
+  const workModel = state.workModel || (state.remoteOnly ? "remote" : "");
+  if (workModel) {
+    params.set("workModel", workModel);
   }
   if (state.sortBy === "match") {
     params.set("sort", "match");
@@ -733,7 +741,8 @@ async function runSuite() {
 
   assert.ok(serialized.includes("tab=saved"), "Serialized URL has tab=saved");
   assert.ok(serialized.includes("search=Designer"), "Serialized URL has search=Designer");
-  assert.ok(serialized.includes("remote=true"), "Serialized URL has remote=true");
+  assert.ok(serialized.includes("workModel=remote"), "Serialized URL names the work model, once");
+  assert.ok(!serialized.includes("remote=true"), "Serialized URL does not write the second spelling");
   assert.ok(serialized.includes("sort=match"), "Serialized URL has sort=match");
   assert.ok(serialized.includes(`id=${sampleUuid}`), "Serialized URL has id=<uuid>");
   assert.ok(!serialized.includes("jobId="), "Serialized URL does not have legacy jobId");

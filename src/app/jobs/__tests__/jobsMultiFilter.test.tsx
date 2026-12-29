@@ -150,7 +150,10 @@ describe("Work Model multi-select never forces remoteOnly", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     await flush();
-    expect(last()).toMatchObject({ remoteOnly: true, workModel: "" });
+    // One value, two controls (main, 29 Dec 2026): a link that carries only the legacy `remote=true` now lands with the
+    // work model set to "remote" rather than with a boolean beside an empty model, so the request names the filter
+    // once. remoteOnly is derived from the model, so it is still true here.
+    expect(last()).toMatchObject({ remoteOnly: true, workModel: "remote" });
     await act(async () => {
       window.history.pushState(null, "", "/jobs");
       window.dispatchEvent(new PopStateEvent("popstate"));

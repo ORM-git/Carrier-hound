@@ -16,7 +16,18 @@
  */
 import { parseExperienceLevels } from "@/lib/jobs/experienceLevels";
 
-/** Parameters that are not filters: paging, sort, identity, diagnostics. Never refused. */
+/**
+ * Parameters that are not filters. Never refused, and never honoured by a route either - which is the whole reason
+ * they are listed separately. Two groups, because "not a filter" is two different facts:
+ *
+ * 1. Address-bar aliases. /jobs writes these into its own URL, reads them back and translates them before it calls a
+ *    route: `city` -> `location` (page.tsx:1360), `type` -> `jobType` (:1362), `remote` -> `remoteOnly` (:1356),
+ *    `years` -> `yearsMin`/`yearsMax` (yearsFromUrlParam). No route reads any of them. Listing them as known would
+ *    wave through a name the API ignores - the hole this module exists to close - so they are allowed here instead,
+ *    which is what keeps a page that forwards its own address bar from being answered with a 400. A saved bookmark,
+ *    a shared link or a forwarded URL carries them too, and none of those is the page.
+ * 2. Diagnostics, paging, sort, identity and cache-busting: names the product never filters on.
+ */
 export const NON_FILTER_PARAMS: readonly string[] = [
   "page",
   "pageSize",
@@ -41,7 +52,6 @@ export const NON_FILTER_PARAMS: readonly string[] = [
   "rung",
   "openTopCard",
   "postDemo",
-  "scoreDebug",
   "type",
   "phase",
   "corpus",
@@ -57,6 +67,37 @@ export const NON_FILTER_PARAMS: readonly string[] = [
   "mark",
   "sectiontotal",
   "x",
+  // Address-bar state the page writes and reads itself, never a filter it sends to the API: the phone filter sheet
+  // writes /jobs?remote=true&workModel=remote, and the sort and experience controls write `sort` and `years`.
+  //
+  // A compatibility net for URLs this code does not produce, NOT the fix for the two spellings. The client is being
+  // changed to write one spelling per filter, and that is the source fix; these entries stay anyway. This guard runs
+  // on the two API routes only, and the page translates its own address-bar state before it calls them (it reads
+  // `remote` and sends `remoteOnly`), so the page cannot reach this list with these names today. A saved bookmark, a
+  // shared link or a forwarded URL can, once a caller starts forwarding its parameters straight through, and a guard
+  // that refused them would answer a reader's own saved link with a 400. Do not trim this list later on the grounds
+  // that the page no longer writes these names: the page is not the only thing that produces a URL.
+  "remote",
+  "years",
+];
+
+/**
+ * Names the routes used to honour and no longer do. Ignored rather than refused: a reader's old bookmark or a
+ * forwarded link is answered with a page, not a 400. Append-only, and every entry names the date it stopped being
+ * honoured and why.
+ *
+ * Audit, 29 Dec 2026: every parameter either route has read in its whole git history was compared against what it
+ * reads today. The search route has dropped nothing it ever read. One name on the recommended feed is no longer read
+ * by the route: `scoreDebug`, added 15 Dec 2026 (4d7608842) and closed to the public the same day (12db09df4), when
+ * the read moved into src/lib/jobs/scoreDebugGate.ts. The feed ignores it; the debug gate still honours it for an
+ * operator who sets CM_SCORE_DEBUG. Nothing else was found, and nothing here is inferred from a name's shape.
+ */
+export const RETIRED_FILTER_PARAMS: readonly { name: string; stoppedOn: string; reason: string }[] = [
+  {
+    name: "scoreDebug",
+    stoppedOn: "2026-12-15",
+    reason: "the read moved to src/lib/jobs/scoreDebugGate.ts; the feed route no longer reads it, so it filters nothing",
+  },
 ];
 
 /** Every filter parameter either route reads, or either request builder sends. */
@@ -149,7 +190,11 @@ export function unknownFilterParam(
   params: URLSearchParams | { keys(): Iterable<string> },
   known: readonly string[] = KNOWN_FILTER_PARAMS,
 ): string | null {
-  const allowed = new Set<string>([...known, ...NON_FILTER_PARAMS]);
+  const allowed = new Set<string>([
+    ...known,
+    ...NON_FILTER_PARAMS,
+    ...RETIRED_FILTER_PARAMS.map((retired) => retired.name),
+  ]);
   for (const key of params.keys()) {
     if (allowed.has(key)) continue;
     if (NON_FILTER_EXACT.includes(key)) continue;

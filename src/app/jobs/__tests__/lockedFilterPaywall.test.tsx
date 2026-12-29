@@ -90,8 +90,11 @@ describe("a Free reader's filters: category only, every other tap goes to the pr
     await mount("/jobs?search=designer&remote=true");
     fireEvent.click(screen.getByRole("button", { name: "Country filter: Pro feature" }));
     await flush();
+    // The return path is the reader's own URL, and the page now names a work model once (main, 29 Dec 2026): the
+    // legacy `remote=true` it arrived with is normalized to `workModel=remote` by the sync effect, so that is what the
+    // reader comes back to. The filters themselves are unchanged - this is the same one filter, spelled once.
     expect(h.router.push).toHaveBeenCalledWith(
-      `/pricing?next=${encodeURIComponent("/jobs?search=designer&remote=true")}`,
+      `/pricing?next=${encodeURIComponent("/jobs?search=designer&workModel=remote")}`,
     );
   });
 
