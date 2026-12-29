@@ -5,10 +5,13 @@
  * carries the row's own dates and read verdict, so keying writes by it would make every row its own update. The
  * sentence stays in the log, where a reader can find it.
  *
- * One vocabulary, three writers: cleanup's expiry pass, the ingest's own board sweep, and the python lane. The first
- * two write the bucket directly, the third prefixes its own verdict (`python_expire:<verdict>`) and its writer probes
- * for the column before using it. This module is the single definition so the three cannot drift into three dialects
- * of the same column - which is the whole point of an audit column.
+ * One vocabulary, three writers: cleanup's expiry pass, the ingest's own board sweep, and the python lane. All three
+ * write the bucket directly. The python lane used to prefix its own verdict (`python_expire:<verdict>`) and its writer
+ * probed only for the column's existence; since 29 Dec 2026 it writes `unseen` - its expiry is the unseen rule, a
+ * proven-complete read that did not list the row - and carries the verdict in the run's expiry report instead. The
+ * probe gap is recorded there too: existence is not acceptance, and a staged CHECK constraint closes this vocabulary.
+ * This module is the single definition so the three cannot drift into three dialects of the same column - which is the
+ * whole point of an audit column.
  */
 export type ExpiryReasonBucket = "unseen" | "max-age" | "expires_at";
 

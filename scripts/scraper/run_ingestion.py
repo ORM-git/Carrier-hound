@@ -336,6 +336,19 @@ def select_sources(plan: list[dict[str, Any]], source_filter: set[str], cohort: 
 #: total_mismatch, page_gap, page_error, empty_without_reported_total, no_pages - is unproven for this cycle.
 PROVEN_READ_REASONS = frozenset({"all_pages_ok_total_matches", "single_response_source"})
 
+# The bucket this lane's expiry writes into jobs.expiry_reason (29 Dec 2026).
+#
+# The column holds a closed vocabulary - unseen | max-age | expires_at (src/lib/jobs/expiryReason.ts) - and a CHECK
+# constraint is staged to enforce it. This lane used to write `python_expire:<verdict>`, which is the verdict's own
+# name and not a bucket: the verdict says how the read was proven ("all_pages_ok_total_matches"), not which rule took
+# the row. The rule here is the unseen rule by definition - every active row on this board older than the stale window
+# is expired because a read proven complete did not list it - so the bucket is `unseen`, and the verdict travels in
+# the run's expiry report instead, where this sweep already records why it acted.
+#
+# Not a LIKE pattern on the constraint: a column with a CHECK has a closed vocabulary or it has nothing, and a pattern
+# admitting a writer's private prefix documents that writer instead of the domain.
+PYTHON_EXPIRY_BUCKET = "unseen"
+
 
 def expiry_read_gate(board_info: dict[str, Any]) -> tuple[bool, str]:
     """Whether this board's read is proven complete enough to expire its unseen rows on (22 Dec).
@@ -358,6 +371,12 @@ async def jobs_expiry_column_supported(client: httpx.AsyncClient, writer: Any, c
     Expiry must not fail because a column is missing: the PATCH that carries the stamp is the same one that expires
     the rows, so a rejected column would silently stop expiry rather than record it. One probe per run per column, and
     anything but a clean 200 is a no.
+
+    THE GAP (29 Dec 2026): this asks whether the column EXISTS, not what it ACCEPTS. `expiry_reason` holds a closed
+    vocabulary and a CHECK constraint is staged to enforce it, so a writer that starts sending a new value passes this
+    probe and then fails the PATCH with 23514 - the whole expiry stops, on the run that first has rows to expire.
+    That is what happened to `python_expire:<verdict>`. A writer adding a value to this column must change the
+    constraint and the vocabulary in src/lib/jobs/expiryReason.ts first, and this probe cannot tell it so.
     """
     try:
         resp = await client.get(
@@ -942,7 +961,7 @@ async def run_master_ingestion(
                 if expiry_reason_supported:
                     # Why this row died, on the row (22 Dec). Written only when the probe above confirms the column,
                     # so a database without it still expires instead of failing the PATCH.
-                    expiry_payload["expiry_reason"] = f"python_expire:{verdict_reason}"
+                    expiry_payload["expiry_reason"] = PYTHON_EXPIRY_BUCKET
                 if expired_at_supported:
                     # When it died, beside why (27 Dec). The same probe rule: a database without the column still
                     # expires rather than failing the PATCH.
@@ -970,6 +989,9 @@ async def run_master_ingestion(
                         "source_type": st,
                         "expired": exp_count,
                         "status": "completed",
+                        # The verdict detail lives here, not in expiry_reason: the column carries the bucket, this row
+                        # carries how the read was proven (29 Dec 2026).
+                        "read_verdict": verdict_reason,
                     })
                 except Exception as exc:
                     expiry_reports.append({
