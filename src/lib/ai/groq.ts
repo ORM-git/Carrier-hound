@@ -254,7 +254,7 @@ export async function generateAiTailoredResume(
     if (!token) {
       return {
         success: false,
-        error: "Authentication required to generate AI tailored resume.",
+        error: "Authentication required to use this AI feature.",
       };
     }
 

@@ -145,7 +145,7 @@ export async function consumeSet(
       return {
         success: false,
         code: "PRO_REQUIRED",
-        error: "CareerMonke Pro subscription required for AI resume and cover letter quota.",
+        error: "CareerMonke Pro subscription required for this AI feature.",
       };
     }
 
