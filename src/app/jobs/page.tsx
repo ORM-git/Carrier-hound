@@ -766,6 +766,14 @@ function JobsPageInner() {
   // The route has computed this since #1571/#1573 and the page dropped it, so a list that stops early for a time cut
   // looked like a list that simply ends. Kept as the number the server named, never re-derived here.
   const [feedWindowDays, setFeedWindowDays] = useState<number | null>(null);
+  /**
+   * The rows the server actually served for this list, counted before the page's own filter pass and before the
+   * append-time skip (30 Dec 2026). `displayedJobs.length` is the count AFTER this page removed rows - its own
+   * filters, and ids it had already shown - so comparing that against FEED_PAGE_SIZE made a full page that dropped
+   * one row conclude the search had come up short. A warning that is sometimes false is worse than none: the next
+   * real one is ignored. This is the server's count, and only it may decide that sentence.
+   */
+  const [feedServedRows, setFeedServedRows] = useState<number>(0);
   // The server's own stamp: every row on this page came back "not-computed", so the page has no numbers to show.
   // It is a FACT from the response, kept in state rather than acted on inside the fetch effect, because whether it
   // is worth a line above the list depends on the reader's resume - and the effect's closure cannot see a
@@ -2607,6 +2615,7 @@ function JobsPageInner() {
           lastWireRef.current = { key: wireKey, at: Date.now() };
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
+          setFeedServedRows(res.jobs.length);
           rowsOwnerRef.current = user?.id ?? null;
           // These rows answer the question this run asked: the strip may label them with it, and the next filter
           // change is the only thing that can make them stale again.
@@ -2993,6 +3002,7 @@ function JobsPageInner() {
           // Server order kept; ids already shown or repeated within this page are skipped.
           const prevRows = liveJobsRef.current;
           const nextRows = appendPage(prevRows, res.jobs);
+          setFeedServedRows((n) => n + res.jobs.length);
           const added = nextRows.slice(prevRows.length);
           if (added.length) {
             grew = true;
@@ -5616,7 +5626,7 @@ function JobsPageInner() {
                           reason={noticeReason}
                           recencyOrder={noticeRecencyOrder}
                           windowDays={noticeWindowDays}
-                          servedCount={displayedJobs.length}
+                          servedCount={feedServedRows}
                           pageSize={FEED_PAGE_SIZE}
                           needsResume={deadlineNeedsResume}
                           resumeUnknown={!resumeSettled}

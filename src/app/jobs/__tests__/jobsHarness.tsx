@@ -243,6 +243,10 @@ export function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+// Captured ONCE, at module load. Anything that compares a row against a live window - `datePostedCutoff`, for one -
+// calls Date.now() later, at render time, so a row placed exactly on a boundary (postedAt = NOW - 24h against a 24h
+// window) is already a few milliseconds too old and gets dropped. Build fixtures a clear step inside a window, not on
+// its edge; a cell that sits on the edge reads as a product bug when it is the fixture.
 const NOW = Date.now();
 /** Synthetic FIXTURE job. Every value is invented; company/domain/logo are fixture-only strings. */
 export function fixtureJob(i: number, over: Partial<LiveJob> = {}): LiveJob {
