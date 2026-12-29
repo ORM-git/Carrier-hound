@@ -86,6 +86,13 @@ AS $$
   LIMIT p_limit;
 $$;
 
+-- Who may call it: service_role only. The feed page is read server-side by the route with the service role, so nothing
+-- legitimate calls this with a browser token - and a function that returns a page of job rows is exactly what should
+-- not be reachable through PostgREST with an anon key. If the route ever needs it under a user token, that is a
+-- deliberate change with its own reasoning, not something left open here because it might be wanted.
+REVOKE ALL ON FUNCTION public.jobs_feed_page(integer, boolean, timestamptz, uuid, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.jobs_feed_page(integer, boolean, timestamptz, uuid, boolean) TO service_role;
+
 COMMENT ON FUNCTION public.jobs_feed_page(integer, boolean, timestamptz, uuid, boolean) IS
   'One feed page in the feed''s own order (verified DESC, posted_at DESC NULLS LAST, id DESC), seekable at the anchor. '
   'Replaces the OR-keyset that could not be an index condition; see 20261229c.';
