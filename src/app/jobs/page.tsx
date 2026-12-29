@@ -10,7 +10,7 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { consumeOnboardingReplaced } from "@/lib/auth/onboardingReplaced";
-import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, similarJobsFor, type GetJobsResult } from "@/lib/jobs/service";
+import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, similarJobsFor, raisesDegradedNotice, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
@@ -2935,7 +2935,10 @@ function JobsPageInner() {
               // No named read: the answer is the read running out of budget. The notice above the list says which
               // fallback it was, and this is not a client error, so the throw carries the bare name and the reporter
               // skips it. A degraded answer that DOES name a read keeps the named sentence and is reported as before.
-              setFeedWiderSet(res.widerSet !== false);
+              // Only when the reason is one the notice can speak to. This used to be `res.widerSet !== false`, which
+              // was true for every degraded answer that did not carry the flag - so an unrecognised reason opened the
+              // notice with the default sentence, "wider than your filters", about a list that had stopped short.
+              setFeedWiderSet(res.widerSet === true || raisesDegradedNotice(res.degradedReason));
               setFeedDegradedReason(res.degradedReason ?? null);
               throw new Error("degraded");
             }

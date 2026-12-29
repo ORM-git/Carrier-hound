@@ -611,9 +611,38 @@ async function readErrorBody(res: Response): Promise<{ error: string | null; deg
 // instead of re-reading the pool, and on a Pro free-text search that re-read would have widened its OR to description
 // matches. The list can therefore hold fewer matches than the same request returned before, which is a relaxation the
 // reader is entitled to see for the same reason the pool fallbacks are.
-const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback", "lean-text-skip"]);
+/**
+ * Which degraded reasons open the notice above the list when the answer still carries rows.
+ *
+ * The row this list answers (29 Dec 2026): "a degraded answer with rows renders as a normal list". The client only knew
+ * an answer was degraded when it carried NO rows, because this set held four reasons and the routes write a dozen. So a
+ * search cut by its own budget (`query-timeout`), a continuation that timed out (`continuation-timeout`), a handler or
+ * wrapper deadline - all of them rows-carrying answers - rendered as the reader's list with nothing said.
+ *
+ * The rule for membership is the one the component can honestly speak to: a reason belongs here when the rows are real
+ * and the LIST is not what the reader asked for - it stopped short, came from a fallback, or was cut. A reason about the
+ * account rather than the list (`entitlement-unknown`) does not belong here, and neither do the empty answers: those
+ * carry no rows, and the error block above the list already owns them.
+ */
+export const NOTICE_DEGRADED_REASONS: ReadonlySet<string> = new Set([
+  "deadline-fallback",
+  "pool-timeout",
+  "pool-timeout-fallback",
+  "lean-text-skip",
+  // The search route's own cuts (24 Dec reasons the component already speaks to, 29 Dec added here so the notice opens
+  // at all): the filters are intact and the list stopped early.
+  "query-timeout",
+  "continuation-timeout",
+  "handler-deadline",
+  "wrapper-deadline",
+  "deadline-read-timeout",
+  "rung-unavailable",
+]);
 
-function raisesDegradedNotice(reason: unknown): boolean {
+/** True when a rows-carrying degraded answer owes the reader the line above the list. Exported for the page's own
+ * load-more branch, which used to open the notice for ANY degraded answer and so manufactured the "wider than your
+ * filters" sentence for reasons it did not recognise. */
+export function raisesDegradedNotice(reason: unknown): boolean {
   return typeof reason === "string" && NOTICE_DEGRADED_REASONS.has(reason);
 }
 
