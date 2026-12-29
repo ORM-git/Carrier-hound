@@ -22,7 +22,9 @@ export function readCookieConsent(): boolean {
         validate: (d): d is boolean => typeof d === "boolean",
       }) === true;
     if (!given) return false;
-    const userId = readSessionCookieUserId(document.cookie);
+    // No document means no session to bind to: server-side rendering, a build step, or a test harness that
+    // stubs localStorage and nothing else. That reads as the browser-wide consent it has always been.
+    const userId = typeof document === "undefined" ? null : readSessionCookieUserId(document.cookie);
     if (!userId) return true;
     return readCookieConsentOwner() === userId;
   } catch {
