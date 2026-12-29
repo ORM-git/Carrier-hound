@@ -5,6 +5,7 @@ import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
+import { readAccountCategory } from "@/lib/auth/accountCategory";
 import { setupArrivalSearch } from "@/lib/auth/setupBeforePayment";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
 import { evaluateResumeGate, resumeStepRedirectFor } from "@/lib/auth/resumeGate";
@@ -20,6 +21,8 @@ import {
 } from "@/lib/demo/demoFunnel";
 import {
   DEMO_CATEGORY_COOKIE,
+  DEMO_CATEGORY_OWNER_COOKIE,
+  adoptedCategory,
   DEMO_WINDOW_COOKIE,
   DEMO_WINDOW_COOKIE_MAX_AGE_SECONDS,
 } from "@/lib/demo/demoCategoryCookie";
@@ -929,7 +932,11 @@ async function middlewareImpl(request: NextRequest) {
           // (the page at /demo in its "category" phase) carrying /jobs as where to continue. The paid branch, the
           // completed branch, the "unknown" fall-through and the ONBOARDING_DONE_COOKIE write below are untouched.
           if (paidGate === "unpaid") {
-            const pickedCategory = request.cookies.get(DEMO_CATEGORY_COOKIE)?.value;
+            const pickedCategory = adoptedCategory(
+              request.cookies.get(DEMO_CATEGORY_COOKIE)?.value,
+              request.cookies.get(DEMO_CATEGORY_OWNER_COOKIE)?.value,
+              userId
+            );
             if (pickedCategory) {
               response.cookies.set(DEMO_WINDOW_COOKIE, "1", {
                 path: "/",
@@ -979,7 +986,33 @@ async function middlewareImpl(request: NextRequest) {
             // Asked before the pass is cached, so the gate keeps asking until the category exists: the cookie below
             // is what skips this block for a day, and setting it on a reader with no category would be the one way
             // this step could be skipped for good.
-            if (!request.cookies.get(DEMO_CATEGORY_COOKIE)?.value) {
+            const cookieCategory = adoptedCategory(
+              request.cookies.get(DEMO_CATEGORY_COOKIE)?.value,
+              request.cookies.get(DEMO_CATEGORY_OWNER_COOKIE)?.value,
+              userId
+            );
+            // An account that told us exactly one category has answered, so it is never prompted (29 Dec 2026). The
+            // answer is seeded into the cookie - the cookie stays the record, there is no account column - and the page
+            // is served. A list of several says nothing about which feed the reader wants, and guessing one would be
+            // inventing an answer, so those readers still get the step. Nothing here writes the account.
+            const accountCategory = cookieCategory ? "" : await readAccountCategory(adminClient, userId);
+            if (accountCategory) {
+              response.cookies.set(DEMO_CATEGORY_COOKIE, accountCategory, {
+                path: "/",
+                maxAge: 60 * 60 * 24 * 365,
+                sameSite: "lax",
+                httpOnly: false,
+                secure: true,
+              });
+              response.cookies.set(DEMO_CATEGORY_OWNER_COOKIE, userId, {
+                path: "/",
+                maxAge: 60 * 60 * 24 * 365,
+                sameSite: "lax",
+                httpOnly: false,
+                secure: true,
+              });
+            }
+            if (!cookieCategory && !accountCategory) {
               const toCategoryStep = NextResponse.redirect(new URL(categoryStepHref(`${pathname}${search}`), request.url));
               for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
               return toCategoryStep;

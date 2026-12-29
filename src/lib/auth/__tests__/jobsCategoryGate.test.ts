@@ -19,7 +19,7 @@ const READER = {
 };
 
 /** "completed": a finished account with a readable resume. "empty": nothing done yet. */
-const db = vi.hoisted(() => ({ mode: "completed" as "completed" | "empty", resume: "parsed" as "parsed" | "none" }));
+const db = vi.hoisted(() => ({ mode: "completed" as "completed" | "empty", resume: "parsed" as "parsed" | "none", categories: ["software"] as string[] }));
 const plan = vi.hoisted(() => ({ state: "paid" as "paid" | "unpaid" | "unknown" }));
 
 const POINTER = "reader/onboarding/cv.pdf";
@@ -30,7 +30,7 @@ function chainFor(table: string) {
       return { data: { user_id: READER.id, onboarding_completed_at: "2026-01-01T00:00:00Z" }, error: null };
     }
     if (db.mode === "completed" && table === "user_preferences") {
-      return { data: { user_id: READER.id, onboarding_completed: true, roles: ["Engineer"], deleted_at: null }, error: null };
+      return { data: { user_id: READER.id, onboarding_completed: true, roles: ["Engineer"], categories: db.categories, deleted_at: null }, error: null };
     }
     if (db.mode === "completed" && db.resume === "none" && table === "onboarding_resume_uploads") {
       return { data: null, error: null };
@@ -81,6 +81,9 @@ beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "svc-test";
   db.mode = "completed";
   db.resume = "parsed";
+  // No account answer by default: the cells that assert the prompt are readers whose account says nothing, which is
+  // the shape the complaint describes. The fallback cells set one.
+  db.categories = [];
   plan.state = "paid";
   (globalThis as any).__mockSupabaseClient = {
     auth: {
@@ -94,11 +97,12 @@ beforeEach(() => {
   };
 });
 
-const run = async (path = "/jobs", opts: { category?: boolean } = {}) => {
+const run = async (path = "/jobs", opts: { category?: boolean; rawCategory?: string; owner?: string } = {}) => {
   const request = new NextRequest("http://localhost:3000" + path, { headers: {} });
   request.cookies.set("sb-testref-auth-token", "session");
   request.cookies.set("sb-access-token", "tok-reader");
-  if (opts.category) request.cookies.set("cm_demo_category", "engineering");
+  if (opts.category) request.cookies.set("cm_demo_category", opts.rawCategory ?? "engineering");
+  if (opts.owner) request.cookies.set("cm_demo_category_owner", opts.owner);
   const { middleware } = await import("@/middleware");
   return middleware(request);
 };
@@ -121,6 +125,42 @@ describe("/jobs asks a finished reader for a category when the browser has none"
   it("does not cache the pass while the category is missing, so the step cannot be skipped for a day", async () => {
     const res = await run("/jobs");
     expect(res.headers.get("set-cookie") || "").not.toContain("cm_onb_done=1");
+  });
+
+  // The account fallback (29 Dec 2026, Duet's design): the cookie stays the record, and an account that told us exactly
+  // one category has answered. The gate seeds the cookie with it and serves, so an older account is never prompted.
+  it("treats exactly one account category as answered, seeds the cookie, and serves the feed", async () => {
+    db.categories = ["software"];
+    const res = await run("/jobs");
+    expect(res.headers.get("location")).toBeNull();
+    const cookies = res.headers.get("set-cookie") || "";
+    expect(cookies).toContain("cm_demo_category=software");
+    expect(cookies).toContain("cm_demo_category_owner=" + READER.id);
+  });
+
+  it("does not guess from a list of several, and still asks", async () => {
+    db.categories = ["software", "marketing", "finance"];
+    const res = await run("/jobs");
+    expect(new URL(res.headers.get("location") || "").pathname).toBe("/demo");
+  });
+
+  it("ignores a value the catalog does not know, rather than passing it on to a 400", async () => {
+    db.categories = [];
+    const res = await run("/jobs", { category: true, rawCategory: "not-a-category" });
+    expect(new URL(res.headers.get("location") || "").pathname).toBe("/demo");
+  });
+
+  // A shared browser: one reader's pick must not seed another reader's account.
+  it("does not adopt a pick stamped for a different reader", async () => {
+    db.categories = [];
+    const res = await run("/jobs", { category: true, owner: "someone-else" });
+    expect(new URL(res.headers.get("location") || "").pathname).toBe("/demo");
+  });
+
+  it("adopts a pick stamped for this reader", async () => {
+    db.categories = [];
+    const res = await run("/jobs", { category: true, owner: READER.id });
+    expect(res.headers.get("location")).toBeNull();
   });
 
   // Neighbour 1: a reader who already picked goes straight to the feed, exactly as before this card.

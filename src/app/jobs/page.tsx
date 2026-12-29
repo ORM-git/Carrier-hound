@@ -4997,7 +4997,7 @@ function JobsPageInner() {
                   const next = (picked || "").trim() || DEMO_DEFAULT_CATEGORY;
                   // Owner, 19 Dec: the pick is recorded before anything navigates, because a reader who came from the
                   // /jobs gate continues straight to /jobs and the gate reads this cookie on the way back.
-                  writeDemoCategoryCookie(next);
+                  writeDemoCategoryCookie(next, user?.id ?? null);
                   if (leaveToPickedDestination()) return;
                   // The choice moves the page into the tour and rewrites the URL to the one the funnel already uses,
                   // so a reload lands on the same tour rather than asking again.
@@ -5019,7 +5019,7 @@ function JobsPageInner() {
                   // instead of asking again. "default me computer science rakhdo". SPEC 20 (29 Dec): the step records
                   // that it was ANSWERED, not that engineering was picked - the window still opens on the default
                   // (demoCategoryOrDefault), and the feed is not seeded with a filter nobody chose.
-                  writeDemoCategoryCookie("");
+                  writeDemoCategoryCookie("", user?.id ?? null);
                   if (leaveToPickedDestination()) return;
                   setDemoCategory("");
                   setDemoPhase("tour");
