@@ -314,6 +314,13 @@ export interface GetJobsResult {
    * instead of presenting a broader set as the reader's own feed.
    */
   widerSet?: boolean;
+  /**
+   * The order this answer's rows are in, as the route published it (`order`). `ranked` is the reader's match order;
+   * `recency` is newest-first. The page reads it so a list that was not ranked says so (29 Dec 2026) - until now the
+   * page raised that line only from a degraded reason, so an answer that was healthy and simply ordered by recency
+   * showed its scores under no line at all.
+   */
+  order?: "ranked" | "recency" | null;
   /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
   degradedReason?: string | null;
   /**
@@ -1219,6 +1226,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             // The server's entitlement answer for this request, so the page never has to gate the feed on
             // the client's own billing read.
             ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+            // The route's own statement of this answer's order, passed through rather than dropped.
+            ...(json.order === "ranked" || json.order === "recency" ? { order: json.order } : {}),
             ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           } as GetJobsResult;
           if (rows.length === 0 && degradedReasonName === SEARCH_DEADLINE_REASON) {
