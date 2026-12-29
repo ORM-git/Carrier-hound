@@ -344,7 +344,6 @@ async function run() {
   const dashboardPath = path.resolve(process.cwd(), "src/app/dashboard/page.tsx");
   const onboardingPath = path.resolve(process.cwd(), "src/app/onboarding/page.tsx");
   const uploadPath = path.resolve(process.cwd(), "src/components/resume/ResumeUploadAndConfirm.tsx");
-  const coverLetterPath = path.resolve(process.cwd(), "src/components/resume/CoverLetterModal.tsx");
   const tailorPath = path.resolve(process.cwd(), "src/components/resume/TailorResumeModal.tsx");
   const whyMatchPath = path.resolve(process.cwd(), "src/components/dashboard/WhyMatchPanel.tsx");
   const fitModalPath = path.resolve(process.cwd(), "src/components/matcher/FitDiagnosticsModal.tsx");
@@ -394,11 +393,17 @@ async function run() {
 
   // Entitlement propagation assertions
   const topTenJobsCode = fs.readFileSync(topTenJobsPath, "utf-8");
-  if (!topTenJobsCode.includes("TailorResumeModal") || !topTenJobsCode.includes("isPro={isPro}")) {
-    failures.push("TopTenCompatibleJobs.tsx must pass isPro to TailorResumeModal.");
-  }
-  if (!topTenJobsCode.includes("CoverLetterModal") || !topTenJobsCode.includes("isPro={isPro}")) {
-    failures.push("TopTenCompatibleJobs.tsx must pass isPro to CoverLetterModal.");
+  // 29 Dec 2026: this pair used to require the card to render TailorResumeModal and CoverLetterModal and pass isPro
+  // to each. The owner's instruction that day was that AI tailoring and tailored cover letters appear nowhere on the
+  // site, any page, any plan, so the card renders neither. The assertion is turned round rather than dropped: the card
+  // must not mount either component. Two details matter. It matches the JSX tag, not the bare name, because a comment
+  // naming what was removed satisfies a bare-name check - that is exactly how this pair went green over nothing at
+  // head c1cebc78. And it no longer asks for `isPro={isPro}`: the card's only remaining isPro render is the deliberate
+  // `isPro={isProDefinitive ? isPro : undefined}` on the row, and bending that back to satisfy a test would undo the
+  // point of the card. The modal's own plan handling is still asserted in topTenRealChildren.test.tsx, which renders
+  // TailorResumeModal directly.
+  if (topTenJobsCode.includes("<TailorResumeModal") || topTenJobsCode.includes("<CoverLetterModal")) {
+    failures.push("TopTenCompatibleJobs.tsx must not render the AI tailoring or cover-letter modals (removed 29 Dec 2026).");
   }
 
   const jobDetailCode = fs.readFileSync(jobDetailPath, "utf-8");
