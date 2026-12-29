@@ -10,7 +10,22 @@
 export const FETCH_EVIDENCE_VERSION = "fetch-evidence-v1";
 
 export type PageStatus = "ok" | "error" | "rate_limited" | "timeout";
-export interface PageAttempt { index: number; status: PageStatus; httpStatus: number | null; jobsReturned: number }
+export interface PageAttempt {
+  index: number;
+  status: PageStatus;
+  httpStatus: number | null;
+  jobsReturned: number;
+  /**
+   * Why this page is not ok (29 Dec 2026). Optional, because a row written before this field existed is still a
+   * valid row: `pages` is jsonb and nothing requires the key.
+   *
+   * Measured 29 Dec: 89 of 7,955 evidence rows carried an httpStatus and none carried a message, so 336 boards with
+   * `page_error` were diagnosable only as "a page failed". The cause was in the adapter's hand and dropped on the
+   * floor. It is also what tells a page-cap truncation from a refusal: four adapters record a cap as
+   * `status: 'error'` with no status and no message, so both looked identical in the record.
+   */
+  error?: string | null;
+}
 
 export type IncompleteReason =
   | "no_pages" | "page_error" | "page_rate_limited" | "page_timeout" | "page_gap" | "capped"

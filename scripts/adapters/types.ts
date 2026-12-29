@@ -6,7 +6,9 @@ import { NormalizedJob, SourceConfig } from '../types';
  * means "unknown", which the evidence layer treats as incomplete.
  */
 export interface AdapterFetchReport {
-  pages: { index: number; status: 'ok' | 'error' | 'rate_limited' | 'timeout'; httpStatus: number | null; jobsReturned: number }[];
+  // Same contract as PageAttempt in src/lib/ingestion/fetchEvidence.ts, field for field: a field added to one and
+  // not the other is how a cause gets dropped between the adapter and the row.
+  pages: { index: number; status: 'ok' | 'error' | 'rate_limited' | 'timeout'; httpStatus: number | null; jobsReturned: number; error?: string | null }[];
   /** Total the provider reported for the whole board, or null when it reports none. */
   reportedTotal: number | null;
   /** Where a cursor visit started and stopped (26 Dec 2026). Absent for every visit that ran without a cursor. */

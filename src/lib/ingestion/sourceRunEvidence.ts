@@ -88,6 +88,9 @@ export function buildSourceRunEvidence(input: SourceRunEvidenceInput): FetchEvid
         status: (input.outcome.errorClass ?? "error") as PageAttempt["status"],
         httpStatus: input.outcome.httpStatus ?? null,
         jobsReturned: 0,
+        // The class is the cause this path has in hand: a timeout, a 429 and an unexpected body are different facts
+        // and the row used to record none of them.
+        error: input.outcome.errorClass ?? null,
       }];
   return buildFetchEvidence({
     source: input.source,

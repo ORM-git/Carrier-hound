@@ -129,3 +129,27 @@ describe("row 78 fetch evidence (offline contract, unwired)", () => {
     expect(pages).toEqual(copy);
   });
 });
+
+describe("a failed page carries its cause (29 Dec 2026)", () => {
+  const err = (index: number, error?: string | null) => ({ index, status: "error" as const, httpStatus: null, jobsReturned: 0, ...(error === undefined ? {} : { error }) });
+
+  it("keeps the message through the evidence row", () => {
+    const e = buildFetchEvidence({ ...base, pages: [err(0, "HTTP 503 from the board")], reportedTotal: null, mappedJobs: 0 });
+    expect(e.pages[0].error).toBe("HTTP 503 from the board");
+    expect(e.completeness.reason).toBe("page_error");
+  });
+
+  it("still accepts a page with no cause, because old rows have none", () => {
+    const e = buildFetchEvidence({ ...base, pages: [err(0)], reportedTotal: null, mappedJobs: 0 });
+    expect(e.pages[0].error).toBeUndefined();
+    expect(e.completeness.reason).toBe("page_error");
+  });
+
+  it("tells a page-cap truncation from a refusal in the same status", () => {
+    const cap = buildFetchEvidence({ ...base, pages: [err(0, "page cap reached at 20 with a full page in hand: the board answered, the walk stopped")], reportedTotal: null, mappedJobs: 0 });
+    const refused = buildFetchEvidence({ ...base, pages: [err(0, "HTTP 429 from the board")], reportedTotal: null, mappedJobs: 0 });
+    expect(cap.pages[0].status).toBe(refused.pages[0].status);
+    expect(cap.pages[0].error).not.toBe(refused.pages[0].error);
+    expect(String(cap.pages[0].error)).toContain("page cap");
+  });
+});
