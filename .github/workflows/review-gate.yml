@@ -21,9 +21,14 @@ permissions:
   pull-requests: read
   checks: write
 
+# Never cancel a gate run (29 Dec 2026). Every card gets two comments - a request and then a verdict - and with
+# cancel-in-progress on, the second cancelled the first. A cancelled job's check does not clear: it stays on that head
+# permanently, so every PR carried a red-looking entry on a card that was fine, and three of today's blocks were that
+# mark read as a failure. A gate run is seconds long and it is the thing the merge depends on, so cancelling it to save
+# nothing is a bad trade. The mark is permanent, so the fix is to stop producing it rather than to explain it in a doc.
 concurrency:
   group: review-gate-${{ github.event.issue.number || github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   gate:
