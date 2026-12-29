@@ -19,7 +19,25 @@
  * `SECURITY DEFINER` RPC that performs the write - the only shape of database lock that survives PostgREST.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 export type JobsWriteOutcome<T> = { status: 'done'; value: T } | { status: 'deferred' };
+
+/**
+ * What the gate cost one source (29 Dec 2026).
+ *
+ * `write_ms` already says how long a source's writes took, but not how much of the single writer it consumed, and a
+ * process-global counter cannot answer that once two workers share the gate: their statements land in the same
+ * number. The store is per async context, so a source's own writes are counted for it however the pool interleaves.
+ * `statements` is the count the gate ran for that source; `waitMs` is the time it spent queued behind another
+ * source's writer, which is the serialisation cost the shard arithmetic is really paying.
+ */
+export interface JobsWriteScope {
+  statements: number;
+  waitMs: number;
+}
+
+export const jobsWriteScope = new AsyncLocalStorage<JobsWriteScope>();
 
 export interface JobsWriteGateState {
   /** Statements in flight right now. Never above one once every write goes through the gate. */
@@ -79,6 +97,7 @@ export async function jobsWrite<T>(
   work: () => T,
   opts: { rows?: number; maxWaitMs?: number } = {}
 ): Promise<JobsWriteOutcome<Awaited<T>>> {
+  const waitStart = Date.now();
   const rows = opts.rows ?? 0;
   const maxWaitMs = opts.maxWaitMs ?? jobsWriteGatePolicy.maxWaitMs;
   const previous = tail;
@@ -121,6 +140,11 @@ export async function jobsWrite<T>(
   jobsWriteGate.inFlight++;
   if (jobsWriteGate.inFlight > jobsWriteGate.maxInFlight) jobsWriteGate.maxInFlight = jobsWriteGate.inFlight;
   jobsWriteGate.statements++;
+  const scope = jobsWriteScope.getStore();
+  if (scope) {
+    scope.statements++;
+    scope.waitMs += Date.now() - waitStart;
+  }
   try {
     return { status: 'done', value: await work() };
   } finally {

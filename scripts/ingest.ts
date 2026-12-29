@@ -15,7 +15,7 @@ import {
 import { buildRunCoverage, cycleShardCount, readCycleProgress, type ShardSource } from '../src/lib/observability/sourceHealth';
 import { fillMissingCategories, CATEGORY_FILL_DEFAULT_LIMIT } from './utils/categoryFill';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
-import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
+import { jobsWrite, jobsWriteGate, jobsWriteScope } from './utils/jobsWriteGate';
 import { UnreadableBodyError } from './utils/polite-fetch';
 import { detailReuseWindowMs } from './utils/ingestWindows';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
@@ -5251,6 +5251,11 @@ async function main() {
   let totalAccumulatedJobs = 0;
 
   async function processSource(source: SourceConfig, sourceIndex: number): Promise<void> {
+    // What the gate costs this source (29 Dec 2026). `write_ms` says how long its writes took; it cannot say how much
+    // of the single writer it consumed, because the pool runs two sources at once and a process-global counter would
+    // merge them. The store is per async context, so each source's own statements land in its own scope.
+    const gateScope: { statements: number; waitMs: number } = { statements: 0, waitMs: 0 };
+    jobsWriteScope.enterWith(gateScope);
     // Neither ceiling interrupts a source that has started: it is fetched, written and counted, and only the next
     // source is refused. That is what stops a cut run from dying mid-board with rows already in hand.
     if (totalAccumulatedJobs >= runJobCap) {
@@ -5953,7 +5958,7 @@ async function main() {
       const sourceTotalMs = Date.now() - sourceStartMs;
       const fetchMs = sourceFetchMs ?? sourceTotalMs;
       console.log(
-        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}, fetch_ms=${fetchMs}, write_ms=${Math.max(0, sourceTotalMs - fetchMs)}, detail_refreshed=${stats.detailRefreshed || 0}, t_lookup_ms=${formatPhaseMark(markLookupMs)}, t_touch_ms=${formatPhaseMark(markTouchMs)}`
+        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}, fetch_ms=${fetchMs}, write_ms=${Math.max(0, sourceTotalMs - fetchMs)}, detail_refreshed=${stats.detailRefreshed || 0}, t_lookup_ms=${formatPhaseMark(markLookupMs)}, t_touch_ms=${formatPhaseMark(markTouchMs)}, gate_stmts=${gateScope.statements}, gate_wait_ms=${gateScope.waitMs}`
       );
       if (stats.changedColumns && Object.keys(stats.changedColumns).length > 0) {
         const top = Object.entries(stats.changedColumns)

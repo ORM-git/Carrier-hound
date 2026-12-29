@@ -12,6 +12,7 @@
  * Run: npx tsx scripts/test-write-contention.ts
  */
 import { reportSourceRow, retryContendedUpdates, runRecordSummary, updateExistingJobs, writeIngestReport } from './ingest';
+import { jobsWrite, jobsWriteGate, jobsWriteScope, resetJobsWriteGate } from './utils/jobsWriteGate';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -189,6 +190,49 @@ async function main() {
     check('and names the source that was contended', md.includes('| hit |') && md.includes('| clean |'), 'sections');
     check('and only the contended source is in the contention table', md.includes("## Write contention") && !md.includes('| clean | fixture |'), 'contention section');
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // What the gate costs one source (29 Dec 2026). `write_ms` says how long a source's writes took, not how much of the
+  // single writer it consumed, and a process-global counter cannot answer that while two workers share the gate: their
+  // statements land in the same number. The store is per async context, so this is the cell that says the split is per
+  // source and not per process - the reading that decides whether the gate or the shard count is the ingest ceiling.
+  {
+    resetJobsWriteGate();
+    const a = { statements: 0, waitMs: 0 };
+    const b = { statements: 0, waitMs: 0 };
+    const work = (scope: { statements: number; waitMs: number }) =>
+      jobsWriteScope.run(scope, async () => {
+        for (let i = 0; i < 2; i++) {
+          await jobsWrite(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            return 'ok';
+          });
+        }
+      });
+    await Promise.all([work(a), work(b)]);
+    check(
+      'each source is charged its own statements, not the process total',
+      a.statements === 2 && b.statements === 2 && jobsWriteGate.statements === 4,
+      { a: a.statements, b: b.statements, total: jobsWriteGate.statements }
+    );
+    check(
+      'and the source that queued is charged the wait',
+      a.waitMs + b.waitMs > 0 && jobsWriteGate.maxInFlight === 1,
+      { a: a.waitMs, b: b.waitMs, maxInFlight: jobsWriteGate.maxInFlight }
+    );
+
+    const ingestSource = fs.readFileSync(
+      path.join(path.dirname(new URL(import.meta.url).pathname), 'ingest.ts'),
+      'utf8'
+    );
+    check(
+      'the source summary carries the gate count',
+      /gate_stmts=\$\{gateScope\.statements\}/.test(ingestSource)
+    );
+    check(
+      'and the scope is opened per source, not per process',
+      /const gateScope: \{ statements: number; waitMs: number \} = \{ statements: 0, waitMs: 0 \};\s*jobsWriteScope\.enterWith\(gateScope\);/.test(ingestSource)
+    );
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
