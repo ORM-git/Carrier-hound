@@ -222,7 +222,7 @@ export default function AppTopBar({
           their own row beneath the bar, inside the same sticky header, and the header grows by that row instead. */}
       <header
         data-testid="app-top-bar"
-        className={`sticky top-0 z-tk-header bg-white border-b border-[#E2E8F0] w-full ${tabs && tabs.length > 0 ? "" : "h-14"} ${keepSecondRow ? "" : "max-md:hidden"}`}
+        className={`sticky top-0 z-tk-header bg-white border-b border-[#E2E8F0] w-full pt-[env(safe-area-inset-top)] ${tabs && tabs.length > 0 ? "min-h-[calc(3.5rem_+_env(safe-area-inset-top))]" : "h-[calc(3.5rem_+_env(safe-area-inset-top))]"} ${keepSecondRow ? "" : "max-md:hidden"}`}
       >
         <div className="h-14 max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4">
           {/* =================================================================== */}

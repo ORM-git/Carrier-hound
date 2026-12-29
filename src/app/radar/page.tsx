@@ -26,7 +26,7 @@ const CmGlobe = dynamic(() => import("@/components/radar/cmGlobe/CmGlobe"), {
 const JobRadarGlobe = dynamic(() => import("@/components/JobRadarGlobe"), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#040610] flex flex-col items-center justify-center text-cyan-400 gap-4">
+    <div className="w-full h-[100svh] min-h-[540px] bg-[#040610] flex flex-col items-center justify-center text-cyan-400 gap-4">
       <div className="relative w-16 h-16">
         <div className="absolute inset-0 rounded-full border-2 border-cyan-500/20 border-t-cyan-400 animate-spin"></div>
         <div

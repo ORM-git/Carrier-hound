@@ -471,7 +471,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 <div data-tour={index === 0 ? "tour-card-facts" : undefined} data-testid="card-facts-desktop" className="grid grid-cols-3 grid-rows-2 gap-x-4 xl:gap-x-6 gap-y-2 text-[13px] font-semibold text-[#1E293B]" style={{ gridTemplateColumns: "minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.05fr)" }}>
                                   {/* Row 1, Col 1: Location (blurred placeholder for non-Pro; the real value never enters their DOM) */}
                                   {showLocation && (
-                                    <div className="col-start-1 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5" title={canSeeLocation ? (location.extra > 0 ? location.all.join(" · ") : location.primary) : undefined}>
+                                    <div className="col-start-1 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5 [@media(pointer:coarse)]:h-11" title={canSeeLocation ? (location.extra > 0 ? location.all.join(" · ") : location.primary) : undefined}>
                                       <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
                                       {canSeeLocation ? (
                                         <>
@@ -486,7 +486,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                               aria-expanded={openingsOpen}
                                               aria-label={`${openings.count} openings, show them`}
                                               onClick={(e) => { e.stopPropagation(); setOpeningsOpen((v) => !v); }}
-                                              className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2 hover:underline"
+                                              className="relative shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2 hover:underline before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[13px] [@media(pointer:coarse)]:before:-inset-x-2"
                                             >
                                               {openings.count} openings
                                             </button>
@@ -681,7 +681,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <div
                                         data-testid="card-score-preview"
                                         data-tour={index === 0 ? "tour-score" : undefined}
-                                        className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
+                                        className="w-[132px] xl:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
                                       >
                                         {/* Owner, 28 Dec 2026 (app chat, verbatim): "preview score ko bhi ese round me rakho and
                                             'upload your resume to see the score' uskoo hata doo uskoo niche dikhaoo jiska blurred
@@ -705,7 +705,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   return (
                                     <div
                                       data-testid="card-score-unavailable"
-                                      className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
+                                      className="w-[132px] xl:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
                                     >
                                       {/* Owner, 13 Dec: the slot on a card is a pill, so it stays a few words. The
                                           longer explanation lives in the detail panel, which already says "Match details
@@ -724,7 +724,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 }
                                 return (
                                 <div
-                                  className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] text-white border border-blue-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
+                                  className="w-[132px] xl:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] text-white border border-blue-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
                                   {/* Owner, 17 Dec 2026: the tour's first step points at the SCORE BADGE, so the anchor is
                                       the badge itself (ring plus its label), not the whole stretched panel - the panel
                                       spans the card's full height, which is what made the spotlight cover the card's
@@ -960,7 +960,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           aria-label={`${openings.count} openings, show them`}
                                           onClick={(e) => { e.stopPropagation(); setOpeningsOpen((v) => !v); }}
                                           title={`${openings.count} openings`}
-                                          className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2"
+                                          className="relative shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2 before:absolute before:content-[''] [@media(pointer:coarse)]:before:-inset-y-[13px] [@media(pointer:coarse)]:before:-inset-x-2"
                                         >
                                           {openings.count}
                                         </button>

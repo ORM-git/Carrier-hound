@@ -37,7 +37,11 @@ describe("mobile bottom nav removed", () => {
     expect(jobs).toContain("space-y-3 pb-4 md:pb-32 lg:pb-12");
     expect(jobs).not.toContain("sm:pb-32");
     const backToTop = readFileSync("src/components/BackToTop.tsx", "utf8");
-    expect(backToTop).toContain("bottom-[24px]");
+    // 29 Dec 2026: the button moved to 16px plus the home-indicator inset, so this pin moves with it. The thing it
+    // has always guarded is that the button is not pushed up to clear a mobile bottom nav that no longer exists -
+    // the old 84px value. Both forms are checked, because the class is a calc() now and a broken one would silently
+    // drop the declaration rather than fail anything else.
+    expect(backToTop).toContain("bottom-[calc(16px_+_env(safe-area-inset-bottom))]");
     expect(backToTop).not.toContain("bottom-[84px]");
   });
 
