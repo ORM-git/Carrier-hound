@@ -128,15 +128,38 @@ function readerIsTyping(): boolean {
   return active instanceof HTMLElement && active.isContentEditable;
 }
 
+/** How long after mount the first look happens. Deferred past hydration: a reload during the first paint is a reload
+ * nobody sees the reason for, and a deploy can land between this document being fetched and this code running, so the
+ * first look is part of the guard rather than an optimisation. */
+export const FIRST_LOOK_MS = 2000;
+
 /**
- * Wire the guard into this tab. Returns a cleanup, so the component that mounts it can unmount it.
+ * The guard's handlers, for whoever wires them into the tab.
  *
- * Runs only in a production build, the same rule the service worker registrar follows: in dev a reload costs a
- * rebuild and there is no deploy to be stale against.
+ * It returns the handlers rather than registering them itself, because the wiring has to be added and removed in ONE
+ * scope (29 Dec 2026, the lifecycle audit): `initStaleBuildGuard` used to add four listeners and return a cleanup that
+ * removed them from a nested function, which the audit reads - correctly - as listeners that are never removed, and
+ * which was also the real bug: this guard can be initialised more than once in a session and every init stacked
+ * another four listeners on `window` that never came off. The component's `useEffect` adds them and returns the
+ * cleanup that removes the same four function references, so a remount leaves nothing behind.
+ *
+ * Null in a dev build, the same rule the service worker registrar follows: a reload costs a rebuild and there is no
+ * deploy to be stale against.
  */
-export function initStaleBuildGuard(): () => void {
-  if (typeof window === "undefined") return () => undefined;
-  if (process.env.NODE_ENV !== "production") return () => undefined;
+export interface StaleBuildGuard {
+  /** The due check, throttled: two looks closer together than a minute are the same look. */
+  checkIfDue: () => void;
+  /** A tab coming back into view. */
+  onVisibilityChange: () => void;
+  /** A route's chunk that failed to load. */
+  onError: (event: ErrorEvent) => void;
+  /** A rejected dynamic import. */
+  onUnhandledRejection: (event: PromiseRejectionEvent) => void;
+}
+
+export function createStaleBuildGuard(): StaleBuildGuard | null {
+  if (typeof window === "undefined") return null;
+  if (process.env.NODE_ENV !== "production") return null;
 
   const ownBuildId = getBuildId();
   const deps: StaleBuildDeps = {
@@ -161,15 +184,11 @@ export function initStaleBuildGuard(): () => void {
     void checkForNewBuild(deps);
   };
 
-  // A deploy can land between this document being fetched and this code running, so the first look is part of the
-  // guard rather than an optimisation. Deferred past hydration: a reload during the first paint is a reload nobody
-  // sees the reason for.
-  const firstLook = window.setTimeout(checkIfDue, 2000);
-  const onVisible = () => {
+  const onVisibilityChange = () => {
     if (document.visibilityState === "visible") checkIfDue();
   };
 
-  const onChunkFailure = (event: ErrorEvent) => {
+  const onError = (event: ErrorEvent) => {
     if (!CHUNK_FAILURE_PATTERN.test(event?.message ?? "")) return;
     reloadOnceForFailedChunk({ storage: window.sessionStorage, reload: () => window.location.reload() });
   };
@@ -180,16 +199,5 @@ export function initStaleBuildGuard(): () => void {
     reloadOnceForFailedChunk({ storage: window.sessionStorage, reload: () => window.location.reload() });
   };
 
-  document.addEventListener("visibilitychange", onVisible);
-  window.addEventListener("focus", checkIfDue);
-  window.addEventListener("error", onChunkFailure);
-  window.addEventListener("unhandledrejection", onUnhandledRejection);
-
-  return () => {
-    window.clearTimeout(firstLook);
-    document.removeEventListener("visibilitychange", onVisible);
-    window.removeEventListener("focus", checkIfDue);
-    window.removeEventListener("error", onChunkFailure);
-    window.removeEventListener("unhandledrejection", onUnhandledRejection);
-  };
+  return { checkIfDue, onVisibilityChange, onError, onUnhandledRejection };
 }
