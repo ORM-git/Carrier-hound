@@ -25,7 +25,6 @@ import UnconfirmedOrdersNotice from "@/components/billing/UnconfirmedOrdersNotic
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
 import { listReturnPath, safeInternalPath } from "@/lib/billing/returnTo";
-import { DEMO_MARKER_PARAM, DEMO_MARKER_VALUE, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -181,16 +180,9 @@ export default function PricingPage() {
     if (!arrival) return;
     phCapture("pricing_arrived", { from: arrival.from, jobId: arrival.jobId });
   }, []);
-  // Matches setup happened before checkout. For a demo-origin purchase, keep the selected job,
-  // or return to the now-unlocked Jobs feed instead of sending the reader through setup again.
-  const [fromDemoFunnel, setFromDemoFunnel] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    setFromDemoFunnel(new URLSearchParams(window.location.search).get(DEMO_MARKER_PARAM) === DEMO_MARKER_VALUE);
-  }, []);
-  const demoPaidDestination = isJobReturnPath(returnTo) ? (returnTo as string) : "/jobs";
-  const paidDestination =
-    fromDemoFunnel || isDemoOriginTarget(returnTo) ? demoPaidDestination : returnTo || "/pricing";
+  // Keep the selected job as the destination after setup, including demo purchases.
+  const afterSetup = isJobReturnPath(returnTo) ? returnTo! : "/jobs";
+  const paidDestination = `/onboarding?paidSetup=1&next=${encodeURIComponent(afterSetup)}`;
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
   // A promo code and the spin offer are alternatives; applying one replaces the other.
   const [promoCode, setPromoCode] = useState<string | null>(null);
@@ -254,9 +246,7 @@ export default function PricingPage() {
           // Owner walk, 19 Dec 2026 on cac71e89: a 100%-off code IS the payment step, and the page used to stop here -
           // the reader was Pro, nothing moved, and the only forward control was "Back to jobs", so onboarding was
           // never offered. A granted code now leaves by the same destination a completed checkout would have used.
-          if (paidDestination && paidDestination !== "/pricing") {
-            window.location.assign(paidDestination);
-          }
+          window.location.assign(paidDestination);
         } else {
           setPromoMsg(
             granted.code === "PROMO_EXHAUSTED" ? "This code has been fully claimed."
@@ -385,9 +375,10 @@ export default function PricingPage() {
         setPendingPayment(null);checkoutLockRef.current=false;setLoadingCheckout(null);
         if (typeof document !== "undefined") document.dispatchEvent(new CustomEvent("cm:checkout-closed"));
         window.dispatchEvent(new Event("careermonke_pro_updated"));
+        if (data.plan_code && !data.addon_code) window.location.assign(paidDestination);
       }
     }});
-  }, [pendingKey, user?.id]);
+  }, [pendingKey, user?.id, paidDestination]);
 
   // Every failed checkout leaves one stable code behind (payment_failed.code), so a Buy that never reaches
   // the payment sheet is visible in analytics instead of silently missing from the funnel.

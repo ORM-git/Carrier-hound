@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Owner, 27 Dec 2026 (app chat): "Matches setup pehele" - matches setup comes before payment, so a reader who pays on
- * a demo arrival has already been through setup and must not be handed back into it. A completed payment now lands on
- * the job they tapped inside the demo, or on the feed, and the plain arrival keeps the return path it always had.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -96,31 +91,28 @@ describe("where a completed payment from the demo goes", () => {
     });
   }
 
-  it("a demo visit with no job goes to the feed, not back into setup", async () => {
+  it("demo checkout opens preferences and preserves the destination", async () => {
     mountAt(`?next=${encodeURIComponent(DEMO_RETURN)}&demo=1`);
     await mountAndBuyMonthly();
 
     expect(mockHandleProCheckout).toHaveBeenCalledTimes(1);
     const target = mockHandleProCheckout.mock.calls[0][0].redirectTarget as string;
-    expect(target).toBe("/jobs");
-    // The whole point of the reorder: setup already happened, so the payment must not reopen it.
-    expect(target).not.toContain("/onboarding");
+    expect(target).toBe("/onboarding?paidSetup=1&next=%2Fjobs");
   });
 
-  it("returns the job a reader tapped inside the demo straight to that job", async () => {
+  it("demo return opens preferences with the correct next page", async () => {
     mountAt(`?next=${encodeURIComponent("/jobs?id=job-7")}&demo=1`);
     await mountAndBuyMonthly();
 
     const target = mockHandleProCheckout.mock.calls[0][0].redirectTarget as string;
-    expect(target).toBe("/jobs?id=job-7");
-    expect(target).not.toContain("/onboarding");
+    expect(target).toBe("/onboarding?paidSetup=1&next=%2Fjobs%3Fid%3Djob-7");
   });
 
-  it("leaves an ordinary pricing arrival exactly as it was: the payment returns the reader to their own path", async () => {
+  it("ordinary checkout opens preferences and keeps the job", async () => {
     // No demo marker: this is the paywall from the feed, where the reader is already onboarded.
     mountAt(`?next=${encodeURIComponent("/jobs?id=job-7")}`);
     await mountAndBuyMonthly();
 
-    expect(mockHandleProCheckout.mock.calls[0][0].redirectTarget).toBe("/jobs?id=job-7");
+    expect(mockHandleProCheckout.mock.calls[0][0].redirectTarget).toBe("/onboarding?paidSetup=1&next=%2Fjobs%3Fid%3Djob-7");
   });
 });

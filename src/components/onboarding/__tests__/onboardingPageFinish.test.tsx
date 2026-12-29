@@ -374,3 +374,27 @@ describe("Onboarding finish on the way to payment", () => {
     expect(hardNavigate).not.toHaveBeenCalled();
   });
 });
+
+it("paid setup waits for a validated role save before opening the resume step", async () => {
+  search.set("paidSetup", "1");
+  const save = vi.fn().mockResolvedValueOnce(new Response("{}", { status: 400 }))
+    .mockResolvedValueOnce(saveOk());
+  vi.stubGlobal("fetch", save);
+  render(<OnboardingPage />);
+  const next = await screen.findByTestId("btn-onboarding-step1-next");
+  fireEvent.click(next);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Select your job roles"));
+  fireEvent.change(await screen.findByLabelText("Search job roles"), { target: { value: "Backend Engineer" } });
+  fireEvent.click(screen.getByText("Backend Engineer"));
+  fireEvent.click(screen.getByText("Done"));
+  fireEvent.click(next);
+  await screen.findByText(/Couldn't save your preferences/);
+  expect(screen.queryByTestId("btn-onboarding-finish")).toBeNull();
+  expect(JSON.parse(save.mock.calls[0][1].body)).toMatchObject({
+    roles: ["Backend Engineer"], employmentTypes: ["Full-time"], complete: true,
+  });
+  fireEvent.click(next);
+  await screen.findByTestId("btn-onboarding-finish");
+  expect(hardNavigate).not.toHaveBeenCalled();
+});

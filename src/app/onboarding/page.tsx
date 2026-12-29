@@ -78,6 +78,7 @@ function OnboardingPageInner() {
 
   const mode = searchParams.get("mode") || searchParams.get("edit");
   const isEditMode = mode === "edit" || mode === "true";
+  const paidSetup = !isEditMode && searchParams.get("paidSetup") === "1";
   const paymentFollowsSetup = !isEditMode && /^\/pricing(?:[?#]|$)/.test(next);
   // Owner, 12 Dec 2026: "Resume ko mandatory kardo". The resume is required for every onboarding arrival now, not
   // only the demo funnel's paid path that first asked for it: the feed and the match score are built from it, so an
@@ -90,7 +91,8 @@ function OnboardingPageInner() {
   // resume on 20 Dec).
   const resumeRequired = !isEditMode && isOnboardingStep2EnabledClient();
 
-  const [currentStep, setCurrentStep] = useState<1 | 2>(searchParams.get("step") === "2" ? 2 : 1);
+  const resumeArrival = searchParams.get("step") === "2";
+  const [currentStep, setCurrentStep] = useState<1 | 2>(resumeArrival ? 2 : 1);
   const [userId, setUserId] = useState<string | undefined>(undefined);
   const [authToken, setAuthToken] = useState<string | undefined>(undefined);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -223,7 +225,7 @@ function OnboardingPageInner() {
           candidateConfirmed: Boolean(resumeCandidate?.confirmedAt),
           presence: resumePresence,
         });
-        if (storedResume.bounceToFeed) {
+        if (!paidSetup && storedResume.bounceToFeed) {
           if (isCompleted && replacedByFeed(next)) markOnboardingReplaced();
           router.replace(next);
           return;
@@ -236,15 +238,13 @@ function OnboardingPageInner() {
           setSavedResumeParse(storedResume.prefill.parse);
         }
 
-        // Prefill every saved value for ANY user with saved preferences (partial, completed or
-        // editing). getUserPreferences returns blank values for accounts with no row, so this
-        // never invents defaults, and a partial user never sees a blank form that would then
-        // overwrite their saved roles and job types on submit.
+        // The session reader can fall back to browser storage. Require an explicit role
+        // choice on paid step 1, while retaining saved roles on a resume-only return.
         const prefs = await getUserPreferences(user.id);
         if (prefs) {
           setExistingPrefs(prefs);
 
-          if (Array.isArray(prefs.roles) && prefs.roles.length > 0) {
+          if ((!paidSetup || resumeArrival) && Array.isArray(prefs.roles) && prefs.roles.length > 0) {
             setRoles(prefs.roles);
           }
           if (Array.isArray(prefs.employmentTypes) && prefs.employmentTypes.length > 0) {
@@ -289,7 +289,7 @@ function OnboardingPageInner() {
       isMounted = false;
       clearTimeout(deadline);
     };
-  }, [router, signInHref, next, isEditMode]);
+  }, [router, signInHref, next, isEditMode, paidSetup, resumeArrival]);
 
   // Logout handler
   const handleLogout = async () => {
@@ -348,7 +348,7 @@ function OnboardingPageInner() {
     const payload = buildPreferencePayload();
     // On the way to payment this request is also the completion marker (see paymentFollowsSetup above), so the flag
     // travels in the body and in the memo signature: the two kinds of save are never confused for one another.
-    const body = { ...payload, complete: paymentFollowsSetup };
+    const body = { ...payload, complete: paymentFollowsSetup || paidSetup };
     const signature = JSON.stringify(body);
     if (prefSaveRef.current?.signature === signature) return prefSaveRef.current.promise;
 
@@ -386,7 +386,7 @@ function OnboardingPageInner() {
         }
       }
 
-      if (paymentFollowsSetup && !serverPreferences?.onboardingCompleted) {
+      if ((paymentFollowsSetup || paidSetup) && !serverPreferences?.onboardingCompleted) {
         throw new Error("We couldn't confirm your preferences were saved. Your answers are kept - try again.");
       }
 
@@ -442,11 +442,11 @@ function OnboardingPageInner() {
   // resume on file, because the server marks onboarding complete on this call and a reader who abandons step 2
   // without a resume must not be marked done. Changing an answer starts a fresh save.
   useEffect(() => {
-    if (currentStep !== 2 || !userId || paymentFollowsSetup) return;
+    if (currentStep !== 2 || !userId || paymentFollowsSetup || paidSetup) return;
     if (resumeRequired && !savedResumeName && !savedResumeFile && !savedResumeParse) return;
     savePreferencesOnce().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStep, userId, resumeRequired, savedResumeName, savedResumeFile, savedResumeParse, roles, employmentTypes, country, countryCode, workAuth, openToRemote, remoteTouched, paymentFollowsSetup]);
+  }, [currentStep, userId, resumeRequired, savedResumeName, savedResumeFile, savedResumeParse, roles, employmentTypes, country, countryCode, workAuth, openToRemote, remoteTouched, paymentFollowsSetup, paidSetup]);
 
   // Finish: reuse the save that is already in flight or settled, then navigate with nothing in between.
   const handleFinishOnboarding = async () => {
@@ -468,11 +468,15 @@ function OnboardingPageInner() {
     setProcessingError(null);
 
     try {
-      await awaitWithBound(
-        savePreferencesOnce(),
-        FINISH_SAVE_BOUND_MS,
-        "We couldn't confirm your preferences were saved. Your answers are kept - try again."
-      );
+      // Paid step 1 already committed the answers. A resume-only return must never
+      // write cached preferences or mark a partial account complete.
+      if (!paidSetup) {
+        await awaitWithBound(
+          savePreferencesOnce(),
+          FINISH_SAVE_BOUND_MS,
+          "We couldn't confirm your preferences were saved. Your answers are kept - try again."
+        );
+      }
 
       // Door two (20 Dec): a resume replaced on this step is written to onboarding_resume_profiles and nowhere else, so
       // /profile kept serving the PREVIOUS resume's skills after the reader had replaced the file. Finish is the commit
@@ -505,7 +509,7 @@ function OnboardingPageInner() {
       // and a PostHog event - it just no longer holds the page.
       // The payment handoff already committed the marker through the awaited server request, so it is only the
       // ordinary path that still writes it here.
-      if (!paymentFollowsSetup) {
+      if (!paymentFollowsSetup && !paidSetup) {
         void markAccountOnboardingCompleted(createClient(), userId).catch((err) => {
           console.error("[onboarding] completion marker failed after Finish", err);
           phCapture("onboarding_completion_marker_failed");
@@ -639,8 +643,20 @@ function OnboardingPageInner() {
             onSelectWorkAuth={setWorkAuth}
             isEditMode={isEditMode}
             onLogout={handleLogout}
-            onNext={() => {
+            onNext={async () => {
+              if (isSaving || !roles.some(role => role.trim()) || !employmentTypes.length) return;
               setProcessingError(null);
+              if (paidSetup) {
+                setIsSaving(true);
+                try {
+                  await awaitWithBound(savePreferencesOnce(), FINISH_SAVE_BOUND_MS, "Preference save timed out");
+                } catch {
+                  setProcessingError("Couldn't save your preferences. Please try again.");
+                  return;
+                } finally {
+                  setIsSaving(false);
+                }
+              }
               setCurrentStep(2);
             }}
           />

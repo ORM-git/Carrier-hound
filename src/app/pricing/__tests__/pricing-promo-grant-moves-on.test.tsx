@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Owner walk, 19 Dec 2026 on cac71e89: after a 100%-off code granted Pro, the page did not move - the only forward
- * control was "Back to jobs". A granted code is the payment step, so it leaves by the same destination a completed
- * checkout uses. Since 27 Dec 2026 ("Matches setup pehele") that destination is the job the reader tapped or the feed:
- * setup has already happened by the time anyone reaches this page, so it is never reopened here.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -122,22 +116,22 @@ describe("a granted promo code moves the reader on", () => {
     vi.restoreAllMocks();
   });
 
-  it("leaves for the feed when a code was the payment step on a demo visit", async () => {
+  it("promo opens preferences before the feed", async () => {
     await mountAt(`?next=${encodeURIComponent(DEMO_RETURN)}&demo=1`);
     await applyCode("FULL100");
-    expect(assign).toHaveBeenCalledWith("/jobs");
+    expect(assign).toHaveBeenCalledWith("/onboarding?paidSetup=1&next=%2Fjobs");
   });
 
-  it("leaves for the arrival's own destination on an ordinary pricing visit", async () => {
+  it("promo preserves the selected job after setup", async () => {
     await mountAt(`?next=${encodeURIComponent("/jobs?id=job-7")}`);
     await applyCode("FULL100");
-    expect(assign).toHaveBeenCalledWith("/jobs?id=job-7");
+    expect(assign).toHaveBeenCalledWith("/onboarding?paidSetup=1&next=%2Fjobs%3Fid%3Djob-7");
   });
 
-  it("does not navigate when the arrival names no destination, so the page is not reloaded onto itself", async () => {
+  it("promo without a destination opens preferences", async () => {
     await mountAt("");
     await applyCode("FULL100");
-    expect(assign).not.toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledWith("/onboarding?paidSetup=1&next=%2Fjobs");
     const status = container.querySelector('[role="status"]');
     expect(status?.textContent || "").toMatch(/code accepted/i);
   });

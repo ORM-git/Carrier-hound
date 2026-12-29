@@ -951,7 +951,9 @@ async function middlewareImpl(request: NextRequest) {
             for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
             return toCategoryStep;
           }
-          const gateDestination = onboardingRedirectFor(`${pathname}${search}`);
+          const gateDestination = paidGate === "paid"
+            ? `/onboarding?paidSetup=1&next=${encodeURIComponent(pathname + search)}`
+            : onboardingRedirectFor(`${pathname}${search}`);
           const redirect = NextResponse.redirect(new URL(gateDestination, request.url));
           for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
           return redirect;
@@ -969,9 +971,11 @@ async function middlewareImpl(request: NextRequest) {
           // like every other read in this block.
           const resumeState = await evaluateResumeGate(adminClient, userId);
           if (resumeState === "missing") {
-            const toResumeStep = NextResponse.redirect(
-              new URL(resumeStepRedirectFor(`${pathname}${search}`), request.url)
-            );
+            const target = new URL(resumeStepRedirectFor(`${pathname}${search}`), request.url);
+            if (await evaluatePaidGate(adminClient, userId) === "paid") {
+              target.searchParams.set("paidSetup", "1");
+            }
+            const toResumeStep = NextResponse.redirect(target);
             for (const cookie of response.cookies.getAll()) toResumeStep.cookies.set(cookie);
             return toResumeStep;
           }
@@ -1082,6 +1086,9 @@ async function middlewareImpl(request: NextRequest) {
       const isEditMode = modeParam === "edit" || modeParam === "true";
       if (!isEditMode) {
         if (adminClient) {
+          // A paid repair or checkout must reach the form even with legacy completion signals.
+          if (request.nextUrl.searchParams.get("paidSetup") === "1" &&
+              await evaluatePaidGate(adminClient, userId) === "paid") return response;
           const completed = await checkAccountOnboardingCompleted(adminClient, userId);
           if (completed) {
             // ...unless the account has no readable resume. The feed gate sends that reader here, so redirecting

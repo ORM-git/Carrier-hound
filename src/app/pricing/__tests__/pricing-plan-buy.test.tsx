@@ -285,7 +285,7 @@ describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => 
       expect(mockHandleProCheckout).toHaveBeenCalledWith(
         expect.objectContaining({
           planCode: "monthly",
-          redirectTarget: "/pricing",
+          redirectTarget: "/onboarding?paidSetup=1&next=%2Fjobs",
         })
       );
     });
@@ -313,7 +313,7 @@ describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => 
       expect(mockHandleProCheckout).toHaveBeenCalledWith(
         expect.objectContaining({
           planCode: "weekly",
-          redirectTarget: "/pricing",
+          redirectTarget: "/onboarding?paidSetup=1&next=%2Fjobs",
         })
       );
     });
@@ -341,7 +341,7 @@ describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => 
       expect(mockHandleProCheckout).toHaveBeenCalledWith(
         expect.objectContaining({
           planCode: "quarterly",
-          redirectTarget: "/pricing",
+          redirectTarget: "/onboarding?paidSetup=1&next=%2Fjobs",
         })
       );
     });
@@ -551,7 +551,7 @@ describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => 
       expect(mockHandleProCheckout).toHaveBeenCalledWith(
         expect.objectContaining({
           planCode: "weekly",
-          redirectTarget: "/pricing",
+          redirectTarget: "/onboarding?paidSetup=1&next=%2Fjobs",
         })
       );
     });

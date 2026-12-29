@@ -1,20 +1,4 @@
 // @vitest-environment jsdom
-/**
- * FIXTURE PROOF, NOT A LIVE PAYMENT WALK.
- *
- * The funnel walk of 19 Dec verified the order up to the payment screen on a marked demo visit, and separately that
- * an already-Pro account reaches onboarding on a direct visit. It never exercised the join: a marked demo visit whose
- * payment is confirmed, landing in onboarding. The walk reached pricing through Apply on a masked card, which is the
- * unmarked branch, so the marked return was never driven end to end.
- *
- * Nothing here charges anything: the Razorpay gateway is mocked at its module boundary, so `handleProCheckout` runs
- * for real - session read, target resolution, the success callback - and only the payment sheet is a stand-in. No
- * sandbox, no card, no server call. A live payment is the owner's to authorise and nobody has asked him for one.
- *
- * The order changed on 27 Dec 2026 (owner: "Matches setup pehele"): setup now happens before this page, so a
- * confirmed payment must hand the reader back to the job they tapped - or to the feed - and never into setup again.
- * The unmarked cell is here because it is the other half of the same rule: it returns to its own `next`, unchanged.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -58,7 +42,7 @@ vi.mock("react-toastify", () => ({
 
 import PricingPage from "../page";
 
-describe("FIXTURE: a confirmed payment returns the reader to the job, not into setup again", () => {
+describe("Confirmed payments open preferences before jobs", () => {
   let root: Root | null = null;
   let container: HTMLElement | null = null;
   let originalLocation: Location;
@@ -121,33 +105,31 @@ describe("FIXTURE: a confirmed payment returns the reader to the job, not into s
     });
   }
 
-  it("marked demo visit: the confirmed payment lands on the job the reader tapped", async () => {
+  it("demo checkout opens preferences and preserves the destination", async () => {
     mountAt(`?next=${encodeURIComponent("/jobs?id=job-7")}&demo=1`);
     await buyAndConfirm();
 
     const href = (window.location as any).href as string;
     // The handler assigns a path, not an origin: this is the URL the browser is told to load next.
-    expect(href).toBe("/jobs?id=job-7");
-    // The whole point of the reorder: setup already happened, so a payment must not send them back into it.
-    expect(href).not.toContain("/onboarding");
+    expect(href).toBe("/onboarding?paidSetup=1&next=%2Fjobs%3Fid%3Djob-7");
   });
 
-  it("marked demo visit with no job: the feed, unlocked", async () => {
+  it("demo return opens preferences with the correct next page", async () => {
     mountAt("?demo=1");
     await buyAndConfirm();
-    expect((window.location as any).href).toBe("/jobs");
+    expect((window.location as any).href).toBe("/onboarding?paidSetup=1&next=%2Fjobs");
   });
 
-  it("unmarked visit: the same confirmed payment returns the reader to the job it came with", async () => {
+  it("ordinary checkout opens preferences and keeps the job", async () => {
     mountAt(`?next=${encodeURIComponent("/jobs?id=job-7")}`);
     await buyAndConfirm();
 
-    expect((window.location as any).href).toBe("/jobs?id=job-7");
+    expect((window.location as any).href).toBe("/onboarding?paidSetup=1&next=%2Fjobs%3Fid%3Djob-7");
   });
 
-  it("unmarked visit with no destination: the plans page, as before", async () => {
+  it("checkout without a destination opens preferences before the feed", async () => {
     mountAt("");
     await buyAndConfirm();
-    expect((window.location as any).href).toBe("/pricing");
+    expect((window.location as any).href).toBe("/onboarding?paidSetup=1&next=%2Fjobs");
   });
 });
