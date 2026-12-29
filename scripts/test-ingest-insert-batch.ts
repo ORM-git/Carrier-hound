@@ -29,7 +29,7 @@ const DUPLICATE = { code: '23505', message: 'duplicate key value violates unique
 
 type Reply = { data?: any; error?: any };
 
-function fakeClient(opts: { batch: Reply[]; single: (item: any) => Reply }) {
+function fakeClient(opts: { batch: Reply[]; batchFn?: (rows: any[]) => Reply; single: (item: any) => Reply }) {
   const log = { batchCalls: 0, singleCalls: 0, descriptions: 0 };
   const client = {
     from(table: string) {
@@ -44,7 +44,11 @@ function fakeClient(opts: { batch: Reply[]; single: (item: any) => Reply }) {
               return opts.single(rows[0]);
             },
             then: (resolve: any, reject: any) => {
-              const reply = opts.batch[Math.min(log.batchCalls, opts.batch.length - 1)];
+              // batchFn answers from the rows themselves, which is what a cell needs to put one poison row in a
+              // batch and watch where it ends up; the queue form can only say that every batch failed.
+              const reply = opts.batchFn
+                ? opts.batchFn(rows)
+                : opts.batch[Math.min(log.batchCalls, opts.batch.length - 1)];
               log.batchCalls++;
               return Promise.resolve(reply).then(resolve, reject);
             },
@@ -107,18 +111,56 @@ async function main() {
     one.log);
   check('and the rows are counted as inserted with no failures', oneStats.inserted === 2 && oneStats.failed === 0, oneStats);
 
-  // ---- 2. Two timeouts: the fallback is doing what it is for ----------------------------------------
+  // ---- 2. Two timeouts: the batch is split, not abandoned --------------------------------------------
+  // The promise changed on 29 Dec 2026 and this cell changed with it. It used to require that a second timeout sent
+  // all three rows through single-row statements. It now requires that a failing batch is split in halves and each
+  // half is tried as a batch, because one bad row should cost its own statement and not every other row on the board
+  // its batching: BAYADA Home Health Care wrote 43 new rows with 100 statements, one per row and one per body, and
+  // that is what a whole-batch fallback costs. What did NOT change: a row that lands is counted once, and a row that
+  // fails is counted once. This fixture fails every batch, so every row ends up single - the right answer for a
+  // batch that cannot be inserted whole, and the case this cell now covers.
   const two = fakeClient({ batch: [{ error: TIMEOUT }, { error: TIMEOUT }], single: (it) => ({ data: { id: `id-${it.source_job_id}`, source_job_id: it.source_job_id } }) });
   const twoStats = stats();
   await run(two.client, items(3), twoStats);
-  check('a batch that times out twice falls back to row by row', two.log.batchCalls === 2 && two.log.singleCalls === 3, two.log);
-  check('and the rows that land are counted once each', twoStats.inserted === 3 && twoStats.failed === 0, twoStats);
+  check('a batch that times out twice is split in halves rather than sent row by row', two.log.batchCalls > 2, two.log);
+  check('and the rows that land are counted once each', two.log.singleCalls === 3 && twoStats.inserted === 3 && twoStats.failed === 0, { ...two.log, ...twoStats });
 
-  // ---- 3. A non-timeout batch error is never retried -------------------------------------------------
+
+  // ---- 3. A non-timeout batch error is never retried as a whole ---------------------------------------
+  // The promise that still holds: a conflict is not retried, and it is not retried forever either. What changed
+  // (29 Dec 2026) is the shape of the isolation. The batch is split, so a half that contains no conflict is retried
+  // as a batch and only the offending half is split again - a deliberate behaviour change, because that is what
+  // keeps one poison row from costing the whole board its batching. On this two-row fixture both halves are single
+  // rows, so there is nothing left to batch: one batch statement, then one statement per row.
   const conflict = fakeClient({ batch: [{ error: { code: '23505', message: 'duplicate key value violates unique constraint "jobs_source_job_unique"' } }], single: (it) => ({ data: { id: `id-${it.source_job_id}`, source_job_id: it.source_job_id } }) });
   const conflictStats = stats();
   await run(conflict.client, items(2), conflictStats);
-  check('a conflict on the batch is not retried: it goes straight to isolation', conflict.log.batchCalls === 1 && conflict.log.singleCalls === 2, conflict.log);
+  check('a conflict on the batch is not retried as a whole', conflict.log.batchCalls <= 2, conflict.log);
+  check('and the rows are isolated one statement each', conflict.log.singleCalls === 2 && conflictStats.inserted === 2, { ...conflict.log, ...conflictStats });
+
+  // ---- 3b. One poison row costs its own statement, not the board's batching ---------------------------
+  // The point of the change, stated as a cell. Eight rows, one of which conflicts: the other seven still go out in
+  // batch statements, and the poison row alone pays the single-row price. The old shape wrote eight single-row
+  // statements and one failed batch to discover the same thing.
+  const poison = fakeClient({
+    batch: [],
+    batchFn: (rows: any[]) => rows.some((r: any) => r.source_job_id === 'j4')
+      ? { error: { code: '23505', message: 'duplicate key value violates unique constraint "jobs_source_job_unique"' } }
+      : { data: rows.map((r: any) => ({ id: `id-${r.source_job_id}`, source_job_id: r.source_job_id })) },
+    single: (it) => it.source_job_id === 'j4'
+      ? { error: DUPLICATE }
+      : { data: { id: `id-${it.source_job_id}`, source_job_id: it.source_job_id } },
+  });
+  const poisonStats = stats();
+  await run(poison.client, items(8), poisonStats);
+  check('one poison row in a batch of 8 is isolated and the other seven still land',
+    poisonStats.inserted === 7 && poisonStats.duplicateSkipped === 1, poisonStats);
+  // The count, spelled out so a later reader can check it against the shape rather than trust it: one batch of 8,
+  // two halves of 4, two halves of 2, and the failing pair isolated to one statement each - six batch statements and
+  // two single ones. Before this change the same fixture cost one failed batch and eight single-row statements.
+  check('and the poison row costs two statements while the other seven cost six, not eight single rows',
+    poison.log.batchCalls === 6 && poison.log.singleCalls === 2, poison.log);
+
 
   // ---- 4. Inside the fallback, each row is judged on its own error ------------------------------------
   const mixed = fakeClient({
