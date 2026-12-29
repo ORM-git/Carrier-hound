@@ -238,7 +238,22 @@ describe("/signup: the redirect cannot loop", () => {
     const location = first.headers.get("location") || "";
     const target = new URL(location);
     const second = await run(withSession(target.pathname + target.search));
-    expect(second.headers.get("location")).toBeNull();
+
+    // 29 Dec 2026: the chain is one hop longer, and it still terminates. /jobs now asks a finished reader with no
+    // category for one (src/middleware.ts, the completed branch), so this request answers with the demo's category
+    // step instead of the page. That hop is correct rather than a regression: the feed cannot open a category the
+    // reader has never given, and the account in this fixture answers "no row", so there is nothing to seed from
+    // either - the step is the only place the answer can come from. The property this file exists for is that the
+    // chain stops, so the assertion moves one hop out rather than being dropped: the step serves, and it does not
+    // send the reader back to /signup or to /jobs.
+    const feedAnswer = second.headers.get("location") || "";
+    const categoryStep = new URL(feedAnswer);
+    expect(categoryStep.pathname).toBe("/demo");
+    expect(categoryStep.searchParams.get("phase")).toBe("category");
+
+    const third = await run(withSession(categoryStep.pathname + categoryStep.search));
+    expect(third.headers.get("location")).toBeNull();
+    expect(third.status).toBeLessThan(300);
   });
 
   it("a finished account with no readable resume stops at the resume step instead of circling", async () => {
