@@ -64,6 +64,83 @@ env:
   GROQ_API_KEY: ''
 
 jobs:
+  # 29 Dec 2026: what a card touches decides what runs. Every card used to run the same nineteen jobs whether it
+  # changed one migration or fourteen source files - a two-file schema dump ran the Python scraper suites, two vitest
+  # shards, three script shards and a real PostgreSQL deadlock retry - and that volume is what fills the queue.
+  # Measured over the twenty cards merged on the morning of 29 Dec: 32 pushes, 141 workflow runs, 391 jobs at the
+  # twenty heads, 122 of them work no path in the card asked for. In the 35 minutes that burst took, 210 runs were
+  # created on this repo and NOT ONE scheduled event was delivered to any workflow, and GitHub does not retry a
+  # dropped schedule. That is what cost the 08:17 ingest fire.
+  #
+  # This job always runs and is the only thing that decides. The heavy jobs carry `if:` on its flags and the aggregate
+  # gate below treats a skip as fine and a failure as a failure. No required check can go missing this way: the
+  # workflow still triggers on every push, the aggregate still reports, and it reports on a fact it can read instead
+  # of on a check that never arrived.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      src: ${{ steps.filter.outputs.src }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+      python: ${{ steps.filter.outputs.python }}
+      sql: ${{ steps.filter.outputs.sql }}
+      config: ${{ steps.filter.outputs.config }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Decide which halves of the suite this change can affect
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          files=""
+          case "${EVENT}" in
+            pull_request)
+              # Three dots, so this is the pull request's own change and not main's since it branched.
+              if git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" \
+                 && git merge-base "origin/${BASE_REF}" HEAD >/dev/null 2>&1; then
+                files=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+              fi
+              ;;
+            push)
+              if [ -n "${BEFORE}" ] && [ "${BEFORE}" != "0000000000000000000000000000000000000000" ] \
+                 && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+                files=$(git diff --name-only "${BEFORE}..${AFTER}")
+              fi
+              ;;
+          esac
+
+          # An empty list is never read as "nothing to do". A pull request that appears to change nothing, a
+          # force-push whose parent is gone, and a manual dispatch all fall back to running everything: skipping work
+          # on a diff that could not be computed is a green that never ran, which is the failure this repo has spent
+          # a month removing from other places.
+          if [ -z "${files}" ]; then
+            echo "no diff could be computed for event ${EVENT} - running every job"
+            files=$(git ls-files)
+          fi
+
+          has() { printf '%s\n' "${files}" | grep -qE "$1"; }
+          flag() {
+            if has "$2"; then echo "$1=true" >> "${GITHUB_OUTPUT}"; else echo "$1=false" >> "${GITHUB_OUTPUT}"; fi
+          }
+          flag src     '^src/'
+          flag scripts '^scripts/'
+          flag python  '\.py$'
+          flag sql     '^(supabase/|.*\.sql$)'
+          flag config  '^(package\.json|package-lock\.json|next\.config\.[a-z]+|tsconfig[^/]*\.json|\.node-version|vitest\.config\.[a-z]+|eslint\.config\.[a-z]+|middleware\.ts)$'
+
+          echo "files considered: $(printf '%s\n' "${files}" | wc -l)"
+          for key in src scripts python sql config; do
+            echo "${key}=$(grep "^${key}=" "${GITHUB_OUTPUT}" | tail -1 | cut -d= -f2)"
+          done
   # 26 Dec 2026: the type check is the fourth step of static-checks, so its verdict arrives with that job - and the
   # aggregate gate only reports once the sharded suites finish, twenty minutes later. Two heads in one evening were
   # merged with the cells green and a type error invisible to every box that could not run tsc. This job runs the type
@@ -179,6 +256,8 @@ jobs:
 
   python-scraper:
     name: Python Scraper Suites
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -212,6 +291,8 @@ jobs:
 
   build:
     name: Build & Budgets
+    needs: changes
+    if: needs.changes.outputs.src == 'true' || needs.changes.outputs.config == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -275,6 +356,8 @@ jobs:
 
   script-suites:
     name: Script Test Suites (shard ${{ matrix.shard }}/3)
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # Shards 1 and 2 run no suite that reads the static export, so they no longer wait for the build job: the two
@@ -325,7 +408,8 @@ jobs:
     # Shard 3 holds the only two registered suites that read the built export: scripts/test-url-state-assertions.ts
     # serves pages out of `out/`, and scripts/test-zoom-reflow.ts fails outright when `out/` is missing. It is a
     # separate job so shards 1 and 2 above do not wait for the build to finish before they start.
-    needs: build
+    needs: [changes, build]
+    if: needs.changes.outputs.scripts == 'true'
 
     steps:
       - name: Checkout Code
@@ -359,6 +443,8 @@ jobs:
 
   unit-tests:
     name: Unit Tests (vitest, shard ${{ matrix.shard }}/2)
+    needs: changes
+    if: needs.changes.outputs.src == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # vitest splits the collected test files across the shards, so every test
@@ -406,6 +492,8 @@ jobs:
 
   deadlock-retry-postgres:
     name: Deadlock Retry (real PostgreSQL)
+    needs: changes
+    if: needs.changes.outputs.sql == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -451,9 +539,10 @@ jobs:
 
   coverage-gate:
     name: Coverage Gate (merged from 2 shards)
+    needs: [changes, unit-tests]
+    if: needs.changes.outputs.src == 'true'
     # Needs the shards' reports. A failed shard leaves this job skipped, which
     # fails the gate below instead of checking two thirds of the suite quietly.
-    needs: unit-tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -492,17 +581,29 @@ jobs:
     # nobody is merging. `!cancelled()` keeps the gate honest for real failures and
     # quiet for deliberate cancellations.
     if: ${{ !cancelled() }}
-    needs: [static-checks, python-scraper, build, script-suites, script-suites-export, unit-tests, coverage-gate, deadlock-retry-postgres]
+    needs: [changes, static-checks, python-scraper, build, script-suites, script-suites-export, unit-tests, coverage-gate, deadlock-retry-postgres]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
-      - name: Fail unless every upstream job succeeded
+      - name: Fail unless every upstream job succeeded or was deliberately skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          not_green=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success")] | length')
+          # 29 Dec 2026: a job skipped because the change could not touch it is not a failure, and a gate that
+          # called it one would red every card whose paths it did not touch. `skipped` is allowed here, and the guard
+          # against a skip that hides a real problem is the `changes` job: it always runs, it is the only reason a
+          # heavy job is skipped, and if it fails every heavy job skips - so its own result is checked separately and
+          # a failure there is a red rather than a quiet pass.
+          changes_result=$(echo "$NEEDS" | jq -r '.changes.result')
+          if [ "$changes_result" != "success" ]; then
+            echo "::error::the change detector did not succeed ($changes_result) - nothing downstream can be trusted"
+            exit 1
+          fi
+          skipped=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result == "skipped")] | map(.key) | join(", ")')
+          echo "skipped by path: ${skipped:-none}"
+          not_green=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.key != "changes") | select(.value.result != "success" and .value.result != "skipped")] | length')
           if [ "$not_green" -ne 0 ]; then
             echo "::error::$not_green upstream job(s) did not succeed"
             exit 1
