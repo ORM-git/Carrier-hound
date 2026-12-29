@@ -3418,7 +3418,13 @@ async function getHandler(
     // older rows sat in the table (measured in the test harness, 15 Dec). This tops up from the eligibility-NARROWED
     // read the probe already knows how to build, and only when the page would otherwise be empty on that path: the
     // healthy path never reaches here, and a cheap page that kept its rows never pays for this query.
-    if (poolWindowServed && (rawJobs?.length ?? 0) === 0 && isEligibilityActive && eligibilityCodes.length > 0) {
+    // 29 Dec 2026: the guard asked whether the candidate list was EMPTY when the question is whether the page is SHORT.
+    // Measured on build 96906f843804: admitRows kept 6 of 26 on a cheap read, so this was false, the top-up never ran,
+    // and six rows went out as the page. The same read on a build where admitRows dropped all 26 fired the top-up
+    // (cheaptopup;dur=537) and composed 25 - the difference between a full page and a six-row page was whether the
+    // filters happened to leave zero survivors or one-or-more. The top-up is already bounded and only runs on a page
+    // that is already degraded, so asking the real question costs a query only where it was always going to be needed.
+    if (poolWindowServed && (rawJobs?.length ?? 0) < pageSize && isEligibilityActive && eligibilityCodes.length > 0) {
       // First choice: the probe's own rows, already narrowed and already fetched. When the probe came up short but not
       // empty it left exactly the admissible rows behind, so this costs nothing.
       if (probedRows.length > 0) {
