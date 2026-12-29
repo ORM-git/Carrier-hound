@@ -20,6 +20,7 @@ import {
   CATEGORY_FILL_DEFAULT_LIMIT,
   CATEGORY_FILL_IDS_PER_STATEMENT,
   CATEGORY_FILL_RUN_LIMIT,
+  CATEGORY_FILL_PAGE,
   fillCategoriesForRun,
   fillMissingCategories,
   planCategoryFill,
@@ -72,7 +73,28 @@ async function run() {
     fake.log.frame
   );
   await fillMissingCategories(fake.client, { limit: 100000 });
-  check('a huge limit is capped, so one run cannot sweep the table', fake.log.limit === 2000, fake.log);
+  // 29 Dec 2026: the observable moved when the read started paging. The budget is still capped at 2000, but no single
+  // request may ask for more than the gateway returns - measured: `limit=2000` answers 1000 rows and HTTP 200 - so the
+  // page is the cap and the budget is spent across pages. The property the cell holds is unchanged: one run cannot
+  // sweep the table. The cell below proves the budget still stops the paging.
+  check(
+    'a huge limit asks for the gateway cap, not for more than it will answer',
+    fake.log.limit === CATEGORY_FILL_PAGE && CATEGORY_FILL_PAGE === 1000,
+    fake.log
+  );
+  const wide = makeFakeClient(
+    Array.from({ length: 2500 }, (_, i) => ({
+      id: `w${String(i).padStart(4, '0')}`,
+      title: 'Data Analyst',
+      created_at: new Date(Date.UTC(2026, 11, 1, 0, 0, i)).toISOString(),
+    }))
+  );
+  const wideOut = await fillMissingCategories(wide.client, { limit: 100000 });
+  check(
+    'and the 2000 budget still stops it: two pages of 1000, then done',
+    wide.log.pages === 2 && wideOut.scanned === 2000,
+    { pages: wide.log.pages, scanned: wideOut.scanned }
+  );
 
   // ---- 4. The write carries its provenance and cannot clobber -------------------------------------------
   const w = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
@@ -140,9 +162,11 @@ async function run() {
     runFill.log.gte?.[0] === 'created_at' && runFill.log.gte?.[1] === RUN_SINCE,
     runFill.log.gte
   );
+  // The budget is still the run fill's own 5000; the page is the gateway cap. Both are asserted so a future change to
+  // either is visible here rather than as a silent truncation in production.
   check(
-    'the run fill pages by its own limit, not the repair pass\'s',
-    runFill.log.limit === CATEGORY_FILL_RUN_LIMIT,
+    'the run fill reads at the gateway cap under its own budget',
+    runFill.log.limit === CATEGORY_FILL_PAGE && CATEGORY_FILL_RUN_LIMIT === 5000,
     { limit: runFill.log.limit, runLimit: CATEGORY_FILL_RUN_LIMIT }
   );
   check('the run fill keeps the same write guard as the repair pass', runFill.log.updateFrame === runFill.log.frame, runFill.log);
@@ -271,6 +295,8 @@ function makeFakeClient(
     order: [string, boolean] | null;
     /** Every id a write statement carried, in order. The ordering cell reads this to say WHICH row was classified. */
     writtenIds: string[];
+    /** Read pages the keyset asked for, so a paging cell can say how many it took. */
+    pages: number;
   } = {
     limit: null,
     updates: [],
@@ -283,6 +309,7 @@ function makeFakeClient(
     gte: null,
     order: null,
     writtenIds: [],
+    pages: 0,
   };
   const client = {
     from() {
@@ -305,11 +332,14 @@ function makeFakeClient(
         },
         in: () => q,
         order: (col: string, orderOpts?: { ascending?: boolean }) => {
-          log.order = [col, orderOpts?.ascending !== false];
+          // The FIRST order is the primary key; `id` is only the tie-breaker. Recording the last one made the fake
+          // sort by id and hid the newest-first property the ordering cell exists for.
+          if (!log.order) log.order = [col, orderOpts?.ascending !== false];
           return q;
         },
         limit: (n: number) => {
           log.limit = n;
+          log.pages++;
           // Answer the way the database would: in the order asked for, cut to the page size. A fake that ignored the
           // order would let a wrong read pass, which is the defect the ordering cell exists to catch.
           const ordered = [...rows];
