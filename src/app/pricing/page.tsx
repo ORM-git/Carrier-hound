@@ -84,6 +84,11 @@ const isJobReturnPath = (path: string | null): boolean => {
 export default function PricingPage() {
   const [user, setUser] = useState<User | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // Whether the plan read has answered (main, 29 Dec 2026). The header pill speaks only on a definitive answer:
+  // a missing pill is a reader who does not know his plan for a second, a wrong pill is a reader who thinks he was
+  // downgraded. This page used to hand the bar its `false` default, so a Pro reader saw a Free pill until the read
+  // landed - and kept seeing it if the read failed. /resume, /tracker, /profile and /jobs already pass the tri-state.
+  const [planKnown, setPlanKnown] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   // Plan-lock UI (owner decision 4 Dec): the plan the user owns, from /api/billing/plan-eligibility.
@@ -107,12 +112,14 @@ export default function PricingPage() {
         setUser(session?.user || null);
         setAccessToken(session?.access_token ?? null);
         setAuthReady(true);
-        if (!session?.user) setIsPro(false);
+        // A guest has no plan to read, so "not Pro" is definitive here rather than a default standing in for one.
+        if (!session?.user) { setIsPro(false); setPlanKnown(true); }
         if (session?.user) {
           setUser(session.user);
           const proStatus = await getProAccessStatus(session.user.id);
           if (!mounted || version !== authVersion) return;
           setIsPro(proStatus.isPro);
+          setPlanKnown(true);
         }
       } catch (err) {
         console.warn("[Pricing] Auth / Pro check failed:", err);
@@ -130,7 +137,10 @@ export default function PricingPage() {
       setAuthReady(false);
       setUser(session?.user || null);
       setAccessToken(session?.access_token ?? null);
+      // A token refresh is not an answer about the plan: drop back to unknown so the bar says nothing until the
+      // re-read lands, instead of printing Free for the length of a Supabase call.
       setIsPro(false);
+      setPlanKnown(false);
       // Do not await Supabase calls inside its auth callback.
       if (authRefreshTimer !== undefined) clearTimeout(authRefreshTimer);
       authRefreshTimer = setTimeout(() => { if (mounted) void checkAuthAndPro(); }, 0);
@@ -251,6 +261,7 @@ export default function PricingPage() {
           setOffer(null);
           setPromoMsg("Code accepted. Your Pro access is unlocked.");
           setIsPro(true);
+          setPlanKnown(true);
           // Owner walk, 19 Dec 2026 on cac71e89: a 100%-off code IS the payment step, and the page used to stop here -
           // the reader was Pro, nothing moved, and the only forward control was "Back to jobs", so onboarding was
           // never offered. A granted code now leaves by the same destination a completed checkout would have used.
@@ -1076,7 +1087,7 @@ export default function PricingPage() {
     // (the paywall's email line masks itself). Opting out keeps plan names, prices and buttons readable.
     // The guest pair is public too (main, 28 Dec 2026): a logged-out visitor must see the sign-in link at first paint,
     // so the bar draws the guest reading until the session says otherwise rather than withholding it until authReady.
-    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro} authResolved={authReady} guestPairBeforeSession hasOwnPageHeading maskContent={false}>
+    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={planKnown ? isPro : undefined} authResolved={authReady} guestPairBeforeSession hasOwnPageHeading maskContent={false}>
       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
       {pricingContent}
       <PricingOffer authReady={authReady} accessToken={accessToken} ownsPlan={ownedPlanState?.status === "owned"} />
