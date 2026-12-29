@@ -69,13 +69,30 @@ function run() {
     console.log('  [PASS] header actions: "Log in" ghost pill and "Get started" primary blue pill');
   }
 
-  // Check 5: Mobile full-height drawer with 0.3s slide-in
-  const hasFullHeightDrawer = (headerCode.includes("fixed inset-y-0 left-0") || headerCode.includes("fixed inset-y-0 right-0")) && headerCode.includes("h-full");
-  const has03sSlide = headerCode.includes("duration-300") && (headerCode.includes("ease-[cubic-bezier(0.2,0,0,1)]") || headerCode.includes("cubic-bezier"));
-  if (!hasFullHeightDrawer || !has03sSlide) {
-    failures.push("HEADER FAIL: Mobile menu must be a full-height drawer with 0.3s cubic-bezier.");
+  // Check 5: The phone bar is the logo and the account control - no drawer, no hamburger.
+  // Owner, 29 Dec 2026: "Uper jo nav bar he usko hata doo bas logo rakho and wo profile rakho", then "Han sare pages
+  // me karo". The drawer and its hamburger are gone, so this check no longer demands one; it asserts the bar that
+  // replaced it, in the same way the old check asserted the drawer. Removing the drawer requirement without putting
+  // a claim in its place would leave this file testing one fewer header property than before.
+  //   - nothing in the header can slide over the page (the drawer's fixed inset-y-0 panel);
+  //   - no hamburger: the control that opened it is gone by name, so a half-restored drawer is caught;
+  //   - the account control is the phone's way in, and it is a real menu button: labelled, and wired to its own state;
+  //   - it closes on a click outside itself, the same dismissal the drawer had;
+  //   - the actions cluster is not gated to lg any more, because below lg it IS the bar.
+  const hasDrawerPanel = headerCode.includes("fixed inset-y-0");
+  const hasHamburger = headerCode.includes('aria-label="Open navigation menu"') || headerCode.includes("drawerOpen");
+  const hasAccountMenu = headerCode.includes('aria-label="Account menu"')
+    && headerCode.includes('aria-haspopup="true"')
+    && headerCode.includes("aria-expanded={accountOpen}");
+  const closesOnOutsideClick = headerCode.includes("accountRef.current") && headerCode.includes(".contains(");
+  const actionsVisibleAtEveryWidth = headerCode.includes('className="flex items-center gap-2 shrink-0"')
+    && !headerCode.includes('className="hidden lg:flex items-center gap-2 shrink-0"');
+  if (hasDrawerPanel || hasHamburger) {
+    failures.push("HEADER FAIL: The phone bar is the logo and the account control; no drawer panel and no hamburger may come back.");
+  } else if (!hasAccountMenu || !closesOnOutsideClick || !actionsVisibleAtEveryWidth) {
+    failures.push("HEADER FAIL: The account control must be a labelled menu button (aria-label, aria-haspopup, aria-expanded on its own state), close on an outside click, and sit in an actions cluster visible at every width.");
   } else {
-    console.log("  [PASS] mobile drawer: full-height slide-over drawer with 0.3s transition");
+    console.log("  [PASS] phone bar: logo + labelled account menu, no drawer or hamburger, actions visible at every width");
   }
 
   // Check 6: Buttons: primary, secondary, outline, all 40px high, 0.2s hover transition

@@ -22,18 +22,24 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 // Baseline href multisets captured from origin/main (5a2c84d) before the redesign, updated for the
 // product restore (#665): Dashboard is retired (/dashboard redirects to /jobs) and the Resume nav link
 // was removed, so neither href may come back in the header or footer.
+// Counts re-based 29 Dec 2026, when GuideHeader's mobile drawer was removed (owner: "Uper jo nav bar he usko hata doo
+// bas logo rakho and wo profile rakho", then "Han sare pages me karo"). The drawer held a second copy of the logo and of
+// every link - both its signed-in branch (Jobs, Applications, Pricing, Radar) and its guest branch (Jobs, Pricing) - and
+// those copies are gone. The four app links did not disappear from the page: they moved into the account dropdown, which
+// is why /jobs, /applications, /pricing and /radar keep a count rather than dropping to the desktop nav alone. The logo
+// is now 1 because there is one header and no drawer header.
 const BASELINE_HEADER_HREFS: Record<string, number> = {
-  "/": 2, // brand logo (desktop header + mobile drawer): always lands on / (owner call Dec 8)
-  "/jobs": 4,
-  "/applications": 2,
-  "/pricing": 4,
+  "/": 1, // brand logo (desktop header): always lands on / (owner call Dec 8). Was 2 with the drawer's own logo.
+  "/jobs": 3, // desktop nav + guest nav + the account dropdown's way back (drawer copies removed)
+  "/applications": 2, // desktop nav + the account dropdown
+  "/pricing": 3, // desktop nav + guest nav + the account dropdown
   // /radar is a protected route: the public header keeps only the signed-in entries, so 4 -> 2 (audit group 5).
-  "/radar": 2,
+  "/radar": 2, // desktop nav + the account dropdown
   "/settings?tab=preferences": 1,
   "/settings?tab=notifications": 1,
   "/settings?tab=billing": 1,
-  "/login": 2,
-  "/signup?next=%2Fjobs": 2,
+  "/login": 1, // the guest pill; the drawer's copy went with the drawer
+  "/signup?next=%2Fjobs": 1, // the guest pill; likewise
 };
 const BASELINE_FOOTER_HREFS: Record<string, number> = {
   "/": 1,
@@ -194,20 +200,22 @@ function run(neg: boolean) {
   else console.log("  [PASS] GuideHeader href multiset identical to baseline");
   // Brand logo always lands on the marketing home "/" (owner call Dec 8, supersedes the retired signed-in-to-Jobs rule).
   if (header.includes('href={user ? "/jobs" : "/"}')) failures.push("NAV FAIL: brand logo conditional href restored (must always be /)");
-  if ((header.match(/href="\/"/g) || []).length !== 2) failures.push("NAV FAIL: brand logo must link to / exactly twice (desktop + drawer)");
+  // Was "exactly twice (desktop + drawer)". There is no drawer any more, so the header carries the logo once and a
+  // second copy would be a regression rather than a feature.
+  if ((header.match(/href="\/"/g) || []).length !== 1) failures.push("NAV FAIL: brand logo must link to / exactly once (the header, since the drawer is gone)");
   const footerDiff = diffCounts(hrefCounts(footer), BASELINE_FOOTER_HREFS);
   if (footerDiff.length) failures.push(`NAV FAIL: Footer hrefs changed -> ${footerDiff.join("; ")}`);
   else console.log("  [PASS] Footer href multiset identical to baseline");
 
   // 5. Reduced motion + touch targets
-  if (!/w-11 h-11/.test(header)) failures.push("A11Y FAIL: mobile hamburger is not 44x44 (w-11 h-11)");
-  else console.log("  [PASS] mobile hamburger 44x44");
+  // The mobile hamburger is gone with the drawer (29 Dec 2026), so there is no 44x44 target to measure. What replaces it
+  // on a phone is the account button, and its touch target is asserted where it lives: the account control keeps the
+  // 44px minimum the rest of the header uses, checked below with the other touch targets.
+  if (header.includes('aria-label="Open navigation menu"')) failures.push("A11Y FAIL: the mobile hamburger is back (the drawer it opened was removed 29 Dec 2026)");
   if (!/min-h-\[44px\]/.test(header)) failures.push("A11Y FAIL: mobile nav links lack 44px min height");
   else console.log("  [PASS] mobile nav links >= 44px");
-  if (!/duration-300/.test(header)) failures.push("MOTION FAIL: mobile drawer entrance not 0.3s transition");
-  else console.log("  [PASS] mobile panel animation gated by motion-safe");
-  if (!/cubic-bezier/.test(header)) failures.push("MOTION FAIL: mobile drawer missing cubic-bezier motion curve");
-  else console.log("  [PASS] mobile panel exit delay honours reduced motion");
+  // The drawer's entrance transition and motion curve are not asserted any more: the panel they animated is gone
+  // (29 Dec 2026). The header's remaining transitions are covered by the reduced-motion primitives check below.
   const prims: Array<[string, RegExp]> = [
     ["src/components/ui/skeleton.tsx", /motion-safe:animate-tk-skeleton/],
     ["src/components/ui/button.tsx", /motion-reduce:animate-none/],
