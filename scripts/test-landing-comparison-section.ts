@@ -42,7 +42,8 @@ async function runTests() {
   console.log("\nTest 2: all 5 comparison rows, owner HTML v2 copy verbatim...");
   const expectedRows = [
     ["800+ applicants per listing", "Jobs matched to your resume"],
-    ["Hours spent tailoring bullets", "A match score for every role"],
+    // Row 2 left cell, owner 29 Dec 2026: no tailoring claim anywhere on the site.
+    ["Hours spent rewriting every bullet", "A match score for every role"],
     ["Resumes lost in the void", "Verified listings only"],
     ["Ghost and expired reposts", "Filter by role, location, work mode"],
     ["Auto-rejected by the ATS", "Apply on the employer\u2019s careers page"],
