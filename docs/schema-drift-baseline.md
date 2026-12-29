@@ -56,6 +56,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 | `inbound_replies` | `20261106j_inbound_replies.sql` |
 | `index_maintenance_log` | `20261228a_index_maintenance_log.sql` |
 | `job_reader_priority` | `20261228e_job_reader_priority.sql` |
+| `job_category_count_snapshot` | `20261229h_job_category_count_snapshot.sql` |
 | `ingest_runs` | `20261001_phase1_storage_optimization.sql` |
 | `ingestion_sources` | `20261116b_ten_million_system_design_schema.sql` |
 | `job_descriptions` | `20261001_phase1_storage_optimization.sql` |
@@ -99,7 +100,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 
 <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
 ```guard
-baseline-count: 90
+baseline-count: 91
 table: addon_packs | 20261103_plans_addons_usage.sql
 table: admin_audit_log | 20261020_admin_audit_log.sql
 table: admin_flag_overrides | 20261210b_admin_flag_overrides.sql
@@ -130,6 +131,7 @@ table: consent_logs | 20261116b_ten_million_system_design_schema.sql
 table: cron_run_logs | 20261008_phase2_daily_digest_cron.sql
 table: index_maintenance_log | 20261228a_index_maintenance_log.sql
 table: job_reader_priority | 20261228e_job_reader_priority.sql
+table: job_category_count_snapshot | 20261229h_job_category_count_snapshot.sql
 table: daily_digests | 20261008_phase2_daily_digest_cron.sql
 table: deleted_account_tombstones | 20261106h_soft_delete_tombstones.sql
 table: dunning_logs | 20261008_phase3_subscriptions_and_billing.sql
@@ -267,4 +269,4 @@ This is recorded so the next reader does not have to open the migration to learn
 column does not enter this file; a table does. If a later migration gives this column a companion table, that table
 belongs in the inventory above with its owning file.
 
-Updated 30 Dec 2026 for `20261230c_undeclared_tables.sql` (not applied; the two tables production has and the repository could not build - `job_locations`, the city filter's read path and the ingest's write target at 976,377 rows, and `job_field_provenance`, the enrichment promotion ledger; both service-role only, RLS on with the grants `20261227j` uses for its own table): adds 2 migration-only tables, so the guard baseline goes from 88 to 90. The count line had been one behind the real number since the view work started; it is the measured count now, not a number chosen to make the assertion pass.
+Updated 30 Dec 2026 for `20261230c_undeclared_tables.sql` (not applied; the two tables production has and the repository could not build - `job_locations`, the city filter's read path and the ingest's write target at 976,377 rows, and `job_field_provenance`, the enrichment promotion ledger; both service-role only, RLS on with the grants `20261227j` uses for its own table): adds 2 migration-only tables, so the guard baseline goes from 88 to 90. The count line had been one behind the real number since the view work started; it is the measured count now, not a number chosen to make the assertion pass. Updated 30 Dec 2026 for `20261229h_job_category_count_snapshot.sql` (not applied; one row per country/job-type pair holding the unfiltered category counts the categories route already reads, service-role writes only): adds 1 migration-only table, so the count goes from 90 to 91.
