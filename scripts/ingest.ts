@@ -3344,6 +3344,12 @@ export async function insertNewJobs(
               }
             }
           } else {
+            // Say it out loud (29 Dec 2026). A board that fell back to one row per round trip reads in the Source
+            // Summary exactly like a board that was merely busy: BAYADA Home Health Care wrote 43 new and 14 changed
+            // rows and spent 100 statements doing it, and nothing in the log named the fallback - the only way to see
+            // it was to match the statement count against the row count by hand. The board, how many rows went single
+            // and what conflicted are the three facts a reader needs, and they cost one line.
+            console.log(`   \u21b7 [Insert Fallback] ${opts.sourceName ?? 'source'}: batch insert of ${toInsert.length} row(s) failed (${insErr?.message ?? insErr}); writing them one row at a time`);
             // Fallback: process row-by-row if a batch item conflicts
             for (const singleItem of toInsert) {
               const single = await jobsWrite(
