@@ -747,8 +747,14 @@ async function runTests() {
     assert(zoho.length === 2 && zoho[0].source_job_id === 'acme-789504000037419717', 'zoho_recruit: unpublished rows skipped', zoho);
     assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/789504000037419717/director-of-global-customer-experience-talent-pool' && zoho[0].location === 'Hanoi, Ha Noi, Vietnam' && zoho[0].posted_at !== null, 'zoho_recruit: URL and location built');
     // A date-only field ahead of the clock is a placeholder, not a posting time (row 848a1c7a, 2026-12-30).
+    // Computed, not written down (29 Dec 2026). This read `clampFutureDate('2026-12-30T00:00:00.000Z', nowIso)`.
+    // The clamp only fires more than 24 hours ahead of the fetch, so from 2026-12-29T00:00Z that literal sat inside
+    // the tolerance, the adapter correctly declined to clamp it, and the cell went red with the code working.
     const nowIso = new Date().toISOString();
-    assert(clampFutureDate('2026-12-30T00:00:00.000Z', nowIso) === nowIso, 'zoho_recruit: a future Date_Opened is replaced by first seen');
+    const futureIso = new Date(Date.parse(nowIso) + 48 * 60 * 60 * 1000).toISOString();
+    const atTolerance = new Date(Date.parse(nowIso) + 24 * 60 * 60 * 1000).toISOString();
+    assert(clampFutureDate(futureIso, nowIso) === nowIso, 'zoho_recruit: a future Date_Opened is replaced by first seen');
+    assert(clampFutureDate(atTolerance, nowIso) === atTolerance, 'zoho_recruit: exactly 24 hours ahead is inside the tolerance, not a placeholder');
     assert(clampFutureDate('2026-11-27T00:00:00.000Z', nowIso) === '2026-11-27T00:00:00.000Z', 'zoho_recruit: a past midnight date is untouched');
     zohoMode = 'missing';
     let zohoFail = false; try { await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'A')); } catch { zohoFail = true; }
