@@ -7,8 +7,6 @@ import {
   Building,
   MapPin,
   DollarSign,
-  FileText,
-  FileCheck2,
   ExternalLink,
   ChevronRight,
   ChevronDown,
@@ -288,28 +286,6 @@ export default function TopTenCompatibleJobs({
 
                 {/* Right: Per-Job AI Actions */}
                 <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 w-full md:w-auto justify-end">
-                  {/* Action 1: Generate AI Resume for this role */}
-                  <button
-                    type="button"
-                    onClick={() => setActiveTailorJob(job)}
-                    title="Reorder and highlight the skills you told us, matching this role"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition cursor-pointer shadow-2xs"
-                  >
-                    <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>AI Resume</span>
-                  </button>
-
-                  {/* Action 2: Generate Cover Letter */}
-                  <button
-                    type="button"
-                    onClick={() => setActiveCoverLetterJob(job)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer shadow-2xs"
-                    title="Generate a tailored cover letter grounded strictly in the facts you gave us"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Cover Letter</span>
-                  </button>
-
                   {/* Action 3: Bookmark */}
                   <button
                     type="button"
