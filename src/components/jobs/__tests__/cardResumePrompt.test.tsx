@@ -89,12 +89,22 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(screen.queryAllByText(PROMPT)).toHaveLength(0);
   });
 
-  it("lets a Pro reader with no resume reach upload on desktop and mobile", () => {
-    renderCard({ isPro: true, resumeMissing: true });
-    for (const id of ["card-resume-prompt", "card-resume-prompt-mobile"]) {
-      const link = screen.getByTestId(id).querySelector("a");
-      expect(link?.getAttribute("href"), id).toBe("/resume");
-    }
+  it("a Pro reader with no resume is told where the score is, on both layouts, and no card control leaves the feed", () => {
+    // Re-cut 29 Dec 2026 on the owner's words: "Resume dena padega ... If nhi he to wahan likhdo ki upload your
+    // resume to see the score." The sentence sits in the desktop score panel and in the phone's score slot - one
+    // statement, one place - and nothing on the card links to /resume.
+    const { container } = renderCard({ isPro: true, resumeMissing: true });
+    const panel = container.querySelector('[data-testid="card-score-unavailable"]');
+    expect(panel, "the Pro reader's desktop score panel did not render").toBeTruthy();
+    expect(panel!.querySelector('[data-testid="card-score-prompt"]')!.textContent?.trim()).toBe(PROMPT);
+    const phoneSlot = container.querySelector('[data-testid="mobile-card-score-unavailable"]');
+    expect(phoneSlot, "the phone's score slot did not render").toBeTruthy();
+    expect(phoneSlot!.getAttribute("data-state")).toBe("resume-prompt");
+    expect(phoneSlot!.textContent?.trim()).toBe(PROMPT);
+    // The sentence is stated once: the fact-chip rows do not repeat it in this state.
+    expect(container.querySelector('[data-testid="card-resume-prompt"]')).toBeNull();
+    expect(container.querySelector('[data-testid="card-resume-prompt-mobile"]')).toBeNull();
+    expect(container.querySelector('a[href="/resume"]')).toBeNull();
   });
 
   /* The lock: this chip was the last control on the card that led out of the funnel to the free /resume page, while
@@ -186,13 +196,16 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
   });
 
 
-  it("never shows a Pro reader the preview number, and puts the link in the card body", () => {
+  it("never shows a Pro reader the preview number, and never shows it beside the sentence", () => {
+    // Re-cut 29 Dec 2026: the rule that a Pro reader gets no preview number is unchanged; what changed is that the
+    // sentence now lives in the panel, and the two must never appear together (main's explicit check).
     const { container } = renderCard({ isPro: true, resumeMissing: true });
     expect(container.querySelector('[data-testid="card-score-preview"]')).toBeNull();
     expect(container.querySelector('[data-testid="mobile-card-score-preview"]')).toBeNull();
-    const chip = container.querySelector('[data-testid="card-resume-prompt"]');
-    expect(chip!.closest('[data-testid="card-score-preview"]')).toBeNull();
-    expect(chip!.querySelector("a")!.getAttribute("href")).toBe("/resume");
+    expect(container.querySelector('[data-testid="card-score-preview-number"]')).toBeNull();
+    const panel = container.querySelector('[data-testid="card-score-unavailable"]');
+    expect(panel!.textContent).toContain(PROMPT);
+    expect(panel!.textContent).not.toMatch(/\d+%/);
   });
 
   it("says nothing to a reader who has a resume", () => {
