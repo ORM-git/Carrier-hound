@@ -198,6 +198,10 @@ export async function signedInRowsCache(
         }
       }
     } catch {
+      // UNREACHABLE BY CONSTRUCTION, kept as a guard rather than a signal (29 Dec 2026). The adapter does not throw:
+      // `redis.ts:119-125` makes `set()` `(await call(...)) === "OK"` and `callOutcome` (`:90-105`) swallows every
+      // failure, so a GET that fails comes back as `null` and lands on `miss-absent`, not here. Do not read a desc
+      // waiting for `get-failed` - the code cannot produce it.
       hit = null;
       missReason = "get-failed";
     }
@@ -224,6 +228,12 @@ export async function signedInRowsCache(
         } catch {
           // A failed write never touches the response, but it must not look like a plain miss either (23 Dec): a cache
           // whose writes are all failing is a different problem from one whose keys never match.
+          //
+          // UNREACHABLE BY CONSTRUCTION, and the reason `stored` above is the only signal there is (29 Dec 2026):
+          // `redis.ts:119-125` makes `set()` `(await call(...)) === "OK"` and `callOutcome` (`:90-105`) swallows every
+          // failure, so a refused write returns `false` and never throws - it is reported as `store-refused` (with its
+          // cause in the desc), not here. Anyone waiting for `store-failed` is waiting for a word this code cannot
+          // produce; if you ever make the adapter throw, this branch becomes live and both readings become valid.
           say("store-failed");
         }
       },
