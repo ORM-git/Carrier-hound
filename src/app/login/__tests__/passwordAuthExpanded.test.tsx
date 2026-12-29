@@ -120,12 +120,12 @@ describe("/login password sign-in", () => {
   });
 
   it.each([
-    ["invalid password", err("invalid_credentials", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use Continue with Google."],
+    ["invalid password", err("invalid_credentials", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use the Google button to sign in."],
     // A Google-only identity has no password: GoTrue answers exactly like a wrong password, so we cannot and do not reveal it.
-    ["Google-only identity", err("invalid_credentials", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use Continue with Google."],
+    ["Google-only identity", err("invalid_credentials", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use the Google button to sign in."],
     // Owner, 18 Dec: the existence check can now say "does not exist", but only when the server answers a definite
     // no. Here it answers nothing ({}), so the generic message stands - that is the fail-closed path, asserted.
-    ["unknown e-mail, existence check silent", err("user_not_found", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use Continue with Google."],
+    ["unknown e-mail, existence check silent", err("user_not_found", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use the Google button to sign in."],
     ["unverified e-mail", err("email_not_confirmed", 400, "Email not confirmed"), "Please verify your email first. Check your inbox for the verification link."],
     ["rate limited", err("over_request_rate_limit", 429, "rate limit"), "Too many attempts. Please wait a few minutes and try again."],
     ["e-mail provider disabled", err("email_provider_disabled", 400), "Email sign-in is not available right now. Please continue with Google."],
