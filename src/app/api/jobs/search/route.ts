@@ -2578,8 +2578,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // who asked for them; storing them would hand that fallback page to every other reader of the same query for its
     // whole 120 s life, which is the one way a single degraded read becomes everybody's.
     if (!rowsCache.hit) {
+      // If both conditions apply, verified-order wins.
       if (verifiedOrderDropped || relatedAppended) {
-        dbTiming.rowsCacheState = "skipped-degraded";
+        dbTiming.rowsCacheState = verifiedOrderDropped ? "skipped-verified-order" : "skipped-related-appended";
       } else {
         const storeStarted = Date.now();
         await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
