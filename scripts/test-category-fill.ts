@@ -218,6 +218,27 @@ async function run() {
     'no step in python-ingest.yml runs scripts/classify-run-rows.ts'
   );
 
+  // A step that names the script is not a step that can run it. On 28 Dec 2026 run 241 (52295386764) was red on this
+  // job after 45 seconds with both cohorts green: the job had no `env:` at all, so `scripts/classify-run-rows.ts` hit
+  // its own guard - "no Supabase credentials in the environment" - and exited 1 before it read a row. The cell above
+  // passed throughout, because it looks for the script's name and not for what the script needs. These two look for
+  // the thing itself: the keys, on THIS job, and a window a repair dispatch can name.
+  //
+  // Sliced out of the file rather than grepped whole: a credential block on any other job would satisfy a whole-file
+  // search, and the defect being guarded is precisely a credential block that belongs to a different job.
+  const classifyJob = pythonWorkflow.slice(pythonWorkflow.indexOf('\n  classify:') + 1).split(/\n  [a-z]+:/)[0];
+  check(
+    'the classify job carries the credentials its script exits without',
+    classifyJob.includes('NEXT_PUBLIC_SUPABASE_URL') && classifyJob.includes('SUPABASE_SERVICE_ROLE_KEY'),
+    'the classify job has no env block naming NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY; the script exits 1 without them'
+  );
+  check(
+    'the classify window can be named by a repair dispatch, and defaults to the run start',
+    pythonWorkflow.includes('classify_since') &&
+      pythonWorkflow.includes('inputs.classify_since || github.run_started_at'),
+    'the classify step cannot be pointed at a chosen window, so rows a broken fire left unclassified need a hand-run script with no run record'
+  );
+
   // ---- 8. The reclass CSV carries the stamp its hand-applied update must write -------------------------
   //
   // 28 Dec 2026: the CSV is applied by hand in SQL, so a header without `category_source` produces exactly the

@@ -45,6 +45,14 @@ on:
         description: 'Set to true if dispatched by scheduled watchdog catch-up'
         type: boolean
         default: false
+      # Read by truthiness (`!inputs.classify_since`), not by comparison with '': the `inputs` context is absent on a
+      # scheduled fire, and truthiness answers the same way for absent, empty and set without depending on how the
+      # runner coerces null against a string.
+      classify_since:
+        description: 'Repair only: classify rows created at or after this ISO 8601 instant, and ingest nothing. Empty means the normal path.'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   # Own group (owner 5 Dec 2026: ingest.yml runs hourly and must not wait behind this 4-hourly run). Python runs
@@ -173,7 +181,10 @@ jobs:
   ingest:
     name: Python ingestion [${{ matrix.cohort }}] (${{ needs.plan.outputs.mode }})
     needs: plan
-    if: needs.plan.outputs.skip != 'true'
+    # 28 Dec 2026: a repair dispatch (classify_since set) is one scoped category pass and nothing else. Without this the
+    # cohorts would fetch every board in dry-run to label 340 rows, which is a thirty-minute runner for a five-second
+    # job. Every other path leaves classify_since empty, so this condition is true there and nothing else changes.
+    if: ${{ needs.plan.outputs.skip != 'true' && !inputs.classify_since }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -362,7 +373,10 @@ jobs:
   aggregate:
     name: Python ingestion overall
     needs: [plan, ingest]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' }}
+    # 28 Dec 2026: a repair dispatch starts no cohort, so there is nothing to aggregate and no report artifact to
+    # download. Without this the repair run goes red in the job that only summarises, which would report a working
+    # category pass as a failed ingest.
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && !inputs.classify_since }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -386,7 +400,17 @@ jobs:
     # A job, not a matrix step: npm ci is paid once here instead of once per cohort. It runs after the cohorts and
     # runs even when a cohort failed, so the rows that did land still get a category; it is skipped exactly when the
     # cohorts were skipped, because then there is nothing to classify.
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' }}
+    # 28 Dec 2026: this job had no credentials. Every other job that touches the database gets them from a step-level
+    # env block; this one had none, so `scripts/classify-run-rows.ts` exited 1 on its own guard before it read a row -
+    # "no Supabase credentials in the environment; nothing can be classified". That is why run 241 (52295386764) was red
+    # on this step after 45 seconds with both cohorts green: not a classifier fault, a missing key. Job-level so the
+    # step that needs it cannot drift from the job that runs it.
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+    # A repair dispatch (classify_since set) is admitted even when the cohorts are skipped: that is the whole point of
+    # it - one scoped pass over rows a broken fire left behind, as its own recorded run rather than a hand-run script.
+    if: ${{ always() && needs.plan.result == 'success' && (needs.plan.outputs.skip != 'true' || inputs.classify_since) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -404,4 +428,5 @@ jobs:
 
       - name: Classify the rows this run inserted
         # Scoped to this run's own start, so classifying older rows stays a separate, deliberate act.
-        run: npx tsx scripts/classify-run-rows.ts --since "${{ github.run_started_at }}"
+        # Empty on every normal path, so the window is this run's own start; a repair dispatch names the window instead.
+        run: npx tsx scripts/classify-run-rows.ts --since "${{ inputs.classify_since || github.run_started_at }}"
