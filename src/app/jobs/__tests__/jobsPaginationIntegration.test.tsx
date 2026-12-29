@@ -698,4 +698,18 @@ describe("a degraded answer is not the end of the list", () => {
     // And nothing to continue with: this read has no anchor to ask from.
     expect(pagesRequested()).toEqual([1]);
   });
+
+  it("a load-more that answers with a truncated page prints no end line either", async () => {
+    // The append is the path the keeper's audit named that can produce the lie: the first page is clean, so the flag is
+    // false, and the page that extends it is truncated with no continuation. The append used to set the rows without
+    // touching the flag, so the end line printed over a list that had just been cut.
+    const firstPage = { jobs: jobs(range(1, 25)), totalCount: null, hasNextPage: true, nextCursor: "cur-2" } as GetJobsResult;
+    const cutPage = { jobs: jobs(range(26, 50)), totalCount: null, hasNextPage: false, nextCursor: null, widerSet: true } as GetJobsResult;
+    h.transport = async ({ page: p }: any) => (p === 1 ? firstPage : cutPage);
+    await mount();
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    await reach(2);
+    expect(uniqueTitles().length).toBeGreaterThanOrEqual(50); // the cut page is on screen
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull(); // and it does not claim to be the end
+  });
 });
