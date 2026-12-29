@@ -851,7 +851,7 @@ export default function PricingPage() {
                 // lg+: the card set the desktop has always drawn, unchanged.
                 isPopular
                   ? "lg:border-2 lg:border-[#D4F73A] lg:shadow-lg lg:shadow-blue-600/10 lg:-mt-[38px]"
-                  : "lg:border lg:border-[#E2E8F0] lg:shadow-none lg:dark:border-slate-800"
+                  : "lg:border-2 lg:border-[#E2E8F0] lg:shadow-none lg:dark:border-slate-800"
               )}
             >
               {/* Desktop highlight: unchanged markup, on Monthly, lg only. */}
