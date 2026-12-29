@@ -604,6 +604,29 @@ describe("reset and isolation", () => {
   });
 });
 
+// The keeper's audit (29 Dec 2026): three paths applied rows without setting the truncation flag, so a truncated
+// answer could leave a stale `false` behind and the end line could claim the end over a cut page. The flag now rides
+// with the rows it describes, and the snapshot carries it, which is what this cell drives end to end.
+describe("a list that was cut when the reader left is still cut when they come back", () => {
+  it("the snapshot carries the truncation, and the restored list prints no end line", async () => {
+    const truncated = { jobs: jobs(range(1, 25)), totalCount: null, hasNextPage: false, nextCursor: null, widerSet: true } as GetJobsResult;
+    h.transport = async () => truncated;
+    await mount();
+    // The rows are on screen and the answer was cut, so there is no end line to begin with.
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: /^Fixture Analyst/ })[0]); });
+    await flush();
+    const snap = JSON.parse(sessionStorage.getItem("cm_feed_back_v1") || "null");
+    expect(snap, "the tap writes a snapshot").not.toBeNull();
+    expect(snap.t, "the snapshot carries the truncation of the answer it was taken from").toBe(true);
+    cleanup();
+    h.calls = [];
+    await mount("/jobs?resume=1");
+    expect(h.calls.length).toBe(0); // the rows came back from the snapshot, not from the server
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+  });
+});
+
 describe("visible first-page end and idle continuation recovery", () => {
   it("shows a scoped end even when the first page is the entire eligible list", async () => {
     // The production shape: FEED_NO_COUNT sends no total at all. This cell used to feed `totalCount: 25`, which is why
