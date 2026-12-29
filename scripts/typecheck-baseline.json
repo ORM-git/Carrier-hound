@@ -1,7 +1,7 @@
 {
   "note": "Errors that exist today under tsconfig.scripts.json. CI fails on anything not listed here. Regenerate with `node scripts/typecheck-baseline.mjs --update` and commit the result - never let CI write this file.",
   "config": "tsconfig.scripts.json",
-  "count": 257,
+  "count": 252,
   "errors": [
     {
       "key": "scripts/analyze-descriptions.ts|TS2345|560c0b25c46b#1",
@@ -1330,12 +1330,6 @@
       "message": "Object is of type 'unknown'."
     },
     {
-      "key": "scripts/test-search-ratelimit.ts|TS7053|48a49be24393#1",
-      "file": "scripts/test-search-ratelimit.ts",
-      "code": "TS7053",
-      "message": "Element implicitly has an 'any' type because expression of type '\"Retry-After\"' can't be used to index type 'Record<string, string> | { \"Content-Type\": string; }'."
-    },
-    {
       "key": "scripts/test-search-track-rate-limits.ts|TS2540|bb906c9bfa2b#1",
       "file": "scripts/test-search-track-rate-limits.ts",
       "code": "TS2540",
@@ -1352,30 +1346,6 @@
       "file": "scripts/test-seo-structured-data.ts",
       "code": "TS2769",
       "message": "No overload matches this call."
-    },
-    {
-      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2345|8523a4f34574#1",
-      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
-      "code": "TS2345",
-      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; user_metadata: {}; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; consumeSet: () => Promise<...>; isUserApproved: () => Promise<....' is not assignable to parameter of type 'AiServiceDeps'."
-    },
-    {
-      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2345|8523a4f34574#2",
-      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
-      "code": "TS2345",
-      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; user_metadata: {}; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; consumeSet: () => Promise<...>; isUserApproved: () => Promise<....' is not assignable to parameter of type 'AiServiceDeps'."
-    },
-    {
-      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2345|8523a4f34574#3",
-      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
-      "code": "TS2345",
-      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; user_metadata: {}; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; consumeSet: () => Promise<...>; isUserApproved: () => Promise<....' is not assignable to parameter of type 'AiServiceDeps'."
-    },
-    {
-      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2345|8523a4f34574#4",
-      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
-      "code": "TS2345",
-      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; user_metadata: {}; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; consumeSet: () => Promise<...>; isUserApproved: () => Promise<....' is not assignable to parameter of type 'AiServiceDeps'."
     },
     {
       "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2540|bb906c9bfa2b#1",
