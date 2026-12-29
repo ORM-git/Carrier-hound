@@ -215,6 +215,11 @@ async function main() {
     console.log(`  [PASS-LOCAL] /contact contains: "${phrase}"`);
   }
 
+  // The page must not promise an AI capability the product does not have: the owner struck "AI tools" from this
+  // blurb on 29 Dec 2026. A positive phrase list cannot catch a re-added word, so assert the absence separately.
+  assert.ok(!contactHtml.includes("AI tools"), '/contact must not promise "AI tools" (removed 29 Dec 2026)');
+  console.log('  [PASS-LOCAL] /contact does not promise "AI tools"');
+
   // 5. /refund-policy Key Phrases
   console.log("\n5. Verifying /refund-policy key phrases...");
   const refundPhrases = [
