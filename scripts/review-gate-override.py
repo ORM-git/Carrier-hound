@@ -6,6 +6,10 @@ reason is a required input, and it lands in the check summary where the pull req
 override that nobody can read afterwards is not an override, it is a silent bypass.
 
 Refuses to run without a reason of at least a sentence, so "hotfix" is not enough to explain itself.
+
+The head is pinned at dispatch time, not read at run time: a branch that moves between the dispatch and the
+run would otherwise get a success nobody chose, for a head nobody looked at. The dispatcher pastes the sha
+they read, and the run refuses if the live head has moved away from it.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ def main() -> int:
     repo = os.environ.get("REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     number = os.environ.get("PR_NUMBER", "").strip()
+    pinned = os.environ.get("HEAD_SHA", "").strip().lower()
     reason = (os.environ.get("REASON") or "").strip()
     actor = os.environ.get("ACTOR") or "unknown"
 
@@ -31,6 +36,9 @@ def main() -> int:
         return 2
     if not number.isdigit():
         print("review-gate-override: pr must be a pull request number, got %r" % number, file=sys.stderr)
+        return 2
+    if not pinned:
+        print("review-gate-override: head is required - paste the sha you are overriding for", file=sys.stderr)
         return 2
     if len(reason) < MIN_REASON:
         print(
@@ -62,6 +70,13 @@ def main() -> int:
         return 1
 
     head = pull["head"]["sha"]
+    if head != pinned:
+        print(
+            "review-gate-override: #%s has moved: the head you pinned is %s, the live head is %s. Re-read the "
+            "pull request and dispatch again with the head you actually looked at." % (number, pinned, head),
+            file=sys.stderr,
+        )
+        return 1
     summary = (
         "The review gate was overridden for this head by **%s** through the `Review Gate Override` "
         "workflow.\n\nReason given: %s\n\nThis check asserts nothing about the review: it records that a "
