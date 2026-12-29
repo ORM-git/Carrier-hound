@@ -129,6 +129,7 @@ import {
 } from '../src/lib/jobs/atsSourceTypes';
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
+import { keepStoredCountryCode } from './utils/storedCountryCode';
 import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { clampPostingDate, postingDateNotAfter, POSTING_DATE_LOOKUP_COLUMNS } from './utils/postingDate';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
@@ -3027,7 +3028,10 @@ export function planExistingWrites(
     // written: a re-stamp that would move it forward is dropped, so a row whose only difference
     // was that date plans as unchanged (a heartbeat) rather than as a content write.
     const clamped = clampPostingDate({ ...item, source: hit.source }, hit.row);
-    const merged = hit.row ? settleBodyDerivedColumns(clamped, originalJob, hit.row, undefined) : clamped;
+    const settled = hit.row ? settleBodyDerivedColumns(clamped, originalJob, hit.row, undefined) : clamped;
+    // An absent country code keeps the stored one (29 Dec 2026), before the comparison, so a row whose only difference is
+    // the code this fetch could not place compares as unchanged and is not written.
+    const merged = hit.row ? keepStoredCountryCode(settled, hit.row) : settled;
     // Compare exactly what the update would write. A column the write leaves alone (posted_at on an
     // unknown source date, insert-only columns) can never justify a write, and a null value on a
     // defaulted column says nothing rather than "changed" (#1862).
@@ -3644,6 +3648,10 @@ export async function updateExistingJobs(
   const storedBodies = hasJobDescriptionsTable
     ? await readStoredBodies(supabase, toUpdate.filter(({ original }) => Boolean(original?.description)).map(({ id }) => id))
     : null;
+  // An absent country code never overwrites a stored one (29 Dec 2026). Settled here, above both write paths - the bulk
+  // rpc('jobs_apply_updates') and the per-row .update() below - so neither can send a null over a stored code. A row
+  // with no stored values in hand (a plain identity hit) is left as it was: there is nothing to keep.
+  toUpdate = toUpdate.map((u) => (u.stored ? { ...u, item: keepStoredCountryCode(u.item, u.stored) } : u));
   if (hasJobDescriptionsTable) {
     // Settled above both write paths, so the bulk call and the one-by-one update send the same columns. A failed read
     // keeps every stored body this pass, so it keeps their values too.

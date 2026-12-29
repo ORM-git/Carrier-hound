@@ -345,6 +345,31 @@ def should_replace_stored_body(stored: Any, incoming: Any) -> bool:
     return len(next_body) >= len(current)
 
 
+def is_absent_country_code(value: Any) -> bool:
+    """NULL, empty or whitespace-only: the fetch did not place the posting. Same test as the TS lane's isAbsentCountryCode."""
+    return value is None or (isinstance(value, str) and value.strip() == "")
+
+
+def keep_stored_country_code(job: dict[str, Any], existing: dict[str, Any] | None) -> None:
+    """An absent country code must not destroy a stored one (owner, 29 Dec 2026).
+
+    Every fetcher builds `country_code` from what it could place, and None when it could place nothing; the update
+    PATCH sent that None over the code the row already held, so any backfill was undone by the next run that re-read
+    the posting. The rule, and nothing wider: an incoming NULL, empty or whitespace-only code keeps a stored non-blank
+    one; an incoming code always replaces the stored one, including a different code. Applied before the fingerprint
+    comparison, so a row whose only difference is the missing code is unchanged and not written, and again on the
+    PATCH itself. The TS lane has the same rule (scripts/utils/storedCountryCode.ts).
+    """
+    if not existing or "country_code" not in job:
+        return
+    if not is_absent_country_code(job.get("country_code")):
+        return
+    stored = existing.get("country_code")
+    if is_absent_country_code(stored):
+        return
+    job["country_code"] = stored
+
+
 def changed_columns_only(payload: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
     """Keep only the columns whose stored value differs from the payload.
 
@@ -476,6 +501,7 @@ def partition_set_diff(
         for field in UNSTATED_FIELDS:
             if job.get(field) is None and existing.get(field) is not None:
                 job[field] = existing[field]
+        keep_stored_country_code(job, existing)
 
         if compute_content_fingerprint(job) == compute_content_fingerprint(existing):
             unchanged_ids.append(ex_id)
@@ -1215,6 +1241,10 @@ class SupabaseSetDiffWriter:
                 if str(row.get("source_id") or "") in self.stopped_sources:
                     continue  # this source is over its budget: its remaining rows are not written
                 clean_upd = {k: v for k, v in row.items() if k in db_columns}
+                # An absent country code never overwrites a stored one (29 Dec 2026). partition_set_diff already carried
+                # it before the comparison; this is the same rule on the PATCH itself, so no other route to this write
+                # can send a None over a stored code.
+                keep_stored_country_code(clean_upd, existing_by_id.get(str(ex_id)))
                 # A row whose body this run did not fetch must not write the body columns at all (24 Dec 2026). The
                 # three are derived from the description, so an empty one empties skills and top_keywords with it and
                 # the stored text - data this pipeline paid a fetch for - is gone. Omitting a key leaves the stored
