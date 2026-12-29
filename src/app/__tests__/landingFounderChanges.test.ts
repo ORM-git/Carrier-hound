@@ -14,11 +14,23 @@ const css = readFileSync("src/styles/careermonke-landing-v2.css", "utf8");
 
 describe("landing page: founder's three changes", () => {
   it("uses her exact hero subline", () => {
+    // Re-cut 29 Dec 2026: the owner removed "AI-matched" and "tailored" from the site, and this is the line the
+    // sweep lane gave as the replacement, verbatim. The cell keeps its job - the subline is exactly his words,
+    // not a paraphrase - with the words he now wants.
     const sub = page.match(/<p className="sub">([^<]*)<\/p>/);
     expect(sub).toBeTruthy();
     expect(sub![1]).toBe(
-      "Find AI-matched jobs from employers, tailored to fit your actual skills"
+      "Find jobs from employers that match your actual skills"
     );
+  });
+
+  it("drops the tailoring claim from the comparison row", () => {
+    // Owner, 29 Dec 2026: no "AI tailor resume or tailored cover letter" anywhere on the site. The row said
+    // "Hours spent tailoring bullets"; it says "rewriting" now. Both halves are asserted - the new string is
+    // present and the old one is gone - because a cell that only checks the absence would pass on a page that had
+    // lost the row entirely.
+    expect(page).toContain("Hours spent rewriting every bullet");
+    expect(page).not.toContain("Hours spent tailoring bullets");
   });
 
   it("no longer offers See my Ideal Match anywhere on the page", () => {
