@@ -15,6 +15,7 @@ import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { companyNameForReader } from "@/lib/jobs/maskedCompany";
 import CompanyLogo from "@/components/CompanyLogo";
 import {
   RotateCw,
@@ -602,7 +603,7 @@ export default function JobRadarGlobe({
         const cards: RadarJobCard[] = (data as any[]).map((row: any) => ({
           id: row.id,
           title: row.title || "Engineering Role",
-          company: row.company || "Company hidden",
+          company: companyNameForReader(row.company),
           location: row.location || "Remote",
           countryCode: row.countryCode,
           remoteScope: row.remoteScope || "unknown",
