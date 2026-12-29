@@ -353,12 +353,27 @@ async function runBehavioralTests(): Promise<void> {
   check(yamlContent.includes("Daily Early-Access Signup Digest Cron"), "workflow monitors Daily Early-Access Signup Digest Cron");
   check(yamlContent.includes("Scaled Job Ingestion & Cleanup Pipeline"), "workflow monitors Scaled Job Ingestion & Cleanup Pipeline");
   check(yamlContent.includes("Source Health Monitoring"), "workflow monitors Source Health Monitoring");
-  // The close path only runs if the job is allowed to run on a success. The one-line guard change is the keeper's,
-  // because this repo's workflow files need a scope this lane does not hold; until it lands, this cell is the thing
-  // that says so rather than a silent no-op close path.
+  // Until 29 Dec 2026 one job ran on both conclusions, so a success could close the rolling issue - at the price of a
+  // full checkout and `npm ci` for every green run of every watched workflow, fifty times a day on a pool that was
+  // starving the deploys. The close now lives in its own job and the heavy job is failures only. Both halves are
+  // checked: losing the first puts the noise back, losing the second leaves every rolling issue open for ever while
+  // every run reports green, and neither failure says anything out loud.
   check(
-    yamlContent.includes("conclusion == 'failure' || github.event.workflow_run.conclusion == 'success'"),
-    "workflow job runs on both failure and success, so a success can close the rolling issue (keeper's one-line change)"
+    /if: \$\{\{ github\.event\.workflow_run\.conclusion == 'failure' \}\}/.test(yamlContent),
+    "the alert job runs on failures only (no checkout or npm ci for a green run)"
+  );
+  check(
+    yamlContent.includes("close-on-recovery") &&
+      /if: \$\{\{ github\.event\.workflow_run\.conclusion == 'success' \}\}/.test(yamlContent),
+    "a separate recovery job runs on success, so a success still closes the rolling issue"
+  );
+  check(
+    yamlContent.includes('title="Cron failure: ${WORKFLOW_NAME}"'),
+    "the recovery job closes by the title the alerter actually creates"
+  );
+  check(
+    !/actions\/checkout|npm ci/.test((yamlContent.split("close-on-recovery")[1] ?? "")),
+    "the recovery job needs no checkout and no dependency install"
   );
   check(yamlContent.includes("issues: write"), "workflow requests issues: write permission");
   check(yamlContent.includes("npx tsx scripts/workflow-failure-alert.ts"), "workflow executes scripts/workflow-failure-alert.ts");

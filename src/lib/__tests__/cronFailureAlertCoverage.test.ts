@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { SCHEDULED_CRON_WORKFLOWS } from "../../../scripts/lib/workflow-failure-alert";
+import { SCHEDULED_CRON_WORKFLOWS, rollingIssueTitle } from "../../../scripts/lib/workflow-failure-alert";
 
 // js-yaml ships no types in this repo, and a test that only needs `load` does not justify adding @types for it.
 const yaml = createRequire(import.meta.url)("js-yaml") as { load: (text: string) => any };
@@ -54,6 +54,55 @@ function workflowFileNames(): string[] {
     .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
     .map((file) => String(loadWorkflow(file)?.name ?? file));
 }
+
+/**
+ * The alerter used to run its whole path - checkout, `npm ci`, `npx tsx` - for a success as well as a failure, because
+ * the success half is what closes a rolling issue. On 29 Dec 2026 that was fifty runs a day on a runner pool that was
+ * starving the deploys, to close issues that mostly did not exist. The close is now a `gh` step in its own job.
+ *
+ * These cells pin the split, because the failure mode of getting it wrong is silent in both directions: a heavy job
+ * that still runs on success puts the noise back, and a close job that stops running on success leaves every rolling
+ * issue open for ever while every run reports green.
+ */
+describe("the alert reports failures, not completions", () => {
+  const doc: any = loadWorkflow("workflow-failure-alert.yml");
+  const jobs = doc?.jobs ?? {};
+  const heavy = jobs["alert-on-cron-failure"];
+  const close = jobs["close-on-recovery"];
+
+  it("keeps the heavy job on failures only", () => {
+    expect(typeof heavy?.if).toBe("string");
+    expect(heavy.if).toContain("'failure'");
+    expect(heavy.if).not.toContain("'success'");
+  });
+
+  it("keeps a recovery job, and it is the one that runs on success", () => {
+    expect(close).toBeTruthy();
+    expect(close.if).toContain("'success'");
+    expect(close.if).not.toContain("'failure'");
+  });
+
+  it("keeps the recovery job cheap: no checkout, no dependency install", () => {
+    const steps = (close.steps ?? []) as Array<{ uses?: string; run?: string }>;
+    expect(steps.length).toBeGreaterThan(0);
+    const uses = steps.map((step) => String(step.uses ?? "")).join(" ");
+    expect(uses).not.toContain("actions/checkout");
+    expect(uses).not.toContain("actions/setup-node");
+    const runs = steps.map((step) => String(step.run ?? "")).join("\n");
+    expect(runs).not.toContain("npm ci");
+    expect(runs).toContain("gh issue close");
+  });
+
+  it("closes by the title the alerter actually creates, not one of its own", () => {
+    const runs = ((close.steps ?? []) as Array<{ run?: string }>).map((step) => String(step.run ?? "")).join("\n");
+    // The shell builds the title from the same shape rollingIssueTitle returns. If that function changes and this
+    // workflow does not, the close job silently closes nothing - so the two are asserted against each other here.
+    expect(rollingIssueTitle("Source Health Monitoring")).toBe("Cron failure: Source Health Monitoring");
+    expect(runs).toContain('title="Cron failure: ${WORKFLOW_NAME}"');
+    expect(runs).toContain("--label cron-failure");
+    expect(runs).toContain("--state open");
+  });
+});
 
 describe("cron failure alerts cover the workflows that exist", () => {
   it("watches every workflow that has a schedule", () => {
