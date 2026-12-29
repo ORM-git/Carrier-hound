@@ -126,10 +126,13 @@ export async function readRankedFeedCursor(raw: string | null | undefined, secre
   const parsed = parseRankedFeedCursor(raw);
   if (!parsed) return null;
   if (!secret) return null;
+  // The signature covers every field before it, so the body is however many fields the tag says it has: five for the
+  // r1 cursor a tab may still hold, six for an r2 cursor carrying the served names (29 Dec 2026).
   const parts = String(raw).split("|");
-  if (parts.length !== 6) return null;
-  const body = parts.slice(0, 5).join("|");
+  const bodyLen = parts[0] === "r2" ? 6 : 5;
+  if (parts.length !== bodyLen + 1) return null;
+  const body = parts.slice(0, bodyLen).join("|");
   const expected = await signatureFor(body, secret);
-  if (!signaturesMatch(parts[5], expected)) return null;
+  if (!signaturesMatch(parts[bodyLen], expected)) return null;
   return parsed;
 }
