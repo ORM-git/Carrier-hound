@@ -424,13 +424,12 @@ async function run() {
     failures.push("dashboard/page.tsx must NOT claim 'Your match score is ready' for free users.");
   }
 
-  // TailorResumeModal neutral loading state
-  const tailorCode = fs.readFileSync(tailorPath, "utf-8");
-  if (!tailorCode.includes("isProUser === null")) {
-    failures.push("TailorResumeModal.tsx must render a neutral loading state while entitlement is unknown (null).");
-  }
-  if (!tailorCode.includes("isProUser === false ? (")) {
-    failures.push("TailorResumeModal.tsx must render LockedPreview ONLY when isProUser === false.");
+  // 29 Dec 2026: the two TailorResumeModal assertions above (neutral loading state while entitlement is unknown, and
+  // LockedPreview only when isProUser === false) died with the component - it had no importer left and was deleted
+  // with the tailoring feature. The card-level assertion that the feed must not render it is untouched, and the file's
+  // absence is asserted here so a restore fails loudly instead of silently reintroducing an ungated modal.
+  if (fs.existsSync(tailorPath)) {
+    failures.push("TailorResumeModal.tsx is back; AI tailoring must appear nowhere on the site.");
   }
 
   // WhyMatchPanel CM blue check
@@ -451,7 +450,9 @@ async function run() {
   const freePreviewCode = fs.readFileSync(freePreviewPath, "utf-8");
   const lockedPreviewCode = fs.readFileSync(lockedPreviewPath, "utf-8");
   const fitModalCode = fs.readFileSync(fitModalPath, "utf-8");
-  const allPaywallCode = freePreviewCode + lockedPreviewCode + tailorCode + fitModalCode + dashboardCode + onboardingCode;
+  // tailorCode is gone with TailorResumeModal (29 Dec 2026); the forbidden-claim scan now covers the surfaces that
+  // still exist, and the modal's absence is asserted above rather than by concatenating a deleted file.
+  const allPaywallCode = freePreviewCode + lockedPreviewCode + fitModalCode + dashboardCode + onboardingCode;
 
   const forbiddenClaims = [
     "Your match score is ready. Only you can't see it yet.",

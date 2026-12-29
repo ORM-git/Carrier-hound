@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Sibling 4 of issue row 39 used to live here: TopTenCompatibleJobs passed a bare `isPro` boolean into
-// TailorResumeModal, which treats a boolean prop as a definitive answer, so a paying user with an unknown plan
+// TailorResumeModal (deleted 29 Dec 2026 with the tailoring feature), which treated a boolean prop as a definitive answer, so a paying user with an unknown plan
 // answer saw "Unlock AI Resume Tailoring" and a /pricing CTA.
 //
 // 29 Dec 2026: the card's two tailoring buttons were removed, so the component can no longer open that modal at all
