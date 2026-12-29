@@ -21,8 +21,6 @@ import { getLiveJobs, getTopRankedJobsForCandidate, LiveJob } from "@/lib/jobs/s
 import { computeFitDiagnostics, FitDiagnosticsResult } from "@/lib/matcher/scoring";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 
-const TailorResumeModal = dynamic(() => import("@/components/resume/TailorResumeModal"), { ssr: false });
-const CoverLetterModal = dynamic(() => import("@/components/resume/CoverLetterModal"), { ssr: false });
 import { addApplicationToTracker, getTrackedApplications, removeApplicationFromTracker } from "@/lib/tracker/storage";
 import { phCapture } from "@/lib/analytics/posthog";
 import CompanyLogo from "@/components/CompanyLogo";
@@ -71,8 +69,6 @@ export default function TopTenCompatibleJobs({
   };
 
   // Modals state
-  const [activeTailorJob, setActiveTailorJob] = useState<LiveJob | null>(null);
-  const [activeCoverLetterJob, setActiveCoverLetterJob] = useState<LiveJob | null>(null);
 
   const loadTopJobs = React.useCallback(async () => {
     setLoading(true);
@@ -353,47 +349,6 @@ export default function TopTenCompatibleJobs({
         </div>
       )}
 
-      {/* Modals */}
-      {activeTailorJob && (
-        <TailorResumeModal
-          isPro={isProDefinitive ? isPro : undefined}
-          userId={userId ?? null}
-          open={Boolean(activeTailorJob)}
-          onOpenChange={(open) => !open && setActiveTailorJob(null)}
-          candidate={candidate}
-          job={{
-            id: activeTailorJob.id,
-            title: activeTailorJob.title,
-            company: activeTailorJob.company,
-            location: activeTailorJob.location,
-            category: activeTailorJob.category,
-            skills: activeTailorJob.skills,
-            description: activeTailorJob.description,
-          }}
-          onOpenCoverLetter={() => {
-            const j = activeTailorJob;
-            setActiveTailorJob(null);
-            setActiveCoverLetterJob(j);
-          }}
-        />
-      )}
-
-      {activeCoverLetterJob && (
-        <CoverLetterModal
-          isPro={isPro}
-          userId={userId ?? null}
-          open={Boolean(activeCoverLetterJob)}
-          onOpenChange={(open) => !open && setActiveCoverLetterJob(null)}
-          candidate={candidate}
-          job={{
-            id: activeCoverLetterJob.id,
-            title: activeCoverLetterJob.title,
-            company: activeCoverLetterJob.company,
-            location: activeCoverLetterJob.location,
-            description: activeCoverLetterJob.description,
-          }}
-        />
-      )}
     </div>
   );
 }
