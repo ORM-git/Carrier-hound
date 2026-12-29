@@ -54,7 +54,11 @@ describe("the set and the sentences cannot drift apart", () => {
     // list is wider when the truth is that it stopped short.
     for (const reason of NOTICE_DEGRADED_REASONS) {
       const { unmount, container } = render(<FeedDegradedNotice reason={reason} />);
-      const text = container.textContent ?? "";
+      const text = (container.textContent ?? "").trim();
+      // Two assertions, and the first is the one that was missing: a notice with NO sentence passed the not-the-default
+      // test for as long as it existed, which is how `pool-timeout` shipped a window and a Try again with nothing
+      // explaining them. An assertion that an absent thing is absent passes for an empty render.
+      expect(text, `${reason} must say something`).not.toBe("");
       if (WIDER_IS_TRUE.has(reason)) {
         expect(text, `${reason} may say it is wider`).toMatch(DEFAULT_SENTENCE);
       } else {
@@ -62,6 +66,17 @@ describe("the set and the sentences cannot drift apart", () => {
       }
       unmount();
     }
+  });
+});
+
+describe("pool-timeout says what happened", () => {
+  it("names the wider pool and the score the reader can see, and offers the retry beside it", () => {
+    render(<FeedDegradedNotice reason="pool-timeout" onRetry={() => {}} />);
+    const line = screen.getByTestId("feed-degraded-pool").textContent ?? "";
+    expect(line).toBe("This list came from a wider pool, so it is not sorted by your match score.");
+    expect(screen.getByTestId("feed-degraded-retry")).toBeTruthy();
+    // Not the default: that sentence is about the reader's FILTERS, and this fallback kept every one of them.
+    expect(line).not.toMatch(/wider than your filters/i);
   });
 });
 

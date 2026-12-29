@@ -125,16 +125,28 @@ describe("the line above a page the server narrowed to a time window", () => {
     expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 7 days/i);
   });
 
-  it("the plain pool makes no claim about the order or the filters, and keeps Try again", () => {
+  it("the plain pool makes no claim about the order or the filters, and carries its sentence with Try again beside it", () => {
     // Main, 20 Dec: the plain pool carries the reader's unchanged filters (route.ts), so "wider than your filters" would
     // be false here. Owner, 27 Dec (row 270): the route ranks this page, so "isn't ranked right now" is gone too.
+    //
+    // Re-based 29 Dec (main): this cell used to assert that `feed-degraded-wider`'s text WAS "Try again" - which is the
+    // empty-sentence state this card fixes, so the cell certified the defect and stayed green for as long as it existed.
+    // A notice has both a sentence and a control; this asserts both, because a cell that checks only the control is the
+    // old cell under a new name.
     const onRetry = vi.fn();
     const { unmount } = render(<FeedDegradedNotice reason="pool-timeout" onRetry={onRetry} />);
-    expect(screen.getByTestId("feed-degraded-wider").textContent).toBe("Try again");
+    expect(screen.getByTestId("feed-degraded-pool").textContent)
+      .toBe("This list came from a wider pool, so it is not sorted by your match score.");
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    fireEvent.click(screen.getByTestId("feed-degraded-retry"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
     unmount();
 
+    onRetry.mockClear();
     render(<FeedDegradedNotice reason="pool-timeout" windowDays={7} onRetry={onRetry} />);
     expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    expect(screen.getByTestId("feed-degraded-pool").textContent)
+      .toBe("This list came from a wider pool, so it is not sorted by your match score.");
     expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 7 days/i);
     fireEvent.click(screen.getByTestId("feed-degraded-retry"));
     expect(onRetry).toHaveBeenCalledTimes(1);
