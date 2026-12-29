@@ -280,7 +280,13 @@ export default function TopTenCompatibleJobs({
                   </div>
                 </div>
 
-                {/* Right: Per-Job AI Actions */}
+                {/* Right: per-job actions.
+                    Owner, 29 Dec 2026 (via main): AI tailoring and tailored cover letters must appear nowhere on the
+                    site, any page, any plan. Two entry points used to live here - an "AI Resume" button into
+                    TailorResumeModal and a "Cover Letter" button into CoverLetterModal - and they were removed with
+                    the state and render blocks they drove. Do not re-add them, and do not "restore" the modals into
+                    this card: the components still exist and are rendered directly by their own cells, which is the
+                    only place their paywall behaviour is still exercised. */}
                 <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 w-full md:w-auto justify-end">
                   {/* Action 3: Bookmark */}
                   <button
