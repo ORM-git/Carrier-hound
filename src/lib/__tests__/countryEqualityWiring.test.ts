@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilters";
 import { callLogBuilder } from "@/lib/pagination/readScan";
-import { COUNTRY_EQUALITY_FLAG, getCountryFilterClause } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, EXPLICIT_COUNTRY_REMOTE_ARM, getCountryFilterClause } from "@/lib/countries";
 
 const REMOTE_ANYWHERE = "XX";
+// The remote arm every pick carries since 29 Dec 2026 (see countries.ts, EXPLICIT_COUNTRY_REMOTE_ARM).
+const REMOTE_ARM = EXPLICIT_COUNTRY_REMOTE_ARM;
 
 const ctx = (countryCodeParam: string): SearchFilterCtx => ({
   category: "", remoteOnly: false, countryCodeParam, locationParam: "", jobTypeParam: "", levelParam: "",
@@ -32,7 +34,9 @@ afterEach(() => {
 describe("search recorder (applySearchFilters) keeps today's clause with the flag off", () => {
   it("IN is the historical OR clause, character for character", () => {
     delete process.env[COUNTRY_EQUALITY_FLAG];
-    expect(countryCalls("IN")).toEqual([{ method: "or", args: [getCountryFilterClause("IN")] }]);
+    // 29 Dec 2026: the country half is the historical clause character for character; the remote arm is appended to
+    // it in every form, because the owner's rule is about the row and not about which shape the pick happens to use.
+    expect(countryCalls("IN")).toEqual([{ method: "or", args: [`${getCountryFilterClause("IN")},${REMOTE_ARM}`] }]);
   });
 
   it("a code with no display name is equality, flag off", () => {
@@ -57,7 +61,7 @@ describe("search recorder with the rule on", () => {
   it("IN becomes the picked country or no country, in one clause", () => {
     process.env[COUNTRY_EQUALITY_FLAG] = "true";
     expect(countryCalls("IN")).toEqual([
-      { method: "or", args: [`country_code.in.(IN,${REMOTE_ANYWHERE})`] },
+      { method: "or", args: [`country_code.in.(IN,${REMOTE_ANYWHERE}),${REMOTE_ARM}`] },
     ]);
   });
 
@@ -71,7 +75,7 @@ describe("search recorder with the rule on", () => {
   it("a measured-unsafe country keeps the historical OR clause with the rule on", () => {
     process.env[COUNTRY_EQUALITY_FLAG] = "true";
     // AU measured an 11.40 percent miss rate under equality, so the rule must not reach it.
-    expect(countryCalls("AU")).toEqual([{ method: "or", args: [getCountryFilterClause("AU")] }]);
+    expect(countryCalls("AU")).toEqual([{ method: "or", args: [`${getCountryFilterClause("AU")},${REMOTE_ARM}`] }]);
   });
 
   it("no location ILIKE is applied to the country filter when the rule is on", () => {
@@ -83,7 +87,7 @@ describe("search recorder with the rule on", () => {
 
   it("anything other than the exact string true stays on the old clause", () => {
     process.env[COUNTRY_EQUALITY_FLAG] = "1";
-    expect(countryCalls("IN")).toEqual([{ method: "or", args: [getCountryFilterClause("IN")] }]);
+    expect(countryCalls("IN")).toEqual([{ method: "or", args: [`${getCountryFilterClause("IN")},${REMOTE_ARM}`] }]);
   });
 });
 

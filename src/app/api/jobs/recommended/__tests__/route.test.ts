@@ -4651,13 +4651,40 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     }
   });
 
-  it("explicit filters still restrict: country_code=IN drops worldwide remote; workModel=remote drops on-site India", async () => {
+  it("explicit filters still restrict: country_code=IN keeps the worldwide rows and drops the restricted ones; workModel=remote drops on-site India", async () => {
+    // The flag is set here rather than inherited: with it off the pick's clause is the historical location form, which
+    // these rows satisfy or not for reasons that have nothing to do with the remote arm, and the cell would then pass
+    // without the arm at all. Pinned on, the read is the in-list plus the arm, and removing the arm reds it.
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    try {
     const inOnly = await getLiveJobs(pageCall({ countryCode: "IN" }) as any);
-    // in-senior is India on-site too, and an intern reader now keeps it at a damped score (owner, 14 Dec).
-    expect(Array.from(ids(inOnly.jobs)).sort()).toEqual([ELIGIBLE.inIntern.id, ELIGIBLE.inInternal.id, ELIGIBLE.inSenior.id].sort());
+    // 29 Dec 2026, the remote arm. A job open to anyone anywhere is open to a user in India, so the two worldwide/open
+    // remote rows are in this read - both carry NO country at all, which is the shape the owner's 9 Dec rule is about.
+    // They were dropped before because the clause matched the sentinel CODES only, while the eligibility authority
+    // already admitted them: the SQL half was the one that was wrong. in-senior is India on-site too, and an intern
+    // reader now keeps it at a damped score (owner, 14 Dec).
+    expect(Array.from(ids(inOnly.jobs)).sort()).toEqual(
+      [ELIGIBLE.inIntern.id, ELIGIBLE.inInternal.id, ELIGIBLE.inSenior.id, ELIGIBLE.wwGrad.id, ELIGIBLE.unrestrictedRemote.id].sort()
+    );
+    // And the boundary of the arm, in the same read: a remote row that NAMES a country and is restricted to it stays
+    // out, and so does an on-site US row. The arm is `remote AND names no country`, not `remote`.
+    expect(ids(inOnly.jobs).has(EXCLUDED.usRemoteRestricted.id), "a country-restricted remote row stays out").toBe(false);
+    expect(ids(inOnly.jobs).has(EXCLUDED.indiana.id), "an on-site foreign row stays out").toBe(false);
+
+    // The same arm for a country the rows are not in: a US pick keeps the two worldwide rows and drops the on-site
+    // India ones. If this read disagreed with the India one, the arm would be country-dependent, which it must not be.
+    const usOnly = await getLiveJobs(pageCall({ countryCode: "US" }) as any);
+    const usIds = ids(usOnly.jobs);
+    expect(usIds.has(ELIGIBLE.wwGrad.id), "worldwide remote is in a US read too").toBe(true);
+    expect(usIds.has(ELIGIBLE.unrestrictedRemote.id), "open remote is in a US read too").toBe(true);
+    expect(usIds.has(ELIGIBLE.inInternal.id), "on-site India is not in a US read").toBe(false);
+    expect(usIds.has(ELIGIBLE.inSenior.id), "on-site India is not in a US read").toBe(false);
 
     const remoteOnly = await getLiveJobs(pageCall({ workModel: "remote" }) as any);
     expect(Array.from(ids(remoteOnly.jobs)).sort()).toEqual([ELIGIBLE.unrestrictedRemote.id, ELIGIBLE.wwGrad.id].sort());
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
   });
 
   it("explicit Experience=intern uses the shared early-career classifier (interns + graduates, not 'Internal')", async () => {

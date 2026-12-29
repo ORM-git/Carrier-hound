@@ -301,6 +301,30 @@ export function noKnownCountryClause(): string {
   return `or(country_code.is.null,country_code.in.(${REMOTE_ANYWHERE_SENTINEL_CODES.join(",")}))`;
 }
 
+/**
+ * The remote arm of an explicit country pick (29 Dec 2026).
+ *
+ * Owner rule, 9 Dec: a job that is remote and names no country is remote anywhere and shows for EVERY country
+ * search. The sentinel list is how ingest says "remote, no country", and a NULL country_code is how it says "we could
+ * not resolve one" - both are the absence the rule is about, and both belong in every country search.
+ *
+ * What this arm does NOT do, deliberately: a remote row that asserts a real country (country_code DE, say) stays out
+ * of an India search. That row names a country, so it is not the absence the 9 Dec rule covers, and on this corpus a
+ * country on a remote row is a restriction signal everywhere else the code reads it - eligibility's own step 3, the
+ * "Remote - US" location tail, and remote_eligibility = country_restricted. Putting those rows in every country's
+ * strict set would be a different rule, and it needs the owner's sign-off and a measurement, not an inference from
+ * the sentinel.
+ *
+ * The defect this closes is narrow and real: the JS authority (isJobEligible step 3) already admits a remote row
+ * with no known country, while the pick's clause matched only the sentinel CODES - so a bare "Remote" row stored
+ * with a NULL country_code was dropped by the read before the authority ever saw it. Clause and authority disagreed,
+ * and the clause was the half that was wrong.
+ *
+ * Written here, once, because this module is the only place allowed to spell a country clause, and the complement in
+ * explicitCountryExclusion has to be able to leave it alone.
+ */
+export const EXPLICIT_COUNTRY_REMOTE_ARM = `and(remote.eq.true,${noKnownCountryClause()})`;
+
 /** A country code that is safe to render: "" for the remote-anywhere sentinel and for anything blank. */
 export function displayCountryCode(code?: string | null): string {
   const c = (code ?? "").trim().toUpperCase();
@@ -446,9 +470,16 @@ export function savedCountriesEligibilityArms(
 }
 
 export function explicitCountryExclusion(codes: string[], raw: string, equalityOnly: boolean): string | null {
-  const picked = explicitCountryConstraint(codes, raw, equalityOnly);
-  if (picked.kind === "eq") return `country_code.not.eq.${picked.code}`;
-  return negateClause(picked.expr);
+  // The complement of the COUNTRY half, never of the whole clause (29 Dec 2026). The clause now carries the remote
+  // arm, and the rung that asks for this complement - the other-countries tier - requires remote on its own, so
+  // negating the arm as well would exclude every row it was meant to serve and answer nothing at all. This is the
+  // same split savedCountriesCountryExclusion makes, for the same reason.
+  if (countryEqualityApplies(codes, equalityOnly)) {
+    return `country_code.not.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")})`;
+  }
+  const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
+  if (ors.length > 0) return negateClause(ors.join(","));
+  return `country_code.not.eq.${raw.toUpperCase()}`;
 }
 
 /**
@@ -475,10 +506,13 @@ export type ExplicitCountryConstraint =
  */
 export function explicitCountryConstraint(codes: string[], raw: string, equalityOnly: boolean): ExplicitCountryConstraint {
   if (countryEqualityApplies(codes, equalityOnly)) {
-    return { kind: "or", expr: `country_code.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")})` };
+    return {
+      kind: "or",
+      expr: `country_code.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")}),${EXPLICIT_COUNTRY_REMOTE_ARM}`,
+    };
   }
   const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
-  if (ors.length > 0) return { kind: "or", expr: ors.join(",") };
+  if (ors.length > 0) return { kind: "or", expr: [...ors, EXPLICIT_COUNTRY_REMOTE_ARM].join(",") };
   return { kind: "eq", code: raw.toUpperCase() };
 }
 
@@ -495,10 +529,13 @@ export function countryFilter(countryCode: string, equalityOnly: boolean): Count
   if (countryEqualityApplies([normalized], equalityOnly)) {
     // The picked country plus the remote-anywhere sentinel, as one in-list: both halves are equality, so the
     // composite country index can serve them (measured 3.9k buffers vs 21k for an OR with IS NULL).
-    return { kind: "or", expr: `country_code.in.(${normalized},${COUNTRY_REMOTE_ANYWHERE_CODE})` };
+    return {
+      kind: "or",
+      expr: `country_code.in.(${normalized},${COUNTRY_REMOTE_ANYWHERE_CODE}),${EXPLICIT_COUNTRY_REMOTE_ARM}`,
+    };
   }
   const orExpr = getCountryFilterClause(normalized);
-  return orExpr ? { kind: "or", expr: orExpr } : { kind: "eq", code: normalized };
+  return orExpr ? { kind: "or", expr: `${orExpr},${EXPLICIT_COUNTRY_REMOTE_ARM}` } : { kind: "eq", code: normalized };
 }
 
 /**

@@ -83,6 +83,7 @@ const ev = (n: any, r: any): boolean | null => {
   const c = r[n.col]; let v: boolean | null;
   if (n.op === "is_null") v = c === null || c === undefined;
   else if (c === null || c === undefined) v = null;
+  else if (n.op === "in") v = n.vals.map(String).includes(String(c));
   else if (n.op === "eq") v = String(c) === String(n.val); else if (n.op === "neq") v = String(c) !== String(n.val);
   else if (n.op === "ilike") v = like(String(n.val)).test(String(c));
   else if (n.op === "gte") v = n.col === "posted_at" ? new Date(c).getTime() >= new Date(n.val).getTime() : Number(c) >= Number(n.val);

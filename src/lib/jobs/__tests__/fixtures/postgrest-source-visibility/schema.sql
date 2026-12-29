@@ -63,6 +63,14 @@ CREATE TABLE public.job_descriptions (
   updated_at timestamptz DEFAULT now()
 );
 
+-- The write side of the feed: markProfileSeen (src/lib/jobs/profileSeen.ts) PATCHes this row on every read, and the
+-- fixture had no such table, so the recording answered 404 PGRST205 "Could not find the table 'public.profiles'" - the
+-- harness reporting its own gap as if it were the route's answer. Only the columns the route writes are here; the
+-- fixture is not a copy of production, it is enough of it to verify the requests the routes send.
+CREATE TABLE public.profiles (
+  user_id uuid PRIMARY KEY, last_seen_at timestamptz, onboarding_completed_at timestamptz
+);
+
 CREATE TABLE public.user_preferences (
   user_id uuid PRIMARY KEY, roles text[], experience_level text, remote_preference text, locations text[],
   employment_types text[], categories text[], min_salary numeric, salary_currency text,
@@ -93,6 +101,8 @@ WHERE is_active = true OR status = 'active';
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
 GRANT SELECT ON public.jobs, public.companies, public.user_preferences, public.job_descriptions TO service_role;
+-- The feed's own bookkeeping write (markProfileSeen): the route updates this row as the service role on every read.
+GRANT SELECT, UPDATE ON public.profiles TO service_role;
 GRANT SELECT ON public.job_descriptions TO anon, authenticated;
 
 INSERT INTO public.companies (id, name, slug, domain) VALUES

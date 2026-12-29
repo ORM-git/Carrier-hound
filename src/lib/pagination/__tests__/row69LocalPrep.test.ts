@@ -45,6 +45,8 @@ const ev = (n: any, r: any): boolean | null => {
   const c = r[n.col];
   if (n.op === "is_null") { const v = c === null || c === undefined; return n.not ? !v : v; }
   if (c === null || c === undefined) return null;
+  // `col.in.(a,b,c)`: SQL's list form, and NULL matches nothing - which is why the null guard above comes first.
+  if (n.op === "in") { const v = n.vals.map(String).includes(String(c)); return n.not ? !v : v; }
   let v: boolean;
   if (n.op === "eq") v = String(c) === String(n.val); else if (n.op === "neq") v = String(c) !== String(n.val);
   else if (n.op === "ilike") v = like(String(n.val)).test(String(c));
