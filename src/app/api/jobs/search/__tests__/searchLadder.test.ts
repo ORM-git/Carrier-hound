@@ -319,6 +319,52 @@ describe("the occupation fields ride on the response, with jobs still first", ()
   });
 });
 
+describe("the below-floor chip is decided in the same currency as the query (30 Dec 2026)", () => {
+  // The query resolved the floor's currency from the request, then the saved profile, then the profile's country. The
+  // marking resolved it AGAIN from the request alone. For a reader whose currency came from their profile the two
+  // compared different numbers: which rows were served did not change, which rows were marked "Salary" did.
+  const BELOW_INR = mk("00000000-0000-4000-8000-000000000030", {
+    salary_min: 700000, salary_max: 800000, currency: "INR", salary_period: "yearly", title: "Backend Engineer",
+  });
+  const ABOVE_INR = mk("00000000-0000-4000-8000-000000000031", {
+    salary_min: 900000, salary_max: 1000000, currency: "INR", salary_period: "yearly", title: "Backend Engineer",
+  });
+  const marked = (body: any) =>
+    (body.jobs as any[]).filter((j) => j.tierProvenance?.relaxations?.includes("salary")).map((j) => j.id);
+
+  beforeEach(() => {
+    // The reader's floor currency lives on the profile, which is the case the defect needed: the request names none.
+    state.tables.user_preferences = [
+      { user_id: "u_in", locations: [], eligibility_filter: false, salary_currency: "INR", country_code: "IN", min_salary: 840000 },
+    ];
+  });
+
+  it("the chip uses the currency the floor was resolved in", async () => {
+    state.tables.jobs = [BELOW_INR, ABOVE_INR];
+    state.tables.jobs_public = [BELOW_INR, ABOVE_INR];
+    const body = await (await getGuest("salaryMin=840000&belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest")).json();
+    // 840000 read as INR: the 700000 row is below it, the 900000 row is not.
+    expect(marked(body)).toEqual([BELOW_INR.id]);
+  });
+
+  it("a row that is only below when the floor is read as dollars is not marked", async () => {
+    state.tables.jobs = [ABOVE_INR];
+    state.tables.jobs_public = [ABOVE_INR];
+    const body = await (await getGuest("salaryMin=840000&belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest")).json();
+    // Under the defect the marking read 840000 as USD, converted it to about 84,000,000 rupees, and marked this row.
+    // This is the cell that catches both sides agreeing on the WRONG number, which the first cell cannot.
+    expect(marked(body)).toEqual([]);
+  });
+
+  it("a request that names its currency is unchanged", async () => {
+    state.tables.jobs = [BELOW_INR, ABOVE_INR];
+    state.tables.jobs_public = [BELOW_INR, ABOVE_INR];
+    const body = await (await getGuest("salaryMin=840000&salaryMinCurrency=USD&belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest")).json();
+    // A USD floor of 840,000 is far above both rupee rows, so both are below it - the requested currency still wins.
+    expect(marked(body).sort()).toEqual([BELOW_INR.id, ABOVE_INR.id].sort());
+  });
+});
+
 describe("the salary floor never relaxes itself (owner, 13 Dec)", () => {
   // The privacy matrix's own row: a stated 123,456 USD a year. A floor above it must hide it on every rung, and the
   // only way it appears is the reader asking for it.
