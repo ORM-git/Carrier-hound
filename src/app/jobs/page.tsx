@@ -5591,7 +5591,7 @@ function JobsPageInner() {
                     </div>
                   ) : (
                     /* Job Cards List (Single column, 12px gap) */
-                    <div className="space-y-3">
+                    <div className="space-y-3 pb-[var(--cm-cookie-notice-height,0px)]">
                       {appliedEligibility && appliedEligibility.countries && appliedEligibility.countries.length > 0 && (
                         <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="eligibility-banner">
                           {/* No number: appliedEligibility.filteredOut is a page or scan drop, not a corpus count
