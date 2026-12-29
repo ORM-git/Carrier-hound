@@ -176,6 +176,11 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/resume",
     icon: FileText,
     isActive: (p) => p === "/resume",
+    // Owner, 29 Dec 2026: "resume section ko lock kardo". The rail is the route a Free reader actually takes - it sits
+    // on every signed-in page - so the item reads as gated before it is clicked, exactly as Tracker's does. What is
+    // gated does not change: the href is still /resume and the route still decides, which is why no link anywhere else
+    // in the app was gated to match.
+    proOnly: true,
   },
   {
     id: "tracker",
