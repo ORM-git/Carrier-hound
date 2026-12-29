@@ -216,6 +216,22 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   // `src/components/UserMenu.tsx` had one entry here - its post-sign-out exit. Since 18 Dec 2026 that exit replaces
   // the document (hardNavigate), so the file has no soft navigation left and no allowlist entry: if a router.replace(
   // returns to it, the scan fails and it has to be justified again.
+  // The shared Pro exit for the resume routes (owner, 29 Dec 2026: "resume section ko lock kardo"). One component,
+  // used by `/resume` and `/resume/manual`, so the gate on one route cannot leave its sibling open: a reader who asks
+  // for either with a definitive Free plan is handed to the pricing page, carrying the page they asked for as the way
+  // back once payment is confirmed - the tracker's own exit, copied rather than reinvented.
+  //
+  // replace, not push: Back must not return to a page that has just decided the reader does not belong on it, which is
+  // the same reason every other entry in this file gives.
+  //
+  // It fires only on a read that came back and said Free. An unknown plan serves the page (fail open), so a paying
+  // reader whose billing read blips is not sent to buy what they already own; the tracker fails closed here and the
+  // divergence is deliberate, recorded in the component.
+  {
+    file: "src/components/billing/RedirectToPricing.tsx",
+    expectedCount: 1,
+    requiredSnippets: [{ snippet: "router.replace(`/pricing?next=${encodeURIComponent(next)}`)", count: 1 }],
+  },
   // Cross-tab sign-out `storage` listener replaces stale authenticated view with `/login`
   {
     file: "src/components/shell/LoggedInAppShell.tsx",

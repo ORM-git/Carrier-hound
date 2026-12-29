@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
+import RedirectToPricing from "@/components/billing/RedirectToPricing";
 import MobileResumeDesktopNotice from "@/components/resume/MobileResumeDesktopNotice";
 import ResumeUploadAndConfirm from "@/components/resume/ResumeUploadAndConfirm";
 import {
@@ -304,6 +305,21 @@ export default function ResumePage() {
   // Pro stays only for the AI extras (isPro is still passed to them).
   if (loading) {
     return <ResumeSkeleton user={user} isPro={isProDefinitive ? isPro : undefined} />;
+  }
+
+  // The resume page is Pro (owner, 29 Dec 2026). The line above recorded the earlier rule - every signed-in reader
+  // reached this page, and Pro stayed only for the AI extras - and that rule is what this card replaces. The reason
+  // the earlier shape existed still holds and is why the gate below is shaped the way it is: a billing read that
+  // fails or stalls must not hold the page, so the page draws on its own read and the plan arrives beside it. Nothing
+  // here waits on the plan, and nothing is redirected on a plan that has not answered.
+  //
+  // Fail open (main, 29 Dec 2026): only a read that came back and said Free sends the reader to pricing. An unknown
+  // plan serves the page, which is the opposite of the tracker's bound-and-fail-closed gate, and the reason is who
+  // pays for each mistake - the reasoning lives in the shared RedirectToPricing component, which /resume/manual uses
+  // too. A Free reader is caught as soon as the answer lands, and a
+  // Pro reader whose billing read blips keeps their resume instead of being sold what they own.
+  if (user && isProDefinitive && !isPro) {
+    return <RedirectToPricing next="/resume" />;
   }
 
   const isConfirmed = Boolean(candidate && candidate.confirmedAt);

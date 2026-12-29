@@ -62,6 +62,25 @@ describe("a gate is named where the reader meets it", () => {
     expect(screen.queryByLabelText("Tracker")).toBeNull();
   });
 
+  // Owner, 29 Dec 2026: "resume section ko lock kardo". The rail is the route a Free reader actually takes, so the
+  // Resume item names the plan before the click exactly as Tracker's does. Same mechanism, same href - the route
+  // decides - which is why no other link in the app was gated to match.
+  it("Free: the sidebar's Resume item reads as gated before it is clicked", async () => {
+    h.isPro = false;
+    await mount("/jobs");
+    const resume = screen.getByLabelText("Resume: Pro feature");
+    expect(resume.getAttribute("data-locked")).toBe("true");
+    expect(resume.getAttribute("href")).toBe("/resume");
+    expect(screen.queryByLabelText("Resume")).toBeNull();
+  });
+
+  it("Pro: the Resume item is an ordinary destination", async () => {
+    h.isPro = true;
+    await mount("/jobs");
+    expect(screen.getByLabelText("Resume")).toBeTruthy();
+    expect(screen.queryByLabelText("Resume: Pro feature")).toBeNull();
+  });
+
   it("Pro: both stay as they were, so the copy is not blanket", async () => {
     h.isPro = true;
     await mount("/jobs?tab=applied");
