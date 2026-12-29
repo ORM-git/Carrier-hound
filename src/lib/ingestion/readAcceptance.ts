@@ -67,6 +67,9 @@ const UNPROVEN_REASONS: ReadonlySet<string> = new Set<IncompleteReason>([
   "mapping_loss",
   // A cursor visit's slice (26 Dec 2026): finished as planned, not failed, and never proof of the whole board.
   "cursor_partial",
+  // 29 Dec 2026: the adapter cannot report a total, so no read of that board can ever be proven whole. Finished, not
+  // failed - it belongs here, not in INTERRUPTED_REASONS, and it must never reach unseenExpiryAllowed.
+  "total_unassertable",
 ]);
 
 /** One persisted fetch-evidence row, as cleanup reads it. */

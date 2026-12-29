@@ -129,3 +129,34 @@ describe("row 78 fetch evidence (offline contract, unwired)", () => {
     expect(pages).toEqual(copy);
   });
 });
+
+describe("total_unassertable: the adapter cannot report a total (29 Dec 2026)", () => {
+  const board = { pages: [ok(0, 40)], reportedTotal: null, mappedJobs: 40 };
+
+  it("records the adapter's own declaration as its own reason, not as total_unknown", () => {
+    const e = evaluateBoardCompleteness({ ...board, cannotReportTotal: true });
+    expect(e).toEqual({ complete: false, reason: "total_unassertable" });
+  });
+
+  it("stays total_unknown when the adapter has not declared it - a missing total is not a declaration", () => {
+    expect(evaluateBoardCompleteness({ ...board })).toEqual({ complete: false, reason: "total_unknown" });
+  });
+
+  it("never closes a row, whatever it says", () => {
+    const e = evaluateBoardCompleteness({ ...board, cannotReportTotal: true });
+    expect(e.complete).toBe(false);
+    expect(classifyRead(e.complete, e.reason)).toBe("unproven");
+    expect(unseenExpiryAllowed(classifyRead(e.complete, e.reason))).toBe(false);
+  });
+
+  it("does not displace a whole-board family, which has the stronger fact", () => {
+    const family = [...WHOLE_BOARD_FAMILIES.keys()][0];
+    expect(evaluateBoardCompleteness({ ...board, family, cannotReportTotal: true }))
+      .toEqual({ complete: false, reason: "whole_board_no_total" });
+  });
+
+  it("is not a failed read: the board answered, it just cannot be bounded", () => {
+    const e = evaluateBoardCompleteness({ ...board, cannotReportTotal: true });
+    expect(classifyRead(e.complete, e.reason)).not.toBe("interrupted");
+  });
+});

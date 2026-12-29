@@ -26,7 +26,14 @@ export type IncompleteReason =
   // one request. It is still NOT complete - see WHOLE_BOARD_FAMILIES - but it is not `total_unknown` either: that
   // reason means "we cannot tell", and for these families we can. Naming it is what lets the read be counted as a
   // whole board without letting it close rows.
-  | "whole_board_no_total";
+  | "whole_board_no_total"
+  // 29 Dec 2026: the adapter cannot report a total at all - its listing carries no count, by design, and no read of
+  // it can ever assert one. That is a different fact from `total_unknown` ("we could not tell") and from
+  // `whole_board_no_total` ("the board answered whole and publishes no total"). It is still not complete: a read
+  // nobody can bound is not proof of a whole board, so it never closes a row. What it buys is that the reason says
+  // WHICH of the three is true, so the 8,889 `total_unknown` boards stop being one undifferentiated number and the
+  // adapters that can never pass are visible as a contract gap rather than as a crawl that keeps failing.
+  | "total_unassertable";
 /**
  * Reasons that mean a board's read failed outright, as distinct from finished-but-unproven. The
  * source-health gate counts these as failures and readAcceptance treats them as interrupted reads.
@@ -126,6 +133,13 @@ export interface CompletenessInput {
   /** The source family (the config `type`), for the per-family whole-board declaration. */
   family?: string;
   /**
+   * This adapter cannot report a total: its listing carries no count and no read of it can assert one (29 Dec 2026).
+   * Set by the adapter that knows this about its own endpoint, never inferred from a missing total - a total missing
+   * because a page came back short is `total_unknown`, and guessing the difference is what this field exists to
+   * stop. Recorded as `total_unassertable`; still not complete, so it never closes a row.
+   */
+  cannotReportTotal?: boolean;
+  /**
    * A cursor visit that did not both start at the top of the listing and reach its end (26 Dec 2026). Such a visit is
    * a slice of the board, so the rows it lacks say nothing about whether they are gone: it is never complete, whatever
    * its pages and total say. A failed page still reports as that failure, since it is the stronger fact.
@@ -156,6 +170,9 @@ export function evaluateBoardCompleteness(input: CompletenessInput): Completenes
       return { complete: false, reason: "whole_board_no_total" };
     }
     if (input.singleResponseSource && pages.length === 1 && input.mappedJobs === returned) return { complete: true, reason: "single_response_source" };
+    // After the whole-board declaration, because a family that provably answers whole has the stronger fact about
+    // it. Before `total_unknown`, because an adapter that cannot report a total has told us which of the two it is.
+    if (input.cannotReportTotal) return { complete: false, reason: "total_unassertable" };
     return { complete: false, reason: "total_unknown" };
   }
   if (returned !== input.reportedTotal || input.mappedJobs !== input.reportedTotal) return { complete: false, reason: "total_mismatch" };
