@@ -30,6 +30,9 @@ const WRITE_ALLOWLIST: { [file: string]: string[] } = {
   // Posts a `review-gate` success on the record when a person overrides the gate, with their reason in
   // the check summary.
   "review-gate-override.yml": ["checks: write"],
+  // Posts the `review-gate` check: the merge gate, which reads the verdict comments on a pull request
+  // and says whether the head being merged carries a GO. Nothing else.
+  "review-gate.yml": ["checks: write"],
 };
 
 function text(n: string) { return fs.readFileSync(DIR + "/" + n, "utf8"); }
