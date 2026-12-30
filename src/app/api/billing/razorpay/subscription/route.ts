@@ -327,6 +327,16 @@ export async function POST(req: Request) {
       recorded_at: new Date().toISOString(),
     };
 
+    // The Razorpay Offer, when one exists (owner, 30 Dec 2026). The app's own offer system discounts one-time
+    // orders; a subscription charges the plan amount, so a discounted first payment is only possible with an offer
+    // linked at create time. Absent means no offer, not an error - the same capability shape as the plan ids: the
+    // route behaves exactly as it did before when the variable is unset.
+    const razorpayOfferId = (
+      getRuntimeEnv("RAZORPAY_AUTORENEW_OFFER_ID", cfEnv) ||
+      process.env.RAZORPAY_AUTORENEW_OFFER_ID ||
+      ""
+    ).trim();
+
     // 7. Plan ID from environment variables only — NEVER hardcoded
     const razorpayPlanId =
       getRuntimeEnv(autoRenewPlan.envVar, cfEnv) ||
@@ -473,6 +483,7 @@ export async function POST(req: Request) {
         },
         body: JSON.stringify({
           plan_id: razorpayPlanId.trim(),
+          ...(razorpayOfferId ? { offer_id: razorpayOfferId } : {}),
           total_count: totalCount,
           expire_by: expireBy,
           customer_notify: 1,
