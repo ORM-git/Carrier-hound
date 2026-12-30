@@ -1,3 +1,16 @@
+-- ============================================================================
+-- Migration: 20261230f_user_preferences_resume_dismissed_at.sql
+-- Status: NOT APPLIED - verified against public.schema_migrations on 30 Dec 14:08Z, which holds no row for this file.
+--
+-- Rollback: the column is additive and nothing reads it without a capability probe, so the undo is dropping it.
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS resume_dismissed_at;
+-- Dropping it returns the feed gate to the behaviour it had before this migration, which is the code path a deploy
+-- that lands first already serves.
+--
+-- Safety: one nullable column with no default, no backfill and no index; one COMMENT. No existing column, row,
+-- constraint or grant is changed.
+-- ============================================================================
+
 -- A reader who removes their own resume has answered the question; the gate must not read that as an incomplete account.
 --
 -- The resume gate reads three stores for "does a resume exist" and any one answering present serves the feed. When all
