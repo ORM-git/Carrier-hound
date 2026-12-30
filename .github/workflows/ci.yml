@@ -131,7 +131,36 @@ jobs:
           flag() {
             if has "$2"; then echo "$1=true" >> "${GITHUB_OUTPUT}"; else echo "$1=false" >> "${GITHUB_OUTPUT}"; fi
           }
-          flag src     '^src/'
+          # 30 Dec 2026: `src` covers every directory the vitest shards read, not just `src/`. A diff under a directory
+          # the flag misses sets src=false, both vitest shards skip, and a cell that reads that directory never runs on
+          # the change that breaks it - the same shape three times today: supabase/ (#4244 left main red on a cell no
+          # card behind it could have caused), workers/ (#4257's assertion that deploy-drift is on the worker's list
+          # lives in workers/ingest-ts-trigger/test/index.test.ts, so a workers-only diff skipped the cell guarding it),
+          # and netlify/ (its functions are twinned by route tests under src/).
+          #
+          # Derived, not remembered: vitest.config.ts includes `src/**/*.test.ts`, `src/**/*.test.tsx` and
+          # `workers/**/*.test.ts`, so its roots are src/ and workers/. tests/ is a setup file plus one separate project
+          # with its own config, not part of this include. supabase/ and netlify/ carry no test files of their own but
+          # their behaviour is asserted by cells under src/ - the schema files by viewReconciliation and
+          # schemaDriftBaseline, the netlify functions by the route tests that twin them - so a change there has to run
+          # them. scripts/test-suite-runner-integrity.ts reads the include globs and reds when a root is added to the
+          # glob without the flag covering it, which is what keeps this list from drifting away from the config.
+          #
+          # The list now has two kinds of entry, and the next person needs to know which is which:
+          #   src/, workers/ - DERIVED. Roots of the vitest include globs, and the integrity check reds when a new root
+          #     appears in the glob without the flag covering it.
+          #   supabase/, netlify/, scripts/ - JUDGEMENT. None of them is a root of the include globs; each is here
+          #     because suites under src/ assert behaviour that lives there. supabase/ by viewReconciliation and
+          #     schemaDriftBaseline, netlify/ by the route tests that twin its functions, and scripts/ because
+          #     scripts/cleanup.ts alone is imported by sixteen suites in src/lib/__tests__/ - so a scripts-only diff
+          #     used to set src=false, skip both vitest shards, and leave all sixteen sitting out a change to the file
+          #     they test (#4254). No derivation from the glob roots can see that direction: the derivation asks where
+          #     test files LIVE, and this asks what a test file IMPORTS.
+          #
+          # Cost, accepted: every scripts/ change now runs both vitest shards as well as the script shards, which is
+          # redundant on a scripts-only diff. That redundancy is the price of there being no silent gap. If it ever
+          # becomes a capacity problem the fix is an import check, not a shorter list.
+          flag src     '^(src/|workers/|supabase/|netlify/|scripts/)'
           flag scripts '^scripts/'
           flag python  '\.py$'
           flag sql     '^(supabase/|.*\.sql$)'
