@@ -307,3 +307,53 @@ describe("precache split", () => {
     expect(find(res, "preexcl"), st).toMatch(/^preexcl;dur=\d+$/);
   });
 });
+
+// 28 Dec 2026: `db` is one number over the page reads, so it cannot say which of them carries the seconds. Each named
+// stage now reports its own duration and row count beside it. The cell asserts the marks exist and carry a row count -
+// what they measure is the point; what they say is for the live read.
+describe("the db stages name themselves", () => {
+  beforeEach(() => {
+    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    state.selects = [];
+    state.inFilters = [];
+    state.orders = [];
+    state.limits = [];
+    state.shuffleOnIn = false;
+    state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
+    state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
+  });
+
+  // The two-pass runs on a filter with no in-memory authority (the cell above says so: a country in the request makes
+  // eligibility decide on the row, and then there is no id-only pass to name), so the marks for its two reads are
+  // asserted on the query that actually issues them.
+  it("reports the id read and the hydrate as their own marks, with row counts", async () => {
+    const res = await search(new Request(`http://localhost/api/jobs/search?${QS_NO_COUNTRY}`, {
+      headers: { ...AUTH, "x-cm-timing": "full" },
+    }));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    const idMark = /dbid;dur=\d+;desc="rows \d+"/.exec(timing);
+    const hydrateMark = /dbhydrate;dur=\d+;desc="rows \d+"/.exec(timing);
+    expect(idMark, `dbid mark missing from: ${timing}`).toBeTruthy();
+    expect(hydrateMark, `dbhydrate mark missing from: ${timing}`).toBeTruthy();
+    // And they are stages of `db`, not a replacement for it: the total is still reported.
+    expect(timing).toMatch(/db;dur=\d+/);
+  });
+
+  // The other page-1 shape, and the common one: a country filter runs the eligibility window scan instead of the
+  // two-pass, so it names its own read - one aggregated mark for the whole scan, with what the page kept and how many
+  // windows it took. Without this the busiest page-1 read on the route was the one page-1 read with no named stage.
+  it("names the eligibility window scan as one stage, with the rows it kept and the windows it took", async () => {
+    const res = await search(new Request(`http://localhost/api/jobs/search?${QS}`, {
+      headers: { ...AUTH, "x-cm-timing": "full" },
+    }));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    const windowMark = /dbwindow;dur=\d+;desc="rows \d+ batches \d+"/.exec(timing);
+    expect(windowMark, `dbwindow mark missing from: ${timing}`).toBeTruthy();
+    // It is a stage of `db`, not a replacement for it, and the two-pass marks belong to the other path.
+    expect(timing).toMatch(/db;dur=\d+/);
+    expect(timing).not.toMatch(/dbid;dur=/);
+  });
+})
