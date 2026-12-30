@@ -58,6 +58,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-perf-budget-verdict.mjs", command: "node scripts/test-perf-budget-verdict.mjs", classification: "offline" },
   { name: "scripts/test-pinned-artifacts-doc.ts", command: "npx tsx scripts/test-pinned-artifacts-doc.ts", classification: "offline" },
   { name: "scripts/test-config-drift-coverage.ts", command: "npx tsx scripts/test-config-drift-coverage.ts", classification: "offline" },
+  { name: "scripts/test-health-degraded.ts", command: "npx tsx scripts/test-health-degraded.ts", classification: "offline" },
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
   { name: "scripts/test-ingest-ai-enrichment-wiring.ts", command: "npx tsx scripts/test-ingest-ai-enrichment-wiring.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },

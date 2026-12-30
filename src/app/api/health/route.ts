@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { healthBody, probeWithTimeout } from "@/lib/health/probe";
 
 export const runtime = "edge";
 
@@ -7,16 +9,32 @@ const NO_CACHE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
 };
 
-export async function GET() {
-  return new NextResponse(JSON.stringify({ status: "ok" }), {
-    status: 200,
-    headers: NO_CACHE_HEADERS,
-  });
+/**
+ * One cheap read against the jobs table. `limit(1)` on the primary key is the cheapest question that can only be
+ * answered by the database being there; a count would scan and a bigger select would be its own outage.
+ */
+async function dbAnswers(): Promise<boolean> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) return false;
+  const client = createClient(url, key, { auth: { persistSession: false } });
+  return probeWithTimeout(() => client.from("jobs").select("id").limit(1));
 }
 
+/**
+ * 200 in both states, deliberately: an uptime monitor stays simple and flips on `status`, and a 503 here would make the
+ * endpoint itself the outage. The body carries the dependency state so a reader can tell "the app is up, the database is
+ * not" from "the app is up".
+ */
+export async function GET() {
+  const body = healthBody(await dbAnswers());
+  return new NextResponse(JSON.stringify(body), { status: 200, headers: NO_CACHE_HEADERS });
+}
+
+/** HEAD stays a plain liveness answer: it carries no body, so it must not pay for a database read. */
 export async function HEAD() {
-  return new NextResponse(null, {
-    status: 200,
-    headers: NO_CACHE_HEADERS,
-  });
+  return new NextResponse(null, { status: 200, headers: NO_CACHE_HEADERS });
 }
