@@ -398,10 +398,11 @@ jobs:
 
       - name: Run Job Ingestion Shard
         env:
-          # 110, not the code's 100-minute default. A shard's slice is about 1,900 sources and today's pace is about
-          # 5.3 seconds a source, so 100 minutes stops at roughly 1,130 and leaves 40% of the slice unvisited on
-          # every fire. 110 still fits inside the 120-minute fire interval, so no fire is queued behind another and
-          # no shard is lost to a replaced pending run.
+          # 110, not the code's 100-minute default. The slice is 850 sources (the ARGS line below), sized so the
+          # slowest measured rate of 7.45 seconds a source finishes inside the wall with margin: 6,332 s against
+          # 6,600 s. 110 still fits inside the 120-minute fire interval, so no fire is queued behind another and
+          # no shard is lost to a replaced pending run. The tail past the slice is reached on later visits, because
+          # the cut window rotates with the run number.
           INGEST_RUN_DEADLINE_MINUTES: '110'
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
@@ -433,7 +434,14 @@ jobs:
           # 11 Dec 2026: --concurrency 2 (was the code default of 4) so sources inside a shard stop competing, and a
           # per-run cap of 15000 (was the code default of 50000) so one run cannot rewrite the whole corpus while the
           # database is under pressure. Both are scheduling values, not app behaviour.
-          ARGS="--skip-cleanup --cycle-id $CYCLE_ID --concurrency 2"
+          # 30 Dec 2026: a shard's slice is about 1,900 sources and a run cannot walk that many inside the
+          # 110-minute wall. Measured today: the fastest of three runs managed 1,595 of 1,927 at 4.19 s a
+          # source, the two before it 894 of 1,858 at 7.45 and 984 of 1,854 at 6.78. The slice is sized for
+          # the SLOWEST of those rates, not the fastest: 850 sources is 6,332 s at 7.45 s a source, 268 s
+          # under the 6,600 s wall, and a 56% cut of today's 1,927. Cut the slice so it fits the wall rather
+          # than lengthening the wall, because a longer wall makes the next fire queue behind this one, while
+          # a smaller slice fails safe as coverage inside a single cycle.
+          ARGS="--skip-cleanup --cycle-id $CYCLE_ID --concurrency 2 --limit 850"
           # The shards this run set out to cover. A light fire runs one rotating shard, and without this the
           # run declares the full shard count instead: ingest_runs then says 1 of 4 shards reported and the
           # source-health gate reads a light cycle as incomplete when it did exactly what it intended.
