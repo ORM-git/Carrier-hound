@@ -1257,7 +1257,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
 describe("A claimed wheel offer picks the discounted plan", () => {
   const originalEnv = { ...process.env };
   const OFFER_ID = "8f1d6c1e-0d3a-4f2b-9c55-6a1f0e2d7b41";
-  const discountedPlan = { id: "plan_UIHIrbNguJI3pj", entity: "plan", interval: 1, period: "monthly", item: { id: "item_monthly_479", amount: 47900, currency: "INR" } };
+  const discountedPlan = { id: "plan_UIHIrbNguJI3pj", entity: "plan", interval: 30, period: "daily", item: { id: "item_monthly_479", amount: 47900, currency: "INR" } };
   let fetchSpy: ReturnType<typeof vi.fn>;
 
   const offerRow = (percent = 40) => ({
@@ -1373,6 +1373,36 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe("CONSENT_AMOUNT_MISMATCH");
     expect(db._getOrders()).toHaveLength(0);
+  });
+
+  it("accepts the discounted plan's daily 30 cadence, and still refuses a daily plan on the wrong interval", async () => {
+    // The discounted plans are daily 7 / 30 / 90 (owner, 30 Dec 2026), not the monthly 1 the full price uses. The
+    // accepted pair is per plan, and it stays a check: a plan whose interval does not match is refused, not charged.
+    const db = createMockSupabase(undefined, { offer: offerRow(40) });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID });
+    expect(res.status).toBe(200);
+
+    fetchSpy.mockImplementation(async (url: any, init: any) => {
+      const u = String(url);
+      if (u.includes("/plans/")) {
+        return new Response(JSON.stringify({ ...discountedPlan, interval: 15 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const payload = JSON.parse(init.body);
+      return new Response(JSON.stringify({ id: "sub_wrong_cadence", plan_id: payload.plan_id, status: "created" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const wrong = await call(createMockSupabase(undefined, { offer: offerRow(40) }), {
+      planCode: "monthly",
+      consent: { ...validConsent, recurring_paise: 47900 },
+      offerId: OFFER_ID,
+    });
+    expect(wrong.status).toBe(502);
+    expect((await wrong.json()).code).toBe("INVALID_PLAN_INTERVAL");
   });
 
   it("cancels and refuses when Razorpay returns a subscription on another plan", async () => {

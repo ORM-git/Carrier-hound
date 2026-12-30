@@ -28,6 +28,14 @@ export interface AutoRenewPlanSpec {
    * consents to, and nothing derives a price from the percentage at runtime.
    */
   discountedAmountPaise: number;
+  /**
+   * The period the discounted plan bills on. The discounted plans are created as DAILY plans of 7, 30 and 90 days
+   * (owner, 30 Dec 2026), not the weekly/monthly pairs the full price uses, so validation expects that pair for the
+   * discounted plan and the original one for the full-price plan.
+   */
+  discountedPeriod: "daily" | "weekly" | "monthly";
+  /** The interval the discounted plan bills on: 7, 30 or 90 days. */
+  discountedInterval: number;
   period: "weekly" | "monthly";
   interval: number;
   totalCount: number;
@@ -39,6 +47,8 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
     planCode: "weekly",
     envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY",
     discountedEnvVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY_DISCOUNTED",
+    discountedPeriod: "daily",
+    discountedInterval: 7,
     discountedAmountPaise: 29900,
     period: "weekly",
     interval: 1,
@@ -49,6 +59,8 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
     planCode: "monthly",
     envVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY",
     discountedEnvVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED",
+    discountedPeriod: "daily",
+    discountedInterval: 30,
     discountedAmountPaise: 47900,
     period: "monthly",
     interval: 1,
@@ -59,6 +71,8 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
     planCode: "quarterly",
     envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY",
     discountedEnvVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY_DISCOUNTED",
+    discountedPeriod: "daily",
+    discountedInterval: 90,
     discountedAmountPaise: 107900,
     period: "monthly",
     interval: 3,

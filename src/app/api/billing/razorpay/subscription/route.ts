@@ -352,6 +352,9 @@ export async function POST(req: Request) {
     // Razorpay plan and every renewal is charged that same amount, so the discount is a plan and not an offer on
     // the first cycle. A claimed offer we cannot honour is a refusal, never a silent full-price charge.
     let chosenAmountPaise = autoRenewPlan.amountPaise;
+    // Whether this checkout subscribes to the discounted plan, which bills daily 7 / 30 / 90 rather than the weekly
+    // or monthly periods the full-price plans use.
+    let usingDiscountedPlan = false;
     const rawOfferId = (bodyJson as any)?.offerId;
     if (rawOfferId !== undefined && rawOfferId !== null && String(rawOfferId).trim() !== "") {
       const offerCheck = await validateOfferForOrder(supabaseAdmin, user.id, rawOfferId, {
@@ -391,6 +394,7 @@ export async function POST(req: Request) {
       // configured discounted amount below - an exact match on the amount, never on a percentage.
       razorpayPlanId = discountedPlanId;
       chosenAmountPaise = autoRenewPlan.discountedAmountPaise;
+      usingDiscountedPlan = true;
     }
 
     // The amount on the page has to be the amount we charge. A tick given for one price never authorises another.
@@ -432,7 +436,18 @@ export async function POST(req: Request) {
       razorpayPlanId,
       keyId,
       keySecret,
-      { fetchFn: deps.fetchFn, timeoutMs: deps.planValidationTimeoutMs, expected: { ...autoRenewPlan, amountPaise: chosenAmountPaise } }
+      {
+        fetchFn: deps.fetchFn,
+        timeoutMs: deps.planValidationTimeoutMs,
+        // The discounted plans are daily 7 / 30 / 90; the full-price plans keep the weekly or monthly pair they have.
+        expected: {
+          ...autoRenewPlan,
+          amountPaise: chosenAmountPaise,
+          ...(usingDiscountedPlan
+            ? { period: autoRenewPlan.discountedPeriod, interval: autoRenewPlan.discountedInterval }
+            : {}),
+        },
+      }
     );
 
     if (!planValidation.valid) {
