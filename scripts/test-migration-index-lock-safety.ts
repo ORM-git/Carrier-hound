@@ -54,6 +54,40 @@ check("migrations directory is non-empty", files.length >= 56);
 const offenders = files.filter((f) => createsBlockingJobsIndex(fs.readFileSync(path.join(DIR, f), "utf8")));
 const unexpected = offenders.filter((f) => !LEGACY_ALLOWLIST.includes(f));
 check(`no migration outside the legacy allow-list builds a blocking index on jobs (${unexpected.join(", ") || "none"})`, unexpected.length === 0);
+// A migration that guards its own concurrent builds with a VALUES list of names is only guarded if that list names
+// exactly the statements in the same file (30 Dec 2026). The lists in 20261229e were written by hand against the
+// statements and matched on the day - nothing kept them matched if a statement was added later, and a guard naming a
+// set the file does not build is worse than no guard: it fails open, silently, in the one place it exists for.
+function guardNameLists(sql: string): string[][] {
+  const out: string[][] = [];
+  const blocks = sql.match(/FROM \(VALUES[\s\S]*?\) AS x\(n\)/g) || [];
+  for (const b of blocks) {
+    const names = [...b.matchAll(/\('([A-Za-z0-9_]+)'\)/g)].map((m) => m[1]);
+    if (names.length) out.push(names);
+  }
+  return out;
+}
+function statementNames(sql: string): string[] {
+  return [...sql.matchAll(/^CREATE (?:UNIQUE )?INDEX(?: CONCURRENTLY)? IF NOT EXISTS ([A-Za-z0-9_]+)/gm)].map((m) => m[1]);
+}
+
+// Self-test first: a parser that finds nothing would pass every comparison below by having nothing to compare.
+check(
+  "guard-list parser finds a VALUES list and the statements it guards",
+  JSON.stringify(guardNameLists("FROM (VALUES\n('a'),\n('b')\n) AS x(n)")) === JSON.stringify([["a", "b"]]) &&
+    JSON.stringify(statementNames("CREATE INDEX CONCURRENTLY IF NOT EXISTS a ON public.jobs (x);\nCREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS b ON public.jobs (y);")) === JSON.stringify(["a", "b"])
+);
+
+const guarded = files.filter((f) => guardNameLists(fs.readFileSync(path.join(DIR, f), "utf8")).length > 0);
+check("at least one migration carries a name-list guard (20261229e)", guarded.includes("20261229e_jobs_indexes_missing_from_repo.sql"));
+for (const f of guarded) {
+  const sql = fs.readFileSync(path.join(DIR, f), "utf8");
+  const stmts = statementNames(sql);
+  const lists = guardNameLists(sql);
+  const exact = lists.every((l) => JSON.stringify(l) === JSON.stringify(stmts));
+  check(`${f}: every name-list guard matches the file's statements exactly (${lists.length} list(s), ${stmts.length} statement(s))`, exact && lists.length > 0 && stmts.length > 0);
+}
+
 const stale = LEGACY_ALLOWLIST.filter((f) => !offenders.includes(f));
 check(`legacy allow-list has no stale entries (${stale.join(", ") || "none"})`, stale.length === 0);
 

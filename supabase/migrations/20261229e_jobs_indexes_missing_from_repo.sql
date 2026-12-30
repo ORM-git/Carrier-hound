@@ -32,7 +32,7 @@
 -- refuses it for exactly that reason, and it is right to - a rebuild is not the only place a migration file runs.
 -- The concurrent form is the one the guard names as the pattern (20261116e, 20261216d, docs/concurrent-covering-index.md).
 --
--- HOW TO APPLY IT, because this is now a file the next person will copy. CONCURRENTLY cannot run inside a
+-- HOW TO APPLY IT, because this is now a file the next person will copy. CREATE INDEX CONCURRENTLY cannot run inside a
 -- transaction block, so: autocommit connection, one statement at a time, no BEGIN/COMMIT, no --single-transaction,
 -- not inside a DO block or a function, not pasted into a batch with other files. docs/concurrent-covering-index.md
 -- has the psql invocation. The two DO blocks below are assertions and are not part of any build - they wrap no
@@ -46,7 +46,7 @@
 -- and the postflight refuses to finish unless all 24 are present, valid and ready. On production both are a
 -- catalogue read over 24 names and nothing else; all 24 are indisvalid and indisready there.
 --
--- CONCURRENTLY avoids write-blocking during a build; it is not lock-free and it is not zero-load. It needs two
+-- CREATE INDEX CONCURRENTLY avoids write-blocking during a build; it is not lock-free and it is not zero-load. It needs two
 -- scans and can wait on old transactions.
 --
 -- WHAT THIS FILE GUARANTEES, AND WHAT IT DOES NOT. It guarantees the index is FUNCTIONALLY
