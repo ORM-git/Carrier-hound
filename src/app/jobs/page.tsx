@@ -2908,7 +2908,9 @@ function JobsPageInner() {
     // catch below can say WHICH state produced the Retry. The Retry has two gates - a throw inside `apply` (which needs
     // `res.error`) and `missingContinuation` (needs no cursor) - and a captured 200 with 25 rows and a cursor satisfies
     // neither on paper. This names which one fires on a real reader's page. Remove once the cause is known.
-    let lastAnswer: GetJobsResult | null = null;
+    // A box, not a `let`: the only write is inside the loader's callback, so control-flow narrowing reads a `let` as
+    // null at the catch below and the instrument would not compile.
+    const lastAnswer: { current: GetJobsResult | null } = { current: null };
     let requested = 0;
     let grew = false;
     let stalled = false;
@@ -2959,7 +2961,7 @@ function JobsPageInner() {
             signal,
           }),
         (res) => {
-          lastAnswer = res;
+          lastAnswer.current = res;
           // Forbidden pages are failures: nothing is applied and the cursor stays put. A DEGRADED page is not a
           // failure any more (owner, 13 Dec: the list must never end). Treating it as one threw away every continuation
           // of a degraded feed, which is the state his account was in, and the loader showed Retry instead of the next
@@ -3083,13 +3085,13 @@ function JobsPageInner() {
         thrown: thrown instanceof Error ? thrown.message : String(thrown),
         outcome,
         missingContinuation,
-        error: lastAnswer?.error ?? null,
-        failureReason: lastAnswer?.failureReason ?? null,
-        isDegraded: lastAnswer?.isDegraded ?? null,
-        hasNextPage: lastAnswer?.hasNextPage ?? null,
-        hasNextCursor: Boolean(lastAnswer?.nextCursor),
-        totalCount: lastAnswer?.totalCount ?? null,
-        rows: lastAnswer?.jobs?.length ?? null,
+        error: lastAnswer.current?.error ?? null,
+        failureReason: lastAnswer.current?.failureReason ?? null,
+        isDegraded: lastAnswer.current?.isDegraded ?? null,
+        hasNextPage: lastAnswer.current?.hasNextPage ?? null,
+        hasNextCursor: Boolean(lastAnswer.current?.nextCursor),
+        totalCount: lastAnswer.current?.totalCount ?? null,
+        rows: lastAnswer.current?.jobs?.length ?? null,
       });
     }
     // A stale chain belongs to an old query or an unmounted page; its reset already cleared state.
