@@ -405,7 +405,8 @@ async function getHandler(
 
     // The limiter is STARTED here and awaited after the pool read, not here (23 Dec). It is a Supabase RPC, so it pays
     // the same hop as the query; awaited here it added its whole cost to the critical path - measured 04:38-04:39Z, five
-    // guest shapes where serialized equalled db plus ratelimit exactly (745+798=1543). Overlapped with the pool read it
+    // guest shapes where the handler span (then called `serialized`) equalled db plus ratelimit exactly (745+798=1543).
+    // Overlapped with the pool read it
     // hides behind the query, and a denial still returns 429: the wasted query is cheaper than making every allowed
     // reader pay the limiter serially.
     const limiterStartedAt = Date.now();
@@ -5988,7 +5989,13 @@ export async function GET(req: Request) {
   const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED");
   const flagMs = stopFlagRead();
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs);
-  const stopSerialized = startTiming();
+  // The handler's own wall time, and it has never measured serialisation (30 Dec 2026). This span starts BEFORE the
+  // handler is invoked and stops when its response exists, so it brackets the whole handler and contains `pool`,
+  // `builder` and `hydrate` rather than sitting beside them. It was called `serialized` until now, and a reader seeing
+  // `serialized;dur=2993` beside `app;dur=3148` concludes that 95% of the answer is turning a body into bytes, which is
+  // the opposite of what it means. The search route made the same rename on 28 Dec (`search/route.ts:3842-3852`, mark
+  // `handler` at `:3926`); this is the sibling that was forgotten.
+  const stopHandler = startTiming();
   // GET owns the post-handler marks, but the reader's verdict is decided inside the handler, so it is carried out here.
   let timingReader = false;
   // Marks that name a REASON rather than a phase duration, created in GET's scope because the post-handler marks below
@@ -6045,9 +6052,9 @@ export async function GET(req: Request) {
   // degraded path added later is counted without anyone remembering to, and the deadline fallback is counted without
   // editing its own composition. Fire and forget, so the reader waits for nothing (see degradedCounter).
   countDegradedAnswer(response);
-  // `serialized` is the point the handler returned a response whose body already exists, so route work can be told
-  // apart from what happens to the response afterwards (15 Dec).
-  // The post-handler marks are phases too (app, flags, middleware, serialized), so they follow the same rule: only a
+  // The `handler` mark is the point the handler returned a response whose body already exists, so route work can be
+  // told apart from what happens to the response afterwards (15 Dec; the mark was called `serialized` until 30 Dec).
+  // The post-handler marks are phases too (app, flags, middleware, handler), so they follow the same rule: only a
   // reader whose session resolved gets them.
   if (!timingReader) {
     if (!response.headers.get("Server-Timing")) {
@@ -6058,7 +6065,7 @@ export async function GET(req: Request) {
     }
     return response;
   }
-  appendServerTiming(response, "serialized", stopSerialized());
+  appendServerTiming(response, "handler", stopHandler());
   const middlewareMs = middlewareTimingFrom(req.headers);
   if (middlewareMs !== null) appendServerTiming(response, "middleware", middlewareMs, "pre-handler");
   appendServerTiming(response, "app", stopApp());
