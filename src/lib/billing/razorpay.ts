@@ -447,6 +447,8 @@ export async function verifyRazorpayWebhookSignature(
 export interface RazorpaySubscriptionOptions {
   planCode: string;
   consent?: AutoRenewConsent;
+  /** The claimed wheel offer pricing this checkout, when there is one: it decides the discounted plan server-side. */
+  offerId?: string;
   authToken?: string;
   userEmail?: string;
   userName?: string;
@@ -529,6 +531,7 @@ export async function openRazorpaySubscription(
       body: JSON.stringify({
         planCode: options.planCode || "monthly",
         consent: options.consent,
+        ...(options.offerId ? { offerId: options.offerId } : {}),
       }),
     });
 
