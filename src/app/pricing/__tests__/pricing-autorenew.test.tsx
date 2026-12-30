@@ -456,6 +456,9 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
             planCode,
             isAutoRenewEnabled: true,
             hasOffer: false,
+            // The term that decides routing has to be present on every construction of this input - an input that
+            // can be built without it is how the consent rule and the money path drifted apart (30 Dec 2026).
+            hasPromoCode: false,
             consent,
           }),
         };
