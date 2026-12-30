@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-30
--- Migrations Count: 188
+-- Migrations Count: 189
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -24595,4 +24595,25 @@ create index concurrently if not exists jobs_active_last_seen_at_id_idx
 
 comment on index public.jobs_active_last_seen_at_id_idx is
   'The expiry candidate read''s ORDER BY and its selective arm: an ordered walk that stops when the LIMIT is full. Measured 28 Dec 2026: the read touched 348,076 active rows to return 1,000 candidates before this index, and fills a 1,000-row page within about 1,700 rows with it. Partial on is_active because the read only ever wants active rows.';
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261230f_user_preferences_resume_dismissed_at.sql
+-- ------------------------------------------------------------------------------
+-- A reader who removes their own resume has answered the question; the gate must not read that as an incomplete account.
+--
+-- The resume gate reads three stores for "does a resume exist" and any one answering present serves the feed. When all
+-- three are empty the middleware sends a completed account to /onboarding?step=2&requireResume=1, so a deliberate delete
+-- would lock a paying reader out of the feed instead of leaving them with an unpersonalised one.
+--
+-- Nullable and additive: a deploy that lands before this migration serves exactly what it serves today, because the code
+-- reads the column behind a capability probe and treats "no column" as "no dismissal recorded".
+ALTER TABLE public.user_preferences
+  ADD COLUMN IF NOT EXISTS resume_dismissed_at timestamptz;
+
+COMMENT ON COLUMN public.user_preferences.resume_dismissed_at IS
+  'When the reader deleted their own resume (30 Dec 2026). The feed gate serves the page unpersonalised instead of sending a completed account back to onboarding. Null = no dismissal recorded.';
+
+-- No backfill, no default, no index: the column is read for one user id at a time, on a row the gate already fetches by
+-- primary key.
 

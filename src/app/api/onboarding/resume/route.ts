@@ -170,6 +170,39 @@ export async function DELETE(req: Request) {
   // clear must not fail the delete, because the row is already gone and a 500 would tell the reader it is not.
   void invalidateFeedPrepool(userId).catch(() => false);
 
+  // 3. The candidate profile is the SECOND door the ranking read opens (resumeParse.ts:363-380): it answers from
+  // `candidate_profiles` whenever `confirmed_at` is set and the signals are non-empty. Without this the row and the file
+  // go, the onboarding door closes, and the feed still reports x-cm-resume: present and personalises from a resume the
+  // reader deleted - on a cold cache, so no TTL explains it (measured 30 Dec 2026, 35s after the delete).
+  // Deleting the row is safe because the onboarding store answers for itself: loadOnboardingProfileForRanking reads
+  // `onboarding_resume_profiles` and its pointer (resumeParse.ts:319-349), never this table, so the row is a derived
+  // copy rather than the only one. Account delete already deletes the same row (deleteHandler.ts:273-277).
+  const { error: candidateRowError } = await supabaseAdmin
+    .from("candidate_profiles")
+    .delete()
+    .eq("user_id", userId);
+  if (candidateRowError) {
+    log.error("Candidate profile delete failed", { userId, error: candidateRowError.message });
+    return json({ error: "Could not delete the resume profile", code: "RESUME_CANDIDATE_PROFILE_DELETE_FAILED" }, 500);
+  }
+
+  // 4. Record that the reader removed it on purpose (30 Dec 2026). Without this the gate's three doors are all empty
+  // and the middleware sends a completed account to /onboarding?step=2&requireResume=1 - a deliberate delete read as an
+  // incomplete account, which locks a paying reader out of the feed instead of leaving them with an unpersonalised one.
+  // Behind a capability probe: the column is a staged migration, so a deploy that lands first records nothing here and
+  // behaves exactly as it does today, and the delete itself never fails because of it.
+  const { error: dismissError } = await supabaseAdmin
+    .from("user_preferences")
+    .update({ resume_dismissed_at: new Date().toISOString() })
+    .eq("user_id", userId);
+  if (dismissError) {
+    log.warn("Resume dismissal not recorded; the feed gate will read this account as having no resume", {
+      userId,
+      code: dismissError.code,
+      error: dismissError.message,
+    });
+  }
+
   log.info("Resume deleted", { userId, document: Boolean(storagePath) });
   return json({ deleted: true, document: Boolean(storagePath) });
 }

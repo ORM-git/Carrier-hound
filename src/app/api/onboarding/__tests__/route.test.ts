@@ -53,6 +53,10 @@ vi.mock("@/lib/ai/serviceHandler", () => ({
 
 vi.mock("@/lib/auth/onboarding", () => ({
   markAccountOnboardingCompleted: vi.fn(async () => {}),
+  // The resume route shares this module and imports these; a mock that omits an export the graph needs fails at import
+  // time rather than in a cell, which reads as a broken suite rather than a missing stub.
+  syncParsedResumeFactsAtCommit: vi.fn(async () => {}),
+  hasNoCuratedFacts: vi.fn(() => true),
 }));
 import { markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 

@@ -28,7 +28,7 @@ import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "auth/resumeGate" } });
 
-export type ResumeGateState = "present" | "missing" | "unknown" | "unconfigured";
+export type ResumeGateState = "present" | "missing" | "dismissed" | "unknown" | "unconfigured";
 
 /** The row that has no `deleted_at` column is the only one read without the filter (same rule as auth/onboarding). */
 function isMissingDeletedAtColumn(error: any): boolean {
@@ -74,6 +74,24 @@ async function candidateStoreHasResume(supabase: any, userId: string): Promise<b
 /**
  * Reads both doors. Never throws: a failure is "unknown", which every caller treats as "do not block".
  */
+/**
+ * Did this reader delete their own resume? True only when `resume_dismissed_at` is set. A missing column (a deploy
+ * before migration 20261230f) or a failed read answers false, which keeps today's behaviour: onboarding, not the feed.
+ */
+async function resumeWasDismissed(adminClient: any, userId: string): Promise<boolean> {
+  try {
+    const { data, error } = await adminClient
+      .from("user_preferences")
+      .select("resume_dismissed_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) return false;
+    return Boolean(data?.resume_dismissed_at);
+  } catch {
+    return false;
+  }
+}
+
 export async function evaluateResumeGate(
   adminClient: any,
   userId: string | null | undefined
@@ -116,6 +134,10 @@ export async function evaluateResumeGate(
       });
       return "unknown";
     }
+    // No resume anywhere. If the reader removed it themselves, that is an answer rather than an unfinished account:
+    // the page is served and the feed is simply unpersonalised. Read behind a probe, so a deploy before the migration
+    // sees "no dismissal recorded" and behaves exactly as it does today.
+    if (await resumeWasDismissed(adminClient, userId)) return "dismissed";
     return "missing";
   } catch (err: any) {
     log.warn("resume gate read threw; failing open", { error: err?.message });
