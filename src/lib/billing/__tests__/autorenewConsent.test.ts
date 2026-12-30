@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { mayStartAutoRenewCheckout, needsAutoRenewConsent, type AutoRenewCheckoutInput } from "../autorenewConsent";
+import {
+  mayStartAutoRenewCheckout,
+  needsAutoRenewConsent,
+  usesSubscriptionPath,
+  type AutoRenewCheckoutInput,
+} from "../autorenewConsent";
 
 const PLANS = ["weekly", "monthly", "quarterly"];
 
@@ -22,8 +27,9 @@ describe("auto-renew consent decision", () => {
     // All three plans open their own subscription since 30 Dec 2026, so the box is not a monthly privilege: every
     // plan that can take a recurring charge has to be authorised, and an offer is still the one exception.
     for (const row of everyCombination()) {
-      // An offer no longer exempts anyone (30 Dec 2026): a discounted reader starts the same recurring mandate.
-      const expected = row.isAutoRenewEnabled;
+      // Consent follows the PATH, not the plan (30 Dec 2026): a reader holding a wheel offer buys a one-time order,
+      // so there is no mandate to authorise - and every plan that does take the subscription path is asked.
+      const expected = row.isAutoRenewEnabled && !row.hasOffer;
       expect(needsAutoRenewConsent(row), JSON.stringify(row)).toBe(expected);
     }
   });
@@ -31,11 +37,8 @@ describe("auto-renew consent decision", () => {
   it("refuses exactly the rows that need the box and have not been given it", () => {
     const refused = everyCombination().filter((row) => !mayStartAutoRenewCheckout(row));
     expect(refused.map((row) => [row.planCode, row.isAutoRenewEnabled, row.hasOffer, row.consent])).toEqual([
-      ["weekly", true, true, false],
       ["weekly", true, false, false],
-      ["monthly", true, true, false],
       ["monthly", true, false, false],
-      ["quarterly", true, true, false],
       ["quarterly", true, false, false],
     ]);
   });
@@ -50,17 +53,14 @@ describe("auto-renew consent decision", () => {
     }
   });
 
-  /* The exemption this cell used to pin is gone (30 Dec 2026). It read "an offer prices one period only, so there is
-     nothing recurring to authorise" - true while an offer meant a prepaid order, false from the moment the
-     subscription path could carry one. A discounted reader starts the same mandate as anyone else. */
-  it("does not let a claimed offer through without the box", () => {
-    for (const planCode of ["weekly", "monthly", "quarterly"]) {
-      expect(
-        mayStartAutoRenewCheckout({ planCode, isAutoRenewEnabled: true, hasOffer: true, consent: false })
-      ).toBe(false);
-      expect(
-        mayStartAutoRenewCheckout({ planCode, isAutoRenewEnabled: true, hasOffer: true, consent: true })
-      ).toBe(true);
+  /* Routing and consent are two names for one answer, and this cell is what keeps them from drifting apart: an offer
+     holder takes the one-time path, so needs no box; anyone on the subscription path needs one. */
+  it("asks for the box exactly when the checkout takes the subscription path", () => {
+    for (const row of everyCombination()) {
+      expect(needsAutoRenewConsent(row), JSON.stringify(row)).toBe(usesSubscriptionPath(row));
+      expect(mayStartAutoRenewCheckout(row), JSON.stringify(row)).toBe(!usesSubscriptionPath(row) || row.consent);
     }
+    // The one-time path stays reachable: an offer holder with the flag on does not become a subscriber.
+    expect(usesSubscriptionPath({ isAutoRenewEnabled: true, hasOffer: true })).toBe(false);
   });
 });

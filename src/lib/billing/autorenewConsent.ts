@@ -24,24 +24,32 @@ export interface AutoRenewCheckoutInput {
 }
 
 /** True when this checkout needs the authorisation box ticked before it may start. */
-export function needsAutoRenewConsent({
+/**
+ * Whether this checkout opens a Razorpay subscription - the ROUTING question, separate from the consent one.
+ *
+ * It is a separate function because on 30 Dec 2026 the two were the same expression and one change to the consent
+ * rule silently moved the money path: `needsAutoRenewConsent` was used as the branch in `handleBuyPlan`, so widening
+ * it made the one-time order path unreachable from /pricing and dropped promo codes with it. A reader holding a wheel
+ * offer buys a one-time order - there is no mandate, so there is nothing recurring to authorise - and the routing has
+ * to keep saying that no matter what the consent rule becomes.
+ */
+export function usesSubscriptionPath({
   isAutoRenewEnabled,
-}: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled">): boolean {
-  // Every plan, not just monthly (owner, 30 Dec 2026): Weekly, Monthly and Quarterly each open their own Razorpay
-  // subscription, so each is a recurring charge the reader has to authorise.
-  //
-  // The `!hasOffer` exemption is GONE, and it is the second half of the same decision. It made sense while an offer
-  // meant a one-time prepaid order - no mandate, so nothing to consent to. It stopped making sense the moment the
-  // subscription path learned to carry an offer (30 Dec 2026), because it then said: a reader holding a wheel offer
-  // starts a recurring mandate with no authorisation box. There is no version of this where the discounted reader is
-  // the one who does not get asked. Consent is required whenever the subscription path is taken, offer or not.
-  return isAutoRenewEnabled;
+  hasOffer,
+}: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer">): boolean {
+  return isAutoRenewEnabled && !hasOffer;
 }
 
 /**
- * True when this checkout may start. The plan button's disabled prop is `!mayStartAutoRenewCheckout(...)` and
- * `handleBuyPlan` returns early on the same call, so the visible door and the hidden guard cannot disagree.
+ * True when this checkout needs the authorisation box ticked before it may start: exactly when it takes the
+ * subscription path. Derived from `usesSubscriptionPath` rather than restated, so a change to the routing cannot
+ * leave the box behind - but it is its own name because the two questions get asked for different reasons and the
+ * next person to widen one should see the other.
  */
+export function needsAutoRenewConsent(input: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer">): boolean {
+  return usesSubscriptionPath(input);
+}
+
 export function mayStartAutoRenewCheckout(input: AutoRenewCheckoutInput): boolean {
   return !needsAutoRenewConsent(input) || input.consent;
 }

@@ -17,7 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
-import { mayStartAutoRenewCheckout, needsAutoRenewConsent } from "@/lib/billing/autorenewConsent";
+import { mayStartAutoRenewCheckout, needsAutoRenewConsent, usesSubscriptionPath } from "@/lib/billing/autorenewConsent";
 import { phCapture } from "@/lib/analytics/posthog";
 import { cardApplyArrival } from "@/lib/jobs/cardApplyArrival";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
@@ -500,7 +500,9 @@ export default function PricingPage() {
       return;
     }
 
-    if (needsAutoRenewConsent(consentInput)) {
+    // Routing and consent are different questions with different answers to the same inputs (30 Dec 2026): this is
+    // the path, and the box above is asked only because this path is taken.
+    if (usesSubscriptionPath(consentInput)) {
       const consentRecord = {
         agreed: true,
         version: "2026-11-autorenew-v1",
@@ -1014,7 +1016,7 @@ export default function PricingPage() {
                   the button, which is what put the button below the fold at 390px and 360px. The list still follows
                   the button, so nothing is removed from the card. lg keeps the old order. */}
               <div className="mt-4 md:mt-4 min-[0px]:order-3 lg:order-[0] lg:mt-3">
-                {isAutoRenewEnabled && isBillingEnabled && (
+                {usesSubscriptionPath({ isAutoRenewEnabled, hasOffer: Boolean(offer) }) && isBillingEnabled && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
                       <input
