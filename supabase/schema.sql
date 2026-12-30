@@ -224,3 +224,48 @@ on conflict (id) do nothing;
 alter table public.job_function_stamp_control enable row level security;
 revoke all on public.job_function_stamp_control from public, anon, authenticated;
 grant select on public.job_function_stamp_control to service_role;
+
+-- ── JOB LOCATIONS + FIELD PROVENANCE (applied from 20261230c) ───────────────
+-- job_locations is the city filter's read path and the ingest's write target (976,377 rows in production, 189 MB);
+-- job_field_provenance records which enriched field was promoted, conflicted or refused. Both are migration-only in
+-- origin and are carried here as the hand-run baseline so a fresh SQL-editor run creates them with the same shape.
+create table if not exists public.job_locations (
+  job_id        uuid          not null,
+  location      text          not null,
+  country_code  text          null,
+  work_model    text          not null default 'unknown',
+  is_primary    boolean       not null default false,
+  source        text          null,
+  first_seen_at timestamptz   not null default now(),
+  last_seen_at  timestamptz   not null default now(),
+  constraint job_locations_pkey primary key (job_id, location),
+  constraint job_locations_job_id_fkey foreign key (job_id) references public.jobs(id) on delete cascade
+);
+
+create sequence if not exists public.job_field_provenance_id_seq;
+
+create table if not exists public.job_field_provenance (
+  id              bigint       not null default nextval('public.job_field_provenance_id_seq'),
+  job_id          uuid         not null,
+  column_name     text         not null,
+  outcome         text         not null,
+  reason          text         null,
+  value_text      text         null,
+  source_value    text         null,
+  job_field_group text         null,
+  model           text         null,
+  prompt_version  text         null,
+  body_hash       text         null,
+  promoted_at     timestamptz  not null default now(),
+  constraint job_field_provenance_pkey primary key (id),
+  constraint job_field_provenance_job_id_fkey foreign key (job_id) references public.jobs(id) on delete cascade,
+  constraint job_field_provenance_outcome_check check (outcome in ('promoted','conflict','refused'))
+);
+
+alter table public.job_locations enable row level security;
+revoke all on table public.job_locations from public, anon, authenticated;
+grant select, insert, update on table public.job_locations to service_role;
+
+alter table public.job_field_provenance enable row level security;
+revoke all on table public.job_field_provenance from public, anon, authenticated;
+grant select, insert, update on table public.job_field_provenance to service_role;

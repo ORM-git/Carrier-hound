@@ -181,31 +181,23 @@ grant select on table public.jobs_feed_public to service_role;
 -- Definition is production's own pg_get_viewdef, supplied verbatim: 5 columns, updated_at aliased to enriched_at, the
 -- NOT EXISTS over job_field_provenance with outcome = 'promoted'.
 -- ---------------------------------------------------------------------------------------------------------------
-do $$
-begin
-  if to_regclass('public.job_enrichment') is not null
-     and to_regclass('public.job_field_provenance') is not null then
-    execute $view$
-      create or replace view public.job_promotion_gap as
-       SELECT job_id,
-          field_group,
-          model,
-          prompt_version,
-          updated_at AS enriched_at
-         FROM public.job_enrichment e
-        WHERE status = 'ok'::text AND NOT (EXISTS ( SELECT 1
-                 FROM public.job_field_provenance p
-                WHERE p.job_id = e.job_id AND p.job_field_group = e.field_group AND p.outcome = 'promoted'::text))
-    $view$;
-    -- The view reads two tables that anon and authenticated cannot read; leaving the view itself readable would hand
-    -- back exactly what the table grants above take away. Same shape as 20261227j_job_enrichment_capture.sql's view.
-    revoke all on table public.job_promotion_gap from public, anon, authenticated;
-    grant select on table public.job_promotion_gap to service_role;
-  else
-    raise notice 'job_promotion_gap not created: job_enrichment and/or job_field_provenance are absent from this database';
-  end if;
-end
-$$;
+-- PLAIN create or replace view, not a guarded DO block (30 Dec 2026, main's call). The guard existed for an ordering
+-- problem this file no longer has - both tables are created above, in the same file - and dynamic SQL is invisible to
+-- the schema-drift inventory's scanner, so the guard would report the view missing on every future card. A guard that
+-- costs a false red forever to protect a problem that no longer exists is worse than no guard.
+create or replace view public.job_promotion_gap as
+ SELECT job_id,
+    field_group,
+    model,
+    prompt_version,
+    updated_at AS enriched_at
+   FROM public.job_enrichment e
+  WHERE status = 'ok'::text AND NOT (EXISTS ( SELECT 1
+           FROM public.job_field_provenance p
+          WHERE p.job_id = e.job_id AND p.job_field_group = e.field_group AND p.outcome = 'promoted'::text));
+
+revoke all on table public.job_promotion_gap from public, anon, authenticated;
+grant select on table public.job_promotion_gap to service_role;
 
 -- ===============================================================================================================
 -- ROLLBACK. This file is additive, so the undo is dropping what it created - and the two tables are the ones that
