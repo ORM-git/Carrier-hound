@@ -219,6 +219,13 @@ jobs:
       - name: Release Versioning Policy Check
         run: npx tsx scripts/test-release-versioning-policy.ts
 
+      # Runs on EVERY diff, not behind a path flag (30 Dec 2026). A supabase/-only change sets no src flag, so the
+      # unit shards skipped - and this guard, the one that catches a migration whose table never reached the baseline
+      # doc, is a vitest cell inside them. #4202 was merged on exactly that shape with every suite skipped. It is a
+      # file read and a count, so it runs here instead, where nothing can path-filter it away.
+      - name: Schema Drift Baseline (unconditional)
+        run: npx vitest run src/lib/__tests__/schemaDriftBaseline.test.ts
+
       - name: Schema Dump Freshness Check
         run: npx tsx scripts/check-schema-dump-freshness.ts
 
@@ -301,7 +308,9 @@ jobs:
   build:
     name: Build & Budgets
     needs: changes
-    if: needs.changes.outputs.src == 'true' || needs.changes.outputs.config == 'true' || needs.changes.outputs.scripts == 'true'
+    # `sql` is here because a supabase/-only diff used to set none of the other flags: #4202 merged with the build,
+    # both vitest shards and all three script shards SKIPPED, so the aggregate read green while nothing ran (30 Dec).
+    if: needs.changes.outputs.src == 'true' || needs.changes.outputs.config == 'true' || needs.changes.outputs.scripts == 'true' || needs.changes.outputs.sql == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
