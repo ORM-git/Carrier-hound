@@ -605,7 +605,18 @@ export async function POST(req: Request) {
       const returnedPlanId = typeof subscriptionData?.plan_id === "string" ? subscriptionData.plan_id.trim() : "";
       const returnedAmount = Number(subscriptionData?.amount ?? subscriptionData?.plan_amount);
       const amountDiffers = Number.isFinite(returnedAmount) && Math.round(returnedAmount) !== chosenAmountPaise;
-      if (returnedPlanId !== razorpayPlanId.trim() || amountDiffers) {
+      // An ABSENT plan id is not "another plan". Razorpay's create response names the plan; a response that does not is
+      // one this check cannot compare, and refusing on absence turned a valid create into a 502 and preempted the
+      // one-pending-mandate refusal a second request must get (409). Absence is logged and the checkout continues; a
+      // response that names a DIFFERENT plan is still refused and cancelled below, which is the case this guard is for.
+      const planIdDiffers = returnedPlanId !== "" && returnedPlanId !== razorpayPlanId.trim();
+      if (returnedPlanId === "") {
+        log.warn("Razorpay's create response named no plan id; the wrong-plan check could not run for this subscription", {
+          subscriptionId: String(subscriptionData?.id ?? ""),
+          requestedPlanId: razorpayPlanId.trim(),
+        });
+      }
+      if (planIdDiffers || amountDiffers) {
         log.error("Razorpay returned a subscription that does not match the requested plan", {
           requestedPlanId: razorpayPlanId.trim(),
           returnedPlanId,
