@@ -168,11 +168,15 @@ import {
   DEMO_MARKER_PARAM,
   DEMO_MARKER_VALUE,
   DEMO_ROUTE,
+  DEMO_TOUR_DONE_KEY,
+  clearSignupCategoryArrival,
   demoCategoryHref,
   demoExitHref,
   demoGuestSignupHref,
   demoFlagsFor,
   demoReturnHref,
+  demoTourAfterCategoryPick,
+  isSignupCategoryArrival,
   hasDemoTourBeenSeenThisSession,
   markDemoTourSeenThisSession,
   isDemoRoute,
@@ -546,8 +550,6 @@ function JobsPageInner() {
   // result, the similar-jobs rail, a saved row, the post-pricing return card, and a deep link carrying ?id=. One
   // predicate decides it, so no path can quietly keep the old behaviour: the detail renders only for a Pro reader
   // whose plan is known. While the plan is still unknown nothing is decided either way and the page waits.
-  /** Marks a guest's demo as taken, so it runs once per browser and a return visit lands in the one-open state. */
-  const GUEST_DEMO_DONE_KEY = "cm.demo.tourDone.v1";
 
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
@@ -1039,6 +1041,14 @@ function JobsPageInner() {
   const [demoCategory, setDemoCategory] = useState("");
   const [demoResolved, setDemoResolved] = useState(false);
   const [demoNotice, setDemoNotice] = useState("");
+  /**
+   * A fresh signup's category pick opens the tour instead of leaving for its destination (owner, 30 Dec 2026: "it
+   * should be a part that sign up ke baad catagory then demo"). Set only for the signup chain's marked arrival with a
+   * feed destination (demoTourAfterCategoryPick), so the gate's arrival and every other way into the step are
+   * untouched, and the destination is kept so the tour's end can still hand the reader to the page they signed up for.
+   */
+  const [demoTourAfterPick, setDemoTourAfterPick] = useState(false);
+  const demoPickDestinationRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!demo || !demoEntryRef.current) return;
@@ -1057,6 +1067,15 @@ function JobsPageInner() {
     // The default itself does not change - it is the owner's 19 Dec call for a reader who has named nothing, and the
     // demo window below still opens on it. What changes is only that it may not override a pick the reader made.
     const urlParams = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+    // /start's just-signed-up branch marks its arrival (markSignupCategoryArrival), and only a feed destination ends in
+    // the tour: the tour hands the reader back to that destination when it finishes, and a signup heading anywhere else
+    // keeps the chain it was promised instead. Captured here, before the pick rewrites the address.
+    const tourAfterPick = demoTourAfterCategoryPick({
+      signupArrival: isSignupCategoryArrival(),
+      next: urlParams.get("next"),
+    });
+    setDemoTourAfterPick(Boolean(tourAfterPick));
+    demoPickDestinationRef.current = tourAfterPick;
     const urlCategory = urlParams.get("category") || "";
     const urlFieldPick =
       urlParams.get("jobFunctionCategory") || urlParams.get("jobFunctionSection") || urlParams.get("jobFunctionPill") || "";
@@ -1095,7 +1114,7 @@ function JobsPageInner() {
     if (!demo || demoPhase !== "tour" || !user) return;
     if (typeof window === "undefined") return;
     try {
-      if (window.localStorage.getItem(GUEST_DEMO_DONE_KEY) !== "1") return;
+      if (window.localStorage.getItem(DEMO_TOUR_DONE_KEY) !== "1") return;
     } catch {
       return;
     }
@@ -1122,7 +1141,7 @@ function JobsPageInner() {
       if (!user) return;
       let done = "";
       try {
-        done = window.localStorage.getItem(GUEST_DEMO_DONE_KEY) || "";
+        done = window.localStorage.getItem(DEMO_TOUR_DONE_KEY) || "";
       } catch {
         return;
       }
@@ -1252,7 +1271,7 @@ function JobsPageInner() {
     markDemoTourSeenThisSession();
     if (typeof window !== "undefined") {
       try {
-        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
+        window.localStorage.setItem(DEMO_TOUR_DONE_KEY, "1");
       } catch {}
       window.history.replaceState({}, "", demoReturnHref(demoCategory));
     }
@@ -1268,7 +1287,7 @@ function JobsPageInner() {
   const exitDemoTour = useCallback(() => {
     if (typeof window !== "undefined") {
       try {
-        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
+        window.localStorage.setItem(DEMO_TOUR_DONE_KEY, "1");
       } catch {}
     }
     markDemoTourDismissed();
@@ -1283,6 +1302,12 @@ function JobsPageInner() {
   const finishDemoTour = useCallback(() => {
     if (user) {
       endDemoTour();
+      // A fresh signup's tour ends on the page they signed up for. Their category step carried that destination
+      // (demoTourAfterCategoryPick keeps only a /jobs path), and the demo's own post-pricing screen is not it: leaving
+      // them there would mean the funnel's last screen is a demo address they never asked for. Every other arrival has
+      // no destination here and stays where it is, exactly as the 21 Dec call describes.
+      const destination = demoTourAfterPick ? demoPickDestinationRef.current : null;
+      if (destination) router.push(destination);
       return;
     }
     markDemoTourSeenThisSession();
@@ -1290,11 +1315,11 @@ function JobsPageInner() {
     // the sign-up never returns them here.
     if (typeof window !== "undefined") {
       try {
-        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
+        window.localStorage.setItem(DEMO_TOUR_DONE_KEY, "1");
       } catch {}
     }
     router.push(demoGuestSignupHref());
-  }, [endDemoTour, router, user]);
+  }, [demoTourAfterPick, endDemoTour, router, user]);
 
   // Owner, 16 Dec 2026: the demo comes before payment, so a signed-in reader who has not paid is exactly who the tour is
   // for - /start offers them View demo, and /demo has to serve it. Only a paying reader is sent to the real feed: a guest
@@ -4006,7 +4031,7 @@ function JobsPageInner() {
       // Owner, 28 Dec 2026: after the five steps, any part of the card goes to the payment page, and Save is part of
       // the card. During the tour a guest keeps the sign-up door the funnel gives them (row 157: the destination
       // carries the demo's entry, so a guest who signs up is not dropped on /jobs with no demo behind them).
-      if (demo && typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1") {
+      if (demo && typeof window !== "undefined" && window.localStorage.getItem(DEMO_TOUR_DONE_KEY) === "1") {
         router.push(`/pricing?next=${encodeURIComponent("/jobs")}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`);
         return;
       }
@@ -4348,7 +4373,7 @@ function JobsPageInner() {
       // the payment page like the card body already does, carrying the job it was about. During the tour nothing
       // changes: the five steps still end on the feed, and a guest inside them keeps the sign-up door.
       const demoTourOver =
-        demo && typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1";
+        demo && typeof window !== "undefined" && window.localStorage.getItem(DEMO_TOUR_DONE_KEY) === "1";
       router.push(
         demoTourOver
           ? `/pricing?next=${encodeURIComponent(target)}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`
@@ -5012,7 +5037,10 @@ function JobsPageInner() {
                   // Owner, 19 Dec: the pick is recorded before anything navigates, because a reader who came from the
                   // /jobs gate continues straight to /jobs and the gate reads this cookie on the way back.
                   writeDemoCategoryCookie(next, user?.id ?? null);
-                  if (leaveToPickedDestination()) return;
+                  // A fresh signup's pick opens the five follow-up steps (owner, 30 Dec 2026). Every other arrival
+                  // leaves for the destination that sent it here, exactly as before. Either way the mark is spent.
+                  clearSignupCategoryArrival();
+                  if (!demoTourAfterPick && leaveToPickedDestination()) return;
                   // The choice moves the page into the tour and rewrites the URL to the one the funnel already uses,
                   // so a reload lands on the same tour rather than asking again.
                   setDemoCategory(next);
@@ -5034,7 +5062,8 @@ function JobsPageInner() {
                   // that it was ANSWERED, not that engineering was picked - the window still opens on the default
                   // (demoCategoryOrDefault), and the feed is not seeded with a filter nobody chose.
                   writeDemoCategoryCookie("", user?.id ?? null);
-                  if (leaveToPickedDestination()) return;
+                  clearSignupCategoryArrival();
+                  if (!demoTourAfterPick && leaveToPickedDestination()) return;
                   setDemoCategory("");
                   setDemoPhase("tour");
                   window.history.replaceState({}, "", DEMO_ROUTE);

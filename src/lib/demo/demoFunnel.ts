@@ -117,6 +117,34 @@ export function hasDemoTourDismissed(): boolean {
   return hasDemoTourBeenSeenThisSession();
 }
 
+/**
+ * The browser's own record that the demo's tour has been finished or exited.
+ *
+ * It belongs to the reader who took the tour, not to the browser it was taken in (owner, 30 Dec 2026: "it should be a
+ * part that sign up ke baad catagory then demo .. if it deleted still also"). A browser outlives the reader: the same
+ * one can carry a guest who took the demo and then signed up, or a reader whose account was deleted and who came back,
+ * and the stamp left by the first tells the second the tour is behind them. So a fresh signup clears it - see
+ * forgetDemoTourTaken below - and the five steps run again after the category pick.
+ */
+export const DEMO_TOUR_DONE_KEY = "cm.demo.tourDone.v1";
+
+/**
+ * A fresh signup has not seen this account's tour, whatever the browser did before it.
+ *
+ * Called from /start's just-signed-up branch, the one place every new signup passes through (the auth callback sends
+ * them there; see resolvePostAuthDestination). Clearing is the whole change: the stamp is written again the moment the
+ * tour is finished or exited, so it keeps meaning "this reader has taken the tour" for the reader who just took it,
+ * and stops meaning it for the account that has not.
+ */
+export function forgetDemoTourTaken(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(DEMO_TOUR_DONE_KEY);
+  } catch {
+    // Storage refused: the stamp stays, and that reader keeps the behaviour they have today. Never a blocked funnel.
+  }
+}
+
 /** The five follow-up steps the tour lane owns: AI score, filters, company and designation, details, card click. */
 export const DEMO_STEP_COUNT = 5;
 export const DEMO_LAST_STEP_INDEX = DEMO_STEP_COUNT - 1;
@@ -350,6 +378,67 @@ export function demoGuestSignupHref(): string {
  */
 export function demoEntryHref(): string {
   return `${DEMO_ROUTE}?${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`;
+}
+
+/**
+ * How the category step was reached, for the one arrival that ends differently.
+ *
+ * One screen serves two arrivals. The gate sends a reader who already has an account here because they have no category
+ * yet: their pick continues to the feed, which is the state the gate is about to serve them (19 Dec 2026). A fresh
+ * signup arrives from /start's just-signed-up branch, and their pick opens the five follow-up steps (owner, 30 Dec
+ * 2026: "it should be a part that sign up ke baad catagory then demo .. if it deleted still also").
+ *
+ * The mark is session storage rather than a URL parameter, and that is deliberate: the category step's address is built
+ * in two places (the signup chain and the gate) and carried through the funnel, so a parameter would change the URL
+ * every existing assertion and every link already in the wild is written against. This mark says one thing - "this
+ * arrival came straight from a signup" - and only the signup chain's own branch sets it. The destination is already on
+ * the address as `next`; nothing else has to travel.
+ */
+export const DEMO_SIGNUP_ARRIVAL_KEY = "cm.demo.signupArrival.v1";
+
+/** Called once, from /start's just-signed-up branch, immediately before the category step is opened. */
+export function markSignupCategoryArrival(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(DEMO_SIGNUP_ARRIVAL_KEY, "1");
+  } catch {
+    // Storage refused: the reader takes the gate's path - feed after the pick - which is what they get today.
+  }
+}
+
+/** Has this tab just come through a signup? Read at the category step, before the pick rewrites the address. */
+export function isSignupCategoryArrival(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(DEMO_SIGNUP_ARRIVAL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** The mark is spent once the reader has answered the step, whichever way that answer goes. */
+export function clearSignupCategoryArrival(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(DEMO_SIGNUP_ARRIVAL_KEY);
+  } catch {}
+}
+
+/**
+ * The destination a fresh signup's category pick takes the tour to, or null when the pick leaves as it always has.
+ *
+ * Both halves have to hold. The arrival must be the signup's, and its destination must be the feed - the one destination
+ * the tour can hand the reader back to when it ends. A signup heading anywhere else keeps the chain it was promised
+ * (matches setup, then plans, then that page), because the tour's own end has nowhere of its own to take them.
+ */
+export function demoTourAfterCategoryPick(input: {
+  signupArrival: boolean;
+  next: string | null | undefined;
+}): string | null {
+  if (!input.signupArrival) return null;
+  const next = (input.next || "").trim();
+  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null;
+  return /^\/jobs(\/|\?|$)/.test(next) ? next : null;
 }
 
 /** The category step for a signed-in reader, carrying where the pick hands them next. */
