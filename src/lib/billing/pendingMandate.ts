@@ -2,7 +2,11 @@
  * One pending recurring checkout (Razorpay "created" sub_ mandate) per user, across all auto-renew plans.
  *
  * - Every new mandate is created with expire_by = now + MANDATE_AUTH_WINDOW_SECONDS. While inside that window it is
- *   the user's one pending checkout: the same plan and mode reuses it, anything else gets an explicit 409.
+ *   the user's one pending checkout: the same plan, mode and terms reuse it, anything else gets an explicit 409.
+ *   Terms are what the customer is agreeing to beyond the plan code: the Razorpay plan the mandate was created
+ *   against, and the payment method. A discounted plan and its full-price sibling share a plan code, so the plan
+ *   id is what tells them apart - reusing one for the other would authorise a checkout that charges an amount the
+ *   page did not show.
  * - After the window (or after 15 minutes for #670 rows without expire_by) the slot is only freed once Razorpay
  *   confirms the mandate cannot charge (cancelled / expired / completed, or our cancel is confirmed). A mandate that
  *   was paid is reconciled through fulfil_subscription_renewal (access granted), never refunded. Any provider or
@@ -53,8 +57,43 @@ const isSubOrder = (o: any): o is PendingMandateOrder =>
   typeof o?.provider_order_id === "string" && o.provider_order_id.startsWith("sub_");
 // Rows written before the mode column existed count as test, matching the original reuse rule
 const sameMode = (rowMode: string | null | undefined, mode: KeyMode) => (mode === "live" ? rowMode === "live" : rowMode !== "live");
-const matchesRequest = (o: PendingMandateOrder, planCode: string, mode: KeyMode) =>
-  o.plan_code === planCode && sameMode(o.mode, mode) && (o.provider ?? "razorpay") === "razorpay";
+/**
+ * What a checkout is asking for. planCode and mode always; razorpayPlanId and paymentMethod only when the request
+ * names them, so a caller that knows neither behaves exactly as before.
+ */
+export interface MandateRequest {
+  planCode: string;
+  mode: KeyMode;
+  razorpayPlanId?: string | null;
+  paymentMethod?: string | null;
+}
+
+const normMethod = (v: unknown): string | null => {
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return s || null;
+};
+const normId = (v: unknown): string | null => {
+  const s = typeof v === "string" ? v.trim() : "";
+  return s || null;
+};
+
+// The terms as they were written onto the pending order when it was created.
+const storedMethod = (o: PendingMandateOrder) => normMethod(o.metadata?.payment_method);
+const storedPlanId = (o: PendingMandateOrder) => normId(o.metadata?.razorpay_plan_id);
+
+/** The plan, mode and provider match: the same checkout, whatever the terms. */
+const matchesPlan = (o: PendingMandateOrder, req: MandateRequest) =>
+  o.plan_code === req.planCode && sameMode(o.mode, req.mode) && (o.provider ?? "razorpay") === "razorpay";
+
+/**
+ * The same terms, compared against what was stored: a mandate created against the discounted plan is not reused
+ * for a full-price request, nor one created for UPI for a card request. Absent on both sides is a match, which is
+ * what every row written before these fields existed looks like.
+ */
+const matchesTerms = (o: PendingMandateOrder, req: MandateRequest) =>
+  storedPlanId(o) === normId(req.razorpayPlanId) && storedMethod(o) === normMethod(req.paymentMethod);
+
+const matchesRequest = (o: PendingMandateOrder, req: MandateRequest) => matchesPlan(o, req) && matchesTerms(o, req);
 const conflict = (status: number, code: string, error: string): MandateDecision => ({ kind: "conflict", status, code, error });
 
 /** True while the customer could still authorise this mandate by our own clock. Unknown age counts as authorisable. */
@@ -136,9 +175,13 @@ export async function resolvePendingMandates(opts: {
   userId: string;
   planCode: string;
   mode: KeyMode;
+  /** Optional: the Razorpay plan and method this request is asking for. Omitted, the match is unchanged. */
+  razorpayPlanId?: string | null;
+  paymentMethod?: string | null;
   gateway: GatewayOptions;
 }): Promise<MandateDecision> {
   const { supabaseAdmin, userId, planCode, mode, gateway } = opts;
+  const request: MandateRequest = { planCode, mode, paymentMethod: opts.paymentMethod, razorpayPlanId: opts.razorpayPlanId };
   const { data: newest, error } = await supabaseAdmin
     .from("payment_orders")
     .select(PENDING_COLUMNS)
@@ -151,11 +194,22 @@ export async function resolvePendingMandates(opts: {
   if (!isSubOrder(newest)) return { kind: "create" };
 
   if (isStillAuthorisable(newest)) {
-    if (matchesRequest(newest, planCode, mode)) return { kind: "reuse", order: newest };
+    if (matchesRequest(newest, request)) return { kind: "reuse", order: newest };
+    if (!matchesPlan(newest, request)) {
+      return conflict(
+        409,
+        "PENDING_SUBSCRIPTION_OTHER_PLAN",
+        `You have a pending checkout for the ${newest.plan_code || "another"} plan. Complete it, or try another plan after ${Math.round(
+          MANDATE_AUTH_WINDOW_SECONDS / 60
+        )} minutes.`
+      );
+    }
+    // Same plan, different terms: reusing it would authorise a checkout that charges an amount or a method the
+    // customer was not shown on this page.
     return conflict(
       409,
-      "PENDING_SUBSCRIPTION_OTHER_PLAN",
-      `You have a pending checkout for the ${newest.plan_code || "another"} plan. Complete it, or try another plan after ${Math.round(
+      "PENDING_SUBSCRIPTION_OTHER_TERMS",
+      `You have a pending checkout for this plan at different payment terms. Complete it, or start again after ${Math.round(
         MANDATE_AUTH_WINDOW_SECONDS / 60
       )} minutes.`
     );
@@ -206,9 +260,12 @@ export async function recoverFromPendingConflict(opts: {
   planCode: string;
   mode: KeyMode;
   orphanSubscriptionId: string;
+  paymentMethod?: string | null;
+  razorpayPlanId?: string | null;
   gateway: GatewayOptions;
 }): Promise<MandateDecision> {
   const { supabaseAdmin, userId, planCode, mode, orphanSubscriptionId, gateway } = opts;
+  const request: MandateRequest = { planCode, mode, paymentMethod: opts.paymentMethod, razorpayPlanId: opts.razorpayPlanId };
   // The subscription this request created is never shown to the user; cancel it so it cannot be authorised
   await cancelRazorpayMandate(orphanSubscriptionId, gateway);
 
@@ -221,7 +278,7 @@ export async function recoverFromPendingConflict(opts: {
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (isSubOrder(samePlan) && samePlan.provider_order_id !== orphanSubscriptionId && matchesRequest(samePlan, planCode, mode)) {
+  if (isSubOrder(samePlan) && samePlan.provider_order_id !== orphanSubscriptionId && matchesRequest(samePlan, request)) {
     return { kind: "reuse", order: samePlan };
   }
 
