@@ -25,6 +25,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
 import { isStubDescription } from './adapters/descriptionFetch';
+import { isIdentifierTitle, noteIdentifierTitleReject } from '../src/lib/ingest/identifierTitle';
 import { analyzeWork, refreshPlannerStats, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
 import { countSourcesFetched, countSourcesWritten } from './lib/ingestCoverage';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
@@ -2134,8 +2135,15 @@ function loadSourcesConfig(): SourceConfig[] {
 /**
  * Validates whether a normalized job meets minimum ingestion criteria.
  */
-function isValidJob(job: NormalizedJob): boolean {
+function isValidJob(job: NormalizedJob, sourceLabel = 'unknown'): boolean {
   if (!job.title || job.title.trim().length === 0) return false;
+  // A title that is only a board's requisition number ("2026-4471", "REQ-8842") is not a title. The rule and its
+  // arithmetic live in src/lib/ingest/identifierTitle.ts. It runs on the title exactly as the adapter delivered it,
+  // before anything below normalises the string, so the counts in that file describe this call site.
+  if (isIdentifierTitle(job.title)) {
+    noteIdentifierTitleReject(job.title, sourceLabel);
+    return false;
+  }
   // An employer's own test posting ("Test Job - Do Not Delete") is a real board entry that a reader can land on.
   // Narrow by design: see src/lib/ingest/testPostingTitle.ts for the three patterns and the fourth one that was
   // rejected because it matched real copywriting titles.
@@ -5454,7 +5462,7 @@ async function main() {
       // of the run's own progress: a run that has spent its cap says nothing about whether this board answered in full.
       let listingCut = false;
       for (const job of rawJobs) {
-        if (!isValidJob(job)) {
+        if (!isValidJob(job, `${source.type}:${source.target}`)) {
           stats.skipped++;
           continue;
         }
