@@ -48,6 +48,20 @@ Capture the component the branch actually mounts, and say in the card which bran
 component cannot be mounted without a session, the honest evidence is the diff plus a capture on the live build after
 deploy - not a harness picture of a sibling component.
 
+## A watermark cannot close an in-flight straggler
+
+Worth writing next to the slice harness, because it looks like the same fix and is not. When a test module keeps a
+recorder (`puts`, a stats object) that every cell shares, a `since = recorder.length` watermark in `beforeEach` excludes
+anything that had **already landed** when the cell started. It cannot exclude a write that was **still in flight**: that
+one arrives mid-cell, under its own key, and a cell asserting "exactly one write" counts it.
+
+Measured on CI: two pool writes in one cell, one carrying `excludedSkills=["TypeScript"]:c3b719ea` and one carrying
+`::31c877f1::0:1:plain` - different keys, so a different request finishing late, not a duplicate.
+
+The answer is not a wider watermark. **An assertion on a module-level recorder should name the key it owns** and count
+only that: the question is "did *this* request write", which is per-key, and a duplicate under the same key is still a
+defect worth failing on.
+
 ## What it does not prove
 
 The popover in place on the real page, with the real nav and a real feed, at the real scroll position. When that matters,
