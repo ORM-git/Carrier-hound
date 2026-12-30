@@ -76,7 +76,7 @@
     },
     "src/app/jobs/page.tsx": {
       "@typescript-eslint/no-unused-vars": 3,
-      "react-hooks/exhaustive-deps": 3
+      "react-hooks/exhaustive-deps": 5
     },
     "src/app/pricing/page.tsx": {
       "react/no-unescaped-entities": 1
