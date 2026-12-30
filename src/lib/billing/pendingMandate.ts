@@ -290,6 +290,7 @@ export async function recoverFromPendingConflict(opts: {
   orphanSubscriptionId: string;
   paymentMethod?: string | null;
   razorpayPlanId?: string | null;
+  amountPaise?: number | null;
   gateway: GatewayOptions;
 }): Promise<MandateDecision> {
   const { supabaseAdmin, userId, planCode, mode, orphanSubscriptionId, gateway } = opts;
