@@ -31,6 +31,23 @@ that on the card, in the comment that carries the captures, so nobody reads them
    `https://raw.githubusercontent.com/ORM-git/Carrier-hound/<sha>/<path>.png`. Committing them to the card's own branch
    moves the head, which re-runs the whole suite and invalidates the verdict you were about to ask for.
 
+## First, confirm it is the component the route mounts
+
+A harness proves a component renders. It says nothing about whether that component is the one the page uses at the width
+you are capturing, and the names do not tell you: `MobileFilterSheet` sounds like the phone sheet and is not - `/jobs`
+renders `PhoneVideoFilters` when `mobileFiltersOpen && isPhone` (`page.tsx:5311`), so a line added to `MobileFilterSheet`
+and captured in a harness looked right and was invisible on every phone.
+
+Before capturing, grep the page for the conditional and read the branch it takes at that width:
+
+```
+rg -n "MobileFilterSheet|PhoneVideoFilters" src/app/jobs/page.tsx
+```
+
+Capture the component the branch actually mounts, and say in the card which branch you read. If the route's own
+component cannot be mounted without a session, the honest evidence is the diff plus a capture on the live build after
+deploy - not a harness picture of a sibling component.
+
 ## What it does not prove
 
 The popover in place on the real page, with the real nav and a real feed, at the real scroll position. When that matters,
