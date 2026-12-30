@@ -385,27 +385,28 @@ export async function POST(req: Request) {
           { status: 503 }
         );
       }
-      // The price the page showed has to be the price this plan charges: the wheel's percentage and the
-      // discounted plan's amount are two ways of saying the same thing, and when they disagree the buyer would be
-      // charged something other than what the percentage promised. Refuse rather than pick one.
-      if (offerCheck.amountPaise !== autoRenewPlan.discountedAmountPaise) {
-        log.error("Discounted plan amount does not match the claimed offer", {
-          planCode,
-          offerAmountPaise: offerCheck.amountPaise,
-          discountedPlanAmountPaise: autoRenewPlan.discountedAmountPaise,
-        });
-        return NextResponse.json(
-          { error: "This offer cannot be used for this plan right now.", code: "OFFER_NOT_APPLICABLE" },
-          { status: 409 }
-        );
-      }
+      // The wheel's percentage is a display figure, not the price: the owner chose round numbers (499 is 37.5% off
+      // 799 while the wheel says 40%). What decides is the amount the page states, checked against this plan's
+      // configured discounted amount below - an exact match on the amount, never on a percentage.
       razorpayPlanId = discountedPlanId;
       chosenAmountPaise = autoRenewPlan.discountedAmountPaise;
     }
 
     // The amount on the page has to be the amount we charge. A tick given for one price never authorises another.
-    const consentedPaise = Number((bodyJson?.consent as any)?.recurring_paise);
-    if (Number.isFinite(consentedPaise) && consentedPaise > 0 && Math.round(consentedPaise) !== chosenAmountPaise) {
+    // A discounted checkout states its amount and it must match exactly; one that states nothing is refused rather
+    // than charged at whatever the plan happens to be, because the page showed a price and we cannot check it.
+    const statedPaise = Number((bodyJson?.consent as any)?.recurring_paise);
+    const statedAmount = Number.isFinite(statedPaise) && statedPaise > 0 ? Math.round(statedPaise) : null;
+    if (chosenAmountPaise !== autoRenewPlan.amountPaise && statedAmount === null) {
+      return NextResponse.json(
+        {
+          error: "The price on this page could not be confirmed. Please reload and tick the box again.",
+          code: "CONSENT_AMOUNT_MISMATCH",
+        },
+        { status: 409 }
+      );
+    }
+    if (statedAmount !== null && statedAmount !== chosenAmountPaise) {
       return NextResponse.json(
         {
           error: "The price on this page has changed. Please review it and tick the box again.",

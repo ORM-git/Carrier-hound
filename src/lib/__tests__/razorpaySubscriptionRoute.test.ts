@@ -1245,7 +1245,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
 describe("A claimed wheel offer picks the discounted plan", () => {
   const originalEnv = { ...process.env };
   const OFFER_ID = "8f1d6c1e-0d3a-4f2b-9c55-6a1f0e2d7b41";
-  const discountedPlan = { id: "plan_monthly_rzp_479", entity: "plan", interval: 1, period: "monthly", item: { id: "item_monthly_479", amount: 47900, currency: "INR" } };
+  const discountedPlan = { id: "plan_monthly_rzp_499_discount", entity: "plan", interval: 1, period: "monthly", item: { id: "item_monthly_499", amount: 49900, currency: "INR" } };
   let fetchSpy: ReturnType<typeof vi.fn>;
 
   const offerRow = (percent = 40) => ({
@@ -1260,7 +1260,7 @@ describe("A claimed wheel offer picks the discounted plan", () => {
   });
 
   const planResponseFor = (url: string) => {
-    if (url.includes("479")) return discountedPlan;
+    if (url.includes("discount")) return discountedPlan;
     return validPlanResponse;
   };
 
@@ -1280,7 +1280,7 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = "rzp_test_fixture_key_123456";
     process.env.RAZORPAY_KEY_SECRET = "rzp_test_fixture_secret_abcdef";
     process.env.RAZORPAY_AUTORENEW_PLAN_MONTHLY = "plan_monthly_rzp_499";
-    process.env.RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED = "plan_monthly_rzp_479";
+    process.env.RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED = "plan_monthly_rzp_499_discount";
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
     fetchSpy = vi.fn(async (url: any, init: any) => {
@@ -1304,23 +1304,23 @@ describe("A claimed wheel offer picks the discounted plan", () => {
 
   it("subscribes to the discounted plan, charges its amount, and records both the plan id and the amount", async () => {
     const db = createMockSupabase(undefined, { offer: offerRow(40) });
-    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 49900 }, offerId: OFFER_ID });
     expect(res.status).toBe(200);
 
     const createCall = fetchSpy.mock.calls.find((c: any) => String(c[0]).includes("/subscriptions"));
-    expect(JSON.parse(createCall![1].body).plan_id).toBe("plan_monthly_rzp_479");
+    expect(JSON.parse(createCall![1].body).plan_id).toBe("plan_monthly_rzp_499_discount");
 
     const orders = db._getOrders();
     expect(orders).toHaveLength(1);
-    expect(orders[0].amount_paise).toBe(47900);
-    expect(orders[0].metadata.razorpay_plan_id).toBe("plan_monthly_rzp_479");
-    expect(orders[0].metadata.consent.recurring_paise).toBe(47900);
+    expect(orders[0].amount_paise).toBe(49900);
+    expect(orders[0].metadata.razorpay_plan_id).toBe("plan_monthly_rzp_499_discount");
+    expect(orders[0].metadata.consent.recurring_paise).toBe(49900);
   });
 
   it("refuses instead of charging full price when the discounted plan is not configured", async () => {
     delete process.env.RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED;
     const db = createMockSupabase(undefined, { offer: offerRow(40) });
-    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 49900 }, offerId: OFFER_ID });
     expect(res.status).toBe(503);
     expect((await res.json()).code).toBe("OFFER_NOT_CONFIGURED");
     expect(db._getOrders()).toHaveLength(0);
@@ -1329,7 +1329,7 @@ describe("A claimed wheel offer picks the discounted plan", () => {
 
   it("refuses an offer the buyer does not hold", async () => {
     const db = createMockSupabase(undefined, { offer: null });
-    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 49900 }, offerId: OFFER_ID });
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe("OFFER_INVALID");
     expect(db._getOrders()).toHaveLength(0);
@@ -1343,26 +1343,24 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     expect(db._getOrders()).toHaveLength(0);
   });
 
-  it("refuses when the wheel's percentage and the discounted plan's amount disagree", async () => {
-    // 40% of the weekly 499 is 299, which is what the discounted plan charges. A 30% slice would be 349, and the
-    // plan still charges 299: one of the two is wrong, so neither is charged and the buyer is told the offer cannot
-    // be used for this plan. The check is what stops a future percent change from charging a price the page never
-    // showed.
-    process.env.RAZORPAY_AUTORENEW_PLAN_WEEKLY = "plan_weekly_rzp_499";
-    process.env.RAZORPAY_AUTORENEW_PLAN_WEEKLY_DISCOUNTED = "plan_weekly_rzp_299";
-    const db = createMockSupabase(undefined, { offer: offerRow(30) });
-    const res = await call(db, { planCode: "weekly", consent: { ...validConsent, recurring_paise: 29900 }, offerId: OFFER_ID });
-    expect(res.status).toBe(409);
-    expect((await res.json()).code).toBe("OFFER_NOT_APPLICABLE");
-    expect(db._getOrders()).toHaveLength(0);
+  it("the discounted amounts are the owner's numbers, not the wheel's percentage", async () => {
+    // The wheel displays 40%. The prices he chose are round numbers: 499 is 37.5% off 799. Nothing here may be
+    // derived from the percentage, so this pins the map itself.
+    const { AUTORENEW_PLANS } = await import("@/lib/billing/autorenewPlans");
+    expect(AUTORENEW_PLANS.weekly.discountedAmountPaise).toBe(29900);
+    expect(AUTORENEW_PLANS.monthly.discountedAmountPaise).toBe(49900);
+    expect(AUTORENEW_PLANS.quarterly.discountedAmountPaise).toBe(107900);
+    // Each discounted plan is its own env var, so the Razorpay lane can create the plans without a code change.
+    expect(AUTORENEW_PLANS.monthly.discountedEnvVar).toBe("RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED");
   });
 
-  it("40% off each plan is the discounted plan's amount, so all three agree", async () => {
-    const { AUTORENEW_PLANS } = await import("@/lib/billing/autorenewPlans");
-    const { discountedPaise } = await import("@/lib/billing/offers");
-    for (const code of ["weekly", "monthly", "quarterly"] as const) {
-      expect(discountedPaise(AUTORENEW_PLANS[code].amountPaise, 40)).toBe(AUTORENEW_PLANS[code].discountedAmountPaise);
-    }
+  it("refuses a discounted checkout whose page states no amount at all", async () => {
+    // The page showed a price; if the request does not say which, there is nothing to check it against.
+    const db = createMockSupabase(undefined, { offer: offerRow(40) });
+    const res = await call(db, { planCode: "monthly", consent: validConsent, offerId: OFFER_ID });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("CONSENT_AMOUNT_MISMATCH");
+    expect(db._getOrders()).toHaveLength(0);
   });
 
   it("without an offer the full plan is used and the amount is recorded on the consent", async () => {
