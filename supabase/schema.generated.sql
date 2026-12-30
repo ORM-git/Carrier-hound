@@ -24238,6 +24238,16 @@ begin
 end
 $$;
 
+-- RLS and grants, mirroring 20261227j_job_enrichment_capture.sql exactly for its own table (30 Dec 2026). Without
+-- these three lines a fresh build lands the table with the default grants and no row-level security, which leaves it
+-- readable and writable by anon and authenticated. That matters most here: this is the ingest's write target and the
+-- city filter's read path, so an anon-writable copy is a table anyone can poison. The shape is the sibling's, not a
+-- policy model invented for this file - RLS on, everything revoked from PUBLIC/anon/authenticated, service_role gets
+-- what the sibling gives it and nothing more.
+alter table public.job_locations enable row level security;
+revoke all on table public.job_locations from public, anon, authenticated;
+grant select, insert, update on table public.job_locations to service_role;
+
 create index if not exists job_locations_country_code_idx
   on public.job_locations (country_code) where country_code is not null;
 
@@ -24263,6 +24273,13 @@ create table if not exists public.job_field_provenance (
   constraint job_field_provenance_job_id_fkey foreign key (job_id) references public.jobs(id) on delete cascade,
   constraint job_field_provenance_outcome_check check (outcome in ('promoted','conflict','refused'))
 );
+
+-- Same three lines as the sibling table, for the same reason (30 Dec 2026): a fresh build otherwise lands this with
+-- default grants and no row-level security. It is written by the enrichment worker and read by nothing else, so
+-- service_role gets the sibling's set and anon/authenticated get nothing.
+alter table public.job_field_provenance enable row level security;
+revoke all on table public.job_field_provenance from public, anon, authenticated;
+grant select, insert, update on table public.job_field_provenance to service_role;
 
 create index if not exists job_field_provenance_group_idx
   on public.job_field_provenance (job_id, job_field_group, outcome);
