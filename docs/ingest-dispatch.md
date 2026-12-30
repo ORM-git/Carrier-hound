@@ -30,20 +30,32 @@ Last 14 `ingest.yml` runs, `created_at` in UTC:
 
 `:07:37` is the ts-trigger's `:07` tick plus ~37 seconds. `:17:53` is the dispatcher's `:17` tick plus ~53 seconds. The `schedule` runs are GitHub's own delivery, late and irregular.
 
-## The open question: the deployed dispatcher does not match its own config
+## The deployed dispatcher did not match its own config - answered 30 Dec 2026
 
-Two sources disagree about the same worker:
+Two sources disagreed about the same worker:
 
-- **`workers/ingest-dispatcher/wrangler.toml` in the tree** sets `LIGHT_FIRES_ENABLED = "false"`, and its own comment says light fires stay off "until ingest.yml's guard reads the fire input". `decideFire` honours it: a light fire with the flag off returns a skip.
-- **The run list** shows `ingest.yml` dispatched at `:17:53` repeatedly, which is that worker's tick and no other candidate in the repo.
+- **`workers/ingest-dispatcher/wrangler.toml` in the tree** set `LIGHT_FIRES_ENABLED = "false"`, and its own comment
+  said light fires stay off "until ingest.yml's guard reads the fire input". `decideFire` honours it: a light fire with
+  the flag off returns a skip.
+- **The run list** showed `ingest.yml` dispatched at `:17:53` repeatedly, which is that worker's tick and no other
+  candidate in the repo.
 
-So either the deployed worker was built before the flag existed, or its deployed variables were set by hand to something the file does not say. **We cannot tell from inside the repository, and no agent here may sign in to Cloudflare to look.**
+**Settled:** `ingest.yml` #426 was created at `08:17:53Z` on 30 Dec with `event=workflow_dispatch` and **actor
+`ORM-git`**, which is the worker's own PAT. Every `ingest.yml` fire is `profile: "light"`, and `decideFire` refuses a
+light fire when the flag is off. So **the deployed value is `true` and the file was stale.** The file now says `true`,
+with the reason beside it, so a redeploy describes the worker we want rather than the one we once had.
 
-What would settle it, in order of cheapness:
+**What that cost, and what fixed the visibility:** the worker returned silently on a tick that matched no declared fire,
+so "the worker ticked at `:30` and found nothing due" could not be seen anywhere. That is how the source-health `04:30Z`
+and `12:30Z` slots went dark for 17 hours with no run, no error and no record. Every tick now writes one row to
+`cron_run_logs` (`job_type = 'ingest_dispatcher_tick'`) naming the minute, the fires that were due and what the worker
+did with each, including the ticks that matched nothing.
 
-1. `npx wrangler deployments list` for `carrier-hound-ingest-dispatcher`, then `wrangler deployments view <id>` to read the vars that build carried. One command, no sign-in beyond the token already used to deploy.
-2. The worker's own per-fire record: it writes one line per due fire to `error_events` (route `cron-dispatcher`) or to `DISPATCH_WEBHOOK_URL`. That table held five rows on 20 Dec, all `/api/radar`, so either those secrets are unset or the worker is not the caller.
-3. Deploying the current tree and watching whether `:17:53` dispatches stop. Conclusive, but it changes behaviour to answer a question.
+**Still open, and it is a Cloudflare read:** the deployed trigger list. The file declares
+`crons = ["17,20,30 * * * *"]` and the worker dispatches at `:17`, but nothing has dispatched at `:30`, so either the
+deployed trigger list lacks `30` or the deployed `DECLARED_FIRES` predates the source-health entries. `npx wrangler
+deployments list` for `carrier-hound-ingest-dispatcher` settles it, and **the file only takes effect on redeploy** -
+which is exactly how the flag drifted in the first place. Do not redeploy to find out: reconcile first, then deploy.
 
 ## What this is not
 
