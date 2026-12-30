@@ -1102,7 +1102,7 @@ function JobsPageInner() {
     }
     setDemoPhase("post_pricing");
     setDemoReturnVisit(true);
-  }, [demo, demoPhase, user]);
+  }, [demo, demoPhase, user, GUEST_DEMO_DONE_KEY]);
 
   /**
    * The same rule, re-applied when the document is shown again rather than mounted.
@@ -1137,7 +1137,7 @@ function JobsPageInner() {
       window.removeEventListener("pageshow", recheck);
       window.removeEventListener("popstate", recheck);
     };
-  }, [demo, user]);
+  }, [demo, user, GUEST_DEMO_DONE_KEY]);
 
   // The reader has made the demo's choice, so /start stops offering them the demo again (owner, 16 Dec 2026). One
   // place, keyed on the phase, so every way into the tour records it - the category click and a URL that names one.
@@ -1257,7 +1257,7 @@ function JobsPageInner() {
       } catch {}
       window.history.replaceState({}, "", demoReturnHref(demoCategory));
     }
-  }, [demoCategory]);
+  }, [demoCategory, GUEST_DEMO_DONE_KEY]);
 
   // Step five: an account first if they have none, then the pricing tab. A reader who already signed up goes straight
   // to pricing - the demo is the only thing that needed the account step.
@@ -1274,7 +1274,7 @@ function JobsPageInner() {
     }
     markDemoTourDismissed();
     setDemoTourClosed(true);
-  }, []);
+  }, [GUEST_DEMO_DONE_KEY]);
 
   // Owner, 21 Dec 2026 (via main): "after step 5, it is skipping directly to payment page. we need to let people
   // scroll and play around instead of jumping to payment." A signed-in reader now ends the tour where they are - the
@@ -1295,7 +1295,7 @@ function JobsPageInner() {
       } catch {}
     }
     router.push(demoGuestSignupHref());
-  }, [endDemoTour, router, user]);
+  }, [endDemoTour, router, user, GUEST_DEMO_DONE_KEY]);
 
   // Owner, 16 Dec 2026: the demo comes before payment, so a signed-in reader who has not paid is exactly who the tour is
   // for - /start offers them View demo, and /demo has to serve it. Only a paying reader is sent to the real feed: a guest
@@ -4127,7 +4127,7 @@ function JobsPageInner() {
     for (const k of ["phase", "postDemo", "demo"]) params.delete(k);
     params.set("id", jobId);
     return `/jobs?${params.toString()}`;
-  }, []);
+  }, [GUEST_DEMO_DONE_KEY]);
 
   // Owner, 17 Dec 2026: a locked job tap goes to the pricing page, the same shape the signed-in Apply path already
   // uses (handleLockedAction), instead of drawing an upgrade screen over the feed. The job, and the filters the
@@ -4410,7 +4410,7 @@ function JobsPageInner() {
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, preferences?.roles]);
+  }, [user, preferences?.roles, GUEST_DEMO_DONE_KEY]);
 
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
