@@ -13,16 +13,8 @@
  * 2. No relaxations at all - absent header, a restore from cache, a healthy answer - returns null, and the caller keeps
  *    showing the reader's own filters. "We do not know" must never render as "fewer filters".
  */
-import type { ExplicitYears } from "@/lib/jobs/requiredYears";
+import { INHERIT_YEARS } from "./explicitYears";
 import type { JobFilterValues } from "@/components/jobs/JobFilterBar";
-
-/**
- * `INHERIT_YEARS` from `src/lib/jobs/requiredYears.ts`, written out here rather than imported: a value import of that
- * module drags the app's path alias into this file, and the offline test that holds these rules imports this module
- * directly. `satisfies` is what keeps it honest - if the constant's shape changes, this file stops typechecking instead
- * of drifting away from the real one.
- */
-const INHERIT_YEARS: ExplicitYears = { mode: "inherit" };
 
 /** The ladder's relaxation names, mapped to the filter fields each one makes untrue. */
 const RELAXATION_FIELDS: Record<string, ReadonlyArray<keyof JobFilterValues>> = {

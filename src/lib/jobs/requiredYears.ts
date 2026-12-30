@@ -258,12 +258,8 @@ export const YEARS_STATED_COLUMNS = { min: "experience_years_min", max: "experie
 // --- Transient (All Filters drawer) selection: three explicit modes ------------------------------------
 // inherit = no explicit choice, the saved range (if any) applies; any = explicit "Any", no years filter even if a
 // range is saved; range = explicit bounds (upper null = no upper bound). A range that restricts nothing is "any".
-export type ExplicitYears =
-  | { mode: "inherit" }
-  | { mode: "any" }
-  | { mode: "range"; min: number | null; max: number | null };
-
-export const INHERIT_YEARS: ExplicitYears = { mode: "inherit" };
+export type { ExplicitYears } from "./explicitYears";
+export { INHERIT_YEARS } from "./explicitYears";
 
 export function normalizeExplicitYears(input: unknown): ExplicitYears {
   const v = input as { mode?: unknown; min?: unknown; max?: unknown } | null | undefined;
