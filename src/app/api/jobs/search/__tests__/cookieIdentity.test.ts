@@ -9,8 +9,8 @@ const state = vi.hoisted(() => ({
   cookieUser: { id: "u-pro" } as { id: string } | null,
   isPro: true,
   cookieReads: 0,
-  /** Every token the route asked the auth server to verify. */
   verifiedTokens: [] as string[],
+  acceptedTokens: [] as string[],
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -23,7 +23,7 @@ vi.mock("@supabase/supabase-js", () => {
             // fixture without one makes that assertion vacuous.
             data: [{
               id: "j1", title: "Backend Engineer", company: "Zensar", category: "engineering",
-              posted_at: new Date().toISOString(), verified: true, is_active: true, status: "active", country_code: "IN",
+              posted_at: "2026-01-01T00:00:00.000Z", verified: true, is_active: true, status: "active", country_code: "IN",
               salary_min: 1200000, salary_max: 1800000, salary_text: "\u20b912-18 LPA", currency: "INR", salary_period: "year",
             }],
             count: 1,
@@ -42,7 +42,7 @@ vi.mock("@supabase/supabase-js", () => {
     // came from (22 Dec).
     auth: { getUser: async (token: string) => {
       state.verifiedTokens.push(token);
-      return { data: { user: token === SESSION_TOKEN ? state.cookieUser : null }, error: null };
+      return { data: { user: token === SESSION_TOKEN || state.acceptedTokens.includes(token) ? state.cookieUser : null }, error: null };
     } },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
@@ -91,11 +91,32 @@ beforeEach(() => {
   state.isPro = true;
   state.cookieReads = 0;
   state.verifiedTokens = [];
+  state.acceptedTokens = [];
 });
 
 const withCookie = (headers: Record<string, string> = {}) =>
   new Request("https://x.test/api/jobs/search?pageSize=5", { headers: { cookie: COOKIE, ...headers } });
 const asGuest = () => new Request("https://x.test/api/jobs/search?pageSize=5");
+const jwt = (payload: Record<string, unknown>) => {
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `e30.${encoded}.signature`;
+};
+const cookieForToken = (token: string) => {
+  const session = Buffer.from(JSON.stringify({ access_token: token })).toString("base64url");
+  return new Request("https://x.test/api/jobs/search?pageSize=5", {
+    headers: { cookie: `sb-abc-auth-token=base64-${session}` },
+  });
+};
+const chunkedCookieForToken = (token: string) => {
+  const raw = encodeURIComponent(JSON.stringify({ access_token: token }));
+  const tokenStart = raw.indexOf(token);
+  const splitAt = tokenStart + Math.floor(token.length / 2);
+  return new Request("https://x.test/api/jobs/search?pageSize=5", {
+    headers: {
+      cookie: `sb-abc-auth-token.0=${raw.slice(0, splitAt)}; sb-abc-auth-token.1=${raw.slice(splitAt)}`,
+    },
+  });
+};
 
 describe("a request identified by its session cookie", () => {
   it("is not answered as a guest: a Pro reader gets real employers and their salary", async () => {
@@ -110,6 +131,63 @@ describe("a request identified by its session cookie", () => {
     expect(body.jobs[0].salary).not.toBe("");
     // The reader was actually read from the cookie's token, through the same call the bearer path makes.
     expect(state.verifiedTokens).toContain(SESSION_TOKEN);
+  });
+
+  it("valid unexpired token calls getUser and serves the reader as signed in", async () => {
+    // Red mutation: skip auth for every JWT (or invert the future-expiry check); this must stop verifying the valid reader.
+    const token = jwt({ exp: Math.floor(Date.now() / 1000) + 3600 });
+    state.acceptedTokens.push(token);
+    const res = await search(cookieForToken(token));
+    const body = await res.json();
+    expect(state.verifiedTokens).toEqual([token]);
+    expect(body.isPro).toBe(true);
+    expect(body.jobs[0].company).toBe("Zensar");
+    expect(body.jobs[0].salary).not.toBe("");
+  });
+
+  it("skips auth for a clearly expired token and returns the same guest body as the slow path", async () => {
+    // Red mutation: remove or weaken the exp <= now - 60s guard; getUser must then be observed for this token.
+    state.cookieUser = null;
+    const token = jwt({ exp: Math.floor(Date.now() / 1000) - 120 });
+    const stale = await search(cookieForToken(token));
+    const staleBody = await stale.json();
+    expect(state.verifiedTokens).toEqual([]);
+
+    // A token with no exp exercises the existing slow-path guest behavior for the identical URL and response shape.
+    const noExpToken = jwt({ sub: "guest-reference" });
+    const slowPath = await search(cookieForToken(noExpToken));
+    const slowPathBody = await slowPath.json();
+    expect(state.verifiedTokens).toEqual([noExpToken]);
+    expect(staleBody).toEqual(slowPathBody);
+    expect(staleBody.isPro).toBe(false);
+    expect(staleBody.jobs[0].company).toBe("Verified Employer");
+  });
+
+  it("calls getUser when the JWT has no exp", async () => {
+    // Red mutation: treat a missing exp as expired; the no-exp token must still reach auth.
+    state.cookieUser = null;
+    const token = jwt({ sub: "no-exp" });
+    await search(cookieForToken(token));
+    expect(state.verifiedTokens).toEqual([token]);
+  });
+
+  it("calls getUser for malformed JWT payloads without throwing", async () => {
+    // Red mutation: decode/parse without a catch, or treat a truncated payload as expired; auth must run and the route must answer.
+    state.cookieUser = null;
+    const validToken = jwt({ exp: Math.floor(Date.now() / 1000) - 120, filler: "x".repeat(128) });
+    const [header, payload, signature] = validToken.split(".");
+    const token = `${header}.${payload.slice(0, -3)}.${signature}`;
+    const res = await search(chunkedCookieForToken(token));
+    expect(res.status).toBe(200);
+    expect(state.verifiedTokens).toEqual([token]);
+  });
+
+  it("calls getUser when exp falls inside the one-minute allowance", async () => {
+    // Red mutation: shrink the 60-second allowance; a token only 30 seconds expired must still reach auth.
+    state.cookieUser = null;
+    const token = jwt({ exp: Math.floor(Date.now() / 1000) - 30 });
+    await search(cookieForToken(token));
+    expect(state.verifiedTokens).toEqual([token]);
   });
 
   it("is never servable out of a shared cache", async () => {

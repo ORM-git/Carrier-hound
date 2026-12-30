@@ -133,6 +133,30 @@ function sanitizeSearchQuery(input: string): string {
 }
 
 /**
+ * Only skip auth when the JWT payload is well-formed and its numeric exp is at least 60 seconds behind our clock.
+ * Any uncertainty stays on the existing getUser path; the allowance protects against clock skew with Supabase.
+ */
+function isDefinitelyExpiredReaderToken(token: string): boolean {
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return false;
+
+  try {
+    const payloadSegment = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    if (payloadSegment.length % 4 === 1) return false;
+    const paddedPayload = payloadSegment + "=".repeat((4 - (payloadSegment.length % 4)) % 4);
+    const binary = atob(paddedPayload);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return typeof payload?.exp === "number"
+      && Number.isFinite(payload.exp)
+      && payload.exp <= Date.now() / 1000 - 60;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * GET /api/jobs/search
  * 
  * Safe server search endpoint for jobs corpus.
@@ -423,13 +447,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (hasServiceKey && (readerToken || hasSessionCookie(req))) {
       try {
         const stopPreAuth = startTiming();
-        const { data: { user } } = readerToken
+        const expiredToken = readerToken ? isDefinitelyExpiredReaderToken(readerToken) : false;
+        const { data: { user } } = readerToken && !expiredToken
           ? await supabaseAdmin.auth.getUser(readerToken)
           : { data: { user: null as { id: string } | null } };
-        // Ends at: the session check settling. `token` when a bearer token was verified by this call, `none` when the
-        // request carried only a cookie (that path resolves inside the client and pays no hop here).
+        // Ends at: the session check settling. A clearly expired JWT avoids only the auth hop; every unparseable or
+        // near-expiry token still reaches getUser so this check cannot turn uncertainty into a guest verdict.
         dbTiming.preauthMs = stopPreAuth();
-        dbTiming.preauthState = readerToken ? "token" : "none";
+        dbTiming.preauthState = expiredToken ? "expired" : readerToken ? "token" : "none";
         if (user) {
           userId = user.id;
           if (opts.debug) opts.debug.signedIn = true;
