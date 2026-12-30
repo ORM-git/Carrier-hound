@@ -65,6 +65,17 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/refresh-job-function-facets.ts
 
+      # The category counts are the same shape of number as the facets above - derived, reader-independent, and changed
+      # only when an ingest writes jobs - from the same corpus, so they are rebuilt on this tick rather than on a second
+      # clock: one checkout, one npm ci, one schedule to reason about. The gate in the script skips the whole-corpus
+      # aggregate when the stored row already carries the newest completed ingest, so a tick with nothing new costs two
+      # small reads. The workflow keeps its name: scripts/lib/workflow-failure-alert.ts matches on it.
+      - name: Rebuild Category Count Row
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/refresh-category-counts.ts
+
       # A warning, never a gate (owner decision, 23 Dec): a deny introduced by a corpus change cannot be fixed at
       # this moment, and blocking the write would only leave a stale snapshot. The pull-request check is where a deny
       # gets fixed; this step exists so the same number turns up in the run log without costing anyone a red pipeline.

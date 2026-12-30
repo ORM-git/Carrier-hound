@@ -79,3 +79,98 @@ export async function readCategoryCountSnapshot(
     return null;
   }
 }
+
+/**
+ * Whether the stored counts are worth rebuilding (29 Dec 2026).
+ *
+ * The same two reasons the facet snapshot uses, and the same order, so the two gates read alike:
+ *   - `data-moved`: the newest completed ingest finished after this row was computed. Every count in it comes from rows an
+ *     ingest wrote, so that is the only thing that can change the numbers.
+ *   - `over-age`: the row is older than CATEGORY_SNAPSHOT_FRESH_MS. The corpus can move without an ingest (cleanup, the
+ *     expiry gate, a manual write), so age is its own reason rather than a fallback.
+ * A skip needs both to be false, and a skip is a successful run: the row already says everything the ingest table can.
+ *
+ * The freshness bound is this module's own (6 h), not the facet snapshot's 12 h, which is why this is a separate function
+ * rather than a reuse of facetSnapshotRefreshNeeded - that one hard-codes its own bound.
+ */
+export type CategorySnapshotRefreshReason =
+  | "no-snapshot"
+  | "unreadable-computed-at"
+  | "data-moved"
+  | "over-age"
+  | "fresh";
+
+export function categorySnapshotRefreshNeeded(args: {
+  hasSnapshot: boolean;
+  computedAt?: string | null;
+  newestIngestFinishedAt?: string | null;
+  now?: number;
+}): { refresh: boolean; reason: CategorySnapshotRefreshReason } {
+  if (!args.hasSnapshot) return { refresh: true, reason: "no-snapshot" };
+  const now = typeof args.now === "number" && Number.isFinite(args.now) ? args.now : Date.now();
+  const computedAt = Date.parse(String(args.computedAt ?? ""));
+  if (!Number.isFinite(computedAt)) return { refresh: true, reason: "unreadable-computed-at" };
+  const ingestAt = Date.parse(String(args.newestIngestFinishedAt ?? ""));
+  if (Number.isFinite(ingestAt) && ingestAt > computedAt) return { refresh: true, reason: "data-moved" };
+  if (now - computedAt > CATEGORY_SNAPSHOT_FRESH_MS) return { refresh: true, reason: "over-age" };
+  return { refresh: false, reason: "fresh" };
+}
+
+/** The ratio a refresh's total may fall to before the writer refuses it. Same default as the facet snapshot's guard. */
+export const CATEGORY_SNAPSHOT_MIN_TOTAL_RATIO = 0.8;
+
+/**
+ * Whether a refresh should refuse to write (29 Dec 2026).
+ *
+ * The damage overlapping ingest runs actually do is not corruption - the write is one row - it is a count taken from a
+ * half-loaded corpus. Two runs mid-flight is exactly when an aggregate can see a partially written table, and a written
+ * half-count blanks the category list for up to the freshness bound, while a refused write is invisible to readers.
+ *
+ * Compared against the row this write would replace, never against a constant: the corpus grows and shrinks legitimately,
+ * and a fixed floor would either refuse real growth or accept real loss.
+ *
+ * An incoming total of zero is always refused, whatever the ratio: an empty count would make the drawer offer no
+ * categories at all, which is the failure this cache exists to prevent.
+ */
+export function categoryCountShrinkRefused(args: {
+  previousTotal: number | null;
+  incomingTotal: number;
+  ratio: number;
+}): boolean {
+  const incoming = Number(args.incomingTotal);
+  if (!Number.isFinite(incoming) || incoming <= 0) return true;
+  const previous = args.previousTotal;
+  if (previous === null || !Number.isFinite(previous) || previous <= 0) return false;
+  return incoming < previous * args.ratio;
+}
+
+/**
+ * Whether a refresh can see its own write (30 Dec 2026).
+ *
+ * A rebuild step that runs and writes nothing looks identical to one that works: the job goes green, the row is stale,
+ * and the only surface that would notice is a reader seeing yesterday's counts. So the script reads the row back after
+ * the upsert and fails the run when the row it finds is not the row it just wrote - same timestamp, same total. It is
+ * two small fields and no payload, so the check costs one read.
+ *
+ * Pure on purpose: the decision is testable offline, and the script keeps only the I/O.
+ */
+export function snapshotWriteVisible(args: {
+  /** The `computed_at` this run wrote. */
+  writtenAt: string;
+  /** The `total_jobs` this run wrote. */
+  writtenTotal: number;
+  /** What the read-back found, or null when there is no row at all. */
+  stored: { computedAt: string | null; total: number | null } | null;
+}): { ok: boolean; reason: string } {
+  const stored = args.stored;
+  if (!stored) return { ok: false, reason: "no row after the write" };
+  const want = Date.parse(args.writtenAt);
+  const got = stored.computedAt ? Date.parse(stored.computedAt) : NaN;
+  if (!Number.isFinite(want) || !Number.isFinite(got) || got !== want) {
+    return { ok: false, reason: `computed_at is ${stored.computedAt ?? "null"}, not the ${args.writtenAt} this run wrote` };
+  }
+  if (stored.total !== args.writtenTotal) {
+    return { ok: false, reason: `total_jobs is ${stored.total ?? "null"}, not the ${args.writtenTotal} this run wrote` };
+  }
+  return { ok: true, reason: "the row this run wrote is the row the route reads" };
+}
