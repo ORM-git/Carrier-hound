@@ -40,7 +40,7 @@ describe("classifier corpus fixture", () => {
   ['Growth Product Manager - Customer Acquisition (German Speaking)', 'product'],
   ['Sr. Product Manager - Tech, RL Supply Chain, Amazon Leo', 'product'],
   ['Product Manager (Trading Core & Infrastructure)', 'product'], // devops until 14 Dec: 'infrastructure' alone
-  ['Product Lead - AI Stockbroking', 'ai'],
+['Product Lead - AI Stockbroking', 'product'], // ai until 30 Dec: the title names a product role and AI is the domain it works in
   // program-management
   ['Stage - Project Manager & Automation (F/H) - Paris', 'program-management'],
   ['Senior Program Manager', 'program-management'],
@@ -63,7 +63,7 @@ describe("classifier corpus fixture", () => {
   ['Designer Produit Senior', 'design'],
   ['Senior Graphic Designer', 'design'],
   ['Senior Product Designer', 'design'],
-  ['Staff Product Designer, AI (East Coast)', 'ai'],
+['Staff Product Designer, AI (East Coast)', 'design'], // ai until 30 Dec: a designer at an AI company is still a designer
   ['Bridge CAD Designer / Technician', 'design'], // #2108 moves this to 'engineering'
   ['Senior Brand / Visual Designer (m/f/d)', 'design'],
   ['Senior Brand Designer', 'design'],
@@ -97,7 +97,7 @@ describe("classifier corpus fixture", () => {
   ['Foreman, Highway Maintenance Operations', 'construction-trades'],  // foreman
   ['Product Owner', 'product'],  // product owner
   ['Head of Product Operations', 'product'],  // head of product
-  ['Product Lead - AI Stockbroking', 'ai'],  // product lead
+['Product Lead - AI Stockbroking', 'product'],  // product lead; ai until 30 Dec
   // 13 Dec: the pair that the delivery list can bite on - bare tpm is delivery, technical product manager is product.
   ['TPM III', 'program-management'],
   ['Technical Product Manager', 'product'],
@@ -111,7 +111,7 @@ describe("classifier corpus fixture", () => {
   // guards
   ['Senior Product Designer', 'design'],
   ['Construction Project Manager - Foundations - Michels Power, Inc.', 'construction-trades'],
-  ['Staff Product Designer, AI (East Coast)', 'ai'],
+['Staff Product Designer, AI (East Coast)', 'design'], // ai until 30 Dec
   ['Sr Staff Product Designer - Krak', 'design'],
   ['Associate Product Designer', 'design'],
   ['Construction Project Manager at Raineri Construction', 'construction-trades'],
