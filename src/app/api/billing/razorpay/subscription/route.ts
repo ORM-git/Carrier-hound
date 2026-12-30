@@ -20,7 +20,7 @@ import { singleFlight } from "@/lib/cache/singleFlight";
 import { handleSubscriptionCancellation } from "@/lib/billing/subscriptionCancellation";
 import { validateRazorpayPlan } from "@/lib/billing/validatePlan";
 import { ensureOrderConsent } from "@/lib/billing/orderConsent";
-import { validateOfferForOrder } from "@/lib/billing/offers";
+import { findOpenOfferOrder, validateOfferForOrder } from "@/lib/billing/offers";
 import { cancelRazorpayMandate } from "@/lib/billing/pendingMandate";
 
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/subscription" } });
@@ -355,6 +355,9 @@ export async function POST(req: Request) {
     // Whether this checkout subscribes to the discounted plan, which bills daily 7 / 30 / 90 rather than the weekly
     // or monthly periods the full-price plans use.
     let usingDiscountedPlan = false;
+    // The offer this checkout spends. It goes on the order row, the same link the one-time route writes, so the
+    // database's one-open-order-per-offer rule covers subscriptions too.
+    let appliedOfferId: string | null = null;
     const rawOfferId = (bodyJson as any)?.offerId;
     if (rawOfferId !== undefined && rawOfferId !== null && String(rawOfferId).trim() !== "") {
       const offerCheck = await validateOfferForOrder(supabaseAdmin, user.id, rawOfferId, {
@@ -395,6 +398,7 @@ export async function POST(req: Request) {
       razorpayPlanId = discountedPlanId;
       chosenAmountPaise = autoRenewPlan.discountedAmountPaise;
       usingDiscountedPlan = true;
+      appliedOfferId = offerCheck.offerId;
     }
 
     // The amount on the page has to be the amount we charge. A tick given for one price never authorises another.
@@ -561,6 +565,27 @@ export async function POST(req: Request) {
         return await reuseResponse(decision.order);
       }
 
+      // The offer check above only knows orders paid before the offer was issued. One the offer itself already paid
+      // for is found here, before a mandate exists at Razorpay.
+      if (appliedOfferId) {
+        const open = await findOpenOfferOrder(supabaseAdmin, appliedOfferId, planCode, user.id);
+        if (!open.ok) {
+          return NextResponse.json({ error: "Offer is temporarily unavailable", code: "OFFER_UNAVAILABLE" }, { status: 503 });
+        }
+        if (open.exists) {
+          const used = open.order?.status === "paid";
+          return NextResponse.json(
+            {
+              error: used
+                ? "Your offer was already used. The regular price applies."
+                : "An order for this offer is already in progress",
+              code: used ? "OFFER_USED" : "OFFER_ORDER_PENDING",
+            },
+            { status: 409 }
+          );
+        }
+      }
+
       // Create Razorpay Subscription via REST API; expire_by bounds how long it can be authorised
       const expireBy = mandateExpireBy();
       const credentials = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
@@ -652,6 +677,7 @@ export async function POST(req: Request) {
           currency: "INR",
           status: "created",
           mode: resolvedMode,
+          ...(appliedOfferId ? { offer_id: appliedOfferId } : {}),
           metadata: {
             consent: consentRecord,
             expire_by: expireBy,
