@@ -668,8 +668,22 @@ describe("pricing offer + mobile per-day design", () => {
 
   /* One price per card, for a wheel buyer, on all three plans (owner, 30 Dec 2026, via main: "the buyer reads two
      prices"). This is the cell that fails if any card grows a second price again - it looks for the word "then", not
-     for one exact sentence, so a reworded second charge is caught too. */
-  it("no card names a second price for a wheel buyer, on any plan", async () => {
+     for one exact sentence, so a reworded second charge is caught too.
+     It runs with AUTO-RENEW ON, and remounts to do it: the "then ₹799/month" line only ever rendered when the flag was
+     on, so a cell that ran with the flag off could not fail even with the old line put back - which is exactly what
+     Claude caught in the first version of this cell. */
+  it("no card names a second price for a wheel buyer, on any plan, with auto-renew on", async () => {
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    localStorage.clear();
+    await act(async () => {
+      root!.unmount();
+    });
+    container.innerHTML = "";
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
     await spinToWin();
     for (const plan of ["weekly", "monthly", "quarterly"]) {
       const card = container.querySelector(`[data-plan-card="${plan}"]`)!;
