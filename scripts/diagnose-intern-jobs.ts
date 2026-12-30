@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
+import { refuseSeniorTitles } from '../src/lib/jobs/experienceLevels';
 dotenv.config({ path: '.env.local' });
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://szakevhxhwpeskidvtfs.supabase.co';
@@ -11,7 +12,7 @@ async function run() {
   const { data: internRows, error } = await supabase
     .from('jobs')
     .select('id, title, company, job_type, category')
-    .or('title.ilike.%intern%,title.ilike.%co-op%,title.ilike.%coop%')
+    .or(refuseSeniorTitles('title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y'))
     .limit(30);
 
   if (error) {
@@ -28,7 +29,7 @@ async function run() {
   const { count: misclassifiedCount, error: countErr } = await supabase
     .from('jobs')
     .select('id', { count: 'exact', head: true })
-    .or('title.ilike.%intern%,title.ilike.%co-op%,title.ilike.%coop%')
+    .or(refuseSeniorTitles('title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y'))
     .neq('job_type', 'internship');
 
   console.log('\nTotal misclassified intern/co-op jobs in DB (job_type != "internship"):', misclassifiedCount);

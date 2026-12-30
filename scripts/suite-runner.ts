@@ -510,6 +510,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-razorpay-pricing-about.ts", command: "npx tsx scripts/test-razorpay-pricing-about.ts", classification: "offline" },
   { name: "scripts/test-query-indexes.ts", command: "npx tsx scripts/test-query-indexes.ts", classification: "offline" },
   { name: "scripts/test-seniority-ts.ts", command: "npx tsx scripts/test-seniority-ts.ts", classification: "offline" },
+  { name: "scripts/test-title-arm-word-boundaries.ts", command: "npx tsx scripts/test-title-arm-word-boundaries.ts", classification: "offline" },
   { name: "scripts/test-authz-handlers.ts", command: "npx tsx scripts/test-authz-handlers.ts", classification: "offline" },
 ];
 

@@ -257,6 +257,26 @@ const noDirector = DIRECTOR_PHRASES.map((w) => `title.not.imatch."${directorPgPa
 const anyInternTitle = `title.imatch."${internTitlePgPattern}"`;
 const noInternTitle = `title.not.imatch."${internTitlePgPattern}"`;
 
+/**
+ * The refusal that keeps a senior, lead or director title out of an early-career arm (30 Dec 2026).
+ *
+ * A word boundary alone is not enough: "Senior Associate Director" IS the word "associate", so an arm that matches
+ * associate by whole word still serves it, and the reader still sees a Director under Freshers. Built from the
+ * constants above so the senior vocabulary has one home rather than a second list that can drift.
+ */
+export const EARLY_CAREER_TITLE_REFUSAL = [noDirector, noTitle(SENIOR_KEYWORDS), noTitle(LEAD_KEYWORDS)]
+  .filter(Boolean)
+  .join(",");
+
+/**
+ * Wraps an early-career arm - a comma list, the shape `.or()` takes - so a senior or director title cannot match it.
+ * The refusal is AND-ed around the arm, never merged into it: a `not` inside the `or` would be satisfied by every row
+ * that simply is not a director, which is almost the whole corpus.
+ */
+export function refuseSeniorTitles(arm: string): string {
+  return `and(or(${arm}),${EARLY_CAREER_TITLE_REFUSAL})`;
+}
+
 const LEVEL_CLAUSES: Record<CanonicalExperienceLevel, string> = {
   // The intern facet is the stored type OR a title that names an internship, with the same priority the client
   // predicate applies: a title that also carries a director, lead, senior or entry word belongs to that level, not
