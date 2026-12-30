@@ -13,7 +13,22 @@ const NO_CACHE_HEADERS = {
  * One cheap read against the jobs table. `limit(1)` on the primary key is the cheapest question that can only be
  * answered by the database being there; a count would scan and a bigger select would be its own outage.
  */
+/**
+ * A timed-out read is still a live request. Sharing one probe per isolate bounds what an outage can strand to one read
+ * per isolate instead of one per poll, which is what turns "fine at monitor cadence" into "not fine under hard polling".
+ */
+let inFlight: Promise<boolean> | null = null;
+
 async function dbAnswers(): Promise<boolean> {
+  if (!inFlight) {
+    inFlight = probeOnce().finally(() => {
+      inFlight = null;
+    });
+  }
+  return inFlight;
+}
+
+async function probeOnce(): Promise<boolean> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const key =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||

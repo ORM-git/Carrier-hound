@@ -8,7 +8,7 @@
  * Offline: no database, no network.
  * Run: node --experimental-strip-types scripts/test-health-degraded.ts
  */
-import { healthBody, probeWithTimeout } from "../src/lib/health/probe.ts";
+import { healthBody, probeWithTimeout } from "../src/lib/health/probe";
 
 let failures = 0;
 let checks = 0;
