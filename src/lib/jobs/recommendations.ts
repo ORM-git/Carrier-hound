@@ -398,21 +398,6 @@ export interface ResumePartResult {
 const notStated = (reason: string, missing: UnstatedSide): ResumePartResult => ({ points: 0, stated: false, reason, missing });
 
 /**
- * The job's level, 0 entry / 1 mid / 2 senior / 3 staff-lead / 4 director, or null when the job says nothing.
- *
- * jobs.seniority is the ingest's own label and it is a real statement when it is one of the six known values; "unknown" is not.
- * The title is the fallback. A title with no level word ("Social Media Executive") answers null rather than being assumed to be
- * mid: assuming a level is exactly the invented number this shape exists to avoid.
- */
-export function jobLevel(job: JobScoringCandidate): { level: number | null; source: "seniority" | "title" | null } {
-  const raw = typeof job.seniority === "string" ? job.seniority.toLowerCase().trim() : "";
-  const fromLabel: Record<string, number> = { entry: 0, mid: 1, senior: 2, staff: 3, lead: 3, director: 4 };
-  if (raw in fromLabel) return { level: fromLabel[raw], source: "seniority" };
-  const level = levelFromTitle(job.title);
-  return level === null ? { level: null, source: null } : { level, source: "title" };
-}
-
-/**
  * The words that are a level only when they are attached to a role, and the ones that are a different job entirely.
  *
  * 7.2 case 5, measured on the live scorer: "Staff Nurse" read as staff/lead, "Account Manager" and "Product Manager"
