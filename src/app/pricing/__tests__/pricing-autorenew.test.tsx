@@ -375,9 +375,15 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     expect(textContent).toContain("Auto-renews weekly");
     expect(textContent).toContain("Auto-renews monthly");
     expect(textContent).toContain("Auto-renews every 3 months");
-    expect(textContent).toContain(`Yes. Weekly renews at ${inr(PLAN_PRICING.weekly.price_inr)} every week, up to 52 cycles`);
+    // 30 Dec 2026: the FAQ answers for both buyers, so both halves are pinned here. A cell that checked only the
+    // full-price half would let the exception clause be deleted silently, and the exception is the thing a discounted
+    // buyer reads.
+    expect(textContent).toContain(`At full price, yes: Weekly renews at ${inr(PLAN_PRICING.weekly.price_inr)} every week, up to 52 cycles`);
     expect(textContent).toContain(`Monthly at ${inr(PLAN_PRICING.monthly.price_inr)} every month, up to 12 cycles`);
     expect(textContent).toContain(`Quarterly at ${inr(PLAN_PRICING.quarterly.price_inr)} every 3 months, up to 4 cycles`);
+    expect(textContent).toContain(
+      "With an offer or promo code, no: it is a one-time purchase, and access ends when the period ends."
+    );
     expect(textContent).not.toContain("days access");
     expect(textContent).not.toContain("do not renew automatically");
   });
