@@ -6,7 +6,7 @@
 // healthy path would have written, it writes nothing from a read that failed or came back empty, it never rejects, and
 // a failing write is swallowed.
 import { describe, expect, it, vi } from "vitest";
-import { scheduleLatePoolCacheWrite } from "@/lib/jobs/latePoolCacheWrite";
+import { lateWriteStats, scheduleLatePoolCacheWrite } from "@/lib/jobs/latePoolCacheWrite";
 
 const rows = [{ id: "fx-1" }, { id: "fx-2" }];
 
@@ -47,6 +47,27 @@ describe("a pool read that lands after its deadline still fills the cache", () =
     // A waitUntil that throws is the runtime refusing the promise, not a reason to fail the request.
     await expect(scheduleLatePoolCacheWrite({ inFlight: Promise.resolve({ data: rows, error: null }), write: async () => true, waitUntil: () => { throw new Error("no ctx"); } }))
       .resolves.toBe(true);
+  });
+
+  // The counters that make the bad-window question answerable in production (30 Dec 2026). `schedules` and
+  // `distinctReads` are test-only by design; `landed` and `failed` are read in production by the route's log line, so
+  // what is pinned here is that they move WITHOUT an env gate - a counter that only moves under test cannot answer a
+  // question about the live cache, which is the mistake this cell exists to stop someone repeating.
+  it("counts a settled late write as landed or failed, with no env gate in the way", async () => {
+    const landedBefore = lateWriteStats.landed;
+    const failedBefore = lateWriteStats.failed;
+
+    await expect(scheduleLatePoolCacheWrite({ inFlight: Promise.resolve({ data: rows, error: null }), write: async () => true, waitUntil: () => {} })).resolves.toBe(true);
+    expect(lateWriteStats.landed - landedBefore, "a write that landed did not move the landed counter").toBe(1);
+    expect(lateWriteStats.failed - failedBefore, "a write that landed moved the failed counter").toBe(0);
+
+    // An errored read, an empty read and a throwing write are three different ways to fail, and all three are the same
+    // fact about the cache: the key stayed as cold as it was.
+    await scheduleLatePoolCacheWrite({ inFlight: Promise.resolve({ data: null, error: { message: "boom" } }), write: async () => true, waitUntil: () => {} });
+    await scheduleLatePoolCacheWrite({ inFlight: Promise.resolve({ data: [], error: null }), write: async () => true, waitUntil: () => {} });
+    await scheduleLatePoolCacheWrite({ inFlight: Promise.resolve({ data: rows, error: null }), write: async () => { throw new Error("cache unavailable"); }, waitUntil: () => {} });
+    expect(lateWriteStats.failed - failedBefore, "three failing late writes did not move the failed counter three times").toBe(3);
+    expect(lateWriteStats.landed - landedBefore, "a failing late write moved the landed counter").toBe(1);
   });
 
   it("does nothing when there is no read to wait for", async () => {
