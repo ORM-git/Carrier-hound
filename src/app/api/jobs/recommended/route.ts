@@ -5460,6 +5460,12 @@ async function getHandler(
     );
     // Any rows left in the pool earns a cursor, not a full page's worth (22 Dec): a page that reports more must carry
     // something to ask with. Where the ladder hands on instead, the handover IS that something - the rung cursor below.
+    // Every cursor this page mints carries the rows it served (30 Dec 2026). Six of the seven tail mints passed
+    // { at, id } and nothing else, so `tailCursor?.served` was always undefined: the guard that excludes already-served
+    // rows could not fire even after it learned to read the third cursor, because no tail cursor ever carried a name.
+    // A mint that ends a page and omits the names is the same hole with a different line number, so every mint below
+    // uses this one expression instead of spelling it per site.
+    const tailServedNow = servedNames(tailCursor?.served, paginatedJobs);
     const ladderContinuation = dbPaging
         ? await (async () => {
             const pageRows = dbPageRows.slice(0, pageSize);
@@ -5483,19 +5489,19 @@ async function getHandler(
                   .catch(() => false);
                 if (nullSegmentHasRows) {
                   handedNullHead = true;
-                  return { nextCursor: await signFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD }, cursorSecret) };
+                  return { nextCursor: await signFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD, served: tailServedNow }, cursorSecret) };
                 }
                 return {};
               }
               return {};
             }
             if (dbCursor && dbCursor.at === null) {
-              return lastRow ? { nextCursor: await signFeedTailCursor({ at: null, id: String(lastRow.id) }, cursorSecret) } : {};
+              return lastRow ? { nextCursor: await signFeedTailCursor({ at: null, id: String(lastRow.id), served: tailServedNow }, cursorSecret) } : {};
             }
             if (lastRow?.posted_at) {
               return pageRows.length < pageSize
-                ? { nextCursor: await signFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD }, cursorSecret) }
-                : { nextCursor: await signFeedTailCursor({ at: lastRow.posted_at, id: String(lastRow.id) }, cursorSecret) };
+                ? { nextCursor: await signFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD, served: tailServedNow }, cursorSecret) }
+                : { nextCursor: await signFeedTailCursor({ at: lastRow.posted_at, id: String(lastRow.id), served: tailServedNow }, cursorSecret) };
             }
             return {};
           })()
@@ -5509,8 +5515,8 @@ async function getHandler(
               const oldest = tailRows.length ? tailRows[tailRows.length - 1] : paginatedJobs[paginatedJobs.length - 1];
               if (!oldest) return {};
               return oldest.posted_at
-                ? { nextCursor: await signFeedTailCursor({ at: oldest.posted_at, id: String(oldest.id) }, cursorSecret) }
-                : { nextCursor: await signFeedTailCursor({ at: null, id: String(oldest.id) }, cursorSecret) };
+                ? { nextCursor: await signFeedTailCursor({ at: oldest.posted_at, id: String(oldest.id), served: tailServedNow }, cursorSecret) }
+                : { nextCursor: await signFeedTailCursor({ at: null, id: String(oldest.id), served: tailServedNow }, cursorSecret) };
             })()
           : await (async () => {
               // Any answer that carries a full page can be continued, degraded or not: the rows in hand anchor the
@@ -5525,7 +5531,7 @@ async function getHandler(
                 // of budget. With no rows in hand there is no position to advance to, so the incoming cursor is kept.
                 const lastServed = paginatedJobs[paginatedJobs.length - 1];
                 if (lastServed) {
-                  return { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) };
+                  return { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id), served: tailServedNow } : { at: null, id: String(lastServed.id), served: tailServedNow }, cursorSecret) };
                 }
                 // Owner, 15 Dec: a page that served nothing and whose terminal read did not answer ends the list. Echoing
                 // the cursor it was called with turned one failed read into a permanent re-serve - the client cannot tell
@@ -5545,7 +5551,7 @@ async function getHandler(
                 // body instead of being hidden behind a cursor that does not move.
                 const lastServedRow = paginatedJobs[paginatedJobs.length - 1];
                 return lastServedRow
-                  ? { nextCursor: await signFeedTailCursor(lastServedRow.posted_at ? { at: lastServedRow.posted_at, id: String(lastServedRow.id) } : { at: null, id: String(lastServedRow.id) }, cursorSecret) }
+                  ? { nextCursor: await signFeedTailCursor(lastServedRow.posted_at ? { at: lastServedRow.posted_at, id: String(lastServedRow.id), served: tailServedNow } : { at: null, id: String(lastServedRow.id), served: tailServedNow }, cursorSecret) }
                   : {};
               }
               // Owner, 15 Dec: a continued page must advance. If the last row it served is not strictly below the anchor
