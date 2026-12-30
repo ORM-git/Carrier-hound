@@ -4117,7 +4117,9 @@ async function getHandler(
             : null;
         const probeOutcome = await readTerminalRead(() => withQueryBudget(
           buildPoolQuery(tierAnswersFor(rung), false, false,
-            probeAnchor ? { cursor: probeAnchor, from: 0, to: 1, keyset: true } : undefined,
+            // The callee's cursor shape is { postedAt, id }, not { at, id }: the anchor is passed through, not
+            // re-spelled, so a null position cannot reach a keyset that has no meaning for one.
+            probeAnchor ? { cursor: { postedAt: probeAnchor.at, id: probeAnchor.id }, from: 0, to: 1, keyset: true } : undefined,
             { ...strictFilters, ...probeSpec.filters }, Boolean(probeSpec.worldwideOnly), undefined, undefined, undefined, false,
             { excludeStrict: probeSpec.excludeStrict, limit: 1, dropJobFunction: probeSpec.dropJobFunction }),
           probeCap,
