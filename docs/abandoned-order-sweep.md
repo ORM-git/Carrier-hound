@@ -136,3 +136,9 @@ the component source contains no "a duplicate is refundable", so the promise can
   where a human should look at them.
 - Nothing here reconciles settlement: a payment the provider has and our DB never recorded is still invisible to
   this sweep (see `docs/payment-reconciliation.md`).
+
+## Auto-renew checkouts (30 Dec 2026)
+
+An auto-renew checkout stores a Razorpay subscription id (`sub_`), so it is asked for at `/v1/subscriptions/{id}`. Its row
+is retired only when the provider says the mandate is `expired` or `cancelled` and `paid_count` is 0. A mandate that is
+still `created` can still be paid and stays (`MANDATE_STILL_PAYABLE`). The sweep never cancels a mandate.
