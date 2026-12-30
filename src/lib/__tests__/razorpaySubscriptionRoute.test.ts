@@ -1487,6 +1487,9 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     // subscription that does not charge what the buyer was shown has to be cancelled here.
     const db = createMockSupabase(undefined, { offer: offerRow(40) });
     const cancels: string[] = [];
+    // What the route actually asked Razorpay to create. Without this the cell would only know that SOMETHING was
+    // cancelled; with it, the refusal is tied to the plan the buyer was shown.
+    const requestedPlans: string[] = [];
     fetchSpy.mockImplementation(async (url: any, init: any) => {
       const u = String(url);
       if (u.includes("/plans/")) {
@@ -1497,6 +1500,7 @@ describe("A claimed wheel offer picks the discounted plan", () => {
         return new Response(JSON.stringify({ id: "sub_wrong", status: "cancelled" }), { status: 200 });
       }
       const payload = JSON.parse(init.body);
+      requestedPlans.push(payload.plan_id);
       // A subscription created against the full-price plan, whatever we asked for.
       return new Response(JSON.stringify({ id: "sub_wrong", plan_id: "plan_monthly_rzp_499", status: "created" }), {
         status: 200,
@@ -1507,6 +1511,7 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     expect(res.status).toBe(502);
     expect((await res.json()).code).toBe("SUBSCRIPTION_PLAN_MISMATCH");
     expect(cancels).toHaveLength(1);
+    expect(requestedPlans).toEqual(["plan_UIHIrbNguJI3pj"]);
     expect(db._getOrders()).toHaveLength(0);
   });
 
