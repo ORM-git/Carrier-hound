@@ -107,7 +107,7 @@ async function main() {
     "company career pages",
     "Current prices are shown on the",
     "Pricing page",
-    "Weekly, Monthly and Quarterly plans are prepaid for a fixed period and do not renew automatically",
+    "All three plans renew automatically",
     "Add-on packs:",
     "expire together with the subscription",
     "Razorpay",
@@ -146,11 +146,21 @@ async function main() {
     const text = html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
     assert.ok(!text.includes("₹399") && !text.includes("2,199"), `${route} must NOT contain old weekly ₹399 or old quarterly ₹2,199`);
     assert.ok(!/first[\s-]+month/i.test(text), `${route} must NOT contain "first month" pricing copy`);
-    assert.ok(!/auto[\s-]?renew/i.test(text), `${route} must NOT promise auto-renew: the product has no recurring billing`);
+    // All three plans renew (owner, 30 Dec 2026). The pages state each plan's renewal with its own cap, and the
+    // "prepaid, does not renew" sentence that used to be the whole story must be gone - so a half-migration cannot
+    // leave one plan renewing in the copy and another described as one-time.
+    for (const renewal of [
+      /499[^.]{0,40}every week[^.]{0,40}52 cycles/i,
+      /799[^.]{0,40}every month[^.]{0,40}12 cycles/i,
+      /1,799[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i,
+    ]) {
+      assert.ok(renewal.test(text), `${route} must state the renewal ${renewal} (price, period and cap)`);
+    }
+    assert.ok(!/do not renew automatically/i.test(text), `${route} must no longer say any plan does not renew`);
     assert.ok(text.includes("799"), `${route} must mention flat 799 price`);
     assert.ok(/cancel/i.test(text), `${route} must explain how to cancel`);
     assert.ok(!/reminder/i.test(text), `${route} must NOT promise email renewal reminders without a real sender`);
-    console.log(`  [PASS-LOCAL] ${route} has no old 399/2,199, no "first month", renders 799 one-time pricing, no auto-renew promise, and excludes false reminders`);
+    console.log(`  [PASS-LOCAL] ${route} has no old 399/2,199, no "first month", renders 799 one-time pricing, all three renewals stated, and excludes false reminders`);
   }
 
   // Plan prices are final and rendered from the central config (PREPAID_PRICE_SUMMARY in src/config/plans.ts).
@@ -224,9 +234,8 @@ async function main() {
   console.log("\n5. Verifying /refund-policy key phrases...");
   const refundPhrases = [
     "Cancellation &amp; Refund Policy",
-    "prepaid fixed-duration plans and add-on packs",
+    "subscription plans that renew automatically for a fixed number of cycles",
     "all sales are final",
-    "no recurring charges",
     "when offered, are valid for 60 days from purchase",
     "duplicate or failed-but-debited payment",
     "5-7 business days",

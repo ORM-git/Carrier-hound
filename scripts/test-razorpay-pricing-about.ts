@@ -157,6 +157,11 @@ async function runTests() {
   const pricingSrc = fs.readFileSync(path.join(rootDir, "src/app/pricing/page.tsx"), "utf-8");
   const pricingHtml = renderWithPathname(React.createElement(PricingPage), "/pricing");
   const pricingText = stripTags(pricingHtml);
+  const RENEWAL_CARD_LINE: Record<string, string> = {
+    weekly: "Auto-renews weekly",
+    monthly: "Auto-renews monthly",
+    quarterly: "Auto-renews every 3 months",
+  };
 
   // Every configured paid plan name, INR price, and quota subLine
   for (const plan of PLANS) {
@@ -165,9 +170,12 @@ async function runTests() {
       pricingText.includes(formatPriceINR(plan.price)),
       `/pricing must display configured INR price '${formatPriceINR(plan.price)}' for ${plan.name}`
     );
+    // All three cards state their renewal (owner, 30 Dec 2026), each in its own period's words, so no card can go
+    // back to describing a plan as one-time while the FAQ says it renews.
+    const durationLine = RENEWAL_CARD_LINE[plan.id] ?? `${PLAN_PRICING[plan.id].duration_days} days access`;
     assert.ok(
-      pricingText.includes(`${PLAN_PRICING[plan.id].duration_days} days access`),
-      `/pricing must display the ${PLAN_PRICING[plan.id].duration_days}-day duration for ${plan.name}`
+      pricingText.includes(durationLine),
+      `/pricing must display '${durationLine}' for ${plan.name}`
     );
   }
   // Job-listing only: no Free strip, AI quota summary or usage "sets"
@@ -256,9 +264,12 @@ async function runTests() {
     "/terms-and-conditions must state that add-on packs expire together with the subscription"
   );
   assert.ok(
-    termsText.includes("plans are prepaid for a fixed period and do not renew automatically"),
-    "/terms-and-conditions must state that plans are prepaid for a fixed period and do not renew automatically"
+    /all three plans renew automatically/i.test(termsText),
+    "/terms-and-conditions must state that all three plans renew automatically (owner, 30 Dec 2026)"
   );
+  for (const clause of [/499[^.]{0,40}every week[^.]{0,40}52 cycles/i, /799[^.]{0,40}every month[^.]{0,40}12 cycles/i, /1,799[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i]) {
+    assert.ok(clause.test(termsText), `/terms-and-conditions must state the renewal ${clause}`);
+  }
   assert.ok(
     privacyText.includes("Privacy Policy"),
     "/privacy-policy must render cleanly"

@@ -332,22 +332,30 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     expect(window.location.href).toBe("/login?returnTo=%2Fpricing");
   });
 
-  it("renders exact 'prepaid, no auto-renew' text when AUTORENEW is off", async () => {
+  // 30 Dec 2026: the policy pages and the Monthly card now state the auto-renewal unconditionally, because Razorpay
+  // reviews the live pages and gated copy would show them the prepaid-only page they objected to. What the flag still
+  // controls is whether the product can honour it - the checkout and the consent box - not whether the page says it.
+  it("states all three renewals when AUTORENEW is off", async () => {
     process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
 
     await mountPage();
 
     const textContent = container?.textContent || "";
-    expect(textContent).toContain(
-      `Plans are prepaid for a fixed duration and do not auto-renew. (Weekly: ${inr(PLAN_PRICING.weekly.price_inr)} for 7 days, Monthly: ${inr(PLAN_PRICING.monthly.price_inr)} for 30 days, Quarterly: ${inr(PLAN_PRICING.quarterly.price_inr)} for 90 days). Access ends automatically when the plan period expires.`
-    );
-    expect(textContent).toContain("7 days access");
-    expect(textContent).toContain("30 days access");
-    expect(textContent).toContain("90 days access");
+    // 30 Dec 2026: all three plans renew, and the page says so in both flag states - the flag governs what the
+    // product can do (checkout, consent), not what the page says. Every card states its own period, so a card cannot
+    // go back to describing a plan as one-time while the FAQ says it renews.
+    expect(textContent).toContain("Auto-renews weekly");
+    expect(textContent).toContain("Auto-renews monthly");
+    expect(textContent).toContain("Auto-renews every 3 months");
+    expect(textContent).toContain(`Yes. Weekly renews at ${inr(PLAN_PRICING.weekly.price_inr)} every week, up to 52 cycles`);
+    expect(textContent).toContain(`Monthly at ${inr(PLAN_PRICING.monthly.price_inr)} every month, up to 12 cycles`);
+    expect(textContent).toContain(`Quarterly at ${inr(PLAN_PRICING.quarterly.price_inr)} every 3 months, up to 4 cycles`);
+    expect(textContent).not.toContain("days access");
+    expect(textContent).not.toContain("do not renew automatically");
   });
 
-  it("renders auto-renew copy for monthly and prepaid copy for weekly/quarterly when AUTORENEW is on", async () => {
+  it("renders the same three renewals when AUTORENEW is on", async () => {
     process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
 
@@ -358,9 +366,9 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     expect(textContent).toContain(inr(PLAN_PRICING.weekly.price_inr));
     expect(textContent).toContain(inr(PLAN_PRICING.monthly.price_inr));
     expect(textContent).toContain(inr(PLAN_PRICING.quarterly.price_inr));
-    expect(textContent).toContain("7 days access");
+    expect(textContent).toContain("Auto-renews weekly");
     expect(textContent).toContain("Auto-renews monthly");
-    expect(textContent).toContain("90 days access");
+    expect(textContent).toContain("Auto-renews every 3 months");
   });
 
   /* Money and consent, 20 Dec. The monthly button renders disabled without consent, and React drops clicks on a

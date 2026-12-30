@@ -55,30 +55,6 @@
     },
     "why": "Link label to the refund policy page, which exists at this path."
   },
-  "/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.": {
-    "backedBy": {
-      "kind": "policy",
-      "path": "src/app/terms-and-conditions/page.tsx",
-      "phrase": "prepaid"
-    },
-    "why": "The terms page states the plans are prepaid for a fixed duration, which is the fact this line restates."
-  },
-  "No. Plans are prepaid for a fixed duration and do not auto-renew. You pay once (": {
-    "backedBy": {
-      "kind": "policy",
-      "path": "src/app/terms-and-conditions/page.tsx",
-      "phrase": "prepaid"
-    },
-    "why": "Same terms statement, answering the FAQ question directly."
-  },
-  ") and access ends when the period is over unless you choose to buy again.": {
-    "backedBy": {
-      "kind": "policy",
-      "path": "src/app/terms-and-conditions/page.tsx",
-      "phrase": "prepaid"
-    },
-    "why": "Same terms statement, answering the FAQ question directly."
-  },
   "All sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded. See the": {
     "backedBy": {
       "kind": "policy",
@@ -102,21 +78,5 @@
       "phrase": "AUTORENEW_DISABLED"
     },
     "why": "Renders only when the auto-renew flag is on. While it is off the route answers 503 AUTORENEW_DISABLED, and the terms page would have to change before the flag could be turned on."
-  },
-  "Monthly plan auto-renews at flat ${...}/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration.": {
-    "backedBy": {
-      "kind": "route",
-      "path": "src/app/api/billing/razorpay/subscription/route.ts",
-      "phrase": "AUTORENEW_DISABLED"
-    },
-    "why": "The flag-on branch of a paragraph that is hidden in the DOM; the same AUTORENEW_DISABLED guard applies."
-  },
-  "Plans are prepaid for a fixed duration and do not auto-renew. (${...}). Access ends automatically when the plan period expires.": {
-    "backedBy": {
-      "kind": "policy",
-      "path": "src/app/terms-and-conditions/page.tsx",
-      "phrase": "prepaid"
-    },
-    "why": "The flag-off branch, which is the one that ships: prepaid, no auto-renew, which the terms page states."
   }
 }
