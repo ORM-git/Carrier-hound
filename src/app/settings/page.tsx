@@ -12,7 +12,7 @@ import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
 import { workModelsFromLegacy } from "@/lib/preferences/feedConstraints";
 import { defaultSalaryCurrency } from "@/lib/preferences/currencyFromCountry";
 import { readUserSubscription, cancelAutoRenewSubscription } from "@/lib/billing/subscription";
-import { PLAN_PRICING } from "@/config/plans";
+import { renewalTermsFor } from "@/lib/billing/renewalTerms";
 import BillingAccessSummary from "@/components/billing/BillingAccessSummary";
 import { UserSubscription } from "@/lib/billing/types";
 import { getCandidateProfile, deleteCandidateProfile } from "@/lib/resume/storage";
@@ -438,17 +438,13 @@ function SettingsPageInner() {
 
   /* Recurring-plan facts, read from the subscription rather than assumed (24 Dec). The renew block used to say
      "₹799/month" and "renews monthly for up to 12 cycles" for every recurring plan, so a weekly or quarterly
-     reader was told the wrong price and the wrong cycle on the only screen where they can cancel. The mandate
-     check is the `sub_` prefix, the same rule the cancel endpoint enforces; a reader whose renewal is failing sits
-     in `in_grace_period`, which is not `active`, and used to lose the cancel control exactly when they needed it. */
+     reader was told the wrong price and the wrong cycle on the only screen where they can cancel. The price and the
+     cycle come from the amount on the row (30 Dec): the plan code alone cannot tell a wheel buyer's ₹479 every 30 days
+     from ₹799 every month. The mandate check is the `sub_` prefix, the same rule the cancel endpoint enforces; a
+     reader whose renewal is failing sits in `in_grace_period`, which is not `active`, and used to lose the cancel
+     control exactly when they needed it. */
   const hasRecurringMandate = Boolean(subscription?.subscriptionId?.startsWith("sub_"));
-  const recurringPlanCode =
-    subscription?.planId === "weekly" || subscription?.planId === "quarterly" || subscription?.planId === "monthly"
-      ? subscription.planId
-      : null;
-  const recurringPlan = recurringPlanCode ? PLAN_PRICING[recurringPlanCode] : null;
-  const recurringCycle = recurringPlanCode === "weekly" ? "week" : recurringPlanCode === "quarterly" ? "quarter" : "month";
-  const recurringMaxCycles = recurringPlanCode === "weekly" ? 52 : recurringPlanCode === "quarterly" ? 4 : 12;
+  const renewal = renewalTermsFor(subscription);
   const canCancelAutoRenew =
     hasRecurringMandate &&
     (subscription?.status === "active" ||
@@ -833,11 +829,11 @@ function SettingsPageInner() {
                         <div>
                           <span className="text-slate-600 block">
                             Auto-renews on: <strong>{formatDate(subscription.currentPeriodEnd)}</strong>
-                            {recurringPlan ? ` (₹${recurringPlan.price_inr}/${recurringCycle})` : ""}
+                            {renewal?.price ? ` (${renewal.price} ${renewal.cadence})` : ""}
                           </span>
                           <span className="text-slate-400 text-[11px]">
-                            Renews every {recurringCycle} for up to {recurringMaxCycles} cycles unless cancelled. Cancel
-                            anytime before your renewal date.
+                            {renewal ? `Renews ${renewal.cadence} for up to ${renewal.maxCycles} cycles unless cancelled. ` : ""}
+                            Cancel anytime before your renewal date.
                           </span>
                         </div>
                         <button
