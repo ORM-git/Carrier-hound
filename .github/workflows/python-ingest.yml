@@ -195,7 +195,13 @@ jobs:
     # job. Every other path leaves classify_since empty, so this condition is true there and nothing else changes.
     if: ${{ needs.plan.outputs.skip != 'true' && !inputs.classify_since }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # 180, not 90 (25 Dec 2026): the night fire hands the Workday cohort run_budget=9000s - 150 minutes - and the two
+    # cohorts run sequentially in this same job, so the clock has to clear the Workday budget AND the other cohort.
+    # Measured, not assumed: the non-workday cohort took 20 minutes on run 51653273539 (19:31:42 to 19:51:51), so
+    # 150 + 20 = 170, plus margin for the pre-flight and the summary, is 180. A 90-minute cap killed the job before the
+    # workday-sources.json (the per-board cooldown) and deferral-streak.json were written, so a kill there loses both.
+    # The budget must be what ends a run; the clock must never be.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 1
