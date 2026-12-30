@@ -35,6 +35,13 @@ import PricingOffer from "@/components/billing/PricingOffer";
 
 const reducedMotion = { matches: true, media: "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false };
 
+/** The card's own line element - the one that carries the period sentence - not the page header that carries a copy of
+ *  the same words. An assertion on `card.textContent` alone can be satisfied by the hidden header sentence. */
+const cardLineText = (card: Element): string =>
+  Array.from(card.querySelectorAll("p"))
+    .map((p) => (p.textContent || "").trim())
+    .find((t) => t.startsWith("One-time payment") || t.startsWith("Auto-renews")) || "";
+
 describe("pricing offer + mobile per-day design", () => {
   let root: Root | null = null;
   let container: HTMLElement;
@@ -566,10 +573,13 @@ describe("pricing offer + mobile per-day design", () => {
     // period. The discount and the one-time price stay exactly as they were.
     expect(card.textContent).not.toContain("then ₹");
     // 30 Dec 2026: the discounted reader is told the period in days and that it does not renew. The full-price card
-    // still says "Auto-renews ..." and the cell below pins that, so neither state can drift alone.
+    // still says "Auto-renews ...", pinned in pricing-autorenew.test.tsx ("states all three renewals when AUTORENEW
+    // is off/on") and per card in pricing-mobile-expanded.test.tsx, so neither state can drift alone.
     expect(card.textContent).toContain(" for 30 days");
     expect(card.textContent).not.toContain("first month");
-    expect(card.textContent).toContain("One-time payment, 30 days of access");
+    // Scoped to the card's own line element: the same sentence also exists in the page header, and an assertion on the
+    // card's textContent would pass on whichever of the two happened to render.
+    expect(cardLineText(card)).toContain("One-time payment, 30 days of access");
     expect(card.textContent).toContain("₹479");
     expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
@@ -588,7 +598,7 @@ describe("pricing offer + mobile per-day design", () => {
     const weekly = container.querySelector('[data-plan-card="weekly"]')!;
     expect(weekly.textContent).toContain(" for 7 days");
     expect(weekly.textContent).not.toContain("first week");
-    expect(weekly.textContent).toContain("One-time payment, 7 days of access");
+    expect(cardLineText(weekly)).toContain("One-time payment, 7 days of access");
     expect(weekly.textContent).toContain("40% off applied");
     expect(weekly.textContent).not.toContain("then ₹");
     expect(weekly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Weekly · ₹299");
@@ -598,7 +608,7 @@ describe("pricing offer + mobile per-day design", () => {
     const quarterly = container.querySelector('[data-plan-card="quarterly"]')!;
     expect(quarterly.textContent).toContain(" for 90 days");
     expect(quarterly.textContent).not.toContain("first 3 months");
-    expect(quarterly.textContent).toContain("One-time payment, 90 days of access");
+    expect(cardLineText(quarterly)).toContain("One-time payment, 90 days of access");
     expect(quarterly.textContent).not.toContain("then ₹");
     expect(quarterly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Quarterly · ₹1,079");
 
@@ -1286,6 +1296,24 @@ describe("signed-in offer (server API)", () => {
     await act(async () => buy().click());
     expect(mockOpenSubscription).not.toHaveBeenCalled();
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
+  });
+
+  /* 30 Dec 2026: this suffix renders only when the flag is ON and an offer is applied, and every other cell in this
+     file runs with the flag off - so deleting it, inverting it, or making it say "renews" left the whole suite green.
+     One cell, flag on for this test only, on the surface the discounted buyer actually reads. */
+  it("a discounted card with auto-renew on says the order is one-time and does not renew", async () => {
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    const card = container.querySelector('[data-plan-card="monthly"]')!;
+    expect(card.textContent).toContain("40% off applied");
+    expect(card.textContent).toContain(" \u00B7 one-time payment, does not renew");
+    expect(card.textContent).not.toContain("then ₹");
+    expect(card.textContent).not.toContain("renews at");
   });
 
   it("a 409 offer rejection at order creation clears the offer state and hides the bar", async () => {
