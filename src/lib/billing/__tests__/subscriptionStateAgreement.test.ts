@@ -66,7 +66,15 @@ describe("one row, two readings: the app gate and plan eligibility agree", () =>
       const appGateSaysPro = ownsPlanNow(row, NOW);
       const eligibility = await getOwnedPlan(clientWith(row) as any, "user-1", NOW);
 
-      // The eligibility route must never answer "cannot read" for a row the app gate calls Pro, and vice versa.
+      // A row that cannot be read fails closed, and both sides say "broken" rather than one of them saying "free".
+      const broken = readSubscriptionState(row, NOW).state === "broken";
+      if (broken) {
+        expect(appGateSaysPro).toBe(false);
+        expect(eligibility.ok).toBe(false);
+        expect(!eligibility.ok && eligibility.broken).toBe(true);
+        return;
+      }
+      // Otherwise the route must never answer "cannot read" for a row the app gate calls Pro, and vice versa.
       expect(eligibility.ok).toBe(true);
       const eligibilitySaysOwned = eligibility.ok && eligibility.plan !== null;
       expect(eligibilitySaysOwned).toBe(appGateSaysPro);
@@ -95,7 +103,9 @@ describe("the rows that made the two disagree", () => {
 
     // Fail closed: nothing is sold, and the answer is not "you own nothing" either - the route says it could not check.
     const eligibility = await getOwnedPlan(clientWith(row) as any, "user-1", NOW);
-    expect(eligibility).toEqual({ ok: false });
+    expect(eligibility.ok).toBe(false);
+    expect(!eligibility.ok && eligibility.broken).toBe(true);
+    expect(!eligibility.ok && eligibility.reason).toBe("no-period-end");
   });
 
   it("an expired period is not owned on either side", async () => {

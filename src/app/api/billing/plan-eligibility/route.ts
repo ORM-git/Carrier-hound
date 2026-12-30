@@ -78,6 +78,12 @@ export async function GET(req: Request) {
 
     const owned = await getOwnedPlan(supabaseAdmin, user.id);
     if (!owned.ok) {
+      if (owned.broken) {
+        // A subscription row that exists and cannot be read. Reported as an incident so someone sees it without
+        // grepping a log - with no user id: the message names the classification and the reason, and the user id stays
+        // in the server log line above it.
+        reportRequestErrorToSentry(req, new Error(`subscription row cannot be read: ${owned.reason ?? "unknown"}`));
+      }
       log.error("plan lookup failed");
       return fail(503, "PLAN_CHECK_UNAVAILABLE", "Could not verify your current plan");
     }
