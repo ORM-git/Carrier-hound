@@ -64,7 +64,6 @@ export const PROTECTED_ROUTES: readonly string[] = [
  * read, so a finished account is remembered here for a day instead of being re-checked on every
  * load. Only "completed" is ever cached; an incomplete or unknown answer is never written.
  */
-export const ONBOARDING_DONE_COOKIE = "cm_onb_done";
 
 /** True when the request carries a Supabase auth cookie at all. Guests carry none, so they skip the gate. */
 function hasSupabaseAuthCookie(request: NextRequest): boolean {
@@ -911,7 +910,7 @@ async function middlewareImpl(request: NextRequest) {
   // to onboarding instead of being shown a feed. "unknown" (a read that failed) falls through and
   // serves the page: the owner's rule is fail open, never a 503, and a database blip must not
   // bounce finished accounts to onboarding.
-  if (pathname === "/jobs" && hasSupabaseAuthCookie(request) && request.cookies.get(ONBOARDING_DONE_COOKIE)?.value !== "1") {
+  if (pathname === "/jobs" && hasSupabaseAuthCookie(request)) {
     const { hasValidSession, signedOutNonAllowedUser, response, userId } = await verifyAuthenticatedRequest(request);
     if (hasValidSession && !signedOutNonAllowedUser && userId) {
       const adminClient = getAdminSupabaseClient();
@@ -930,7 +929,6 @@ async function middlewareImpl(request: NextRequest) {
           // So the unpaid branch splits on the category cookie and nothing else: with one, the page is served and the
           // marker below tells it to open the demo window; without one, the reader goes to the demo's own category step
           // (the page at /demo in its "category" phase) carrying /jobs as where to continue. The paid branch, the
-          // completed branch, the "unknown" fall-through and the ONBOARDING_DONE_COOKIE write below are untouched.
           if (paidGate === "unpaid") {
             const pickedCategory = adoptedCategory(
               request.cookies.get(DEMO_CATEGORY_COOKIE)?.value,
@@ -1017,16 +1015,6 @@ async function middlewareImpl(request: NextRequest) {
               for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
               return toCategoryStep;
             }
-            // Only a verified answer is cached. The cookie skips this whole gate for a day, so caching one whose resume
-            // read failed would let that failure stand for 24 hours; a reader is never blocked by the miss, they just
-            // get the gate asked again on the next load.
-            response.cookies.set(ONBOARDING_DONE_COOKIE, "1", {
-              path: "/",
-              maxAge: 60 * 60 * 24,
-              sameSite: "lax",
-              httpOnly: true,
-              secure: true,
-            });
           }
         }
         return response;
@@ -1273,19 +1261,6 @@ export async function middleware(request: NextRequest) {
      own this browser: a request with no session at all (sign-out, an expired session, an abandoned tab) and the sign-in
      doors themselves, which is where a second account begins. The account's saved state stays the truth: whenever the
      cookie is absent the gate reads the account again, so a lost cookie costs a read and never a skipped check. */
-  const noSession = !hasSupabaseAuthCookie(request);
-  const entryPath = request.nextUrl.pathname;
-  const atSignInDoor = entryPath === "/login" || entryPath === "/signup";
-  if ((noSession || atSignInDoor) && request.cookies.get(ONBOARDING_DONE_COOKIE)) {
-    response.cookies.set(ONBOARDING_DONE_COOKIE, "", {
-      path: "/",
-      maxAge: 0,
-      sameSite: "lax",
-      httpOnly: true,
-      secure: true,
-    });
-  }
-
   // Propagate x-request-id to downstream route handlers using Next's supported
   // NextResponse.next({ request: { headers } }) mechanism without constructing
   // `new NextRequest(request, ...)` (which consumes non-GET bodies in Cloudflare Workers
