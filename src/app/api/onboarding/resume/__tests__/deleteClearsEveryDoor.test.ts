@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   deleted: [] as string[],
   removed: [] as string[],
+  prefsUpdates: [] as any[],
 }));
 
 vi.mock("@/lib/ai/serviceHandler", () => ({
@@ -37,6 +38,10 @@ function client() {
       delete: () => {
         state.deleted.push(table);
         state.tables[table] = [];
+        return chain;
+      },
+      update: (patch: any) => {
+        if (table === "user_preferences") state.prefsUpdates.push(patch);
         return chain;
       },
       then: (resolve: any) => resolve({ data: (state.tables[table] || []), error: null }),
@@ -67,6 +72,7 @@ beforeAll(async () => {
 beforeEach(() => {
   state.deleted = [];
   state.removed = [];
+  state.prefsUpdates = [];
   state.tables = {
     onboarding_resume_uploads: [{ storage_path: "u-1/resume.pdf" }],
     onboarding_resume_profiles: [{ parse_status: "parsed", source_storage_path: "u-1/resume.pdf", profile: { skills: ["go"], jobTitles: ["Backend Engineer"] } }],
@@ -81,6 +87,14 @@ describe("a resume delete closes every door the ranking read opens", () => {
     expect(res.status).toBe(200);
     expect(state.deleted).toEqual(expect.arrayContaining(["onboarding_resume_uploads", "onboarding_resume_profiles", "candidate_profiles"]));
     expect(state.removed).toContain("u-1/resume.pdf");
+  });
+
+  it("records that the reader removed it, so the gate does not read this as an incomplete account", async () => {
+    // Without this the three resume stores are empty and a completed account is sent back to onboarding step 2: the
+    // delete would lock a paying reader out of the feed instead of leaving them with an unpersonalised one.
+    await DELETE(new Request("https://x.test/api/onboarding/resume", { method: "DELETE", headers: { Authorization: "Bearer tok" } }));
+    expect(state.prefsUpdates, "the dismissal was not recorded").toHaveLength(1);
+    expect(state.prefsUpdates[0].resume_dismissed_at).toEqual(expect.any(String));
   });
 
   it("and a cold read afterwards finds no resume signals at all", async () => {

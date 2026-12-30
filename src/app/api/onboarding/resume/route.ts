@@ -180,6 +180,23 @@ export async function DELETE(req: Request) {
     return json({ error: "Could not delete the resume profile", code: "RESUME_CANDIDATE_PROFILE_DELETE_FAILED" }, 500);
   }
 
+  // 4. Record that the reader removed it on purpose (30 Dec 2026). Without this the gate's three doors are all empty
+  // and the middleware sends a completed account to /onboarding?step=2&requireResume=1 - a deliberate delete read as an
+  // incomplete account, which locks a paying reader out of the feed instead of leaving them with an unpersonalised one.
+  // Behind a capability probe: the column is a staged migration, so a deploy that lands first records nothing here and
+  // behaves exactly as it does today, and the delete itself never fails because of it.
+  const { error: dismissError } = await supabaseAdmin
+    .from("user_preferences")
+    .update({ resume_dismissed_at: new Date().toISOString() })
+    .eq("user_id", userId);
+  if (dismissError) {
+    log.warn("Resume dismissal not recorded; the feed gate will read this account as having no resume", {
+      userId,
+      code: dismissError.code,
+      error: dismissError.message,
+    });
+  }
+
   log.info("Resume deleted", { userId, document: Boolean(storagePath) });
   return json({ deleted: true, document: Boolean(storagePath) });
 }
