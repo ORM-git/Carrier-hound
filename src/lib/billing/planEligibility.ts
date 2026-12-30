@@ -10,6 +10,9 @@
 
 import { mapPlanIdToCode, type PlanCode } from "@/lib/billing/quota";
 import { ownedPlanFromRow } from "@/lib/billing/subscriptionState";
+import { createLogger } from "@/lib/observability/logger";
+
+const log = createLogger({ context: { module: "billing/planEligibility" } });
 
 export const PLAN_RANK: Record<PlanCode, number> = { weekly: 1, monthly: 2, quarterly: 3 };
 export const PLAN_CODES: PlanCode[] = ["weekly", "monthly", "quarterly"];
@@ -48,7 +51,7 @@ export async function getOwnedPlan(supabaseAdmin: any, userId: string, now: Date
     if (reading.broken) {
       // Not a live plan, and not "owns nothing" either. Fail closed - nothing is sold - and say why, so the row is found
       // as a data fault instead of being read as a free account that can be sold the plan it already paid for.
-      console.warn(`[PlanEligibility] subscription row for user ${userId} cannot be read: ${reading.reason}`);
+      log.warn("Subscription row cannot be read", { userId, reason: reading.reason });
       return { ok: false, broken: true, reason: reading.reason };
     }
     if (!reading.owned) return { ok: true, plan: null };

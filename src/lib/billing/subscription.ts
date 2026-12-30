@@ -267,7 +267,7 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
             if (reading.state === "broken") {
               // A provider subscription with no readable period. Not Pro, and not a free account either: it is a data
               // fault, and it says so here rather than being resolved in whichever direction this caller prefers.
-              console.warn(`[Subscription] subscription row cannot be read: ${reading.reason}`);
+              log.warn("Subscription row cannot be read", { reason: reading.reason });
             }
 
             if (reading.state === "live") {
