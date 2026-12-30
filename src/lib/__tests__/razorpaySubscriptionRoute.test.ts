@@ -463,6 +463,66 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
       expect(orders[0].metadata?.consent?.version).toBe("2026-11-autorenew-v1");
     });
 
+    /* The unset case (30 Dec 2026): `offer_id` must be ABSENT from the create body, not present as an empty string.
+       A refactor to an unconditional `offer_id: ""` would ship a field Razorpay has to reject, and nothing else in
+       the suite would notice. The companion cell below sets the variable, so this one cannot be satisfied by
+       deleting the feature. */
+    const createPayloadWithOfferEnv = async () => {
+      let payload: any = null;
+      fetchSpy.mockImplementation(async (url: any, init: any) => {
+        if (String(url).includes("/plans/")) {
+          return new Response(JSON.stringify(validPlanResponse), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        payload = JSON.parse(init.body);
+        return new Response(JSON.stringify({ id: "sub_offer_probe", entity: "subscription", status: "created" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+      const req = new Request("http://localhost:3000/api/billing/razorpay/subscription", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer valid-token" },
+        body: JSON.stringify({ planCode: "monthly", consent: validConsent }),
+      });
+      (req as any).__testDeps = {
+        getSupabaseAdmin: () => createMockSupabase(),
+        verifyUserNotBanned: async () => ({ isBlocked: false }),
+        fetchFn: fetchSpy,
+      };
+      const res = await nextSubscriptionPOST(req);
+      return { status: res.status, payload };
+    };
+
+    it("omits offer_id entirely when RAZORPAY_AUTORENEW_OFFER_ID is unset", async () => {
+      const previous = process.env.RAZORPAY_AUTORENEW_OFFER_ID;
+      delete process.env.RAZORPAY_AUTORENEW_OFFER_ID;
+      try {
+        const { status, payload } = await createPayloadWithOfferEnv();
+        expect(status).toBe(200);
+        expect(payload).not.toBeNull();
+        expect("offer_id" in payload).toBe(false);
+      } finally {
+        if (previous === undefined) delete process.env.RAZORPAY_AUTORENEW_OFFER_ID;
+        else process.env.RAZORPAY_AUTORENEW_OFFER_ID = previous;
+      }
+    });
+
+    it("sends offer_id when RAZORPAY_AUTORENEW_OFFER_ID is set", async () => {
+      const previous = process.env.RAZORPAY_AUTORENEW_OFFER_ID;
+      process.env.RAZORPAY_AUTORENEW_OFFER_ID = "offer_probe_1";
+      try {
+        const { status, payload } = await createPayloadWithOfferEnv();
+        expect(status).toBe(200);
+        expect(payload?.offer_id).toBe("offer_probe_1");
+      } finally {
+        if (previous === undefined) delete process.env.RAZORPAY_AUTORENEW_OFFER_ID;
+        else process.env.RAZORPAY_AUTORENEW_OFFER_ID = previous;
+      }
+    });
+
     it("creates flat Rs 799 subscription identically on Netlify function handler", async () => {
       fetchSpy.mockImplementation(async (url: any, init: any) => {
         const urlStr = String(url);
