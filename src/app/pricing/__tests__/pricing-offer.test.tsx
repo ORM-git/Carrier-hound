@@ -1145,12 +1145,17 @@ describe("signed-in offer (server API)", () => {
     expect(mockFetch.mock.calls.filter((c: any[]) => c[1]?.method === "POST")).toHaveLength(0);
   });
 
-  /* Owner, 30 Dec 2026: auto-renew launches at full price first, so a discounted buyer keeps the one-time order on every
-     plan, flag on or not. The subscription path carries no discount: sending an offer holder there shows the discounted
-     price and charges the full one. */
-  it.each(["weekly", "monthly", "quarterly"])(
-    "buy %s with an active offer is a one-time order carrying offerId, with no consent box, when auto-renew is on",
-    async (plan) => {
+  /* Owner, 30 Dec 2026: "no one-time, from the start it is a subscription". A wheel buyer subscribes to the
+     discounted plan, so an active offer takes the SUBSCRIPTION path, the consent box is shown, and the request carries
+     both the offer id and the amount the page shows. That amount is the plan's fixed discounted price - 299 / 499 /
+     1,079 - not 40% arithmetic, which is what makes the page and the charge the same number. */
+  it.each([
+    ["weekly", 29900],
+    ["monthly", 47900],
+    ["quarterly", 107900],
+  ])(
+    "buy %s with an active offer is a subscription carrying the offer and the amount the page shows",
+    async (plan, recurringPaise) => {
       mockHandleProCheckout.mockClear();
       mockOpenSubscription.mockClear();
       process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
@@ -1162,17 +1167,26 @@ describe("signed-in offer (server API)", () => {
       });
       const card = container.querySelector(`[data-plan-card="${plan}"]`)!;
       expect(card.textContent).toContain("40% off applied");
-      expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).toBeNull();
+      // The price on the card is the discounted plan's, in whole rupees.
+      expect(card.textContent).toContain(new Intl.NumberFormat("en-IN").format(recurringPaise / 100));
+      // A subscription needs the authorisation box, and the box is on screen for an offer holder now.
+      const box = card.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"]');
+      expect(box).not.toBeNull();
+      await act(async () => box!.click());
       await act(async () => {
         card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
         await Promise.resolve();
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(mockOpenSubscription).not.toHaveBeenCalled();
-      expect(mockHandleProCheckout).toHaveBeenCalledTimes(1);
-      expect(mockHandleProCheckout).toHaveBeenCalledWith(
-        expect.objectContaining({ planCode: plan, offerId: "off_1", promoCode: undefined })
+      expect(mockHandleProCheckout).not.toHaveBeenCalled();
+      expect(mockOpenSubscription).toHaveBeenCalledTimes(1);
+      expect(mockOpenSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({
+          planCode: plan,
+          offerId: "off_1",
+          consent: expect.objectContaining({ recurring_paise: recurringPaise }),
+        })
       );
     }
   );
@@ -1267,8 +1281,10 @@ describe("signed-in offer (server API)", () => {
       );
     });
     expect(card.textContent).toContain("40% off applied");
-    expect(box()).toBeNull();
-    expect(buy().disabled).toBe(false);
+    // A wheel buyer subscribes now, so the box is on screen for them - and the tick made before the offer is gone.
+    expect(box()).not.toBeNull();
+    expect(box()!.checked).toBe(false);
+    expect(buy().disabled).toBe(true);
 
     await act(async () => {
       document.dispatchEvent(new CustomEvent("cm:offer-expired"));

@@ -22,10 +22,10 @@ export interface AutoRenewPlanSpec {
    */
   discountedEnvVar: string;
   /**
-   * The locked-in discounted price, in paise, that discountedEnvVar's plan must charge (owner, 30 Dec 2026):
-   * weekly 299, monthly 499, quarterly 1,079. These are his round numbers, not the wheel's arithmetic - the wheel
-   * still displays 40%, and 499 is 37.5% off 799. A Razorpay plan exists for each of them, so the amount the plan
-   * charges is the amount the buyer consents to.
+   * The locked-in discounted price, in paise, that discountedEnvVar's plan must charge (owner, 30 Dec 2026, final):
+   * weekly 299, monthly 479, quarterly 1,079 - 40% off 499 / 799 / 1,799 rounded to whole rupees, the same 40% the
+   * wheel displays. A Razorpay plan exists for each of them, so the amount the plan charges is the amount the buyer
+   * consents to, and nothing derives a price from the percentage at runtime.
    */
   discountedAmountPaise: number;
   period: "weekly" | "monthly";
@@ -49,7 +49,7 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
     planCode: "monthly",
     envVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY",
     discountedEnvVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED",
-    discountedAmountPaise: 49900,
+    discountedAmountPaise: 47900,
     period: "monthly",
     interval: 1,
     totalCount: 60,

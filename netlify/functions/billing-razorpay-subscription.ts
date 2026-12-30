@@ -510,7 +510,7 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
         };
       }
 
-      const consentRecord = {
+      const consentRecord: Record<string, any> = {
         agreed: true,
         version: consent.version.trim(),
         timestamp: new Date(consentTimestampMs).toISOString(),
@@ -558,6 +558,9 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
       }
 
       const amountInPaise = autoRenewPlan.amountPaise;
+      // The amount every renewal is charged, recorded on the consent: a consent is a statement about a price, and the
+      // Next.js route writes the same field.
+      consentRecord.recurring_paise = amountInPaise;
       const totalCount = autoRenewPlan.totalCount;
 
       // Single flight coalescing
@@ -657,6 +660,10 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
           userId: user.id,
           planCode,
           mode: keyMode,
+          // The plan this handler creates against and the amount it charges: a pending row is reused only for the
+          // same terms, and a row written here carries the plan id the Next.js route also compares.
+          razorpayPlanId: razorpayPlanId.trim(),
+          amountPaise: amountInPaise,
           gateway,
         });
         if (decision.kind === "conflict") {
@@ -721,6 +728,9 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
             metadata: {
               consent: consentRecord,
               expire_by: expireBy,
+              // Which Razorpay plan this mandate was created against, so a pending checkout is reused only for the
+              // same one. The Next.js route writes the same field.
+              razorpay_plan_id: razorpayPlanId.trim(),
             },
           });
 
@@ -740,6 +750,8 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
               planCode,
               mode: keyMode,
               orphanSubscriptionId: subscriptionData.id,
+              razorpayPlanId: razorpayPlanId.trim(),
+              amountPaise: amountInPaise,
               gateway,
             });
             if (recovered.kind === "reuse") {

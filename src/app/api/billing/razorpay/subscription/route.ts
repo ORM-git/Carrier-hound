@@ -600,11 +600,17 @@ export async function POST(req: Request) {
           returnedAmount,
         });
         const cancelled = await cancelRazorpayMandate(String(subscriptionData?.id ?? ""), gateway);
+        if (!cancelled) {
+          // The mandate could not be cancelled at Razorpay: it is not returned to the client, and the log is the
+          // record that someone may have to cancel it by hand before it can ever charge.
+          log.error("Failed to cancel a subscription that did not match the requested plan", {
+            subscriptionId: String(subscriptionData?.id ?? ""),
+          });
+        }
         return NextResponse.json(
           {
             error: "We could not start this subscription at the price shown. Nothing was charged; please try again.",
             code: "SUBSCRIPTION_PLAN_MISMATCH",
-            cancelled,
           },
           { status: 502 }
         );

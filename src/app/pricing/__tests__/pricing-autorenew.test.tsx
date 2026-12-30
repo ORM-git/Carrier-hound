@@ -375,9 +375,9 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     expect(textContent).toContain("Auto-renews weekly");
     expect(textContent).toContain("Auto-renews monthly");
     expect(textContent).toContain("Auto-renews every 3 months");
-    expect(textContent).toContain(`Yes. Weekly renews at ${inr(PLAN_PRICING.weekly.price_inr)} every week, up to 52 cycles`);
-    expect(textContent).toContain(`Monthly at ${inr(PLAN_PRICING.monthly.price_inr)} every month, up to 12 cycles`);
-    expect(textContent).toContain(`Quarterly at ${inr(PLAN_PRICING.quarterly.price_inr)} every 3 months, up to 4 cycles`);
+    expect(textContent).toContain(`Yes. Weekly renews at ${inr(PLAN_PRICING.weekly.price_inr)} every week, up to 260 cycles`);
+    expect(textContent).toContain(`Monthly at ${inr(PLAN_PRICING.monthly.price_inr)} every month, up to 60 cycles`);
+    expect(textContent).toContain(`Quarterly at ${inr(PLAN_PRICING.quarterly.price_inr)} every 3 months, up to 20 cycles`);
     expect(textContent).not.toContain("days access");
     expect(textContent).not.toContain("do not renew automatically");
   });

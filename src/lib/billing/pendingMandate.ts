@@ -25,6 +25,8 @@ export interface PendingMandateOrder {
   provider_order_id: string;
   plan_code: string | null;
   mode: string | null;
+  /** What the mandate was created to charge. The only price evidence a row written before plan ids has. */
+  amount_paise?: number | null;
   created_at?: string | null;
   metadata?: Record<string, any> | null;
 }
@@ -45,7 +47,7 @@ export const MANDATE_AUTH_WINDOW_SECONDS = 30 * 60;
 // Mandates created before expire_by was set (#670) keep the original 15-minute reuse rule
 const LEGACY_PENDING_MS = 15 * 60 * 1000;
 const CLOCK_SKEW_MS = 60 * 1000;
-const PENDING_COLUMNS = "id, provider, provider_order_id, plan_code, mode, created_at, metadata";
+const PENDING_COLUMNS = "id, provider, provider_order_id, plan_code, mode, amount_paise, created_at, metadata";
 // Razorpay subscription states in which the mandate can never charge again
 const NON_CHARGEABLE_STATES = new Set(["cancelled", "expired", "completed"]);
 // Authorised states: the mandate can charge, so it keeps the user's slot
@@ -68,6 +70,8 @@ export interface MandateRequest {
   mode: KeyMode;
   razorpayPlanId?: string | null;
   paymentMethod?: string | null;
+  /** The amount this request would charge. Used only to judge a row that predates plan ids. */
+  amountPaise?: number | null;
 }
 
 const normMethod = (v: unknown): string | null => {
@@ -82,6 +86,10 @@ const normId = (v: unknown): string | null => {
 // The terms as they were written onto the pending order when it was created.
 const storedMethod = (o: PendingMandateOrder) => normMethod(o.metadata?.payment_method);
 const storedPlanId = (o: PendingMandateOrder) => normId(o.metadata?.razorpay_plan_id);
+const normPaise = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+};
 
 /** The plan, mode and provider match: the same checkout, whatever the terms. */
 const matchesPlan = (o: PendingMandateOrder, req: MandateRequest) =>
@@ -92,8 +100,25 @@ const matchesPlan = (o: PendingMandateOrder, req: MandateRequest) =>
  * for a full-price request, nor one created for UPI for a card request. Absent on both sides is a match, which is
  * what every row written before these fields existed looks like.
  */
+/**
+ * The plan a mandate was created against. A row that states no plan id was written before the field existed, so the
+ * plan id proves nothing about it; the amount it was created to charge does. A full-price row is reused by a
+ * full-price request and refused by a discounted one, which is what keeps a pre-deploy row from being reused at a
+ * price the page did not show.
+ */
+const matchesPlanId = (o: PendingMandateOrder, req: MandateRequest) => {
+  const stored = storedPlanId(o);
+  const wanted = normId(req.razorpayPlanId);
+  if (stored === null) {
+    const storedAmount = normPaise(o.amount_paise);
+    const wantedAmount = normPaise(req.amountPaise);
+    return storedAmount === null ? wanted === null : storedAmount === wantedAmount;
+  }
+  return stored === wanted;
+};
+
 const matchesTerms = (o: PendingMandateOrder, req: MandateRequest) =>
-  storedPlanId(o) === normId(req.razorpayPlanId) && storedMethod(o) === normMethod(req.paymentMethod);
+  matchesPlanId(o, req) && storedMethod(o) === normMethod(req.paymentMethod);
 
 const matchesRequest = (o: PendingMandateOrder, req: MandateRequest) => matchesPlan(o, req) && matchesTerms(o, req);
 const conflict = (status: number, code: string, error: string): MandateDecision => ({ kind: "conflict", status, code, error });
@@ -180,10 +205,11 @@ export async function resolvePendingMandates(opts: {
   /** Optional: the Razorpay plan and method this request is asking for. Omitted, the match is unchanged. */
   razorpayPlanId?: string | null;
   paymentMethod?: string | null;
+  amountPaise?: number | null;
   gateway: GatewayOptions;
 }): Promise<MandateDecision> {
   const { supabaseAdmin, userId, planCode, mode, gateway } = opts;
-  const request: MandateRequest = { planCode, mode, paymentMethod: opts.paymentMethod, razorpayPlanId: opts.razorpayPlanId };
+  const request: MandateRequest = { planCode, mode, paymentMethod: opts.paymentMethod, razorpayPlanId: opts.razorpayPlanId, amountPaise: opts.amountPaise };
   const { data: newest, error } = await supabaseAdmin
     .from("payment_orders")
     .select(PENDING_COLUMNS)
@@ -267,7 +293,7 @@ export async function recoverFromPendingConflict(opts: {
   gateway: GatewayOptions;
 }): Promise<MandateDecision> {
   const { supabaseAdmin, userId, planCode, mode, orphanSubscriptionId, gateway } = opts;
-  const request: MandateRequest = { planCode, mode, paymentMethod: opts.paymentMethod, razorpayPlanId: opts.razorpayPlanId };
+  const request: MandateRequest = { planCode, mode, paymentMethod: opts.paymentMethod, razorpayPlanId: opts.razorpayPlanId, amountPaise: opts.amountPaise };
   // The subscription this request created is never shown to the user; cancel it so it cannot be authorised
   await cancelRazorpayMandate(orphanSubscriptionId, gateway);
 

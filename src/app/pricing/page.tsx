@@ -11,7 +11,7 @@ import {
   PLAN_PRICING,
 } from "@/config/plans";
 import { autoRenewConsentSentence, renewalCopy } from "@/config/renewalCopy";
-import type { AutoRenewPlanCode } from "@/lib/billing/autorenewPlans";
+import { AUTORENEW_PLANS, type AutoRenewPlanCode } from "@/lib/billing/autorenewPlans";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
@@ -76,8 +76,15 @@ const MOBILE_PLAN_DISPLAY: Record<string, { unit: string; billed: string; short:
   monthly: { unit: "/month", billed: "billed monthly", short: "/mo", first: "first month", renew: "/month" },
   quarterly: { unit: "/3 mo", billed: "billed every 3 months", short: "/3 mo", first: "first 3 months", renew: " every 3 months" },
 };
-// Owner's 5 Dec pricing HTML: a claimed offer takes its percent off the first period of every plan.
-const offerPriceINR = (priceInr: number, percent: number) => Math.round(priceInr * (1 - percent / 100));
+/**
+ * The price a wheel buyer pays, in whole rupees. The wheel shows "40% off" as a LABEL only; the amount comes from the
+ * plan's configured discounted price (owner, 30 Dec 2026: weekly 299, monthly 499, quarterly 1,079), so the page and
+ * the charge are the same number and nothing derives a price from the percentage.
+ */
+const discountedPriceINR = (planCode: string) => {
+  const spec = AUTORENEW_PLANS[planCode as AutoRenewPlanCode];
+  return spec ? Math.round(spec.discountedAmountPaise / 100) : 0;
+};
 const perDayINR = (priceInr: number, days: number) =>
   `\u20B9${Math.round(priceInr / days).toLocaleString("en-IN")}`;
 // Period end shown to a reader who already owns a plan. Same locale and timezone everywhere on the site.
@@ -511,16 +518,26 @@ export default function PricingPage() {
     // Routing and consent are different questions with different answers to the same inputs (30 Dec 2026): this is
     // the path, and the box above is asked only because this path is taken.
     if (usesSubscriptionPath(consentInput)) {
+      // The amount on this page is the amount the server must charge: the discounted plan's price when a wheel offer
+      // is pricing this checkout, the plan price otherwise. It travels with the consent, and the route refuses the
+      // checkout when the two disagree.
+      const shownPaise = offer
+        ? AUTORENEW_PLANS[planCode as AutoRenewPlanCode].discountedAmountPaise
+        : PLAN_PRICING[planCode as AutoRenewPlanCode].price_paise;
       const consentRecord = {
         agreed: true,
         version: "2026-11-autorenew-v1",
         timestamp: new Date().toISOString(),
+        recurring_paise: shownPaise,
       };
 
       try {
         await openRazorpaySubscription({
           planCode,
           consent: consentRecord,
+          // The claimed offer, when one is pricing this checkout: it is what makes the server subscribe to the
+          // discounted plan for this plan code.
+          offerId: offer?.offerId || undefined,
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
           onOrderCreated: () => phCapture("payment_started", { plan: planCode, mode: "subscription" }),
           onFailure: (code: string) => reportCheckoutFailure(code, planCode, "subscription"),
@@ -796,7 +813,7 @@ export default function PricingPage() {
           {paidPlansToDisplay.map((plan) => {
               const durationDays = PLAN_PRICING[plan.id].duration_days;
             const discounted = !!offer;
-            const tabPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
+            const tabPrice = discounted ? discountedPriceINR(plan.id) : plan.price;
             return (
               <label
                 key={plan.id}
@@ -941,7 +958,7 @@ export default function PricingPage() {
               {/* Mobile (<md): owner's per-day framing. The discount shown here is display only; checkout charges the configured price. */}
               {(() => {
                 const discounted = !!offer;
-                const shownPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
+                const shownPrice = discounted ? discountedPriceINR(plan.id) : plan.price;
                 return (
                   <div className={cnTokens(" mt-4 lg:mt-1", !discounted && "hidden")}>
                     <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] lg:pb-2.5 border-b border-[#E2E8F0] dark:border-slate-800">
@@ -1072,7 +1089,7 @@ export default function PricingPage() {
                     ) : planState === "lower" ? (
                       "Included in your plan"
                     ) : offer && !planUpgrade ? (
-                      `Buy ${plan.name} \u00B7 ${formatPriceINR(offerPriceINR(plan.price, offer.offer))}`
+                      `Buy ${plan.name} \u00B7 ${formatPriceINR(discountedPriceINR(plan.id))}`
                     ) : planUpgrade ? (
                       "Upgrade"
                     ) : (
