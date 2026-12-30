@@ -24296,9 +24296,51 @@ create index if not exists job_enrichment_open_idx
 create index if not exists job_enrichment_updated_idx
   on public.job_enrichment (updated_at desc);
 
+-- ---------------------------------------------------------------------------------------------------------------
+-- 4. public.job_promotion_gap - the view that reads the two tables above
+--
+-- MOVED HERE FROM 20261230b (30 Dec 2026), and the ordering is the whole reason. Files sort by name, so 20261230b runs
+-- BEFORE this file: a view in that file that reads `job_enrichment` and `job_field_provenance` would find neither, take
+-- its "dependencies absent" branch on every fresh build, and leave the build with the view silently missing and nothing
+-- red. At the end of this file both tables exist by construction.
+--
+-- The to_regclass check STAYS even though the ordering now guarantees it. It costs one catalogue read and it is the
+-- difference between "this file's own ordering is right" and "this file assumes its own ordering", and the second one is
+-- what just bit us.
+--
+-- Definition is production's own pg_get_viewdef, supplied verbatim: 5 columns, updated_at aliased to enriched_at, the
+-- NOT EXISTS over job_field_provenance with outcome = 'promoted'.
+-- ---------------------------------------------------------------------------------------------------------------
+do $$
+begin
+  if to_regclass('public.job_enrichment') is not null
+     and to_regclass('public.job_field_provenance') is not null then
+    execute $view$
+      create or replace view public.job_promotion_gap as
+       SELECT job_id,
+          field_group,
+          model,
+          prompt_version,
+          updated_at AS enriched_at
+         FROM public.job_enrichment e
+        WHERE status = 'ok'::text AND NOT (EXISTS ( SELECT 1
+                 FROM public.job_field_provenance p
+                WHERE p.job_id = e.job_id AND p.job_field_group = e.field_group AND p.outcome = 'promoted'::text))
+    $view$;
+    -- The view reads two tables that anon and authenticated cannot read; leaving the view itself readable would hand
+    -- back exactly what the table grants above take away. Same shape as 20261227j_job_enrichment_capture.sql's view.
+    revoke all on table public.job_promotion_gap from public, anon, authenticated;
+    grant select on table public.job_promotion_gap to service_role;
+  else
+    raise notice 'job_promotion_gap not created: job_enrichment and/or job_field_provenance are absent from this database';
+  end if;
+end
+$$;
+
 -- ===============================================================================================================
 -- ROLLBACK. This file is additive, so the undo is dropping what it created - and the two tables are the ones that
 -- matter, because a database built from history had neither:
+--   drop view if exists public.job_promotion_gap;
 --   drop table if exists public.job_locations;
 --   drop table if exists public.job_field_provenance;
 --   drop sequence if exists public.job_field_provenance_id_seq;
