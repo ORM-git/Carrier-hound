@@ -118,10 +118,46 @@ async function runTests() {
     pkg.scripts.lint && pkg.scripts.lint.includes("run-lint.cjs"),
     "package.json lint script must invoke run-lint.cjs"
   );
-  assert.ok(
-    pkg.scripts["type-check"] && pkg.scripts["type-check"].includes("tsc --noEmit"),
-    "package.json type-check script must run tsc --noEmit"
-  );
+  // `npm run type-check` must compile the tree with `tsc --noEmit`. It does not have to say so in one string: since
+  // 30 Dec 2026 it runs `node scripts/run-typecheck.mjs`, a wrapper that spawns tsc and reads ITS exit status rather
+  // than a pipe's. So the check follows the indirection ONE hop and no further, and every way of not resolving it is a
+  // red rather than a pass - a guard that passes because it could not find the target is the same defect one layer up.
+  const typeCheckScript = String(pkg.scripts["type-check"] ?? "");
+  const tscInvocation = (src: string) =>
+    // `tsc --noEmit` as a shell string, or the same pair as separate arguments, which is what a spawn call looks like.
+    /(^|[\s"'=])tsc\s+--noEmit\b/.test(src) || /["']tsc["']\s*,\s*["']--noEmit["']/.test(src);
+  let typeCheckHow = "";
+  if (!typeCheckScript) {
+    assert.fail("package.json has no type-check script; it must compile the tree with tsc --noEmit");
+  } else if (tscInvocation(typeCheckScript)) {
+    typeCheckHow = `accepted the script directly: ${typeCheckScript}`;
+  } else {
+    const m = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:node|tsx)\s+(\S+)/.exec(typeCheckScript.trim());
+    assert.ok(
+      m,
+      `package.json type-check script is neither a tsc --noEmit invocation nor a node <path> wrapper, so it cannot be ` +
+        `followed: ${JSON.stringify(typeCheckScript)}`
+    );
+    const target = path.resolve(rootDir, m![1]);
+    assert.ok(
+      fs.existsSync(target),
+      `package.json type-check script runs ${m![1]}, which does not exist at ${target}; the guard cannot resolve the ` +
+        `target, so it will not pass it`
+    );
+    let targetSrc = "";
+    try {
+      targetSrc = fs.readFileSync(target, "utf8");
+    } catch (e) {
+      assert.fail(`package.json type-check script runs ${m![1]}, which cannot be read (${String(e)}); not a pass`);
+    }
+    assert.ok(
+      tscInvocation(targetSrc),
+      `${m![1]} does not invoke tsc --noEmit; the script delegates to it, so the wrapper has to run the type check ` +
+        `the script claims to run`
+    );
+    typeCheckHow = `accepted the wrapper ${m![1]} after reading it: ${target}`;
+  }
+  pass(`type-check compiles the tree with tsc --noEmit - ${typeCheckHow}`);
   assert.ok(
     pkg.devDependencies.eslint,
     "package.json devDependencies must include eslint"
