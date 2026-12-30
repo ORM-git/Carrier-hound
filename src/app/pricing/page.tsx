@@ -91,6 +91,18 @@ const discountedPriceINR = (planCode: string) => {
  * a 20% code shows its own price, not 479, and this is the helper that keeps the wheel's number out of its card.
  */
 const promoPriceINR = (priceInr: number, percent: number) => Math.round(priceInr * (1 - percent / 100));
+/**
+ * The cadence a wheel buyer's card states, from the same spec the route subscribes to (30 Dec 2026): the monthly
+ * discounted plan bills every 30 days, not "monthly", and the card has to say the period the record carries.
+ */
+const wheelCadenceLabel = (planCode: string) => {
+  const spec = AUTORENEW_PLANS[planCode as AutoRenewPlanCode];
+  if (!spec) return "";
+  const interval = spec.discountedInterval;
+  if (spec.discountedPeriod === "daily") return interval === 1 ? "every day" : `every ${interval} days`;
+  if (spec.discountedPeriod === "weekly") return interval === 1 ? "every week" : `every ${interval} weeks`;
+  return interval === 1 ? "every month" : `every ${interval} months`;
+};
 const perDayINR = (priceInr: number, days: number) =>
   `\u20B9${Math.round(priceInr / days).toLocaleString("en-IN")}`;
 // Period end shown to a reader who already owns a plan. Same locale and timezone everywhere on the site.
@@ -983,7 +995,11 @@ export default function PricingPage() {
                       {discounted && <s className="text-[#64748B] mr-1">{formatPriceINR(plan.price)}</s>}
                       <b className="font-semibold">{formatPriceINR(shownPrice)}</b>{" "}
                       <span className="text-sm text-[#64748B] dark:text-slate-400">
-                        {discounted ? MOBILE_PLAN_DISPLAY[plan.id].first : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
+                        {wheelOffer
+                          ? wheelCadenceLabel(plan.id)
+                          : discounted
+                            ? MOBILE_PLAN_DISPLAY[plan.id].first
+                            : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
                       </span>
                     </div>
                     <div className="mt-[14px] lg:mt-3 flex items-baseline gap-2.5 flex-wrap">
@@ -1003,9 +1019,13 @@ export default function PricingPage() {
                             flag the desktop card and the FAQ already read, so the day it is switched on the card
                             starts saying it again in the deploy that makes it true. The discount and the one-time
                             price are untouched. */}
-                        {isAutoRenewEnabled
-                          ? ` \u00B7 then ${formatPriceINR(plan.price)}${MOBILE_PLAN_DISPLAY[plan.id].renew}`
-                          : ""}
+                        {/* Owner, 30 Dec 2026, via main: a wheel buyer's card must not name two prices. "₹479 every 30
+                            days" is the whole truth for them - the renewal charges the same 479 - so the "then ₹799"
+                            half is gone for the wheel. It is gone for a promo code as well, and for a stronger reason:
+                            a code is a one-time order, so nothing ever renews at the list price, and a card promising
+                            that second charge would describe a charge the product does not make. The card still says
+                            the plan renews ("Auto-renews ..." above), which is true for the wheel and unchanged. */}
+                        {""}
                       </p>
                     )}
                   </div>

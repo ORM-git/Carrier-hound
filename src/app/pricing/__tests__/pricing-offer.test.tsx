@@ -543,7 +543,7 @@ describe("pricing offer + mobile per-day design", () => {
     expect(weekly.textContent).toContain("₹71");
   });
 
-  it("spin to win shows the timer bar and discounts every plan's first period", async () => {
+  it("spin to win shows the timer bar and prices every plan at the wheel's amount, on its own cadence", async () => {
     // Before the first tick paints, the clock must already show the real window - it used to be hardcoded to
     // "24 hr : 00 min", which flashed a 24-hour window on slow devices after the window became ten minutes.
     expect(container.querySelector("#cmMin")!.textContent).toBe("10");
@@ -562,10 +562,12 @@ describe("pricing offer + mobile per-day design", () => {
 
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).toContain("40% off applied");
-    // 25 Dec 2026: auto-renew is built but its flag is off, so nothing renews and the card must not promise a second
-    // period. The discount and the one-time price stay exactly as they were.
+    // 30 Dec 2026: a wheel buyer subscribes to the discounted plan, so the card states the price AND the period the
+    // record carries - "₹479 every 30 days" - and never a second price. "first month" and "then ₹799" are both gone:
+    // the renewal charges the same 479, and two prices on one card is what the owner's read called out.
     expect(card.textContent).not.toContain("then ₹");
-    expect(card.textContent).toContain("first month");
+    expect(card.textContent).not.toContain("first month");
+    expect(card.textContent).toContain("every 30 days");
     expect(card.textContent).toContain("₹479");
     expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
@@ -577,12 +579,13 @@ describe("pricing offer + mobile per-day design", () => {
     expect(picker.textContent).toContain("₹12/day"); // quarterly 1079/90
     expect(picker.textContent).toContain("₹1,079");
 
-    // Weekly and quarterly cards get the same first-period treatment.
+    // Weekly and quarterly cards get the same treatment: their own amount on their own cadence, no second price.
     await act(async () => {
       container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="weekly"]')!.click();
     });
     const weekly = container.querySelector('[data-plan-card="weekly"]')!;
-    expect(weekly.textContent).toContain("first week");
+    expect(weekly.textContent).toContain("every 7 days");
+    expect(weekly.textContent).not.toContain("first week");
     expect(weekly.textContent).toContain("40% off applied");
     expect(weekly.textContent).not.toContain("then ₹");
     expect(weekly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Weekly · ₹299");
@@ -590,7 +593,8 @@ describe("pricing offer + mobile per-day design", () => {
       container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="quarterly"]')!.click();
     });
     const quarterly = container.querySelector('[data-plan-card="quarterly"]')!;
-    expect(quarterly.textContent).toContain("first 3 months");
+    expect(quarterly.textContent).toContain("every 90 days");
+    expect(quarterly.textContent).not.toContain("first 3 months");
     expect(quarterly.textContent).not.toContain("then ₹");
     expect(quarterly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Quarterly · ₹1,079");
 
@@ -660,6 +664,19 @@ describe("pricing offer + mobile per-day design", () => {
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).not.toContain("40% off applied");
     void location;
+  });
+
+  /* One price per card, for a wheel buyer, on all three plans (owner, 30 Dec 2026, via main: "the buyer reads two
+     prices"). This is the cell that fails if any card grows a second price again - it looks for the word "then", not
+     for one exact sentence, so a reworded second charge is caught too. */
+  it("no card names a second price for a wheel buyer, on any plan", async () => {
+    await spinToWin();
+    for (const plan of ["weekly", "monthly", "quarterly"]) {
+      const card = container.querySelector(`[data-plan-card="${plan}"]`)!;
+      expect(card.textContent, plan).not.toContain("then ");
+      // And the price it does name is the wheel's amount for that plan, with its cadence.
+      expect(card.textContent, plan).toMatch(/\u20B9(299|479|1,079)/);
+    }
   });
 
   it("Get my plan scrolls the selected card into view", async () => {
