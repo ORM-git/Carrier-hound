@@ -138,14 +138,24 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
     expect(res.status).toBeLessThan(300);
   });
 
-  // The two halves of dropping the cached answer (30 Dec 2026). The gate now asks the account on every navigation, so
-  // a browser still carrying cm_onb_done=1 from before the change gets the answer its ACCOUNT deserves - not the one
-  // the cookie remembered.
-  it("a stale cm_onb_done=1 cannot carry an unfinished account past the gate", async () => {
+  // The claim this change makes is not "the gate now answers X". It is "the gate no longer reads cm_onb_done", and the
+  // way to hold that is a differential: the same request twice, once carrying a stale cookie and once without, with the
+  // two answers asserted identical - status, destination, and the demo-window marker. A cell that names one destination
+  // has to be re-checked every time the gate's destination changes; this one cannot be wrong about it.
+  //
+  // The state is the one where the cookie used to change the answer: an account whose onboarding read says "unfinished",
+  // with no category in the browser. On the base, the cookie short-circuited the read and served the page while the same
+  // request without it went to the category step - which is what reds there and what this cell proves is gone.
+  it("a stale cm_onb_done=1 changes nothing about the answer", async () => {
     db.mode = "empty";
-    const res = await run("/jobs", { category: true, done: true });
-    const location = new URL(res.headers.get("location") || "http://localhost/");
-    expect(location.pathname).toBe("/onboarding");
+    const withCookie = await run("/jobs", { done: true });
+    const withoutCookie = await run("/jobs", { done: false });
+    const answer = (res: Response) => ({
+      status: res.status,
+      location: res.headers.get("location"),
+      demoWindow: (res.headers.get("set-cookie") || "").includes("cm_demo_window=1"),
+    });
+    expect(answer(withCookie)).toEqual(answer(withoutCookie));
   });
 
   it("a finished account still reaches the feed, cookie or no cookie", async () => {
