@@ -7,6 +7,7 @@
 // Add-on credit packs are not plans and are not affected. Fail closed: if ownership cannot be read, nothing is sold.
 
 import { mapPlanIdToCode, type PlanCode } from "@/lib/billing/quota";
+import { ownedPlanFromRow } from "@/lib/billing/subscriptionState";
 
 export const PLAN_RANK: Record<PlanCode, number> = { weekly: 1, monthly: 2, quarterly: 3 };
 export const PLAN_CODES: PlanCode[] = ["weekly", "monthly", "quarterly"];
@@ -15,7 +16,8 @@ export type PlanRefusalCode = "PLAN_ALREADY_OWNED" | "PLAN_DOWNGRADE";
 
 export interface OwnedPlan {
   code: PlanCode;
-  expiresAt: string;
+  /** null = a grant with no expiry (a manual comp), which owns its plan until someone takes it away. */
+  expiresAt: string | null;
 }
 
 export type OwnedPlanLookup = { ok: true; plan: OwnedPlan | null } | { ok: false };
@@ -24,17 +26,24 @@ export async function getOwnedPlan(supabaseAdmin: any, userId: string, now: Date
   try {
     const { data, error } = await supabaseAdmin
       .from("subscriptions")
-      .select("plan_id, status, current_period_end")
+      // provider/customer_id/subscription_id are read because the shared reading classifies the row on them: a grant
+      // with no period owns its plan, a provider subscription with no period is a fault.
+      .select("plan_id, status, current_period_end, provider, customer_id, subscription_id")
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
     if (error) return { ok: false };
     if (!data) return { ok: true, plan: null };
-    const end = data.current_period_end ? new Date(data.current_period_end) : null;
-    const live = (data.status === "active" || data.status === "trialing") && end && !Number.isNaN(end.getTime()) && end.getTime() > now.getTime();
-    if (!live) return { ok: true, plan: null };
-    return { ok: true, plan: { code: mapPlanIdToCode(data.plan_id), expiresAt: end!.toISOString() } };
+    const reading = ownedPlanFromRow(data, now);
+    if (reading.broken) {
+      // Not a live plan, and not "owns nothing" either. Fail closed - nothing is sold - and say why, so the row is
+      // found as a data fault instead of being read as a free account that can be sold the plan it already paid for.
+      console.warn(`[PlanEligibility] subscription row for user ${userId} cannot be read: ${reading.reason}`);
+      return { ok: false };
+    }
+    if (!reading.owned) return { ok: true, plan: null };
+    return { ok: true, plan: { code: mapPlanIdToCode(data.plan_id), expiresAt: reading.expiresAt } };
   } catch {
     return { ok: false };
   }

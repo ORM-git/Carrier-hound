@@ -1,4 +1,5 @@
 import { createClient } from "../supabase/client";
+import { readSubscriptionState } from "@/lib/billing/subscriptionState";
 import {
   UserSubscription,
   ProAccessStatus,
@@ -63,7 +64,9 @@ async function querySubscriptionWithRetry(
     try {
       const fetchPromise = supabase
         .from("subscriptions")
-        .select("status, plan_id, current_period_end, grace_period_end")
+        // provider/customer_id/subscription_id are read so the row can be classified by the shared reading: a grant with
+        // no period owns its plan, a provider subscription with no period is a fault rather than an empty account.
+        .select("status, plan_id, current_period_end, grace_period_end, provider, customer_id, subscription_id")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -257,16 +260,23 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
               };
             }
           } else if (sub.status === "active" || sub.status === "trialing") {
-            // Requirement 2: Client-side subscription period end expiry check
-            const isPeriodExpired = Boolean(periodEnd && periodEnd.getTime() <= nowMs);
+            // Requirement 2: the period check, read through the same function plan eligibility uses (30 Dec 2026). The
+            // two used to decide this separately and disagreed about a row with no period end: this side called it Pro,
+            // the pricing page was told the account owned nothing. One reading, two callers.
+            const reading = readSubscriptionState(sub, nowDate);
+            if (reading.state === "broken") {
+              // A provider subscription with no readable period. Not Pro, and not a free account either: it is a data
+              // fault, and it says so here rather than being resolved in whichever direction this caller prefers.
+              console.warn(`[Subscription] subscription row cannot be read: ${reading.reason}`);
+            }
 
-            if (!isPeriodExpired) {
+            if (reading.state === "live") {
               resultStatus = {
                 isPro: true,
                 status: sub.status,
                 planName: resolvePlanName(sub.plan_id),
                 inGracePeriod: false,
-                expirationDate: periodEnd ? periodEnd.toISOString() : undefined,
+                expirationDate: reading.expiresAt ?? undefined,
                 isLoading: false,
                 isDefinitive: true,
               };
