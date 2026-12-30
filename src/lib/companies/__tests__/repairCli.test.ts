@@ -45,8 +45,12 @@ describe("company-logo-repair workflow (scheduled safety sweep)", () => {
     expect(run("schedule", "", "")).toBe("write|25");
   });
 
-  it("manual runs default to no verification pass; the schedule cap falls back to LOGO_REPAIR_LIMIT or 20", () => {
-    expect(wf).toMatch(/verify:\n\s+description: [^\n]+\n\s+required: true\n\s+default: '0'/);
+  it("a dispatched run verifies hosted logos and still writes nothing; the schedule cap falls back to LOGO_REPAIR_LIMIT or 20", () => {
+    // The default moved 0 -> 25 on 30 Dec 2026 (row 202): the trigger worker dispatches this workflow with no inputs,
+    // so the workflow's own default is what runs, and 0 meant every dispatched sweep verified nothing and reported
+    // success. The comment block above the default is why this reads the default as its own line rather than pinning
+    // the three lines above it.
+    expect(wf).toMatch(/verify:\n(?:[^\n]*\n)*?\s+default: '25'/);
     expect(wf).toMatch(/limit="\$\{INPUT_LIMIT:-\$\{VAR_LIMIT:-20\}\}"/);
     expect(wf).toMatch(/\(\( verify > 100 \)\)/);
     expect(wf).toMatch(/--verify "\$VERIFY"/);

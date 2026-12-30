@@ -38,7 +38,12 @@ on:
       verify:
         description: 'Hosted logos re-verified (0-100); 0 touches no company outside the cap'
         required: true
-        default: '0'
+        # 25, not 0 (30 Dec 2026). The trigger worker dispatches this workflow every 30 minutes with NO inputs, so the
+        # defaults below are what actually runs - and a 0 here meant every dispatched sweep was a dry-run that verified
+        # no hosted logo at all, while reporting success. That is row 202's "verifies nothing when it runs": the
+        # scheduled path was fixed to pass 25, but the scheduled path is the one the LOGO_REPAIR_ENABLED gate skips, and
+        # the dispatcher is the only thing firing. A dry-run that verifies is still a dry-run: it writes nothing.
+        default: '25'
         type: string
 
 permissions:
