@@ -18,6 +18,7 @@ import {
 } from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
 import { claimNewSignup, claimSignIn } from "@/lib/analytics/signInOnce";
+import { metaTrackSignup } from "@/lib/analytics/metaPixel";
 
 /**
  * Consent-gated PostHog wiring for the whole app. The root layout mounts only this shell: it
@@ -187,11 +188,15 @@ function PostHogProviderInner() {
     let cancelled = false;
     void (async () => {
       try {
-        if (!analyticsAllowed()) return;
         const supabase = createClient();
         const { data } = await supabase.auth.getSession();
         const user = data?.session?.user;
         if (cancelled || !user?.id) return;
+        // Meta pixel (30 Dec 2026): the signup conversion, recorded without this effect's consent gate - the
+        // pixel is deliberately not consent-gated (src/lib/analytics/metaPixel.ts). Its own claim namespace, so
+        // the two sinks never spend each other's dedupe.
+        if (claimNewSignup("meta", user) === "signup") metaTrackSignup(user.id);
+        if (!analyticsAllowed()) return;
         if (claimNewSignup("posthog", user) !== "signup") return;
         phIdentify(user.id);
         // One $insert_id per account, so PostHog counts this once however many page loads fire it (18 Dec). The claim
@@ -224,6 +229,10 @@ function PostHogProviderInner() {
             // load with a session already in hand, not a sign-in, so it never claims one.
             // Claim only when the event can really be sent: a claim spent on a moment PostHog could not record
             // (no consent yet, library not initialized) is a signup or login lost for good.
+            // Meta pixel: same detection, its own claim, no consent gate (see the catch-up effect above).
+            if (event === "SIGNED_IN" && claimSignIn("meta", session.user) === "signup") {
+              metaTrackSignup(session.user.id);
+            }
             const kind =
               event === "SIGNED_IN" && analyticsAllowed() ? claimSignIn("posthog", session.user) : null;
             // Identify and the sign-in event must never depend on the digest below. A rejected or hung
