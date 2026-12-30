@@ -440,13 +440,11 @@ export async function POST(req: Request) {
         fetchFn: deps.fetchFn,
         timeoutMs: deps.planValidationTimeoutMs,
         // The discounted plans are daily 7 / 30 / 90; the full-price plans keep the weekly or monthly pair they have.
-        expected: {
-          ...autoRenewPlan,
-          amountPaise: chosenAmountPaise,
-          ...(usingDiscountedPlan
-            ? { period: autoRenewPlan.discountedPeriod, interval: autoRenewPlan.discountedInterval }
-            : {}),
-        },
+        expected: { ...autoRenewPlan, amountPaise: chosenAmountPaise },
+        // The discounted plans bill daily 7 / 30 / 90; the full-price plans keep the weekly or monthly pair they have.
+        accept: usingDiscountedPlan
+          ? { period: autoRenewPlan.discountedPeriod, interval: autoRenewPlan.discountedInterval }
+          : undefined,
       }
     );
 
