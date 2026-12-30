@@ -29,6 +29,18 @@ function makeAdmin(opts: { fail?: Fail; pointer?: boolean } = {}) {
   const tables: Record<string, Map<string, any>> = {
     onboarding_resume_uploads: new Map(),
     onboarding_resume_profiles: new Map(),
+    // The second door the ranking read opens (30 Dec 2026): the delete clears it too, or the feed keeps personalising
+    // from a resume the reader removed.
+    candidate_profiles: new Map(),
+    // Where the dismissal is recorded, so the gate serves the feed unpersonalised instead of sending a completed
+    // account back to onboarding.
+    user_preferences: new Map(),
+  };
+  /** A table the fake does not know is a failure, not an undefined that quietly deletes nothing. */
+  const tableFor = (table: string) => {
+    const t = tables[table];
+    if (!t) throw new Error(`fake supabase has no table "${table}"`);
+    return t;
   };
   if (opts.pointer !== false) {
     tables.onboarding_resume_uploads.set(USER_ID, { user_id: USER_ID, storage_path: PATH });
@@ -43,20 +55,32 @@ function makeAdmin(opts: { fail?: Fail; pointer?: boolean } = {}) {
         t === "good" ? { data: { user: { id: USER_ID } }, error: null } : { data: { user: null }, error: { message: "bad" } }
       ),
     },
-    from: vi.fn((table: string) => ({
-      select: () => ({
-        eq: (_c: string, id: string) => ({
-          maybeSingle: async () => ({ data: tables[table]?.get(id) ?? null, error: null }),
+    from: vi.fn((table: string) => {
+      const rows = tableFor(table);
+      return {
+        select: () => ({
+          eq: (_c: string, id: string) => ({
+            maybeSingle: async () => ({ data: rows.get(id) ?? null, error: null }),
+          }),
         }),
-      }),
-      delete: () => ({
-        eq: async (_c: string, id: string) => {
-          if (opts.fail?.table === table) return { error: { message: `${table} delete denied` } };
-          const had = tables[table].delete(id);
-          return { error: null, count: had ? 1 : 0 };
-        },
-      }),
-    })),
+        delete: () => ({
+          eq: async (_c: string, id: string) => {
+            if (opts.fail?.table === table) return { error: { message: `${table} delete denied` } };
+            const had = rows.delete(id);
+            return { error: null, count: had ? 1 : 0 };
+          },
+        }),
+        // The dismissal write. Recorded so a cell can assert it happened rather than trusting the call.
+        update: (patch: any) => ({
+          eq: async (_c: string, id: string) => {
+            if (opts.fail?.table === table) return { error: { message: `${table} update denied` } };
+            const existing = rows.get(id) ?? { user_id: id };
+            rows.set(id, { ...existing, ...patch });
+            return { error: null };
+          },
+        }),
+      };
+    }),
     storage: {
       from: () => ({
         remove: vi.fn(async (paths: string[]) => {
