@@ -54,12 +54,19 @@ const HIGHLIGHT_PLAN_DESKTOP = "monthly";
    border is the dynamic one that follows whatever the reader picks. They are deliberately different signals, so a
    reader who picks Quarterly gets a blue Quarterly next to a lime Monthly - "you picked this, we recommend that". */
 
-// The card's renewal line, per plan (owner, 30 Dec 2026: all three plans renew). Kept next to the display map so a
-// new plan cannot ship a card that says nothing about renewal.
+// The card's line, per plan, in both states (owner, 30 Dec 2026). A full-price buyer opens a subscription, so the
+// card says it renews; an offer or a promo code buys a one-time order, so the card says that instead. Two lines rather
+// than one conditional sentence: the page must never describe a plan as one-time while the FAQ says it renews, and
+// this is the surface where that would happen. Kept next to the display map so a new plan cannot ship without both.
 const RENEWAL_CARD_LINE: Record<string, string> = {
   weekly: "Auto-renews weekly",
   monthly: "Auto-renews monthly",
   quarterly: "Auto-renews every 3 months",
+};
+const DISCOUNT_CARD_LINE: Record<string, string> = {
+  weekly: "One-time payment, 7 days of access",
+  monthly: "One-time payment, 30 days of access",
+  quarterly: "One-time payment, 90 days of access",
 };
 
 const policyLinks = [
@@ -72,9 +79,9 @@ const policyLinks = [
 // Owner's mobile pricing design (4 Dec): per-day framing and billed line on the card.
 // Prices always come from the plan config; only the framing is mobile-only.
 const MOBILE_PLAN_DISPLAY: Record<string, { unit: string; billed: string; short: string; first: string; renew: string }> = {
-  weekly: { unit: "/week", billed: "billed weekly", short: "/wk", first: "first week", renew: "/week" },
-  monthly: { unit: "/month", billed: "billed monthly", short: "/mo", first: "first month", renew: "/month" },
-  quarterly: { unit: "/3 mo", billed: "billed every 3 months", short: "/3 mo", first: "first 3 months", renew: " every 3 months" },
+  weekly: { unit: "/week", billed: "billed weekly", short: "/wk", first: "for 7 days", renew: "/week" },
+  monthly: { unit: "/month", billed: "billed monthly", short: "/mo", first: "for 30 days", renew: "/month" },
+  quarterly: { unit: "/3 mo", billed: "billed every 3 months", short: "/3 mo", first: "for 90 days", renew: " every 3 months" },
 };
 // Owner's 5 Dec pricing HTML: a claimed offer takes its percent off the first period of every plan.
 const offerPriceINR = (priceInr: number, percent: number) => Math.round(priceInr * (1 - percent / 100));
@@ -694,7 +701,9 @@ export default function PricingPage() {
         <p className="mt-2 md:mt-4 lg:mt-1 max-w-[520px] mx-auto w-full px-0 md:px-1 text-left text-[11px] leading-[16px] md:text-sm md:leading-snug lg:text-base lg:leading-relaxed font-medium md:font-normal text-[#090E34] md:text-slate-600 md:dark:text-slate-400 dark:text-white">
           <span className="">Full access to jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
-            {`Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.`}
+            {offer
+              ? `One-time payment, ${PLAN_PRICING.monthly.duration_days} days of access.`
+              : `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.`}
           </span>
         </p>
         {/* The period end the reader already owns, straight from plan-eligibility. Nothing else on this
@@ -962,14 +971,12 @@ export default function PricingPage() {
                       <p className="mt-1 text-sm leading-[normal] text-[#64748B] dark:text-slate-400">
                         <span className="text-[#2563EB] font-semibold">{offer.offer}% off applied</span>
                         {/* Owner, 25 Dec 2026, via main: nothing on this page may describe a charge the product does
-                            not make today. Auto-renew is built but its flag is off and Razorpay Subscriptions is not
-                            unlocked, so nothing renews - yet this line promised a second period at the full price on
-                            every plan, next to a FAQ that says the opposite. The recurring half now follows the same
-                            flag the desktop card and the FAQ already read, so the day it is switched on the card
-                            starts saying it again in the deploy that makes it true. The discount and the one-time
-                            price are untouched. */}
+                            not make. Since 30 Dec an offer or a promo code buys a one-time order on every plan, so
+                            this line says so instead of promising a second period at the full price; it keeps the
+                            flag condition it had, so a flag-off build claims nothing about renewal. The discount and
+                            the one-time price are untouched. */}
                         {isAutoRenewEnabled
-                          ? ` \u00B7 then ${formatPriceINR(plan.price)}${MOBILE_PLAN_DISPLAY[plan.id].renew}`
+                          ? " \u00B7 one-time payment, does not renew"
                           : ""}
                       </p>
                     )}
@@ -989,7 +996,7 @@ export default function PricingPage() {
                   the FAQ cannot say different things, and it is unconditional: the flag governs the charge, not the
                   promise a reader is shown. */}
               <p className="hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
-                {RENEWAL_CARD_LINE[plan.id] ?? `${durationDays} days access`}
+                {offer ? DISCOUNT_CARD_LINE[plan.id] : (RENEWAL_CARD_LINE[plan.id] ?? `${durationDays} days access`)}
               </p>
 
               <ul className="mt-5 md:mt-3 min-[0px]:order-4 lg:order-1 lg:mt-5 space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">

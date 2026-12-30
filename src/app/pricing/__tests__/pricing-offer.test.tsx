@@ -565,7 +565,11 @@ describe("pricing offer + mobile per-day design", () => {
     // 25 Dec 2026: auto-renew is built but its flag is off, so nothing renews and the card must not promise a second
     // period. The discount and the one-time price stay exactly as they were.
     expect(card.textContent).not.toContain("then ₹");
-    expect(card.textContent).toContain("first month");
+    // 30 Dec 2026: the discounted reader is told the period in days and that it does not renew. The full-price card
+    // still says "Auto-renews ..." and the cell below pins that, so neither state can drift alone.
+    expect(card.textContent).toContain(" for 30 days");
+    expect(card.textContent).not.toContain("first month");
+    expect(card.textContent).toContain("One-time payment, 30 days of access");
     expect(card.textContent).toContain("₹479");
     expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
@@ -582,7 +586,9 @@ describe("pricing offer + mobile per-day design", () => {
       container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="weekly"]')!.click();
     });
     const weekly = container.querySelector('[data-plan-card="weekly"]')!;
-    expect(weekly.textContent).toContain("first week");
+    expect(weekly.textContent).toContain(" for 7 days");
+    expect(weekly.textContent).not.toContain("first week");
+    expect(weekly.textContent).toContain("One-time payment, 7 days of access");
     expect(weekly.textContent).toContain("40% off applied");
     expect(weekly.textContent).not.toContain("then ₹");
     expect(weekly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Weekly · ₹299");
@@ -590,7 +596,9 @@ describe("pricing offer + mobile per-day design", () => {
       container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="quarterly"]')!.click();
     });
     const quarterly = container.querySelector('[data-plan-card="quarterly"]')!;
-    expect(quarterly.textContent).toContain("first 3 months");
+    expect(quarterly.textContent).toContain(" for 90 days");
+    expect(quarterly.textContent).not.toContain("first 3 months");
+    expect(quarterly.textContent).toContain("One-time payment, 90 days of access");
     expect(quarterly.textContent).not.toContain("then ₹");
     expect(quarterly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Quarterly · ₹1,079");
 
