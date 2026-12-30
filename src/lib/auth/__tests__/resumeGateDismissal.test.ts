@@ -8,7 +8,7 @@
 // its own, which had no `.is()` and answered "unknown" for every case, so all four cells proved the same branch. A probe
 // whose only test is the branch where it fails is not tested - the first cell here proves it reads the column when the
 // column is there.
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { createFakeSupabase } from "./fakeSupabase";
 import { evaluateResumeGate } from "@/lib/auth/resumeGate";
 
