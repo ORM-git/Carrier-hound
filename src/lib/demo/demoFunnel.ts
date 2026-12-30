@@ -117,6 +117,35 @@ export function hasDemoTourDismissed(): boolean {
   return hasDemoTourBeenSeenThisSession();
 }
 
+/**
+ * The browser's own record that the demo's tour has been finished or exited.
+ *
+ * It is the jobs page's `GUEST_DEMO_DONE_KEY`, which now reads this name, and it is what moves a signed-in reader's
+ * later arrival from the tour to the one-open state. One name for one fact, because the signup path clears it.
+ */
+export const DEMO_TOUR_DONE_KEY = "cm.demo.tourDone.v1";
+
+/**
+ * A new signup is a reader the demo has not met, whatever this browser did before it.
+ *
+ * Owner, 30 Dec 2026: "it should be a part that sign up ke baad catagory then demo .. if it deleted still also". The
+ * stamp above lives in the browser and outlives the account: a reader who finished the tour, deleted their account and
+ * signed up again carried it into the new account, so their category pick landed on the feed with the demo's cards
+ * open and no five steps. Clearing it at signup is the whole fix; the tour itself already runs where it works.
+ *
+ * Called from the auth callback's one navigation, on the same branch that marks the reader as just signed up - the
+ * moment a new account is signed in and sent into the funnel, and before /start, because a redirect that never reaches
+ * /start would otherwise leave the stamp in place.
+ */
+export function forgetDemoTourTaken(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(DEMO_TOUR_DONE_KEY);
+  } catch {
+    // Storage refused: the stamp stays, and that reader keeps the behaviour they have today. Never a blocked funnel.
+  }
+}
+
 /** The five follow-up steps the tour lane owns: AI score, filters, company and designation, details, card click. */
 export const DEMO_STEP_COUNT = 5;
 export const DEMO_LAST_STEP_INDEX = DEMO_STEP_COUNT - 1;

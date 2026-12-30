@@ -168,6 +168,7 @@ import {
   DEMO_MARKER_PARAM,
   DEMO_MARKER_VALUE,
   DEMO_ROUTE,
+  DEMO_TOUR_DONE_KEY,
   demoCategoryHref,
   demoExitHref,
   demoGuestSignupHref,
@@ -547,7 +548,7 @@ function JobsPageInner() {
   // predicate decides it, so no path can quietly keep the old behaviour: the detail renders only for a Pro reader
   // whose plan is known. While the plan is still unknown nothing is decided either way and the page waits.
   /** Marks a guest's demo as taken, so it runs once per browser and a return visit lands in the one-open state. */
-  const GUEST_DEMO_DONE_KEY = "cm.demo.tourDone.v1";
+  const GUEST_DEMO_DONE_KEY = DEMO_TOUR_DONE_KEY;
 
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
