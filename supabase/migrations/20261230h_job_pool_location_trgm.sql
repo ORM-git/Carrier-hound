@@ -4,10 +4,12 @@
 --
 -- Why this file exists at all
 -- ---------------------------
--- The index was created directly in production on 30 Dec 2026 (21:2x IST) by the SQL lane while `public.job_pool`
--- was still empty and the pool read path was being designed: the no-city arm of the place filter matches on location
--- text, and without a trigram index that arm is a sequential scan of the narrow table. It was safe to build then and
--- only then - the table had zero rows, so the build was instant and locked nothing anyone was waiting on.
+-- The index was created directly in production on 30 Dec 2026, minutes after `20261225d` built `public.job_pool`, by
+-- the SQL lane while the table was still empty and the pool read path was being designed: the no-city arm of the place
+-- filter matches on location text, and without a trigram index that arm walks `job_pool_no_city_posted_idx` and
+-- filters the text afterwards. Slower, not absent - the btree is what it falls back to, and it is the wrong index for
+-- a text match. It was safe to build the trigram then and only then: the table had zero rows, so the build was instant
+-- and locked nothing anyone was waiting on.
 --
 -- What was missing was the file. Production would have the index and a rebuilt environment would not, which is the
 -- same shape as the other drift this week: correct in production, absent from the tree. This file is the record.
@@ -15,7 +17,15 @@
 -- Against production this file is a no-op
 -- ---------------------------------------
 -- `IF NOT EXISTS` on the name, and the name is the one production already carries (`idx_job_pool_location_trgm`,
--- GIN on `location gin_trgm_ops`). Applying it to production changes nothing and writes no index.
+-- GIN on `location gin_trgm_ops`). Applying it to production creates nothing and changes no index.
+--
+-- Do not apply this while a backfill or an ingest run is writing
+-- -------------------------------------------------------------
+-- "No-op" describes the effect, not the locking. Postgres takes the table lock before it checks the name, so
+-- `CREATE INDEX IF NOT EXISTS` against an index that already exists still waits for an open write transaction to
+-- clear, and blocks new ones while it waits. Observed locally: it sat behind an open insert until lock timeout. Apply
+-- it at a quiet moment - between an ingest run and the backfill, never during either - and expect a lock, not an
+-- instant return.
 --
 -- Why not CONCURRENTLY
 -- --------------------
