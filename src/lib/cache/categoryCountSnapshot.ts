@@ -143,3 +143,34 @@ export function categoryCountShrinkRefused(args: {
   if (previous === null || !Number.isFinite(previous) || previous <= 0) return false;
   return incoming < previous * args.ratio;
 }
+
+/**
+ * Whether a refresh can see its own write (30 Dec 2026).
+ *
+ * A rebuild step that runs and writes nothing looks identical to one that works: the job goes green, the row is stale,
+ * and the only surface that would notice is a reader seeing yesterday's counts. So the script reads the row back after
+ * the upsert and fails the run when the row it finds is not the row it just wrote - same timestamp, same total. It is
+ * two small fields and no payload, so the check costs one read.
+ *
+ * Pure on purpose: the decision is testable offline, and the script keeps only the I/O.
+ */
+export function snapshotWriteVisible(args: {
+  /** The `computed_at` this run wrote. */
+  writtenAt: string;
+  /** The `total_jobs` this run wrote. */
+  writtenTotal: number;
+  /** What the read-back found, or null when there is no row at all. */
+  stored: { computedAt: string | null; total: number | null } | null;
+}): { ok: boolean; reason: string } {
+  const stored = args.stored;
+  if (!stored) return { ok: false, reason: "no row after the write" };
+  const want = Date.parse(args.writtenAt);
+  const got = stored.computedAt ? Date.parse(stored.computedAt) : NaN;
+  if (!Number.isFinite(want) || !Number.isFinite(got) || got !== want) {
+    return { ok: false, reason: `computed_at is ${stored.computedAt ?? "null"}, not the ${args.writtenAt} this run wrote` };
+  }
+  if (stored.total !== args.writtenTotal) {
+    return { ok: false, reason: `total_jobs is ${stored.total ?? "null"}, not the ${args.writtenTotal} this run wrote` };
+  }
+  return { ok: true, reason: "the row this run wrote is the row the route reads" };
+}

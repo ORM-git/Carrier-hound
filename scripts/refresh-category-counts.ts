@@ -23,8 +23,9 @@
  * accepts a real shrink and says so in the log, because a guard that can be switched off silently is a guard nobody
  * trusts.
  *
- * Exits 1 when the RPC fails, when it returns nothing usable, when the guard refuses, or when the write fails. Exits 0 on
- * a successful skip and on a successful write.
+ * Exits 1 when the RPC fails, when it returns nothing usable, when the guard refuses, when the write fails, when the row
+ * is not visible on read-back after a successful write, or when a skip is claimed with no readable row to answer the
+ * route. Exits 0 on a successful skip and on a verified write.
  */
 import { createClient } from "@supabase/supabase-js";
 import {
@@ -32,6 +33,7 @@ import {
   CATEGORY_SNAPSHOT_MIN_TOTAL_RATIO,
   categoryCountShrinkRefused,
   categorySnapshotRefreshNeeded,
+  snapshotWriteVisible,
 } from "../src/lib/cache/categoryCountSnapshot";
 import { newestCompletedIngest } from "../src/lib/jobs/ingestFreshness";
 
@@ -113,6 +115,12 @@ async function main() {
     console.warn(`category counts: gate read failed (${err?.message || String(err)}); refreshing rather than skipping`);
   }
   if (!gate.refresh) {
+    // A skip is only honest if there IS a row answering the route: "nothing changed" and "nothing is there" print the
+    // same sentence otherwise, and the second one means the drawer is serving no categories at all.
+    if (!stored || !stored.total) {
+      console.error(`category counts: skipped (${gate.reason}) but no readable snapshot row exists - the route would answer with no categories`);
+      process.exit(1);
+    }
     console.log(
       `category counts: skipped (${gate.reason}) - the stored row already carries the newest completed ingest and is inside the freshness bound. Nothing an ingest has written since then can have changed a count.`,
     );
@@ -156,6 +164,7 @@ async function main() {
     process.exit(1);
   }
 
+  const writtenAt = new Date().toISOString();
   // One statement, one key, no delete window. See the header for the two shapes this must never become.
   const { error: writeErr } = await supabase.from(CATEGORY_COUNT_SNAPSHOT_TABLE).upsert(
     [
@@ -165,13 +174,21 @@ async function main() {
         rows: usable.rows,
         total_jobs: usable.total,
         payload_bytes: bytes,
-        computed_at: new Date().toISOString(),
+        computed_at: writtenAt,
       },
     ],
     { onConflict: "country_code,job_type" },
   );
   if (writeErr) {
     console.error(`category counts: writing ${CATEGORY_COUNT_SNAPSHOT_TABLE} failed: ${writeErr.message || String(writeErr)}`);
+    process.exit(1);
+  }
+
+  // Prove it landed: the row the route reads must now carry this run's timestamp and this run's total. A rebuild step
+  // that writes nothing looks exactly like one that works, and this number is served to readers.
+  const verified = snapshotWriteVisible({ writtenAt, writtenTotal: usable.total, stored: await readStored(supabase) });
+  if (!verified.ok) {
+    console.error(`category counts: the write is not visible on read-back - ${verified.reason}`);
     process.exit(1);
   }
 

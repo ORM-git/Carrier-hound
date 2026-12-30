@@ -28,6 +28,7 @@ import {
   CATEGORY_SNAPSHOT_MIN_TOTAL_RATIO,
   categoryCountShrinkRefused,
   categorySnapshotRefreshNeeded,
+  snapshotWriteVisible,
 } from "../src/lib/cache/categoryCountSnapshot";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -187,6 +188,42 @@ check(
 );
 
 check("the table name the module exports is the one the migration creates", migrationSource.includes(CATEGORY_COUNT_SNAPSHOT_TABLE));
+
+// ---------------------------------------------------------------------------------------------------------------
+// The read-back. A rebuild step that writes nothing looks exactly like one that works, so the script reads its own
+// write back and the decision is here, offline, rather than trusted to a console line.
+// ---------------------------------------------------------------------------------------------------------------
+
+const WRITTEN_AT = "2026-12-30T02:00:00.000Z";
+
+check(
+  "a row carrying this run's timestamp and total verifies",
+  snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: { computedAt: WRITTEN_AT, total: 23130 } }).ok,
+);
+
+check(
+  "a row from an older run does not verify, and the reason names both timestamps",
+  (() => {
+    const r = snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: { computedAt: iso(30 * MINUTE), total: 23130 } });
+    return !r.ok && r.reason.includes(WRITTEN_AT) && r.reason.includes(iso(30 * MINUTE));
+  })(),
+);
+
+check(
+  "no row at all does not verify",
+  !snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: null }).ok,
+);
+
+check(
+  "the right timestamp with the wrong total does not verify",
+  !snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: { computedAt: WRITTEN_AT, total: 12 } }).ok,
+);
+
+// `readStored` maps a non-positive total to null, so this is the shape a zero row arrives in.
+check(
+  "a row whose total is unreadable does not verify",
+  !snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: { computedAt: WRITTEN_AT, total: null } }).ok,
+);
 
 console.log(`\n${checks - failures} passed, ${failures} failed`);
 if (failures > 0) process.exit(1);
