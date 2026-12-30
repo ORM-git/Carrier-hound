@@ -22,6 +22,7 @@ import { createScoreShadow, logScoreShadow } from "@/lib/jobs/recommendations";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 import { poolSelectColumns } from "@/lib/jobs/poolSelect";
+import { JOB_POOL_CITY_ID_SELECT, POOL_CITY_BUDGET_MS, POOL_ID_FETCH_MARGIN, canServeCityReadOnPool, chunkIds, fillJobFunctionFallback, poolCityParamsAllowed, restoreServedOrder } from "@/lib/jobs/jobPoolCityRead";
 import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { readSessionCookieToken } from "@/lib/auth/cookieSession";
@@ -2860,7 +2861,137 @@ async function getHandler(
     };
     // Kept, because the strict cap stops the wait and not the read (row 187): the rows can still arrive in time to serve.
     let strictPoolInFlight: Promise<any> | null = null;
-    const readStrictPool = (withDescription = false) => (strictPoolInFlight = startStrictPool(withDescription));
+    // 30 Dec 2026: the guest city read, served from the `job_pool` copy. Shape, limits and the evidence behind each
+    // refusal: src/lib/jobs/jobPoolCityRead.ts. Rung 0 only, by construction: this is the STRICT pool read, and every
+    // rung builds its own query through buildPoolQuery with its own filter set, so no widened page can arrive here.
+    const POOL_CITY_READ_FLAG = "RECOMMENDED_POOL_CITY_READ";
+    const poolCityReadApplies = () => {
+      if (!isFlagEnabled(POOL_CITY_READ_FLAG, { [POOL_CITY_READ_FLAG]: getRuntimeEnv(POOL_CITY_READ_FLAG, cfEnv) })) return false;
+      const isOff = (value: unknown) => value == null || value === "" || value === "all" || value === "any"
+        || value === false || value === "false" || value === 0 || value === "0"
+        || (Array.isArray(value) && value.length === 0);
+      // Every active filter except the city itself. The copy has no company, no years band, no work model and no source
+      // type, so any one of them sends the read back to the heap - a filter the copy cannot answer must not be answered
+      // by a read that silently ignores it.
+      const active = Object.entries(strictFilters)
+        .filter(([name, value]) => name !== "location" && !isOff(value))
+        .map(([name]) => name);
+      // An allowlist, not a denylist (Claude, via main, 30 Dec): the earlier gate looked only at `strictFilters` and let
+      // `sourceType=aggregator` through - today gives 1 job for it and the pool gave all 5, the filter lost - and served
+      // page 1 again for `sort=newest` page 2, because the branch is the ranked walk and cannot page.
+      const paramsOk = poolCityParamsAllowed([...searchParams.entries()], searchParams.get("sort"));
+      const signedIn = Boolean(resolved.userId);
+      const admitted = paramsOk && canServeCityReadOnPool({
+        hasServiceKey,
+        isGuest: !isPro,
+        hasSignedInReader: signedIn,
+        isDbPaging: dbPaging,
+        location: (strictFilters as any).location,
+        hasSearchTerm: Boolean(String(searchParam ?? "").trim()),
+        activeFilters: ["location", ...active],
+      });
+      // One mark, only while the flag is on, so a reader of a live header can see whether the branch ran and why not.
+      // It carries the gate's own inputs, never a row.
+      serverTiming.push(`poolCityGate;desc="${admitted ? "on" : "off"},svc=${hasServiceKey ? 1 : 0},pro=${isPro ? 1 : 0},signed=${signedIn ? 1 : 0},dbpaging=${dbPaging ? 1 : 0},params=${paramsOk ? 1 : 0},city=${(strictFilters as any).location ? 1 : 0},term=${String(searchParam ?? "").trim() ? 1 : 0},filters=${active.join("+") || "none"}"`);
+      return admitted;
+    };
+    /**
+     * Ids from the copy, rows from `jobs` through today's own select and rules, in the id read's order.
+     *
+     * Every miss is named and logged, because "miss" alone is three different events - an empty pool, a failed read and a
+     * read that ran out of time - and a guest sees none of them. Returns null for all of them; the caller then runs
+     * today's read. An empty pool must never become an empty feed: the copy is empty until the ingest run and its backfill
+     * land, and it is empty on any deployment where the sync trigger has not been applied.
+     *
+     * Both steps share ONE short budget (POOL_CITY_BUDGET_MS), not one each: a slow pool read that spent the whole tier
+     * budget left nothing for the fallback, and the page came back degraded where the flag off took 1.5s.
+     *
+     * `pageSize + 1` is deliberately NOT read and `dbPaging` is not touched: the measured slow read was on the ranked
+     * walk over the 500-row pool, and reading a smaller window would serve different jobs. `hasNextPage` keeps coming
+     * from the ranked walk, from the raw rows before any hidden row is dropped.
+     */
+    const readPoolCityStrict = async (): Promise<{ data: any[]; error: null } | null> => {
+      const budgetDeadline = Date.now() + POOL_CITY_BUDGET_MS;
+      const miss = (reason: "empty" | "error" | "timeout" | "short", extra: Record<string, unknown> = {}) => {
+        serverTiming.push(`poolCity;desc="miss-${reason}"`);
+        log.warn("Pool city read miss", { reason, ...extra });
+        return null;
+      };
+      // Today's read keeps `poolRowCount` rows PLUS the eligibility overfetch (600 at the defaults), and the JS authority
+      // drops the ineligible ones afterwards - so this read keeps the same number and asks for that plus the margin. The
+      // route's own `eligibilityOverfetch` (0 when the check is off) and not the constant, or a pool read would ask for
+      // 100 rows the check will never drop.
+      const keepRows = poolRowCount + eligibilityOverfetch;
+      const idLimit = keepRows + POOL_ID_FETCH_MARGIN;
+      let idQuery = applyLocationPoolFilter(
+        feedDb().from("job_pool").select(JOB_POOL_CITY_ID_SELECT)
+          .order("posted_at", { ascending: false, nullsFirst: false })
+          .order("job_id", { ascending: false })
+          .limit(idLimit),
+        (strictFilters as any).location,
+      );
+      // The same explicit country clause today's read applies (the block above buildPoolQuery): with a city and a
+      // country together the eligibility prefilter is skipped, and the clause spells itself over `country_code`,
+      // `remote` and `location` only - all three of which the copy has.
+      const rawCountry = sanitizeSearchQuery(String((strictFilters as any).countryCode ?? "")).trim();
+      if (rawCountry && rawCountry.toLowerCase() !== "all") {
+        const picked = explicitCountryConstraint(
+          normalizeEligibleCountries([rawCountry]).codes,
+          rawCountry,
+          countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }),
+        );
+        idQuery = picked.kind === "or" ? idQuery.or(picked.expr) : idQuery.eq("country_code", picked.code);
+      }
+      const idStart = Date.now();
+      const idOutcome = await withQueryBudget(idQuery, undefined, budgetDeadline, undefined, 0);
+      if (idOutcome.kind === "timeout") return miss("timeout", { step: "ids", ms: Date.now() - idStart });
+      const idRows: any[] | null = !idOutcome.result?.error && Array.isArray(idOutcome.result?.data)
+        ? idOutcome.result.data : null;
+      if (!idRows) return miss("error", { step: "ids", ms: Date.now() - idStart, error: idOutcome.result?.error?.message ?? "no row list" });
+      if (idRows.length === 0) return miss("empty", { step: "ids", ms: Date.now() - idStart });
+      serverTiming.push(`poolCityIds;dur=${Date.now() - idStart},rows=${idRows.length}`);
+      const ids = idRows.map((row: any) => String(row.job_id)).filter(Boolean);
+      const fetchStart = Date.now();
+      const batches = await Promise.all(chunkIds(ids).map(async (chunk) => {
+        let query = feedSource().select(selectCols).in("id", chunk).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+        if (hasServiceKey) query = query.eq("is_active", true);
+        const outcome = await withQueryBudget(query, undefined, budgetDeadline, undefined, 0);
+        if (outcome.kind === "timeout") return { rows: null, why: "timeout" as const };
+        return outcome.result?.error || !Array.isArray(outcome.result?.data)
+          ? { rows: null, why: "error" as const }
+          : { rows: outcome.result.data as any[], why: "ok" as const };
+      }));
+      // A lost batch is a miss, not a short page: half a page from a read that failed is the defect this guard exists for.
+      // A batch that ran out of time is a timeout, not an error - the two read the same from here and differently in a log.
+      const lost = batches.find((batch) => batch.rows === null);
+      if (lost) return miss(lost.why, { step: "fetch", ms: Date.now() - fetchStart });
+      const poolById = new Map(idRows.map((row: any) => [String(row.job_id), row]));
+      const rows = restoreServedOrder(ids, batches.flatMap((batch) => batch.rows ?? []), keepRows)
+        .map((row: any) => fillJobFunctionFallback(row, poolById.get(String(row.id))));
+      serverTiming.push(`poolCityRows;dur=${Date.now() - fetchStart},rows=${rows.length}`);
+      if (rows.length === 0) return miss("empty", { step: "fetch", ms: Date.now() - fetchStart });
+      // A full id read that comes back as a short page means the second read dropped more than the margin allows for -
+      // a half-filled pool is not a hit (Claude, via main, 30 Dec: 4 of 60 rows was accepted as one).
+      if (idRows.length >= idLimit && rows.length < keepRows) {
+        return miss("short", { ids: idRows.length, rows: rows.length });
+      }
+      return { data: rows, error: null };
+    };
+    const readStrictPool = (withDescription = false) => {
+      // A description read asks for a wider row than the copy can give back here, so it keeps today's path rather than
+      // returning rows whose cards lost their text.
+      if (withDescription || !poolCityReadApplies()) return (strictPoolInFlight = startStrictPool(withDescription));
+      return (strictPoolInFlight = (async () => {
+        try {
+          const pooled = await readPoolCityStrict();
+          if (pooled) return pooled;
+        } catch (error) {
+          serverTiming.push('poolCity;desc="miss-error"');
+          log.warn("Pool city read failed; serving today's read", { reason: "error", error: (error as any)?.message ?? String(error) });
+        }
+        return startStrictPool(withDescription);
+      })());
+    };
     // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
     // match, with everything personal (eligibility, scoring, capping, masking) applied after it. Measured live 13 Dec:
     // one pool read is 468 KB and 1.6s of the route's time, while Postgres executes the same statement in 4.9ms - so
