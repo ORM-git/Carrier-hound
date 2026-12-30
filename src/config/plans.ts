@@ -2,16 +2,18 @@
  * src/config/plans.ts
  *
  * Central configuration file for CareerMonke subscription plans, quotas, and pricing.
- * Single source of truth for pricing amounts, intervals, badges and the add-on pack
- * catalog used by checkout.
+ * Single source of truth for pricing amounts, intervals and badges.
  *
- * APPROVED PRICES & QUOTAS:
- * - Weekly: ₹399, access 7 days: 15 sets/week.
- * - Monthly: ₹799 for everyone, access 30 days: 60 sets/month. Badge: "Recommended". Default selected.
- * - Quarterly: ₹2,199, access 90 days: 60 sets each month, resetting monthly. Badge: "Best value".
- * - Separate usage pools per feature: Weekly = 15 resume tailorings + 15 cover letters per 7 days; Monthly (30 days) & Quarterly (90 days) = 60 resume tailorings + 60 cover letters per 30 days.
- * - Add-ons: ₹149 / ₹399 / ₹699 for 10 / 30 / 60 extra generations (checkout catalog only; not shown on /pricing).
+ * APPROVED PRICES, read from PLAN_PRICING below - the comment said ₹399 / ₹799 / ₹2,199 for months after the constants
+ * moved to ₹499 / ₹799 / ₹1,799, and a comment that contradicts its own constants sends the next reader hunting for a
+ * stale build that does not exist (30 Dec 2026):
+ * - Weekly: ₹499, access 7 days.
+ * - Monthly: ₹799 for everyone, access 30 days. Badge: "Recommended". Default selected.
+ * - Quarterly: ₹1,799, access 90 days. Badge: "Best value".
  * - Anti-abuse daily limit: 30 generations/day.
+ *
+ * The add-on packs are a separate, still-open question (the order path can create one): this block says nothing about
+ * them rather than claiming they are gone.
  */
 
 export type PlanInterval = "week" | "month" | "quarter";
@@ -69,7 +71,7 @@ export function getPlanPriceINR(
 
 /**
  * Flat prepaid price summary built from PLAN_PRICING, used by Pricing, Terms and Refund copy.
- * e.g. "Weekly: ₹399 for 7 days, Monthly: ₹799 for 30 days, Quarterly: ₹2,199 for 90 days"
+ * e.g. "Weekly: ₹499 for 7 days, Monthly: ₹799 for 30 days, Quarterly: ₹1,799 for 90 days"
  */
 export const PREPAID_PRICE_SUMMARY: string = (["weekly", "monthly", "quarterly"] as const)
   .map((code) => {

@@ -171,7 +171,7 @@ async function runTests() {
     );
   }
   // Job-listing only: no Free strip, AI quota summary or usage "sets"
-  for (const removed of ["Free Plan", "AI resume", "AI cover letter", "Separate usage pools", "sets/"]) {
+  for (const removed of ["Free Plan", "AI resume", "AI cover letter", "Separate usage pools", "sets/", "Add-on", "add-on", "60-day", "₹149"]) {
     assert.strictEqual(pricingText.includes(removed), false, `/pricing must not display '${removed}'`);
   }
   const plansSrc = fs.readFileSync(path.join(rootDir, "src/config/plans.ts"), "utf-8");
