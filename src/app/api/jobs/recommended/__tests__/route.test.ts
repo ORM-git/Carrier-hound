@@ -9098,7 +9098,10 @@ describe("the feed's walk past the ranked pool (30 Dec 2026)", () => {
       .map((j: any) => String(j.id));
     const first = perPage[0] || [];
     expect(first.length).toBeGreaterThan(0);
-    // At least the newest rows are in the first page: the top of the corpus, not somewhere in the middle.
-    expect(first.filter((id) => newest.includes(id)).length).toBeGreaterThan(0);
+    // The whole page comes from the top, not merely "contains something new": a page carrying one newest row and 24 old
+    // ones would pass a presence check, and that is the regression this cell exists to catch.
+    const newestSet = new Set(newest);
+    const fromTheTop = first.filter((id) => newestSet.has(id));
+    expect(fromTheTop.length, `page 1 carried ${first.length - fromTheTop.length} row(s) that are not among the newest 25`).toBe(first.length);
   }, 40000);
 });
