@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   rows: [] as any[],
   updateError: null as any,
   user: { id: "u-reader" } as { id: string } | null,
+  /** Every call the route made to Razorpay, in order, so a cell can say what happened before our row moved. */
+  fetches: [] as { url: string; method?: string }[],
 }));
 
 vi.mock("@supabase/supabase-js", () => ({
@@ -17,6 +19,28 @@ vi.mock("@supabase/supabase-js", () => ({
       getUser: async () => (state.user ? { data: { user: state.user }, error: null } : { data: { user: null }, error: { message: "bad token" } }),
     },
     from: (table: string) => ({
+      // The route reads the row before closing it (30 Dec 2026): a subscription checkout's row carries the Razorpay
+      // mandate, and the mandate is what can be charged. This read does NOT filter on status - the route decides what a
+      // non-`created` row means - so it is a separate matcher from the update's.
+      select: (_cols: string) => {
+        const filter: any = { table };
+        const chain: any = {
+          eq: (col: string, val: any) => {
+            filter[col] = val;
+            return chain;
+          },
+          maybeSingle: async () => ({
+            data:
+              state.rows.find(
+                (r) =>
+                  (filter.id !== undefined ? r.id === filter.id : r.provider_order_id === filter.provider_order_id) &&
+                  r.user_id === filter.user_id
+              ) ?? null,
+            error: null,
+          }),
+        };
+        return chain;
+      },
       update: (values: any) => {
         const filter: any = { table, values };
         state.updates.push(filter);
@@ -56,6 +80,7 @@ beforeEach(() => {
   state.updates.length = 0;
   state.rows = [];
   state.updateError = null;
+  state.fetches.length = 0;
   state.user = { id: "u-reader" };
 });
 
@@ -78,6 +103,44 @@ describe("cancelling an unconfirmed order", () => {
     expect(state.updates[0].values.status).toBe("expired");
     expect(state.updates[0].user_id).toBe("u-reader");
     expect(state.updates[0].status).toBe("created");
+  });
+
+  it("retires the Razorpay mandate before it closes a subscription checkout", async () => {
+    // The defect this pins (30 Dec 2026): the row was closed and the mandate left payable, so a reader who cancelled
+    // and started again could end up with two mandates that could both be charged.
+    process.env.RAZORPAY_KEY_ID = "rzp_test_fake";
+    process.env.RAZORPAY_KEY_SECRET = "secret-fake";
+    state.rows = [{ id: "order-sub", user_id: "u-reader", status: "created", provider_order_id: "sub_live_1" }];
+    const req = request({ orderId: "order-sub" });
+    (req as any).__testDeps = {
+      cfEnv: {},
+      fetchFn: async (url: any, init: any) => {
+        state.fetches.push({ url: String(url), method: init?.method });
+        return new Response(JSON.stringify({ id: "sub_live_1", status: "cancelled" }), { status: 200 });
+      },
+    };
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ cancelled: true });
+    // The mandate is retired first, and only then is our row closed.
+    expect(state.fetches).toHaveLength(1);
+    expect(state.fetches[0].url).toContain("/subscriptions/sub_live_1/cancel");
+    expect(state.updates[0].values.status).toBe("expired");
+  });
+
+  it("a repeat cancel does not open a second mandate", async () => {
+    // A second press on an already-closed checkout must not create or authorise anything: the row is not `created`, so
+    // nothing moves and the answer is the same one a stranger's id gets.
+    process.env.RAZORPAY_KEY_ID = "rzp_test_fake";
+    process.env.RAZORPAY_KEY_SECRET = "secret-fake";
+    state.rows = [{ id: "order-sub", user_id: "u-reader", status: "expired", provider_order_id: "sub_live_1" }];
+    const res = await POST(request({ orderId: "order-sub" }));
+    expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe("NOTHING_TO_CANCEL");
+    expect(state.updates).toHaveLength(0);
+    // Re-confirming the mandate is dead is allowed and is the point; opening a new one is not. The cancel call is a
+    // confirm on a terminal subscription, so a second one is idempotent at Razorpay rather than a new mandate.
+    expect(state.fetches.every((f) => !String(f.url).includes("/subscriptions") || String(f.url).includes("/cancel"))).toBe(true);
   });
 
   it("does not move another reader's order, and does not say whose it is", async () => {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+import { ensureMandateNotChargeable } from "@/lib/billing/pendingMandate";
 import { createLogger } from "@/lib/observability/logger";
 
 /**
@@ -66,6 +67,56 @@ export async function POST(request: Request) {
   const user = userData?.user;
   if (userError || !user?.id) {
     return json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, 401);
+  }
+
+  // Read the row BEFORE closing it (30 Dec 2026). A subscription checkout's row carries a Razorpay mandate
+  // (`provider_order_id` = `sub_...`), and the mandate - not our row - is what can be charged. Closing the row first is
+  // how a cancelled subscription checkout left a payable mandate behind: the reader could cancel, start again, and end
+  // up with two mandates that could both be charged, while this table said one of them was closed.
+  let lookup = supabaseAdmin
+    .from("payment_orders")
+    .select("id, provider, provider_order_id, status, mode");
+  lookup = orderId ? lookup.eq("id", orderId) : lookup.eq("provider_order_id", providerOrderId);
+  const { data: existing, error: lookupError } = await lookup.eq("user_id", user.id).maybeSingle();
+  if (lookupError) {
+    log.error("order cancel: lookup failed", { error: String((lookupError as any)?.message || lookupError) });
+    return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+  }
+
+  /** A Razorpay subscription id is the mandate; anything else on this table is a one-time order. */
+  const isMandate = (providerOrderId: string | null | undefined) =>
+    typeof providerOrderId === "string" && providerOrderId.startsWith("sub_");
+  const gateway = () => {
+    const keyId = getRuntimeEnv("RAZORPAY_KEY_ID", env);
+    const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", env);
+    if (!keyId || !keySecret) return null;
+    return { keyId, keySecret, fetchFn: (deps as any).fetchFn || fetch };
+  };
+
+  if (!existing || existing.status !== "created") {
+    // A repeat cancel (or an order that was never this reader's) moves nothing. It still confirms the mandate cannot
+    // charge when the row is one of ours and already retired: a first cancel that died between Razorpay and the update
+    // leaves the row `expired` with a live mandate, and this is the only call that will ever look at it again.
+    if (existing && existing.status === "expired" && isMandate(existing.provider_order_id)) {
+      const gw = gateway();
+      if (gw) await ensureMandateNotChargeable(String(existing.provider_order_id), gw);
+    }
+    return json({ error: "That order is already closed.", code: "NOTHING_TO_CANCEL" }, 404);
+  }
+
+  if (isMandate(existing.provider_order_id)) {
+    const gw = gateway();
+    if (!gw) {
+      // No keys: nothing can be confirmed, so nothing is closed. The row stays `created` and the reader can retry,
+      // which is the same answer this route gives when the gateway refuses.
+      return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+    }
+    const retired = await ensureMandateNotChargeable(String(existing.provider_order_id), gw);
+    if (!retired) {
+      // Razorpay did not confirm the mandate is dead. Closing our row here is what orphans it, so the row stays.
+      log.error("order cancel: mandate not retired at Razorpay", { providerOrderId: existing.provider_order_id });
+      return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+    }
   }
 
   let retire = supabaseAdmin
