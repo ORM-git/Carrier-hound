@@ -128,8 +128,10 @@ export default function RootLayout({
         <div id="main-content" className="flex-1 flex flex-col">
           {children}
         </div>
-        {/* Meta pixel (owner, 30 Dec 2026): page load and the funnel events, before any consent gate.
-            No-op until NEXT_PUBLIC_META_PIXEL_ID is set - see src/lib/analytics/metaPixel.ts. */}
+        {/* Meta pixel (owner, 30 Dec 2026, option B): consent-gated. It loads only after the visitor
+            accepts the cookie notice and sends nothing before that - no script, no PageView, no event -
+            then counts the page they are on. No-op until NEXT_PUBLIC_META_PIXEL_ID is set.
+            See src/lib/analytics/metaPixel.ts. */}
         <MetaPixel />
         <Suspense fallback={null}>
           <PageViewTracker />
