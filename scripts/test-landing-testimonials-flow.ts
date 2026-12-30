@@ -27,6 +27,7 @@ async function runTests() {
   const pagePath = path.resolve(ROOT, "src", "app", "page.tsx");
   assert.ok(fs.existsSync(pagePath), "src/app/page.tsx must exist");
   const page = fs.readFileSync(pagePath, "utf8");
+const LANDING_SHOTS = ["1000030913","1000030829","1000030830","1000030832","1000030836","1000030839","1000030833","1000030364","1000030367","1000030373"];
   const runtime = fs.readFileSync(path.resolve(ROOT, "src", "components", "landing", "careermonke-landing-v2-runtime.ts"), "utf8");
 
   console.log("Test 1: single .tset in source, runtime clones it 5x for the drift loop...");
@@ -35,14 +36,12 @@ async function runTests() {
   assert.ok(runtime.includes('getElementById("tl")'), "runtime must drive #tl");
   console.log("  -> [PASS-LOCAL] Marquee structure verified.");
 
-  console.log("\nTest 2: review cards verbatim...");
-  for (const quote of [
-    "The AI editor caught so many formatting flaws in my CV.",
-    "wasn't on Naukri at all.",
-    "Resume review pointed out my bullets were way too wordy",
-  ]) {
-    assert.ok(page.includes(quote), `review quote missing: ${quote.slice(0, 40)}...`);
+  console.log("\nTest 2: the row carries the 10 real screenshots and every file is in the repo...");
+  for (const id of LANDING_SHOTS) {
+    assert.ok(page.includes(`/images/testimonials/${id}.jpg`), `screenshot ${id} missing from the page`);
+    assert.ok(fs.existsSync(path.resolve(ROOT, "public", "images", "testimonials", `${id}.jpg`)), `screenshot file ${id}.jpg missing from public/images/testimonials`);
   }
+  assert.strictEqual((page.match(/className="ss-shot"/g) || []).length, 30, "no quote text left in the cards");
   console.log("  -> [PASS-LOCAL] Review copy verified.");
 
   console.log("\nALL LANDING REVIEWS MARQUEE (v2) TESTS PASSED [PASS-LOCAL]");

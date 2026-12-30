@@ -27,14 +27,13 @@ async function runTests() {
   const pagePath = path.resolve(ROOT, "src", "app", "page.tsx");
   assert.ok(fs.existsSync(pagePath), "src/app/page.tsx must exist");
   const page = fs.readFileSync(pagePath, "utf8");
+const LANDING_SHOTS = ["1000030913","1000030829","1000030830","1000030832","1000030836","1000030839","1000030833","1000030364","1000030367","1000030373"];
 
-  console.log("Test 1: reviews section placement and avatars...");
+  console.log("Test 1: reviews section placement and screenshots (owner 12-30)...");
   assert.ok(page.includes('id="reviews"'), "reviews section id='reviews' must exist");
-  assert.strictEqual((page.match(/className="t-av ring"/g) || []).length, 3, "3 ringed avatars");
-  for (const init of ["<span>PV</span>", "<span>RS</span>", "<span>MT</span>"]) {
-    assert.ok(page.includes(`aria-hidden="true">${init}`), `reviewer initials ${init} stay as the image fallback`);
-  }
-  for (const img of ["female-1", "male-1", "male-5"]) assert.ok(page.includes(`<img src="/images/avatars/${img}.webp" alt="" width={160} height={160} onError=`), `avatar photo ${img} restored with fallback`);
+  assert.strictEqual((page.match(/className="t-av ring"/g) || []).length, 0, "invented avatars are gone");
+  assert.strictEqual((page.match(/className="ss-shot"/g) || []).length, 30, "every card in both rows is a screenshot");
+  for (const id of LANDING_SHOTS) assert.ok(page.includes(`/images/testimonials/${id}.jpg`), `screenshot ${id} missing`);
   assert.ok(page.includes('<img src="/owner.jpg"'), "founder photo /owner.jpg");
   console.log("  -> [PASS-LOCAL] Reviews section verified.");
 

@@ -29,6 +29,23 @@
 .cmv2 .mq-av img{position:relative;z-index:1;width:28px;height:28px;object-fit:cover}
 .cmv2 .wl-by b{display:block;font-size:12px;line-height:14px;color:var(--navy)}
 .cmv2 .wl-by small{display:block;font-size:12px;line-height:14px;color:var(--muted)}
+/* owner 12-30 (final shape): the 10 real WhatsApp screenshots replace the invented quotes. The wall keeps
+   its three vertical columns and the early-access block keeps its row; the card inside is the same in both.
+   A card is the screenshot only: no quote, no avatar, no name, no id line. One 16/10 plate per card,
+   object-fit:contain, so a screenshot is never cropped - the plate is the screenshots' own near-black
+   background, and the shots run from 1.30 to 3.97 in aspect, so cover would cut text out of the wide ones. */
+.cmv2 .ss-card{flex:none;width:clamp(264px,76vw,340px);padding:14px;border:1px solid var(--line);border-radius:16px;background:#fff}
+.cmv2 .ss-shot{display:block;width:100%;height:auto;aspect-ratio:16/10;object-fit:contain;background:#0a0a0a;border-radius:10px}
+/* the wall columns are 1fr, so the card takes the column width instead of its 340px row width */
+.cmv2 .wl-col>.ss-card{width:100%}
+/* phone: one column, so a screenshot is readable instead of a 117px sliver.
+   The wall's fixed 480px height, its mask and its loop copies only make sense for the drifting
+   three-column desktop wall; on a phone the column shows all 10 cards instead of hiding them. */
+@media (max-width:767px){
+  .cmv2 .wall .wl{grid-template-columns:minmax(0,1fr);height:auto;margin:24px 0 0;-webkit-mask-image:none;mask-image:none}
+  .cmv2 .wall .wl-col{animation:none}
+  .cmv2 .wall .ss-card[aria-hidden="true"]{display:none}
+}
 @media (min-width:900px){.cmv2 .wall{padding:130px 0 0}.cmv2 .wl{gap:16px;height:600px;margin:32px 0 0}.cmv2 .wl-col{gap:16px}.cmv2 .wl-card{padding:16px;border-radius:16px}.cmv2 .wl-card blockquote{font-size:15px;line-height:22px}.cmv2 .wl-by{gap:10px;margin-top:12px}.cmv2 .wl-by .mq-av,.cmv2 .wl-by .mq-av img{width:36px;height:36px}.cmv2 .wl-by b{font-size:14px;line-height:18px}.cmv2 .wl-by small{font-size:13px;line-height:18px}@keyframes cml-wlUp{to{transform:translateY(calc(-50% - 8px))}}@keyframes cml-wlDown{from{transform:translateY(calc(-50% - 8px))}}}
 @media (prefers-reduced-motion:reduce){.cmv2 .wl{height:auto;-webkit-mask-image:none;mask-image:none}.cmv2 .wl-col{animation:none!important}.cmv2 .wl-card[aria-hidden="true"]{display:none}}
 
