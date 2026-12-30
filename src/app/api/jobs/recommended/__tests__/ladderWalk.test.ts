@@ -714,3 +714,28 @@ describe("a rung keeps its walk until its own read runs dry", () => {
     expect(pages.flatMap((p) => p.ids)).toHaveLength(6);
   });
 });
+
+// The complement the ROUTE asks for, not the one the function can build (30 Dec 2026).
+//
+// `rungNullComplement.test.ts` pins `negateClause` itself and always passes it a predicate, so it cannot see whether
+// the route's own call site still does: reverting `applyStrictExclusion` to the bare `negateClause(clause)` leaves
+// every one of those cells green while the feed goes back to serving NULL-dimension rows to nobody. This cell walks the
+// real route over a row whose relaxed column is NULL and asserts the row is on the page, so the call site is what it
+// pins. Mutation that must red it and nothing else: `negateClause(clause, () => true)` -> `negateClause(clause, () => false)`
+// at the generic-dimension arm of `applyStrictExclusion` (route.ts).
+describe("the rung's complement the route actually composes", () => {
+  it("serves a row whose job_type is NULL, on the rung that gave the job type away", async () => {
+    const nullType = job(UID(9001), {
+      title: "Contract Analyst", job_type: null, location: "Pune, India", country_code: "IN", country: "IN",
+      posted_at: new Date(base + 3 * DAY).toISOString(),
+    });
+    const rows = [FT1, FT2, nullType];
+    state.tables = { ...state.tables, jobs: rows, jobs_public: rows };
+    // The reader asks for contract roles and the corpus states full-time and one row states nothing, so the strict pool
+    // is empty and the job-type rung is the only read that can answer.
+    const pages = await walk("&jobType=contract", { pageSize: 25, max: 3 });
+    const ids = pages.flatMap((p) => p.ids);
+    expect(pages[0].rungs, `page one is not the job-type rung: ${render(pages)}`).toEqual(["job_type"]);
+    expect(ids, `a NULL job_type is in neither the strict read nor its rung: ${render(pages)}`).toContain(nullType.id);
+  });
+});
