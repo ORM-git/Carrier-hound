@@ -322,6 +322,11 @@ export interface GetJobsResult {
    * showed its scores under no line at all.
    */
   order?: "ranked" | "recency" | null;
+  /**
+   * The filters the ladder gave way on to serve this page (`x-cm-relaxed`), as the route names them. Absent means the
+   * answer did not say - which is not the same as "nothing was relaxed", and the caller must treat it that way.
+   */
+  relaxed?: string[];
   /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
   degradedReason?: string | null;
   /**
@@ -1170,6 +1175,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // answer whose reason arrives as anything but a string is what produced "degraded answer carried 25 rows:
           // unnamed" on real readers' pages (Sentry CAREERMONKE-9), and an unnamed event cannot be acted on.
           const degradedHeader = recRes.headers.get("x-cm-degraded");
+          // The filters the ladder gave way on, named by the route (30 Dec 2026). "none" is an explicit "nothing was
+          // relaxed"; a missing header is not, so the two must not collapse into the same value here.
+          const relaxedHeader = recRes.headers.get("x-cm-relaxed");
+          const relaxedFilters = relaxedHeader && relaxedHeader.trim() !== "none"
+            ? relaxedHeader.split(",").map((t) => t.trim()).filter(Boolean)
+            : [];
           // The reason, resolved once: the body's name when it has one, else the server's own header. The notice gate
           // below and the field the page reads must agree, and a body that says only `degraded: true` is a real shape
           // (Sentry CAREERMONKE-9: "degraded answer carried 25 rows: unnamed").
@@ -1226,6 +1237,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               : (() => { const w = Number(recRes.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
             // The server's entitlement answer for this request, so the page never has to gate the feed on
             // the client's own billing read.
+            ...(relaxedFilters.length > 0 ? { relaxed: relaxedFilters } : {}),
             ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
             // The route's own statement of this answer's order, passed through rather than dropped.
             ...(json.order === "ranked" || json.order === "recency" ? { order: json.order } : {}),
