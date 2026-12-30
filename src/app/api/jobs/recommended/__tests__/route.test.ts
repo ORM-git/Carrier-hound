@@ -9067,6 +9067,23 @@ describe("the feed's walk past the ranked pool (30 Dec 2026)", () => {
     expect(afterPool.some((id) => !firstPageIds.has(id))).toBe(true);
   }, 40000);
 
+  it("a Pro walk past the hand-off repeats no row either", async () => {
+    // The same boundary, on the identity whose pool is composed from onboarding answers. It repeated only one page
+    // in production (a larger pool reaches the hand-off later), so a single-identity cell is exactly what let this
+    // ship: the guest loop and the Pro repeat are one line, and both are walked here.
+    const corpus = corpusOf(700);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    const { served, perPage, pages } = await walk("tok-pro-with-answers", 40);
+    expect(pages).toBeGreaterThanOrEqual(17);
+    const unique = new Set(served);
+    expect(served.length - unique.size).toBe(0);
+    const firstPageIds = new Set(perPage[0] || []);
+    const afterPool = perPage.slice(17).flat();
+    expect(afterPool.length).toBeGreaterThan(0);
+    expect(afterPool.some((id) => !firstPageIds.has(id))).toBe(true);
+  }, 40000);
+
   it("a fresh reader still gets the first page from the top", async () => {
     // The exception is only safe while the rule holds where it applies: a reader who is NOT on a hand-off must still
     // start at the top. Without this cell the next change can turn the exception into the rule and nothing reds.
