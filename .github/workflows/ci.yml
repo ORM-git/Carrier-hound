@@ -226,6 +226,14 @@ jobs:
       - name: Schema Drift Baseline (unconditional)
         run: npx vitest run src/lib/__tests__/schemaDriftBaseline.test.ts
 
+      # The second half of the same hole, same day (30 Dec 2026). `scripts/test-migration-index-lock-safety.ts` refuses
+      # a plain CREATE INDEX on public.jobs, and it lives in script shard 3/3 - which only runs when a card's diff sets
+      # the config flag. A migrations-only diff is exactly the diff that guard exists for and exactly the diff that
+      # skipped it: #4202's 24 plain statements reached main that way and turned shard 3/3 red for every PR behind it.
+      # A file read over supabase/migrations, in the job no path filter can skip.
+      - name: Migration Index Lock Safety (unconditional)
+        run: npx tsx scripts/test-migration-index-lock-safety.ts
+
       - name: Schema Dump Freshness Check
         run: npx tsx scripts/check-schema-dump-freshness.ts
 
