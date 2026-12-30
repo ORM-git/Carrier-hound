@@ -15,7 +15,21 @@ import React from "react";
  * so "Scores and salary are missing on this page" was false about our own output. What is true for every reader of
  * that page is the first sentence only.
  */
-export default function FeedDegradedNotice({
+/**
+ * The line a RELAXED page owes the reader, above the reason line and independent of it.
+ *
+ * The route has always said which filters it gave up (`relaxed: { rungs, labels }`) and the client never read it, so the
+ * bar kept showing filters the page had not applied. Owner, 14 Dec: "never mix silently" - so the labels are named, all
+ * of them, and the sentence says why before it says what.
+ *
+ * Wording is main's, verbatim (29 Dec 2026), and it is one sentence for any number of labels: the colon keeps it from
+ * needing "filter" or "filters" in code.
+ */
+export function relaxedLabelsLine(labels: readonly string[]): string {
+  return `To show you more results, this list also includes jobs that do not match these filters: ${labels.join(", ")}. Your other filters still apply.`;
+}
+
+function ReasonLine({
   reason,
   windowDays,
   onRetry,
@@ -76,7 +90,10 @@ export default function FeedDegradedNotice({
    * reader is looking at the newest jobs rather than their ranked matches - rather than adding new copy.
    */
   recencyOrder?: boolean;
+  /** The filters this page gave up, named by the server. Rendered as the line above whatever reason line applies. */
+  relaxedLabels?: string[];
 }) {
+
   // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
   // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
   // that stops early unexplained. The deadline fallback never sets a window (it takes the newest rows corpus-wide and
@@ -278,5 +295,25 @@ export default function FeedDegradedNotice({
       )}
       {windowSpan}
     </div>
+  );
+}
+
+/**
+ * The line above the list: the filters this page gave up, then whatever reason line applies to the answer.
+ *
+ * Two lines and not one, because they are different facts: a page can be both relaxed and a fallback, and a reader told
+ * only about the fallback still would not know which of their own filters the list stopped applying.
+ */
+export default function FeedDegradedNotice(props: React.ComponentProps<typeof ReasonLine>) {
+  const named = (props.relaxedLabels ?? []).filter((label) => typeof label === "string" && label.trim().length > 0);
+  return (
+    <>
+      {named.length > 0 && (
+        <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="feed-relaxed">
+          <span>{relaxedLabelsLine(named)}</span>
+        </div>
+      )}
+      <ReasonLine {...props} />
+    </>
   );
 }

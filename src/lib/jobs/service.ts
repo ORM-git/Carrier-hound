@@ -6,6 +6,7 @@ import { classifyApplyDestination, type ApplyDestination } from "./applyDestinat
 import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
 import { bandsForExperienceValue } from "@/lib/jobs/yearsBands";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
+import { rungLabels } from "@/lib/jobs/relaxationLadder";
 import { createClient } from "../supabase/client";
 import { CANDIDATE_MATCH_TERM_CAP, extractTitleTerms } from "@/lib/jobs/titleTerms";
 import { wireJobType } from "@/lib/jobs/formatJobType";
@@ -332,6 +333,14 @@ export interface GetJobsResult {
    */
   windowedDays?: number | null;
   /**
+   * The filters the server gave up to fill this page, and the reader-facing names for them.
+   *
+   * The route has emitted this since the ladder existed (`relaxed: { rungs, labels }`, route.ts:5684) and this function
+   * dropped it, so the bar kept rendering filters the page had not applied and the reader had no way to know which one
+   * gave way.
+   */
+  relaxed?: { rungs: string[]; labels: string[] } | null;
+  /**
    * The route's own Server-Timing for a degraded answer (owner, 16 Dec). Carried so the client's report can name the
    * phase that spent the budget - pool, strict, total - instead of only the fallback's name. Durations only, exactly as
    * the header itself is; absent on healthy answers.
@@ -655,6 +664,25 @@ export const NOTICE_DEGRADED_REASONS: ReadonlySet<string> = new Set([
   "deadline-read-timeout",
   "rung-unavailable",
 ]);
+
+/**
+ * The `relaxed` field of an answer, validated, with the labels the reader will read.
+ *
+ * The server writes both halves. If it ever sends rungs without labels, the words are derived here with the same
+ * function the server uses (`rungLabels`), because the alternative is rendering "these filters: " after a colon - a
+ * silent mix wearing the shape of a disclosure.
+ */
+export function relaxedFromBody(raw: unknown): { rungs: string[]; labels: string[] } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rungs = Array.isArray((raw as any).rungs)
+    ? (raw as any).rungs.filter((r: unknown): r is string => typeof r === "string" && r.trim().length > 0)
+    : [];
+  if (rungs.length === 0) return null;
+  const sent = Array.isArray((raw as any).labels)
+    ? (raw as any).labels.filter((l: unknown): l is string => typeof l === "string" && l.trim().length > 0)
+    : [];
+  return { rungs, labels: sent.length > 0 ? sent : rungLabels(rungs) };
+}
 
 /** True when a rows-carrying degraded answer owes the reader the line above the list. Exported for the page's own
  * load-more branch, which used to open the notice for ANY degraded answer and so manufactured the "wider than your
@@ -1226,6 +1254,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               : (() => { const w = Number(recRes.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
             // The server's entitlement answer for this request, so the page never has to gate the feed on
             // the client's own billing read.
+            // The filters this page gave up, named. Emitted by the route and dropped here until now.
+            ...(relaxedFromBody(json.relaxed) ? { relaxed: relaxedFromBody(json.relaxed) } : {}),
             ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
             // The route's own statement of this answer's order, passed through rather than dropped.
             ...(json.order === "ranked" || json.order === "recency" ? { order: json.order } : {}),

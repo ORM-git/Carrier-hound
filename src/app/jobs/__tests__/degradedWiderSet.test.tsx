@@ -44,6 +44,41 @@ afterEach(() => {
   cleanup();
 });
 
+describe("a relaxed answer served newest-first", () => {
+  // 29 Dec 2026, re-cut on #4147. Two independent facts reach the same line above the cards: the page gave up one of
+  // the reader's filters, and the answer was served in recency order. The recency branch returns early, so the relaxed
+  // line must live outside it - this is the combination that would drop it silently.
+  // The control for the cell below, and the one that actually pins the page's wiring: a relaxed answer that is NOT
+  // recency-ordered must still raise the notice. Without this, the combination cell passes on the recency line alone
+  // and a page that stopped reading `relaxed` would stay green.
+  it("raises the notice for a relaxed answer even when the order is the reader's own", async () => {
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { matchScore: 68 })], false, 1),
+      order: "ranked",
+      relaxed: { rungs: ["job_type"], labels: ["Job type"] },
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("feed-relaxed")).toBeTruthy());
+    expect(screen.getByTestId("feed-relaxed").textContent).toContain("Job type");
+  });
+
+  it("renders the relaxed line and the recency line together", async () => {
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { matchScore: 68 })], false, 1),
+      order: "recency",
+      relaxed: { rungs: ["job_type"], labels: ["Job type"] },
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("feed-relaxed")).toBeTruthy());
+    expect(screen.getByTestId("feed-relaxed").textContent).toContain("Job type");
+    expect(screen.getByTestId("feed-degraded-recency")).toBeTruthy();
+  });
+});
+
 describe("a degraded feed answer that carries rows", () => {
   // Owner, 14 Dec: only the deadline fallback raises this notice now. A pool fallback that widened the list carries
   // ranked, scored rows, and those rows say so themselves with their own "Broader match" pill, so the page shows no
