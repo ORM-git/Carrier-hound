@@ -245,6 +245,19 @@ describe("the phone sheet carries the salary floor", () => {
     expect(chip, "an INR floor was printed in dollars").not.toContain("USD");
   });
 
+  it("says the floor is approximate, inside the salary group, as the desktop popover does", () => {
+    // Owner, 30 Dec 2026: "Han usko line kardo". The sentence went into MobileFilterSheet first and this sheet did not
+    // have it, so on the live build at 390 the bands ended at Clear all and went straight to Excluded title - this is
+    // the sheet /jobs actually opens on a phone. Asserted inside the salary fieldset rather than anywhere on the
+    // sheet, because a line that renders somewhere else is not the line the reader needs.
+    const { container } = setup({ ...base, countryCode: "IN" } as JobFilterValues);
+    fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
+    const fieldset = screen.getByText("Minimum Base Salary").closest("fieldset");
+    expect(fieldset, "the salary group is not a fieldset any more").toBeTruthy();
+    expect(fieldset!.textContent).toContain("Approximate: some listings quote hourly or monthly pay.");
+    expect(container.textContent).toContain("Approximate: some listings quote hourly or monthly pay.");
+  });
+
   it("a reader who cannot use it gets the same locked row every other field draws", () => {
     const onLockedFilterTap = vi.fn();
     render(
