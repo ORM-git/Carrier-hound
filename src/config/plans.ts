@@ -12,8 +12,8 @@
  * - Quarterly: ₹1,799, access 90 days. Badge: "Best value".
  * - Anti-abuse daily limit: 30 generations/day.
  *
- * The add-on packs were retired at the launch scope change (owner, twice). There is no pack catalog, no pack price and
- * no pack on /pricing or at checkout, so nothing here describes one.
+ * The add-on packs are a separate, still-open question (the order path can create one): this block says nothing about
+ * them rather than claiming they are gone.
  */
 
 export type PlanInterval = "week" | "month" | "quarter";

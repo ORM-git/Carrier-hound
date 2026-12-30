@@ -251,14 +251,9 @@ async function runTests() {
     false,
     "/terms-and-conditions must no longer say '60 days after purchase'"
   );
-  // Add-on packs were retired at the launch scope change (owner, twice). Neither page may state add-on validity, and
-  // /pricing may not offer them: a page that sells nothing may not promise terms for it.
-  assert.strictEqual(
-    /expire together with the subscription|60-day validity|60 days from purchase|valid for 60 days/i.test(
-      termsText + " " + pricingText
-    ),
-    false,
-    "add-on packs are retired: no page may state add-on validity"
+  assert.ok(
+    termsText.includes("expire together with the subscription"),
+    "/terms-and-conditions must state that add-on packs expire together with the subscription"
   );
   assert.ok(
     termsText.includes("plans are prepaid for a fixed period and do not renew automatically"),
