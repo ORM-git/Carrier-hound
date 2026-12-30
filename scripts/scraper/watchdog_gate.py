@@ -27,7 +27,7 @@ import os
 import sys
 import urllib.request
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Tuple, List, Dict, Optional
 
 
@@ -35,6 +35,17 @@ DEFAULT_CADENCE_MINUTES = 240
 DEFAULT_OVERDUE_GRACE_MINUTES = 45
 DEFAULT_OVERDUE_THRESHOLD_SECONDS = (DEFAULT_CADENCE_MINUTES + DEFAULT_OVERDUE_GRACE_MINUTES) * 60  # 285 min = 17,100s
 DEFAULT_ATTEMPT_COOLDOWN_SECONDS = 45 * 60  # 45 minutes = 2,700s
+
+# How far back a run can still change the admission decision (31 Dec 2026, run 52856097735).
+#
+# The decision reads two things per cohort: the latest success inside the freshness threshold, and the latest
+# attempt inside the attempt cooldown. A run older than both of those together can do neither - it cannot make a
+# cohort fresh, and it cannot be the newest attempt while any newer run exists - so its jobs are not worth a
+# request. They used to be fetched anyway, once per run across a thirty-run sweep, and a single transient 502 on
+# one of them failed the whole fire closed: run 52856097735 died on a five-day-old run (#51772928861) that
+# answered 200 to every direct probe afterwards. Derived from the two thresholds rather than picked, so changing
+# either moves the window with it.
+DECISION_WINDOW_SECONDS = DEFAULT_OVERDUE_THRESHOLD_SECONDS + DEFAULT_ATTEMPT_COOLDOWN_SECONDS
 
 
 class GateVerificationError(Exception):
@@ -90,15 +101,25 @@ def fetch_workflow_runs_and_jobs(
     api_url: str = "https://api.github.com",
     per_page: int = 30,
     max_pages: int = 3,
+    decision_window_seconds: int = DECISION_WINDOW_SECONDS,
+    current_run_id: Optional[str] = None,
+    unverifiable: Optional[set] = None,
+    now: Optional[datetime] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[int, List[Dict[str, Any]]], bool]:
     """
     Queries GitHub Actions API for workflow runs on branch, paginates with explicit bounds,
     and fetches job steps for each run.
 
+    Jobs are fetched only for runs inside `decision_window_seconds` of now: an older run cannot change the
+    decision, so it is listed but never asked about. A run inside the window whose jobs cannot be fetched is
+    added to `unverifiable` instead of raising, unless it is the current run - a fire that cannot verify itself
+    still fails closed, because that is the one run whose evidence the decision is about.
+
     Returns:
         (runs, jobs_by_run_id, is_verified_bootstrap)
     Raises:
-        GateVerificationError on any API failure, rate limit, timeout, malformed JSON, or empty jobs.
+        GateVerificationError on any API failure, rate limit, timeout, malformed JSON, or empty jobs, and on any
+        failure to fetch the jobs of the current run.
     """
     if not repo_full_name or not token:
         raise GateVerificationError("Missing GITHUB_REPOSITORY or GITHUB_TOKEN: cannot verify history.")
@@ -180,10 +201,19 @@ def fetch_workflow_runs_and_jobs(
         )
 
     jobs_by_run_id: Dict[int, List[Dict[str, Any]]] = {}
+    window_start = (now or datetime.now(timezone.utc)) - timedelta(seconds=decision_window_seconds)
 
     for r in runs:
         run_id = r.get("id")
         if not run_id:
+            continue
+
+        run_dt = parse_iso8601(r.get("updated_at") or r.get("completed_at") or r.get("run_started_at"))
+        if run_dt is not None and run_dt < window_start:
+            # Outside the decision window: it cannot make a cohort fresh and cannot be the newest attempt while any
+            # newer run exists, so it is never asked about and a bad response for it cannot deny a fire. A run whose
+            # date cannot be read is NOT skipped - unknown is not the same as old, and the decision already ignores a
+            # run it cannot date.
             continue
 
         jobs_url = f"{api_url.rstrip('/')}/repos/{repo_full_name}/actions/runs/{run_id}/jobs?per_page=100"
@@ -202,9 +232,16 @@ def fetch_workflow_runs_and_jobs(
                 jraw = jresp.read().decode("utf-8")
                 jdata = json.loads(jraw)
         except Exception as e:
-            if isinstance(e, GateVerificationError):
-                raise
-            raise GateVerificationError(f"Failed to fetch jobs for run #{run_id}: {e}") from e
+            message = f"Failed to fetch jobs for run #{run_id}: {e}"
+            if current_run_id is not None and str(run_id) == str(current_run_id):
+                raise GateVerificationError(message) from e
+            if unverifiable is None:
+                raise GateVerificationError(message) from e
+            # One unverifiable run inside the window does not deny the fire on its own; it is recorded, it counts as
+            # no evidence either way, and evaluate_watchdog_admission fails closed only if it is the NEWEST run.
+            unverifiable.add(int(run_id))
+            print(f"::warning title=Unverifiable run::{message}", file=sys.stderr)
+            continue
 
         if not isinstance(jdata, dict) or "jobs" not in jdata:
             raise GateVerificationError(f"Malformed jobs API response for run #{run_id}.")
@@ -235,6 +272,7 @@ def evaluate_watchdog_admission(
     success_cooldown_seconds: int = DEFAULT_OVERDUE_THRESHOLD_SECONDS,
     attempt_cooldown_seconds: int = DEFAULT_ATTEMPT_COOLDOWN_SECONDS,
     verified_bootstrap: bool = False,
+    unverifiable_run_ids: Optional[set] = None,
 ) -> Tuple[bool, str, List[str]]:
     """
     Evaluates whether a watchdog catch-up run should be admitted or skipped.
@@ -255,6 +293,24 @@ def evaluate_watchdog_admission(
         return True, "Fail-closed: Unverified empty history or missing runs; admission denied.", []
 
     now = current_time or datetime.now(timezone.utc)
+
+    # A run whose jobs could not be fetched is no evidence either way: it can neither make a cohort fresh nor count as
+    # a failed attempt. That is only safe while it is not the newest run, because the newest run is what decides
+    # whether the lane is fresh right now - an unverifiable newest run means freshness cannot be established at all,
+    # and admitting on top of that would risk the double run this gate exists to prevent.
+    if unverifiable_run_ids:
+        dated = []
+        for run in runs:
+            run_dt = parse_iso8601(run.get("updated_at") or run.get("completed_at") or run.get("run_started_at"))
+            if run_dt is not None:
+                dated.append((run_dt, run.get("id")))
+        if dated:
+            _, newest_id = max(dated, key=lambda pair: pair[0])
+            if newest_id in unverifiable_run_ids:
+                return True, (
+                    f"Fail-closed: the newest run in the decision window (#{newest_id}) could not be verified, so "
+                    f"freshness cannot be established; admission denied."
+                ), []
 
     # Track independent latest success and latest attempt per cohort, and whether each attempt failed
     latest_success_time: Dict[str, datetime] = {}
@@ -402,12 +458,16 @@ def main() -> int:
         write_output(True, err_msg, [])
         return 1
 
+    unverifiable_runs: set = set()
     try:
         runs, jobs_by_run_id, is_bootstrap = fetch_workflow_runs_and_jobs(
             repo_full_name=repo,
             token=github_token,
             branch="main",
             api_url=api_url,
+            decision_window_seconds=overdue_threshold_seconds + attempt_cooldown_seconds,
+            current_run_id=os.environ.get("GITHUB_RUN_ID", "").strip() or None,
+            unverifiable=unverifiable_runs,
         )
     except GateVerificationError as e:
         err_msg = f"Fail-closed: {e}"
@@ -428,11 +488,14 @@ def main() -> int:
         success_cooldown_seconds=overdue_threshold_seconds,
         attempt_cooldown_seconds=attempt_cooldown_seconds,
         verified_bootstrap=is_bootstrap,
+        unverifiable_run_ids=unverifiable_runs,
     )
 
     print(f"[Watchdog Admission Gate] skip={should_skip}")
     print(f"[Watchdog Admission Gate] reason={reason}")
     print(f"[Watchdog Admission Gate] cohorts_to_run={cohorts_to_run}")
+    if unverifiable_runs:
+        print(f"[Watchdog Admission Gate] unverifiable_runs={sorted(unverifiable_runs)}")
 
     write_output(should_skip, reason, cohorts_to_run)
     return 0
