@@ -7124,6 +7124,49 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     state.tables.jobs = state.tables.jobs_public = jobs;
   }
 
+  // The positive half, and it is the half that makes the rest worth having (main, 30 Dec: "a test that cannot fail for
+  // the reason it exists"). Every cell below asserts a count of writes it must NOT see, and those pass just as well
+  // when the attribution sees nothing at all - if the tag never travelled, `poolPuts()` is empty everywhere and every
+  // "0" is still true. So this cell asserts what it DID write, in two steps:
+  //
+  //   1. a request in this cell writes one pool entry, and this cell sees exactly that one, tagged as its own;
+  //   2. the tag is captured where the work STARTS, not read from whichever cell is running when the write lands.
+  //      Step 2 is the one a fallback cannot fake: `?? cellTag()` alone would stamp the running cell, so a write that
+  //      crosses a cell boundary would be attributed to the wrong one. The probe below starts work inside this cell's
+  //      context, moves the cell on, and only then writes.
+  it("a cell sees the writes its own request made, by the tag the request carried", async () => {
+    const res = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    expect(res.status).toBe(200);
+    // One pool entry for a cold signed-in read, the same one the cells below count - here asserted from the side of
+    // the cell that caused it rather than the side of a cell that must not count it.
+    expect(poolPuts()).toHaveLength(1);
+    // Read from the raw record rather than through `ownWrites`, so a filter that matched nothing cannot be mistaken
+    // for a cell that wrote nothing: the record holds the write, and it holds it under this cell's tag.
+    const mine = puts.filter((p) => p.tag === cellTag());
+    expect(mine.length).toBeGreaterThanOrEqual(1);
+    expect(mine.filter((p) => p.url.includes("feedpool"))).toHaveLength(1);
+    // And the record is not empty overall: if `put` ever stopped recording, the assertions above would pass for the
+    // wrong reason (nothing recorded, nothing mistagged) and this one would not.
+    expect(puts.length).toBeGreaterThan(0);
+
+    // Step 2. A write made by work this cell started, landing after this cell's tag is no longer the current one. The
+    // probe URL carries neither "feedpool" nor "feedanswers", so it cannot enter any cell's put count - it is here to
+    // be attributed, not counted.
+    const tagAtStart = cellTag();
+    const probeUrl = "http://localhost/cell-probe-attribution";
+    const pending = cellAls.run({ tag: tagAtStart }, async () => {
+      await new Promise((r) => setTimeout(r, 25));
+      await (globalThis as any).caches.default.put(new Request(probeUrl), new Response("[]"));
+    });
+    currentCell = "cell-that-started-later";
+    currentEpoch = 0;
+    await pending;
+    const probe = puts.find((p) => p.url.includes("cell-probe-attribution"));
+    if (!probe) throw new Error(`the probe write was never recorded; writes: ${JSON.stringify(puts)}`);
+    // The tag that STARTED it, not the one running when it landed. With `?? cellTag()` alone this reads
+    // "cell-that-started-later" and the cell goes red - which is the whole point of the probe.
+    expect(probe.tag).toBe(tagAtStart);
+  });
   it("an anonymous first page hedges a slow strict read and aborts it when strict answers first", async () => {
     setUpHedge();
     let races = 0;
