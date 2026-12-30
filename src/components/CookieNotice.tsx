@@ -161,7 +161,7 @@ export default function CookieNotice() {
     >
       <div className="max-w-6xl mx-auto px-4 py-2.5 sm:py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs sm:text-sm text-[#09090B]">
         <p className="leading-snug text-center sm:text-left text-[#4B5563]">
-          We use only essential cookies for sign-in and anonymous error monitoring.{" "}
+          We use essential cookies for sign-in, and, only if you accept, a Meta advertising pixel to measure our ads.{" "}
           <Link
             href="/privacy"
             prefetch={false}
@@ -174,7 +174,7 @@ export default function CookieNotice() {
         <button
           type="button"
           onClick={handleDismiss}
-          aria-label="Accept essential cookies and close notice"
+          aria-label="Accept cookies and close notice"
           className="shrink-0 px-4 py-1.5 min-h-[36px] bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
         >
           OK

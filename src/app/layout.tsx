@@ -6,6 +6,7 @@ import "./globals.css";
 import { ToastContainer } from "react-toastify";
 import BackToTop from "@/components/BackToTop";
 import PageViewTracker from "@/components/analytics/PageViewTracker";
+import MetaPixel from "@/components/analytics/MetaPixel";
 import PostHogProvider from "@/components/analytics/PostHogProvider";
 import SignupFunnelCatchUp from "@/components/analytics/SignupFunnelCatchUp";
 import SessionLossWatcher from "@/components/auth/SessionLossWatcher";
@@ -127,6 +128,11 @@ export default function RootLayout({
         <div id="main-content" className="flex-1 flex flex-col">
           {children}
         </div>
+        {/* Meta pixel (owner, 30 Dec 2026, option B): consent-gated. It loads only after the visitor
+            accepts the cookie notice and sends nothing before that - no script, no PageView, no event -
+            then counts the page they are on. No-op until NEXT_PUBLIC_META_PIXEL_ID is set.
+            See src/lib/analytics/metaPixel.ts. */}
+        <MetaPixel />
         <Suspense fallback={null}>
           <PageViewTracker />
         </Suspense>
