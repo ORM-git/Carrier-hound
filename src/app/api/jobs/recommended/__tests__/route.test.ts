@@ -7080,7 +7080,13 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
         },
         put: async (req: Request, res: Response) => {
           // The writer's context, not the running cell's: this is the line that keeps a straggler out of the next cell.
-          puts.push({ url: req.url, tag: cellAls.getStore()?.tag ?? cellTag() });
+          // NO FALLBACK TO cellTag() (30 Dec 2026, main's instruction, and it is the fix rather than a tidy-up). The
+          // fallback attributed any write whose async chain began outside `cellAls.run` to whichever cell happened to be
+          // running when it landed - which is the crossing-write race this card exists for, reintroduced at the write
+          // site. A write from such a chain belongs to no cell: it is recorded with an empty tag and every cell reads it
+          // as foreign. If that ever reds the positive cell below, the finding is real and belongs in the cell, not
+          // papered over here.
+          puts.push({ url: req.url, tag: cellAls.getStore()?.tag ?? "" });
           store.set(req.url, res.clone());
         },
       },
@@ -7353,9 +7359,12 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     const first = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const firstBody = await first.json();
     expect(first.status).toBe(200);
-    // Through a thrown message rather than toBe(1) so that a failure names every write that landed: under shard order a
-    // second put has appeared here, and the URL it carries is the only thing that says which request wrote it.
-    if (poolPuts().length !== 1) throw new Error(`expected exactly 1 pool cache write, got ${poolPuts().length}: ${JSON.stringify(poolPuts())}`);
+    // Through a thrown message rather than toBe(1) so that a failure names every write that landed. The count is
+    // `ownWrites` under THIS cell's tag, never every put in the block: an assertion that counts every write cannot be
+    // satisfied by attribution, because it has no way to tell whose write it is looking at. A write from a chain that
+    // began outside a cell carries no tag now, so it is foreign here rather than borrowed by whoever was running.
+    const ownPoolWrites = ownWrites("feedpool");
+    if (ownPoolWrites.length !== 1) throw new Error(`expected exactly 1 pool cache write under this cell's tag (${cellTag()}), got ${ownPoolWrites.length}: ${JSON.stringify(ownPoolWrites)}; every write in the block: ${JSON.stringify(puts)}`);
     expect(first.headers.get("Server-Timing")).toContain("poolcache");
 
     const readsOnMiss = state.queries.length;
