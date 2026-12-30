@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { rungLabels } from "@/lib/jobs/relaxationLadder";
 
 /**
  * The one line above a degraded list, and what it is allowed to claim.
@@ -76,12 +77,25 @@ export default function FeedDegradedNotice({
    * reader is looking at the newest jobs rather than their ranked matches - rather than adding new copy.
    */
   recencyOrder?: boolean;
+  /**
+   * The filters THIS response dropped, as the relaxation keys the route already sends (`relaxed.rungs`).
+   *
+   * Accepted and not yet rendered (30 Dec 2026). Rows 356 and 444 turned out to be one sentence on this surface: the
+   * window line names the date range that gave way and says nothing about the seniority and work-model filters the
+   * same read dropped. The server has sent that set all along; the sentence that names it is the owner's words to
+   * approve, so the prop is wired now and the copy is the only thing outstanding. Absent or empty, this component
+   * renders exactly what it renders today.
+   */
+  droppedFilters?: readonly string[] | null;
 }) {
   // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
   // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
   // that stops early unexplained. The deadline fallback never sets a window (it takes the newest rows corpus-wide and
   // carries no posted_at floor), so that page keeps its own sentence and no window claim.
   const days = typeof windowDays === "number" && windowDays > 0 ? windowDays : null;
+  // The names the pending sentence will print come from `droppedFilterLabels(droppedFilters)` - this response's own set
+  // rather than a fixed list of three, because the same notice serves the deadline path where the date window is the
+  // only thing that gave way. Nothing renders it yet; see the prop's comment.
   const windowSpan = days !== null ? (
     <span data-testid="feed-degraded-window">
       {`The full search took too long, so only jobs posted in the last ${days} ${days === 1 ? "day" : "days"} are shown.`}
@@ -279,4 +293,15 @@ export default function FeedDegradedNotice({
       {windowSpan}
     </div>
   );
+}
+
+/**
+ * The filters a response dropped, in the reader's words.
+ *
+ * `slow_search` is excluded: it is the marker every widened row carries, not a filter the reader set, and a sentence
+ * listing "Slow search" beside "Level" and "Work model" would be naming our own machinery as one of their choices.
+ */
+export function droppedFilterLabels(dropped: readonly string[] | null | undefined): string[] {
+  if (!dropped || dropped.length === 0) return [];
+  return rungLabels(dropped).filter((label) => label !== "Slow search");
 }

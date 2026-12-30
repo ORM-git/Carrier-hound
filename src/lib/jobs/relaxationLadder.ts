@@ -141,6 +141,12 @@ export const NON_RUNG_LABEL: Record<string, string> = {
   excluded_titles: "Excluded title words",
   industry: "Industry",
   job_exclusions: "Job exclusions",
+  // Not a rung and not a filter: the marker every widened row carries on a fallback page. It rides in the same
+  // `relaxed.rungs` / `relaxed.labels` list as the filters, so without a label a surface that renders that list prints
+  // the internal name - measured on the served build, `["Level","Work model","slow_search"]`. "Slow search" is the fact
+  // the degraded notice already states in its own words, so this adds no vocabulary, only a label for a key that had
+  // none.
+  slow_search: "Slow search",
 };
 
 /** The filter that never relaxes on its own, and the word used when the reader lifts it themselves. */

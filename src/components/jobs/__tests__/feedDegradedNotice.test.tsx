@@ -5,7 +5,7 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
+import FeedDegradedNotice, { droppedFilterLabels } from "@/components/jobs/FeedDegradedNotice";
 
 afterEach(cleanup);
 
@@ -230,5 +230,36 @@ describe("a short fallback page does not claim breadth", () => {
     render(<FeedDegradedNotice reason="deadline-fallback" scored recencyOrder />);
     expect(screen.getByTestId("feed-degraded-deadline")).toBeTruthy();
     expect(screen.queryByTestId("feed-degraded-recency")).toBeNull();
+  });
+});
+
+// Rows 356 and 444 turned out to be one sentence on this surface: the window line names the date range that gave way
+// and says nothing about the seniority and work-model filters the same read dropped. The sentence that names them is
+// the owner's words, so the wiring is proved here and the copy waits.
+describe("the filters a response dropped, in the reader's words", () => {
+  it("names the three the cheap read drops, and not the marker every widened row carries", () => {
+    // The served build's own list: ["Level","Work model","slow_search"]. `slow_search` is our machinery, not a filter
+    // the reader set, so it is not one of the names a sentence lists.
+    expect(droppedFilterLabels(["seniority", "work_model", "date", "slow_search"])).toEqual(["Level", "Work model", "Date posted"]);
+  });
+
+  it("names only what actually dropped, because the deadline path drops only the date window", () => {
+    expect(droppedFilterLabels(["date"])).toEqual(["Date posted"]);
+  });
+
+  it("returns nothing for nothing, so a strict page cannot print an empty clause", () => {
+    expect(droppedFilterLabels([])).toEqual([]);
+    expect(droppedFilterLabels(null)).toEqual([]);
+    expect(droppedFilterLabels(undefined)).toEqual([]);
+  });
+
+  it("changes nothing on screen until the sentence is approved", () => {
+    // The prop is accepted and inert on purpose. If this cell ever fails, someone rendered the clause without the
+    // owner's words - which is the one thing the boundary on this card forbids.
+    render(<FeedDegradedNotice reason="deadline-fallback" windowDays={30} droppedFilters={["seniority", "work_model", "date", "slow_search"]} />);
+    const text = screen.getByTestId("feed-degraded-deadline").textContent || "";
+    expect(text).toMatch(/last 30 days are shown/i);
+    expect(text).not.toMatch(/Level|Work model|Seniority/i);
+    expect(screen.queryByTestId("feed-degraded-dropped")).toBeNull();
   });
 });
