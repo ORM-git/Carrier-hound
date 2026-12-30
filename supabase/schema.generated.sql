@@ -24603,6 +24603,8 @@ comment on index public.jobs_active_last_seen_at_id_idx is
 -- ============================================================================
 -- Migration: 20261230f_user_preferences_resume_dismissed_at.sql
 -- Status: NOT APPLIED - verified against public.schema_migrations on 30 Dec 14:08Z, which holds no row for this file.
+-- Record it after applying:
+--   node scripts/record-migration.cjs 20261230f_user_preferences_resume_dismissed_at
 --
 -- Rollback: the column is additive and nothing reads it without a capability probe, so the undo is dropping it.
 --   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS resume_dismissed_at;

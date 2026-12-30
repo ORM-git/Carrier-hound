@@ -27,16 +27,34 @@ async function main() {
   }
 
   // 2. env present -> enabled adapter hitting the REST endpoint correctly
-  const calls: Array<{ url: string; auth: string }> = [];
+  //
+  // The command travels in the POST BODY as a JSON array, and the path is only the host (29 Dec 2026). It used to be
+  // `${base}/${args.map(encodeURIComponent).join("/")}`, which put a 46 KB serialized search entry into the request
+  // line and made every write answer HTTP 431. This cell pinned the old shape and so failed against the adapter the
+  // fix shipped - the expectation was stale, not the code. It now pins what the transport must do: nothing of the
+  // command in the path, the whole command in the body, and a content type that says so.
+  const calls: Array<{ url: string; auth: string; method?: string; body?: string; contentType?: string }> = [];
   const fakeFetch = async (url: string, init?: RequestInit): Promise<Response> => {
-    calls.push({ url, auth: String((init?.headers as Record<string, string>).Authorization) });
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    calls.push({
+      url,
+      auth: String(headers.Authorization),
+      method: init?.method,
+      body: typeof init?.body === "string" ? init.body : undefined,
+      contentType: headers["Content-Type"],
+    });
     return new Response(JSON.stringify({ result: "OK" }), { status: 200 });
   };
   {
     const r = getRedis({ url: "https://x.upstash.io/", token: "tok123", fetchImpl: fakeFetch });
     check("env/opts present -> enabled", r.isEnabled());
     await r.set("rate:ip:1", "5", { exSeconds: 60 });
-    check("SET path is slash-encoded command", calls[0].url === "https://x.upstash.io/SET/rate%3Aip%3A1/5/EX/60");
+    check("SET is a POST to the host, with no command in the path", calls[0].url === "https://x.upstash.io/" && calls[0].method === "POST");
+    check(
+      "the command travels as a JSON array in the body",
+      calls[0].body === JSON.stringify(["SET", "rate:ip:1", "5", "EX", 60]),
+    );
+    check("the body is declared as JSON", calls[0].contentType === "application/json");
     check("bearer token header sent", calls[0].auth === "Bearer tok123");
   }
 
