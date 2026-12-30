@@ -26,8 +26,11 @@
  * every other workflow an empty list still dispatches, because that is how a new workflow gets its first run.
  *
  * Safety: there is no HTTP surface (fetch returns 404). The only write is one workflow_dispatch with ref main and
- * no inputs (workflow defaults: scheduled mode, writes on, same as the cron). A failed or ambiguous dispatch is never
- * retried inside the same tick. The token is read from env.GITHUB_TOKEN and is never logged.
+ * no inputs, which means the workflow's OWN input defaults decide what runs - they are not the cron's defaults, and this
+ * comment used to claim they were. company-logo-repair.yml defaults to mode=dry-run, so every dispatched sweep ran as a
+ * dry-run until its verify default was raised on 30 Dec 2026; a workflow whose defaults differ from its cron needs
+ * checking whenever it is registered here. A failed or ambiguous dispatch is never retried inside the same tick. The
+ * token is read from env.GITHUB_TOKEN and is never logged.
  */
 
 export interface Env {
