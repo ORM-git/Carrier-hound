@@ -108,8 +108,6 @@ async function main() {
     "Current prices are shown on the",
     "Pricing page",
     "Weekly, Monthly and Quarterly plans are prepaid for a fixed period and do not renew automatically",
-    "Add-on packs:",
-    "expire together with the subscription",
     "Razorpay",
     "4. Cancellation, Renewal, and Access After Cancellation",
     "Cancellation &amp; Refund Policy",
@@ -123,6 +121,16 @@ async function main() {
     console.log(`  [PASS-LOCAL] /terms-and-conditions contains: "${phrase}"`);
   }
   assert.ok(!termsHtml.includes("Stripe"), "/terms-and-conditions must NOT contain Stripe (Razorpay only)");
+  // Add-on packs were retired at the launch scope change (owner, twice: "add on ko b hataoo proper"). A positive phrase
+  // list cannot catch copy coming back, so assert the absence: nothing may state add-on validity while there is nothing
+  // to buy.
+  for (const gone of ["expire together with the subscription", "Add-on packs:", "60 days from purchase", "60-day validity"]) {
+    assert.ok(
+      !(termsHtml + refundHtml).includes(gone),
+      `/terms-and-conditions and /refund-policy must not state add-on validity (packs retired): "${gone}"`
+    );
+  }
+  console.log("  [PASS-LOCAL] no page states add-on validity (packs retired)");
   console.log('  [PASS-LOCAL] /terms-and-conditions excludes Stripe (Razorpay only)');
   // Prepaid flat prices: Terms and Refund render PREPAID_PRICE_SUMMARY (built from PLAN_PRICING)
   // with the exact flat prices and durations, and no legacy, first-month or recurring billing copy.
@@ -227,7 +235,6 @@ async function main() {
     "prepaid fixed-duration plans and add-on packs",
     "all sales are final",
     "no recurring charges",
-    "when offered, are valid for 60 days from purchase",
     "duplicate or failed-but-debited payment",
     "5-7 business days",
     "5-7 working days",

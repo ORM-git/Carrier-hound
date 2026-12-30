@@ -85,13 +85,10 @@ export default function TermsPage() {
             . Prices are confirmed at checkout before you pay.
           </li>
           <li>
-            <strong>Add-on packs:</strong> additional generation sets can only be added for additional usage on an active subscription; add-on sets are used only after your plan quota is exhausted and expire together with the subscription.
-          </li>
-          <li>
             <strong>Plans and renewal:</strong> Weekly, Monthly and Quarterly plans are prepaid for a fixed period and do not renew automatically. Plan prices: {PREPAID_PRICE_SUMMARY}.
           </li>
           <li>
-            <strong>Payment gateway:</strong> All transactions are processed in Indian Rupees (INR) through Razorpay, supporting UPI, NetBanking, and cards. We do not collect or store your complete card numbers, UPI PINs, or netbanking credentials.
+            <strong>Payment gateway:</strong> To ensure seamless financial operations across borders, all transactions are processed through secure, third-party payment gateways. Razorpay is primarily used for domestic Indian transactions (INR), supporting UPI, NetBanking, and local cards. <strong>Currency:</strong> Depending on your geographical location, you will be billed in either Indian Rupees (INR) or United States Dollars (USD/other global currencies). We do not collect or store your complete card numbers, UPI PINs, or netbanking credentials.
           </li>
           <li>
             <strong>Price changes:</strong> we reserve the right to modify subscription fees upon providing at least 30 days of advance notice to active subscribers via email.
