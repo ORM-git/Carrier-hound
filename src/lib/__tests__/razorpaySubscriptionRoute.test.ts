@@ -1515,6 +1515,33 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     expect(db._getOrders()).toHaveLength(0);
   });
 
+  it("a create response that names no plan is unverifiable, not another plan", async () => {
+    // Razorpay names the plan on a create. A response that does not is one this check cannot compare - and refusing on
+    // absence turned a valid create into a 502 and preempted the one-pending-mandate 409 a second request must get.
+    const db = createMockSupabase(undefined, { offer: offerRow(40) });
+    const cancels: string[] = [];
+    fetchSpy.mockImplementation(async (url: any) => {
+      const u = String(url);
+      if (u.includes("/plans/")) {
+        return new Response(JSON.stringify(planResponseFor(u)), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u.includes("/cancel")) {
+        cancels.push(u);
+        return new Response(JSON.stringify({ id: "sub_no_plan", status: "cancelled" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: "sub_no_plan", status: "created" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID });
+    expect(res.status).toBe(200);
+    expect(cancels).toHaveLength(0);
+    const orders = db._getOrders();
+    expect(orders).toHaveLength(1);
+    expect(orders[0].amount_paise).toBe(47900);
+  });
+
   it("without an offer the full plan is used and the amount is recorded on the consent", async () => {
     const db = createMockSupabase();
     const res = await call(db, { planCode: "monthly", consent: validConsent });
