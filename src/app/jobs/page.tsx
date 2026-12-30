@@ -2904,6 +2904,11 @@ function JobsPageInner() {
     setLoadMoreError(false);
     setLoadMoreFailureReason(null);
     let outcome: PageLoadOutcome = "applied";
+    // INSTRUMENT (30 Dec 2026, todo-01MA2P7AJF1XPH48QXBA0BS0X7): the last answer this chain received, kept only so the
+    // catch below can say WHICH state produced the Retry. The Retry has two gates - a throw inside `apply` (which needs
+    // `res.error`) and `missingContinuation` (needs no cursor) - and a captured 200 with 25 rows and a cursor satisfies
+    // neither on paper. This names which one fires on a real reader's page. Remove once the cause is known.
+    let lastAnswer: GetJobsResult | null = null;
     let requested = 0;
     let grew = false;
     let stalled = false;
@@ -2954,6 +2959,7 @@ function JobsPageInner() {
             signal,
           }),
         (res) => {
+          lastAnswer = res;
           // Forbidden pages are failures: nothing is applied and the cursor stays put. A DEGRADED page is not a
           // failure any more (owner, 13 Dec: the list must never end). Treating it as one threw away every continuation
           // of a degraded feed, which is the state his account was in, and the loader showed Retry instead of the next
@@ -3069,9 +3075,22 @@ function JobsPageInner() {
       );
       if (outcome !== "applied") break;
     }
-    } catch {
+    } catch (thrown) {
       // An unexpected throw must end as the Retry state, never leave "Loading Positions..." on screen.
       outcome = "error";
+      // INSTRUMENT (todo-01MA2P7AJF1XPH48QXBA0BS0X7): the five fields that separate the causes.
+      console.warn("[feed-continuation] retry state", {
+        thrown: thrown instanceof Error ? thrown.message : String(thrown),
+        outcome,
+        missingContinuation,
+        error: lastAnswer?.error ?? null,
+        failureReason: lastAnswer?.failureReason ?? null,
+        isDegraded: lastAnswer?.isDegraded ?? null,
+        hasNextPage: lastAnswer?.hasNextPage ?? null,
+        hasNextCursor: Boolean(lastAnswer?.nextCursor),
+        totalCount: lastAnswer?.totalCount ?? null,
+        rows: lastAnswer?.jobs?.length ?? null,
+      });
     }
     // A stale chain belongs to an old query or an unmounted page; its reset already cleared state.
     // Superseded by a query reset: the reset owns the flags. A stale outcome on the CURRENT generation clears its own label.
