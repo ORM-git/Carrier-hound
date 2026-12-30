@@ -1145,15 +1145,14 @@ describe("signed-in offer (server API)", () => {
     expect(mockFetch.mock.calls.filter((c: any[]) => c[1]?.method === "POST")).toHaveLength(0);
   });
 
-    expect(mockFetch.mock.calls.filter((c: any[]) => c[1]?.method === "POST")).toHaveLength(0);
-  });
-
   /* Owner, 30 Dec 2026: auto-renew launches at full price first, so a discounted buyer keeps the one-time order on every
      plan, flag on or not. The subscription path carries no discount: sending an offer holder there shows the discounted
      price and charges the full one. */
   it.each(["weekly", "monthly", "quarterly"])(
     "buy %s with an active offer is a one-time order carrying offerId, with no consent box, when auto-renew is on",
     async (plan) => {
+      mockHandleProCheckout.mockClear();
+      mockOpenSubscription.mockClear();
       process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
       mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
       await mount();
@@ -1181,6 +1180,8 @@ describe("signed-in offer (server API)", () => {
   /* The third buyer (30 Dec 2026): a typed promo code is a one-time order too, so it keeps the one-time path and the
      consent box stays off. Without this cell the promo path is only protected by the offer cell, one term away. */
   it("buy with a promo code uses the one-time path with promoCode, and shows no consent box", async () => {
+    mockHandleProCheckout.mockClear();
+    mockOpenSubscription.mockClear();
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     mockFetch.mockImplementation(async (url: any) =>
       String(url).includes("/promo/check")
@@ -1214,6 +1215,8 @@ describe("signed-in offer (server API)", () => {
   it.each(["weekly", "monthly", "quarterly"])(
     "buy %s with a promo code is a one-time order carrying promoCode, with no consent box, when auto-renew is on",
     async (plan) => {
+      mockHandleProCheckout.mockClear();
+      mockOpenSubscription.mockClear();
       process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
       mockFetch.mockImplementation(async (url: string) =>
         String(url).includes("/api/billing/promo/check")
@@ -1246,6 +1249,8 @@ describe("signed-in offer (server API)", () => {
   );
 
   it("a tick made before an offer does not survive it: when the offer lapses the box comes back empty", async () => {
+    mockHandleProCheckout.mockClear();
+    mockOpenSubscription.mockClear();
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
     await mount();
