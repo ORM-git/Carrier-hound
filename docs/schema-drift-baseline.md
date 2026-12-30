@@ -100,7 +100,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 
 <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
 ```guard
-baseline-count: 91
+baseline-count: 89
 table: addon_packs | 20261103_plans_addons_usage.sql
 table: admin_audit_log | 20261020_admin_audit_log.sql
 table: admin_flag_overrides | 20261210b_admin_flag_overrides.sql
@@ -116,7 +116,6 @@ table: candidate_profiles | 20261008_phase1_candidate_and_tracker.sql
 table: canonical_dedupe_hash_backfill_progress | 20261121a_canonical_job_dedupe_hash.sql
 table: category_rewrite_runs | 20261213a_category_rewrite_runs.sql
 table: category_overrides | 20261116b_ten_million_system_design_schema.sql
-table: companies | 20261001_phase1_storage_optimization.sql
 table: company_aliases | 20261116b_ten_million_system_design_schema.sql
 table: company_boards | 20261001_phase1_storage_optimization.sql
 table: company_logo_rejected_hashes | 20261123_company_logo_review_state.sql
@@ -270,3 +269,5 @@ column does not enter this file; a table does. If a later migration gives this c
 belongs in the inventory above with its owning file.
 
 Updated 30 Dec 2026 for `20261230c_undeclared_tables.sql` (not applied; the two tables production has and the repository could not build - `job_locations`, the city filter's read path and the ingest's write target at 976,377 rows, and `job_field_provenance`, the enrichment promotion ledger; both service-role only, RLS on with the grants `20261227j` uses for its own table): adds 2 migration-only tables, so the guard baseline goes from 88 to 90. The count line had been one behind the real number since the view work started; it is the measured count now, not a number chosen to make the assertion pass. Updated 30 Dec 2026 for `20261229h_job_category_count_snapshot.sql` (not applied; one row per country/job-type pair holding the unfiltered category counts the categories route already reads, service-role writes only): adds 1 migration-only table, so the count goes from 90 to 91.
+
+Tied to the list, 30 Dec 2026: the count is no longer a number the guard compares against (`<= baseline` is satisfied by any number at or above the truth, which makes "never rises" unfalsifiable); it is now asserted equal to the number of `table:` rows in this file. That tie immediately found one: `companies` was listed here and is created by `schema.sql`, so it is not migration-only and never belonged in this inventory. Removed, and the count reads 89, which is what the tree measures.
