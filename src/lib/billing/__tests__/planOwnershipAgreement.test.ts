@@ -84,10 +84,14 @@ type Case = {
   current_period_end: string | null;
   grace_period_end: string | null;
   /**
-   * The two classes where the rules disagree today, as read off both implementations on 30 Dec 2026:
-   *  - in grace with a future grace_period_end: the Pro rule says Pro, eligibility has no grace branch at all;
-   *  - active or trialing with a NULL current_period_end: the Pro rule treats a missing period as unexpired,
-   *    eligibility requires one.
+   * The one class where the rules still disagree, as read off both implementations on 30 Dec 2026:
+   *  - in grace with a future grace_period_end: the Pro rule says Pro, eligibility has no grace branch at all.
+   *
+   * There used to be a second: active or trialing with a NULL current_period_end, where the Pro rule treated a missing
+   * period as unexpired and eligibility required one. Both sides now read the row through subscriptionState.ts, which
+   * classifies a manual grant with no period as live and a provider row with no period as broken - so those cells assert
+   * agreement, and this file's three tripwires for them became three cells that pin the absence of the drift they were
+   * written to catch.
    */
   drift: boolean;
 };
@@ -100,8 +104,7 @@ for (const status of STATUSES) {
   for (const period of PERIODS) {
     for (const grace of GRACES) {
       const inGrace = status === "in_grace_period" && grace === FUTURE;
-      const noPeriod = (status === "active" || status === "trialing") && period === null;
-      CASES.push({ status, current_period_end: period, grace_period_end: grace, drift: inGrace || noPeriod });
+      CASES.push({ status, current_period_end: period, grace_period_end: grace, drift: inGrace });
     }
   }
 }
@@ -149,14 +152,15 @@ describe("the Pro check and plan eligibility agree about ownership", () => {
   });
 });
 
-describe("a comp with no expiry and a paid row that lost its period are indistinguishable", () => {
+describe("a comp with no expiry and a paid row that lost its period are now told apart", () => {
   /**
-   * The reason this file exists regardless of which way the product question is answered. A manual comp legitimately has
-   * no period end; a paid subscription whose webhook failed has no period end too, and the Pro rule treats both as
-   * unexpired. Where it matters - whether the reader is Pro, and what they may buy - the two are the same row.
+   * This file existed because nothing distinguished them: a manual comp legitimately has no period end, a paid
+   * subscription whose webhook failed has no period end too, and the Pro rule treated both as unexpired - so where it
+   * mattered, whether the reader is Pro and what they may buy, the two were the same row.
    *
-   * Pinned as the gap it is: when the code learns to tell them apart, this cell fails and must be split into the two
-   * answers it will then have, not deleted.
+   * The cell that pinned that gap said it must be SPLIT, not deleted, the day the code learned the difference. It has:
+   * `subscriptionState.ts` classifies a grant with no period as live and a provider row with no period as broken, so
+   * this is the split - two answers where there was one, and the second is a fault rather than an empty account.
    */
   const comp = {
     plan_id: "domestic_monthly_199", status: "active", current_period_end: null, grace_period_end: null,
@@ -167,11 +171,20 @@ describe("a comp with no expiry and a paid row that lost its period are indistin
     provider: "razorpay", amount: 49900, customer_id: "cust_1", subscription_id: "sub_1",
   };
 
-  it("reads both as Pro and both as owning nothing, because nothing distinguishes them", async () => {
+  it("a manual comp owns its plan on both sides, and a provider row with no period is broken on both", async () => {
+    // A grant with no period owns its plan: the app shows Pro and eligibility agrees. Before this change eligibility
+    // answered "owns nothing" and offered every plan to a reader the owner had already given Pro.
     const a = await readRow(comp);
-    const b = await readRow(paidLostPeriod);
-    expect(a, `a comp with no expiry: ${JSON.stringify(a)}`).toEqual({ pro: true, owns: false });
-    expect(b, `a paid row that lost its period end: ${JSON.stringify(b)}`).toEqual({ pro: true, owns: false });
-    expect(a, "the two rows are now told apart; split this cell into the two answers it has").toEqual(b);
+    expect(a, `a comp with no expiry: ${JSON.stringify(a)}`).toEqual({ pro: true, owns: true });
+
+    // A provider row with no readable period is not "owns nothing" either. It is a fault: the app does not grant Pro,
+    // and eligibility fails closed rather than reading it as a free account that can be sold the plan it paid for.
+    state.row = paidLostPeriod;
+    invalidateProAccessCache();
+    const pro = await getProAccessStatus("u-agree");
+    const owned = await getOwnedPlan(adminFor(paidLostPeriod), "u-agree", NOW);
+    expect(pro.isPro, `a paid row that lost its period end: ${JSON.stringify({ isPro: pro.isPro })}`).toBe(false);
+    expect(owned.ok).toBe(false);
+    expect(!owned.ok && owned.broken, "a provider row with no period must read as broken, not as an empty account").toBe(true);
   });
 });
