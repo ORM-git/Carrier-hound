@@ -7668,6 +7668,25 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     expect(Array.isArray(stored)).toBe(false);
     expect(stored.jobs).toBeUndefined();
   });
+
+  // THE GUARD ON THE GUARD (30 Dec 2026, main). Thirteen cells in this block assert writes they must NOT see, and every
+  // one of them passes if attribution sees nothing at all - so the meaning of the whole block rests on the positive
+  // cell, and until this one nothing protected it. Reading this file's own source is the only way to assert a cell's
+  // absence from inside the same suite: delete the positive cell and this reds, revert the write site to the fallback
+  // and this reds. Both were checked by making the change and watching this cell go red.
+  it("the positive cell is present, and the write site still carries the context rather than a fallback", () => {
+    const src = readFileSync(resolve(__dirname, "route.test.ts"), "utf8");
+    // Both literals are assembled rather than written whole: an assertion that quotes the thing it looks for matches
+    // itself, and would pass with the cell deleted. Checked by deleting the cell and watching this red.
+    const positiveTitle = ["a cell sees the writes its own request made,", "by the tag the request carried"].join(" ");
+    expect(src).toContain(positiveTitle);
+    // The exact write site: `?? ""` is the fix, `?? cellTag()` was the crossing-write race this card exists for.
+    expect(src).toContain('puts.push({ url: req.url, tag: cellAls.getStore()?.tag ?? "" });');
+    // Built rather than written, so this assertion does not match itself: a literal here would be the one occurrence
+    // in the file and the cell would red on its own text.
+    const fallback = ["cellAls.getStore()?.tag", "??", "cellTag()"].join(" ");
+    expect(src).not.toContain(fallback);
+  });
 });
 
 // Owner, 14 Dec: the prepool group built the display answers by re-reading the preferences row it had already read,
