@@ -1019,6 +1019,31 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
     // One-Time Order Fulfillment Events: order.paid, payment.captured
     // -------------------------------------------------------------------------
     if (isOrderFulfillmentEvent) {
+      /* A subscription charge also arrives as payment.captured / order.paid, carrying an order id we never created -
+         subscription.activated and subscription.charged are what grant it. Answering 404 here made Razorpay treat the
+         delivery as failed: it retries for 24 hours and then disables the webhook, which would stop access for
+         one-time buyers and renewals alike (30 Dec 2026). Nothing is granted here; the subscription events do that. */
+      const subscriptionIdForEvent =
+        payload.payload?.payment?.entity?.subscription_id ||
+        payload.payload?.order?.entity?.subscription_id ||
+        payload.subscription_id ||
+        "";
+      if (typeof subscriptionIdForEvent === "string" && subscriptionIdForEvent.trim()) {
+        log.warn("[Razorpay Webhook] subscription charge arrived as an order event; subscription.* owns the grant", {
+          event: eventType,
+          subscriptionId: subscriptionIdForEvent.trim(),
+        });
+        return NextResponse.json(
+          {
+            received: true,
+            ignored: true,
+            reason: "HANDLED_BY_SUBSCRIPTION_EVENT",
+            subscriptionId: subscriptionIdForEvent.trim(),
+          },
+          { status: 200 }
+        );
+      }
+
       let orderId =
         payload.payload?.order?.entity?.id ||
         payload.payload?.payment?.entity?.order_id ||
