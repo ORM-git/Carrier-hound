@@ -9,8 +9,8 @@
  * Offline: no database, no network.
  * Run: node --experimental-strip-types scripts/test-applied-filters.ts
  */
-import { appliedFiltersFor } from "../src/lib/jobs/appliedFilters.ts";
-import type { JobFilterValues } from "../src/components/jobs/JobFilterBar.tsx";
+import { appliedFiltersFor } from "../src/lib/jobs/appliedFilters";
+import type { JobFilterValues } from "../src/components/jobs/JobFilterBar";
 
 let failures = 0;
 let checks = 0;
@@ -53,9 +53,12 @@ const clears: Array<[string, keyof JobFilterValues]> = [
   ["place", "location"],
   ["other_countries", "countryCode"],
 ];
+// Read through the field's own key rather than casting the object: a cast here would stop the compiler seeing the type
+// of the value being compared, which is how the source's cast hid a number field taking an empty string.
+const valueOf = (filters: JobFilterValues, field: keyof JobFilterValues): unknown => filters[field];
 for (const [token, field] of clears) {
   const out = appliedFiltersFor(base, [token]);
-  check(`"${token}" clears ${String(field)}`, out !== null && (out as Record<string, unknown>)[field] === "", JSON.stringify(out));
+  check(`"${token}" clears ${String(field)}`, out !== null && valueOf(out, field) === "", JSON.stringify(out));
 }
 
 // place carries the city; the country beside it is a second field, and the strip shows both.
