@@ -78,7 +78,10 @@ if (srcFlag) {
   check("a netlify function diff counts as src", srcRe.test("netlify/functions/jobs-top10.ts"));
   check("a src diff still counts", srcRe.test("src/lib/__tests__/viewReconciliation.test.ts"));
   check("a docs-only diff does not count as src", !srcRe.test("docs/data-classification.md"));
-  check("a scripts-only diff does not count as src", !srcRe.test("scripts/cleanup.ts"));
+  // 30 Dec 2026: reversed on purpose. It used to assert that a scripts-only diff does NOT count as src, which was
+  // true and was the hole: scripts/cleanup.ts is imported by sixteen suites in src/lib/__tests__/, so a scripts-only
+  // diff skipped both vitest shards and every one of those sixteen sat out a change to the file they test (#4254).
+  check("a scripts-only diff counts as src", srcRe.test("scripts/cleanup.ts"));
 }
 const unitShard1 = ciYml.slice(ciYml.indexOf("\n  unit-tests-1:"));
 check(
