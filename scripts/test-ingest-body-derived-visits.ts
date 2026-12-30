@@ -107,7 +107,41 @@ for (const board of BOARDS) {
   const stored = { title: TITLE, ...settled(1400) };
   const item = { title: 'Staff Platform Engineer', skills: ['Kubernetes'], top_keywords: ['Kubernetes'], scoring_inputs: { v: 2, skills: ['Kubernetes'], requiredYearsMin: 5, from: 1400 } };
   const patch = settleBodyDerivedColumns(item, { title: 'Staff Platform Engineer', description: stored.scoring_inputs ? long(1400, 'x ') : '', skills: [] } as any, stored, long(1400, 'x '));
-  check('a changed title does rewrite all three', names(patch).length === 3, { named: names(patch) });
+  // Restated 30 Dec 2026 (rows 492 and 475). This cell used to expect all three columns, and was green because the old
+  // guard returned `item` on the unchanged-body path: the three names came from the item literal, never from a
+  // derivation. `hasScoringInputsColumn` is set by the schema probe (scripts/ingest.ts:1199) and is false in this
+  // harness, so the scoring value cannot be written here at all. The promise this cell can keep is the one that
+  // matters: the title change re-derives the two list columns from the row's body, and never writes the visit's values.
+  check('a changed title re-derives both list columns', JSON.stringify(names(patch)) === JSON.stringify(['skills', 'top_keywords']), { named: names(patch) });
+  check('a changed title writes none of the visit\'s own skills', !((patch.skills ?? []) as string[]).includes('Kubernetes'), { skills: patch.skills });
+}
+
+// --- Rows 492 and 475: a title change may not hand the write a weaker value than the row holds -------------------
+const RICH = long(1400, 'We need Python and SQL experience for our data platform. ');
+{
+  // 492: the adapter derived its own values from the text this visit sent. The row's body is the same 1,400 characters,
+  // so the title change re-derives from that body - and must never write the visit's own 'Rust' over the row's skills.
+  const stored = { title: TITLE, ...settled(RICH.length) };
+  const item = { title: 'Staff Platform Engineer', skills: ['Rust'], top_keywords: ['Rust'], scoring_inputs: { v: 2, skills: ['Rust'], requiredYearsMin: 1, from: RICH.length } };
+  const patch = settleBodyDerivedColumns(item, { title: 'Staff Platform Engineer', description: RICH, skills: ['Rust'] } as any, stored, RICH);
+  const written = (patch.skills ?? []) as string[];
+  check('492: a title change writes the row body\'s skills, not the visit\'s', !written.includes('Rust') && written.includes('Python'), { written });
+}
+{
+  // 475: the row's values came from a 1,400-character body; the body in hand is an 83-character stub. A title change
+  // on that stub states less than the row holds, so the visit names none of the three and the row keeps what it has.
+  const stored = { title: TITLE, ...settled(1400) };
+  const item = { title: 'Staff Platform Engineer', skills: ['Docker'], top_keywords: ['Docker'], scoring_inputs: { v: 2, skills: ['Docker'], requiredYearsMin: null, from: STUB.length } };
+  const patch = settleBodyDerivedColumns(item, { title: 'Staff Platform Engineer', description: STUB, skills: ['Docker'] } as any, stored, STUB);
+  check('475: a title change on a shorter body than the stored value came from names no derived column', names(patch).length === 0, { named: names(patch) });
+}
+{
+  // 492, the empty half: a derivation that finds no skill is not evidence that the posting names none.
+  const stored = { title: TITLE, ...settled(1400) };
+  const bare = long(1400, 'About us. ');
+  const item = { title: 'Staff Platform Engineer', skills: [], top_keywords: [], scoring_inputs: { v: 2, skills: [], requiredYearsMin: null, from: bare.length } };
+  const patch = settleBodyDerivedColumns(item, { title: 'Staff Platform Engineer', description: bare, skills: [] } as any, stored, bare);
+  check('492: an empty derivation keeps the stored skills', JSON.stringify(patch.skills) === JSON.stringify(stored.skills), { skills: patch.skills, stored: stored.skills });
 }
 
 console.log(`\n${passed} passed, ${failed} failed. Local proof only: this exercises the guard, not a live board.`);

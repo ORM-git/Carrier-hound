@@ -3029,6 +3029,13 @@ function withoutBodyDerivedColumns(item: any): any {
  * A column with no value (null, an empty list, an unreadable value) still gets its first one, but only from the text the
  * row holds. When a new title arrives with a stub, the values come from the stored body and never from the stub.
  *
+ * A title change derives the three columns again from the body the ROW holds, never from the text this visit sent: the
+ * adapter's own values belong to the visit, and handing them to the write is how an ordinary visit destroyed a settled
+ * row's skills (row 492). And a visit whose body is shorter than the body the stored values came from states less than
+ * the row already holds, so it names none of them (row 475: an 83-character summary must not replace a value taken from
+ * a 1,400-character body). Repairing a row degraded that way is a separate job, which is why this refuses rather than
+ * re-derives from less.
+ *
  * `storedBody` undefined means it was not read: with a body in the visit the row passes, and updateExistingJobs settles
  * it once the stored bodies are read.
  */
@@ -3043,22 +3050,39 @@ export function settleBodyDerivedColumns(
   if (shouldReplaceStoredBody(held, incoming)) return item;
   const titleChanged = diffJobFields(stored, item, ['title']).length > 0;
   const kept = withoutBodyDerivedColumns(item);
+  if (titleChanged) {
+    // The body the row keeps, and the body its stored values came from: a visit that holds less text than that cannot
+    // restate them, whatever its title says (rows 492 and 475).
+    const storedDerivedFrom = readScoringInputs(stored.scoring_inputs)?.from ?? null;
+    if (storedDerivedFrom !== null && held.length < storedDerivedFrom) return kept;
+    // `skills` is cleared on purpose: rowSkillsForIngest returns a provided list verbatim, so passing the visit's would
+    // write exactly the values this guard exists to refuse (row 492). The extraction reads the body the row holds.
+    const source = { ...original, title: item.title, description: held, skills: undefined };
+    const skills = keepPopulatedList(rowSkillsForIngest(source), stored.skills);
+    return {
+      ...kept,
+      ...('skills' in item ? { skills } : {}),
+      ...('top_keywords' in item
+        ? { top_keywords: keepPopulatedList(extractTopKeywords(item.title, held, skills, 8), stored.top_keywords) }
+        : {}),
+      ...(hasScoringInputsColumn ? scoringInputsForIngestRow({ ...source, skills }, item.category) : {}),
+    };
+  }
   if (incoming === held) {
-    if (titleChanged) return item;
     const hasValue = (col: string) =>
       col === 'scoring_inputs' ? readScoringInputs(stored[col]) !== null : Array.isArray(stored[col]) && (stored[col] as unknown[]).length > 0;
     for (const col of BODY_DERIVED_COLUMNS) if (col in item && !hasValue(col)) kept[col] = item[col];
-    return kept;
   }
-  if (!titleChanged) return kept;
-  const source = { ...original, title: item.title, description: held };
-  const skills = rowSkillsForIngest(source);
-  return {
-    ...kept,
-    ...('skills' in item ? { skills } : {}),
-    ...('top_keywords' in item ? { top_keywords: extractTopKeywords(item.title, held, original.skills, 8) } : {}),
-    ...(hasScoringInputsColumn ? scoringInputsForIngestRow({ ...source, skills }, item.category) : {}),
-  };
+  return kept;
+}
+
+/**
+ * A list derived from the body the row holds, or the stored one when the derivation found nothing (row 492). An empty
+ * list is the claim "this posting names no skill", and the stored list is evidence that it named some.
+ */
+function keepPopulatedList(derived: string[], storedValue: unknown): string[] {
+  if (derived.length > 0) return derived;
+  return Array.isArray(storedValue) && storedValue.length > 0 ? (storedValue as string[]) : derived;
 }
 
 /**
