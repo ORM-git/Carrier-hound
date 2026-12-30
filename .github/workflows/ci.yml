@@ -131,8 +131,18 @@ jobs:
           flag() {
             if has "$2"; then echo "$1=true" >> "${GITHUB_OUTPUT}"; else echo "$1=false" >> "${GITHUB_OUTPUT}"; fi
           }
-          flag src     '^src/'
-          flag scripts '^scripts/'
+          # 30 Dec 2026: supabase files are part of `src`, because the vitest shards read them. src/lib/__tests__/viewReconciliation.test.ts
+          # asserts the verdict map of supabase/scripts/view-reconciliation.sql, and schemaDriftBaseline reads the migration list and
+          # the dump. A supabase-only diff set src=false, so both vitest shards skipped and the cell that reads the schema never ran -
+          # #4244 added two views to that script and left main red on a cell no card behind it could have caused.
+          flag src     '^(src/|supabase/)'
+          # 30 Dec 2026: migrations are part of `scripts`, because shard 2 carries the one registered suite that reads
+          # them (scripts/test-data-classification.ts: every migrated table must be named in docs/data-classification.md).
+          # A migration that adds a table changes what that suite answers, so a migrations-only diff must not skip the
+          # shard that judges it. #4244 landed two undocumented tables the other way: scripts=false, both script shards
+          # skipped, aggregate green, and the suite red on main for every card cut after it. One flag, not a second write
+          # to the same output key, so there is no "which write wins" to reason about.
+          flag scripts '^(scripts/|supabase/migrations/|docs/data-classification\.md$)'
           flag python  '\.py$'
           flag sql     '^(supabase/|.*\.sql$)'
           flag config  '^(package\.json|package-lock\.json|next\.config\.[a-z]+|next-env\.d\.ts|postcss\.config\.[a-z]+|tailwind\.config\.[a-z]+|tsconfig[^/]*\.json|\.node-version|vitest\.config\.[a-z]+|eslint\.config\.[a-z]+|middleware\.ts|public/)'

@@ -362,6 +362,29 @@ function redactOutput(text) {
 /**
  * Executes a list of test suites within the containment sandbox.
  */
+/**
+ * The cells a failed suite named, for the shard summary (30 Dec 2026).
+ *
+ * A red that can only be read from the job log costs a cycle every time it happens: on 30 Dec the shard printed
+ * "1 failed" with the suite named and nothing else, and naming the failing cell took a log fetch and a local
+ * re-run. Suites print a failing cell as `FAIL <cell>` (or `FAIL: <cell>`), often with the detail on the indented
+ * line under it (`missing: ...`). The runner's own `FAIL` line carries the marker before the word, so it is not
+ * read as a cell. Bounded to `limit` cells and a fixed length: the summary stays one readable line.
+ */
+function failingCells(output, limit) {
+  const max = typeof limit === "number" ? limit : 2;
+  const lines = String(output || "").split("\n");
+  const cells = [];
+  for (let i = 0; i < lines.length && cells.length < max; i++) {
+    const m = lines[i].match(/^\s*FAIL[: ]\s*(.+)$/i);
+    if (!m) continue;
+    const detail = (lines[i + 1] || "").match(/^\s{2,}(\S.*)$/);
+    const cell = m[1].trim() + (detail ? `: ${detail[1].trim()}` : "");
+    cells.push(cell.length > 160 ? `${cell.slice(0, 157)}...` : cell);
+  }
+  return cells;
+}
+
 function executeSuiteList(suitesToRun, options) {
   const opts = options || {};
   const allowlist = opts.allowlist || DEFAULT_TEST_PROJECT_ALLOWLIST;
@@ -403,6 +426,7 @@ function executeSuiteList(suitesToRun, options) {
   let skipped = 0;
   const skippedSuites = [];
   const blockedSuites = [];
+  const failedSuites = [];
 
   const denyNetworkPath = path.resolve(__dirname, "deny-network.cjs").replace(/\\/g, "/");
   const preloadArg = `--require "${denyNetworkPath}"`;
@@ -479,6 +503,7 @@ function executeSuiteList(suitesToRun, options) {
         }
       }
       failed++;
+      failedSuites.push({ name: suite.name, cells: failingCells(output) });
     }
   }
 
@@ -507,6 +532,7 @@ function executeSuiteList(suitesToRun, options) {
     blocked,
     skippedSuites,
     blockedSuites,
+    failedSuites,
     blockedOffline,
   };
 }
@@ -523,5 +549,6 @@ module.exports = {
   checkTargetAuthorization,
   stripCredentials,
   redactOutput,
+  failingCells,
   executeSuiteList,
 };

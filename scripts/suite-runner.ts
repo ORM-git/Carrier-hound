@@ -519,6 +519,8 @@ export interface RunSummary {
   blockedOffline: number;
   skippedSuites: Array<{ name: string; reason: string }>;
   blockedSuites: Array<{ name: string; reason: string }>;
+  /** The suites that failed and the cells they named, so a shard's red is readable without the job log. */
+  failedSuites: Array<{ name: string; cells: string[] }>;
 }
 
 export interface ShardSpec {
@@ -725,6 +727,26 @@ export function selectShard<T extends { name: string; needs?: readonly string[] 
   return buckets[shard.index - 1];
 }
 
+/**
+ * The shard's summary line (30 Dec 2026).
+ *
+ * It used to say how many failed and never which, so naming a red took the job log and a local re-run - four times in
+ * one night. A failing suite and the cells it named are part of the summary now: `SHARD 2/3 SUMMARY: 133 passed,
+ * 1 failed (scripts/test-data-classification.ts - doc names every migrated table (87 found): missing: job_locations,
+ * job_field_provenance), 0 skipped, 5 blocked (0 of them offline)`. A suite that failed without naming a cell still
+ * appears, by name, so nothing fails invisibly.
+ */
+export function shardSummaryLine(shard: ShardSpec, summary: RunSummary): string {
+  const failures = (summary.failedSuites ?? [])
+    .map((f) => (f.cells.length > 0 ? `${f.name} - ${f.cells.join("; ")}` : f.name))
+    .join("; ");
+  return (
+    `SHARD ${shard.index}/${shard.total} SUMMARY: ${summary.passed} passed, ${summary.failed} failed` +
+    `${failures ? ` (${failures})` : ""}, ${summary.skipped} skipped, ${summary.blocked} blocked ` +
+    `(${summary.blockedOffline} of them offline)`
+  );
+}
+
 function main() {
   let shard: ShardSpec | null = null;
   try {
@@ -769,9 +791,7 @@ function main() {
     customDenied: DENIED_PROJECT_REFS,
   });
   if (shard) {
-    console.log(
-      `SHARD ${shard.index}/${shard.total} SUMMARY: ${summary.passed} passed, ${summary.failed} failed, ${summary.skipped} skipped, ${summary.blocked} blocked (${summary.blockedOffline} of them offline)`
-    );
+    console.log(shardSummaryLine(shard, summary));
   }
   if (summary.failed > 0) {
     process.exit(1);
