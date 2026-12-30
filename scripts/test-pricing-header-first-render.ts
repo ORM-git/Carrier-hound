@@ -157,7 +157,7 @@ async function runPricingHeaderFirstRenderSuite() {
     "Pricing page must render Upgrade CTA linking to login/signup for logged-out visitors"
   );
   assert.ok(
-    markup.includes("7 days access"),
+    markup.includes("Auto-renews weekly"),
     "Pricing page must include the Weekly plan row"
   );
   assert.ok(
@@ -165,7 +165,7 @@ async function runPricingHeaderFirstRenderSuite() {
     "Pricing page must include the Weekly price ₹499"
   );
   assert.ok(
-    markup.includes("30 days access"),
+    markup.includes("Auto-renews monthly"),
     "Pricing page must include the Monthly plan row"
   );
   assert.ok(
@@ -173,8 +173,16 @@ async function runPricingHeaderFirstRenderSuite() {
     `Pricing page must include the Monthly price ${inr(PLAN_PRICING.monthly.price_inr)}`
   );
   assert.ok(
-    markup.includes("90 days access"),
+    markup.includes("Auto-renews every 3 months"),
     "Pricing page must include the Quarterly plan row"
+  );
+  // The inversion (owner, 30 Dec 2026): every plan renews, so no card may fall back to a fixed window. The three
+  // positive assertions above are not enough on their own - a card that lost its renewal line falls through to
+  // "N days access" and would still satisfy them.
+  assert.strictEqual(
+    markup.includes("days access"),
+    false,
+    "No plan card may render a fixed-window fallback: every plan renews and every card states its renewal"
   );
   assert.ok(
     markup.includes("₹1,799"),

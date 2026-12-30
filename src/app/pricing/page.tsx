@@ -8,9 +8,9 @@ import {
   PLANS,
   PAID_PLANS_DISPLAY_ORDER,
   formatPriceINR,
-  PREPAID_PRICE_SUMMARY,
   PLAN_PRICING,
 } from "@/config/plans";
+import { renewalCopy } from "@/config/renewalCopy";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
@@ -52,6 +52,14 @@ const HIGHLIGHT_PLAN_DESKTOP = "monthly";
    tile and the "Recommended for you" banner are a static badge about which plan the page suggests, while the blue
    border is the dynamic one that follows whatever the reader picks. They are deliberately different signals, so a
    reader who picks Quarterly gets a blue Quarterly next to a lime Monthly - "you picked this, we recommend that". */
+
+// The card's renewal line, per plan (owner, 30 Dec 2026: all three plans renew). Kept next to the display map so a
+// new plan cannot ship a card that says nothing about renewal.
+const RENEWAL_CARD_LINE: Record<string, string> = {
+  weekly: "Auto-renews weekly",
+  monthly: "Auto-renews monthly",
+  quarterly: "Auto-renews every 3 months",
+};
 
 const policyLinks = [
   { href: "/terms-and-conditions", label: "Terms & Conditions" },
@@ -605,14 +613,13 @@ export default function PricingPage() {
     },
     {
       q: "Does my plan renew automatically?",
-      a: isAutoRenewEnabled ? (
+      // Published unconditionally (30 Dec 2026): Razorpay reviews the live pages, and copy that only appears once the
+      // auto-renew flag flips would show them the prepaid-only answer they objected to. The product begins honouring
+      // the Monthly renewal when Razorpay Subscriptions unlocks and the flag goes on; until then a Monthly plan ends at
+      // 30 days and no renewal charge can occur.
+      a: (
         <>
-          The Monthly plan auto-renews at flat {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.
-        </>
-      ) : (
-        <>
-          No. Plans are prepaid for a fixed duration and do not auto-renew. You pay once ({PREPAID_PRICE_SUMMARY}) and
-          access ends when the period is over unless you choose to buy again.
+          {renewalCopy().pricingFaq}
         </>
       ),
     },
@@ -674,7 +681,7 @@ export default function PricingPage() {
         <p className="mt-2 md:mt-4 lg:mt-1 max-w-[520px] mx-auto w-full px-0 md:px-1 text-left text-[11px] leading-[16px] md:text-sm md:leading-snug lg:text-base lg:leading-relaxed font-medium md:font-normal text-[#090E34] md:text-slate-600 md:dark:text-slate-400 dark:text-white">
           <span className="">Full access to jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
-            {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
+            {`Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.`}
           </span>
         </p>
         {/* The period end the reader already owns, straight from plan-eligibility. Nothing else on this
@@ -962,11 +969,14 @@ export default function PricingPage() {
                   {formatPriceINR(plan.price)}
                 </span>
                 <span className="text-sm text-slate-500 dark:text-slate-400">
-                  {isPopular && isAutoRenewEnabled ? "/month" : "one-time"}
+                  {MOBILE_PLAN_DISPLAY[plan.id].unit}
                 </span>
               </div>
+              {/* All three plans renew (owner, 30 Dec 2026). The line follows the plan's own period, so the card and
+                  the FAQ cannot say different things, and it is unconditional: the flag governs the charge, not the
+                  promise a reader is shown. */}
               <p className="hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
-                {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
+                {RENEWAL_CARD_LINE[plan.id] ?? `${durationDays} days access`}
               </p>
 
               <ul className="mt-5 md:mt-3 min-[0px]:order-4 lg:order-1 lg:mt-5 space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
@@ -1104,11 +1114,10 @@ export default function PricingPage() {
           </Link>
           .
         </p>
-        <p className="hidden">
-          {isAutoRenewEnabled
-            ? `Monthly plan auto-renews at flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration.`
-            : `Plans are prepaid for a fixed duration and do not auto-renew. (${PREPAID_PRICE_SUMMARY}). Access ends automatically when the plan period expires.`}
-        </p>
+        {/* The machine-readable statement of the same policy the FAQ above states, kept in the DOM but not shown
+            twice. It was a flag pair until 30 Dec 2026; the policy is committed now, so it states the committed
+            split unconditionally and comes from the shared copy rather than a second literal. */}
+        <p className="hidden">{renewalCopy().pricingFaq}</p>
         <p className="">Payments in INR via Razorpay: UPI, NetBanking and cards.</p>
         <nav aria-label="Policies" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 min-[0px]:gap-y-1 min-[0px]:mt-3 min-[0px]:text-[#2563EB]">
           {policyLinks.map((link) => (

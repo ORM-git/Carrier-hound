@@ -148,7 +148,13 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
       expect(buy(id).textContent).toBe(`Buy ${PLANS.find((p) => p.id === id)!.name}`);
       const label = radios().find((r) => r.value === id)!.closest("label")!.textContent!;
       expect(label).toContain(`₹${PLAN_PRICING[id].price_inr.toLocaleString("en-IN")}`);
-      expect(card(id).textContent).toMatch(id === "monthly" ? /Auto-renews monthly/ : new RegExp(`${PLAN_PRICING[id].duration_days} days access`));
+      // All three plans renew (owner, 30 Dec 2026), so every card states its own renewal instead of a fixed window.
+      const renewalLine: Record<string, RegExp> = {
+        weekly: /Auto-renews weekly/,
+        monthly: /Auto-renews monthly/,
+        quarterly: /Auto-renews every 3 months/,
+      };
+      expect(card(id).textContent).toMatch(renewalLine[id]);
       expect(mockHandleProCheckout).not.toHaveBeenCalled();
       expect(mockOpenSubscription).not.toHaveBeenCalled();
     }
