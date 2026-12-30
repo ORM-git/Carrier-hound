@@ -28,6 +28,9 @@ export const runtime = "edge";
 
 const log = createLogger({ context: { route: "/api/billing/orders/cancel" } });
 
+/** The row id is a uuid. Any other text makes the database refuse the statement, which is not a failed cancel. */
+const ROW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Every answer here is private to one reader and changes state: never stored, at the edge or in the browser. */
 const NO_STORE = { "Cache-Control": "no-store" };
 const json = (body: any, status = 200) => NextResponse.json(body, { status, headers: NO_STORE });
@@ -67,6 +70,13 @@ export async function POST(request: Request) {
   const user = userData?.user;
   if (userError || !user?.id) {
     return json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, 401);
+  }
+
+  if (orderId && !ROW_ID.test(orderId)) {
+    // No row can carry this id, so nothing is closed by it: the same answer as an id that is not this reader's. Without
+    // this the pre-read sends the text to Postgres, 22P02 comes back as a lookup error and the reader gets a blind 503
+    // for an id that could never have matched anything (#4336's finding, carried here because this branch reads first).
+    return json({ error: "That order is already closed.", code: "NOTHING_TO_CANCEL" }, 404);
   }
 
   // Read the row BEFORE closing it (30 Dec 2026). A subscription checkout's row carries a Razorpay mandate

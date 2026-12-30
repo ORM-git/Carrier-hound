@@ -96,8 +96,8 @@ function request(body: any, bearer = "tok") {
 
 describe("cancelling an unconfirmed order", () => {
   it("retires the reader's own created order as expired", async () => {
-    state.rows = [{ id: "order-1", user_id: "u-reader", status: "created" }];
-    const res = await POST(request({ orderId: "order-1" }));
+    state.rows = [{ id: "00000000-0000-4000-8000-000000000001", user_id: "u-reader", status: "created" }];
+    const res = await POST(request({ orderId: "00000000-0000-4000-8000-000000000001" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ cancelled: true });
     expect(state.updates[0].values.status).toBe("expired");
@@ -110,8 +110,8 @@ describe("cancelling an unconfirmed order", () => {
     // and started again could end up with two mandates that could both be charged.
     process.env.RAZORPAY_KEY_ID = "rzp_test_fake";
     process.env.RAZORPAY_KEY_SECRET = "secret-fake";
-    state.rows = [{ id: "order-sub", user_id: "u-reader", status: "created", provider_order_id: "sub_live_1" }];
-    const req = request({ orderId: "order-sub" });
+    state.rows = [{ id: "00000000-0000-4000-8000-0000000000ab", user_id: "u-reader", status: "created", provider_order_id: "sub_live_1" }];
+    const req = request({ orderId: "00000000-0000-4000-8000-0000000000ab" });
     (req as any).__testDeps = {
       cfEnv: {},
       fetchFn: async (url: any, init: any) => {
@@ -131,21 +131,49 @@ describe("cancelling an unconfirmed order", () => {
   it("a repeat cancel does not open a second mandate", async () => {
     // A second press on an already-closed checkout must not create or authorise anything: the row is not `created`, so
     // nothing moves and the answer is the same one a stranger's id gets.
+    //
+    // The gateway is injected here for the same reason the cell above injects it, and the reason is not tidiness: this
+    // route falls back to the real `fetch` when `__testDeps.fetchFn` is absent, so a cell that omits it makes a LIVE
+    // POST to api.razorpay.com with whatever keys happen to be in `process.env`. A test that reaches the internet is
+    // worse than no test - it passes for reasons nobody controls.
     process.env.RAZORPAY_KEY_ID = "rzp_test_fake";
     process.env.RAZORPAY_KEY_SECRET = "secret-fake";
-    state.rows = [{ id: "order-sub", user_id: "u-reader", status: "expired", provider_order_id: "sub_live_1" }];
-    const res = await POST(request({ orderId: "order-sub" }));
+    state.rows = [{ id: "00000000-0000-4000-8000-0000000000ab", user_id: "u-reader", status: "expired", provider_order_id: "sub_live_1" }];
+    const req = request({ orderId: "00000000-0000-4000-8000-0000000000ab" });
+    (req as any).__testDeps = {
+      cfEnv: {},
+      fetchFn: async (url: any, init: any) => {
+        state.fetches.push({ url: String(url), method: init?.method });
+        return new Response(JSON.stringify({ id: "sub_live_1", status: "cancelled" }), { status: 200 });
+      },
+    };
+    const res = await POST(req);
     expect(res.status).toBe(404);
     expect((await res.json()).code).toBe("NOTHING_TO_CANCEL");
     expect(state.updates).toHaveLength(0);
-    // Re-confirming the mandate is dead is allowed and is the point; opening a new one is not. The cancel call is a
-    // confirm on a terminal subscription, so a second one is idempotent at Razorpay rather than a new mandate.
-    expect(state.fetches.every((f) => !String(f.url).includes("/subscriptions") || String(f.url).includes("/cancel"))).toBe(true);
+    // Exactly one call, and it is the cancel: re-confirming a terminal mandate is idempotent at Razorpay, and "opens
+    // nothing" is asserted against a call that was actually made rather than against an empty array, which would have
+    // been true by construction.
+    expect(state.fetches).toHaveLength(1);
+    expect(state.fetches[0].url).toMatch(/\/subscriptions\/sub_live_1\/cancel$/);
+  });
+
+  it.each(["order-1", "undefined", "order_rzp_9"])("a row id that is not a uuid (%s) closes nothing and asks the database nothing", async (id) => {
+    // #4336's finding, carried here because this branch reads the row before closing it: without the guard the pre-read
+    // hands the text to Postgres, 22P02 comes back as a lookup error and the reader gets a blind 503 for an id that
+    // could never have matched a row.
+    process.env.RAZORPAY_KEY_ID = "rzp_test_fake";
+    process.env.RAZORPAY_KEY_SECRET = "secret-fake";
+    const res = await POST(request({ orderId: id }));
+    expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe("NOTHING_TO_CANCEL");
+    expect(state.updates).toHaveLength(0);
+    expect(state.fetches).toHaveLength(0);
   });
 
   it("does not move another reader's order, and does not say whose it is", async () => {
-    state.rows = [{ id: "order-2", user_id: "someone-else", status: "created" }];
-    const res = await POST(request({ orderId: "order-2" }));
+    state.rows = [{ id: "00000000-0000-4000-8000-000000000002", user_id: "someone-else", status: "created" }];
+    const res = await POST(request({ orderId: "00000000-0000-4000-8000-000000000002" }));
     expect(res.status).toBe(404);
     const body = await res.json();
     // The canonical error shape: a printable `error` and a machine `code`. The body must not carry the other reader's
@@ -156,8 +184,8 @@ describe("cancelling an unconfirmed order", () => {
   });
 
   it("does not move a paid order", async () => {
-    state.rows = [{ id: "order-3", user_id: "u-reader", status: "paid" }];
-    const res = await POST(request({ orderId: "order-3" }));
+    state.rows = [{ id: "00000000-0000-4000-8000-000000000003", user_id: "u-reader", status: "paid" }];
+    const res = await POST(request({ orderId: "00000000-0000-4000-8000-000000000003" }));
     expect(res.status).toBe(404);
     // The 404 is the answer; the property is that nothing moved. **The evidence changed with the flow (30 Dec 2026),
     // not to suit the test:** this route used to update first and find out from the write's row count that nothing
@@ -170,7 +198,7 @@ describe("cancelling an unconfirmed order", () => {
 
   it("asks for a session", async () => {
     state.user = null;
-    const res = await POST(request({ orderId: "order-1" }));
+    const res = await POST(request({ orderId: "00000000-0000-4000-8000-000000000001" }));
     expect(res.status).toBe(401);
     expect(state.updates).toHaveLength(0);
   });
