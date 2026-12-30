@@ -53,6 +53,15 @@ on:
         required: false
         default: ''
         type: string
+      # The fire this dispatch replaces, as a single-fire cron expression ("20 0 * * *"). The night profile follows the
+      # fire, not the clock (30 Dec 2026): a fire that names a slot IS that slot's fire whatever time it arrives, so a
+      # 00:20Z night fire delivered at 05:07Z still gets the night profile and an evening fire delivered after midnight
+      # still gets the day one. Empty means a manual dispatch, which never inherits the night profile.
+      fire:
+        description: 'The single fire this dispatch replaces, e.g. "20 0 * * *". Leave it empty for a manual dispatch.'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   # Own group (owner 5 Dec 2026: ingest.yml runs hourly and must not wait behind this 4-hourly run). Python runs
@@ -232,19 +241,48 @@ jobs:
         # It is a projection and it is conditional: it holds only if a refused board stops spending its whole budget in
         # backoff, which is what the no-header path is for. The 120s tenant spacing, not the run budget, is what bounds
         # board starts - 12 starts is 1,440s of the 2,400s day budget, and 20 a night is 2,400s of 9,000s.
+        env:
+          # The slot this dispatch replaces, when it names one. Read through the environment rather than into the
+          # script text, so a value can never become code.
+          FIRE: ${{ github.event.inputs.fire }}
         run: |
           max_boards=12
           run_budget=2400
           hour=""
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            hour=$(date -u +%H)
-            case "$hour" in
-              00|01|02|03) max_boards=20; run_budget=9000 ;;
+          source="none"
+          # The profile follows the FIRE, not the clock (30 Dec 2026). A fire that names the slot it replaces is that
+          # slot's fire whatever time it actually arrives: the 00:20Z night fire dispatched at 05:07Z is still the night
+          # fire, and an 18:20Z fire delivered after midnight is still a day fire. The clock is the fallback only for a
+          # schedule event, which carries no slot - GitHub's own delivery can slip by hours, and an exact-hour gate
+          # would miss the night fire whenever it slipped, which is most nights.
+          if [ -n "${FIRE:-}" ]; then
+            # The input must name a slot this workflow declares (cron '20 0-23/6'), so it is a slot and never a way to
+            # ask for the night profile by hand. Anything else fails the step rather than silently picking a profile.
+            slot_minute=$(printf '%s' "$FIRE" | awk '{print $1}')
+            slot_hour=$(printf '%s' "$FIRE" | awk '{print $2}')
+            case "$slot_minute" in
+              20) ;;
+              *) echo "::error title=Bad fire input::fire must name a :20 slot, e.g. \"20 0 * * *\"; got ${FIRE}"; exit 2 ;;
             esac
+            case "$slot_hour" in
+              0|00|6|06|12|18) hour=$(printf '%02d' "$slot_hour") ;;
+              *) echo "::error title=Bad fire input::fire must name one of the declared slots 00, 06, 12, 18; got ${FIRE}"; exit 2 ;;
+            esac
+            source="fire-input"
+            delivered=$(date -u +%H)
+            if [ "$delivered" != "$hour" ]; then
+              echo "::notice title=Late fire::fire names the ${hour}:20Z slot and was delivered at ${delivered}Z; the profile follows the slot it names, not the clock."
+            fi
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            hour=$(date -u +%H)
+            source="clock"
           fi
+          case "$hour" in
+            00|01|02|03) max_boards=20; run_budget=9000 ;;
+          esac
           echo "max_boards=$max_boards" >> "$GITHUB_OUTPUT"
           echo "run_budget=$run_budget" >> "$GITHUB_OUTPUT"
-          echo "Workday profile: max_boards=$max_boards run_budget=${run_budget}s (event=${{ github.event_name }} hour=${hour:-n/a}Z)"
+          echo "Workday profile: max_boards=$max_boards run_budget=${run_budget}s (event=${{ github.event_name }} slot=${hour:-n/a}Z from=${source})"
 
       - name: Run ingestion
         id: run
