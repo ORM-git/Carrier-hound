@@ -104,7 +104,7 @@ describe("the product-manager family stays product", () => {
     ["Group Product Manager", "product"],
     ["Principal Product Manager, Technical", "product"],
     ["Product Owner", "product"],
-    ["Product Lead - AI Stockbroking", "ai"],
+    ["Product Lead - AI Stockbroking", "product"], // ai until 30 Dec: product lead at an AI company is a product role
     ["Head of Product", "product"],
     ["Director of Product", "product"],
     ["Product Analyst", "product"],

@@ -287,6 +287,8 @@ describe("the remote arm of a country pick", () => {
     // The other-countries rung ANDs this onto a read that already requires remote. If the arm were negated here, the
     // rung would ask for `remote = true AND NOT remote = true` and serve nothing - the trap
     // savedCountriesCountryExclusion documents for the saved-countries clause.
+    // No NULL arm here (30 Dec 2026): the strict clause this complements carries the remote arm, which already serves a
+    // remote row that names no country, so an arm would serve that row twice rather than rescue it.
     expect(explicitCountryExclusion(["IN"], "India", true)).toBe(`country_code.not.in.(IN,${REMOTE_ANYWHERE})`);
     const historical = explicitCountryExclusion(["GB"], "United Kingdom", true);
     expect(historical).not.toBeNull();

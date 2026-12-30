@@ -106,10 +106,16 @@ describe("schema drift baseline", () => {
     }
   });
 
-  it("uncovered-table count never rises above the baseline", () => {
+  // The count is TIED to the list, not compared to a number (30 Dec 2026). `<= baseline` is satisfied by any baseline
+  // at or above the truth, so a doc left at 91 when the real number is 90 passes forever and the "never rises" claim
+  // becomes unfalsifiable - the same defect as a cell that asserts a count instead of the thing it counts. The view
+  // inventory cell beside this one already compares lists; this is that pattern for tables.
+  it("uncovered-table count equals the number of tables the doc lists", () => {
     const covered = schemaTables();
     const uncovered = migrationTables().filter((t) => !covered.has(t.table)).length;
-    expect(uncovered).toBeLessThanOrEqual(docEntries().baseline);
+    expect(uncovered, "the doc's table list and the tree disagree about how many tables are migration-only").toBe(
+      docEntries().entries.length
+    );
   });
 });
 

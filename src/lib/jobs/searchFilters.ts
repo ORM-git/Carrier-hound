@@ -1,6 +1,6 @@
 // Row 69 local prep: the search WHERE-clause block, moved verbatim out of the route so the SAME code builds the live query and the
 // capture filter AST (recorder). No behavior change in the route.
-import { applyExperienceLevelQuery } from "@/lib/jobs/experienceLevels";
+import { applyExperienceLevelQuery, refuseSeniorTitles } from "@/lib/jobs/experienceLevels";
 import { countryEqualityOnly, countryFilter } from "@/lib/countries";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { applyFeedConstraints, datePostedCutoff } from "@/lib/preferences/feedConstraints";
@@ -47,11 +47,11 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
           ? query.or(categoryFilterOrClause(categorySpec))
           : query.in("category", categorySpec.categories);
       } else if (c === "internships") {
-        query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
+        query = query.or("job_type.eq.internship,title.imatch.\\yinternship\\y,title.imatch.\\yinternships\\y,title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y");
       } else if (c === "remote") {
         query = query.eq("remote", true);
       } else if (c === "fresher") {
-        query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
+        query = query.or(refuseSeniorTitles("title.imatch.\\yjunior\\y,title.imatch.\\yentry\\y,title.imatch.\\yassociate\\y,title.imatch.\\yinternship\\y,title.imatch.\\yintern\\y,job_type.eq.internship"));
       } else if (c === "other") {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
@@ -117,7 +117,7 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
           .not("title", "ilike", "%entry%");
       } else if (exp.includes("1-3") || exp.includes("1 to 3") || exp.includes("entry") || exp.includes("junior") || exp.includes("intern")) {
         query = query
-          .or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%")
+          .or(refuseSeniorTitles("title.imatch.\\yjunior\\y,title.imatch.\\yentry\\y,title.imatch.\\yassociate\\y"))
           .not("title", "ilike", "%senior%")
           .not("title", "ilike", "%sr.%")
           .not("title", "ilike", "%staff%")
