@@ -613,6 +613,9 @@ export default function MobileFilterSheet({
                       </button>
                     ))}
                   </div>
+                  {/* The same line as the desktop popover (owner, 30 Dec 2026: "Han usko line kardo"): the floor
+                      compares the figure a listing states, and listings quote hourly, monthly and yearly pay. */}
+                  <p className="text-[11px] text-[#64748B]">Approximate: some listings quote hourly or monthly pay.</p>
                 </div>
                 )}
 
