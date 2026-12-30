@@ -56,3 +56,36 @@ export function poolParamsSignature(entries: Iterable<[string, string]>): string
     .map(([k, v]) => `${k}=${v}`)
     .join("&");
 }
+
+/**
+ * The pool cache name (30 Dec 2026): every part that shapes the pool SQL, and nothing that does not.
+ *
+ * `isPro` is part of it because the free-text search branch inside `buildPoolQuery` reads it: Pro matches
+ * title + company (+ description), Free matches title only. Two readers with the same search term and the same
+ * answers therefore build DIFFERENT pool SQL, and a name without the plan served one reader the other's pool.
+ *
+ * The two directions are not symmetric, which is why this is not a cache-tuning detail:
+ *  - a FREE reader reading second received the Pro pool - rows matched on company or description, i.e. an employer
+ *    the paid-only rule exists to keep masked, and the rows look ordinary, so nobody would notice;
+ *  - a PRO reader reading second received the Free pool - silently losing the description and company matches they
+ *    are paying for, intermittently, depending on who read the same search first.
+ */
+export interface FeedPoolNameInput {
+  targetTable: string;
+  poolRowCount: number;
+  paramsSignature: string;
+  answersHash: string;
+  countryEqualityFlag: string;
+  tierContinuationOn: boolean;
+  isEligibilityActive: boolean;
+  needsSkillsForExclusion: boolean;
+  isPro: boolean;
+}
+
+/** Deterministic pool cache name. Part order is load-bearing: it is what invalidates old entries. */
+export function feedPoolCacheName(i: FeedPoolNameInput): string {
+  return `feedpool:v1:${i.targetTable}:${i.poolRowCount}:${i.paramsSignature}:${i.answersHash}`
+    + `:${i.countryEqualityFlag}:${i.tierContinuationOn ? 1 : 0}:${i.isEligibilityActive ? 1 : 0}`
+    + `:${i.isPro ? "pro" : "free"}`
+    + `:${i.needsSkillsForExclusion ? "skills" : "plain"}`;
+}
