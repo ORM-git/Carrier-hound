@@ -265,5 +265,5 @@ function clickOnNoticeButton() {
   // The button has no box of its own here, so this checks that the notice is on top where the button is.
   const box = modelledBox(document.getElementById("cm-cookie-notice")!)!;
   expect(elementAt(box.right - 200, box.top + 20).id).toBe("cm-cookie-notice");
-  fireEvent.click(screen.getByRole("button", { name: "Accept essential cookies and close notice" }));
+  fireEvent.click(screen.getByRole("button", { name: "Accept cookies and close notice" }));
 }

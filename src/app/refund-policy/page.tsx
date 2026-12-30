@@ -3,6 +3,7 @@ import Link from "next/link";
 import GuideHeader from "@/components/GuideHeader";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { PREPAID_PRICE_SUMMARY } from "@/config/plans";
+import { renewalCopy } from "@/config/renewalCopy";
 
 export const metadata = {
   title: "Cancellation & Refund Policy | Career Monke",
@@ -25,14 +26,14 @@ export default function RefundPolicyPage() {
         <p className="text-xs text-gray-500 font-mono">Last updated: November 6, 2026</p>
 
         <p className="mb-2">
-          Career Monke is operated by Olive Ridley Media Private Limited. All purchases are prepaid fixed-duration plans and add-on packs. As digital services, all sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded to the original payment method within 5-7 business days.
+          Career Monke is operated by Olive Ridley Media Private Limited. All purchases are subscription plans that renew automatically for a fixed number of cycles, and add-on packs. As digital services, all sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded to the original payment method within 5-7 business days.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">
           1. Plans and Pricing
         </h2>
         <p className="mb-2">
-          Career Monke offers prepaid plans as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. There are no recurring charges on any plan and access ends when the paid period expires. The Monthly plan is 30 days of premium access for a one-time payment of ₹799; nothing renews automatically and access ends at the end of the 30 days unless another plan is bought.
+          Career Monke offers three plans - {PREPAID_PRICE_SUMMARY} - and all three renew automatically. {renewalCopy().refund}
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">2. Cancellation and Access After Cancellation</h2>

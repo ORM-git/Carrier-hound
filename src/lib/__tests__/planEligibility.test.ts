@@ -33,10 +33,25 @@ describe("getOwnedPlan", () => {
     expect(await getOwnedPlan(admin(sub({ plan_id: "quarterly", status: "trialing" })), "u")).toMatchObject({ plan: { code: "quarterly" } });
     expect(await getOwnedPlan(admin(sub({ plan_id: "domestic_monthly_199" })), "u")).toMatchObject({ plan: { code: "monthly" } });
   });
-  it("expired, cancelled, past-due, no end, or no row means nothing owned", async () => {
-    for (const row of [sub({ current_period_end: PAST }), sub({ status: "cancelled" }), sub({ status: "in_grace_period" }), sub({ current_period_end: null }), null]) {
+  it("expired, cancelled, past-due, or no row means nothing owned", async () => {
+    // "no end" left this list on 30 Dec 2026: a row with no period end is now classified rather than failed, and the
+    // answer depends on what kind of row it is - see the cell below.
+    for (const row of [sub({ current_period_end: PAST }), sub({ status: "cancelled" }), sub({ status: "in_grace_period" }), null]) {
       expect(await getOwnedPlan(admin(row), "u")).toEqual({ ok: true, plan: null });
     }
+  });
+  it("a manual grant with no period end owns its plan, with no expiry", async () => {
+    // The defect this card fixes: a comped reader was told they owned nothing, so every plan was offered to them.
+    expect(await getOwnedPlan(admin(sub({ current_period_end: null, provider: "manual" })), "u")).toEqual({
+      ok: true,
+      plan: { code: "monthly", expiresAt: null },
+    });
+  });
+  it("a provider subscription with no period end is broken, and nothing is sold", async () => {
+    // Not "owns nothing" either: a paid row that lost its period is a fault, and the route fails closed.
+    const out = await getOwnedPlan(admin(sub({ current_period_end: null, provider: "razorpay", customer_id: "cus_1" })), "u");
+    expect(out.ok).toBe(false);
+    expect(!out.ok && out.broken).toBe(true);
   });
   it("a read error fails closed", async () => {
     expect(await getOwnedPlan(admin(null, { message: "x" }), "u")).toEqual({ ok: false });

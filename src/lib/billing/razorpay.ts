@@ -2,6 +2,7 @@ import type { AutoRenewConsent } from "./types";
 
 
 import { createLogger } from "@/lib/observability/logger";
+import { metaTrackInitiateCheckout, metaTrackPurchase } from "@/lib/analytics/metaPixel";
 
 const log = createLogger({ context: { module: "billing/razorpay" } });
 
@@ -266,6 +267,14 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
   }
   try { options.onOrderCreated?.(); } catch {}
 
+  // Meta pixel: the sheet is about to open. Value is the server's order amount, not one this client invents.
+  metaTrackInitiateCheckout({
+    planCode: options.planCode ?? null,
+    addonCode: options.addonCode ?? null,
+    amountMinor: orderData.amount,
+    currency: orderData.currency || "INR",
+  });
+
   /**
    * Retire the order this attempt just created, so a reader who closes the sheet is not left with a row that nothing
    * will ever pick up (23 Dec 2026). Two facts make this the client's job and not a sweep's: the abandoned-order sweep
@@ -347,6 +356,14 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
             if (current?.user?.id !== options.userId) {pending();return;}
           }
           confirmed = true;
+          // Meta pixel: verified payment. Keyed by payment id, so a retried verification counts once.
+          metaTrackPurchase({
+            transactionId: response.razorpay_payment_id,
+            planCode: options.planCode ?? null,
+            addonCode: options.addonCode ?? null,
+            amountMinor: orderData.amount,
+            currency: orderData.currency || "INR",
+          });
           options.onSuccess?.({orderId: response.razorpay_order_id, paymentId: response.razorpay_payment_id, verified: true});
         } catch (err: any) {pending(err?.message);}
         finally {checking = false;}
@@ -528,6 +545,10 @@ export async function openRazorpaySubscription(
   }
   try { options.onOrderCreated?.(); } catch {}
 
+  // Meta pixel: the sheet is about to open. A subscription mandate carries no amount here - the provider
+  // charges on its own schedule - so this event has no value, and the first charge has none either.
+  metaTrackInitiateCheckout({ planCode: options.planCode || "monthly", addonCode: null });
+
   // 2. Load Razorpay Checkout SDK
   const isLoaded = await loadRazorpayScript();
   if (!isLoaded) {
@@ -551,6 +572,12 @@ export async function openRazorpaySubscription(
       color: "#2563EB",
     },
     handler: function (response: any) {
+      // Meta pixel: the mandate is authorised. No value: the client never sees the charged amount.
+      metaTrackPurchase({
+        transactionId: response.razorpay_payment_id || response.razorpay_subscription_id || subData.subscriptionId,
+        planCode: options.planCode || "monthly",
+        addonCode: null,
+      });
       options.onSuccess?.({
         subscriptionId: response.razorpay_subscription_id || subData.subscriptionId,
         paymentId: response.razorpay_payment_id || "",

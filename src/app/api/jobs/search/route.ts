@@ -92,6 +92,8 @@ import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
+import { getRedis } from "@/lib/cache/redis";
+import { readFeedPrepool, writeFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 /**
@@ -511,18 +513,40 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // carried a session, so 'not Pro' is a claim about the reader that this path cannot make"); a failed read now
           // reaches it instead of quietly landing in the Free branch.
           const stopPreEnt = startTiming();
-          const [entitlement, prefsResult, resumeProfile] = await Promise.all([
-            getServerEntitlementOrNull(user.id),
-            supabaseAdmin
-              .from("user_preferences")
-              .select(prefsSelect)
-              .eq("user_id", user.id)
-              .maybeSingle(),
-            resumePromise,
+          // Read-through the prepool cache the recommended route already uses (30 Dec 2026). These three reads ran on
+          // every session-carrying request with nothing caching them, which is what the measured doubling was: db_p50
+          // on the feed went 202ms -> 503ms once the onboarding cookie stopped standing in for the profile. What each
+          // read returns does not change - only how often it runs.
+          const prepoolRedis = getRedis();
+          const [cachedEntitlement, cachedProfile] = await Promise.all([
+            readFeedPrepool<any>("entitlement", user.id, prepoolRedis).catch(() => null),
+            readFeedPrepool<any>("profile", user.id, prepoolRedis).catch(() => null),
           ]);
+          const [entitlement, prefsResult, resumeProfile] = await Promise.all([
+            cachedEntitlement !== null ? Promise.resolve(cachedEntitlement) : getServerEntitlementOrNull(user.id),
+            cachedProfile && "prefs" in cachedProfile
+              ? Promise.resolve({ data: cachedProfile.prefs ?? null, error: null } as { data: any; error: any })
+              : supabaseAdmin
+                  .from("user_preferences")
+                  .select(prefsSelect)
+                  .eq("user_id", user.id)
+                  .maybeSingle(),
+            cachedProfile && "resumeProfile" in cachedProfile
+              ? Promise.resolve(cachedProfile.resumeProfile ?? null)
+              : resumePromise,
+          ]);
+          // Write back only real answers, and only on a miss. Awaited rather than fired and forgotten: on the Workers
+          // runtime an unawaited promise can be terminated when the response ends, which is how the recommended route's
+          // first version stored nothing on any request that did store it.
+          if (cachedEntitlement === null && entitlement !== null) {
+            await writeFeedPrepool("entitlement", user.id, entitlement, prepoolRedis).catch(() => false);
+          }
+          if (cachedProfile === null && prefsResult && !(prefsResult as any).error) {
+            await writeFeedPrepool("profile", user.id, { prefs: (prefsResult as any).data ?? null, resumeProfile }, prepoolRedis).catch(() => false);
+          }
           // Ends at: the slowest of the three reads about this reader, which is what running them together costs.
           dbTiming.preentMs = stopPreEnt();
-          dbTiming.preentState = "3-reads";
+          dbTiming.preentState = cachedEntitlement !== null && cachedProfile !== null ? "cache-hit" : "3-reads";
           isPro = Boolean(entitlement?.isPro);
           if (entitlement === null) entitlementUnknown = true;
           const { data: prefs, error: prefsErr } = (prefsResult ?? {}) as { data: any; error: any };

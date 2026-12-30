@@ -11,6 +11,7 @@ import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { createLogger } from "@/lib/observability/logger";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
+import { seniorityExperience } from "@/lib/jobs/seniorityExperience";
 
 /**
  * GET /api/radar/jobs - the jobs behind one radar pin.
@@ -42,7 +43,7 @@ const PAGE_SIZE_DEFAULT = 10;
 const PAGE_SIZE_MAX = 25;
 
 const ROW_COLUMNS =
-  "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category, canonical_domain, logo_url, companies(logo_url, domain)";
+  "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, category, canonical_domain, logo_url, companies(logo_url, domain)";
 
 // Same clause the drawer has always applied for the Internships toggle: stored job_type first, then
 // the titles the ingest leaves as full_time.
@@ -215,7 +216,10 @@ export async function GET(req: Request) {
         postedAt: row.posted_at ?? null,
         discoveredAt: row.discovered_at ?? null,
         lastSeenAt: row.last_seen_at ?? null,
-        seniority: row.seniority ?? null,
+        // The chip draws the level the title and job_type state, not the stored column (30 Dec 2026).
+        // seniorityExperience().level returns null when the title carries no level word, which is the whole point: the
+        // column said "senior" on rows whose posting never did.
+        seniority: seniorityExperience({ title: row.title, type: row.job_type ?? null, description: null }).level.value,
         category: row.category ?? null,
       }));
 

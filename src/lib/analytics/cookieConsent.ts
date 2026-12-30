@@ -26,7 +26,16 @@ export function readCookieConsent(): boolean {
     // stubs localStorage and nothing else. That reads as the browser-wide consent it has always been.
     const userId = typeof document === "undefined" ? null : readSessionCookieUserId(document.cookie);
     if (!userId) return true;
-    return readCookieConsentOwner() === userId;
+    const owner = readCookieConsentOwner();
+    // An ownerless record is this browser's own consent: given before a sign-in, or migrated from the
+    // pre-owner build (v0 raw "true"). The same visitor is still reading, so it counts - and it is bound to
+    // the account now reading, so the next load takes the ordinary owner path instead of asking again.
+    // A record owned by a DIFFERENT account still does not count: that is the deleted-account rule.
+    if (!owner) {
+      writeCookieConsentRecord(true, userId);
+      return true;
+    }
+    return owner === userId;
   } catch {
     return false;
   }

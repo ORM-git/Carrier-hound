@@ -54,12 +54,16 @@ describe("consent is scoped to the account that gave it", () => {
     expect(readCookieConsent()).toBe(false);
   });
 
-  it("a record accepted while signed out has no owner, and a signed-in reader does not inherit it", () => {
-    // The hole the visibility rule closes: an ownerless acceptance must not silence the banner for an account.
+  it("a record accepted while signed out counts for the account that signs in, and is bound to it", () => {
+    // An ownerless record is this browser's consent, not another account's: the visitor who accepted before
+    // signing in must not be asked again. It is adopted, so the next load takes the ordinary owner path.
     storeRecord({ v: 1, data: true });
     signInAs("cccccccc-3333-4333-8333-cccccccccccc");
 
-    expect(readCookieConsent()).toBe(false);
+    expect(readCookieConsent()).toBe(true);
+    expect(JSON.parse(window.localStorage.getItem(COOKIE_CONSENT_KEY) as string).owner).toBe(
+      "cccccccc-3333-4333-8333-cccccccccccc"
+    );
   });
 
   it("the same account's own record still counts, which is what makes the other two meaningful", () => {

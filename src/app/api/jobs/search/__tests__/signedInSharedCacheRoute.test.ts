@@ -260,9 +260,13 @@ describe("Task 10: bypass and failure", () => {
   it("eligibility filtering active (user country list) bypasses the cache", async () => {
     db.tables.user_preferences[0] = prefs("free-1", ["Backend Engineer"], ["go"], { locations: ["India"], eligibility_filter: true });
     on();
-    const before = [db.gets, db.sets];
+    // The bypass this cell pins is the RESPONSE cache, and rowsGets/rowsSets are its instrument: `db.gets`/`db.sets`
+    // count every Redis call, including the prepool cache's - which caches the reader's own entitlement and profile
+    // (cm:prepool:*, 30 Dec 2026), not a response, and must keep working when a response cannot be reused. Counting the
+    // whole adapter here made the cell assert something wider than its own name.
+    const before = [db.rowsGets, db.rowsSets];
     await call(TOKENS.free1, `${URL_}&eligibility=on`);
-    expect([db.gets, db.sets]).toEqual(before);
+    expect([db.rowsGets, db.rowsSets]).toEqual(before);
   });
 
   it("cache get/set failure: normal path, same body as OFF", async () => {

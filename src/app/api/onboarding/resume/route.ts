@@ -17,6 +17,7 @@ import {
   verifyDocxInflation,
 } from "@/lib/onboarding/step2Resume";
 import { parseOnboardingResume, saveResumeProfile, saveOnboardingContact, summarizeOutcome, type ResumeParseSummary } from "@/lib/onboarding/resumeParse";
+import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { hasNoCuratedFacts, syncParsedResumeFactsAtCommit, type CandidateProfileFactsRow } from "@/lib/auth/onboarding";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -163,6 +164,11 @@ export async function DELETE(req: Request) {
     log.error("Parsed resume delete failed", { userId, error: parseRowError.message });
     return json({ error: "Could not delete the parsed resume", code: "RESUME_PARSE_DELETE_FAILED" }, 500);
   }
+  // The reader's cached feed was built from the profile that just went away (30 Dec 2026). The pool is keyed by user and
+  // holds for five minutes, so without this a reader who deleted their resume kept a page of jobs scored against it -
+  // the same call `deleteHandler.ts:494` already makes when the whole account goes. Best effort: a cache that will not
+  // clear must not fail the delete, because the row is already gone and a 500 would tell the reader it is not.
+  void invalidateFeedPrepool(userId).catch(() => false);
 
   // 3. The candidate profile is the SECOND door the ranking read opens (resumeParse.ts:363-380): it answers from
   // `candidate_profiles` whenever `confirmed_at` is set and the signals are non-empty. Without this the row and the file

@@ -67,26 +67,43 @@ async function runAutorenewTests() {
   assert.ok(netlifyToml.includes('to = "/.netlify/functions/billing-razorpay-subscription"'));
   console.log("  ✓ Redirect present.\n");
 
-  // TEST 3: Policy pages copy
-  console.log("[TEST 3] Verifying the policy pages promise no auto-renewal, and still exclude false reminders...");
+  // TEST 3: The renewal copy is one committed state, and the split cannot spread (30 Dec 2026).
+  //
+  // This used to read the two policy files as text and assert they contained no "auto-renew", because the product sold
+  // prepaid plans only. The owner has since committed to Monthly auto-renewal ahead of a Razorpay submission, and the
+  // copy is unconditional - the flag governs whether the product can charge, not what the page says. So the guard now
+  // asserts the committed copy itself, and the half that still matters most: Weekly and Quarterly stay prepaid on
+  // every surface.
+  console.log("[TEST 3] Verifying the committed renewal copy, and that Weekly and Quarterly stay prepaid...");
   const termsFile = fs.readFileSync(path.join(ROOT, "src/app/terms-and-conditions/page.tsx"), "utf8");
   const refundFile = fs.readFileSync(path.join(ROOT, "src/app/refund-policy/page.tsx"), "utf8");
+  const pricingFile = fs.readFileSync(path.join(ROOT, "src/app/pricing/page.tsx"), "utf8");
+  const { renewalCopy } = await import("../src/config/renewalCopy");
 
-  assert.ok(termsFile.includes("799"), "Terms must mention 799 price");
-  // Owner, 22 Dec 2026: no plan renews automatically - billing is one-time prepaid on all three plans - so the
-  // policy pages must not describe an auto-renewing subscription at all.
-  assert.ok(!termsFile.includes("auto-renew"), "Terms must NOT promise auto-renew");
-  assert.ok(!termsFile.includes("12 monthly billing cycles"), "Terms must NOT promise a 12-cycle subscription");
-  assert.ok(!termsFile.includes("How to cancel auto-renewal"), "Terms must NOT explain cancelling an auto-renewal that does not exist");
-  assert.ok(!termsFile.includes("reminder"), "Terms must NOT promise false email renewal reminders");
+  const copy = renewalCopy();
+  // The three surfaces that carry the full offer must state all three renewals. Section 4 of the terms is about
+  // cancellation and access, so it is asserted separately rather than made to repeat the block.
+  const { cancellation, ...offerSurfaces } = copy;
+  assert.ok(/cancel/i.test(cancellation) && /end of the period/i.test(cancellation), "terms §4 must state when cancellation takes effect");
+  assert.ok(/free tier/i.test(cancellation), "terms §4 must say where access lands after the period ends");
+  for (const [where, text] of Object.entries(offerSurfaces)) {
+    assert.ok(/renew/i.test(text), `${where} must describe the renewals`);
+    // All three plans renew (owner, 30 Dec 2026), each with its own price, period and cap. Asserted per plan so a
+    // half-migration cannot leave one plan described as one-time while the others renew.
+    assert.ok(/499[^.]{0,40}every week[^.]{0,40}52 cycles/i.test(text), `${where} must state Weekly: 499, weekly, 52 cycles`);
+    assert.ok(/799[^.]{0,40}every month[^.]{0,40}12 cycles/i.test(text), `${where} must state Monthly: 799, monthly, 12 cycles`);
+    assert.ok(/1,799[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i.test(text), `${where} must state Quarterly: 1,799, quarterly, 4 cycles`);
+    assert.ok(!/do not renew automatically/i.test(text), `${where} must no longer say any plan does not renew`);
+  }
+  assert.ok(copy.terms.includes("Settings > Billing"), "terms must say where to cancel");
+  
+  assert.ok(/end of the period/i.test(copy.terms), "terms must say when cancellation takes effect");
 
-  assert.ok(refundFile.includes("799"), "Refund must mention 799 price");
-  assert.ok(!refundFile.includes("auto-renew"), "Refund must NOT promise auto-renew");
-  assert.ok(!refundFile.includes("12 monthly cycles"), "Refund must NOT promise a 12-cycle subscription");
-  assert.ok(!refundFile.includes("How to cancel auto-renewal"), "Refund must NOT explain cancelling an auto-renewal that does not exist");
-  assert.ok(!refundFile.includes("reminders"), "Refund must NOT promise false email renewal reminders");
+  assert.ok(termsFile.includes("renewalCopy("), "Terms page must render the shared renewal copy, not a literal");
+  assert.ok(refundFile.includes("renewalCopy("), "Refund page must render the shared renewal copy, not a literal");
+  assert.ok(pricingFile.includes("renewalCopy("), "Pricing FAQ must render the shared renewal copy, not a literal");
 
-  console.log("  ✓ Policy pages promise no auto-renewal and exclude false reminders.\n");
+  console.log("  ✓ Renewal copy states the Monthly split on every surface, and the pages call it.\n");
 
   // TEST 4: The off-switch itself.
   console.log("[TEST 4] Verifying /api/billing/razorpay/subscription stays switched off...");

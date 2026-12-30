@@ -20,7 +20,7 @@ export default function PrivacyPolicyPage() {
           <h1 className="text-2xl sm:text-3xl font-bold text-[#09090B] tracking-tight">
             Privacy Policy
           </h1>
-        <p className="text-xs text-gray-500 font-mono">Last updated: December 28, 2026</p>
+        <p className="text-xs text-gray-500 font-mono">Last updated: December 30, 2026</p>
 
         <p className="mb-2">
           Welcome to Career Monke. This Privacy Policy explains how Olive Ridley Media Private Limited (&quot;the Company&quot;, &quot;we&quot;, &quot;us&quot;, or &quot;our&quot;) collects, protects, uses, discloses, and processes your personal information when you use our website and platform tools.
@@ -241,7 +241,7 @@ export default function PrivacyPolicyPage() {
             <strong>Operational Analytics:</strong> We operate a lightweight, first-party beacon for basic usage metrics (such as page views and route transitions) to monitor platform health. This internal analytics logging is strictly gated behind your cookie consent.
           </li>
           <li>
-            <strong>No Advertising Cookies:</strong> We have a strict policy: no advertising cookies, third-party marketing pixels, or cross-site tracking technologies are present or used on Career Monke. We do not track you across other websites or sell your data to advertisers.
+            <strong>Advertising Measurement, Only With Your Consent:</strong> We use the Meta (Facebook) Pixel to see whether our ads bring visitors to Career Monke. It is loaded only after you press OK on the cookie notice, and until then the page sends Meta nothing at all: no page view, no event, no request. Once you accept, it may record the pages you visit on Career Monke, a completed signup, a checkout start and a completed payment, together with the browser and device details Meta already receives from its own cookie, so we can tell which ad led to a signup or a payment. We do not send Meta your name, email address, resume or password. Meta may set its own cookies and may combine what it receives with what it already knows about you, under its own privacy policy at facebook.com/privacy/policy. To refuse it, do not press OK on the cookie notice, or clear this site&apos;s cookies and local storage in your browser settings, which makes the notice ask you again; blocking third-party scripts in your browser also stops it. Nothing else on the site depends on that choice.
           </li>
           <li>
             <strong>Managing Your Preferences:</strong> Users can clear cookies at any time through their web browser settings, or refuse non-essential browser storage. Please note that clearing essential storage may require you to sign in again to access protected features.
