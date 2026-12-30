@@ -66,6 +66,13 @@ export function getCandidateProfileStorageKey(userId?: string | null): string {
 let memoizedProfile: CandidateProfile | null = null;
 let memoizedUserId: string | null = null;
 let profileInFlightPromise: Promise<CandidateProfile | null> | null = null;
+/**
+ * The user the in-flight read belongs to (30 Dec 2026). The promise used to be shared with every caller, so two
+ * accounts reading at once on one browser got the first one's profile - another reader's name and whatever else the
+ * profile carries, for as long as the read takes (up to the 4 s timeout). A browser-scoped cache standing in for an
+ * account-scoped answer is the same defect as the completion cookie, by a different mechanism.
+ */
+let profileInFlightUserId: string | undefined = undefined;
 let profileReadFailed = false;
 
 /** Whether the newest profile read ended with no answer. A null profile means "no resume" only when this is false (row 409). */
@@ -111,11 +118,14 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
     return memoizedProfile;
   }
 
-  // 2. If a fetch is already in-flight, reuse it so concurrent calls coalesce into 1 request
-  if (profileInFlightPromise) {
+  // 2. If a fetch is already in-flight FOR THIS USER, reuse it so concurrent calls coalesce into 1 request. A read for
+  // a different user is a different question and gets its own request: coalescing across users served one account's
+  // profile to another (30 Dec 2026).
+  if (profileInFlightPromise && profileInFlightUserId === userId) {
     return profileInFlightPromise;
   }
 
+  profileInFlightUserId = userId;
   profileInFlightPromise = (async () => {
     let resolvedUserId = userId;
     let userEmail: string | undefined = undefined;
@@ -262,6 +272,7 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
     return null;
   })().finally(() => {
     profileInFlightPromise = null;
+    profileInFlightUserId = undefined;
   });
 
   return profileInFlightPromise;
