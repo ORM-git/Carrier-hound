@@ -115,7 +115,7 @@ import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
 import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
-import { poolParamsSignature } from "@/lib/jobs/poolCacheKey";
+import { feedPoolCacheName, poolParamsSignature } from "@/lib/jobs/poolCacheKey";
 import { orderRunsByPrintedNumber } from "@/lib/jobs/printedOrder";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
@@ -2871,9 +2871,22 @@ async function getHandler(
       // flag belongs in the key. Without it one reader's narrowed pool would be served to the other.
       // `skills` is part of the key because the exclusion needs that column: a pool read with it and one without are
       // different row shapes, and a cached row set that lacks skills cannot have the exclusion applied to it.
-      return `feedpool:v1:${targetTable}:${poolRowCount}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
-        + `:${getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? ""}:${tierContinuationOn ? 1 : 0}:${isEligibilityActive ? 1 : 0}`
-        + `:${needsSkillsForExclusion ? "skills" : "plain"}`;
+      // The plan is part of the name (30 Dec 2026): the free-text search branch inside buildPoolQuery reads isPro -
+      // Pro matches title + company (+ description), Free matches title only - so two readers with the same term and
+      // different plans build different pool SQL. Without the marker the second reader got the first reader's pool,
+      // and the Free-reads-second direction is a privacy defect: company and description matches are what the
+      // paid-only rule exists to keep masked, and the rows look ordinary.
+      return feedPoolCacheName({
+        targetTable,
+        poolRowCount,
+        paramsSignature,
+        answersHash: fnv1aHex(JSON.stringify(answers)),
+        countryEqualityFlag: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? "",
+        tierContinuationOn,
+        isEligibilityActive,
+        needsSkillsForExclusion,
+        isPro,
+      });
     })();
     // The hedge is the same plain read the fallback below would issue, so what gates it is where that fallback
     // exists - an uncached, non-paged request on the anonymous first page - and not the city, country, job type or
