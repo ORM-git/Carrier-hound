@@ -217,6 +217,13 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // backstop is the fix for a reader-visible staleness rather than a tidiness item. Slack equals the cadence, so a run
   // from within the last hour stands this down and the two triggers cannot double-fire.
   { key: "job-function-facets", workflow: "job-function-facets-refresh.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
+  // The drift check was on GitHub's scheduler until 30 Dec 2026, on the stated ground that "a missed fire costs one
+  // interval and the next one covers it". Measured across its 27 runs since it was created on 23 Dec: median gap 6.5
+  // hours, worst 10.6, against a `*/15` cron. It had never once run at the cadence it declared, so a missed fire cost
+  // up to ten hours of drift coverage rather than fifteen minutes - and the check that exists to notice production
+  // falling behind was itself the thing nobody was watching. Read-only, so the widest slack in the set: a run from
+  // within the last 45 minutes stands the dispatch down and the cron and the worker cannot double-fire.
+  { key: "deploy-drift", workflow: "deploy-drift.yml", cadenceMinutes: 15, slackMinutes: 30, safety: "read", realRun: "any-completed" },
 ];
 
 /**
@@ -229,13 +236,10 @@ export const ON_GITHUB_SCHEDULER: Record<string, string> = {
   // scheduler is best effort; a missed fire is visible in the run history, and nothing downstream depends on it.
   "dead-link-dry-run.yml": "daily read-only dead-link count; a missed day costs a day of the record, not a user-facing gap",
   "db-health-probe.yml": "weekly read-only probe; the ingest watchdog covers live DB health",
-  "db-reconciliation.yml": "weekly audit; late is fine, and a double run costs a full reconcile",
+  "db-reconciliation.yml": "daily audit; late is fine, and a double run costs a full reconcile",
   "license-guard.yml": "weekly check that also runs on pull requests",
   "plan-regression.yml": "weekly check that also runs on pull requests",
   "security-scan.yml": "weekly scan that also runs on pull requests",
-  // Read-only and self-contained: a missed fire costs 15 minutes of drift coverage, and the next one compares the
-  // same two commits. It also fails loudly rather than silently, which is the property the fallback exists to give.
-  "deploy-drift.yml": "read-only production-vs-main comparison every 15 minutes; a missed fire costs one interval and the next one covers it",
   // Deliberately NOT in FALLBACK_WORKFLOWS: the probe exists to find out whether the GitHub scheduler fires this slot
   // at all, so a worker rescue dispatch would destroy the signal it is measuring.
   "scheduler-probe.yml": "throwaway probe that measures whether a cron slot fires; a fallback dispatch would erase the result",
