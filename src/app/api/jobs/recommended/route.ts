@@ -5800,7 +5800,17 @@ async function getHandler(
               // a cached request never reaches the cursor path (the cache is only read when the ladder is off).
               // A page that ended short because a rung is still ahead of it is not the end of the list: the cursor it
               // carries says which rung the next request walks (owner, 15 Dec).
-              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize || Boolean(rungWalkNext) || cursorCarriesRung,
+              // `rankedHandsOn` is the one term that makes the flag agree with the cursor this response mints (30 Dec
+              // 2026). Measured live on 187b5868, guest, 25 pages: pages 2, 3 and 4 served 11, 16 and 22 rows, answered
+              // false, and each handed back a cursor that produced more - 63 rows behind a flag that said the list was
+              // over. Every other term here is a failure or a rung; none of them asks the question the cursor already
+              // answered. THE CONTRACT, for whoever makes this flag stricter later: hasNextPage is true if and only if
+              // this response minted a cursor. That is knowable at answer time; "will the next page actually have rows"
+              // is not, and trying to compute it here is what produced two decisions from different evidence. The price
+              // is a true followed by an empty page, which our client already tolerates by design - it proves the end
+              // only when the same cursor comes back empty twice (page.tsx:2163-2166) - so do not tighten this without
+              // changing the client.
+              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize || Boolean(rungWalkNext) || cursorCarriesRung || rankedHandsOn,
       // A stuck walk is the end of the list, whatever the branches above believed (owner, 15 Dec): no cursor, and no
       // promise of another page for a page that served the window it was already given.
       // A stuck cursor ends the list, except when the read that would have advanced it failed: a failed tail is not

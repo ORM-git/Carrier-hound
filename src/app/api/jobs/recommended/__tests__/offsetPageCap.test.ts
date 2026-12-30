@@ -176,3 +176,75 @@ describe("a cursor that cannot be used does not open the bound", () => {
     expect(pages.slice(100).every((ids) => ids.length === 3)).toBe(true);
   }, 60000);
 });
+
+// A page is a page (30 Dec 2026). The live shape this guards: a page that handed over to the tail answered with 50 rows
+// for a pageSize of 25, because the ranked window and the tail append were each bounded and their sum was not. The fix is
+// one line after both appends in the ranked branch - `if (paginatedJobs.length > pageSize) paginatedJobs =
+// paginatedJobs.slice(0, pageSize)` (f79dc15, 29 Dec 2026) - and this cell is what stops a later assembly path adding rows
+// back over the size. It passes today and it fails the day the invariant is dropped.
+describe("a page is never wider than the page size", () => {
+  const walk = async (corpus: any[], pageSize: number, maxPages: number) => {
+    db.jobs = corpus;
+    const pages: string[][] = [];
+    let cursor = "";
+    for (let page = 1; page <= maxPages; page++) {
+      const { status, body } = await call(recommended, `/api/jobs/recommended?pageSize=${pageSize}&page=${page}${cursor}`);
+      expect(status, `page ${page}`).toBe(200);
+      pages.push((body.jobs || []).map((row: any) => row.id));
+      cursor = body.nextCursor ? `&cursor=${encodeURIComponent(body.nextCursor)}` : "";
+      if (!cursor) break;
+    }
+    return pages;
+  };
+
+  it("holds on a walk where every employer is distinct and on one where a single employer holds 60 of 200 rows", async () => {
+    const distinct = Array.from({ length: 200 }, (_, n) => job(n));
+    const bulk = Array.from({ length: 200 }, (_, n) => {
+      const row: any = job(n);
+      if (n < 60) { row.company = "Bulk Importer Pvt Ltd"; row.company_id = "co_bulk"; }
+      return row;
+    });
+    for (const [name, corpus] of [["distinct", distinct], ["bulk", bulk]] as const) {
+      const pages = await walk(corpus as any[], 25, 60);
+      const over = pages.map((ids, i) => [i + 1, ids.length]).filter(([, n]) => (n as number) > 25);
+      expect(over, `${name}: pages wider than 25 -> ${JSON.stringify(over)}`).toEqual([]);
+    }
+  }, 60000);
+});
+
+// A page that hands back a cursor has not ended the list (30 Dec 2026).
+//
+// Measured live on build 187b5868, guest, 25 pages: pages 2, 3 and 4 served 11, 16 and 22 rows, answered
+// `hasNextPage: false`, and handed back a cursor that produced 16, 22 and 25 more rows. The flag is derived from "the
+// page was full" plus a set of failure and rung terms, and not one of those terms is "this response minted a cursor" -
+// so a short page inside the ranked order mints an `r2` cursor and says false.
+//
+// The harm is a stall rather than a lie: our own client follows the cursor (page.tsx:3029-3030) and only ends the list
+// on no-cursor-and-false, but its refill chain loops on `hasNextPageRef.current` (page.tsx:2913), so the feed stops
+// prefetching and becomes gesture-driven until a page says true again.
+describe("a page that hands back a cursor never says the list ended", () => {
+  it("holds across a walk where the per-company cap keeps the page short", async () => {
+    db.jobs = Array.from({ length: 200 }, (_, n) => {
+      const row: any = job(n);
+      if (n < 60) { row.company = "Bulk Importer Pvt Ltd"; row.company_id = "co_bulk"; }
+      return row;
+    });
+    const lies: Array<{ page: number; rows: number }> = [];
+    let terminal: { page: number; rows: number; hasNextPage: unknown } | null = null;
+    let cursor = "";
+    for (let page = 1; page <= 60; page++) {
+      const { status, body } = await call(recommended, `/api/jobs/recommended?pageSize=25&page=${page}${cursor}`);
+      expect(status, `page ${page}`).toBe(200);
+      const rows = (body.jobs || []) as any[];
+      // One direction: a response that offers a way forward must not say the list is over.
+      if (body.nextCursor && body.hasNextPage === false) lies.push({ page, rows: rows.length });
+      cursor = body.nextCursor ? `&cursor=${encodeURIComponent(body.nextCursor)}` : "";
+      if (!cursor) { terminal = { page, rows: rows.length, hasNextPage: body.hasNextPage }; break; }
+    }
+    expect(lies, `pages that handed back a cursor and said the list ended: ${JSON.stringify(lies)}`).toEqual([]);
+    // The other direction, or the cell only pins half the contract: the page that mints no cursor is the end, and it
+    // has to say so. The contract is an equivalence - true if and only if this response minted a cursor - not a floor.
+    expect(terminal, "the walk never reached a page with no cursor").toBeTruthy();
+    expect(terminal!.hasNextPage, `the terminal page ${JSON.stringify(terminal)} did not say the list had ended`).toBe(false);
+  }, 60000);
+});
