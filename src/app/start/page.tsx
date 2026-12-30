@@ -30,7 +30,7 @@ import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import { markOnboardingReplaced } from "@/lib/auth/onboardingReplaced";
-import { forgetDemoTourTaken, isDemoEntryTarget, markSignupCategoryArrival } from "@/lib/demo/demoFunnel";
+import { isDemoEntryTarget } from "@/lib/demo/demoFunnel";
 import { signupFunnelHref, withOnboardingStep } from "@/lib/navigation/nextChain";
 import { rememberDemoReturn } from "@/lib/demo/demoFunnel";
 
@@ -233,13 +233,6 @@ export default function StartPage() {
         // returning reader who had looked at the demo days ago - the reader the sign-in rule is about. The demo itself
         // sets no condition here: choosing View demo again is the reader's call and the demo handles a return visit.
         if (justSignedUp) {
-          // Owner, 30 Dec 2026: a fresh signup is a reader the demo has not met, whatever this browser did before it -
-          // a guest who took the tour and then signed up, or an account that was deleted and came back. Two things make
-          // that true: the browser's "tour taken" stamp is cleared here (it is written again the moment this reader
-          // finishes or exits the tour), and the category step is told this arrival is a signup's, so the pick opens the
-          // five follow-up steps instead of leaving for the feed.
-          forgetDemoTourTaken();
-          markSignupCategoryArrival();
           setPhase("complete");
           go(freshSignupHref(returnTo));
           return;
