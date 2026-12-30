@@ -13,8 +13,8 @@
  * cache: read a Server-Timing on a cache hit as the timing of the fill, not of that hit.
  *
  * The marks nest, and the names say it: `prepool` runs first, `builder` covers everything after it up to the response
- * being built (pool read, ranking, hydrate, compose), `serialized` is the whole handler including prepool, and `app`
- * is the whole request including the platform flag read. So builder is inside serialized, and serialized is inside
+ * being built (pool read, ranking, hydrate, compose), `handler` is the whole handler including prepool, and `app`
+ * is the whole request including the platform flag read. So builder is inside handler, and handler is inside
  * app - a mark reading larger than `builder` is outside a span narrower than its name once suggested, not a
  * contradiction. `builder` was published as `total` until 16 Dec and was read as the request's cost; it is not.
  */
