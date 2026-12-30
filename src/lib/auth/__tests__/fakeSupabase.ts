@@ -3,7 +3,8 @@
  *
  * MOCK COVERAGE ONLY: this models the subset of PostgREST/Auth behaviour the code under test uses
  * (select/eq/is/maybeSingle, update/delete/upsert by user_id, auth.admin.deleteUser, sign-up of a
- * fresh identity). It does not prove real Supabase behaviour, RLS, cascades or triggers.
+ * fresh identity, and storage removal that is recorded and can be made to fail). It does not prove
+ * real Supabase behaviour, RLS, cascades or triggers.
  */
 
 type Row = Record<string, any>;
@@ -20,6 +21,8 @@ export interface FakeDbOptions {
   authUpdateError?: DbError;
   /** Role of client: 'service_role' (default for admin) or 'authenticated'/'anon' (RLS-restricted). */
   role?: "service_role" | "authenticated" | "anon";
+  /** Force storage.remove to fail. */
+  storageRemoveError?: DbError;
 }
 
 export function createFakeSupabase(options: FakeDbOptions = {}) {
@@ -29,6 +32,9 @@ export function createFakeSupabase(options: FakeDbOptions = {}) {
   const failTables = { ...(options.failTables || {}) };
   let authDeleteError: DbError = options.authDeleteError ?? null;
   let authUpdateError: DbError = options.authUpdateError ?? null;
+  let storageRemoveError: DbError = options.storageRemoveError ?? null;
+  /** Every path a storage removal was asked for, in order, whatever the outcome. */
+  const removedPaths: string[] = [];
   let nextId = 1;
   const idPrefix = Math.random().toString(36).slice(2, 8); // unique per instance: in-memory rate limits are keyed by user id
   const calls: string[] = [];
@@ -136,9 +142,18 @@ export function createFakeSupabase(options: FakeDbOptions = {}) {
       async listBuckets() {
         return { data: [], error: null };
       },
-      from: () => ({
+      from: (_bucket: string) => ({
         list: async () => ({ data: [], error: null }),
-        remove: async () => ({ error: null }),
+        // A route that deletes a reader's document has to be tested for the removal AND for the removal failing, and
+        // a stub that always answers "no error" can only ever prove the first. Recorded whether or not it fails, so a
+        // cell can assert what was asked for instead of trusting the call. Recorded in `removedPaths`, NOT in `calls`:
+        // `calls` is what suites assert exactly ("the last call was auth.deleteUser"), and a new entry there would
+        // change the meaning of assertions that have nothing to do with storage.
+        remove: async (paths: string | string[]) => {
+          const asked = Array.isArray(paths) ? paths : paths ? [paths] : [];
+          removedPaths.push(...asked);
+          return { error: storageRemoveError };
+        },
       }),
     },
   };
@@ -168,6 +183,11 @@ export function createFakeSupabase(options: FakeDbOptions = {}) {
     },
     setAuthUpdateError(error: DbError) {
       authUpdateError = error;
+    },
+    /** Paths a storage removal was asked for, in order. */
+    removedPaths,
+    setStorageRemoveError(error: DbError) {
+      storageRemoveError = error;
     },
   };
 }
