@@ -458,6 +458,12 @@ export default function PhoneVideoFilters({
                 </label>
               ))}
             </div>
+            {/* The same sentence the tablet sheet and the desktop popover carry (owner, 30 Dec 2026: "Han usko line
+                kardo"). It has to be here as well, and this is the reason: /jobs renders THIS sheet on a phone -
+                page.tsx mounts PhoneVideoFilters when mobileFiltersOpen && isPhone - so a line added only to
+                MobileFilterSheet is a line a phone reader never sees. Verified on the live build at 390 before this
+                was added: the bands ended at Clear all and went straight to Excluded title. */}
+            <p className="cm-vf-note">Approximate: some listings quote hourly or monthly pay.</p>
           </fieldset>
           {listsEnabled && textList("excludedTitles")}
           {unavailable(
