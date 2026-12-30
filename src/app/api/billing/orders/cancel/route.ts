@@ -27,6 +27,9 @@ export const runtime = "edge";
 
 const log = createLogger({ context: { route: "/api/billing/orders/cancel" } });
 
+/** The row id is a uuid. Any other text makes the database refuse the statement, which is not a failed cancel. */
+const ROW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Every answer here is private to one reader and changes state: never stored, at the edge or in the browser. */
 const NO_STORE = { "Cache-Control": "no-store" };
 const json = (body: any, status = 200) => NextResponse.json(body, { status, headers: NO_STORE });
@@ -68,6 +71,11 @@ export async function POST(request: Request) {
     return json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, 401);
   }
 
+  if (orderId && !ROW_ID.test(orderId)) {
+    // No row can carry this id, so nothing is closed by it: the same answer as an id that is not this reader's.
+    return json({ error: "That order is already closed.", code: "NOTHING_TO_CANCEL" }, 404);
+  }
+
   let retire = supabaseAdmin
     .from("payment_orders")
     .update({ status: "expired", updated_at: new Date().toISOString() });
@@ -78,7 +86,10 @@ export async function POST(request: Request) {
     .select("id");
 
   if (error) {
-    log.error("order cancel: update failed", { error: String((error as any)?.message || error) });
+    // The database's own code is what names the cause (a missing column, a refused value, a trigger, a timeout). The
+    // message alone was logged until 30 Dec 2026, and a 503 seen on the live page could not be traced to any of them.
+    const { message, code, details, hint } = error as { message?: string; code?: string; details?: string; hint?: string };
+    log.error("order cancel: update failed", { error: message || String(error), dbCode: code, details, hint, by: orderId ? "row-id" : "provider-id" });
     return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
   }
 
