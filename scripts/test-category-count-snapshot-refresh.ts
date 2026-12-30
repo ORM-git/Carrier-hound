@@ -49,34 +49,39 @@ const MINUTE = 60 * 1000;
 // The gate.
 // ---------------------------------------------------------------------------------------------------------------
 
-check(
-  "no stored row refreshes",
-  categorySnapshotRefreshNeeded({ hasSnapshot: false, now: NOW }).reason === "no-snapshot",
-);
+/**
+ * A refresh cell has to pin BOTH halves: `refresh === true` and the reason. Asserting the reason alone let a mutant
+ * that returns the right words with `refresh: false` pass every one of them - found by mutating the gate to skip
+ * whenever a row exists, which red only two of the four (30 Dec 2026).
+ */
+const refreshes = (args: Parameters<typeof categorySnapshotRefreshNeeded>[0], reason: string) => {
+  const r = categorySnapshotRefreshNeeded(args);
+  return r.refresh === true && r.reason === reason;
+};
+
+check("no stored row refreshes", refreshes({ hasSnapshot: false, now: NOW }, "no-snapshot"));
 
 check(
   "a row with no readable computed_at refreshes rather than being treated as current",
-  categorySnapshotRefreshNeeded({ hasSnapshot: true, computedAt: "not-a-date", now: NOW }).reason === "unreadable-computed-at",
+  refreshes({ hasSnapshot: true, computedAt: "not-a-date", now: NOW }, "unreadable-computed-at"),
 );
 
 check(
   "an ingest that finished after the row was computed refreshes (data-moved)",
-  categorySnapshotRefreshNeeded({
-    hasSnapshot: true,
-    computedAt: iso(10 * MINUTE),
-    newestIngestFinishedAt: iso(5 * MINUTE),
-    now: NOW,
-  }).reason === "data-moved",
+  refreshes({ hasSnapshot: true, computedAt: iso(10 * MINUTE), newestIngestFinishedAt: iso(5 * MINUTE), now: NOW }, "data-moved"),
 );
 
 check(
   "a row older than the freshness bound refreshes even when no ingest has finished (over-age)",
-  categorySnapshotRefreshNeeded({
-    hasSnapshot: true,
-    computedAt: iso(CATEGORY_SNAPSHOT_FRESH_MS + MINUTE),
-    newestIngestFinishedAt: iso(CATEGORY_SNAPSHOT_FRESH_MS + 10 * MINUTE),
-    now: NOW,
-  }).reason === "over-age",
+  refreshes(
+    {
+      hasSnapshot: true,
+      computedAt: iso(CATEGORY_SNAPSHOT_FRESH_MS + MINUTE),
+      newestIngestFinishedAt: iso(CATEGORY_SNAPSHOT_FRESH_MS + 10 * MINUTE),
+      now: NOW,
+    },
+    "over-age",
+  ),
 );
 
 check(
