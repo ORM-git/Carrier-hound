@@ -40,6 +40,7 @@ import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 // The cookie-session helpers live in one place because two feed routes now depend on them answering the same way
 // about the same request (see the module header).
 import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSession";
+import { readReaderIdentity } from "@/lib/auth/readerIdentity";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { limiterMarkMs } from "@/lib/jobs/limiterMark";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
@@ -475,13 +476,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // used. The first version of this fix resolved the cookie through a second Supabase client and it resolved nothing
     // on the live build (22 Dec) - see src/lib/auth/cookieSession.ts.
     const readerToken = bearerToken || readSessionCookieToken(req);
+    if (!hasServiceKey && readerToken) {
+      // Nobody can be placed without the key, and a signed-in reader is not a guest (30 Dec 2026).
+      entitlementUnknown = true;
+      log.error("SUPABASE_SERVICE_ROLE_KEY is missing: /api/jobs/search cannot identify a signed-in reader");
+    }
     if (hasServiceKey && (readerToken || hasSessionCookie(req))) {
       try {
         const stopPreAuth = startTiming();
         const expiredToken = readerToken ? isDefinitelyExpiredReaderToken(readerToken) : false;
-        const { data: { user } } = readerToken && !expiredToken
-          ? await supabaseAdmin.auth.getUser(readerToken)
-          : { data: { user: null as { id: string } | null } };
+        // No verdict on the token is a plan not known, not a guest (30 Dec 2026).
+        const { user, unread } = readerToken && !expiredToken
+          ? await readReaderIdentity(supabaseAdmin, readerToken)
+          : { user: null as { id: string } | null, unread: false };
+        if (unread) entitlementUnknown = true;
         // Ends at: the session check settling. A clearly expired JWT avoids only the auth hop; every unparseable or
         // near-expiry token still reaches getUser so this check cannot turn uncertainty into a guest verdict.
         dbTiming.preauthMs = stopPreAuth();

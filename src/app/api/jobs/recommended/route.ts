@@ -26,6 +26,7 @@ import { JOB_POOL_CITY_ID_SELECT, POOL_CITY_BUDGET_MS, POOL_ID_FETCH_MARGIN, can
 import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { readSessionCookieToken } from "@/lib/auth/cookieSession";
+import { readReaderIdentity } from "@/lib/auth/readerIdentity";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
 import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
@@ -746,6 +747,30 @@ async function getHandler(
     // cookie (unchunked or chunked, base64- or URI-encoded - see src/lib/auth/cookieSession.ts). One identity, one
     // verification call below.
     const readerToken = bearerToken || readSessionCookieToken(req);
+    // Set when nobody could say who this token belongs to. That is not a guest: it is a reader we could not place, and a
+    // guest's answer carries "isPro: false", which the page reads as a Free plan.
+    // Without the service key this route can place nobody, so every signed-in reader is one of those (30 Dec 2026: a
+    // deploy lost the key, and every paying reader was served the Free page with a 200 and not one line in the log).
+    let identityUnread = !hasServiceKey && Boolean(readerToken);
+    if (identityUnread) log.error("SUPABASE_SERVICE_ROLE_KEY is missing: /api/jobs/recommended cannot identify a signed-in reader");
+    // The one answer for a reader whose plan is not known. Unknown is not Free, whichever read was the one that failed.
+    const planUnreadable = () => rateLimitedInstead(() => respond(
+      {
+        error: "We could not confirm your plan just now. Please try again.",
+        jobs: [],
+        totalCount: null,
+        degraded: "entitlement-unknown",
+        entitlementUnknown: true,
+      },
+      {
+        status: 503,
+        headers: {
+          "x-cm-degraded": "entitlement-unknown",
+          "x-cm-relaxed": "none",
+          "Retry-After": "2",
+        },
+      }
+    ));
     if (hasServiceKey && readerToken) {
       // Which part of this block was running when something threw. A missed budget and a thrown exception are
       // different events: the reads above already answer a miss with their fallback, so anything that reaches the
@@ -755,7 +780,9 @@ async function getHandler(
         const authStart = Date.now();
         // A cookie-identified request resolves the same user the bearer would, through the same call: only the place
         // the token came from differs.
-        const { data: { user } } = await supabaseAdmin.auth.getUser(readerToken);
+        const identity = await readReaderIdentity(supabaseAdmin, readerToken);
+        const user = identity.user;
+        identityUnread = identity.unread;
         prepoolAuthMs = Date.now() - authStart;
         if (user) {
           timingReader = true;
@@ -971,23 +998,7 @@ async function getHandler(
           // the honest one, and the client already retries a 503 once before it shows its Retry card. Guests are
           // untouched: they have no plan to read, and the masked set is what a guest is supposed to see.
           if (entitlementUnknown) {
-            return rateLimitedInstead(() => respond(
-              {
-                error: "We could not confirm your plan just now. Please try again.",
-                jobs: [],
-                totalCount: null,
-                degraded: "entitlement-unknown",
-                entitlementUnknown: true,
-              },
-              {
-                status: 503,
-                headers: {
-                  "x-cm-degraded": "entitlement-unknown",
-                  "x-cm-relaxed": "none",
-                  "Retry-After": "2",
-                },
-              }
-            ));
+            return planUnreadable();
           }
           displayAnswers = loadedDisplayAnswers;
           // Owner, 15 Dec: the deadline path must be able to score a page without paying for a read, so the answers this
@@ -1109,8 +1120,18 @@ async function getHandler(
             }
           : { name: typeof signedInErr, message: String(signedInErr) };
         log.warn("Signed-in block threw in /api/jobs/recommended", { stage: signedInStage, error: thrown });
+        // The throw may have cost the plan along with whatever threw. The page can do without preferences or a resume;
+        // it cannot do without knowing who paid, so the plan is asked for once more on its own.
+        if (signedInUserId && resolved.isPro === null) {
+          const entitlement = await resolveFeedEntitlement(() => getServerEntitlementOrNull(signedInUserId!), { budgetMs: PREPOOL_READ_BUDGET_MS }).catch(() => null);
+          if (entitlement) {
+            isPro = Boolean(entitlement.isPro);
+            resolved.isPro = isPro;
+          }
+        }
       }
     }
+    if (identityUnread || (isSignedIn && resolved.isPro === null)) return planUnreadable();
     // Decided here, once: a guest is a guest, a signed-in reader is free or pro when the plan read answered, and
     // "unknown" when a bearer arrived and the plan could not be read. Every answer below - degraded, empty, healthy -
     // is stamped from this one value.
