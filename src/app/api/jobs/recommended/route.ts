@@ -4108,13 +4108,11 @@ async function getHandler(
         // The probe asks the question the cursor is about to promise: "is there a row BELOW where this reader is".
         // It used to ask "is there a row at all" (no cursor), so a rung whose only rows sat above the ranked walk's
         // position answered yes, the page promised another one, and the next request served nothing (30 Dec 2026).
-        // The same position the rung's read will use: the probe must ask about rows BELOW where this reader is, on
-        // every arm, or it answers for a rung whose only rows are ones the reader has already passed (30 Dec 2026).
-        const probeAnchor = feedCursor
-          ? { at: feedCursor.at, id: String(feedCursor.id) }
-          : rankedCursor
-            ? { at: rankedCursor.at, id: String(rankedCursor.id) }
-            : null;
+        // On a ranked hand-off the probe asks about rows BELOW the position the ranked walk reached, because the rung's
+        // top there is a place the reader has already been. Mid-walk it asks the old question - a rung's rows above the
+        // reader are rows nobody has served, and a probe that ignored them would end a list that still had inventory
+        // (30 Dec 2026: the ladder walk served 70 rows instead of 85 when this anchored on every arm).
+        const probeAnchor = !feedCursor && rankedCursor ? { at: rankedCursor.at, id: String(rankedCursor.id) } : null;
         const probeOutcome = await readTerminalRead(() => withQueryBudget(
           buildPoolQuery(tierAnswersFor(rung), false, false,
             // The callee's cursor shape is { postedAt, id }, not { at, id }: the anchor is passed through, not
@@ -4221,28 +4219,34 @@ async function getHandler(
           const spec = relaxTier[rung]!;
           // Behind the same seam as every other read that decides whether the list goes on, so a test can make exactly
           // this read not answer (owner, 14 Dec: the chain must not shorten because a read was slow).
-          // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP when the
-          // reader arrived without a ranked walk - a fresh reader, whose filters never served its rows, so there is
-          // nothing above them to repeat. That condition is the rule; the exception is a rung entered after a ranked
-          // walk, where the top of the corpus is a place the reader has already been (see rankedHandoffAnchor below). A
+          // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP: its rows are
+          // ones the reader's filters never served, so there is nothing above them to repeat. That holds for a fresh
+          // reader and for a walk already inside the ladder. The exception is a rung entered straight after a RANKED
+          // walk, where the top of the corpus is a place the reader has already been - see rankedHandoffAnchor below. A
           // rung with no complement - place - starts at the reader's anchor and walks down from there.
           // A rung entered from a RANKED cursor starts below the position that cursor carries (30 Dec 2026). On the
           // hand-off page the reader arrived on an `r2` cursor, so `feedCursor` is null and the ranked arm has already
           // served the top of the same corpus - a rung read from its own top there re-serves page 1, and the mint then
           // anchors on page 1's boundary so the whole walk replays (measured: page 18 = page 1, page 30 = page 13, 322
           // duplicates in 30 pages). Null when there is no ranked cursor, which is a fresh reader.
-          // The walk's own position: the tail cursor when there is one, the ranked cursor on the hand-off page, and
-          // null only for a reader who has not walked at all. One expression, used by the rung's read and by the probe
-          // below, so "a rung starts at its own top" is true in exactly one situation - a fresh reader - and the code
-          // and the comment above say the same thing (30 Dec 2026).
-          const walkAnchor: RungAnchor | null = feedCursor
-            ? { at: feedCursor.at, id: String(feedCursor.id) }
-            : rankedCursor
-              ? { at: rankedCursor.at, id: String(rankedCursor.id) }
-              : null;
+          // A rung entered from a RANKED cursor starts below the position that cursor carries (30 Dec 2026). On the
+          // hand-off page the reader arrived on an `r2` cursor, so `feedCursor` is null and the ranked arm has already
+          // served the top of the same corpus - a rung read from its own top there re-serves page 1, and the mint then
+          // anchors on page 1's boundary so the whole walk replays (measured: page 18 = page 1, page 30 = page 13, 322
+          // duplicates in 30 pages). Null when there is no ranked cursor, which is a fresh reader.
+          //
+          // Mid-walk the rung keeps its own top, and that is deliberate: a rung's rows above the reader are rows nobody
+          // has served - that is what a rung IS - so anchoring on every arm drops inventory rather than duplicates
+          // (measured: the ladder walk served 70 rows against 85 before this was narrowed to the hand-off).
+          const rankedHandoffAnchor: RungAnchor | null =
+            !feedCursor && rankedCursor ? { at: rankedCursor.at, id: String(rankedCursor.id) } : null;
           const rungOwnAnchor: RungAnchor | null = cursorRung === rung && feedCursor?.rungAnchor
             ? (feedCursor.rungAnchor ?? null)
-            : walkAnchor;
+            : spec.excludeStrict
+              ? rankedHandoffAnchor
+              : feedCursor
+                ? { at: feedCursor.at, id: String(feedCursor.id) }
+                : rankedHandoffAnchor;
           // Rows the walk already served, as the cursor names them. The read is wider by that number, so dropping them
           // leaves the page this rung would have had. Only the other-countries rung can meet one (see the mint).
           const named = new Set(spec.worldwideOnly ? feedCursor?.served : []);
