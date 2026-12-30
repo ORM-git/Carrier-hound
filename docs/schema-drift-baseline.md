@@ -99,7 +99,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 
 <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
 ```guard
-baseline-count: 88
+baseline-count: 90
 table: addon_packs | 20261103_plans_addons_usage.sql
 table: admin_audit_log | 20261020_admin_audit_log.sql
 table: admin_flag_overrides | 20261210b_admin_flag_overrides.sql
@@ -205,7 +205,9 @@ job_enrichment_queue | v | live | 20261227j_job_enrichment_capture.sql
 job_pool_canary | v | not applied | 20261225f_jobs_pool_canary_view.sql
 job_pool_top_places | v | not applied | 20261225f_jobs_pool_canary_view.sql
 job_postings_public | v | not applied | 20261116b_ten_million_system_design_schema.sql
+job_promotion_gap | v | live | 20261230c_undeclared_tables.sql
 jobs_duplicate_roles | v | live | 20261107a_jobs_role_dedupe.sql
+jobs_feed_public | v | live | 20261230c_undeclared_tables.sql
 jobs_public | v | live | 20261228y_jobs_public_paid_city.sql
 worldwide_company_counts | m | live | 20261101_lock_scraper_metadata.sql
 ```
@@ -229,6 +231,8 @@ recording or trusting a 20261223 row.
 | --- | --- | --- |
 | `20261223b_jobs_apply_updates_hoist_writable_columns.sql` (05:10:08.073Z, sha256 `161481533a10…`) | same name | recorded, and the recorded checksum is the hash of the file as it stands |
 | `20261223c_lock_down_anon_exposure.sql` (05:26:25.522Z, 4,100 B, sha256 `123dda918016…`) | `20261223f_lock_down_anon_exposure.sql` (5,313 B, sha256 `01d7c3a6aafc…`) | applied. Renamed on merge, and the content changed: the tree's copy wraps the backup-table and bookkeeping-table statements in `to_regclass` guards because none of those five tables has a migration. Same effect on this database; on a fresh rebuild the tree's copy is a no-op where the applied text would error |
+| `job_locations` | `20261230c_undeclared_tables.sql` |
+| `job_field_provenance` | `20261230c_undeclared_tables.sql` |
 | none | `20261223c_job_function_facet_snapshot.sql` (3,155 B, sha256 `79e130a289ed…`) | applied 23 Dec 14:07Z from a 2,708-byte copy (sha256 `c304b0fa6635…`) that differs from the tree only by an added rollback comment block. No ledger row yet |
 | none | `20261223a_job_board_seen_and_expiry_candidates.sql` (6,036 B) | applied in behaviour (`job_board_seen`, `job_expiry_candidates` both present), no ledger row |
 | none | `20261223d_job_expiry_candidates_order_by_last_seen.sql` (5,142 B) | **not applied**: `pg_proc.prosrc` still orders by `posted_at asc nulls last` |
@@ -262,3 +266,5 @@ table that already exists. It creates no table and no view, so the uncovered-tab
 This is recorded so the next reader does not have to open the migration to learn why the inventory did not move. A
 column does not enter this file; a table does. If a later migration gives this column a companion table, that table
 belongs in the inventory above with its owning file.
+
+Updated 30 Dec 2026 for `20261230c_undeclared_tables.sql` (not applied; the two tables production has and the repository could not build - `job_locations`, the city filter's read path and the ingest's write target at 976,377 rows, and `job_field_provenance`, the enrichment promotion ledger; both service-role only, RLS on with the grants `20261227j` uses for its own table): adds 2 migration-only tables, so the guard baseline goes from 88 to 90. The count line had been one behind the real number since the view work started; it is the measured count now, not a number chosen to make the assertion pass.

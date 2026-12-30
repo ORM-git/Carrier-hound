@@ -10,7 +10,9 @@ WITH repo(name, kind, live, file) AS (VALUES
   ('job_pool_canary',          'v', false, '20261225f_jobs_pool_canary_view.sql'),
   ('job_pool_top_places',      'v', false, '20261225f_jobs_pool_canary_view.sql'),
   ('job_postings_public',      'v', false, '20261116b_ten_million_system_design_schema.sql'),
+  ('job_promotion_gap',        'v', true,  '20261230c_undeclared_tables.sql'),
   ('jobs_duplicate_roles',     'v', true,  '20261107a_jobs_role_dedupe.sql'),
+  ('jobs_feed_public',         'v', true,  '20261230c_undeclared_tables.sql'),
   ('jobs_public',              'v', true,  '20261228y_jobs_public_paid_city.sql'),
   ('worldwide_company_counts', 'm', true,  '20261101_lock_scraper_metadata.sql')
 ), db AS (
