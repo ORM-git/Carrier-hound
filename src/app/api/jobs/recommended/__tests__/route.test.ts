@@ -9102,3 +9102,34 @@ describe("the feed's walk past the ranked pool (30 Dec 2026)", () => {
     expect(first.filter((id) => newest.includes(id)).length).toBeGreaterThan(0);
   }, 40000);
 });
+
+describe("a rung is only promised when it has a row below the reader (30 Dec 2026)", () => {
+  // The hand-off fix covered the ranked-to-rung step; this covers the same question on a walk that is already on a
+  // t1 cursor, which is where the first cut of that fix stopped. The probe used to ask "does this rung have any row",
+  // so a rung whose only rows sat above the reader's position answered yes and the page promised a next one that
+  // could serve nothing - the flag was true on 30 of 30 pages of the looping walk.
+  it("a cursor with nothing below it ends the list instead of promising another page", async () => {
+    const corpus = generateTestCorpus(60);
+    const now = Date.now();
+    corpus.forEach((j: any, i: number) => {
+      j.posted_at = new Date(now - (i + 1) * 3600000).toISOString();
+      j.created_at = j.posted_at;
+    });
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    // A position below every row in the corpus: nothing can be served under it, by any rung.
+    const cursor = await signFeedTailCursor(
+      { at: new Date(now - 365 * 864e5).toISOString(), id: "00000000-0000-4000-8000-000000000001" },
+      process.env.SUPABASE_SERVICE_ROLE_KEY || null
+    );
+    const body = await (
+      await recommendedRoute(
+        req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+      )
+    ).json();
+    expect(body.jobs.length).toBe(0);
+    // The promise is the thing under test: no cursor, and no claim of another page.
+    expect(body.nextCursor).toBeUndefined();
+    expect(Boolean(body.hasNextPage)).toBe(false);
+  }, 30000);
+});

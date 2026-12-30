@@ -4108,7 +4108,13 @@ async function getHandler(
         // The probe asks the question the cursor is about to promise: "is there a row BELOW where this reader is".
         // It used to ask "is there a row at all" (no cursor), so a rung whose only rows sat above the ranked walk's
         // position answered yes, the page promised another one, and the next request served nothing (30 Dec 2026).
-        const probeAnchor = !feedCursor && rankedCursor ? { at: rankedCursor.at, id: String(rankedCursor.id) } : null;
+        // The same position the rung's read will use: the probe must ask about rows BELOW where this reader is, on
+        // every arm, or it answers for a rung whose only rows are ones the reader has already passed (30 Dec 2026).
+        const probeAnchor = feedCursor
+          ? { at: feedCursor.at, id: String(feedCursor.id) }
+          : rankedCursor
+            ? { at: rankedCursor.at, id: String(rankedCursor.id) }
+            : null;
         const probeOutcome = await readTerminalRead(() => withQueryBudget(
           buildPoolQuery(tierAnswersFor(rung), false, false,
             probeAnchor ? { cursor: probeAnchor, from: 0, to: 1, keyset: true } : undefined,
@@ -4223,15 +4229,18 @@ async function getHandler(
           // served the top of the same corpus - a rung read from its own top there re-serves page 1, and the mint then
           // anchors on page 1's boundary so the whole walk replays (measured: page 18 = page 1, page 30 = page 13, 322
           // duplicates in 30 pages). Null when there is no ranked cursor, which is a fresh reader.
-          const rankedHandoffAnchor: RungAnchor | null =
-            !feedCursor && rankedCursor ? { at: rankedCursor.at, id: String(rankedCursor.id) } : null;
+          // The walk's own position: the tail cursor when there is one, the ranked cursor on the hand-off page, and
+          // null only for a reader who has not walked at all. One expression, used by the rung's read and by the probe
+          // below, so "a rung starts at its own top" is true in exactly one situation - a fresh reader - and the code
+          // and the comment above say the same thing (30 Dec 2026).
+          const walkAnchor: RungAnchor | null = feedCursor
+            ? { at: feedCursor.at, id: String(feedCursor.id) }
+            : rankedCursor
+              ? { at: rankedCursor.at, id: String(rankedCursor.id) }
+              : null;
           const rungOwnAnchor: RungAnchor | null = cursorRung === rung && feedCursor?.rungAnchor
             ? (feedCursor.rungAnchor ?? null)
-            : spec.excludeStrict
-              ? rankedHandoffAnchor
-              : feedCursor
-                ? { at: feedCursor.at, id: String(feedCursor.id) }
-                : rankedHandoffAnchor;
+            : walkAnchor;
           // Rows the walk already served, as the cursor names them. The read is wider by that number, so dropping them
           // leaves the page this rung would have had. Only the other-countries rung can meet one (see the mint).
           const named = new Set(spec.worldwideOnly ? feedCursor?.served : []);
