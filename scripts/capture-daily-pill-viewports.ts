@@ -143,7 +143,7 @@ async function main() {
       const withNotice = await measure(page);
       await page.screenshot({ path: path.join(OUT_DIR, `${vp.name}.png`) });
 
-      const accept = await page.$('[aria-label="Accept essential cookies and close notice"]');
+      const accept = await page.$('[aria-label="Accept cookies and close notice"]');
       if (accept) {
         await accept.click();
         await new Promise((r) => setTimeout(r, 400));

@@ -35,7 +35,9 @@ function runTests() {
     "CookieNotice must export COOKIE_CONSENT_KEY as cm_cookie_notice"
   );
   assert(
-    cookieNoticeContent.includes("We use only essential cookies for sign-in and anonymous error monitoring."),
+    cookieNoticeContent.includes(
+      "We use essential cookies for sign-in, and, only if you accept, a Meta advertising pixel to measure our ads."
+    ),
     "CookieNotice must contain the exact required copy"
   );
   assert(
