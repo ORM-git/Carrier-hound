@@ -7,6 +7,7 @@ import {
   dispatchInputs,
   firesAt,
   readConfig,
+  recordTick,
   runFire,
   type DeclaredFire,
   type RunInfo,
@@ -358,5 +359,61 @@ describe("config", () => {
 
   it("defaults light fires to off", () => {
     expect(readConfig({ GITHUB_TOKEN: "t" }).lightFiresEnabled).toBe(false);
+  });
+});
+
+describe("the tick heartbeat", () => {
+  const cfgWithDb = readConfig({
+    GITHUB_TOKEN: "t",
+    LIGHT_FIRES_ENABLED: "true",
+    SUPABASE_URL: "https://db.example",
+    SUPABASE_SERVICE_ROLE_KEY: "k",
+  });
+  const capture = () => {
+    const calls: Array<{ url: string; body: any }> = [];
+    const fake = (async (url: string, init?: any) => {
+      calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+      return { ok: true, status: 204, json: async () => ({}) } as any;
+    }) as unknown as typeof fetch;
+    return { calls, fake };
+  };
+
+  it("writes a row for a tick that matched no declared fire", async () => {
+    const { calls, fake } = capture();
+    await recordTick(fake, cfgWithDb, { fireTimeMs: at("2026-12-30T04:31:00Z"), due: [], decisions: [] });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://db.example/rest/v1/cron_run_logs");
+    expect(calls[0].body.job_type).toBe("ingest_dispatcher_tick");
+    expect(calls[0].body.metadata).toMatchObject({ minute: 31, hour: 4, dispatched: 0 });
+    expect(calls[0].body.error_message).toContain("no declared fire at this minute");
+  });
+
+  it("writes a row that says what it dispatched, and for which workflow", async () => {
+    const { calls, fake } = capture();
+    const fire: DeclaredFire = {
+      workflow: "source-health-cron.yml",
+      cron: "30 4 * * *",
+      minute: 30,
+      hour: 4,
+      profile: "source-health",
+    };
+    await recordTick(fake, cfgWithDb, {
+      fireTimeMs: at("2026-12-30T04:30:00Z"),
+      due: [fire],
+      decisions: [{ workflow: "source-health-cron.yml", action: "dispatch", reason: "no run for this fire" }],
+    });
+    expect(calls[0].body.metadata.dispatched).toBe(1);
+    expect(calls[0].body.error_message).toContain("source-health-cron.yml dispatch");
+    expect(calls[0].body.metadata.due).toEqual(["source-health-cron.yml@30 4"]);
+  });
+
+  it("stays silent and does not throw when the database is not configured", async () => {
+    const { calls, fake } = capture();
+    await recordTick(fake, readConfig({ GITHUB_TOKEN: "t" }), {
+      fireTimeMs: at("2026-12-30T04:30:00Z"),
+      due: [],
+      decisions: [],
+    });
+    expect(calls).toHaveLength(0);
   });
 });
