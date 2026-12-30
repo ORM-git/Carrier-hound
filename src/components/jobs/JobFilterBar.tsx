@@ -1235,6 +1235,11 @@ export default function JobFilterBar({
                     <span>Any</span>
                     <span>{salaryLadder.topLabel}</span>
                   </div>
+                  {/* Owner, 30 Dec 2026: "Han usko line kardo". The floor compares the figure a listing states, and
+                      listings quote hourly, monthly and yearly pay, so the comparison cannot be exact. He was told that
+                      and asked for it to be said on screen rather than for the comparison to be fixed. His words, not
+                      a paraphrase, and no behaviour changes with it. */}
+                  <p className="text-[11px] text-[#64748B]">Approximate: some listings quote hourly or monthly pay.</p>
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">
