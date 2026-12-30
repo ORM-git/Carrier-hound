@@ -1145,8 +1145,13 @@ describe("signed-in offer (server API)", () => {
     expect(mockFetch.mock.calls.filter((c: any[]) => c[1]?.method === "POST")).toHaveLength(0);
   });
 
-  it("buy with an active offer uses the one-time path with offerId, never the subscription path", async () => {
-    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true"; // even with auto-renew on, the offer is a one-time order
+  /* Rewritten 30 Dec 2026. This cell used to pin "an offer is a one-time order, so it needs no consent box" - the
+     exemption that let a discounted reader start a recurring mandate unauthorised. With the flag on, an offer now
+     takes the subscription path like any other purchase, so the box is required and nothing starts without it. Which
+     path a consented offer-holder then takes is the next head (the discount has to reach the subscription create);
+     this cell pins only that the reader is asked. */
+  it("buy with an active offer requires the consent box when auto-renew is on, and starts nothing without it", async () => {
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
     await mount();
     await act(async () => {
@@ -1155,8 +1160,8 @@ describe("signed-in offer (server API)", () => {
     });
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).toContain("40% off applied");
-    // No auto-renew consent checkbox while the offer covers the first month.
-    expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).toBeNull();
+    // The box is present, and the click below starts nothing because it is not ticked.
+    expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).not.toBeNull();
     await act(async () => {
       card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
       await Promise.resolve();
@@ -1164,9 +1169,7 @@ describe("signed-in offer (server API)", () => {
       await Promise.resolve();
     });
     expect(mockOpenSubscription).not.toHaveBeenCalled();
-    expect(mockHandleProCheckout).toHaveBeenCalledWith(
-      expect.objectContaining({ planCode: "monthly", offerId: "off_1" })
-    );
+    expect(mockHandleProCheckout).not.toHaveBeenCalled();
   });
 
   it("a 409 offer rejection at order creation clears the offer state and hides the bar", async () => {

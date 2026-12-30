@@ -26,12 +26,16 @@ export interface AutoRenewCheckoutInput {
 /** True when this checkout needs the authorisation box ticked before it may start. */
 export function needsAutoRenewConsent({
   isAutoRenewEnabled,
-  hasOffer,
-}: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer">): boolean {
+}: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled">): boolean {
   // Every plan, not just monthly (owner, 30 Dec 2026): Weekly, Monthly and Quarterly each open their own Razorpay
-  // subscription, so each is a recurring charge the reader has to authorise. An offer prices the first period, so a
-  // discounted checkout is the one case that starts without the box - that is unchanged.
-  return isAutoRenewEnabled && !hasOffer;
+  // subscription, so each is a recurring charge the reader has to authorise.
+  //
+  // The `!hasOffer` exemption is GONE, and it is the second half of the same decision. It made sense while an offer
+  // meant a one-time prepaid order - no mandate, so nothing to consent to. It stopped making sense the moment the
+  // subscription path learned to carry an offer (30 Dec 2026), because it then said: a reader holding a wheel offer
+  // starts a recurring mandate with no authorisation box. There is no version of this where the discounted reader is
+  // the one who does not get asked. Consent is required whenever the subscription path is taken, offer or not.
+  return isAutoRenewEnabled;
 }
 
 /**
