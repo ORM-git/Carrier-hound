@@ -4298,9 +4298,14 @@ export async function heartbeatIngestRun(
   const coverageColumn = opts.coverageColumn ?? hasCoverageColumn;
   if (!tableKnown || !supabase || !runId) return false;
   try {
+    // Name only the columns this table actually has (30 Dec 2026). `coverage` is a column in the environments that
+    // carry it and NOT in production, where the block lives at per_source_counts.coverage - and a select naming a
+    // missing column is a 400, not an empty row. That 400 made this function return false on every call, so no run
+    // ever wrote a heartbeat and the guard's liveness rule never saw one: it fell back to age on every fire.
+    const columns = coverageColumn ? 'status, coverage, per_source_counts' : 'status, per_source_counts';
     const { data, error } = await supabase
       .from('ingest_runs')
-      .select('status, coverage, per_source_counts')
+      .select(columns)
       .eq('id', runId)
       .maybeSingle();
     if (error || !data) return false;

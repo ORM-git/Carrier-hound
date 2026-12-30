@@ -35,7 +35,7 @@ const NOW = '2026-12-20T10:00:00.000Z';
 const at = (minutesAgo: number) => new Date(Date.parse(NOW) - minutesAgo * 60000).toISOString();
 
 /** A fake ingest_runs table for one row, recording the patch the writer sends. */
-function fakeIngestRuns(row: Record<string, unknown> | null, updateError: { message: string } | null = null) {
+function fakeIngestRuns(row: Record<string, unknown> | null, updateError: { message: string } | null = null, columns: string[] | null = null) {
   const calls = { selects: 0, updates: [] as Array<Record<string, unknown>>, filters: [] as Array<[string, string, unknown]> };
   const client = {
     from: (table: string) => {
@@ -43,6 +43,20 @@ function fakeIngestRuns(row: Record<string, unknown> | null, updateError: { mess
       return {
         select: (_cols: string) => {
           calls.selects++;
+          // A fake that accepts any column cannot fail the way production does. ingest_runs there has no `coverage`
+          // column, so naming it is a 400 rather than an empty row - and that 400 is the whole reason the heartbeat
+          // was never written (30 Dec 2026). `columns` makes the failure reachable from a cell.
+          if (columns) {
+            const named = _cols.split(',').map((c) => c.trim()).filter(Boolean);
+            const missing = named.filter((c) => !columns.includes(c));
+            if (missing.length > 0) {
+              return {
+                eq: (_col: string, _val: unknown) => ({
+                  maybeSingle: async () => ({ data: null, error: { message: `column ingest_runs.${missing[0]} does not exist` } }),
+                }),
+              };
+            }
+          }
           return {
             eq: (_col: string, val: unknown) => ({
               maybeSingle: async () => ({ data: row, error: null }),
@@ -205,6 +219,20 @@ async function main() {
     const ok = await heartbeatIngestRun(client, 'row-1', at(2), { tableKnown: true, coverageColumn: false });
     check('without the coverage column the heartbeat rides in per_source_counts only',
       ok === true && !('coverage' in calls.updates[0]) && (calls.updates[0] as any).per_source_counts.coverage.heartbeat_at === at(2), calls.updates[0]);
+  }
+  {
+    // The production shape: no `coverage` column, so the select must not name it. The old select did, got a 400,
+    // and the function returned false on every call - so no run ever wrote a heartbeat and the guard's liveness
+    // rule never saw one. This cell is the difference between that and a written heartbeat.
+    const { client, calls } = fakeIngestRuns(
+      { status: 'running', per_source_counts: { coverage: { cycle_id: '999-1' } } },
+      null,
+      ['status', 'per_source_counts']
+    );
+    const ok = await heartbeatIngestRun(client, 'row-1', at(2), { tableKnown: true, coverageColumn: false });
+    check('a table without the coverage column still gets its heartbeat',
+      ok === true && calls.updates.length === 1 && (calls.updates[0] as any).per_source_counts.coverage.heartbeat_at === at(2),
+      { ok, calls });
   }
   {
     const { client, calls } = fakeIngestRuns({ status: 'running', coverage: {}, per_source_counts: {} });
