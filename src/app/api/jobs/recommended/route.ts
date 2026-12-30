@@ -4221,14 +4221,35 @@ async function getHandler(
           // Rows the walk already served, as the cursor names them. The read is wider by that number, so dropping them
           // leaves the page this rung would have had. Only the other-countries rung can meet one (see the mint).
           const named = new Set(spec.worldwideOnly ? feedCursor?.served : []);
+          // The rung read carries the same eligibility omission the strict read does (30 Dec 2026). Without it this
+          // read is the one place the unindexable OR survives a location filter: `omitsEligibilityPrefilter` is
+          // computed once for the strict reads (`:2717`) and this call site passed neither flag, so a reader who set a
+          // place had the prefilter dropped from the strict read and put back on the rung - the rung being the only
+          // read with no location clause at all. Measured cost of that OR in the tail: 228 calls at a 12.2 s mean,
+          // max 29,774 ms.
+          //
+          // The window widens by the same overfetch the strict read uses, and it has to: with the prefilter gone the
+          // read stops after `rungLimit` raw rows instead of filtering the corpus until `pageSize` rows pass, so every
+          // row the JS authority will drop has to already be inside the window. Measured on the 550-row real sample,
+          // inside the country arm this read already carries: 226 of 267 rows (84.6%) survive the authority, so a
+          // 126-row window yields about 107 admitted rows against a page of 25. The corpus-wide keep rate (6.1%,
+          // 13 Dec) is the wrong denominator here - the read is already narrowed by the country arm and the
+          // relevance gate before the window is cut.
+          //
+          // The served set cannot move: `admitRows` (`:3478`) runs `applyEligibilityFilter` on every rung read's rows
+          // before the company cap and before composition, and the predicate never drops a row that authority admits
+          // (measured over the same 550 rows: 0). The omission only changes how many rows reach that filter.
+          const rungLimit = pageSize + 1 + named.size + eligibilityOverfetch;
+          const rungRawCap = pageSize + 1 + eligibilityOverfetch;
           const readRung = (budgetMs: number) => readTerminalRead(() => withQueryBudget(
             buildPoolQuery(tierAnswersFor(rung), false, false,
-              rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize + named.size, keyset: true } : undefined,
+              rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize + named.size + eligibilityOverfetch, keyset: true } : undefined,
               { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly), undefined, undefined, undefined, false,
               // `dropYearsBands` has to travel with the rung: it is what turns this read into the one that serves the
               // rows the band cannot see (25 Dec 2026). Without it the experience rung is planned, walked, and reads
               // exactly what the strict read already read - an empty page over an empty page.
-              { excludeStrict: spec.excludeStrict, limit: pageSize + 1 + named.size, dropJobFunction: spec.dropJobFunction, dropYearsBands: spec.dropYearsBands }),
+              { excludeStrict: spec.excludeStrict, limit: rungLimit, dropJobFunction: spec.dropJobFunction, dropYearsBands: spec.dropYearsBands },
+              false, eligibilityOmitted, eligibilityOverfetch),
             budgetMs,
           ));
           let rungOutcome = await readRung(Math.max(RUNG_READ_FLOOR_MS, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())));
@@ -4249,7 +4270,7 @@ async function getHandler(
             break;
           }
           ladderRungsWalked.push(rung);
-          const rawRung: any[] = (rungOutcome.result?.data || []).filter((row: any) => !named.has(servedKey(row.id))).slice(0, pageSize + 1);
+          const rawRung: any[] = (rungOutcome.result?.data || []).filter((row: any) => !named.has(servedKey(row.id))).slice(0, rungRawCap);
           // The T7 hard guarantee, same as the fan-out's: never a restricted-region or on-site row from the other-countries rung.
           // A rung that dropped the place must not have its rows dropped again here by the row-level location
           // predicate: that is how the place rung came to serve nothing on every build before this change, whatever
@@ -4282,7 +4303,7 @@ async function getHandler(
             // fit, or the cursor advances past rows nobody ever saw (25 Dec 2026, reviewer).
             const servedBefore = served.length;
             served = [...served, ...fresh].slice(0, pageSize);
-            more = rawRung.length > pageSize || servedBefore + fresh.length > pageSize;
+            more = admittedRung.length > pageSize || rawRung.length >= rungRawCap || servedBefore + fresh.length > pageSize;
             servedRung = rung;
             servedRungs.push(rung);
             idx += 1;

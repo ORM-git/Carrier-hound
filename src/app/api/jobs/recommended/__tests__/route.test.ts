@@ -5114,7 +5114,11 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(body.relaxed?.rungs ?? []).toEqual(["job_type", "place", "job_function"]);
     // One serving rung plus two extra is the limit. A fourth page-serving read is what the bound prevents, and with the
     // bound raised to 99 this read happens (measured: four).
-    const rungReads = state.reads.filter((r) => (r.calls || []).some((c: string) => /^range:0\.\.50$/.test(c)));
+    // Both windows a page-serving rung read can ask for (30 Dec 2026): `pageSize + 1` = 51 without the eligibility
+    // omission, and `pageSize + 1 + named.size + pageSize * 4` = 451 with it (50 + 1 + 200 served names to skip + 200
+    // overfetch; measured on this fixture, not assumed). It matched only the first, so a widened read went uncounted
+    // and `<= 3` passed vacuously. A third window means a third alternative here, not a new head.
+    const rungReads = state.reads.filter((r) => (r.calls || []).some((c: string) => /^range:0\.\.(50|450)$/.test(c)));
     expect(rungReads.length, "the bound, not a dry ladder, is what ends this walk").toBeLessThanOrEqual(3);
   });
 
@@ -5131,7 +5135,8 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     // Counted by the read that serves a page (range 0..pageSize), not by the limit-1 probes that decide whether a rung
     // can be promised: the bound is on page-serving reads. One rung served, two more may be tried, and the fourth is
     // the one that would have to be read to prove the walk is bounded by the plan rather than by the budget.
-    const rungReads = state.reads.filter((r) => (r.calls || []).some((c: string) => /^range:0\.\.50$/.test(c)));
+    // Both windows a page-serving rung read can ask for, for the reason given in the cell above.
+    const rungReads = state.reads.filter((r) => (r.calls || []).some((c: string) => /^range:0\.\.(50|450)$/.test(c)));
     // Three page-serving rung reads at most (the one that served and two extra), plus the reserved-budget retry a rung
     // read may take when it does not answer - never one per planned rung.
     expect(rungReads.length, "never one page-serving read per planned rung").toBeLessThanOrEqual(4);
