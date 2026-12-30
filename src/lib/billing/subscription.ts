@@ -63,9 +63,9 @@ async function querySubscriptionWithRetry(
   while (attempt <= maxRetries) {
     try {
       const fetchPromise = supabase
+        // provider/customer_id/subscription_id are selected so the row can be classified by the shared reading: a grant
+        // with no period owns its plan, a provider subscription with no period is a fault rather than an empty account.
         .from("subscriptions")
-        // provider/customer_id/subscription_id are read so the row can be classified by the shared reading: a grant with
-        // no period owns its plan, a provider subscription with no period is a fault rather than an empty account.
         .select("status, plan_id, current_period_end, grace_period_end, provider, customer_id, subscription_id")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
@@ -263,7 +263,19 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
             // Requirement 2: the period check, read through the same function plan eligibility uses (30 Dec 2026). The
             // two used to decide this separately and disagreed about a row with no period end: this side called it Pro,
             // the pricing page was told the account owned nothing. One reading, two callers.
-            const reading = readSubscriptionState(sub, nowDate);
+            // The fields are read here rather than inside the callee so the billing select-list guard can see what this
+            // read consumes - it pins the select list to the row fields the code reads, and a projection passed whole
+            // hides them from it.
+            const reading = readSubscriptionState(
+              {
+                status: sub.status,
+                current_period_end: sub.current_period_end,
+                provider: sub.provider,
+                customer_id: sub.customer_id,
+                subscription_id: sub.subscription_id,
+              },
+              nowDate
+            );
             if (reading.state === "broken") {
               // A provider subscription with no readable period. Not Pro, and not a free account either: it is a data
               // fault, and it says so here rather than being resolved in whichever direction this caller prefers.

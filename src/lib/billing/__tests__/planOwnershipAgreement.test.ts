@@ -84,10 +84,14 @@ type Case = {
   current_period_end: string | null;
   grace_period_end: string | null;
   /**
-   * The two classes where the rules disagree today, as read off both implementations on 30 Dec 2026:
-   *  - in grace with a future grace_period_end: the Pro rule says Pro, eligibility has no grace branch at all;
-   *  - active or trialing with a NULL current_period_end: the Pro rule treats a missing period as unexpired,
-   *    eligibility requires one.
+   * The one class where the rules still disagree, as read off both implementations on 30 Dec 2026:
+   *  - in grace with a future grace_period_end: the Pro rule says Pro, eligibility has no grace branch at all.
+   *
+   * There used to be a second: active or trialing with a NULL current_period_end, where the Pro rule treated a missing
+   * period as unexpired and eligibility required one. Both sides now read the row through subscriptionState.ts, which
+   * classifies a manual grant with no period as live and a provider row with no period as broken - so those cells assert
+   * agreement, and this file's three tripwires for them became three cells that pin the absence of the drift they were
+   * written to catch.
    */
   drift: boolean;
 };
@@ -100,8 +104,7 @@ for (const status of STATUSES) {
   for (const period of PERIODS) {
     for (const grace of GRACES) {
       const inGrace = status === "in_grace_period" && grace === FUTURE;
-      const noPeriod = (status === "active" || status === "trialing") && period === null;
-      CASES.push({ status, current_period_end: period, grace_period_end: grace, drift: inGrace || noPeriod });
+      CASES.push({ status, current_period_end: period, grace_period_end: grace, drift: inGrace });
     }
   }
 }
