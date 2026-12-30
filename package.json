@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "node scripts/run-lint.cjs",
-    "type-check": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit",
+    "type-check": "node scripts/run-typecheck.mjs",
     "ingest": "tsx scripts/ingest.ts",
     "ingest:dry": "tsx scripts/ingest.ts --dry",
     "ingest:seed": "tsx scripts/ingest.ts --seed",
@@ -34,7 +34,7 @@
     "analyze:bundle": "node scripts/analyze-bundle.js",
     "check:perf": "node scripts/check-perf-budget.mjs",
     "audit:quality": "node scripts/advisory-quality.mjs",
-    "typecheck:scripts": "NODE_OPTIONS=--max-old-space-size=6144 tsc -p tsconfig.scripts.json --noEmit",
+    "typecheck:scripts": "node scripts/run-typecheck.mjs --project tsconfig.scripts.json",
     "postbuild": "node scripts/inline-critical-css.mjs"
   },
   "dependencies": {
