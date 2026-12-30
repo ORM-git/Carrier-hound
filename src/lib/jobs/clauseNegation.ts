@@ -43,6 +43,11 @@ export function negateLeaf(item: string, nullableColumn?: (column: string) => bo
   // row with no location, job type or category sat in neither the strict set nor the rung that relaxes that dimension
   // and was never served at all. The date dimension already states this by hand (route.ts: the older arm ORs
   // posted_at.is.null in); this is the same rule for every leaf, and the caller says which columns can be NULL.
+  // A leaf that already asks `is null` is its own complement and needs no arm: `not.is.null` OR `is.null` is a
+  // tautology, and a tautologous complement does not serve a missing row - it re-serves every row the strict read
+  // already served, which is the mirror bug (a row in both sets) of the one above. The work-model clause carries two
+  // such leaves (location.is.null, remote_scope.is.null), so this guard is what makes that tree safe to complement.
+  if (operator === "is") return negatedLeaf;
   return nullableColumn && nullableColumn(column) ? `or(${negatedLeaf},${column}.is.null)` : negatedLeaf;
 }
 

@@ -474,12 +474,20 @@ export function explicitCountryExclusion(codes: string[], raw: string, equalityO
   // arm, and the rung that asks for this complement - the other-countries tier - requires remote on its own, so
   // negating the arm as well would exclude every row it was meant to serve and answer nothing at all. This is the
   // same split savedCountriesCountryExclusion makes, for the same reason.
+  // NO NULL ARM ON THE TWO ARMED BRANCHES (30 Dec 2026, reviewer). The strict clause this complements is
+  // `explicitCountryConstraint`'s: the picked codes OR the remote-anywhere sentinel, AND the 29 Dec remote arm, which
+  // already serves a REMOTE row that names no country (`and(remote.eq.true, or(country_code.is.null, ...))`). So an arm
+  // here rescues nothing and double-serves: the remote NULL-country row is already strict-served, and a NULL-country row
+  // that is not remote can never pass the rung's own `remote.eq.true` scope. Measured on the production pair in
+  // rungNullComplement.test.ts; the arm below survives only on the branch whose strict read is a bare equality.
   if (countryEqualityApplies(codes, equalityOnly)) {
     return `country_code.not.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")})`;
   }
   const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
   if (ors.length > 0) return negateClause(ors.join(","));
-  return `country_code.not.eq.${raw.toUpperCase()}`;
+  // This branch's strict read is `query.eq("country_code", code)` - no remote arm - so a remote row with a NULL country
+  // is in neither set without the NULL arm, and the rung's scope admits it. Here the arm is the row, not a symmetry.
+  return `country_code.not.eq.${raw.toUpperCase()},country_code.is.null`;
 }
 
 /**
@@ -493,6 +501,8 @@ export function explicitCountryExclusion(codes: string[], raw: string, equalityO
 export function savedCountriesCountryExclusion(codes: string[], equalityOnly: boolean): string | null {
   const clause = savedCountriesOrClause(codes, equalityOnly);
   const inList = clause ? splitClause(clause).find((item) => item.startsWith("country_code.in.")) : undefined;
+  // No NULL arm: the saved-countries clause this complements carries the remote arm too, so a remote NULL-country row
+  // is already strict-served and an arm would serve it twice (the same measurement as explicitCountryExclusion).
   return inList ? inList.replace(/^country_code\.in\./, "country_code.not.in.") : null;
 }
 

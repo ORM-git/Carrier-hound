@@ -72,7 +72,11 @@ export function workModelExclusionClause(remoteOnly: boolean, workModel?: string
   const parts: string[] = [];
   if (remoteOnly) parts.push("remote.not.eq.true", "remote.is.null");
   const strict = workModelOrClause(workModel);
-  const negated = strict ? negateClause(strict) : null;
+  // The or-list's leaves read `remote` and `remote_scope`, and both are nullable (jobs.remote has a default but no NOT
+  // NULL, jobs.remote_scope has neither). `remote.not.eq.true` is UNKNOWN on a NULL, so without the NULL arms a row
+  // with no remote flag was in neither the strict work-model read nor this rung - served to nobody. The `is.null`
+  // leaves inside the list keep their own complements: negateLeaf does not arm them, because arming one is a tautology.
+  const negated = strict ? negateClause(strict, () => true) : null;
   if (negated) parts.push(negated);
   return parts.length > 0 ? parts.join(",") : null;
 }

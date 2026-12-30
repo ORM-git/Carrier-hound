@@ -1471,7 +1471,7 @@ export function normalizeDate(input: string | number | Date | null | undefined):
  * it. Before this existed, `category_source` and `category_model_version` were null on all 689,468 active rows and
  * "why is this row devops" could only be answered by re-reading the rule text and guessing.
  */
-export const CATEGORY_MODEL_VERSION = "2026-12-14.2";
+export const CATEGORY_MODEL_VERSION = "2026-12-30.1";
 
 export type CategorySource = "rules" | "source" | "unattributed";
 
@@ -1601,16 +1601,46 @@ function detectCategoryInner(title: string = '', tags: string[] = []): string {
   if (namesSalesRole && !namesInternship && !namesMarketingRole) {
     return 'sales';
   }
+  // 30 Dec 2026: the platform a consultant works on is the discipline. ERP and CRM specialists were landing in `other`
+  // - 1,242 SAP, 346 Salesforce, 52 ABAP, plus ServiceNow/NetSuite/Snowflake - and a 200-row sample of `other` judged
+  // 27 of them engineering. Narrow on purpose: Dynamics 365 is deliberately absent, because "Dynamics 365 Supply Chain
+  // Delivery Consultant" is a logistics role where the platform is the product being configured, not the work.
+  // The product name is not by itself a discipline signal. It decides only when the title also names the engineering
+  // work - developer, engineer, ABAP/basis, administrator, integration, technical - and never on "consultant", "lead"
+  // or "head of", which is how "Salesforce Lead Consultant" and "Head of Salesforce and Client Engagement Platforms"
+  // stayed out of engineering. Architect is deliberately absent too: "ES SAP Cloud Architect" was already devops and
+  // the platform word must not override a discipline a later branch answers correctly. Three cells caught this after
+  // the sample showed zero wrongly-moved rows - a sample with no counterexample is not a narrow rule.
+  const namesErpProduct = /\b(salesforce|sap|abap|servicenow|netsuite|snowflake|peoplesoft)\b/i.test(titleOnly);
+  const namesErpEngineeringWork = /\b(developers?|engineers?|abap|basis|administrators?|admins?|integration|technical)\b/i.test(
+    titleOnly
+  );
+  if (namesErpProduct && namesErpEngineeringWork) {
+    return 'engineering';
+  }
   // Short guard per QA2: technician/technical/scientist are NOT technical words here, so
   // HVAC/Maintenance/Lab/Pharmacy/Veterinary Technician classify by domain.
   const hasTechnicalWord = /engineer|developer|programmer|software|architect|devops|reliability/i.test(titleOnly);
+  // 30 Dec 2026, measured on a 200-row sample: "AI" in a title is not evidence of an AI role. Five of 200 stamped rows
+  // were `ai` where the title named something else - a data scientist, a product designer, a business-strategy
+  // associate, a product owner, and a nurse posting for AI training - and 4,134 of the 27,456 `ai` rows carry no AI
+  // signal at all. Two changes, both narrow:
+  //   (a) 'data sci' alone is a data role. It stays `ai` only when the title also carries a real AI signal, which is
+  //       why it is gone from this list: "AI Data Scientist" still matches \bai\b, "Senior Data Scientist" no longer
+  //       matches anything here and falls through to the data branch.
+  //   (b) a title that names a role in another discipline keeps that role. The AI word can be the domain the role
+  //       works in ("AI Training", "AI Neobank") without being the work.
+  const namesNonAiRole =
+    /\b(designer|design|product (?:manager|owner|lead)|nurse|nurses|physician|psychiatr\w*|therapist|clinician|dentist|pharmacist|medical|recruiter|accountant|paralegal)\b/i.test(
+      titleOnly
+    );
   if (
-    /\bai\b/i.test(combined) ||
-    combined.includes('machine learning') ||
-    /\bml\b/i.test(combined) ||
-    combined.includes('deep learning') ||
-    /\b(nlp|llm)\b/i.test(combined) ||
-    combined.includes('data sci')
+    !namesNonAiRole &&
+    (/\bai\b/i.test(combined) ||
+      combined.includes('machine learning') ||
+      /\bml\b/i.test(combined) ||
+      combined.includes('deep learning') ||
+      /\b(nlp|llm)\b/i.test(combined))
   ) {
     return 'ai';
   }
@@ -1989,7 +2019,13 @@ function detectCategoryInner(title: string = '', tags: string[] = []): string {
   // 'Server Engineer' never lands in hospitality etc.).
   if (!hasTechnicalWord) {
     if (
-      /\b(nurses?|nursing|\brn\b|\blvn\b|\blpn\b|\bcna\b|physicians?|doctors?|surgeons?|clinical|pharmac(?:ist|y)|patient care|dent(?:ist|al)|therapists?|radiolog\w*|medical (assistant|technician|technologist)|surgical technolog\w*|caregivers?|veterinar\w+|physiotherap\w+|optometr\w+|midwive?s?|paramedics?|\bemt\b|phlebotom\w+|home health aide|lab(oratory)? technician|(mental health|behavioral|behavioural|clinical|health) counselor)\b/i.test(titleOnly)
+      /\b(nurses?|nursing|\brn\b|\blvn\b|\blpn\b|\bcna\b|physicians?|doctors?|surgeons?|clinical|pharmac(?:ist|y)|patient care|dent(?:ist|al)|therapists?|radiolog\w*|medical (assistant|technician|technologist)|surgical technolog\w*|caregivers?|veterinar\w+|physiotherap\w+|optometr\w+|midwive?s?|paramedics?|\bemt\b|phlebotom\w+|home health aide|lab(oratory)? technician|(mental health|behavioral|behavioural|clinical|health) counselor)\b/i.test(titleOnly) ||
+      // 30 Dec 2026, from the `other` sample: nouns this list was missing, added as whole words and without the bare
+      // word "care" (which is why "customer care" and "care assistant" cannot leak in here). A title naming one of
+      // these is a healthcare role whatever else it says: psychiatrist, audiologist, orthodontist, behaviour
+      // technician, autism specialist, health coach, physical therapist assistant, CT tech, biomedical scientist,
+      // medical coder, direct care worker, dental hygienist.
+      /\b(psychiatr\w*|audiolog\w*|orthodont\w*|behavior(al)? technicians?|autism|health coach|physical therap\w*|\bpta\b|ct tech|radiograph\w*|biomedical scientist|medical cod\w*|medical bill\w*|direct care worker|dental hygienist|podiatr\w*|dietitian|nutritionist|speech (and language )?therap\w*|occupational therap\w*)\b/i.test(titleOnly)
     ) {
       return 'healthcare';
     }

@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
+import { refuseSeniorTitles } from '../src/lib/jobs/experienceLevels';
 dotenv.config({ path: '.env.local' });
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://szakevhxhwpeskidvtfs.supabase.co';
@@ -30,7 +31,11 @@ async function run() {
   const { data: candidates, error } = await supabase
     .from('jobs')
     .select('id, title, job_type, company')
-    .or('title.ilike.%intern%,title.ilike.%co-op%,title.ilike.%coop%,title.ilike.%trainee%,title.ilike.%apprentice%');
+    .or(
+      refuseSeniorTitles(
+        'title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y,title.imatch.\\ytrainee\\y,title.imatch.\\yapprentice\\y',
+      ),
+    );
 
   if (error) {
     console.error('Fetch error:', error);

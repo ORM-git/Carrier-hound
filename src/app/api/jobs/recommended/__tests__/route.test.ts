@@ -7466,7 +7466,14 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     const first = await routeInCell(req(url, TOKEN));
     const firstBody = await first.json();
     expect(first.status).toBe(200);
-    if (poolPuts().length !== 1) throw new Error(`expected the exclusion request to fill the pool cache, got ${poolPuts().length} writes: ${JSON.stringify(poolPuts())}`);
+    // This cell's own key, not every pool write that lands in it (30 Dec 2026). The watermark in `beforeEach` keeps a
+    // write that had ALREADY landed from being counted here; it cannot stop one that was still in flight when the cell
+    // started, and such a straggler arrives mid-cell under its own key - measured on CI: two writes, one carrying
+    // `excludedSkills=["TypeScript"]:c3b719ea` and one carrying `::31c877f1::0:1:plain`, which is a different request
+    // finishing late. The question this line asks is "did THIS request fill the pool cache", which is per-key: a
+    // duplicate under this key is still a defect and still fails here.
+    const ownPuts = () => poolPuts().filter((u) => u.includes("excludedSkills"));
+    if (ownPuts().length !== 1) throw new Error(`expected the exclusion request to fill the pool cache, got ${ownPuts().length} writes: ${JSON.stringify(ownPuts())}`);
     expect(first.headers.get("Server-Timing")).toContain("poolcache");
     for (const job of firstBody.jobs) expect(excludedIds.has(job.id)).toBe(false);
 

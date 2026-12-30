@@ -1,4 +1,5 @@
 import { wireJobType } from "@/lib/jobs/formatJobType";
+import { refuseSeniorTitles } from "@/lib/jobs/experienceLevels";
 import { createClient } from "@/lib/supabase/client";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { expandCategoryFilter, normalizeCategorySlug } from "@/lib/taxonomy";
@@ -125,12 +126,14 @@ export async function searchJobs(
         "Notion",
       ]);
     } else if (categoryTokens.includes("internships")) {
-      query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
+      query = query.or("job_type.eq.internship,title.imatch.\\yinternship\\y,title.imatch.\\yinternships\\y,title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y");
     } else if (categoryTokens.includes("remote")) {
       query = query.eq("remote_scope", "remote");
     } else if (categoryTokens.includes("fresher")) {
       query = query.or(
-        "title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%graduate%,title.ilike.%fresher%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship"
+        refuseSeniorTitles(
+          "title.imatch.\\yjunior\\y,title.imatch.\\yentry\\y,title.imatch.\\yassociate\\y,title.imatch.\\ygraduate\\y,title.imatch.\\yfresher\\y,title.imatch.\\yinternship\\y,title.imatch.\\yintern\\y,job_type.eq.internship"
+        )
       );
     } else {
       const slugs = expandCategoryFilter(categoryTokens);
@@ -184,7 +187,7 @@ export async function searchJobs(
 
   if (experience === "fresher") {
     query = query.or(
-      "title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%graduate%,title.ilike.%fresher%,title.ilike.%intern%"
+      refuseSeniorTitles("title.imatch.\\yjunior\\y,title.imatch.\\yentry\\y,title.imatch.\\yassociate\\y,title.imatch.\\ygraduate\\y,title.imatch.\\yfresher\\y,title.imatch.\\yintern\\y")
     );
   } else if (experience === "senior") {
     query = query.or(

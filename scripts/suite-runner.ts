@@ -58,6 +58,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-perf-budget-verdict.mjs", command: "node scripts/test-perf-budget-verdict.mjs", classification: "offline" },
   { name: "scripts/test-pinned-artifacts-doc.ts", command: "npx tsx scripts/test-pinned-artifacts-doc.ts", classification: "offline" },
   { name: "scripts/test-config-drift-coverage.ts", command: "npx tsx scripts/test-config-drift-coverage.ts", classification: "offline" },
+  { name: "scripts/test-health-degraded.ts", command: "npx tsx scripts/test-health-degraded.ts", classification: "offline" },
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
   { name: "scripts/test-ingest-ai-enrichment-wiring.ts", command: "npx tsx scripts/test-ingest-ai-enrichment-wiring.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
@@ -164,6 +165,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-globe-cleanup.ts", command: "npx tsx scripts/test-globe-cleanup.ts", classification: "offline" },
   { name: "scripts/test-radar-texture-failure.ts", command: "npx tsx scripts/test-radar-texture-failure.ts", classification: "offline" },
   { name: "scripts/test-facet-snapshot-refresh-gate.ts", command: "npx tsx scripts/test-facet-snapshot-refresh-gate.ts", classification: "offline" },
+  { name: "scripts/test-category-count-snapshot-refresh.ts", command: "npx tsx scripts/test-category-count-snapshot-refresh.ts", classification: "offline" },
   { name: "scripts/test-admin-audit-log.ts", command: "npx tsx scripts/test-admin-audit-log.ts", classification: "offline" },
   { name: "scripts/test-xss-csp-ai-uploads.ts", command: "npx tsx scripts/test-xss-csp-ai-uploads.ts", classification: "offline" },
   { name: "scripts/test-design-tokens.ts", command: "npx tsx scripts/test-design-tokens.ts", classification: "offline" },
@@ -373,6 +375,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-poison-message-handling.ts", command: "npx tsx scripts/test-poison-message-handling.ts", classification: "offline" },
   { name: "scripts/test-dependency-policy.ts", command: "npx tsx scripts/test-dependency-policy.ts", classification: "offline" },
   { name: "scripts/test-migration-index-lock-safety.ts", command: "npx tsx scripts/test-migration-index-lock-safety.ts", classification: "offline" },
+  { name: "scripts/test-facet-counts-exactness.ts", command: "npx tsx scripts/test-facet-counts-exactness.ts", classification: "offline" },
   { name: "scripts/test-retention-policy-consistency.ts", command: "npx tsx scripts/test-retention-policy-consistency.ts", classification: "offline" },
   { name: "scripts/test-banned-user-enforcement.ts", command: "npx tsx scripts/test-banned-user-enforcement.ts", classification: "offline" },
   { name: "scripts/test-no-direct-pg-connections.ts", command: "npx tsx scripts/test-no-direct-pg-connections.ts", classification: "offline" },
@@ -507,6 +510,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-razorpay-pricing-about.ts", command: "npx tsx scripts/test-razorpay-pricing-about.ts", classification: "offline" },
   { name: "scripts/test-query-indexes.ts", command: "npx tsx scripts/test-query-indexes.ts", classification: "offline" },
   { name: "scripts/test-seniority-ts.ts", command: "npx tsx scripts/test-seniority-ts.ts", classification: "offline" },
+  { name: "scripts/test-title-arm-word-boundaries.ts", command: "npx tsx scripts/test-title-arm-word-boundaries.ts", classification: "offline" },
   { name: "scripts/test-authz-handlers.ts", command: "npx tsx scripts/test-authz-handlers.ts", classification: "offline" },
 ];
 
