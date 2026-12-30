@@ -70,6 +70,10 @@ it("the query names each side of a difference", async () => {
     job_pool_top_places: "ok: not applied yet",
     job_postings_public: "ok: not applied yet",
     jobs_duplicate_roles: "MISSING IN PRODUCTION",
+    // Both arrived with 20261230c (#4244), as live views. The map is asserted exactly, so a new view has to be named
+    // here - and until this line was added, every src-touching card behind #4244 wore this red as its own (30 Dec 2026).
+    job_promotion_gap: "MISSING IN PRODUCTION",
+    jobs_feed_public: "MISSING IN PRODUCTION",
     jobs_public: "MISSING IN PRODUCTION",
     made_by_hand: "NOT IN THE REPOSITORY",
     worldwide_company_counts: "DIFFERENT KIND",

@@ -10,7 +10,7 @@
  * swallow `category` or `country` would serve one reader another reader's pool.
  */
 import { describe, expect, it } from "vitest";
-import { isNonShapingPoolParam, poolParamsSignature } from "../poolCacheKey";
+import { feedPoolCacheName, isNonShapingPoolParam, poolParamsSignature } from "../poolCacheKey";
 
 const sig = (pairs: Array<[string, string]>) => poolParamsSignature(pairs);
 
@@ -64,5 +64,37 @@ describe("a real filter still shapes the name", () => {
     // function that returned a constant passed that comparison (28 Dec).
     expect(sig([["category", "engineering"], ["country_code", "IN"]]), "one spelling").toBe("category=engineering&country_code=IN");
     expect(sig([["country_code", "IN"], ["category", "engineering"]]), "the other spelling").toBe("category=engineering&country_code=IN");
+  });
+});
+
+describe("the reader's plan shapes the pool cache name (30 Dec 2026)", () => {
+  const base = {
+    targetTable: "jobs",
+    poolRowCount: 600,
+    paramsSignature: "search=data%20engineer",
+    answersHash: "abc123",
+    countryEqualityFlag: "",
+    tierContinuationOn: false,
+    isEligibilityActive: true,
+    needsSkillsForExclusion: false,
+  };
+
+  // The defect this pins: the free-text search branch inside buildPoolQuery reads isPro - Pro matches
+  // title + company (+ description), Free matches title only - so the two plans build DIFFERENT pool SQL.
+  // A name without the plan served the second reader the first reader's pool: a Free reader got company and
+  // description matches (the unmasking the paid-only rule exists to prevent), and a Pro reader silently lost them.
+  it("the same search with Pro and Free produces two different names", () => {
+    expect(feedPoolCacheName({ ...base, isPro: true })).not.toBe(feedPoolCacheName({ ...base, isPro: false }));
+  });
+
+  it("the plan is a whole part of the name, not a prefix of another part", () => {
+    const pro = feedPoolCacheName({ ...base, isPro: true });
+    const free = feedPoolCacheName({ ...base, isPro: false });
+    expect(pro.split(":").includes("pro")).toBe(true);
+    expect(free.split(":").includes("free")).toBe(true);
+  });
+
+  it("everything else unchanged still yields the same name", () => {
+    expect(feedPoolCacheName({ ...base, isPro: true })).toBe(feedPoolCacheName({ ...base, isPro: true }));
   });
 });
