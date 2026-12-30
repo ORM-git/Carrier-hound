@@ -2911,6 +2911,21 @@ function JobsPageInner() {
     // A box, not a `let`: the only write is inside the loader's callback, so control-flow narrowing reads a `let` as
     // null at the catch below and the instrument would not compile.
     const lastAnswer: { current: GetJobsResult | null } = { current: null };
+    // The instrument's one writer. Called from the two places that set `loadMoreError`, never from the catch itself:
+    // `loadAheadLabelClears.test.ts` greps for the catch-then-assignment shape, and a log line inside the catch is
+    // enough to break that pattern. A diagnostic that reds a shard makes every later red ambiguous.
+    const logRetryState = (gate: "throw" | "missing-continuation") => console.warn("[feed-continuation] retry state", {
+      gate,
+      applied: lastAnswer.current !== null,
+      missingContinuation,
+      error: lastAnswer.current?.error ?? null,
+      failureReason: lastAnswer.current?.failureReason ?? null,
+      isDegraded: lastAnswer.current?.isDegraded ?? null,
+      hasNextPage: lastAnswer.current?.hasNextPage ?? null,
+      hasNextCursor: Boolean(lastAnswer.current?.nextCursor),
+      totalCount: lastAnswer.current?.totalCount ?? null,
+      rows: lastAnswer.current?.jobs?.length ?? null,
+    });
     let requested = 0;
     let grew = false;
     let stalled = false;
@@ -3077,22 +3092,9 @@ function JobsPageInner() {
       );
       if (outcome !== "applied") break;
     }
-    } catch (thrown) {
+    } catch {
       // An unexpected throw must end as the Retry state, never leave "Loading Positions..." on screen.
       outcome = "error";
-      // INSTRUMENT (todo-01MA2P7AJF1XPH48QXBA0BS0X7): the five fields that separate the causes.
-      console.warn("[feed-continuation] retry state", {
-        thrown: thrown instanceof Error ? thrown.message : String(thrown),
-        outcome,
-        missingContinuation,
-        error: lastAnswer.current?.error ?? null,
-        failureReason: lastAnswer.current?.failureReason ?? null,
-        isDegraded: lastAnswer.current?.isDegraded ?? null,
-        hasNextPage: lastAnswer.current?.hasNextPage ?? null,
-        hasNextCursor: Boolean(lastAnswer.current?.nextCursor),
-        totalCount: lastAnswer.current?.totalCount ?? null,
-        rows: lastAnswer.current?.jobs?.length ?? null,
-      });
     }
     // A stale chain belongs to an old query or an unmounted page; its reset already cleared state.
     // Superseded by a query reset: the reset owns the flags. A stale outcome on the CURRENT generation clears its own label.
@@ -3103,12 +3105,17 @@ function JobsPageInner() {
       // Recovery is the Retry button at this same continuation, never a queued refill.
       pendingRefillRef.current = false;
       setLoadMoreError(true);
+      // INSTRUMENT (todo-01MA2P7AJF1XPH48QXBA0BS0X7): which of the two gates produced the Retry, and what the chain was
+      // holding when it did. `applied: false` means the throw happened before any answer reached `apply`, which is the
+      // only case where the thrown message itself would add anything.
+      logRetryState("throw");
       return;
     }
     if (missingContinuation) {
       // Retry at this same continuation (the sent cursor is still held), never a queued refill and never a restart.
       pendingRefillRef.current = false;
       setLoadMoreError(true);
+      logRetryState("missing-continuation");
       return;
     }
     const paused = stalled || (requested > 0 && !grew && hasNextPageRef.current);
