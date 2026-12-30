@@ -9105,3 +9105,31 @@ describe("the feed's walk past the ranked pool (30 Dec 2026)", () => {
     expect(fromTheTop.length, `page 1 carried ${first.length - fromTheTop.length} row(s) that are not among the newest 25`).toBe(first.length);
   }, 40000);
 });
+
+describe("an empty page ends the list (30 Dec 2026)", () => {
+  // The clause that was in the code and pinned by nothing: `ladderWalk.test.ts` has an invariant for it, but an
+  // invariant only fires on pages a fixture produces, and no fixture produced an empty one. A cell that cannot fire
+  // reads as coverage. This one asserts only the ending - not the anchor, not the rung.
+  it("a cursor positioned below every row serves nothing, promises nothing, and ends", async () => {
+    const corpus = generateTestCorpus(60);
+    const now = Date.now();
+    corpus.forEach((j: any, i: number) => {
+      j.posted_at = new Date(now - (i + 1) * 3600000).toISOString();
+      j.created_at = j.posted_at;
+    });
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    const cursor = await signFeedTailCursor(
+      { at: new Date(now - 365 * 864e5).toISOString(), id: "00000000-0000-4000-8000-000000000001" },
+      process.env.SUPABASE_SERVICE_ROLE_KEY || null
+    );
+    const body = await (
+      await recommendedRoute(
+        req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+      )
+    ).json();
+    expect(body.jobs.length).toBe(0);
+    expect(body.nextCursor).toBeUndefined();
+    expect(Boolean(body.hasNextPage)).toBe(false);
+  }, 30000);
+});
