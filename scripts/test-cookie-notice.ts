@@ -113,9 +113,19 @@ function runTests() {
     (privacyContent.includes("Sentry") && privacyContent.includes("PII scrubbing")),
     "Privacy policy must disclose Sentry error monitoring with PII scrubbing"
   );
+  // 30 Dec 2026: the blanket denial this guard used to require is now false - a consent-gated Meta pixel
+  // exists - so it is inverted rather than deleted. It asserts what the policy now claims, and it asserts the
+  // old sentence is gone, so a later edit cannot quietly reintroduce "no advertising cookies" beside a live
+  // pixel. Deleting the assertion is how that defect comes back.
   assert(
-    /no advertising cookies/i.test(privacyContent),
-    "Privacy policy must state no advertising cookies are used"
+    /advertising measurement, only with your consent/i.test(privacyContent) &&
+      /Meta \(Facebook\) Pixel/i.test(privacyContent) &&
+      /loaded only after you press OK on the cookie notice/i.test(privacyContent),
+    "Privacy policy must disclose advertising measurement that happens only with consent"
+  );
+  assert(
+    !/no advertising cookies/i.test(privacyContent),
+    "Privacy policy must not deny advertising cookies or pixels - a consent-gated Meta pixel exists"
   );
   assert(
     /how to clear cookies/i.test(privacyContent) || /clear cookies at any time/i.test(privacyContent),
