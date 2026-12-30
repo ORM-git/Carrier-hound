@@ -4213,10 +4213,12 @@ async function getHandler(
           const spec = relaxTier[rung]!;
           // Behind the same seam as every other read that decides whether the list goes on, so a test can make exactly
           // this read not answer (owner, 14 Dec: the chain must not shorten because a read was slow).
-          // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP (no anchor:
-          // its rows are ones the reader's filters never served, so there is nothing above them to repeat). A rung with
-          // no complement - place - has no such guarantee, so it starts at the reader's anchor and walks down from there,
-          // which is the behaviour it has today and cannot re-serve a strict row.
+          // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP (no anchor),
+          // and that is only safe while the complement EXISTS: then its rows are ones the reader's filters never served,
+          // so there is nothing above them to repeat. It is FALSE when the excluded dimension is empty - then
+          // `applyStrictExclusion` has no clause to negate, the rung is the whole corpus, and its top is page 1. A rung
+          // with no complement - place - has no such guarantee, so it starts at the reader's anchor and walks down from
+          // there, which cannot re-serve a strict row.
           const rungOwnAnchor: RungAnchor | null = cursorRung === rung && feedCursor?.rungAnchor
             ? (feedCursor.rungAnchor ?? null)
             : spec.excludeStrict
