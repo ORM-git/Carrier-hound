@@ -1,76 +1,65 @@
 // A reader who deletes their own resume keeps the feed, unpersonalised (30 Dec 2026).
 //
 // The gate reads three stores for "does a resume exist" and sends a COMPLETED account with none of them to
-// /onboarding?step=2&requireResume=1. So clearing the resume on delete would lock a paying reader out of the product -
-// "your feed is no longer personalised" turning into "you cannot see jobs". The delete records the dismissal, and the
-// gate reads that as an answer rather than an unfinished account.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+// /onboarding?step=2&requireResume=1. So closing the last door on delete would have turned "your feed is no longer
+// personalised" into "you cannot see jobs" - a paying reader locked out by their own delete.
+//
+// The fixtures come from the shared in-memory stub rather than a hand-rolled fake: the first version of this file rolled
+// its own, which had no `.is()` and answered "unknown" for every case, so all four cells proved the same branch. A probe
+// whose only test is the branch where it fails is not tested - the first cell here proves it reads the column when the
+// column is there.
+import { describe, it, expect, beforeEach } from "vitest";
+import { createFakeSupabase } from "./fakeSupabase";
+import { evaluateResumeGate } from "@/lib/auth/resumeGate";
 
-const state = vi.hoisted(() => ({
-  candidate: null as any,
-  upload: null as any,
-  profile: null as any,
-  dismissedAt: null as string | null,
-  prefsColumnMissing: false,
-}));
+const USER = "11111111-2222-3333-4444-555555555555";
 
-vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({}) }));
+const account = (opts: { dismissedAt?: string | null; resume?: boolean } = {}) => {
+  const db = createFakeSupabase();
+  db.insert("user_preferences", {
+    user_id: USER,
+    onboarding_completed: true,
+    roles: ["Engineer"],
+    deleted_at: null,
+    ...(opts.dismissedAt ? { resume_dismissed_at: opts.dismissedAt } : {}),
+  });
+  if (opts.resume) {
+    db.insert("onboarding_resume_uploads", { user_id: USER, storage_path: `${USER}/resume.pdf` });
+    db.insert("onboarding_resume_profiles", {
+      user_id: USER,
+      parse_status: "parsed",
+      source_storage_path: `${USER}/resume.pdf`,
+    });
+  }
+  return db;
+};
 
-function admin() {
-  const from = (table: string) => {
-    const chain: any = {
-      select: () => chain,
-      eq: () => chain,
-      order: () => chain,
-      limit: () => chain,
-      maybeSingle: async () => {
-        if (table === "candidate_profiles") return { data: state.candidate, error: null };
-        if (table === "onboarding_resume_uploads") return { data: state.upload, error: null };
-        if (table === "onboarding_resume_profiles") return { data: state.profile, error: null };
-        if (table === "user_preferences") {
-          if (state.prefsColumnMissing) {
-            return { data: null, error: { code: "42703", message: 'column "resume_dismissed_at" does not exist' } };
-          }
-          return { data: state.dismissedAt ? { resume_dismissed_at: state.dismissedAt } : { resume_dismissed_at: null }, error: null };
-        }
-        return { data: null, error: null };
-      },
-    };
-    return chain;
-  };
-  return { from };
-}
-
-let evaluateResumeGate: (adminClient: any, userId: string) => Promise<string>;
-beforeEach(async () => {
-  state.candidate = null;
-  state.upload = null;
-  state.profile = null;
-  state.dismissedAt = null;
-  state.prefsColumnMissing = false;
-  evaluateResumeGate = (await import("@/lib/auth/resumeGate")).evaluateResumeGate;
+describe("the dismissal probe", () => {
+  it("reads the column when the column is there", async () => {
+    // The positive fixture, first: without it the negative case below proves only that a failed read fails.
+    const db = account({ dismissedAt: "2026-12-30T09:00:00.000Z" });
+    expect(await evaluateResumeGate(db.client, USER)).toBe("dismissed");
+  });
 });
 
 describe("a resume the reader deleted themselves", () => {
   it("is a dismissal, not a missing resume", async () => {
-    state.dismissedAt = "2026-12-30T09:00:00.000Z";
-    expect(await evaluateResumeGate(admin(), "u-1")).toBe("dismissed");
+    expect(await evaluateResumeGate(account({ dismissedAt: "2026-12-30T09:00:00.000Z" }).client, USER)).toBe("dismissed");
   });
 
   it("a reader who never had a resume is still sent to onboarding", async () => {
-    // The marker must not become "anyone with no resume gets in": with no dismissal recorded, the gate answers missing.
-    expect(await evaluateResumeGate(admin(), "u-1")).toBe("missing");
+    // The marker must not become "anyone with no resume gets in": with no dismissal recorded the gate answers missing.
+    expect(await evaluateResumeGate(account().client, USER)).toBe("missing");
   });
 
   it("a deploy before the migration records no dismissal and keeps today's behaviour", async () => {
-    state.prefsColumnMissing = true;
-    expect(await evaluateResumeGate(admin(), "u-1")).toBe("missing");
+    const db = account({ dismissedAt: "2026-12-30T09:00:00.000Z" });
+    db.setFailTable("user_preferences", { code: "42703", message: 'column "resume_dismissed_at" does not exist' });
+    expect(await evaluateResumeGate(db.client, USER)).toBe("missing");
   });
 
   it("a resume that is present still wins, dismissal or not", async () => {
-    state.dismissedAt = "2026-12-30T09:00:00.000Z";
-    state.profile = { parse_status: "parsed", source_storage_path: "u-1/r.pdf" };
-    state.upload = { storage_path: "u-1/r.pdf" };
-    expect(await evaluateResumeGate(admin(), "u-1")).toBe("present");
+    const db = account({ dismissedAt: "2026-12-30T09:00:00.000Z", resume: true });
+    expect(await evaluateResumeGate(db.client, USER)).toBe("present");
   });
 });
