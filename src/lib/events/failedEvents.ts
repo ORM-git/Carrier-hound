@@ -43,6 +43,8 @@ export const RECORD_ONLY_SOURCES: readonly string[] = [
   // A claim that could not be released after a failed delivery (#1863). Record-only for the same reason: the
   // provider resends, and the row is the only trace that a retry will be answered as a duplicate.
   "razorpay_webhook_release_failed",
+  // A Payment Page payment that was held (30 Dec). A person grants or refunds it.
+  "razorpay_payment_page",
 ];
 
 export interface FailedEventRecord {

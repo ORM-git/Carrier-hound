@@ -8,6 +8,7 @@ import { recordProviderPayment } from "@/lib/billing/paymentOrderPaymentId";
 import { reopenExpiredOrderForCapture } from "@/lib/billing/expiredOrderRecovery";
 import { retireUnentitledMandate } from "@/lib/billing/retireMandate";
 import { readGatewayPeriod } from "@/lib/billing/gatewayPeriod";
+import { readPagePayment, settlePagePayment } from "@/lib/billing/paymentPage";
 import { createLogger } from "@/lib/observability/logger";
 import { verifyWebhookSignatureBytes } from "@/lib/billing/webhookSignature";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
@@ -303,11 +304,15 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
     const isOrderFulfillmentEvent =
       eventType === "order.paid" || eventType === "payment.captured";
 
+    const pageAccountField = (getRuntimeEnv("RAZORPAY_PAGE_ACCOUNT_FIELD", cfEnv) || "").trim();
+    const pagePayment = pageAccountField && isOrderFulfillmentEvent ? readPagePayment(payload) : null;
+
     let orderId = "";
     if (isOrderFulfillmentEvent) {
       orderId =
         payload.payload?.order?.entity?.id ||
         payload.payload?.payment?.entity?.order_id ||
+        pagePayment?.paymentId ||
         "";
 
       if (!orderId || typeof orderId !== "string" || !orderId.trim()) {
@@ -1013,6 +1018,21 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
         },
         { status: 200 }
       );
+    }
+
+    // Razorpay Payment Page: a captured payment with no order row of ours (paymentPage.ts)
+    if (pagePayment) {
+      const settled = await settlePagePayment({
+        page: pagePayment,
+        accountField: pageAccountField,
+        mode: serverMode,
+        eventType,
+        eventId,
+        supabaseAdmin,
+        log,
+        env: cfEnv,
+      });
+      if (settled) return NextResponse.json(settled.body, { status: settled.status });
     }
 
     // -------------------------------------------------------------------------
