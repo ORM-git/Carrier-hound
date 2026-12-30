@@ -7638,7 +7638,7 @@ it("the prepool group reads the resume profile once, not twice", async () => {
   state.tables.onboarding_resume_uploads = [{ user_id: "u_free_answers", storage_path: p }];
   state.tables.onboarding_resume_profiles = [{ user_id: "u_free_answers", parse_status: "parsed", source_storage_path: p, profile: { jobTitles: ["Data Analyst"], skills: ["SQL", "Python"], preferredRoles: [], education: [], yearsOfExperience: 0, location: "India" } }];
   resumeCalls.count = 0;
-  const res = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+  const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
   expect(res.status).toBe(200);
   expect(resumeCalls.count).toBe(1);
   delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
@@ -7654,7 +7654,7 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
     state.tables.jobs = frozen;
     state.tables.jobs_public = frozen;
 
-    const off = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+    const off = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
     expect(off.status).toBe(200);
     const offText = await off.text();
     if (!process.env.PREPOOL_GOLDEN_WRITE) expect(offText).toBe(golden.step2Off);
@@ -7663,7 +7663,7 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
     const p = "u_free_answers/onboarding/current.pdf";
     state.tables.onboarding_resume_uploads = [{ user_id: "u_free_answers", storage_path: p }];
     state.tables.onboarding_resume_profiles = [{ user_id: "u_free_answers", parse_status: "parsed", source_storage_path: p, profile: { jobTitles: ["Data Analyst"], skills: ["SQL", "Python"], preferredRoles: [], education: [], yearsOfExperience: 0, location: "India" } }];
-    const on = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+    const on = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
     expect(on.status).toBe(200);
     // The resume still reaches scoring: the answers hash inside scoreRevision is what separates the two goldens.
     const onText = await on.text();
