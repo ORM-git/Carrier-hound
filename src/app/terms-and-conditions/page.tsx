@@ -67,13 +67,13 @@ export default function TermsPage() {
             <strong>Subscription plans:</strong>
             <ul className="list-disc pl-5 space-y-1 mt-1">
               <li>
-                <strong>Weekly:</strong> 7 days of premium access for a one-time payment of ₹499. Nothing renews automatically; access ends at the end of the 7 days unless another plan is bought.
+                <strong>Weekly:</strong> 7 days of premium access for ₹499.
               </li>
               <li>
-                <strong>Monthly:</strong> 30 days of premium access for a one-time payment of ₹799. Nothing renews automatically; access ends at the end of the 30 days unless another plan is bought.
+                <strong>Monthly:</strong> 30 days of premium access for ₹799.
               </li>
               <li>
-                <strong>Quarterly:</strong> 90 days of premium access for a one-time payment of ₹1,799. Nothing renews automatically; access ends at the end of the 90 days unless another plan is bought.
+                <strong>Quarterly:</strong> 90 days of premium access for ₹1,799.
               </li>
             </ul>
           </li>
