@@ -50,9 +50,24 @@ const tracksPending = () => process.env.NODE_ENV === "test";
  * One request must schedule at most one. A request whose pool read is retried can otherwise leave two live promises
  * pointing at the same key - the retry's and the first one's - and both schedule a write. The writes carry the same key
  * and the same rows, so it is benign in production, which is the reason to fix it calmly rather than the reason to leave
- * it. Inert outside tests: the counter never moves and nothing reads it.
+ * it. `schedules` and `distinctReads` are inert outside tests; `landed` and `failed` are not - they are read in
+ * production by the log line at the route's scheduling site.
  */
-export const lateWriteStats = { schedules: 0, distinctReads: 0 };
+export const lateWriteStats = { schedules: 0, distinctReads: 0, landed: 0, failed: 0 };
+/**
+ * Count one settled late write, whatever the answer, and hand the answer back (30 Dec 2026).
+ *
+ * NOT gated on NODE_ENV, deliberately. `schedules` and `distinctReads` above answer a question only a test asks; these
+ * two answer the one question about the live cache nobody could answer - when a bad window clusters misses, how many of
+ * the reads that missed it went on to fill the key they missed. A counter that moves only under test cannot say that, and
+ * the bad window is the only weather this cache exists for. One integer increment per settled late write, on a path that
+ * has just done a network write.
+ */
+const settleLate = (landed: boolean): boolean => {
+  if (landed) lateWriteStats.landed += 1;
+  else lateWriteStats.failed += 1;
+  return landed;
+};
 /**
  * The last promise the scheduling site handed us. A second, different promise reaching the site in the same isolate is
  * the retry replacing a failed read - the case where a request-level guard would block the live read and turn a benign
@@ -81,17 +96,17 @@ export function scheduleLatePoolCacheWrite(opts: {
     async (result: any): Promise<boolean> => {
       try {
         // The same conditions the healthy write checks: a read that errored, or answered with no rows, is not a pool.
-        if (!result || result.error) return false;
+        if (!result || result.error) return settleLate(false);
         const rows = result.data;
-        if (!Array.isArray(rows) || rows.length === 0) return false;
+        if (!Array.isArray(rows) || rows.length === 0) return settleLate(false);
         await write(rows);
-        return true;
+        return settleLate(true);
       } catch {
-        return false;
+        return settleLate(false);
       }
     },
     // A rejected read is not a pool either. This arm exists so the promise this function returns can never reject.
-    () => false,
+    () => settleLate(false),
   );
   if (tracksPending()) {
     pendingLatePoolCacheWrites.add(settled);
