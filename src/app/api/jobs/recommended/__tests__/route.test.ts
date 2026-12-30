@@ -7680,8 +7680,11 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     // itself, and would pass with the cell deleted. Checked by deleting the cell and watching this red.
     const positiveTitle = ["a cell sees the writes its own request made,", "by the tag the request carried"].join(" ");
     expect(src).toContain(positiveTitle);
-    // The exact write site: `?? ""` is the fix, `?? cellTag()` was the crossing-write race this card exists for.
-    expect(src).toContain('puts.push({ url: req.url, tag: cellAls.getStore()?.tag ?? "" });');
+    // The exact write site, assembled from parts for the same reason as the title: quoted whole, this assertion
+    // matches its own text and would pass with the write site changed to anything at all. Checked by mutating the
+    // write site - `tag: tagFor()`, then `tag: ""` - and watching this red, not by reading it.
+    const writeSite = ["puts.push({ url: req.url, tag: cellAls.getStore()?.tag", '?? "" });'].join(" ");
+    expect(src).toContain(writeSite);
     // Built rather than written, so this assertion does not match itself: a literal here would be the one occurrence
     // in the file and the cell would red on its own text.
     const fallback = ["cellAls.getStore()?.tag", "??", "cellTag()"].join(" ");
