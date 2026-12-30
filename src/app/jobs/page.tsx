@@ -4127,7 +4127,7 @@ function JobsPageInner() {
     for (const k of ["phase", "postDemo", "demo"]) params.delete(k);
     params.set("id", jobId);
     return `/jobs?${params.toString()}`;
-  }, [GUEST_DEMO_DONE_KEY]);
+  }, []);
 
   // Owner, 17 Dec 2026: a locked job tap goes to the pricing page, the same shape the signed-in Apply path already
   // uses (handleLockedAction), instead of drawing an upgrade screen over the feed. The job, and the filters the
