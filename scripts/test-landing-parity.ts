@@ -32,6 +32,7 @@ async function runParityTests() {
   }
   const page = fs.readFileSync(pagePath, "utf8");
   const css = fs.readFileSync(cssPath, "utf8");
+const LANDING_SHOTS = ["1000030913","1000030829","1000030830","1000030832","1000030836","1000030839","1000030833","1000030364","1000030367","1000030373"];
 
   console.log("Test 1: every owner-HTML section present, in order...");
   const sections = ['id="nav"', 'id="top"', 'className="tapes"', 'id="compare"', 'id="features"', 'id="reviews"', 'id="founder"', 'className="wall"', 'id="faq"', 'id="preview"', 'className="foot"'];
@@ -49,11 +50,18 @@ async function runParityTests() {
   }
   console.log("  -> [PASS-LOCAL] Founder block verified.");
 
-  console.log("\nTest 3: reviews (3 early-access testimonials) verbatim...");
-  for (const marker of ["From early", "access users", "Pooja Verma", "Pune", "Rohan S.", "Bengaluru", "Marcus T.", "Chicago, IL", 'id="tl"']) {
+  console.log("\nTest 3: early-access row carries the 10 real screenshots (owner 12-30)...");
+  for (const marker of ["From early", "access users", 'id="tl"']) {
     assert.ok(page.includes(marker), `reviews marker missing: ${marker}`);
   }
-  assert.strictEqual((page.match(/className="tcard/g) || []).length, 3, "exactly 3 testimonial cards in source");
+  for (const id of LANDING_SHOTS) {
+    assert.ok(page.includes(`/images/testimonials/${id}.jpg`), `screenshot ${id} missing from the landing`);
+    assert.ok(fs.existsSync(path.resolve(ROOT, "public", "images", "testimonials", `${id}.jpg`)), `screenshot file ${id}.jpg must exist in public/images/testimonials`);
+  }
+  assert.strictEqual((page.match(/className="ss-card"/g) || []).length, 30, "10 cards in the early-access row + 10 in the wall + 10 wall loop copies");
+  for (const gone of ["Pooja Verma", "Rohan S.", "Marcus T.", 'className="tcard"', 'className="mq-av"']) {
+    assert.ok(!page.includes(gone), `invented testimonial marker still in the landing: ${gone}`);
+  }
   console.log("  -> [PASS-LOCAL] Reviews verified.");
 
   console.log("\nTest 4: footer entity + route wiring...");
@@ -88,14 +96,17 @@ async function runParityTests() {
   }
   console.log("  -> [PASS-LOCAL] Symbol library verified.");
 
-  console.log("\nTest 7: testimonial wall (owner 12-04: wall after founder, with motion)...");
+  console.log("\nTest 7: testimonial wall (owner 12-30: the wall keeps its three columns, the cards inside are the screenshots)...");
   assert.ok(page.includes('aria-labelledby="w-h"'), "wall section labelled by w-h");
   assert.ok(page.includes("What job seekers are saying"), "wall heading");
   assert.strictEqual((page.match(/className="wl-col/g) || []).length, 3, "3 wall columns");
-  assert.strictEqual((page.match(/className="wl-card"/g) || []).length, 24, "12 wall cards + 12 aria-hidden dupes");
-  assert.strictEqual((page.match(/className="wl-card" aria-hidden="true"/g) || []).length, 12, "12 aria-hidden wall dupes");
-  assert.ok(page.includes('className="wl-col wl-up"'), "middle column scrolls up");
-  assert.strictEqual((page.match(/className="mq-av"/g) || []).length, 24, "every wall card carries a photo avatar");
+  assert.strictEqual((page.match(/className="wl-col wl-up"/g) || []).length, 1, "middle column scrolls up");
+  assert.strictEqual((page.match(/className="ss-card" aria-hidden="true"/g) || []).length, 10, "10 aria-hidden wall loop copies");
+  assert.strictEqual((page.match(/className="ss-card"/g) || []).length, 30, "20 wall cards (10 + 10 loop copies) + 10 in the early-access row");
+  assert.strictEqual((page.match(/className="mq-av"/g) || []).length, 0, "no invented avatars anywhere");
+  assert.ok(css.includes(".cmv2 .ss-card{"), "one shared card style for both blocks");
+  assert.ok(css.includes(".cmv2 .ss-shot{"), "one shared screenshot plate for both blocks");
+  assert.ok(css.includes(".cmv2 .wl-col>.ss-card{width:100%}"), "the wall card takes its column width");
   console.log("  -> [PASS-LOCAL] Wall verified.");
 
   console.log("\nTest 8: sticky View Jobs bar + deck click + previous photo sizing (owner 12-04)...");
