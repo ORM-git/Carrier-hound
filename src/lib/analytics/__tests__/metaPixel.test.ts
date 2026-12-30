@@ -3,6 +3,15 @@
 // module must do nothing at all, with an id it must inject one script and one init, every event
 // must leave a trail a person can read, and the two conversion events must not double-count.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Consent is the gate this module now has, and the reader that answers it is tested on its own
+// (src/lib/__tests__/cookieConsentReader.test.ts). Mocking it here keeps these cells about the
+// wiring: what the pixel does with an answer, not how the answer is stored.
+const mocks = vi.hoisted(() => ({ consent: { granted: false } }));
+vi.mock("@/lib/analytics/cookieConsent", () => ({
+  readCookieConsent: () => mocks.consent.granted,
+}));
+
 import {
   getMetaPixelId,
   loadMetaPixel,
@@ -50,6 +59,7 @@ function installBrowser() {
 
 beforeEach(() => {
   delete process.env[ENV];
+  mocks.consent.granted = false;
 });
 
 afterEach(() => {
@@ -76,9 +86,47 @@ describe("metaPixel without an id", () => {
   });
 });
 
-describe("metaPixel with an id", () => {
+describe("the consent gate", () => {
   beforeEach(() => {
     process.env[ENV] = PIXEL_ID;
+  });
+
+  it("is inert with an id set but no consent: no script, no queue, no state", () => {
+    const { scripts, window } = installBrowser();
+    expect(loadMetaPixel()).toBe(false);
+    expect(metaTrack("PageView")).toBe(false);
+    expect(
+      metaTrackPurchase({ planCode: "weekly", amountMinor: 49900, currency: "INR", transactionId: "pay_1" }),
+    ).toBe(false);
+    expect(scripts).toHaveLength(0);
+    expect(window.fbq).toBeUndefined();
+    expect(window.__cmMetaPixel).toBeUndefined();
+  });
+
+  it("drops what happens before consent and sends it once consent lands", () => {
+    const { window } = installBrowser();
+    expect(metaTrack("PageView")).toBe(false);
+    expect(metaTrack("PageView")).toBe(false);
+    mocks.consent.granted = true;
+    expect(metaTrack("PageView")).toBe(true);
+    const fbq = (window as any).fbq;
+    const tracked = (fbq.queue as unknown[][]).filter((args) => args[0] === "track").map((args) => args[1]);
+    // Nothing was buffered while consent was missing: the two dropped calls did not queue behind it.
+    expect(tracked).toEqual(["PageView"]);
+  });
+
+  it("does not spend a once-only key while consent is missing", () => {
+    installBrowser();
+    expect(metaTrackOnce("k", "CompleteRegistration")).toBe(false);
+    mocks.consent.granted = true;
+    expect(metaTrackOnce("k", "CompleteRegistration")).toBe(true);
+  });
+});
+
+describe("metaPixel with an id and consent", () => {
+  beforeEach(() => {
+    process.env[ENV] = PIXEL_ID;
+    mocks.consent.granted = true;
   });
 
   it("injects the base script once, initialises once, and marks the document", () => {

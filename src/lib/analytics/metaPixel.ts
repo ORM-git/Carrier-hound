@@ -1,12 +1,16 @@
 /**
  * Meta (Facebook) Pixel - client facade.
  *
- * What this is for: ad-side numbers that PostHog cannot see. Everything else in
- * src/lib/analytics is consent-gated through readCookieConsent(); this module deliberately is
- * not, because a consent-gated pixel cannot count the ad traffic it exists to count, and Meta's
- * own default is to fire on page load. That is the one decision to re-check before shipping: if
- * the pixel should wait for the cookie notice instead, it is one guard in `metaTrack` and one in
- * `loadMetaPixel`, not a rewrite.
+ * What this is for: ad-side numbers that PostHog cannot see. Like everything else in
+ * src/lib/analytics, this module is consent-gated through readCookieConsent(): until the visitor
+ * accepts the cookie notice the base script is not injected and no event is queued, so the page
+ * sends Meta nothing at all - no script request, no PageView, no event. That is the owner's chosen
+ * trade on 30 Dec (a pixel that cannot count non-consenting ad traffic), and it is what /privacy
+ * tells visitors. Consent given mid-session is picked up by <MetaPixel />, which loads the pixel
+ * and sends the PageView for the page the visitor is already on.
+ *
+ * The gate lives in this file, in loadMetaPixel() and metaTrack(), not at the call sites, so a
+ * caller cannot fire an event without consent by forgetting a check.
  *
  * The pixel id comes only from NEXT_PUBLIC_META_PIXEL_ID. With no id set the whole module is a
  * silent no-op - no script, no queue, no request - so this ships ahead of the id and the id
@@ -33,6 +37,8 @@
  *   checkout started   -> InitiateCheckout
  *   payment success    -> Purchase
  */
+
+import { readCookieConsent } from "@/lib/analytics/cookieConsent";
 
 /** The only place the pixel id is read from. */
 export const META_PIXEL_ID_ENV = "NEXT_PUBLIC_META_PIXEL_ID";
@@ -85,6 +91,16 @@ declare global {
     _fbq?: FbqFunction;
     __cmMetaPixel?: MetaPixelDebug;
   }
+}
+
+/**
+ * Whether the visitor has accepted the cookie notice. Consent is the only gate on this module: with
+ * no record - a first-time visitor, a cleared browser, a visitor who switched accounts - the pixel
+ * stays inert, exactly as if no id were configured.
+ */
+export function isMetaPixelConsented(): boolean {
+  if (typeof window === "undefined") return false;
+  return readCookieConsent();
 }
 
 /**
@@ -146,7 +162,8 @@ function ensureFbq(): FbqFunction {
 
 /**
  * Inject the base script and initialise the pixel once. Safe to call on every mount: the second
- * call is a no-op. Returns false when the pixel is not configured or there is no browser.
+ * call is a no-op. Returns false when there is no browser, when the visitor has not consented, or
+ * when the pixel is not configured - and in all three cases nothing is requested from Meta.
  *
  * The base snippet's own `fbq('track', 'PageView')` is deliberately omitted: <MetaPixel />
  * sends PageView on mount and on every route change, so the first page view is counted once
@@ -154,6 +171,7 @@ function ensureFbq(): FbqFunction {
  */
 export function loadMetaPixel(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return false;
+  if (!isMetaPixelConsented()) return false;
   const id = getMetaPixelId();
   if (!id) return false;
   const state = debugState(id);
@@ -191,11 +209,14 @@ export function loadMetaPixel(): boolean {
 }
 
 /**
- * Send one standard event. No-op without a configured id or outside a browser. Returns whether the
- * call was queued, which is what the tests and the console trail read.
+ * Send one standard event. No-op outside a browser, without a configured id, or before the visitor
+ * has consented - an event that happens before consent is dropped rather than buffered, because a
+ * queue replayed after the fact would send the very page view consent was meant to hold back.
+ * Returns whether the call was queued, which is what the tests and the console trail read.
  */
 export function metaTrack(event: MetaEventName | string, params?: MetaEventParams): boolean {
   if (typeof window === "undefined") return false;
+  if (!isMetaPixelConsented()) return false;
   const id = getMetaPixelId();
   if (!id) return false;
   try {
