@@ -12,6 +12,15 @@ export type AutoRenewPlanCode = "weekly" | "monthly" | "quarterly";
 export interface AutoRenewPlanSpec {
   planCode: AutoRenewPlanCode;
   envVar: string;
+  /**
+   * The Razorpay plan that charges the locked-in discounted price (owner, 30 Dec 2026). A wheel buyer subscribes
+   * to this plan, so every renewal is charged the discounted amount; the discount is a plan, not an offer on the
+   * first cycle. Unset means no discounted plan is configured and a claimed offer is refused, never silently
+   * charged at full price.
+   */
+  discountedEnvVar: string;
+  /** The locked-in discounted price, in paise, that discountedEnvVar's plan must charge. */
+  discountedAmountPaise: number;
   period: "weekly" | "monthly";
   interval: number;
   totalCount: number;
@@ -22,6 +31,8 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
   weekly: {
     planCode: "weekly",
     envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY",
+    discountedEnvVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY_DISCOUNTED",
+    discountedAmountPaise: 29900,
     period: "weekly",
     interval: 1,
     totalCount: 52,
@@ -30,6 +41,8 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
   monthly: {
     planCode: "monthly",
     envVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY",
+    discountedEnvVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED",
+    discountedAmountPaise: 47900,
     period: "monthly",
     interval: 1,
     totalCount: 12,
@@ -38,6 +51,8 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
   quarterly: {
     planCode: "quarterly",
     envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY",
+    discountedEnvVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY_DISCOUNTED",
+    discountedAmountPaise: 107900,
     period: "monthly",
     interval: 3,
     totalCount: 4,

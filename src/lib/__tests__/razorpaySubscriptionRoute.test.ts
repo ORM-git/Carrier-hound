@@ -31,7 +31,7 @@ const validPlanResponse = {
 function createMockSupabase(
   initialSub?: any,
   // raceOrder: the row another server instance inserted first; it appears when this insert gets 23505
-  opts: { orders?: any[]; insertConflict?: boolean; failOrderUpdate?: boolean; raceOrder?: any; concurrentPaid?: boolean } = {}
+  opts: { orders?: any[]; insertConflict?: boolean; failOrderUpdate?: boolean; raceOrder?: any; concurrentPaid?: boolean; offer?: any } = {}
 ) {
   const rpcCalls: any[] = [];
   let sub = initialSub ? { ...initialSub } : null;
@@ -130,6 +130,8 @@ function createMockSupabase(
     _getRpcCalls: () => rpcCalls,
     rpc: async (fn: string, args: any) => {
       rpcCalls.push({ fn, args });
+      // The wheel offer lives behind get_pricing_offer; a cell that needs one passes it in.
+      if (fn === "get_pricing_offer") return { data: opts.offer ?? null, error: null };
       const order = orders.find((o) => o.provider_order_id === args.p_razorpay_subscription_id);
       if (order) order.status = "paid";
       return { data: { success: true, is_pro: true, payment_id: args.p_payment_id }, error: null };
@@ -1232,5 +1234,144 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
       expect(rzpCancelBody.cancel_at_cycle_end).toBe(1);
       expect(mockDb._getSub().cancel_at_period_end).toBe(true);
     });
+  });
+});
+
+/**
+ * A claimed wheel offer subscribes the buyer to the discounted Razorpay plan (owner, 30 Dec 2026): the discount is
+ * the plan, so every renewal is charged the discounted amount. The route must never quietly fall back to the full
+ * plan for a buyer who was shown a discount, and it must never charge a price the page did not show.
+ */
+describe("A claimed wheel offer picks the discounted plan", () => {
+  const originalEnv = { ...process.env };
+  const OFFER_ID = "8f1d6c1e-0d3a-4f2b-9c55-6a1f0e2d7b41";
+  const discountedPlan = { id: "plan_monthly_rzp_479", entity: "plan", interval: 1, period: "monthly", item: { id: "item_monthly_479", amount: 47900, currency: "INR" } };
+  let fetchSpy: ReturnType<typeof vi.fn>;
+
+  const offerRow = (percent = 40) => ({
+    id: OFFER_ID,
+    plan_code: "monthly",
+    percent,
+    issued_at: new Date(Date.now() - 60_000).toISOString(),
+    expires_at: new Date(Date.now() + 600_000).toISOString(),
+    server_now: new Date().toISOString(),
+    expired: false,
+    consumed: false,
+  });
+
+  const planResponseFor = (url: string) => {
+    if (url.includes("479")) return discountedPlan;
+    return validPlanResponse;
+  };
+
+  const call = async (db: any, body: any) => {
+    const req = new Request("http://localhost:3000/api/billing/razorpay/subscription", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer valid-token" },
+      body: JSON.stringify(body),
+    });
+    (req as any).__testDeps = { getSupabaseAdmin: () => db, verifyUserNotBanned: async () => ({ isBlocked: false }), fetchFn: fetchSpy };
+    return nextSubscriptionPOST(req);
+  };
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    process.env.RAZORPAY_MODE = "test";
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = "rzp_test_fixture_key_123456";
+    process.env.RAZORPAY_KEY_SECRET = "rzp_test_fixture_secret_abcdef";
+    process.env.RAZORPAY_AUTORENEW_PLAN_MONTHLY = "plan_monthly_rzp_499";
+    process.env.RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED = "plan_monthly_rzp_479";
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+    fetchSpy = vi.fn(async (url: any, init: any) => {
+      if (String(url).includes("/plans/")) {
+        return new Response(JSON.stringify(planResponseFor(String(url))), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      const payload = JSON.parse(init.body);
+      return new Response(JSON.stringify({ id: "sub_rzp_discount", entity: "subscription", plan_id: payload.plan_id, status: "created" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("subscribes to the discounted plan, charges its amount, and records both the plan id and the amount", async () => {
+    const db = createMockSupabase(undefined, { offer: offerRow(40) });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID });
+    expect(res.status).toBe(200);
+
+    const createCall = fetchSpy.mock.calls.find((c: any) => String(c[0]).includes("/subscriptions"));
+    expect(JSON.parse(createCall![1].body).plan_id).toBe("plan_monthly_rzp_479");
+
+    const orders = db._getOrders();
+    expect(orders).toHaveLength(1);
+    expect(orders[0].amount_paise).toBe(47900);
+    expect(orders[0].metadata.razorpay_plan_id).toBe("plan_monthly_rzp_479");
+    expect(orders[0].metadata.consent.recurring_paise).toBe(47900);
+  });
+
+  it("refuses instead of charging full price when the discounted plan is not configured", async () => {
+    delete process.env.RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED;
+    const db = createMockSupabase(undefined, { offer: offerRow(40) });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID });
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("OFFER_NOT_CONFIGURED");
+    expect(db._getOrders()).toHaveLength(0);
+    expect(fetchSpy.mock.calls.some((c: any) => String(c[0]).includes("/subscriptions"))).toBe(false);
+  });
+
+  it("refuses an offer the buyer does not hold", async () => {
+    const db = createMockSupabase(undefined, { offer: null });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("OFFER_INVALID");
+    expect(db._getOrders()).toHaveLength(0);
+  });
+
+  it("refuses when the page's amount is not the amount this plan charges", async () => {
+    const db = createMockSupabase(undefined, { offer: offerRow(40) });
+    const res = await call(db, { planCode: "monthly", consent: { ...validConsent, recurring_paise: 79900 }, offerId: OFFER_ID });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("CONSENT_AMOUNT_MISMATCH");
+    expect(db._getOrders()).toHaveLength(0);
+  });
+
+  it("refuses when the wheel's percentage and the discounted plan's amount disagree", async () => {
+    // 40% of the weekly 499 is 299, which is what the discounted plan charges. A 30% slice would be 349, and the
+    // plan still charges 299: one of the two is wrong, so neither is charged and the buyer is told the offer cannot
+    // be used for this plan. The check is what stops a future percent change from charging a price the page never
+    // showed.
+    process.env.RAZORPAY_AUTORENEW_PLAN_WEEKLY = "plan_weekly_rzp_499";
+    process.env.RAZORPAY_AUTORENEW_PLAN_WEEKLY_DISCOUNTED = "plan_weekly_rzp_299";
+    const db = createMockSupabase(undefined, { offer: offerRow(30) });
+    const res = await call(db, { planCode: "weekly", consent: { ...validConsent, recurring_paise: 29900 }, offerId: OFFER_ID });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("OFFER_NOT_APPLICABLE");
+    expect(db._getOrders()).toHaveLength(0);
+  });
+
+  it("40% off each plan is the discounted plan's amount, so all three agree", async () => {
+    const { AUTORENEW_PLANS } = await import("@/lib/billing/autorenewPlans");
+    const { discountedPaise } = await import("@/lib/billing/offers");
+    for (const code of ["weekly", "monthly", "quarterly"] as const) {
+      expect(discountedPaise(AUTORENEW_PLANS[code].amountPaise, 40)).toBe(AUTORENEW_PLANS[code].discountedAmountPaise);
+    }
+  });
+
+  it("without an offer the full plan is used and the amount is recorded on the consent", async () => {
+    const db = createMockSupabase();
+    const res = await call(db, { planCode: "monthly", consent: validConsent });
+    expect(res.status).toBe(200);
+    const orders = db._getOrders();
+    expect(orders[0].amount_paise).toBe(79900);
+    expect(orders[0].metadata.razorpay_plan_id).toBe("plan_monthly_rzp_499");
+    expect(orders[0].metadata.consent.recurring_paise).toBe(79900);
   });
 });
