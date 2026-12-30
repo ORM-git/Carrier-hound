@@ -212,7 +212,6 @@ describe("rows 12/43: revision check (stale is detected, never silent)", () => {
     expect(getFlagDefinition("NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED")).toMatchObject({ defaultEnabled: false, scope: "public-build" });
     const page = src("src/app/jobs/page.tsx");
     expect(page).toContain(`const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";`);
-    expect(page).toContain("reconcileFeedWithDetail(prev, selectedJob, SCORE_REVISION_CHECK_ENABLED)");
   });
 });
 

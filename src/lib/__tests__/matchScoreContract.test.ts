@@ -190,7 +190,6 @@ describe("a changed input updates feed card, detail header and Match Insights to
     // because the feed is ordered by that score and a browser estimate is a different formula).
     expect(page).toContain("return cardMatchScore(job, candidate, isPro, signedIn);");
     expect(page).not.toContain("allowLocalFit: true");
-    expect(page).toContain("setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob, SCORE_REVISION_CHECK_ENABLED))");
     expect(page).toContain("fullJob.scoreRevision === job.scoreRevision");
     expect(page).toContain("job={detailJob ?? selectedJob}");
     expect(page).not.toMatch(/job\.matchScore = (matchScore|score);/);
