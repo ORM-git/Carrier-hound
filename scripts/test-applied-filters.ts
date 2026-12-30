@@ -70,6 +70,14 @@ check("two rungs clear both fields", many !== null && many.datePosted === "" && 
 const nothingSet = appliedFiltersFor({ ...base, datePosted: "" }, ["date"]);
 check("a rung for a filter the reader never set changes nothing", nothingSet === null, JSON.stringify(nothingSet));
 
+// The fields are not one type. A single guessed empty value put "" where a number belongs and blanked an object the
+// bar cannot read, and neither shows up in a cell that only exercises a string field - so these two do.
+const numericSalary = appliedFiltersFor({ ...base, salaryMin: 1800000 }, ["salary"]);
+check("a numeric salary clears to unset, not to a number", numericSalary !== null && numericSalary.salaryMin === "", JSON.stringify(numericSalary));
+
+const years = appliedFiltersFor({ ...base, requiredYears: { mode: "range", min: 8 } } as JobFilterValues, ["experience"]);
+check("requiredYears clears to inherit, not to an empty string", years !== null && typeof years.requiredYears === "object" && years.requiredYears?.mode === "inherit" && years.experience === "", JSON.stringify(years));
+
 // The reader's other filters survive untouched.
 const one = appliedFiltersFor(base, ["date"])!;
 check("the other filters are untouched", one.level === "senior" && one.jobType === "full-time" && one.countryCode === "IN" && one.sort === "match");
