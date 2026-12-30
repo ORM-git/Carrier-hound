@@ -168,6 +168,7 @@ import {
   DEMO_MARKER_PARAM,
   DEMO_MARKER_VALUE,
   DEMO_ROUTE,
+  DEMO_TOUR_DONE_KEY,
   demoCategoryHref,
   demoExitHref,
   demoGuestSignupHref,
@@ -547,7 +548,7 @@ function JobsPageInner() {
   // predicate decides it, so no path can quietly keep the old behaviour: the detail renders only for a Pro reader
   // whose plan is known. While the plan is still unknown nothing is decided either way and the page waits.
   /** Marks a guest's demo as taken, so it runs once per browser and a return visit lands in the one-open state. */
-  const GUEST_DEMO_DONE_KEY = "cm.demo.tourDone.v1";
+  const GUEST_DEMO_DONE_KEY = DEMO_TOUR_DONE_KEY;
 
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
@@ -1101,7 +1102,7 @@ function JobsPageInner() {
     }
     setDemoPhase("post_pricing");
     setDemoReturnVisit(true);
-  }, [demo, demoPhase, user]);
+  }, [demo, demoPhase, user, GUEST_DEMO_DONE_KEY]);
 
   /**
    * The same rule, re-applied when the document is shown again rather than mounted.
@@ -1136,7 +1137,7 @@ function JobsPageInner() {
       window.removeEventListener("pageshow", recheck);
       window.removeEventListener("popstate", recheck);
     };
-  }, [demo, user]);
+  }, [demo, user, GUEST_DEMO_DONE_KEY]);
 
   // The reader has made the demo's choice, so /start stops offering them the demo again (owner, 16 Dec 2026). One
   // place, keyed on the phase, so every way into the tour records it - the category click and a URL that names one.
@@ -1256,7 +1257,7 @@ function JobsPageInner() {
       } catch {}
       window.history.replaceState({}, "", demoReturnHref(demoCategory));
     }
-  }, [demoCategory]);
+  }, [demoCategory, GUEST_DEMO_DONE_KEY]);
 
   // Step five: an account first if they have none, then the pricing tab. A reader who already signed up goes straight
   // to pricing - the demo is the only thing that needed the account step.
@@ -1273,7 +1274,7 @@ function JobsPageInner() {
     }
     markDemoTourDismissed();
     setDemoTourClosed(true);
-  }, []);
+  }, [GUEST_DEMO_DONE_KEY]);
 
   // Owner, 21 Dec 2026 (via main): "after step 5, it is skipping directly to payment page. we need to let people
   // scroll and play around instead of jumping to payment." A signed-in reader now ends the tour where they are - the
@@ -1294,7 +1295,7 @@ function JobsPageInner() {
       } catch {}
     }
     router.push(demoGuestSignupHref());
-  }, [endDemoTour, router, user]);
+  }, [endDemoTour, router, user, GUEST_DEMO_DONE_KEY]);
 
   // Owner, 16 Dec 2026: the demo comes before payment, so a signed-in reader who has not paid is exactly who the tour is
   // for - /start offers them View demo, and /demo has to serve it. Only a paying reader is sent to the real feed: a guest
@@ -4409,7 +4410,7 @@ function JobsPageInner() {
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, preferences?.roles]);
+  }, [user, preferences?.roles, GUEST_DEMO_DONE_KEY]);
 
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or

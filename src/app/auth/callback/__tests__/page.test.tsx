@@ -420,6 +420,31 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     expect(mockReplace).toHaveBeenCalledWith("/profile");
   });
 
+  // Owner, 30 Dec 2026: "account delete karne ke baad firse agar auu to mujhe follow up demo dikhana chyiye after select
+  // catagory". The demo's "tour taken" stamp lives in the browser and outlives the account, so a reader who deleted an
+  // account and signed up again was told the tour was behind them. It is cleared on the one navigation that sends a new
+  // account into the funnel - not on a page that may or may not load after it.
+  it("a signup that lands in the funnel clears the browser's tour stamp", async () => {
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    const fresh = fakeDb.signUp("stamp-clear@example.test");
+    mockGetSession.mockResolvedValueOnce({ data: { session: session(fresh.id) } });
+    mountAt("/auth/callback?returnTo=%2Fprofile");
+    await settle();
+    expect(mockReplace).toHaveBeenLastCalledWith("/start?next=%2Fprofile");
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBeNull();
+  });
+
+  it("leaves the stamp alone for a reader who is already onboarded", async () => {
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    const done = fakeDb.signUp("stamp-kept@example.test");
+    seedCompletedAccount(fakeDb, done.id);
+    mockGetSession.mockResolvedValueOnce({ data: { session: session(done.id) } });
+    mountAt("/auth/callback?returnTo=%2Fprofile");
+    await settle();
+    expect(mockReplace).toHaveBeenLastCalledWith("/profile");
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
+  });
+
   it("hash/magic link: the delayed session check applies the onboarding rule", async () => {
     vi.useFakeTimers();
     const user = fakeDb.signUp("magic@example.test");

@@ -16,6 +16,7 @@ import { Card } from "@/components/ui/card";
 import { buttonClasses } from "@/components/ui/button";
 import { claimSignIn } from "@/lib/analytics/signInOnce";
 import { markJustSignedUp } from "@/lib/auth/justSignedUp";
+import { forgetDemoTourTaken } from "@/lib/demo/demoFunnel";
 
 // Hard ceiling for the whole callback: it always ends in a redirect or the error state, never a spinner.
 const CALLBACK_DEADLINE_MS = 10_000;
@@ -76,7 +77,15 @@ export default function AuthCallbackPage() {
       navigated = true;
       // This reader just chose Sign up and finished it here, so /start continues them to the category step instead of asking
       // again which of its two options they want. One-shot: /start reads and clears it on its first render.
-      if (destination.startsWith("/start")) markJustSignedUp();
+      if (destination.startsWith("/start")) {
+        markJustSignedUp();
+        // Owner, 30 Dec 2026: the demo's "tour taken" stamp is the browser's and outlives the account, so a reader who
+        // deleted an account and signed up again was told the tour was behind them and their category pick landed on
+        // the feed with the demo's cards open and no five steps. This is the one moment a new account is signed in and
+        // sent into the funnel, so it is where the stamp is cleared - before /start, because a redirect that never
+        // reaches /start would otherwise leave it in place. The tour itself is untouched: it already runs where it works.
+        forgetDemoTourTaken();
+      }
       clearCandidateProfileMemoryCache();
       if (typeof window !== "undefined") {
         try {
