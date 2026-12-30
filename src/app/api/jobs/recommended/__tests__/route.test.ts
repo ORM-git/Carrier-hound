@@ -9016,3 +9016,120 @@ describe("an r1 ranked cursor already in a tab still pages", () => {
     expect(served.filter((id) => rows.slice(0, 6).some((r) => r.id === id))).toEqual([]);
   }, 25000);
 });
+
+describe("the feed's walk past the ranked pool (30 Dec 2026)", () => {
+  // A guest walk of /api/jobs/recommended looped in production: pages 1..17 served the ranked pool, the hand-off page
+  // read the next rung from its own top, and the mint anchored on that page so the whole walk replayed (page 18 = page
+  // 1, page 30 = page 13, 750 served for 428 distinct). The existing cells never reached the boundary - a walk that
+  // stops at six pages passes on the looping build - so these cells walk past it.
+  const walk = async (token: string, maxPages: number) => {
+    const served: string[] = [];
+    const perPage: string[][] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    for (; pages < maxPages; pages++) {
+      const url = `http://localhost/api/jobs/recommended?page=1&pageSize=25&sortBy=match${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const body = await (await recommendedRoute(req(url, token))).json();
+      const ids = (body.jobs || []).map((j: any) => String(j.id));
+      perPage.push(ids);
+      served.push(...ids);
+      if (!body.hasNextPage || !body.nextCursor) break;
+      cursor = body.nextCursor;
+    }
+    return { served, perPage, pages };
+  };
+
+  const corpusOf = (n: number) => {
+    const corpus = generateTestCorpus(n);
+    const now = Date.now();
+    corpus.forEach((j: any, i: number) => {
+      j.posted_at = new Date(now - i * 60000).toISOString();
+      j.created_at = j.posted_at;
+    });
+    return corpus;
+  };
+
+  it("a guest walk past the hand-off repeats no row and keeps walking to new ones", async () => {
+    const corpus = corpusOf(700);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    const { served, perPage, pages } = await walk("tok-user-no-answers", 40);
+    // The boundary has to be crossed for the cell to mean anything: the pool is 500 rows at 25 a page.
+    expect(pages).toBeGreaterThanOrEqual(20);
+    expect(served.length).toBeGreaterThan(500);
+    const unique = new Set(served);
+    // Zero duplicates: the defect re-served pages 1..13 in full.
+    expect(served.length - unique.size).toBe(0);
+    // And the walk kept going: at least one page after the pool boundary served rows it had never served.
+    const firstPageIds = new Set(perPage[0] || []);
+    const afterPool = perPage.slice(20).flat();
+    expect(afterPool.length).toBeGreaterThan(0);
+    expect(afterPool.some((id) => !firstPageIds.has(id))).toBe(true);
+  }, 40000);
+
+  it("a Pro walk past the hand-off repeats no row either", async () => {
+    // The same boundary, on the identity whose pool is composed from onboarding answers. It repeated only one page
+    // in production (a larger pool reaches the hand-off later), so a single-identity cell is exactly what let this
+    // ship: the guest loop and the Pro repeat are one line, and both are walked here.
+    const corpus = corpusOf(700);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    const { served, perPage, pages } = await walk("tok-pro-with-answers", 40);
+    expect(pages).toBeGreaterThanOrEqual(17);
+    const unique = new Set(served);
+    expect(served.length - unique.size).toBe(0);
+    const firstPageIds = new Set(perPage[0] || []);
+    const afterPool = perPage.slice(17).flat();
+    expect(afterPool.length).toBeGreaterThan(0);
+    expect(afterPool.some((id) => !firstPageIds.has(id))).toBe(true);
+  }, 40000);
+
+  it("a fresh reader still gets the first page from the top", async () => {
+    // The exception is only safe while the rule holds where it applies: a reader who is NOT on a hand-off must still
+    // start at the top. Without this cell the next change can turn the exception into the rule and nothing reds.
+    const corpus = corpusOf(700);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    const { perPage } = await walk("tok-user-no-answers", 1);
+    const newest = corpus
+      .slice()
+      .sort((a: any, b: any) => Date.parse(b.posted_at) - Date.parse(a.posted_at))
+      .slice(0, 25)
+      .map((j: any) => String(j.id));
+    const first = perPage[0] || [];
+    expect(first.length).toBeGreaterThan(0);
+    // The whole page comes from the top, not merely "contains something new": a page carrying one newest row and 24 old
+    // ones would pass a presence check, and that is the regression this cell exists to catch.
+    const newestSet = new Set(newest);
+    const fromTheTop = first.filter((id) => newestSet.has(id));
+    expect(fromTheTop.length, `page 1 carried ${first.length - fromTheTop.length} row(s) that are not among the newest 25`).toBe(first.length);
+  }, 40000);
+});
+
+describe("an empty page ends the list (30 Dec 2026)", () => {
+  // The clause that was in the code and pinned by nothing: `ladderWalk.test.ts` has an invariant for it, but an
+  // invariant only fires on pages a fixture produces, and no fixture produced an empty one. A cell that cannot fire
+  // reads as coverage. This one asserts only the ending - not the anchor, not the rung.
+  it("a cursor positioned below every row serves nothing, promises nothing, and ends", async () => {
+    const corpus = generateTestCorpus(60);
+    const now = Date.now();
+    corpus.forEach((j: any, i: number) => {
+      j.posted_at = new Date(now - (i + 1) * 3600000).toISOString();
+      j.created_at = j.posted_at;
+    });
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    const cursor = await signFeedTailCursor(
+      { at: new Date(now - 365 * 864e5).toISOString(), id: "00000000-0000-4000-8000-000000000001" },
+      process.env.SUPABASE_SERVICE_ROLE_KEY || null
+    );
+    const body = await (
+      await recommendedRoute(
+        req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+      )
+    ).json();
+    expect(body.jobs.length).toBe(0);
+    expect(body.nextCursor).toBeUndefined();
+    expect(Boolean(body.hasNextPage)).toBe(false);
+  }, 30000);
+});

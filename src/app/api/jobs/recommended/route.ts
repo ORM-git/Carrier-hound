@@ -4105,8 +4105,19 @@ async function getHandler(
         const probeLeft = tierDeadline - probeStarted;
         const probeCap = Math.max(400, Math.min(TIER_QUERY_CAP_MS, probeLeft));
         rungProbeRan = true;
+        // The probe asks the question the cursor is about to promise: "is there a row BELOW where this reader is".
+        // It used to ask "is there a row at all" (no cursor), so a rung whose only rows sat above the ranked walk's
+        // position answered yes, the page promised another one, and the next request served nothing (30 Dec 2026).
+        // On a ranked hand-off the probe asks about rows BELOW the position the ranked walk reached, because the rung's
+        // top there is a place the reader has already been. Mid-walk it asks the old question - a rung's rows above the
+        // reader are rows nobody has served, and a probe that ignored them would end a list that still had inventory
+        // (30 Dec 2026: the ladder walk served 70 rows instead of 85 when this anchored on every arm).
+        const probeAnchor = !feedCursor && rankedCursor ? { at: rankedCursor.at, id: String(rankedCursor.id) } : null;
         const probeOutcome = await readTerminalRead(() => withQueryBudget(
-          buildPoolQuery(tierAnswersFor(rung), false, false, undefined,
+          buildPoolQuery(tierAnswersFor(rung), false, false,
+            // The callee's cursor shape is { postedAt, id }, not { at, id }: the anchor is passed through, not
+            // re-spelled, so a null position cannot reach a keyset that has no meaning for one.
+            probeAnchor ? { cursor: { postedAt: probeAnchor.at, id: probeAnchor.id }, from: 0, to: 1, keyset: true } : undefined,
             { ...strictFilters, ...probeSpec.filters }, Boolean(probeSpec.worldwideOnly), undefined, undefined, undefined, false,
             { excludeStrict: probeSpec.excludeStrict, limit: 1, dropJobFunction: probeSpec.dropJobFunction }),
           probeCap,
@@ -4208,17 +4219,34 @@ async function getHandler(
           const spec = relaxTier[rung]!;
           // Behind the same seam as every other read that decides whether the list goes on, so a test can make exactly
           // this read not answer (owner, 14 Dec: the chain must not shorten because a read was slow).
-          // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP (no anchor:
-          // its rows are ones the reader's filters never served, so there is nothing above them to repeat). A rung with
-          // no complement - place - has no such guarantee, so it starts at the reader's anchor and walks down from there,
-          // which is the behaviour it has today and cannot re-serve a strict row.
+          // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP: its rows are
+          // ones the reader's filters never served, so there is nothing above them to repeat. That holds for a fresh
+          // reader and for a walk already inside the ladder. The exception is a rung entered straight after a RANKED
+          // walk, where the top of the corpus is a place the reader has already been - see rankedHandoffAnchor below. A
+          // rung with no complement - place - starts at the reader's anchor and walks down from there.
+          // A rung entered from a RANKED cursor starts below the position that cursor carries (30 Dec 2026). On the
+          // hand-off page the reader arrived on an `r2` cursor, so `feedCursor` is null and the ranked arm has already
+          // served the top of the same corpus - a rung read from its own top there re-serves page 1, and the mint then
+          // anchors on page 1's boundary so the whole walk replays (measured: page 18 = page 1, page 30 = page 13, 322
+          // duplicates in 30 pages). Null when there is no ranked cursor, which is a fresh reader.
+          // A rung entered from a RANKED cursor starts below the position that cursor carries (30 Dec 2026). On the
+          // hand-off page the reader arrived on an `r2` cursor, so `feedCursor` is null and the ranked arm has already
+          // served the top of the same corpus - a rung read from its own top there re-serves page 1, and the mint then
+          // anchors on page 1's boundary so the whole walk replays (measured: page 18 = page 1, page 30 = page 13, 322
+          // duplicates in 30 pages). Null when there is no ranked cursor, which is a fresh reader.
+          //
+          // Mid-walk the rung keeps its own top, and that is deliberate: a rung's rows above the reader are rows nobody
+          // has served - that is what a rung IS - so anchoring on every arm drops inventory rather than duplicates
+          // (measured: the ladder walk served 70 rows against 85 before this was narrowed to the hand-off).
+          const rankedHandoffAnchor: RungAnchor | null =
+            !feedCursor && rankedCursor ? { at: rankedCursor.at, id: String(rankedCursor.id) } : null;
           const rungOwnAnchor: RungAnchor | null = cursorRung === rung && feedCursor?.rungAnchor
             ? (feedCursor.rungAnchor ?? null)
             : spec.excludeStrict
-              ? null
+              ? rankedHandoffAnchor
               : feedCursor
                 ? { at: feedCursor.at, id: String(feedCursor.id) }
-                : null;
+                : rankedHandoffAnchor;
           // Rows the walk already served, as the cursor names them. The read is wider by that number, so dropping them
           // leaves the page this rung would have had. Only the other-countries rung can meet one (see the mint).
           const named = new Set(spec.worldwideOnly ? feedCursor?.served : []);
@@ -4548,7 +4576,12 @@ async function getHandler(
           // The probe row is counted BEFORE any id filtering: a probe that happens to be a row this page already
           // shows is still proof that the query had more rows, and filtering first reported the end of the list early
           // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
-          tailHasNext = rawTail.length > take;
+          // A probe row proves there is more only when it sits BELOW the anchor this page read from. Counting a probe
+          // above it promised a next page that served nothing: on a looping walk the flag was true on 30 of 30 pages,
+          // which is what made the loop invisible from the client (30 Dec 2026).
+          const probeRow = rawTail.length > take ? rawTail[take] : null;
+          tailHasNext = Boolean(probeRow) &&
+            cursorAdvances({ at: tailAnchor.at, id: String(tailAnchor.id) }, { at: probeRow.posted_at ?? null, id: String(probeRow.id) });
           // `seenIds` is this page; `servedBelow` is every row the walk already showed on an earlier page, carried in
           // the cursor (29 Dec 2026). The tail used to consult only the page in hand, so a row the ranked pages had
           // already served came back here - measured live: 18 of 18 repeats were a ranked page first and a tail page
