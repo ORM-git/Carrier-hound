@@ -213,6 +213,13 @@ export default function PricingPage() {
   const [promoCode, setPromoCode] = useState<string | null>(null);
   const promoRef = useRef<string | null>(null);
   promoRef.current = promoCode;
+  // A tick authorises the terms on screen when it was made. When a wheel offer or a promo code arrives or goes, the
+  // checkout and the amounts change, so every tick is dropped: a buyer whose offer lapses is asked again before a
+  // full-price mandate can start. (A checked promo code is held in `offer` too, so this one value covers both.)
+  const hasDiscount = Boolean(offer);
+  useEffect(() => {
+    setAutoRenewConsent({});
+  }, [hasDiscount]);
   const [promoInput, setPromoInput] = useState("");
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoMsg, setPromoMsg] = useState("");
