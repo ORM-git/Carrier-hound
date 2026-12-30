@@ -25,13 +25,29 @@
 --     dynamic DDL sites are all REINDEX or indexdef reads. So "missing from the repo" is a fact
 --     here, not a grep artefact.
 --
--- PLAIN `create index if not exists`, NOT `concurrently`. The migration runner wraps each file in
--- a transaction block and CREATE INDEX CONCURRENTLY cannot run inside one, so the concurrent form
--- would fail on apply and break the chain at exactly the moment this file exists for. The plain
--- form is right for two reasons that come from the situation rather than from taste: on production
--- every statement here is a no-op because the index exists and IF NOT EXISTS checks the name, and
--- on a rebuild there is no traffic to protect. It also cannot leave an INVALID index behind: an
--- interrupted plain build rolls back with the transaction.
+-- `create index concurrently if not exists`, NOT the plain form. This file was first written plain, on the
+-- argument that every statement is a no-op on production and a rebuild has no traffic to protect. That argument
+-- is right about the outcome and wrong about the file: a plain CREATE INDEX takes a SHARE lock, and on this table
+-- that blocks every write to the feed for the length of the build. scripts/test-migration-index-lock-safety.ts
+-- refuses it for exactly that reason, and it is right to - a rebuild is not the only place a migration file runs.
+-- The concurrent form is the one the guard names as the pattern (20261116e, 20261216d, docs/concurrent-covering-index.md).
+--
+-- HOW TO APPLY IT, because this is now a file the next person will copy. CONCURRENTLY cannot run inside a
+-- transaction block, so: autocommit connection, one statement at a time, no BEGIN/COMMIT, no --single-transaction,
+-- not inside a DO block or a function, not pasted into a batch with other files. docs/concurrent-covering-index.md
+-- has the psql invocation. The two DO blocks below are assertions and are not part of any build - they wrap no
+-- concurrent statement.
+--
+-- WHAT THE CONCURRENT FORM COSTS, stated rather than discovered later. A cancelled or failed concurrent build
+-- leaves an INVALID index under the name it was building, and `IF NOT EXISTS` then skips that object forever: the
+-- rebuild would end up missing the index and nothing would fail. The plain form could not leave that state, because
+-- an interrupted build rolled back with its transaction. That guarantee is not free any more, so it is bought back
+-- explicitly: the preflight below refuses to run if any of the 24 names is already an invalid or not-ready index,
+-- and the postflight refuses to finish unless all 24 are present, valid and ready. On production both are a
+-- catalogue read over 24 names and nothing else; all 24 are indisvalid and indisready there.
+--
+-- CONCURRENTLY avoids write-blocking during a build; it is not lock-free and it is not zero-load. It needs two
+-- scans and can wait on old transactions.
 --
 -- WHAT THIS FILE GUARANTEES, AND WHAT IT DOES NOT. It guarantees the index is FUNCTIONALLY
 -- IDENTICAL - same table, same access method, same key list, same INCLUDE list, same predicate,
@@ -77,83 +93,173 @@
 -- migration that quietly harmonises index predicates is a migration that changes query plans in
 -- ways nobody asked for; the disagreement itself is a separate question for whoever owns expiry.
 --
--- Rollback: drop each by name.
---   DROP INDEX IF EXISTS public.<name>;   -- prefer DROP INDEX CONCURRENTLY, outside a transaction,
---                                         -- on a live database
+
+-- =====================================================================================
+-- POSTFLIGHT. Not a build, not a lock: a catalogue read that fails the apply if any of the 24 did not land.
+-- =====================================================================================
+DO $$
+DECLARE missing text;
+BEGIN
+  SELECT string_agg(x.n, ', ')
+    INTO missing
+    FROM (VALUES
+    ('idx_jobs_active_cat_srctype_id'),
+    ('idx_jobs_active_category_posted_at'),
+    ('idx_jobs_active_country_id'),
+    ('idx_jobs_active_remote_posted'),
+    ('idx_jobs_cat_country_feed'),
+    ('idx_jobs_country_posted_id'),
+    ('idx_jobs_created_at_all'),
+    ('idx_jobs_part_time_active_posted'),
+    ('idx_jobs_source_id_source_job_id_uniq_all'),
+    ('idx_jobs_source_job_id'),
+    ('idx_jobs_title_trgm_active'),
+    ('jobs_active_category_feed_idx'),
+    ('jobs_active_country_jobtype_lower_idx'),
+    ('jobs_active_country_jobtype_posted_idx'),
+    ('jobs_active_country_type_posted_idx'),
+    ('jobs_active_facet_covering_idx'),
+    ('jobs_active_match_covering_idx'),
+    ('jobs_active_section_feed_idx'),
+    ('jobs_active_title_key_category_idx'),
+    ('jobs_expiry_predicate_idx'),
+    ('jobs_feed_covering_idx'),
+    ('jobs_feed_order_idx'),
+    ('jobs_job_function_facets_idx'),
+    ('jobs_type_country_active_idx')
+    ) AS x(n)
+   WHERE NOT EXISTS (
+     SELECT 1
+       FROM pg_class c
+       JOIN pg_namespace ns ON ns.oid = c.relnamespace AND ns.nspname = 'public'
+       JOIN pg_index i ON i.indexrelid = c.oid
+      WHERE c.relname = x.n AND i.indisvalid AND i.indisready
+   );
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'postflight: these indexes are missing, invalid or not ready after the apply: %. Do not record this migration as applied. A concurrent build that failed leaves an INVALID index under the name it was building; inspect it before dropping anything.', missing;
+  END IF;
+END $$;
+
+-- ROLLBACK. Drop each by name, alone and in autocommit - a plain DROP INDEX takes the same SHARE lock a plain
+-- build does, which is the thing this file stopped doing:
+--   DROP INDEX CONCURRENTLY IF EXISTS public.<name>;
 --
+-- =====================================================================================
+-- PREFLIGHT. Read-only over 24 names. Fails the apply loudly instead of letting IF NOT EXISTS skip a broken object.
+-- =====================================================================================
+DO $$
+DECLARE bad text;
+BEGIN
+  SELECT string_agg(format('%s (indisvalid=%s, indisready=%s)', c.relname, i.indisvalid, i.indisready), ', ')
+    INTO bad
+    FROM (VALUES
+    ('idx_jobs_active_cat_srctype_id'),
+    ('idx_jobs_active_category_posted_at'),
+    ('idx_jobs_active_country_id'),
+    ('idx_jobs_active_remote_posted'),
+    ('idx_jobs_cat_country_feed'),
+    ('idx_jobs_country_posted_id'),
+    ('idx_jobs_created_at_all'),
+    ('idx_jobs_part_time_active_posted'),
+    ('idx_jobs_source_id_source_job_id_uniq_all'),
+    ('idx_jobs_source_job_id'),
+    ('idx_jobs_title_trgm_active'),
+    ('jobs_active_category_feed_idx'),
+    ('jobs_active_country_jobtype_lower_idx'),
+    ('jobs_active_country_jobtype_posted_idx'),
+    ('jobs_active_country_type_posted_idx'),
+    ('jobs_active_facet_covering_idx'),
+    ('jobs_active_match_covering_idx'),
+    ('jobs_active_section_feed_idx'),
+    ('jobs_active_title_key_category_idx'),
+    ('jobs_expiry_predicate_idx'),
+    ('jobs_feed_covering_idx'),
+    ('jobs_feed_order_idx'),
+    ('jobs_job_function_facets_idx'),
+    ('jobs_type_country_active_idx')
+    ) AS x(n)
+    JOIN pg_class c ON c.relname = x.n AND c.relkind = 'i'
+    JOIN pg_namespace ns ON ns.oid = c.relnamespace AND ns.nspname = 'public'
+    LEFT JOIN pg_index i ON i.indexrelid = c.oid
+   WHERE i.indexrelid IS NULL OR NOT (i.indisvalid AND i.indisready);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'preflight: an index under a name this file builds is invalid or not ready: %. That is the state a failed concurrent build leaves, and IF NOT EXISTS would skip it rather than repair it. Inspect it, then DROP INDEX CONCURRENTLY it alone (autocommit, outside a transaction) and re-run this file.', bad;
+  END IF;
+END $$;
+
 -- =====================================================================================
 -- The 24, in catalog order. The comment above each is the catalog's size and validity.
 -- =====================================================================================
 
 
 -- idx_jobs_active_cat_srctype_id  |  104 MB (109510656 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_active_cat_srctype_id ON public.jobs USING btree (category) INCLUDE (source_type, id) WHERE (is_active AND (status = 'active'::text));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_cat_srctype_id ON public.jobs USING btree (category) INCLUDE (source_type, id) WHERE (is_active AND (status = 'active'::text));
 
 -- idx_jobs_active_category_posted_at  |  75 MB (78438400 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_active_category_posted_at ON public.jobs USING btree (category, posted_at DESC NULLS LAST, id DESC) WHERE ((status = 'active'::text) AND (is_active = true));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_category_posted_at ON public.jobs USING btree (category, posted_at DESC NULLS LAST, id DESC) WHERE ((status = 'active'::text) AND (is_active = true));
 
 -- idx_jobs_active_country_id  |  29 MB (30105600 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_active_country_id ON public.jobs USING btree (country_code, id) WHERE (is_active AND (status = 'active'::text) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_country_id ON public.jobs USING btree (country_code, id) WHERE (is_active AND (status = 'active'::text) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
 
 -- idx_jobs_active_remote_posted  |  3608 kB (3694592 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_active_remote_posted ON public.jobs USING btree (posted_at DESC NULLS LAST) WHERE ((is_active = true) AND (status = 'active'::text) AND (remote = true));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_remote_posted ON public.jobs USING btree (posted_at DESC NULLS LAST) WHERE ((is_active = true) AND (status = 'active'::text) AND (remote = true));
 
 -- idx_jobs_cat_country_feed  |  60 MB (62488576 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_cat_country_feed ON public.jobs USING btree (job_function_category, country_code, posted_at DESC NULLS LAST, id DESC) WHERE (is_active AND (status = 'active'::text));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_cat_country_feed ON public.jobs USING btree (job_function_category, country_code, posted_at DESC NULLS LAST, id DESC) WHERE (is_active AND (status = 'active'::text));
 
 -- idx_jobs_country_posted_id  |  43 MB (44597248 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_country_posted_id ON public.jobs USING btree (country_code, posted_at DESC NULLS LAST, id DESC) WHERE (is_active AND (status = 'active'::text) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_country_posted_id ON public.jobs USING btree (country_code, posted_at DESC NULLS LAST, id DESC) WHERE (is_active AND (status = 'active'::text) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
 
 -- idx_jobs_created_at_all  |  15 MB (15360000 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_created_at_all ON public.jobs USING btree (created_at DESC);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_created_at_all ON public.jobs USING btree (created_at DESC);
 
 -- idx_jobs_part_time_active_posted  |  656 kB (671744 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_part_time_active_posted ON public.jobs USING btree (posted_at DESC NULLS LAST) WHERE ((is_active = true) AND (status = 'active'::text) AND (job_type = 'part-time'::text));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_part_time_active_posted ON public.jobs USING btree (posted_at DESC NULLS LAST) WHERE ((is_active = true) AND (status = 'active'::text) AND (job_type = 'part-time'::text));
 
 -- idx_jobs_source_id_source_job_id_uniq_all  |  119 MB (124329984 bytes)  |  indisvalid=True  indisready=True
-CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_source_id_source_job_id_uniq_all ON public.jobs USING btree (source_id, source_job_id);
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_source_id_source_job_id_uniq_all ON public.jobs USING btree (source_id, source_job_id);
 
 -- idx_jobs_source_job_id  |  68 MB (71016448 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_source_job_id ON public.jobs USING btree (source_job_id);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_source_job_id ON public.jobs USING btree (source_job_id);
 
 -- idx_jobs_title_trgm_active  |  104 MB (108789760 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS idx_jobs_title_trgm_active ON public.jobs USING gin (title gin_trgm_ops) WHERE (is_active AND (status = 'active'::text));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_title_trgm_active ON public.jobs USING gin (title gin_trgm_ops) WHERE (is_active AND (status = 'active'::text));
 
 -- jobs_active_category_feed_idx  |  50 MB (52142080 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_active_category_feed_idx ON public.jobs USING btree (job_function_category, posted_at DESC NULLS LAST, id DESC) WHERE (is_active AND (job_function_category IS NOT NULL));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_category_feed_idx ON public.jobs USING btree (job_function_category, posted_at DESC NULLS LAST, id DESC) WHERE (is_active AND (job_function_category IS NOT NULL));
 
 -- jobs_active_country_jobtype_lower_idx  |  81 MB (85090304 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_active_country_jobtype_lower_idx ON public.jobs USING btree (country_code, lower(job_type)) INCLUDE (category) WHERE (is_active AND (status = 'active'::text) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_country_jobtype_lower_idx ON public.jobs USING btree (country_code, lower(job_type)) INCLUDE (category) WHERE (is_active AND (status = 'active'::text) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
 
 -- jobs_active_country_jobtype_posted_idx  |  60 MB (62685184 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_active_country_jobtype_posted_idx ON public.jobs USING btree (country_code, job_type, posted_at DESC NULLS LAST, id DESC) WHERE ((is_active = true) AND (status = 'active'::text));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_country_jobtype_posted_idx ON public.jobs USING btree (country_code, job_type, posted_at DESC NULLS LAST, id DESC) WHERE ((is_active = true) AND (status = 'active'::text));
 
 -- jobs_active_country_type_posted_idx  |  39 MB (41164800 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_active_country_type_posted_idx ON public.jobs USING btree (country_code, job_type, posted_at DESC NULLS LAST, id DESC) WHERE ((status = 'active'::text) AND (is_active = true) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_country_type_posted_idx ON public.jobs USING btree (country_code, job_type, posted_at DESC NULLS LAST, id DESC) WHERE ((status = 'active'::text) AND (is_active = true) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
 
 -- jobs_active_facet_covering_idx  |  61 MB (63741952 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_active_facet_covering_idx ON public.jobs USING btree (job_function_category, job_function_section, lower(btrim(title))) WHERE is_active;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_facet_covering_idx ON public.jobs USING btree (job_function_category, job_function_section, lower(btrim(title))) WHERE is_active;
 
 -- jobs_active_match_covering_idx  |  259 MB (271130624 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_active_match_covering_idx ON public.jobs USING btree (verified DESC, posted_at DESC NULLS LAST, id DESC) INCLUDE (source_type, country_code, location, job_type, remote, remote_scope, title, category, salary_min) WHERE ((is_active = true) AND (status = 'active'::text));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_match_covering_idx ON public.jobs USING btree (verified DESC, posted_at DESC NULLS LAST, id DESC) INCLUDE (source_type, country_code, location, job_type, remote, remote_scope, title, category, salary_min) WHERE ((is_active = true) AND (status = 'active'::text));
 
 -- jobs_active_section_feed_idx  |  37 MB (38273024 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_active_section_feed_idx ON public.jobs USING btree (job_function_section, posted_at DESC NULLS LAST, id DESC) WHERE (is_active AND (job_function_section IS NOT NULL));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_section_feed_idx ON public.jobs USING btree (job_function_section, posted_at DESC NULLS LAST, id DESC) WHERE (is_active AND (job_function_section IS NOT NULL));
 
 -- jobs_active_title_key_category_idx  |  35 MB (36667392 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_active_title_key_category_idx ON public.jobs USING btree (lower(btrim(title)), job_function_category) WHERE (is_active AND (job_function_category IS NOT NULL));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_title_key_category_idx ON public.jobs USING btree (lower(btrim(title)), job_function_category) WHERE (is_active AND (job_function_category IS NOT NULL));
 
 -- jobs_expiry_predicate_idx  |  167 MB (175210496 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_expiry_predicate_idx ON public.jobs USING btree (expires_at, last_seen_at, posted_at) INCLUDE (source_id) WHERE is_active;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_expiry_predicate_idx ON public.jobs USING btree (expires_at, last_seen_at, posted_at) INCLUDE (source_id) WHERE is_active;
 
 -- jobs_feed_covering_idx  |  166 MB (174342144 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_feed_covering_idx ON public.jobs USING btree (posted_at DESC NULLS LAST, id DESC) INCLUDE (remote_eligibility, created_at, first_seen_at, source_type, country_code, location, job_type, remote, remote_scope, title, category, salary_min) WHERE ((is_active = true) AND (status = 'active'::text));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_feed_covering_idx ON public.jobs USING btree (posted_at DESC NULLS LAST, id DESC) INCLUDE (remote_eligibility, created_at, first_seen_at, source_type, country_code, location, job_type, remote, remote_scope, title, category, salary_min) WHERE ((is_active = true) AND (status = 'active'::text));
 
 -- jobs_feed_order_idx  |  108 MB (112779264 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_feed_order_idx ON public.jobs USING btree (verified DESC, posted_at DESC NULLS LAST, id DESC) INCLUDE (salary_min, salary_max, currency, salary_period) WHERE (status = 'active'::text);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_feed_order_idx ON public.jobs USING btree (verified DESC, posted_at DESC NULLS LAST, id DESC) INCLUDE (salary_min, salary_max, currency, salary_period) WHERE (status = 'active'::text);
 
 -- jobs_job_function_facets_idx  |  31 MB (32956416 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_job_function_facets_idx ON public.jobs USING btree (job_function_category, job_function_section, lower(btrim(title))) WHERE (is_active AND (job_function_category IS NOT NULL));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_job_function_facets_idx ON public.jobs USING btree (job_function_category, job_function_section, lower(btrim(title))) WHERE (is_active AND (job_function_category IS NOT NULL));
 
 -- jobs_type_country_active_idx  |  16 MB (16261120 bytes)  |  indisvalid=True  indisready=True
-CREATE INDEX IF NOT EXISTS jobs_type_country_active_idx ON public.jobs USING btree (job_type, country_code) WHERE (status = 'active'::text);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_type_country_active_idx ON public.jobs USING btree (job_type, country_code) WHERE (status = 'active'::text);
