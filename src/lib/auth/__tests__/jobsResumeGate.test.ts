@@ -147,8 +147,6 @@ describe("/jobs resume gate", () => {
     expect(location.searchParams.get("step")).toBe("2");
     expect(location.searchParams.get("requireResume")).toBe("1");
     expect(location.searchParams.get("next")).toBe("/jobs");
-    // The arrival is not cached as a finished one: the gate must run again next time.
-    expect(res.headers.get("set-cookie") || "").not.toContain("cm_onb_done=1");
   });
 
   it("treats a stored file that could not be parsed as no resume", async () => {
@@ -162,7 +160,6 @@ describe("/jobs resume gate", () => {
     const res = await run();
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBeLessThan(300);
-    expect(res.headers.get("set-cookie") || "").toContain("cm_onb_done=1");
   });
 
   it("serves the feed to an account whose resume came through the Resume page", async () => {
@@ -177,7 +174,6 @@ describe("/jobs resume gate", () => {
     const res = await run();
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBeLessThan(300);
-    expect(res.headers.get("set-cookie") || "").not.toContain("cm_onb_done=1");
   });
 
   it("cannot loop: the resume step it sends the reader to serves the page", async () => {

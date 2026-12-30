@@ -292,9 +292,9 @@ describe("payment before matches setup (owner, 28 Dec 2026)", () => {
   it("serves the plans page to a signed-in reader who has neither finished setup nor paid", async () => {
     // The state the removed gate was about: signed in, unpaid, unfinished, and no positive-answer cookie. Asserted on
     // the request rather than assumed, because the gate keyed on that cookie being unset.
-    const { ONBOARDING_DONE_COOKIE, middleware } = await import("@/middleware");
+    const { middleware } = await import("@/middleware");
     const request = signedInRequest("/pricing");
-    expect(request.cookies.get(ONBOARDING_DONE_COOKIE), "the diversion this replaces keyed on this cookie being unset").toBeUndefined();
+    expect(request.cookies.get("cm_onb_done"), "the diversion this replaces keyed on this cookie being unset").toBeUndefined();
     const res = await middleware(request);
     expect(location(res)).toBe("");
     expect(res.status).toBe(200);

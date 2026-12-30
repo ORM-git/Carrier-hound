@@ -122,11 +122,6 @@ describe("/jobs asks a finished reader for a category when the browser has none"
     expect(location.searchParams.get("next")).toBe("/jobs?q=designer");
   });
 
-  it("does not cache the pass while the category is missing, so the step cannot be skipped for a day", async () => {
-    const res = await run("/jobs");
-    expect(res.headers.get("set-cookie") || "").not.toContain("cm_onb_done=1");
-  });
-
   // The account fallback (29 Dec 2026, Duet's design): the cookie stays the record, and an account that told us exactly
   // one category has answered. The gate seeds the cookie with it and serves, so an older account is never prompted.
   it("treats exactly one account category as answered, seeds the cookie, and serves the feed", async () => {
@@ -168,7 +163,6 @@ describe("/jobs asks a finished reader for a category when the browser has none"
     const res = await run("/jobs", { category: true });
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBeLessThan(300);
-    expect(res.headers.get("set-cookie") || "").toContain("cm_onb_done=1");
   });
 
   // Neighbour 2: the unpaid, unfinished path does not move. It reaches the category step from its own branch, and a

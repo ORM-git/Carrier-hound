@@ -42,14 +42,4 @@ describe("/jobs onboarding gate wiring", () => {
     expect(redirects.length, "the gate must still redirect somewhere, or this asserts nothing").toBeGreaterThan(0);
     for (const at of redirects) expect(at).toBeGreaterThan(incompleteAt);
   });
-
-  it("caches only a positive answer", () => {
-    const start = middleware.indexOf('if (pathname === "/jobs"');
-    const end = middleware.indexOf("// 4a. Onboarding route guard", start);
-    const gate = middleware.slice(start, end);
-    const completedAt = gate.indexOf('state === "completed"');
-    const setAt = gate.indexOf("response.cookies.set(ONBOARDING_DONE_COOKIE");
-    expect(setAt).toBeGreaterThan(completedAt);
-    expect(completedAt).toBeGreaterThan(-1);
-  });
 });

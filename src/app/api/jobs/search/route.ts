@@ -194,7 +194,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   return Promise.resolve({ ...local, source: "memory" as const });
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null; note?: string }> }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -232,6 +232,35 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       return (await pending) as Awaited<T>;
     } finally {
       dbTiming.dbMs += stop();
+    }
+  };
+  /**
+   * A db read that names itself (28 Dec 2026).
+   *
+   * `db` is one number over three `jobs` reads on a signed-in page (measured: 1,429-1,843 ms, 70-78% of the handler), and
+   * its desc can only say how many there were and what shape the last one took. It cannot say which of them carries the
+   * seconds - and until that is known, "collapse to one read" and "make the second one cheaper" are guesses about
+   * different halves of the same number. Each call records its own duration and row count, and the response carries one
+   * mark per stage beside `db`.
+   */
+  const withDbStage = async <T,>(
+    label: string,
+    pending: Promise<T>,
+    rowsOf: (value: T) => number | null = () => null,
+  ): Promise<Awaited<T>> => {
+    const stop = startTiming();
+    let rows: number | null = null;
+    try {
+      const value = (await pending) as Awaited<T>;
+      try {
+        rows = rowsOf(value);
+      } catch {
+        rows = null;
+      }
+      return value;
+    } finally {
+      if (dbTiming.dbStages === undefined) dbTiming.dbStages = [];
+      dbTiming.dbStages.push({ label, ms: stop(), rows });
     }
   };
   const tStart = Date.now();
@@ -1958,6 +1987,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         return withResponseDeadline<any>(() => Promise.resolve(withSignal as any), left, () => deadlineError());
       };
 
+      // One aggregated stage for the eligibility window branch (30 Dec 2026). This is the common page-1 shape for a
+      // country or location filter, and until now it was the one page-1 read with no named stage at all: `db` named
+      // only its own read count, so a slow windowed page could not say whether the seconds sat in the first window or
+      // the fifth. One mark for the whole scan rather than one per window: fifteen marks in a header is a header
+      // nobody reads.
+      const windowStageStop = startTiming();
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
         if (budgetExpired()) {
           // Rows already accumulated are a real page of the reader's own filter, cut short by the budget. Answering 503
@@ -2218,6 +2253,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         }
       }
 
+      // What the scan cost and what it took: `rows` is what the page kept, `batches` how many windows it took to fill
+      // it. The same `db` total means different things at one window and at five.
+      if (dbTiming.dbStages === undefined) dbTiming.dbStages = [];
+      dbTiming.dbStages.push({
+        label: "dbwindow",
+        ms: windowStageStop(),
+        rows: accumulatedEligible.length,
+        note: `batches ${windowCount}`,
+      });
+
       if (accumulatedEligible.length > pageSize) {
         hasNextPage = true;
         rows = accumulatedEligible.slice(0, pageSize);
@@ -2279,10 +2324,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // reported `db;dur=0` with no read count at all - a page that had just read 25 rows from the database claiming
         // the database cost nothing. Measured live on 28b40356, guest, page 1: `db;dur=0` with no `reads` desc.
         if (!idFirstPage) return withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter));
-        const idResult = await withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter));
+        const idResult = await withDbStage(
+          "dbid",
+          buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter),
+          (r: any) => (Array.isArray(r?.data) ? r.data.length : null),
+        );
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
-        const rowResult = await withDbTiming(buildSearchQuery(null, null, 0, ids.length, undefined, undefined, undefined, 0, true).in("id", ids));
+        const rowResult = await withDbStage(
+          "dbhydrate",
+          buildSearchQuery(null, null, 0, ids.length, undefined, undefined, undefined, 0, true).in("id", ids),
+          (r: any) => (Array.isArray(r?.data) ? r.data.length : null),
+        );
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
@@ -3049,7 +3102,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
       try {
         const memberCols = `id, company_id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}${needsSkillsForExclusion ? ", skills" : ""}`;
-        const { data: mData, error: mErr } = await withDbTiming(buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols));
+        const { data: mData, error: mErr } = await withDbStage(
+          "dbmember",
+          buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols),
+          (r: any) => (Array.isArray(r?.data) ? r.data.length : null),
+        );
         if (!mErr && Array.isArray(mData)) {
           const raw = ((mData as any[]).slice(0, MAX_MEMBERS))
             .filter((r) => !needsSkillsForExclusion || !excludesSkill(r));
@@ -3863,7 +3920,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null; note?: string }> } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // The handler's own wall time (28 Dec 2026). This span used to be called `serialized`, and it never measured
   // serialization: it starts here, before the handler is invoked, and stops when the handler's response exists - so it
   // brackets the whole handler and contains `db` and `rowscache` rather than sitting beside them. Measured live on
@@ -3923,6 +3980,14 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // what" - the question this whole investigation started from - and the shape was already computed here; it was only
   // being written to a log line. `reads 2 hydrate-by-id` says both things in one mark.
   appendServerTiming(res, "db", timing.dbMs, [dbReadCountDesc(timing.dbQueries), timing.shape].filter(Boolean).join(" ") || undefined);
+  // One mark per named stage, beside the `db` total it is part of (28 Dec 2026). `db` cannot say which of three `jobs`
+  // reads carries the seconds; these can, and each carries its row count so a cheap read and an empty one are told apart.
+  for (const stage of timing.dbStages ?? []) {
+    // `rows` and an optional note travel together in the desc: a window scan says `rows 25 batches 3`, so a page that
+    // filled from one window and a page that took five read differently on the same total.
+    const desc = [stage.rows === null ? null : `rows ${stage.rows}`, stage.note ?? null].filter(Boolean).join(" ");
+    appendServerTiming(res, stage.label, Math.round(stage.ms), desc || undefined);
+  }
   // One mark per PostgREST call, in call order: `net1;dur=...` is the first call's whole span - DNS, TLS, the request
   // and the response - and the difference from `db` is the part Postgres cannot see. Gated on the same header the
   // recommended route uses (`x-cm-timing: full`), so an ordinary reader's header is unchanged and a measuring client

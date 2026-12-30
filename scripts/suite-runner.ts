@@ -139,6 +139,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-board-verify-india.ts", command: "npx tsx scripts/test-board-verify-india.ts", classification: "offline" },
   { name: "scripts/test-jobs-closed-at.ts", command: "npx tsx scripts/test-jobs-closed-at.ts", classification: "offline" },
   { name: "scripts/test-ingest-visit-order-wiring.ts", command: "npx tsx scripts/test-ingest-visit-order-wiring.ts", classification: "offline" },
+  { name: "scripts/test-python-night-profile-follows-fire.ts", command: "npx tsx scripts/test-python-night-profile-follows-fire.ts", classification: "offline" },
   { name: "scripts/test-ingest-body-derived-visits.ts", command: "npx tsx scripts/test-ingest-body-derived-visits.ts", classification: "offline" },
   { name: "scripts/test-ingest-run-start-row-wiring.ts", command: "npx tsx scripts/test-ingest-run-start-row-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-completed-boards.ts", command: "npx tsx scripts/test-ingest-completed-boards.ts", classification: "offline" },
@@ -483,6 +484,10 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-pricing-addon-checkout.ts", command: "npx tsx scripts/test-pricing-addon-checkout.ts", classification: "offline" },
   { name: "scripts/test-pricing-plan-checkout.ts", command: "npx tsx scripts/test-pricing-plan-checkout.ts", classification: "offline" },
   { name: "scripts/test-suite-shards.ts", command: "npx tsx scripts/test-suite-shards.ts", classification: "offline" },
+  // The tail-cursor mint guard (30 Dec 2026): every `signFeedTailCursor` call site must carry the names it served.
+  // Registered here so `npm run test:suite` runs it - a suite that only exists in package.json runs nowhere, and a
+  // local pass proves the detector works, not that anything invokes it.
+  { name: "scripts/test-feed-cursor-mints.ts", command: "npx tsx scripts/test-feed-cursor-mints.ts", classification: "offline" },
   { name: "scripts/test-careerspage-adapter.ts", command: "npx tsx scripts/test-careerspage-adapter.ts", classification: "offline" },
 
   // Triage of the 37 script suites that nothing ran (17 Dec 2026). Each one was executed offline

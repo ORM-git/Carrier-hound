@@ -57,7 +57,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 1
+          # The pull request's own head, not the base branch (30 Dec 2026). The action computes a hash for every
+          # changed file with `git hash-object` before it does anything else, so a checkout of the base branch made
+          # every file the PR adds absent and the job died at 1s with `fatal: could not open ... No such file or
+          # directory` - reported on the card as "error after 0s" with no output, which read as a refusal and was
+          # an outage. `issue_comment` carries no `github.event.pull_request`, so the ref comes from the issue
+          # number; a dispatched run keeps the default branch.
+          ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', github.event.issue.number) || (github.event_name == 'pull_request_review_comment' && format('refs/pull/{0}/head', github.event.pull_request.number) || '') }}
+          fetch-depth: 0
+
+      # Printed before any work, so a checkout that resolved the wrong ref can never again read as "error after 0s"
+      # with nothing in the log. If this line shows the base branch, the ref expression above is wrong.
+      - name: Show the ref this job resolved
+        run: |
+          echo "event=${{ github.event_name }} issue=${{ github.event.issue.number }} pr=${{ github.event.pull_request.number }}"
+          echo "checkout ref=${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', github.event.issue.number) || 'default' }}"
+          git rev-parse HEAD
+          git log -1 --format='%h %s'
 
       # Pinned to the commit behind v1.0.296 rather than the moving v1 tag: this job
       # holds a write token and the long-lived OAuth token, so a retag must not

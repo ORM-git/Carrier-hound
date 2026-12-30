@@ -25,6 +25,7 @@
     "test:autorenew-agreed",
     "test:db-rls",
     "test:deadlock-retry-postgres",
+    "test:feed-cursors",
     "test:filters",
     "test:identity",
     "test:landing",

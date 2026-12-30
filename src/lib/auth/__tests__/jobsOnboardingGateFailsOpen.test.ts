@@ -113,17 +113,19 @@ beforeEach(() => {
 });
 
 /** A signed-in request. The sb-*-auth-token cookie is what the gate looks for. */
-const signedInRequest = (path = "/jobs", opts: { category?: boolean } = {}) => {
+const signedInRequest = (path = "/jobs", opts: { category?: boolean; done?: boolean } = {}) => {
   const request = new NextRequest("http://localhost:3000" + path, { headers: {} });
   request.cookies.set("sb-testref-auth-token", "session");
   request.cookies.set("sb-access-token", "tok-reader");
   // A category is present only when a cell asks for one (29 Dec 2026): the completed-account cells here are about the
   // onboarding read answering, not about the category step, so they hold the category still as picked.
   if (opts.category) request.cookies.set("cm_demo_category", "engineering");
+  // A cookie the gate no longer writes or reads (30 Dec 2026). Cells set it to prove a stale one changes nothing.
+  if (opts.done) request.cookies.set("cm_onb_done", "1");
   return request;
 };
 
-const run = async (path = "/jobs", opts: { category?: boolean } = {}) => {
+const run = async (path = "/jobs", opts: { category?: boolean; done?: boolean } = {}) => {
   const { middleware } = await import("@/middleware");
   return middleware(signedInRequest(path, opts));
 };
@@ -136,11 +138,40 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
     expect(res.status).toBeLessThan(300);
   });
 
-  it("does not cache a positive answer when the read failed", async () => {
+  // The claim this change makes is not "the gate now answers X". It is "the gate no longer reads cm_onb_done", and the
+  // way to hold that is a differential: the same request twice, once carrying a stale cookie and once without, with the
+  // two answers asserted identical - status, destination, and the demo-window marker. A cell that names one destination
+  // has to be re-checked every time the gate's destination changes; this one cannot be wrong about it.
+  //
+  // The state is the one where the cookie used to change the answer: an account whose onboarding read says "unfinished",
+  // with no category in the browser. On the base, the cookie short-circuited the read and served the page while the same
+  // request without it went to the category step - which is what reds there and what this cell proves is gone.
+  it("a stale cm_onb_done=1 changes nothing about the answer", async () => {
+    db.mode = "empty";
+    const withCookie = await run("/jobs", { done: true });
+    const withoutCookie = await run("/jobs", { done: false });
+    const answer = (res: Response) => ({
+      status: res.status,
+      location: res.headers.get("location"),
+      demoWindow: (res.headers.get("set-cookie") || "").includes("cm_demo_window=1"),
+    });
+    expect(answer(withCookie)).toEqual(answer(withoutCookie));
+  });
+
+  it("a finished account still reaches the feed, cookie or no cookie", async () => {
+    db.mode = "completed";
+    const res = await run("/jobs", { category: true, done: true });
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+  });
+
+  // The gate no longer caches its answer in a cookie (30 Dec 2026), so a stale one from before the change must not
+  // stand in for a read that failed: the request carries cm_onb_done=1 and the failed read still serves the page.
+  it("fails open on a request carrying a stale cm_onb_done=1", async () => {
     db.mode = "error";
-    const res = await run();
-    const set = res.headers.get("set-cookie") || "";
-    expect(set).not.toContain("cm_onb_done=1");
+    const res = await run("/jobs", { done: true });
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
   });
 
   // The positive control: without this, the two tests above would pass on a gate that never redirects
