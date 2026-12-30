@@ -3060,6 +3060,11 @@ async function getHandler(
         inFlight: strictPoolInFlight,
         waitUntil: cfCtx?.waitUntil ? cfCtx.waitUntil.bind(cfCtx) : null,
         write: (rows) => writeEdgePayload(poolCacheKeyRequest, rows, POOL_CACHE_TTL_SECONDS),
+      }).then((landed) => {
+        // The one production record of whether a slow cold read filled the key it missed (30 Dec 2026). Without it the
+        // question "what share of a bad window's pool reads are non-ok" is answerable only inside a test, which is the
+        // window that never needs the answer. One line per scheduled late write, on a path that already wrote.
+        log.info("Late pool cache write settled", { landed });
       });
     }
     // Owner, 16 Dec: a row that carries stored scoring inputs is scored from them and never from its text; a row that
