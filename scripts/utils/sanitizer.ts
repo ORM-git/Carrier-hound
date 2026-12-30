@@ -2161,6 +2161,66 @@ function detectCategoryInner(title: string = '', tags: string[] = []): string {
     }
   }
 
+  // 30 Dec 2026: German titles, the largest single non-English group, mapped LAST - after every specific
+  // discipline branch and immediately before the `other` fallback - so a title that already has a discipline answer
+  // keeps it. It ran before them at first and that cost one collision per English discipline word that also appears
+  // in a German compound: `Sicherheitsingenieur` is devops and the German list made it engineering. Guarding that one
+  // word would leave the next one; running last is the same principle as the AI branch, applied once.
+  //
+  // The population it serves: German is the largest single non-English group in `other` - 6,879 rows carrying German
+  // gender notation and 9,515 carrying a German role word, against French 4,418 and Spanish/Portuguese 1,672. A 200-row
+  // German sample, keyed by id and hand-read before this rule existed, judged 157 of them placeable in a category the
+  // frozen list already has (healthcare 61, construction-trades 35, logistics 13).
+  //
+  // The rule is a closed list of German role nouns mapped to existing categories, matched on the title with the
+  // gender notation removed. Deliberately excluded, and the exclusions are the design:
+  //   - Leiter, Leitung, Manager, Berater, Consultant on their own - the German form of the ambiguous-manager tail,
+  //     which needs the description rather than the title;
+  //   - Sachbearbeiter, Mitarbeiter, Kaufmann without a domain word - office admin and generic staff, which stay
+  //     `other`;
+  //   - KI (AI) - left to the AI branch, which now requires a real signal rather than the token;
+  //   - Auszubildende, Werkstudent, Praktikant on their own - the noun that follows decides, and where it does not,
+  //     the row stays `other`.
+  // Compounds carry the domain in the prefix (Pflegefachkraft, Softwareentwickler, Kälteanlagenbauer), so the nouns
+  // below are matched as stems rather than as whole words.
+  const germanTitle = titleOnly.replace(/\(?\b[mwfdx]\s*\/\s*[mwfdx](?:\s*\/\s*[mwfdx]+)?\b\)?/gi, ' ').replace(/\*in\b|:in\b|\/-in\b/gi, ' ');
+  const GERMAN_ROLE_RULES: Array<[RegExp, string]> = [
+    [/pflegefach|pflegehilf|altenpflege|krankenpfleg|pflegepädagog|hebamme|oberärzt|oberarzt|facharzt|fachärzt|\bärzt|medizinisch|\bmfa\b|\bmta\b|\bmt-l\b|\bmtla\b|pharmazeut|zahntechniker|hörakustik|augenoptiker|logopäd|rettungssanitäter|wundmanager|laborhelfer|anästhesie/i, 'healthcare'],
+    [/elektriker|elektroniker|mechatroniker|anlagenmechaniker|zerspanungsmechaniker|industriemechaniker|servicetechniker|servicemonteur|betriebstechniker|haustechniker|kälteanlagenbauer|lackierer|gießereimechaniker|monteur|handwerker|automatiker/i, 'construction-trades'],
+    [/lagerlogistik|lagerist|lagermitarbeiter|fachlagerist|spedition|berufskraftfahrer|transportdienst|logistik/i, 'logistics'],
+    [/buchhalter|anlagenbuchhaltung|steuerberater|kaufmann für versicherungen/i, 'finance'],
+    [/verkäufer|verkaufsberater|vertriebsmitarbeiter|autoverkäufer|außendienstmitarbeiter/i, 'sales'],
+    [/erzieher|heilerziehungspfleger|pädagogisch|nachhilfe|schulsekretär/i, 'education'],
+    [/personalmanagement|personalentwicklung/i, 'hr'],
+    [/entwickler|ingenieur|fachinformatiker|systemintegration|solution-architekt|lösungsarchitekt|systemarchitekt/i, 'engineering'],
+    [/kundenbetreuer|kundendienstberater|serviceberater|kundenberater|anwendungsberater/i, 'customer-support'],
+    [/filialleiter|kosmetiker/i, 'retail'],
+    [/rezeption/i, 'hospitality'],
+    [/rechtsanwält/i, 'legal'],
+  ];
+  // A taster placement names no role: "Schnupperpraktikum Industriemechaniker" is a week of looking, and mapping it on
+  // the trade noun is the one over-reach the 200-row German sample caught.
+  const germanTaster = /schnupperpraktik/i.test(germanTitle);
+  // The language gate (30 Dec 2026): a closed list of foreign stems collides with English the first time it holds a
+  // word both languages use. It did - `solution architect` sat in this list with no gate and moved an English devops
+  // row to engineering. Without a gate every future entry needs a hand check against English, and that is the review
+  // that gets skipped. With one, a bad entry can only misfire on titles that already look German.
+  const germanSignal =
+    /[äöüß]/i.test(titleOnly) ||
+    /\b[mwfdx]\s*\/\s*[mwfdx]/i.test(titleOnly) ||
+    /\b(für|und|mit|bei|im|der|die|das|zum|zur|von)\b/i.test(titleOnly) ||
+    // A spelling that exists only in German. This is what the umlaut/notation test misses: "Pflegefachkraft",
+    // "Buchhalter", "Servicetechniker" and "Kfz-Mechatroniker" carry none of the three signals above, and gating them
+    // out cost 27 of the 128 recovered rows. None of these spellings is an English word, so they cannot collide the
+    // way `solution architect` did.
+    /\b(\w*(fachkraft|mitarbeiter|sachbearbeiter|werkstudent|ausbildung|auszubildende\w*|pflege\w*|pflegefach\w*|techniker\w*|mechaniker\w*|meister\w*|verkäufer\w*|buchhalter\w*|entwickler\w*|kaufmann|monteur\w*|erzieher\w*|hebamme|\w*arzt|\w*ärztin|praktik\w*|berater\w*|leiter\w*|ingenieur\w*))\b/i.test(
+      titleOnly
+    );
+  if (germanSignal && !germanTaster) {
+    for (const [pattern, category] of GERMAN_ROLE_RULES) {
+      if (pattern.test(germanTitle)) return category;
+    }
+  }
   // Neutral fallback: unmatched titles are 'other', never 'engineering'.
   return 'other';
 }
