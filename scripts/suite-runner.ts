@@ -347,6 +347,10 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-matview-staleness.ts", command: "npx tsx scripts/test-matview-staleness.ts", classification: "offline" },
   { name: "scripts/test-funnel-events.ts", command: "npx tsx scripts/test-funnel-events.ts", classification: "offline" },
   { name: "scripts/test-redundant-index-cleanup.ts", command: "npx tsx scripts/test-redundant-index-cleanup.ts", classification: "offline" },
+  // A package.json script removed without anyone noticing is the defect this reads for (#4205 dropped
+  // test:autorenew-agreed inside a stack and CI stayed green). Pinned to the export shard on purpose: a card whose diff
+  // is only package.json sets the `config` flag, and the export shard is the only script shard such a card runs.
+  { name: "scripts/test-npm-script-names.ts", command: "npx tsx scripts/test-npm-script-names.ts", classification: "offline", needs: ["export"] },
   { name: "scripts/test-data-classification.ts", command: "npx tsx scripts/test-data-classification.ts", classification: "offline" },
   { name: "scripts/test-autocomplete-policy.ts", command: "npx tsx scripts/test-autocomplete-policy.ts", classification: "offline" },
   { name: "scripts/test-error-budget.ts", command: "npx tsx scripts/test-error-budget.ts", classification: "offline" },
@@ -599,6 +603,10 @@ export const EXPORT_READING_SUITES: ReadonlySet<string> = new Set([
   // scripts/test-suite-runner-shard-needs.ts cannot tell an exercised read from an unexercised one, and declaring is
   // cheaper than an allowlist that has to be maintained.
   "scripts/test-prompt5-base.cjs",
+  // Does not read out/. Declared anyway, and for the same reason the entry above is: the scan cannot tell which shard a
+  // suite must land in, and this one must land where a package.json-only diff runs - a removed npm script is invisible
+  // to every other shard, and a package.json diff sets only the `config` flag.
+  "scripts/test-npm-script-names.ts",
 ]);
 
 /**
