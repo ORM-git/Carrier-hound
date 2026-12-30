@@ -158,7 +158,54 @@ export function describeCycleGap(cycle: SafetyCycle, expectedShards: number): st
   return parts.length > 0 ? parts.join("; ") : "all shards reported";
 }
 
-/** A cycle is complete when every expected shard reported, and every one of them succeeded. */
+/** The newest cycle that reported every expected shard, whatever those statuses were, or null when no cycle in the
+ *  runs covered them all. The decline log names it, so "no complete cycle" can be told apart from "the rotation
+ *  stopped reporting shards" - two states that read identically in the reason otherwise. */
+export function newestFullyReportedCycle(
+  cycles: readonly SafetyCycle[],
+  expectedShards: number
+): SafetyCycle | null {
+  return (
+    cycles.find((c) => {
+      for (let shard = 0; shard < expectedShards; shard++) if (!c.shards.get(shard)) return false;
+      return true;
+    }) ?? null
+  );
+}
+
+/** How a cycle's shards reported, as "12 'warning'" or "11 'success', 1 'failed'". The statuses are the fact a reader
+ *  needs before deciding the gate is wrong rather than the rotation. */
+export function statusesOf(cycle: SafetyCycle): string {
+  const counts = new Map<string, number>();
+  for (const row of cycle.shards.values()) {
+    const key = typeof row?.status === "string" && row.status.length > 0 ? row.status : "<no status>";
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([k, n]) => `${n} '${k}'`).join(", ");
+}
+
+/** A cycle's age in hours, to one decimal, for a log line. */
+export function hoursAgo(cycle: SafetyCycle, nowMs: number): string {
+  if (cycle.finishedAt === null) return "at an unknown time";
+  return `${((nowMs - cycle.finishedAt) / 3_600_000).toFixed(1)}h ago`;
+}
+
+/** A cycle is complete when every expected shard reported, and every one of them succeeded.
+ *
+ *  THE EXACT-STRING TEST IS DELIBERATE. Do not relax it to accept 'warning'.
+ *
+ *  sourceHealth.ts treats 'warning' as a finished shard (see isCompletedCycle, ~line 332, and the comment at ~575),
+ *  because scripts/ingest.ts writes 'warning' for a shard that ingested its rows but hit a non-fatal warning, a
+ *  degraded feature or one blocked board. That definition is right for health reporting and wrong here: this check is
+ *  the brake in front of the unseen-expiry rule, which closes rows not seen on their board for over seven days.
+ *  Accepting 'warning' would switch that rule on across the whole corpus at once - measured 2026-12-30: 8,721 active
+ *  rows unseen for more than seven days, 8,329 of them under non-legacy sources. That is a data change with a number
+ *  attached, and it is the owner's decision, not a typo to fix. The two definitions differ on purpose.
+ *
+ *  What strictness costs, which is why the decline log names the near miss: on 2026-12-30 all fifty runs this check
+ *  reads carried 'warning' and none carried 'success', so no cycle qualified, while the newest cycle that reported
+ *  all twelve shards had finished 17.2h earlier (52253682893-1). A gate that reads too strictly is a brake; a gate
+ *  that reads correctly is a decision. */
 export function isCompleteCycle(cycle: SafetyCycle, expectedShards: number): boolean {
   for (let shard = 0; shard < expectedShards; shard++) {
     const row = cycle.shards.get(shard);
@@ -212,6 +259,7 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
   // newest cycle that did report every shard, and blocks only when there is no such cycle, or when the newest one is
   // older than the window - a pipeline that has stopped finishing rotations, not a cycle in flight.
   const expectedShards = params.expectedShards ?? 6;
+  const nowMs = params.nowMs ?? Date.now();
   if (!params.runs || params.runs.length === 0) {
     return { allowed: false, reason: "Incomplete run: no ingest_runs recorded for cycle." };
   }
@@ -239,14 +287,17 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
       failed && failed.cycleId !== newest.cycleId
         ? `; newest with a non-success shard ${failed.cycleId}: ${describeCycleGap(failed, expectedShards)}`
         : "";
+    const fullyReported = newestFullyReportedCycle(cycles, expectedShards);
+    const fullyReportedNote = fullyReported
+      ? `; newest cycle that reported every shard ${fullyReported.cycleId}, finished ${hoursAgo(fullyReported, nowMs)} (${statusesOf(fullyReported)})`
+      : `; no cycle reported all ${expectedShards} shards`;
     return {
       allowed: false,
-      reason: `No complete cycle: none of the ${cycles.length} cycle(s) read reported all ${expectedShards} shards successfully (newest ${newest.cycleId}: ${describeCycleGap(newest, expectedShards)}${failedNote}).`,
+      reason: `No complete cycle: none of the ${cycles.length} cycle(s) read reported all ${expectedShards} shards successfully (newest ${newest.cycleId}: ${describeCycleGap(newest, expectedShards)}${failedNote}${fullyReportedNote}).`,
     };
   }
 
   const maxAgeHours = params.maxCycleAgeHours ?? SAFETY_CYCLE_MAX_AGE_HOURS;
-  const nowMs = params.nowMs ?? Date.now();
   const ageHours = complete.finishedAt === null ? null : (nowMs - complete.finishedAt) / 3_600_000;
   if (ageHours !== null && ageHours > maxAgeHours) {
     return {
