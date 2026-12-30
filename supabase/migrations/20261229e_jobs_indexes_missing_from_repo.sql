@@ -94,51 +94,7 @@
 -- ways nobody asked for; the disagreement itself is a separate question for whoever owns expiry.
 --
 
--- =====================================================================================
--- POSTFLIGHT. Not a build, not a lock: a catalogue read that fails the apply if any of the 24 did not land.
--- =====================================================================================
-DO $$
-DECLARE missing text;
-BEGIN
-  SELECT string_agg(x.n, ', ')
-    INTO missing
-    FROM (VALUES
-    ('idx_jobs_active_cat_srctype_id'),
-    ('idx_jobs_active_category_posted_at'),
-    ('idx_jobs_active_country_id'),
-    ('idx_jobs_active_remote_posted'),
-    ('idx_jobs_cat_country_feed'),
-    ('idx_jobs_country_posted_id'),
-    ('idx_jobs_created_at_all'),
-    ('idx_jobs_part_time_active_posted'),
-    ('idx_jobs_source_id_source_job_id_uniq_all'),
-    ('idx_jobs_source_job_id'),
-    ('idx_jobs_title_trgm_active'),
-    ('jobs_active_category_feed_idx'),
-    ('jobs_active_country_jobtype_lower_idx'),
-    ('jobs_active_country_jobtype_posted_idx'),
-    ('jobs_active_country_type_posted_idx'),
-    ('jobs_active_facet_covering_idx'),
-    ('jobs_active_match_covering_idx'),
-    ('jobs_active_section_feed_idx'),
-    ('jobs_active_title_key_category_idx'),
-    ('jobs_expiry_predicate_idx'),
-    ('jobs_feed_covering_idx'),
-    ('jobs_feed_order_idx'),
-    ('jobs_job_function_facets_idx'),
-    ('jobs_type_country_active_idx')
-    ) AS x(n)
-   WHERE NOT EXISTS (
-     SELECT 1
-       FROM pg_class c
-       JOIN pg_namespace ns ON ns.oid = c.relnamespace AND ns.nspname = 'public'
-       JOIN pg_index i ON i.indexrelid = c.oid
-      WHERE c.relname = x.n AND i.indisvalid AND i.indisready
-   );
-  IF missing IS NOT NULL THEN
-    RAISE EXCEPTION 'postflight: these indexes are missing, invalid or not ready after the apply: %. Do not record this migration as applied. A concurrent build that failed leaves an INVALID index under the name it was building; inspect it before dropping anything.', missing;
-  END IF;
-END $$;
+
 
 -- ROLLBACK. Drop each by name, alone and in autocommit - a plain DROP INDEX takes the same SHARE lock a plain
 -- build does, which is the thing this file stopped doing:
@@ -263,3 +219,52 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_job_function_facets_idx ON public.j
 
 -- jobs_type_country_active_idx  |  16 MB (16261120 bytes)  |  indisvalid=True  indisready=True
 CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_type_country_active_idx ON public.jobs USING btree (job_type, country_code) WHERE (status = 'active'::text);
+
+-- =====================================================================================
+-- POSTFLIGHT. Not a build, not a lock: a catalogue read that fails the apply if any of the 24 did not land.
+-- IT BELONGS AT THE END, and it was in the header first: written above the statements, it ran before them and reported
+-- all 24 missing on a build that had created them perfectly well one statement later. A guard that runs in the wrong
+-- place does not fail open, it fails loudly and wrongly - which is how this was found.
+-- =====================================================================================
+DO $$
+DECLARE missing text;
+BEGIN
+  SELECT string_agg(x.n, ', ')
+    INTO missing
+    FROM (VALUES
+    ('idx_jobs_active_cat_srctype_id'),
+    ('idx_jobs_active_category_posted_at'),
+    ('idx_jobs_active_country_id'),
+    ('idx_jobs_active_remote_posted'),
+    ('idx_jobs_cat_country_feed'),
+    ('idx_jobs_country_posted_id'),
+    ('idx_jobs_created_at_all'),
+    ('idx_jobs_part_time_active_posted'),
+    ('idx_jobs_source_id_source_job_id_uniq_all'),
+    ('idx_jobs_source_job_id'),
+    ('idx_jobs_title_trgm_active'),
+    ('jobs_active_category_feed_idx'),
+    ('jobs_active_country_jobtype_lower_idx'),
+    ('jobs_active_country_jobtype_posted_idx'),
+    ('jobs_active_country_type_posted_idx'),
+    ('jobs_active_facet_covering_idx'),
+    ('jobs_active_match_covering_idx'),
+    ('jobs_active_section_feed_idx'),
+    ('jobs_active_title_key_category_idx'),
+    ('jobs_expiry_predicate_idx'),
+    ('jobs_feed_covering_idx'),
+    ('jobs_feed_order_idx'),
+    ('jobs_job_function_facets_idx'),
+    ('jobs_type_country_active_idx')
+    ) AS x(n)
+   WHERE NOT EXISTS (
+     SELECT 1
+       FROM pg_class c
+       JOIN pg_namespace ns ON ns.oid = c.relnamespace AND ns.nspname = 'public'
+       JOIN pg_index i ON i.indexrelid = c.oid
+      WHERE c.relname = x.n AND i.indisvalid AND i.indisready
+   );
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'postflight: these indexes are missing, invalid or not ready after the apply: %. Do not record this migration as applied. A concurrent build that failed leaves an INVALID index under the name it was building; inspect it before dropping anything.', missing;
+  END IF;
+END $$;
