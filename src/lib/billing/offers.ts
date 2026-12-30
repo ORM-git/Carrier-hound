@@ -13,6 +13,7 @@
 // only when it has lapsed and the user has no paid order.
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
+import { AUTORENEW_PLANS } from "@/lib/billing/autorenewPlans";
 
 /** The wheel slice the owner chose. Fixed on the server, never taken from the request. */
 export const OFFER_PERCENT = 40;
@@ -112,7 +113,14 @@ export function toOfferView(row: OfferRow): OfferView {
     expiresAt: row.expires_at,
     serverNow: row.server_now,
     regularPaise: regular,
-    discountedPaise: discountedPaise(regular, row.percent),
+    // The price a wheel buyer is shown is the discounted plan's amount, not the percentage applied to the catalogue
+    // price (owner, 30 Dec 2026: the wheel says "40% off" as a label, and the amounts are 299 / 479 / 1,079). Only a
+    // 40% row is the wheel: any other percent is a different offer and keeps the price its own percent names, so this
+    // view cannot tell a 20% holder they pay 479.
+    discountedPaise:
+      row.percent === OFFER_PERCENT
+        ? AUTORENEW_PLANS[OFFER_PLAN_CODE].discountedAmountPaise
+        : discountedPaise(regular, row.percent),
   };
 }
 

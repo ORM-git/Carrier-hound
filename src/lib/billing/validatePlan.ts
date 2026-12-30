@@ -21,7 +21,17 @@ export async function validateRazorpayPlan(
   planId: string,
   keyId: string,
   keySecret: string,
-  options?: { fetchFn?: typeof fetch; timeoutMs?: number; expected?: AutoRenewPlanSpec }
+  options?: {
+    fetchFn?: typeof fetch;
+    timeoutMs?: number;
+    expected?: AutoRenewPlanSpec;
+    /**
+     * A different cadence to accept for this plan id, when the plan being validated is not the one the spec describes.
+     * The discounted plans bill daily 7 / 30 / 90 while their full-price siblings bill weekly 1 / monthly 1 /
+     * monthly 3, and both are correct for their own plan; amount and currency are still compared against the spec.
+     */
+    accept?: { period?: string; interval?: number };
+  }
 ): Promise<PlanValidationResult> {
   const expected = options?.expected ?? AUTORENEW_PLANS.monthly;
   const trimmedPlanId = planId?.trim();
@@ -93,19 +103,22 @@ export async function validateRazorpayPlan(
       };
     }
 
-    if (period !== expected.period) {
+    const acceptedPeriod = options?.accept?.period ?? expected.period;
+    const acceptedInterval = options?.accept?.interval ?? expected.interval;
+
+    if (period !== acceptedPeriod) {
       return {
         valid: false,
         code: "INVALID_PLAN_PERIOD",
-        error: `Configured Razorpay plan period (${period}) does not match required ${expected.period} period`,
+        error: `Configured Razorpay plan period (${period}) does not match required ${acceptedPeriod} period`,
       };
     }
 
-    if (interval !== expected.interval) {
+    if (interval !== acceptedInterval) {
       return {
         valid: false,
         code: "INVALID_PLAN_INTERVAL",
-        error: `Configured Razorpay plan interval (${interval}) does not match required interval ${expected.interval}`,
+        error: `Configured Razorpay plan interval (${interval}) does not match required interval ${acceptedInterval}`,
       };
     }
 
