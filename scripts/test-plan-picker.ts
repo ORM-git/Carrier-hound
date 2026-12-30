@@ -119,15 +119,16 @@ async function runPlanPickerSuite() {
     "Must render job-listing subtitle"
   );
 
-  // Three plan cards with name, one-time price and duration
-  for (const [name, price, days] of [
-    ["Weekly", "₹499", 7],
-    ["Monthly", "₹799", 30],
-    ["Quarterly", "₹1,799", 90],
+  // Three plan cards with name, price and its renewal line (owner, 30 Dec 2026: all three plans renew, so the card
+  // states the renewal instead of a fixed window - the duration is still the plan's period, named in the sentence).
+  for (const [name, price, renewal] of [
+    ["Weekly", "₹499", "Auto-renews weekly"],
+    ["Monthly", "₹799", "Auto-renews monthly"],
+    ["Quarterly", "₹1,799", "Auto-renews every 3 months"],
   ] as const) {
     assert.ok(serverHtml.includes(name), `${name} plan title must be present`);
     assert.ok(serverHtml.includes(price), `${name} price must be ${price}`);
-    assert.ok(serverHtml.includes(`${days} days access`), `${name} duration must be ${days} days`);
+    assert.ok(serverHtml.includes(renewal), `${name} card must state "${renewal}"`);
   }
   assert.strictEqual((serverHtml.match(/data-plan-card=/g) || []).length, 3, "Exactly 3 plan cards");
 
