@@ -33,7 +33,37 @@ async function readProduction(): Promise<ProductionVersion | null> {
   }
 }
 
+/**
+ * How long it has been since the previous run, printed on every run (30 Dec 2026).
+ *
+ * This check declared a 15-minute cron and GitHub delivered a median of 6.5 hours for a week - 27 runs, worst gap 10.6
+ * hours - and nothing in any run said so, which is how a check that exists to notice production falling behind went
+ * unnoticed itself. The worker now drives it (FALLBACK_WORKFLOWS in workers/ingest-ts-trigger), so the gap should be
+ * half an hour or less; this line is what makes a regression to hours visible in the run rather than in a chart nobody
+ * has. Never fails the run: the drift verdict is the thing that reds.
+ */
+async function reportCadence(): Promise<void> {
+  try {
+    const res = await fetch("https://api.github.com/repos/ORM-git/Carrier-hound/actions/workflows/deploy-drift.yml/runs?per_page=2", {
+      headers: { accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) return;
+    const body = (await res.json()) as { workflow_runs?: Array<{ created_at?: string }> };
+    const previous = body.workflow_runs?.[1]?.created_at;
+    if (!previous) return;
+    const gapMinutes = Math.round((Date.now() - Date.parse(previous)) / 60_000);
+    if (!Number.isFinite(gapMinutes)) return;
+    const line = `previous run was ${gapMinutes} min ago`;
+    // 90 minutes is three of the worker's 30-minute ticks: past that, the clock driving this check has stopped.
+    if (gapMinutes > 90) console.log(`::warning title=Drift check cadence::${line} - the worker should be driving this every 30 minutes`);
+    else console.log(`[drift] ${line}`);
+  } catch {
+    // A cadence line that cannot be read is not a reason to fail the drift check.
+  }
+}
+
 async function main(): Promise<void> {
+  await reportCadence();
   git(["fetch", "--quiet", "--depth=60", REPO_URL, "main"]);
   const mainSha = git(["rev-parse", "FETCH_HEAD"]);
   const mainCommittedAt = git(["log", "-1", "--format=%cI", mainSha]);

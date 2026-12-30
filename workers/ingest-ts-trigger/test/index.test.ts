@@ -302,6 +302,19 @@ describe("coverage", () => {
     expect(Object.keys(ON_GITHUB_SCHEDULER).filter((f) => !known.has(f))).toEqual([]);
   });
 
+  // 30 Dec 2026: the drift check sat on GitHub's scheduler with the reason "a missed fire costs one interval and the
+  // next one covers it". Its own run history says otherwise - 27 runs since 23 Dec, median gap 6.5 hours against a
+  // `*/15` cron, so a missed fire cost up to ten hours of drift coverage. It is the worker's to drive now, and this
+  // cell is what keeps it there: a later tidy-up that moves it back has to delete a failing test rather than edit a
+  // comment nobody reads.
+  it("drives the deploy drift check, because GitHub never delivered its 15-minute cron", () => {
+    const entry = FALLBACK_WORKFLOWS.find((r) => r.workflow === "deploy-drift.yml");
+    expect(entry, "deploy-drift.yml is not on the worker's list").toBeTruthy();
+    expect(entry!.cadenceMinutes, "the cadence must be the cron the file declares").toBe(15);
+    expect(entry!.safety, "a production-vs-main comparison writes nothing").toBe("read");
+    expect("deploy-drift.yml" in ON_GITHUB_SCHEDULER, "it is on both lists or back on GitHub's alone").toBe(false);
+  });
+
   it("does not cover the same workflow twice", () => {
     const seen = new Set<string>();
     for (const r of FALLBACK_WORKFLOWS) {
