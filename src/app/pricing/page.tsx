@@ -17,7 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
-import { mayStartAutoRenewCheckout, needsAutoRenewConsent, usesSubscriptionPath } from "@/lib/billing/autorenewConsent";
+import { mayStartAutoRenewCheckout, usesSubscriptionPath } from "@/lib/billing/autorenewConsent";
 import { phCapture } from "@/lib/analytics/posthog";
 import { cardApplyArrival } from "@/lib/jobs/cardApplyArrival";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
@@ -491,6 +491,7 @@ export default function PricingPage() {
       planCode,
       isAutoRenewEnabled,
       hasOffer: Boolean(offer),
+      hasPromoCode: Boolean(promoCode),
       consent: Boolean(autoRenewConsent[planCode]),
     };
 
@@ -1016,7 +1017,7 @@ export default function PricingPage() {
                   the button, which is what put the button below the fold at 390px and 360px. The list still follows
                   the button, so nothing is removed from the card. lg keeps the old order. */}
               <div className="mt-4 md:mt-4 min-[0px]:order-3 lg:order-[0] lg:mt-3">
-                {usesSubscriptionPath({ isAutoRenewEnabled, hasOffer: Boolean(offer) }) && isBillingEnabled && (
+                {usesSubscriptionPath({ isAutoRenewEnabled, hasOffer: Boolean(offer), hasPromoCode: Boolean(promoCode) }) && isBillingEnabled && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
                       <input
@@ -1045,6 +1046,7 @@ export default function PricingPage() {
                         planCode: plan.id,
                         isAutoRenewEnabled,
                         hasOffer: Boolean(offer),
+                        hasPromoCode: Boolean(promoCode),
                         consent: Boolean(autoRenewConsent[plan.id]),
                       })
                     }

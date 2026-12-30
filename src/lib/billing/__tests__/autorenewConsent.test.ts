@@ -13,8 +13,10 @@ function everyCombination(): AutoRenewCheckoutInput[] {
   for (const planCode of PLANS) {
     for (const isAutoRenewEnabled of [true, false]) {
       for (const hasOffer of [true, false]) {
-        for (const consent of [true, false]) {
-          rows.push({ planCode, isAutoRenewEnabled, hasOffer, consent });
+        for (const hasPromoCode of [true, false]) {
+          for (const consent of [true, false]) {
+            rows.push({ planCode, isAutoRenewEnabled, hasOffer, hasPromoCode, consent });
+          }
         }
       }
     }
@@ -29,17 +31,20 @@ describe("auto-renew consent decision", () => {
     for (const row of everyCombination()) {
       // Consent follows the PATH, not the plan (30 Dec 2026): a reader holding a wheel offer buys a one-time order,
       // so there is no mandate to authorise - and every plan that does take the subscription path is asked.
-      const expected = row.isAutoRenewEnabled && !row.hasOffer;
+      const expected = row.isAutoRenewEnabled && !row.hasOffer && !row.hasPromoCode;
       expect(needsAutoRenewConsent(row), JSON.stringify(row)).toBe(expected);
     }
   });
 
   it("refuses exactly the rows that need the box and have not been given it", () => {
     const refused = everyCombination().filter((row) => !mayStartAutoRenewCheckout(row));
-    expect(refused.map((row) => [row.planCode, row.isAutoRenewEnabled, row.hasOffer, row.consent])).toEqual([
-      ["weekly", true, false, false],
-      ["monthly", true, false, false],
-      ["quarterly", true, false, false],
+    // Exactly the rows that take the subscription path and were not ticked: no offer, no promo code, consent off.
+    expect(
+      refused.map((row) => [row.planCode, row.isAutoRenewEnabled, row.hasOffer, row.hasPromoCode, row.consent])
+    ).toEqual([
+      ["weekly", true, false, false, false],
+      ["monthly", true, false, false, false],
+      ["quarterly", true, false, false, false],
     ]);
   });
 
@@ -61,6 +66,8 @@ describe("auto-renew consent decision", () => {
       expect(mayStartAutoRenewCheckout(row), JSON.stringify(row)).toBe(!usesSubscriptionPath(row) || row.consent);
     }
     // The one-time path stays reachable: an offer holder with the flag on does not become a subscriber.
-    expect(usesSubscriptionPath({ isAutoRenewEnabled: true, hasOffer: true })).toBe(false);
+    expect(usesSubscriptionPath({ isAutoRenewEnabled: true, hasOffer: true, hasPromoCode: false })).toBe(false);
+    // A promo code is a one-time order too, so it takes the box off the same way an offer does.
+    expect(usesSubscriptionPath({ isAutoRenewEnabled: true, hasOffer: false, hasPromoCode: true })).toBe(false);
   });
 });

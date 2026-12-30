@@ -19,6 +19,8 @@ export interface AutoRenewCheckoutInput {
   isAutoRenewEnabled: boolean;
   /** Whether a claimed offer or promo code is pricing this checkout. An offer takes the first period only. */
   hasOffer: boolean;
+  /** Whether a typed promo code is pricing this checkout. A promo code is a one-time order, like the wheel offer. */
+  hasPromoCode: boolean;
   /** Whether the reader has ticked the auto-renew authorisation box. */
   consent: boolean;
 }
@@ -36,8 +38,9 @@ export interface AutoRenewCheckoutInput {
 export function usesSubscriptionPath({
   isAutoRenewEnabled,
   hasOffer,
-}: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer">): boolean {
-  return isAutoRenewEnabled && !hasOffer;
+  hasPromoCode,
+}: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer" | "hasPromoCode">): boolean {
+  return isAutoRenewEnabled && !hasOffer && !hasPromoCode;
 }
 
 /**
@@ -46,7 +49,9 @@ export function usesSubscriptionPath({
  * leave the box behind - but it is its own name because the two questions get asked for different reasons and the
  * next person to widen one should see the other.
  */
-export function needsAutoRenewConsent(input: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer">): boolean {
+export function needsAutoRenewConsent(
+  input: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer" | "hasPromoCode">
+): boolean {
   return usesSubscriptionPath(input);
 }
 
