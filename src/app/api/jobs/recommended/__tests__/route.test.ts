@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import golden from "./fixtures/prepoolGolden.json";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { detectRoleCategory } from "@/lib/jobs/highVolumeEnrichment";
@@ -7026,30 +7027,60 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // can land after the cell that caused it has ended; when `puts` was reassigned per cell, that write appended to the
   // NEXT cell's array and made cells red at heads that changed nothing in their file. Each cell now takes a watermark
   // and reads only what landed after it, so a straggler lands in the same array and no cell can count it.
-  let puts: string[] = [];
-  let since = 0;
+  // Each write carries the tag of the request that caused it, recorded when it is written (30 Dec 2026). A map from
+  // URL to owner cannot do this: cells reuse the same request shape, so the same key is matched by several of them and
+  // a later match would re-stamp the earlier cell's writes as its own.
+  let puts: Array<{ url: string; tag: string }> = [];
+  // Attribution, not a watermark (30 Dec 2026). The watermark was taken when a cell STARTED, so a write from the
+  // previous cell that crossed into this one landed inside its slice and was counted - measured on CI at
+  // `route.test.ts:7569`, `expected 1 to be +0`, on a base that already carried the watermark. A count slice cannot
+  // tell whose write it is looking at; the pool KEY can. The key is matched during the request that will write it, so
+  // the cell that matched it owns every later write under that key, whenever the write lands.
+  //
+  // `currentEpoch` is for the one cell that deliberately starts a second request from a cold cache: it bumps the epoch
+  // where it used to move the watermark.
+  let currentCell = "";
+  let currentEpoch = 0;
+  let cellSeq = 0;
+  const cellTag = () => `${currentCell}#${currentEpoch}`;
+  // The context is the answer to "whose write is this" (30 Dec 2026). A key cannot answer it: cells reuse the same
+  // request shape, so the same pool key is matched by several of them. The async context can: a write scheduled by a
+  // request carries that request's context, so a straggler that lands during the NEXT cell still reports the cell that
+  // caused it. `routeInCell` is how every request in this describe enters that context.
+  const cellAls = new AsyncLocalStorage<{ tag: string }>();
+  const routeInCell = (r: Request) => cellAls.run({ tag: cellTag() }, () => recommendedRoute(r));
   // Scoped to this cell's pool entries. A signed-in request legitimately writes a second entry - the per-reader answers
   // the deadline path scores from - so "this request wrote nothing anywhere" stopped being true, and it was never what
   // these tests are about. What they are about is the POOL cache: no degraded answer is stored there, a hit changes no
   // row, and an empty pool writes no entry.
-  const poolPuts = () => puts.slice(since).filter((u) => u.includes("feedpool"));
+  const ownWrites = (marker: string) => puts.filter((p) => p.url.includes(marker) && p.tag === cellTag()).map((p) => p.url);
+  const poolPuts = () => ownWrites("feedpool");
+  const answerPuts = () => ownWrites("feedanswers");
 
   // Only the cells that need the excluded-skills filter on set it; this keeps a failing cell from leaking it onward.
   afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_KEYS; });
 
   beforeEach(() => {
     store = new Map();
-    // The watermark, not a fresh array: `puts` keeps everything the describe has ever written, so a write scheduled by
-    // the previous cell appends here and is simply not in this cell's slice.
-    since = puts.length;
+    // A fresh cell owns nothing until it matches a key. `puts` is never truncated, so a straggler from an earlier cell
+    // still appends here - it is just attributed to the cell that matched its key, not to whichever cell is running.
+    // A number, not the test name: the name is not guaranteed to be set when the cell's first request runs, and two
+    // cells sharing a tag would share their writes - which is the bug this replaces, wearing a different hat.
+    currentCell = `cell-${++cellSeq}`;
+    currentEpoch = 0;
+    // NOT cleared: the map is the record of who matched which key, and a straggler's key was matched during ITS cell.
+    // Clearing here would hand that key to whichever cell is running when the write lands - the leak, rebuilt.
     (globalThis as any).caches = {
       default: {
         match: async (req: Request) => {
+          // The request that asks for a key owns every write under it. This is what makes a late write attributable:
+          // it happens while the request is running, not when the write lands.
           const hit = store.get(req.url);
           return hit ? hit.clone() : undefined;
         },
         put: async (req: Request, res: Response) => {
-          puts.push(req.url);
+          // The writer's context, not the running cell's: this is the line that keeps a straggler out of the next cell.
+          puts.push({ url: req.url, tag: cellAls.getStore()?.tag ?? cellTag() });
           store.set(req.url, res.clone());
         },
       },
@@ -7119,7 +7150,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       return work;
     };
     try {
-      const first = await recommendedRoute(hedgedReq());
+      const first = await routeInCell(hedgedReq());
       const body = await first.json();
       expect(first.status).toBe(200);
       expect(first.headers.get("x-cm-degraded")).toBeNull();
@@ -7132,7 +7163,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       expect(body.jobs).toHaveLength(5);
       expect(poolPuts()).toHaveLength(1);
       const beforeHit = state.queries.length;
-      const cached = await recommendedRoute(hedgedReq(`${hedgedUrl}&cb=2`));
+      const cached = await routeInCell(hedgedReq(`${hedgedUrl}&cb=2`));
       await vi.advanceTimersByTimeAsync(900);
       expect(cached.status).toBe(200);
       expect(state.queries).toHaveLength(beforeHit);
@@ -7155,7 +7186,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       return work;
     };
     try {
-      const response = await recommendedRoute(hedgedReq());
+      const response = await routeInCell(hedgedReq());
       expect(response.status).toBe(200);
       expect(response.headers.get("x-cm-degraded")).toBe("pool-timeout");
       expect(response.headers.get("x-cm-degraded-source")).toBe("fresh");
@@ -7198,10 +7229,10 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       return work;
     };
     try {
-      const signedIn = await recommendedRoute(new Request(hedgedUrl, { headers: { Authorization: `Bearer ${TOKEN}`, "x-cm-timing": "full" } }));
+      const signedIn = await routeInCell(new Request(hedgedUrl, { headers: { Authorization: `Bearer ${TOKEN}`, "x-cm-timing": "full" } }));
       expect(signedIn.headers.get("x-cm-degraded")).toBe("pool-timeout");
       expect(signedIn.headers.get("Server-Timing")).not.toContain("hedged with strict");
-      const secondPage = await recommendedRoute(hedgedReq(`${hedgedUrl}&page=2`));
+      const secondPage = await routeInCell(hedgedReq(`${hedgedUrl}&page=2`));
       expect(secondPage.headers.get("Server-Timing")).not.toContain("hedged with strict");
       // Five budgeted reads for two requests, and here is what the five are: a strict pool and the plain fallback
       // each (four), plus the posting-body hydrate on the one request that was served rather than degraded (row 334).
@@ -7239,7 +7270,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     };
     try {
       const started = Date.now();
-      const res = await recommendedRoute(hedgedReq());
+      const res = await routeInCell(hedgedReq());
       expect(res.status).toBe(200);
       // Served, not degraded: the hydrate only runs on a page whose pool answered, so this is the branch it is on.
       expect(res.headers.get("x-cm-degraded")).toBeNull();
@@ -7268,7 +7299,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     // The TTL is the whole of this change: 45 seconds meant any quiet minute was a cold read on a shape that straddles
     // the strict cap, and a read that misses the cap stores nothing at all. Pinned as a literal because the number is
     // the decision - a future edit that moves it should have to change this line and say why.
-    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const res = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     expect(res.status).toBe(200);
     const key = [...store.keys()].find((k) => decodeURIComponent(k).includes("feedpool"));
     if (!key) throw new Error(`no feedpool entry was written; writes: ${JSON.stringify(puts)}`);
@@ -7276,7 +7307,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   });
 
   it("a hit serves the same rows in the same order as a miss, without running the pool query", async () => {
-    const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const first = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const firstBody = await first.json();
     expect(first.status).toBe(200);
     // Through a thrown message rather than toBe(1) so that a failure names every write that landed: under shard order a
@@ -7285,7 +7316,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     expect(first.headers.get("Server-Timing")).toContain("poolcache");
 
     const readsOnMiss = state.queries.length;
-    const second = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const second = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const secondBody = await second.json();
     expect(second.status).toBe(200);
     expect(second.headers.get("Server-Timing")).toContain('desc="hit"');
@@ -7303,7 +7334,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // change (a cursor request is the same pool, not a second one) and one for the invariant that makes it safe (the
   // cached read takes no cursor at all, and the cursor-shaped reads run below the write).
   it("two requests that differ only in their cursor fill one pool entry, not two", async () => {
-    const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const first = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const firstBody = await first.json();
     expect(first.status).toBe(200);
     expect(typeof firstBody.nextCursor).toBe("string");
@@ -7311,7 +7342,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
 
     // The same filters, the same page, the same size - only the cursor differs. Before the exclusion this was a full
     // pool miss and a second entry holding the same 1,000 rows (measured live 18 Dec: page 2 1675ms, page 3 2698ms).
-    const second = await recommendedRoute(
+    const second = await routeInCell(
       req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=${encodeURIComponent(firstBody.nextCursor)}`, TOKEN)
     );
     expect(second.status).toBe(200);
@@ -7326,7 +7357,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // request would fill the entry with the rows below its anchor - and the next reader with the same filters would be
   // served that slice as the pool, which is the one failure this cache must never have.
   it("the pool read runs without the cursor, so a cold cursor request fills the whole pool", async () => {
-    const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const first = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const firstBody = await first.json();
     expect(typeof firstBody.nextCursor).toBe("string");
     const pageOneEntry = [...store.keys()].find((k) => decodeURIComponent(k).includes("feedpool"));
@@ -7338,9 +7369,9 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     // moves with the clear: `puts` is never truncated, so this cell's second half counts only what the cursor request
     // writes.
     store.clear();
-    since = puts.length;
+    currentEpoch += 1;
     const before = state.reads.length;
-    const second = await recommendedRoute(
+    const second = await routeInCell(
       req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=${encodeURIComponent(firstBody.nextCursor)}`, TOKEN)
     );
     expect(second.status).toBe(200);
@@ -7380,7 +7411,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     expect(excludedIds.size).toBeGreaterThan(0);
     const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25&excludedSkills=%5B%22TypeScript%22%5D";
 
-    const first = await recommendedRoute(req(url, TOKEN));
+    const first = await routeInCell(req(url, TOKEN));
     const firstBody = await first.json();
     expect(first.status).toBe(200);
     if (poolPuts().length !== 1) throw new Error(`expected the exclusion request to fill the pool cache, got ${poolPuts().length} writes: ${JSON.stringify(poolPuts())}`);
@@ -7388,7 +7419,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     for (const job of firstBody.jobs) expect(excludedIds.has(job.id)).toBe(false);
 
     const readsOnMiss = state.queries.length;
-    const second = await recommendedRoute(req(url, TOKEN));
+    const second = await routeInCell(req(url, TOKEN));
     const secondBody = await second.json();
     expect(second.status).toBe(200);
     expect(second.headers.get("Server-Timing")).toContain('desc="hit"');
@@ -7400,7 +7431,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     for (const job of secondBody.jobs) expect(excludedIds.has(job.id)).toBe(false);
 
     // And the exclusion did something: without it the same reader is served at least one row the filtered answer drops.
-    const baseline = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const baseline = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const baselineIds = ((await baseline.json()).jobs || []).map((j: any) => j.id);
     expect(baselineIds.some((id: string) => excludedIds.has(id))).toBe(true);
   }, 30000);
@@ -7444,7 +7475,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     try {
       const schedulesBefore = lateWriteStats.schedules;
       const distinctReadsBefore = lateWriteStats.distinctReads;
-      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+      const res = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       const body = await res.json();
       expect(body.degraded).toBe("deadline-fallback");
       // The counters are waited for, not sampled. The scheduling site is only reached once the abandoned handler
@@ -7507,7 +7538,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     state.tables.jobs = [];
     state.tables.jobs_public = [];
     try {
-      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+      const res = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       await res.json();
       expect(poolPuts().length).toBe(0);
     } finally {
@@ -7523,7 +7554,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     // does prove are the empty-pool length check below and the hit path above.
     state.failWhen = (table: string) => table === "jobs" || table === "jobs_public";
     try {
-      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+      const res = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       await res.json();
       expect(poolPuts().length).toBe(0);
     } finally {
@@ -7557,7 +7588,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       },
     };
     try {
-      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+      const res = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       await res.json();
       expect(poolPuts().length).toBe(0);
     } finally {
@@ -7569,8 +7600,8 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   it("the answers cache is written only when the request had answers, and never holds a page", async () => {
     // No answers on record: nothing to cache, so the deadline path has nothing to read and no entry appears.
     state.tables.user_preferences = state.tables.user_preferences.filter((r: any) => r.user_id !== USER_ID);
-    await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
-    expect(puts.slice(since).filter((u) => u.includes("feedanswers"))).toHaveLength(0);
+    await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    expect(answerPuts()).toHaveLength(0);
 
     // With answers: the entry carries the answers and nothing else - the explicit form of the invariant. The answers
     // cache may never hold a served page, so a degraded ANSWER cannot reach a later request through it.
@@ -7578,10 +7609,10 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       user_id: USER_ID, roles: ["Frontend Developer"], experience_level: "senior", remote_preference: "remote",
       locations: ["Worldwide / Remote"], employment_types: ["full-time"], categories: [], onboarding_completed: true,
     }];
-    await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
-    const answerPuts = puts.slice(since).filter((u) => u.includes("feedanswers"));
-    expect(answerPuts.length).toBeGreaterThan(0);
-    const stored = JSON.parse(await (await store.get(answerPuts[0])!).text());
+    await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const answerPutsWritten = answerPuts();
+    expect(answerPutsWritten.length).toBeGreaterThan(0);
+    const stored = JSON.parse(await (await store.get(answerPutsWritten[0])!).text());
     expect(Array.isArray(stored)).toBe(false);
     expect(stored.jobs).toBeUndefined();
   });
@@ -7607,7 +7638,7 @@ it("the prepool group reads the resume profile once, not twice", async () => {
   state.tables.onboarding_resume_uploads = [{ user_id: "u_free_answers", storage_path: p }];
   state.tables.onboarding_resume_profiles = [{ user_id: "u_free_answers", parse_status: "parsed", source_storage_path: p, profile: { jobTitles: ["Data Analyst"], skills: ["SQL", "Python"], preferredRoles: [], education: [], yearsOfExperience: 0, location: "India" } }];
   resumeCalls.count = 0;
-  const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+  const res = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
   expect(res.status).toBe(200);
   expect(resumeCalls.count).toBe(1);
   delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
@@ -7623,7 +7654,7 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
     state.tables.jobs = frozen;
     state.tables.jobs_public = frozen;
 
-    const off = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+    const off = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
     expect(off.status).toBe(200);
     const offText = await off.text();
     if (!process.env.PREPOOL_GOLDEN_WRITE) expect(offText).toBe(golden.step2Off);
@@ -7632,7 +7663,7 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
     const p = "u_free_answers/onboarding/current.pdf";
     state.tables.onboarding_resume_uploads = [{ user_id: "u_free_answers", storage_path: p }];
     state.tables.onboarding_resume_profiles = [{ user_id: "u_free_answers", parse_status: "parsed", source_storage_path: p, profile: { jobTitles: ["Data Analyst"], skills: ["SQL", "Python"], preferredRoles: [], education: [], yearsOfExperience: 0, location: "India" } }];
-    const on = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+    const on = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
     expect(on.status).toBe(200);
     // The resume still reaches scoring: the answers hash inside scoreRevision is what separates the two goldens.
     const onText = await on.text();
