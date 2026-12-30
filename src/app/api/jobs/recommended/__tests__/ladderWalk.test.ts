@@ -673,8 +673,20 @@ describe("a rung keeps its walk until its own read runs dry", () => {
     const page = await onePage("&location=India&category=writing", largest, 25);
     expect(page.ids).toEqual(held.slice(0, 25).map((r: any) => r.id));
     expect(page.hasNextPage).toBe(true);
-    // The page after it is minted from this one: the same position and served names, and the held rows that are left.
-    expect(parseFeedTailCursor(page.nextCursor!)).toMatchObject({ ...position, served, held: held.slice(25).map((r: any) => servedKey(r.id)) });
+    // The page after it is minted from this one: the same position and the held rows that are left.
+    expect(parseFeedTailCursor(page.nextCursor!)).toMatchObject({ ...position, held: held.slice(25).map((r: any) => servedKey(r.id)) });
+    // The served names are NOT `served` unchanged: the cursor is handed 400 names, the page serves 25 more, the union is
+    // 425, and the cap keeps the NEWEST 400 - so the 25 oldest of the input drop out and the page's 25 stay. Asserted on
+    // the data, three ways, rather than by calling `servedNames`: that function is the line this card changes, and an
+    // expectation computed with it would move with a revert and prove nothing. Revert `slice(-MAX)` to `slice(0, MAX)`
+    // and the first assertion below fails, because the names this page just served stop riding the cursor - which is the
+    // property the card exists for (30 Dec 2026; the cell was green at ae8adf90 and red at 7dabd79e).
+    const mintedServed = parseFeedTailCursor(page.nextCursor!)!.served ?? [];
+    for (const id of held.slice(0, 25).map((r: any) => r.id))
+      expect(mintedServed, "a name this page just served does not ride the cursor").toContain(servedKey(id));
+    for (const name of served.slice(0, 25))
+      expect(mintedServed, "the oldest of the input survived the cap, which is the rule this card replaces").not.toContain(name);
+    expect(mintedServed).toHaveLength(FEED_TAIL_SERVED_MAX);
     const refused = await onePage("&location=India&category=writing", `${largest.slice(0, -1)}${largest.endsWith("0") ? "1" : "0"}`, 25);
     expect(refused.ids).toEqual(rows.slice(0, 25).map((r: any) => r.id));
   }, 30000);
