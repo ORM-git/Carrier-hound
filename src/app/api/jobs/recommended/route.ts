@@ -4321,7 +4321,7 @@ async function getHandler(
                 // is every rung a filterless reader has, since every strict clause is empty - continues from here
                 // instead of reading the whole corpus from its top, which is what served page 1 again on page 18 and
                 // served 25 rows from a cursor positioned below every row.
-                continueFrom: rungOwnAnchor ?? (feedCursor ? { at: feedCursor.at, id: String(feedCursor.id) } : rankedHandoffAnchor),
+                continueFrom: (rungOwnAnchor ?? (feedCursor ? { at: feedCursor.at, id: String(feedCursor.id) } : rankedHandoffAnchor)) ?? undefined,
               },
               false, eligibilityOmitted, eligibilityOverfetch),
             budgetMs,
