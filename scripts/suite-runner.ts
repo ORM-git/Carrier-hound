@@ -138,6 +138,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-board-verify-india.ts", command: "npx tsx scripts/test-board-verify-india.ts", classification: "offline" },
   { name: "scripts/test-jobs-closed-at.ts", command: "npx tsx scripts/test-jobs-closed-at.ts", classification: "offline" },
   { name: "scripts/test-ingest-visit-order-wiring.ts", command: "npx tsx scripts/test-ingest-visit-order-wiring.ts", classification: "offline" },
+  { name: "scripts/test-python-night-profile-follows-fire.ts", command: "npx tsx scripts/test-python-night-profile-follows-fire.ts", classification: "offline" },
   { name: "scripts/test-ingest-body-derived-visits.ts", command: "npx tsx scripts/test-ingest-body-derived-visits.ts", classification: "offline" },
   { name: "scripts/test-ingest-run-start-row-wiring.ts", command: "npx tsx scripts/test-ingest-run-start-row-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-completed-boards.ts", command: "npx tsx scripts/test-ingest-completed-boards.ts", classification: "offline" },

@@ -172,6 +172,11 @@ export function dispatchInputs(fire: DeclaredFire): Record<string, string | bool
       mode: "write-production-expire",
       confirm: "WRITE PRODUCTION AND EXPIRE",
       watchdog: true,
+      // The slot this dispatch replaces, as a single-fire cron (30 Dec 2026). The workflow's night profile follows the
+      // fire rather than the clock, so a dispatch has to say WHICH fire it is: without this a dispatched python run is
+      // a manual dispatch with the day profile, which is why the night profile was only ever reachable through the
+      // schedule delivery that misses. `fire.cron` names all four slots and cannot identify one; this names one.
+      fire: `${fire.minute} ${fire.hour} * * *`,
     };
   }
   // A full ingest fire needs no inputs: the workflow's own defaults are the scheduled behaviour.

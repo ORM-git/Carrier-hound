@@ -260,6 +260,27 @@ describe("dispatch inputs are the scheduled fire's own", () => {
       mode: "write-production-expire",
       confirm: "WRITE PRODUCTION AND EXPIRE",
       watchdog: true,
+      // The night profile follows the fire, not the clock (30 Dec 2026): a dispatch has to name the slot it replaces,
+      // or the workflow cannot tell the 00:20Z night fire from a manual run.
+      fire: "20 0 * * *",
+    });
+  });
+
+  it("a python day fire names its own slot and never the night one", () => {
+    expect(
+      dispatchInputs({
+        workflow: "python-ingest.yml",
+        cron: "20 0-23/6 * * *",
+        minute: 20,
+        hour: 18,
+        profile: "python",
+      })
+    ).toEqual({
+      cohort: "both",
+      mode: "write-production-expire",
+      confirm: "WRITE PRODUCTION AND EXPIRE",
+      watchdog: true,
+      fire: "20 18 * * *",
     });
   });
 });
