@@ -59,3 +59,12 @@ export function renewalCopy(): RenewalCopy {
     pricingFaq: `Yes. Weekly renews at ${WEEKLY}, Monthly at ${MONTHLY}, and Quarterly at ${QUARTERLY}. You can cancel at any time from Settings > Billing, and access continues to the end of the period you have paid for.`,
   };
 }
+
+/**
+ * The authorisation sentence on a plan's consent box, built from the same price and period the page and the policy
+ * state (owner, 30 Dec 2026). A box that said "₹799/month" could not authorise a ₹499 weekly charge, so this takes
+ * the plan and nothing else - there is no second copy of a price here to drift.
+ */
+export function autoRenewConsentSentence(code: AutoRenewPlanCode): string {
+  return `I authorize Career Monke to charge ${formatPriceINR(PLAN_PRICING[code].price_inr)} ${PERIOD[code]}, up to ${AUTORENEW_PLANS[code].totalCount} cycles, until cancelled. I can cancel anytime from Settings.`;
+}

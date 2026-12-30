@@ -76,8 +76,9 @@ describe("mobile plan picker (item 23)", () => {
   });
 
   it("keeps prices, durations and the unchecked recurring consent gating Buy Monthly", () => {
-    const consent = container.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"]')!;
-    expect(container.querySelectorAll('[data-testid="autorenew-consent-checkbox"]').length).toBe(1);
+    const consent = container.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"][data-plan-code="monthly"]')!;
+    // One box per plan that can take a recurring charge (30 Dec 2026).
+    expect(container.querySelectorAll('[data-testid="autorenew-consent-checkbox"]').length).toBe(3);
     expect(consent.checked).toBe(false);
     expect((card("monthly").querySelector("button[data-plan-code]") as HTMLButtonElement).disabled).toBe(true);
     expect(container.querySelectorAll("[data-plan-card]").length).toBe(3); // desktop cards all still rendered
@@ -123,7 +124,8 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
     Array.from(container.querySelectorAll("[data-plan-card]"))
       .filter((c) => !c.className.includes("min-[0px]:hidden"))
       .map((c) => c.getAttribute("data-plan-card"));
-  const consent = () => container.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"]')!;
+  const consent = (plan = "monthly") =>
+    container.querySelector<HTMLInputElement>(`[data-testid="autorenew-consent-checkbox"][data-plan-code="${plan}"]`)!;
 
   it("radios form one native group (arrow keys move within it) and are reachable by keyboard", async () => {
     expect(new Set(radios().map((r) => r.name)).size).toBe(1);
@@ -186,6 +188,13 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
   });
 
   it("prepaid plan: one checkout per explicit click with its plan code; duplicate clicks are locked", async () => {
+    // The prepaid path is what every reader gets until the flag goes on (30 Dec 2026), so these cells exercise it
+    // in the state it ships in: the same picker, the same clicks, the same one-time order.
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
     mockHandleProCheckout.mockImplementation(() => new Promise(() => {}));
     await act(async () => radios()[2].click());
     await act(async () => buy("quarterly").click());
@@ -196,6 +205,13 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
   });
 
   it("cancel (dismiss) unlocks the buttons with no error and no automatic retry", async () => {
+    // The prepaid path is what every reader gets until the flag goes on (30 Dec 2026), so these cells exercise it
+    // in the state it ships in: the same picker, the same clicks, the same one-time order.
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
     mockHandleProCheckout.mockImplementation(async (opts: any) => opts.onDismiss());
     await act(async () => radios()[0].click());
     await act(async () => buy("weekly").click());
@@ -210,6 +226,13 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
     ["provider error callback", (opts: any) => opts.onError("FIXTURE: payment declined")],
     ["thrown error", () => Promise.reject(new Error("FIXTURE: network"))],
   ])("%s: message shown, lock released, the user can try again explicitly", async (_n, impl) => {
+    // The prepaid path is what every reader gets until the flag goes on (30 Dec 2026), so these cells exercise it
+    // in the state it ships in: the same picker, the same clicks, the same one-time order.
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
     mockHandleProCheckout.mockImplementationOnce(impl as any);
     await act(async () => radios()[0].click());
     await act(async () => buy("weekly").click());

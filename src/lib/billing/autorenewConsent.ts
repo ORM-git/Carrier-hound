@@ -1,8 +1,9 @@
 /**
- * The single auto-renew consent decision for the monthly checkout.
+ * The single auto-renew consent decision for a subscription checkout.
  *
- * Owner-facing risk this file exists for: monthly is the only plan that opens a Razorpay subscription, so it is the
- * only one where the reader is authorising a recurring charge. That authorisation used to be enforced in two places
+ * Owner-facing risk this file exists for: a plan that opens a Razorpay subscription is a plan where the reader is
+ * authorising a recurring charge. Since 30 Dec 2026 all three plans renew, so all three open a subscription when the
+ * flag is on and all three need the box. That authorisation used to be enforced in two places
  * written independently - the plan button's `disabled` prop and an early return inside `handleBuyPlan` - which is how
  * two-path divergences start. Both now read this one function, so a change to the rule cannot leave one door open.
  *
@@ -12,7 +13,7 @@
  */
 
 export interface AutoRenewCheckoutInput {
-  /** Plan the reader is buying. */
+  /** Plan the reader is buying. Carried for the caller's own labelling; the rule is the same for every plan. */
   planCode: string;
   /** Whether monthly auto-renew (Razorpay Subscriptions) is switched on for this deployment. */
   isAutoRenewEnabled: boolean;
@@ -24,11 +25,13 @@ export interface AutoRenewCheckoutInput {
 
 /** True when this checkout needs the authorisation box ticked before it may start. */
 export function needsAutoRenewConsent({
-  planCode,
   isAutoRenewEnabled,
   hasOffer,
-}: Pick<AutoRenewCheckoutInput, "planCode" | "isAutoRenewEnabled" | "hasOffer">): boolean {
-  return planCode === "monthly" && isAutoRenewEnabled && !hasOffer;
+}: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer">): boolean {
+  // Every plan, not just monthly (owner, 30 Dec 2026): Weekly, Monthly and Quarterly each open their own Razorpay
+  // subscription, so each is a recurring charge the reader has to authorise. An offer prices the first period, so a
+  // discounted checkout is the one case that starts without the box - that is unchanged.
+  return isAutoRenewEnabled && !hasOffer;
 }
 
 /**

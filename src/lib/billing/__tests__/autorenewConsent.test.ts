@@ -18,9 +18,11 @@ function everyCombination(): AutoRenewCheckoutInput[] {
 }
 
 describe("auto-renew consent decision", () => {
-  it("requires the box only for monthly with auto-renew on and no offer", () => {
+  it("requires the box for every plan with auto-renew on and no offer", () => {
+    // All three plans open their own subscription since 30 Dec 2026, so the box is not a monthly privilege: every
+    // plan that can take a recurring charge has to be authorised, and an offer is still the one exception.
     for (const row of everyCombination()) {
-      const expected = row.planCode === "monthly" && row.isAutoRenewEnabled && !row.hasOffer;
+      const expected = row.isAutoRenewEnabled && !row.hasOffer;
       expect(needsAutoRenewConsent(row), JSON.stringify(row)).toBe(expected);
     }
   });
@@ -28,7 +30,9 @@ describe("auto-renew consent decision", () => {
   it("refuses exactly the rows that need the box and have not been given it", () => {
     const refused = everyCombination().filter((row) => !mayStartAutoRenewCheckout(row));
     expect(refused.map((row) => [row.planCode, row.isAutoRenewEnabled, row.hasOffer, row.consent])).toEqual([
+      ["weekly", true, false, false],
       ["monthly", true, false, false],
+      ["quarterly", true, false, false],
     ]);
   });
 
