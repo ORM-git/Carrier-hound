@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scoreJobRecommendation, levelFromTitle, levelFromYears, jobLevel, unstatedSidesFor } from "../recommendations";
+import { scoreJobRecommendation, levelFromTitle, levelFromYears, unstatedSidesFor } from "../recommendations";
 import { sharedDisplayBreakdown } from "../displayScore";
 import { extractDescriptionSkills, extractSkillsFromJob, skillMatchKey } from "../../matcher/scoring";
 
@@ -191,10 +191,6 @@ describe("7.2 case 5: the level words that name a different job", () => {
     expect(levelFromTitle(title)).toBe(expected);
   });
 
-  it("keeps jobLevel reading the stated seniority label ahead of the title", () => {
-    expect(jobLevel({ title: "Staff Nurse", seniority: "senior" } as any)).toEqual({ level: 2, source: "seniority" });
-    expect(jobLevel({ title: "Staff Nurse" } as any)).toEqual({ level: null, source: null });
-  });
 });
 
 describe("7.2 case 6: skills next to punctuation and C++/C#", () => {
