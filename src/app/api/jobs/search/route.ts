@@ -194,7 +194,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   return Promise.resolve({ ...local, source: "memory" as const });
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null }> }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null; note?: string }> }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -1987,6 +1987,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         return withResponseDeadline<any>(() => Promise.resolve(withSignal as any), left, () => deadlineError());
       };
 
+      // One aggregated stage for the eligibility window branch (30 Dec 2026). This is the common page-1 shape for a
+      // country or location filter, and until now it was the one page-1 read with no named stage at all: `db` named
+      // only its own read count, so a slow windowed page could not say whether the seconds sat in the first window or
+      // the fifth. One mark for the whole scan rather than one per window: fifteen marks in a header is a header
+      // nobody reads.
+      const windowStageStop = startTiming();
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
         if (budgetExpired()) {
           // Rows already accumulated are a real page of the reader's own filter, cut short by the budget. Answering 503
@@ -2246,6 +2252,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           break;
         }
       }
+
+      // What the scan cost and what it took: `rows` is what the page kept, `batches` how many windows it took to fill
+      // it. The same `db` total means different things at one window and at five.
+      if (dbTiming.dbStages === undefined) dbTiming.dbStages = [];
+      dbTiming.dbStages.push({
+        label: "dbwindow",
+        ms: windowStageStop(),
+        rows: accumulatedEligible.length,
+        note: `batches ${windowCount}`,
+      });
 
       if (accumulatedEligible.length > pageSize) {
         hasNextPage = true;
@@ -3904,7 +3920,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null }> } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null; note?: string }> } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // The handler's own wall time (28 Dec 2026). This span used to be called `serialized`, and it never measured
   // serialization: it starts here, before the handler is invoked, and stops when the handler's response exists - so it
   // brackets the whole handler and contains `db` and `rowscache` rather than sitting beside them. Measured live on
@@ -3967,7 +3983,10 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // One mark per named stage, beside the `db` total it is part of (28 Dec 2026). `db` cannot say which of three `jobs`
   // reads carries the seconds; these can, and each carries its row count so a cheap read and an empty one are told apart.
   for (const stage of timing.dbStages ?? []) {
-    appendServerTiming(res, stage.label, Math.round(stage.ms), stage.rows === null ? undefined : `rows ${stage.rows}`);
+    // `rows` and an optional note travel together in the desc: a window scan says `rows 25 batches 3`, so a page that
+    // filled from one window and a page that took five read differently on the same total.
+    const desc = [stage.rows === null ? null : `rows ${stage.rows}`, stage.note ?? null].filter(Boolean).join(" ");
+    appendServerTiming(res, stage.label, Math.round(stage.ms), desc || undefined);
   }
   // One mark per PostgREST call, in call order: `net1;dur=...` is the first call's whole span - DNS, TLS, the request
   // and the response - and the difference from `db` is the part Postgres cannot see. Gated on the same header the
