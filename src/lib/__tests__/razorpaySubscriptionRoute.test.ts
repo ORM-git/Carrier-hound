@@ -454,7 +454,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
       expect(json.subscriptionId).toBe("sub_rzp_monthly_499");
       expect(json.planCode).toBe("monthly");
       expect(rzpPayload.plan_id).toBe("plan_monthly_rzp_499");
-      expect(rzpPayload.total_count).toBe(12);
+      expect(rzpPayload.total_count).toBe(60);
 
       const orders = mockDb._getOrders();
       expect(orders.length).toBe(1);
@@ -479,7 +479,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
           });
         }
         payload = JSON.parse(init.body);
-        return new Response(JSON.stringify({ id: "sub_offer_probe", entity: "subscription", status: "created" }), {
+        return new Response(JSON.stringify({ id: "sub_offer_probe", entity: "subscription", plan_id: payload.plan_id, status: "created" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -566,8 +566,8 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
     });
 
     describe.each([
-      { planCode: "weekly", envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY", planId: "plan_weekly_rzp_399", period: "weekly", interval: 1, amount: 49900, totalCount: 52 },
-      { planCode: "quarterly", envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY", planId: "plan_quarterly_rzp_2199", period: "monthly", interval: 3, amount: 179900, totalCount: 4 },
+      { planCode: "weekly", envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY", planId: "plan_weekly_rzp_399", period: "weekly", interval: 1, amount: 49900, totalCount: 260 },
+      { planCode: "quarterly", envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY", planId: "plan_quarterly_rzp_2199", period: "monthly", interval: 3, amount: 179900, totalCount: 20 },
     ])("$planCode auto-renew", ({ planCode, envVar, planId, period, interval, amount, totalCount }) => {
       const planResponse = { id: planId, entity: "plan", period, interval, item: { amount, currency: "INR" } };
 
@@ -579,7 +579,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
           if (urlStr.includes("/plans/")) {
             return new Response(JSON.stringify(planResponse), { status: 200 });
           }
-          return new Response(JSON.stringify({ id: `sub_rzp_${planCode}`, status: "created" }), { status: 200 });
+          return new Response(JSON.stringify({ id: `sub_rzp_${planCode}`, plan_id: planId, status: "created" }), { status: 200 });
         });
         return calls;
       };
@@ -588,7 +588,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
         process.env[envVar] = planId;
       });
 
-      it("Next.js route creates the subscription with its own plan id, amount and ~1 year cap", async () => {
+      it("Next.js route creates the subscription with its own plan id, amount and five-year cap", async () => {
         const calls = mockGateway();
         const mockDb = createMockSupabase();
         const req = new Request("http://localhost:3000/api/billing/razorpay/subscription", {
@@ -921,15 +921,18 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
       plan_code: "monthly",
       status: "created",
       mode: "test",
+      // A pending sub_ order always carries the amount it was created to charge; it is what judges a row written
+      // before plan ids existed.
+      amount_paise: 79900,
       created_at: new Date(Date.now() - minutesAgo * 60 * 1000).toISOString(),
       metadata,
     });
 
     const mockGateway = () =>
-      fetchSpy.mockImplementation(async (url: any) =>
+      fetchSpy.mockImplementation(async (url: any, init: any) =>
         String(url).includes("/plans/")
           ? new Response(JSON.stringify(validPlanResponse), { status: 200 })
-          : new Response(JSON.stringify({ id: "sub_fresh_new", status: "created" }), { status: 200 })
+          : new Response(JSON.stringify({ id: "sub_fresh_new", plan_id: JSON.parse(init.body).plan_id, status: "created" }), { status: 200 })
       );
 
     const callNext = async (mockDb: any) => {

@@ -21,6 +21,7 @@ import { handleSubscriptionCancellation } from "@/lib/billing/subscriptionCancel
 import { validateRazorpayPlan } from "@/lib/billing/validatePlan";
 import { ensureOrderConsent } from "@/lib/billing/orderConsent";
 import { validateOfferForOrder } from "@/lib/billing/offers";
+import { cancelRazorpayMandate } from "@/lib/billing/pendingMandate";
 
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/subscription" } });
 
@@ -536,6 +537,7 @@ export async function POST(req: Request) {
         planCode,
         mode: keyMode,
         razorpayPlanId: razorpayPlanId.trim(),
+        amountPaise: chosenAmountPaise,
         gateway,
       });
       if (decision.kind === "conflict") {
@@ -583,6 +585,31 @@ export async function POST(req: Request) {
 
       const subscriptionData = await rzpRes.json();
 
+      // The subscription Razorpay returned must charge what the buyer was shown. Compare the plan it names - and the
+      // amount, when the entity carries one - against the plan this request chose, before any checkout opens. On a
+      // difference, cancel it and refuse: the grant function cannot be this guard, because it only refuses access
+      // after the money has been taken.
+      const returnedPlanId = typeof subscriptionData?.plan_id === "string" ? subscriptionData.plan_id.trim() : "";
+      const returnedAmount = Number(subscriptionData?.amount ?? subscriptionData?.plan_amount);
+      const amountDiffers = Number.isFinite(returnedAmount) && Math.round(returnedAmount) !== chosenAmountPaise;
+      if (returnedPlanId !== razorpayPlanId.trim() || amountDiffers) {
+        log.error("Razorpay returned a subscription that does not match the requested plan", {
+          requestedPlanId: razorpayPlanId.trim(),
+          returnedPlanId,
+          shownAmountPaise: chosenAmountPaise,
+          returnedAmount,
+        });
+        const cancelled = await cancelRazorpayMandate(String(subscriptionData?.id ?? ""), gateway);
+        return NextResponse.json(
+          {
+            error: "We could not start this subscription at the price shown. Nothing was charged; please try again.",
+            code: "SUBSCRIPTION_PLAN_MISMATCH",
+            cancelled,
+          },
+          { status: 502 }
+        );
+      }
+
       // Record pending subscription order in payment_orders with durable consent record
       const { error: orderInsertErr } = await supabaseAdmin
         .from("payment_orders")
@@ -620,6 +647,7 @@ export async function POST(req: Request) {
             mode: keyMode,
             orphanSubscriptionId: subscriptionData.id,
             razorpayPlanId: razorpayPlanId.trim(),
+            amountPaise: chosenAmountPaise,
             gateway,
           });
           if (recovered.kind === "reuse") {

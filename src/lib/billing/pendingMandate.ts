@@ -58,8 +58,10 @@ const isSubOrder = (o: any): o is PendingMandateOrder =>
 // Rows written before the mode column existed count as test, matching the original reuse rule
 const sameMode = (rowMode: string | null | undefined, mode: KeyMode) => (mode === "live" ? rowMode === "live" : rowMode !== "live");
 /**
- * What a checkout is asking for. planCode and mode always; razorpayPlanId and paymentMethod only when the request
- * names them, so a caller that knows neither behaves exactly as before.
+ * What a checkout is asking for. planCode and mode always; razorpayPlanId, paymentMethod and amountPaise only when
+ * the request names them. A caller that names none of the three is compared against a pending row the way it was
+ * before these fields existed; once a row carries a plan id or an amount, a request that names neither is refused
+ * rather than assumed to match, so "omits the fields" is not the same as "behaves as before".
  */
 export interface MandateRequest {
   planCode: string;

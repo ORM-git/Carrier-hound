@@ -3,7 +3,9 @@
  *
  * Razorpay plan IDs are never hardcoded: each plan reads its ID from the env var named here.
  * Quarterly bills every 3 months: period=monthly, interval=3.
- * total_count caps every mandate at about one year of cycles.
+ * total_count is the number of cycles before the mandate completes on its own, so it is five years of cycles on
+ * every plan (owner, 30 Dec 2026): a one-year figure would silently end a subscription after a year. The cap is
+ * large enough to be out of the way, and cancellation is the only thing that ends a subscription early.
  */
 import { PLAN_PRICING } from "../../config/plans";
 
@@ -40,7 +42,7 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
     discountedAmountPaise: 29900,
     period: "weekly",
     interval: 1,
-    totalCount: 52,
+    totalCount: 260,
     amountPaise: PLAN_PRICING.weekly.price_paise,
   },
   monthly: {
@@ -50,7 +52,7 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
     discountedAmountPaise: 49900,
     period: "monthly",
     interval: 1,
-    totalCount: 12,
+    totalCount: 60,
     amountPaise: PLAN_PRICING.monthly.price_paise,
   },
   quarterly: {
@@ -60,7 +62,7 @@ export const AUTORENEW_PLANS: Record<AutoRenewPlanCode, AutoRenewPlanSpec> = {
     discountedAmountPaise: 107900,
     period: "monthly",
     interval: 3,
-    totalCount: 4,
+    totalCount: 20,
     amountPaise: PLAN_PRICING.quarterly.price_paise,
   },
 };
