@@ -169,14 +169,13 @@ import {
   DEMO_MARKER_VALUE,
   DEMO_ROUTE,
   DEMO_TOUR_DONE_KEY,
-  clearSignupCategoryArrival,
+  consumeSignupCategoryArrival,
   demoCategoryHref,
   demoExitHref,
   demoGuestSignupHref,
   demoFlagsFor,
   demoReturnHref,
   demoTourAfterCategoryPick,
-  isSignupCategoryArrival,
   hasDemoTourBeenSeenThisSession,
   markDemoTourSeenThisSession,
   isDemoRoute,
@@ -1071,7 +1070,7 @@ function JobsPageInner() {
     // the tour: the tour hands the reader back to that destination when it finishes, and a signup heading anywhere else
     // keeps the chain it was promised instead. Captured here, before the pick rewrites the address.
     const tourAfterPick = demoTourAfterCategoryPick({
-      signupArrival: isSignupCategoryArrival(),
+      signupArrival: consumeSignupCategoryArrival(),
       next: urlParams.get("next"),
     });
     setDemoTourAfterPick(Boolean(tourAfterPick));
@@ -5038,8 +5037,8 @@ function JobsPageInner() {
                   // /jobs gate continues straight to /jobs and the gate reads this cookie on the way back.
                   writeDemoCategoryCookie(next, user?.id ?? null);
                   // A fresh signup's pick opens the five follow-up steps (owner, 30 Dec 2026). Every other arrival
-                  // leaves for the destination that sent it here, exactly as before. Either way the mark is spent.
-                  clearSignupCategoryArrival();
+                  // leaves for the destination that sent it here, exactly as before. The mark was spent on entry, so
+                  // there is nothing to clear here.
                   if (!demoTourAfterPick && leaveToPickedDestination()) return;
                   // The choice moves the page into the tour and rewrites the URL to the one the funnel already uses,
                   // so a reload lands on the same tour rather than asking again.
@@ -5062,7 +5061,6 @@ function JobsPageInner() {
                   // that it was ANSWERED, not that engineering was picked - the window still opens on the default
                   // (demoCategoryOrDefault), and the feed is not seeded with a filter nobody chose.
                   writeDemoCategoryCookie("", user?.id ?? null);
-                  clearSignupCategoryArrival();
                   if (!demoTourAfterPick && leaveToPickedDestination()) return;
                   setDemoCategory("");
                   setDemoPhase("tour");

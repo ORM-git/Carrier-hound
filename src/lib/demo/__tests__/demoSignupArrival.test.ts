@@ -17,6 +17,7 @@ import {
   DEMO_TOUR_DONE_KEY,
   categoryStepHref,
   clearSignupCategoryArrival,
+  consumeSignupCategoryArrival,
   demoTourAfterCategoryPick,
   forgetDemoTourTaken,
   isSignupCategoryArrival,
@@ -57,6 +58,21 @@ describe("the category step's two arrivals", () => {
     expect(demoTourAfterCategoryPick({ signupArrival: true, next: "/jobs\\..\\x" })).toBeNull();
     // The prefix is the path, not a substring of one.
     expect(demoTourAfterCategoryPick({ signupArrival: true, next: "/jobsboard" })).toBeNull();
+  });
+
+  it("consumes the mark on entry, so an abandoned step leaves nothing for a later gate arrival to find", () => {
+    // The leak this closes: sign up, reach the category step, leave without picking. The mark used to stay set for the
+    // rest of the tab, and the next reader to reach this step in it - one who came through the gate, signed in, never
+    // signed up here - would have toured on somebody else's signup.
+    markSignupCategoryArrival();
+    const signupArrival = consumeSignupCategoryArrival();
+    expect(signupArrival).toBe(true);
+    expect(demoTourAfterCategoryPick({ signupArrival, next: "/jobs" })).toBe("/jobs");
+    // No pick happened. The key is already gone, so the next arrival in this tab reads a gate arrival.
+    expect(isSignupCategoryArrival()).toBe(false);
+    const laterGateArrival = consumeSignupCategoryArrival();
+    expect(laterGateArrival).toBe(false);
+    expect(demoTourAfterCategoryPick({ signupArrival: laterGateArrival, next: "/jobs" })).toBeNull();
   });
 
   it("is spent once the reader has answered the step, whichever way the answer went", () => {

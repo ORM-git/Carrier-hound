@@ -416,6 +416,20 @@ export function isSignupCategoryArrival(): boolean {
   }
 }
 
+/**
+ * Read the mark and remove it in one step, at the moment the category step is entered (main, 30 Dec 2026).
+ *
+ * The decision is kept in state for the rest of the visit, so the pick still uses it. The key itself is gone before the
+ * reader can leave the step unpicked: an abandoned category step used to leave the mark set for the rest of the tab,
+ * and the next gate arrival in that tab - a signed-in reader who never signed up there - would have toured on it. Read
+ * and remove together, so the two cannot drift apart.
+ */
+export function consumeSignupCategoryArrival(): boolean {
+  const marked = isSignupCategoryArrival();
+  clearSignupCategoryArrival();
+  return marked;
+}
+
 /** The mark is spent once the reader has answered the step, whichever way that answer goes. */
 export function clearSignupCategoryArrival(): void {
   if (typeof window === "undefined") return;
