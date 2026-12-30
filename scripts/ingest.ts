@@ -6410,6 +6410,15 @@ async function main() {
   console.log(`Total Written:    ${summary.totalInserted + summary.totalUpdated} ${isDryRun ? '(dry-run)' : ''}`);
   console.log(`Total Unchanged:  ${summary.totalUnchanged || 0} (heartbeat only, no content write)`);
   console.log(`Total Skipped:    ${summary.totalSkipped}`);
+  // Printed every run, including when the count is zero, so "is the identifier rule eating more than it did yesterday"
+  // is a line to compare rather than a grep over every reject. The per-row lines above say what it ate; this says how
+  // much, and from how many sources.
+  const identifierRejects = drainIdentifierTitleRejects();
+  const identifierSources = [...new Set(identifierRejects.map((r) => r.source))].sort();
+  console.log(
+    `Titles dropped as identifiers: ${identifierRejects.length}` +
+      (identifierRejects.length > 0 ? ` from ${identifierSources.length} source(s): ${identifierSources.join(', ')}` : '')
+  );
   console.log(`Total Warnings:   ${summary.totalWarnings || 0}`);
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
   console.log(`Total Errors:     ${summary.totalFailed}`);
