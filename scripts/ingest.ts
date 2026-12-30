@@ -25,7 +25,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
 import { isStubDescription } from './adapters/descriptionFetch';
-import { isIdentifierTitle, noteIdentifierTitleReject } from '../src/lib/ingest/identifierTitle';
+import { drainIdentifierTitleRejects, isIdentifierTitle, noteIdentifierTitleReject } from '../src/lib/ingest/identifierTitle';
 import { analyzeWork, refreshPlannerStats, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
 import { countSourcesFetched, countSourcesWritten } from './lib/ingestCoverage';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
