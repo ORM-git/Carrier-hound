@@ -52,6 +52,7 @@ import {
   formatExperienceLevels,
   parseExperienceLevels,
   EARLY_CAREER_OR_CLAUSE,
+  refuseSeniorTitles,
 } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
@@ -1568,11 +1569,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           ? query.or(categoryFilterOrClause(categorySpec))
           : query.in("category", categorySpec.categories);
       } else if (c === "internships") {
-        query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
+        query = query.or("job_type.eq.internship,title.imatch.\\yinternship\\y,title.imatch.\\yinternships\\y,title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y");
       } else if (c === "remote") {
         query = query.eq("remote", true);
       } else if (c === "fresher") {
-        query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
+        query = query.or(refuseSeniorTitles("title.imatch.\\yjunior\\y,title.imatch.\\yentry\\y,title.imatch.\\yassociate\\y,title.imatch.\\yinternship\\y,title.imatch.\\yintern\\y,job_type.eq.internship"));
       } else if (c === "other") {
         // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
         // REMAINDER, not one column value: a null category, an empty one, or a value the list does not represent all

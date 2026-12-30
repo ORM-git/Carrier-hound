@@ -71,7 +71,7 @@ import {
   extractTopKeywords,
 } from "@/lib/jobs/highVolumeEnrichment";
 import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
-import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
+import { applyExperienceLevelQuery, isExperienceLevelFilterActive, refuseSeniorTitles } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, unknownWorkModelToken, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { rankByCompany } from "@/lib/jobs/companyOrder";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts, LEGACY_FIELDS } from "@/lib/jobs/searchFts";
@@ -1439,11 +1439,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             ? query.or(categoryFilterOrClause(categorySpec))
             : query.in("category", categorySpec.categories);
         } else if (c === "internships") {
-          query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
+          query = query.or("job_type.eq.internship,title.imatch.\\yinternship\\y,title.imatch.\\yinternships\\y,title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y");
         } else if (c === "remote") {
           query = query.eq("remote", true);
         } else if (c === "fresher") {
-          query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
+          query = query.or(refuseSeniorTitles("title.imatch.\\yjunior\\y,title.imatch.\\yentry\\y,title.imatch.\\yassociate\\y,title.imatch.\\yinternship\\y,title.imatch.\\yintern\\y,job_type.eq.internship"));
       } else if (c === "other") {
         // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
         // REMAINDER: a null category, an empty one, or a value the list does not represent (owner report, 12 Dec -
@@ -1525,7 +1525,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           .not("title", "ilike", "%entry%");
       } else if (exp.includes("1-3") || exp.includes("1 to 3") || exp.includes("entry") || exp.includes("junior") || exp.includes("intern")) {
         query = query
-          .or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%")
+          .or(refuseSeniorTitles("title.imatch.\\yjunior\\y,title.imatch.\\yentry\\y,title.imatch.\\yassociate\\y"))
           .not("title", "ilike", "%senior%")
           .not("title", "ilike", "%sr.%")
           .not("title", "ilike", "%staff%")

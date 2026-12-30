@@ -46,18 +46,8 @@ const ROW_COLUMNS =
 
 // Same clause the drawer has always applied for the Internships toggle: stored job_type first, then
 // the titles the ingest leaves as full_time.
-const INTERNSHIP_OR = [
-  "job_type.eq.internship",
-  "title.ilike.%internship%",
-  "title.ilike.%internships%",
-  "title.ilike.% intern %",
-  "title.ilike.intern %",
-  "title.ilike.% intern",
-  "title.ilike.%-intern%",
-  "title.ilike.%(intern)%",
-  "title.ilike.%co-op%",
-  "title.ilike.%coop%",
-].join(",");
+const INTERNSHIP_OR =
+  "job_type.eq.internship,title.imatch.\\yinternship\\y,title.imatch.\\yinternships\\y,title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y";
 
 const REMOTE_OR = "remote_scope.eq.worldwide,remote_scope.eq.remote,location.ilike.%remote%";
 

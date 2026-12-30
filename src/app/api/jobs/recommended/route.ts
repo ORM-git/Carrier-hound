@@ -78,13 +78,14 @@ import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { readScoringInputs, leanScoringRow } from "@/lib/jobs/scoringInputs";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
-import { buildExperienceLevelOrClause, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
+import { buildExperienceLevelOrClause, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE, refuseSeniorTitles } from "@/lib/jobs/experienceLevels";
 import { jobTypeEqualityValues, jobTypeOrClause, workModelExclusionClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@/lib/jobs/contradictoryFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
 import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, DEGRADED_RELAXATION, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { negateClause } from "@/lib/jobs/clauseNegation";
 import { clausesOf, droppedFilters, markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
@@ -228,10 +229,11 @@ function experienceStrictTree(raw?: string | null): string | null {
 
 /** The internships chip's clause: stored job type, then the title shapes that are internships. One definition. */
 const INTERNSHIP_OR_CLAUSE =
-  "job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%";
-/** The fresher chip's clause, same rule. */
-const FRESHER_OR_CLAUSE =
-  "title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship";
+  "job_type.eq.internship,title.imatch.\\yinternship\\y,title.imatch.\\yinternships\\y,title.imatch.\\yintern\\y,title.imatch.\\yco-?op\\y";
+/** The fresher chip's clause, same rule, plus the senior/director refusal the row's second half needs. */
+const FRESHER_OR_CLAUSE = refuseSeniorTitles(
+  "title.imatch.\\yjunior\\y,title.imatch.\\yentry\\y,title.imatch.\\yassociate\\y,title.imatch.\\yinternship\\y,title.imatch.\\yintern\\y,job_type.eq.internship",
+);
 
 /**
  * The one dimension a relaxed rung gives way on (owner, 16 Dec, via main).
@@ -907,6 +909,19 @@ async function getHandler(
               prefsSettled = true;
               if (retriedPrefs.data) prefsResult = retriedPrefs;
             }
+          }
+          // An unread preferences row is not a reader with no preferences, and until now nothing said which one this
+          // request got (30 Dec 2026). The fail-open below is deliberate - an unknown does not derive a bound - but the
+          // consequence is silent: the reader's saved locations and country are simply not applied, and the only trace
+          // was a Server-Timing mark nobody reads. An error nobody can see is the defect, so it is logged with the
+          // numbers that say how late it was.
+          if (!prefsSettled) {
+            log.warn("Preferences read did not answer; saved locations and country are not applied to this pool", {
+              prepoolPrefsMs,
+              retryBlockMs: Date.now() - retryBlockStart,
+              budgetMs: PREPOOL_READ_BUDGET_MS,
+              retryBudgetMs: RETRY_READ_BUDGET_MS,
+            });
           }
           // The sentinel is why this condition is written the long way: a missed budget must still be retried, and
           // `!resumeProfile` alone would be false for a sentinel that had not been unwrapped yet.
@@ -1666,8 +1681,12 @@ async function getHandler(
       } else if (c === "fresher") {
         query = query.or(FRESHER_OR_CLAUSE);
       } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
+        // The same definition search uses (30 Dec 2026): Other is a row with NO category, or a category the picker does
+        // not represent - not only the literal string. The feed required the literal while search did not, so the same
+        // chip meant two different things on two surfaces, and the feed silently dropped every null-category row.
+        // A title ilike '%other%' is still not the answer: it would match 'Mother'/'Brother'.
+        const otherClause = otherCategoryClause(null);
+        query = otherClause ? query.or(otherClause) : query.eq("category", "other");
       } else {
         // Resolved category: exact values only. The wildcard ILIKE on category was the accidental match (a location
         // "Mobile, AL" for the mobile chip, "Production" for product) and the reason the plan walked 98% of the rows it
