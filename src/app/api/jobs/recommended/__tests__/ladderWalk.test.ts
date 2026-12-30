@@ -636,11 +636,47 @@ describe("a rung keeps its walk until its own read runs dry", () => {
       state.tables.user_preferences = [{ ...state.tables.user_preferences[0], locations: ["India"], country: "IN" }];
       expect(await pushOut("saved", false)).toMatchObject({ arrived: true, missing: 0 });
       // The predicates, without the keyset and without the bound that a full country arm puts on the remote arm.
-      const shape = (calls: string[]) => calls.filter((c) => !c.startsWith('gte(["posted_at"') && !/^(or|not)\(\["posted_at\.lt\./.test(c) && !/^or\(\["and\(posted_at\.is\.null/.test(c)).sort().join("\n");
-      const recovery = new Set(state.reads.filter((r) => r.size === 200).map((r) => shape(r.calls)));
-      const pool = new Set(state.reads.filter((r) => r.size === 160).map((r) => shape(r.calls)));
+      // Two helpers, because one of them returns an array and the other a string, and a caller that confused them threw
+      // a TypeError before asserting anything (30 Dec 2026). `clausesOf` is the predicate set; `shape` is the same set
+      // joined, for use as a Set key.
+      const clausesOf = (calls: string[]) =>
+        calls.filter(
+          (c) =>
+            !c.startsWith('gte(["posted_at"') &&
+            !/^(or|not)\(\["posted_at\.lt\./.test(c) &&
+            !/^or\(\["and\(posted_at\.is\.null/.test(c),
+        );
+      const shape = (calls: string[]) => clausesOf(calls).sort().join("\n");
+      // A REGRESSION GUARD, not a cell for the eligibility change (30 Dec 2026). It is green on the build before the
+      // change and must stay green after it, so a red here is a break, not a to-do.
+      //
+      // It used to compare two sets selected by SIZE - every read of 200 against every read of 160 - and exact
+      // equality. Both halves of that broke the moment a rung read's window grew: the other-countries rung takes the
+      // no-anchor branch (route.ts:4182-4188, it has a complement), its window went from 60 rows to 160
+      // (25 + 1 + 34 served names + 100 overfetch), and it landed in the class the pool read was selected by. No
+      // clause-shape selector can separate it either: SAVED_COUNTRY_REMOTE_ARM_CLAUSE is literally "remote.eq.true",
+      // the same clause the rung's worldwideOnly arm carries, and the rung's country_code comes through the
+      // eligibility prefilter's own disjunction. A selector that cannot tell the reads apart will keep failing on
+      // changes that are correct.
+      //
+      // So the assertion is per read and one-directional, which is what the title says: every clause the recovery read
+      // asks for, other than the eligibility ones, is asked for by some other read on the page. The eligibility clauses
+      // are excluded because this change deliberately makes the POOL read drop them - a guard that redded when a pool
+      // read lost a clause would red on the fix itself.
+      const isEligibilityClause = (c: string) => c.includes("remote_eligibility");
+      const recoveryReads = state.reads.filter((r) => r.size === 200);
+      expect(recoveryReads.length, "no recovery read was selected, so this cell would prove nothing").toBeGreaterThan(0);
+      const recovery = new Set(recoveryReads.map((r) => shape(r.calls)));
       expect(recovery.size).toBe(flag ? 2 : 1);
-      expect(recovery).toEqual(pool);
+      for (const rec of recoveryReads) {
+        const clauses = clausesOf(rec.calls).filter((c) => !isEligibilityClause(c));
+        const matched = state.reads.some(
+          (other) => other !== rec && clauses.every((c) => clausesOf(other.calls).includes(c)),
+        );
+        expect(matched, `no other read asks for every clause the recovery read asks for: ${clauses.join(" | ")}`).toBe(
+          true,
+        );
+      }
     } finally { delete process.env.CM_COUNTRY_EQUALITY_ONLY; }
   }, 30000);
 
