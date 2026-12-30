@@ -1608,26 +1608,25 @@ async function getHandler(
       return savedCountriesCountryExclusion(poolIntent.savedCountryCodes, equalityOnly);
     };
 
-    /**
-     * The complement of one strict dimension, as `.or()` takes it. Null when the dimension has no complement at all.
-     *
-     * Split out of `applyStrictExclusion` (30 Dec 2026) so a caller can ask what the complement IS without also
-     * applying it: a second spelling of any of these clauses is how the ladder and the strict read drift apart.
-     */
-    const strictExclusionClause = (dimension: StrictDimension): string | null => {
-      if (dimension === "country") return countryExclusionClause();
+    /** ANDs the complement of one strict dimension onto a rung's read. A dimension with no complement leaves it alone. */
+    const applyStrictExclusion = (query: any, dimension: StrictDimension): any => {
+      if (dimension === "country") {
+        const exclusion = countryExclusionClause();
+        return exclusion ? query.or(exclusion) : query;
+      }
       if (dimension === "work_model") {
         // The work model is the one dimension whose strict predicate is an AND of two separately-applied clauses -
         // `remote.eq.true` when the reader asked for remote only, and the work-model or-list - so its complement is an
         // OR of their negations and the generic single-clause negation below cannot express it. The clause lives in
         // jobFilters beside the positive one, so the two cannot drift.
-        return workModelExclusionClause(strictFilters.remoteOnly, strictFilters.workModel);
+        const exclusion = workModelExclusionClause(strictFilters.remoteOnly, strictFilters.workModel);
+        return exclusion ? query.or(exclusion) : query;
       }
       if (dimension === "date") {
         // A cutoff is not a clause, so its complement is its own predicate: older than the cutoff, plus the rows with no
         // date at all - the strict window never admits those either, so they are rows the reader has not been shown.
         const cutoff = datePostedCutoff(strictFilters.date);
-        return cutoff ? `posted_at.lt."${cutoff}",posted_at.is.null` : null;
+        return cutoff ? query.or(`posted_at.lt."${cutoff}",posted_at.is.null`) : query;
       }
       const clause = strictDimensionClause(dimension);
       // Every column the generic dimensions touch can be NULL: the migrations add job_type, category, experience and the
@@ -1635,29 +1634,13 @@ async function getHandler(
       // the strict read excluded and the bare `not` excluded again, so it was in neither the strict set nor this rung -
       // served to nobody, in every rung at once (main, 27 Dec). The arm is inert on a column that cannot be NULL
       // (`x.is.null` simply never matches), so this does not depend on a schema read that could drift.
-      return clause ? negateClause(clause, () => true) : null;
-    };
-
-    /** ANDs the complement of one strict dimension onto a rung's read. A dimension with no complement leaves it alone. */
-    const applyStrictExclusion = (query: any, dimension: StrictDimension): any => {
-      const exclusion = strictExclusionClause(dimension);
-      if (!exclusion) {
+      const negated = clause ? negateClause(clause, () => true) : null;
+      if (!negated) {
         log.warn("No complement for a strict dimension; the rung reads as it did before", { dimension });
         return query;
       }
-      return query.or(exclusion);
+      return query.or(negated);
     };
-
-    /**
-     * Rows below a position in the feed's own order (posted_at DESC NULLS LAST, id DESC), as `.or()` takes it.
-     *
-     * One definition for every reader that continues from a row: the keyset tail, the cursor page and a rung's own
-     * continuation all have to mean the same thing by "below", or two of them serve the same row and the third skips
-     * one.
-     */
-    const belowPositionClause = (at: string | null, id: string) => at
-      ? `posted_at.lt."${at}",and(posted_at.eq."${at}",id.lt.${id}),posted_at.is.null`
-      : `and(posted_at.is.null,id.lt.${id})`;
 
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote" | "countryCodes" | "countrySentinel", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
@@ -1993,7 +1976,9 @@ async function getHandler(
       // The two-segment walk the paged read uses. A dated anchor still offers the null-posted segment, which sorts
       // last; a null anchor walks inside that segment by id. Without the second form the nulls would be offered from
       // their top on every request, which is a repeat, not a page.
-      query = query.or(belowPositionClause(tail.cursor.postedAt, tail.cursor.id));
+      query = query.or(tail.cursor.postedAt
+        ? `posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`
+        : `and(posted_at.is.null,id.lt.${tail.cursor.id})`);
     } else if (tail) {
       // Quoted timestamp (colons, a +offset). Rows with no posted_at sort last (nullsFirst false), so they belong to the tail too.
       query = query.or(`posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`);
@@ -4224,11 +4209,11 @@ async function getHandler(
           // Behind the same seam as every other read that decides whether the list goes on, so a test can make exactly
           // this read not answer (owner, 14 Dec: the chain must not shorten because a read was slow).
           // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP (no anchor),
-          // and that is only safe while the complement EXISTS: then its rows are ones the reader's filters never
-          // served, so there is nothing above them to repeat. It is FALSE when the excluded dimension is empty - then
-          // there is no complement, the rung is the whole corpus, and its top is page 1 (30 Dec 2026: a guest's walk
-          // served page 18 = page 1). A rung with no complement - place - starts at the reader's anchor and walks down
-          // from there, which cannot re-serve a strict row.
+          // and that is only safe while the complement EXISTS: then its rows are ones the reader's filters never served,
+          // so there is nothing above them to repeat. It is FALSE when the excluded dimension is empty - then
+          // `applyStrictExclusion` has no clause to negate, the rung is the whole corpus, and its top is page 1. A rung
+          // with no complement - place - has no such guarantee, so it starts at the reader's anchor and walks down from
+          // there, which cannot re-serve a strict row.
           const rungOwnAnchor: RungAnchor | null = cursorRung === rung && feedCursor?.rungAnchor
             ? (feedCursor.rungAnchor ?? null)
             : spec.excludeStrict
