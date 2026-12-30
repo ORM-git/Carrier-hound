@@ -72,8 +72,9 @@ describe("mobile plan picker (item 23)", () => {
   });
 
   it("keeps prices, durations and the unchecked recurring consent gating Buy Monthly", () => {
-    const consent = container.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"]')!;
-    expect(container.querySelectorAll('[data-testid="autorenew-consent-checkbox"]').length).toBe(1);
+    const consent = container.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"][data-plan-code="monthly"]')!;
+    // One box per plan that can take a recurring charge (30 Dec 2026): all three renew, so all three carry one.
+    expect(container.querySelectorAll('[data-testid="autorenew-consent-checkbox"]').length).toBe(3);
     expect(consent.checked).toBe(false);
     expect((card("monthly").querySelector("button[data-plan-code]") as HTMLButtonElement).disabled).toBe(true);
     expect(container.querySelectorAll("[data-plan-card]").length).toBe(3); // desktop cards all still rendered
@@ -82,16 +83,17 @@ describe("mobile plan picker (item 23)", () => {
   it.each(["weekly", "monthly", "quarterly"])("explicit Buy %s uses correct checkout and cancellation unlocks retry", async (plan) => {
     const radio = radios().find(r => r.value === plan)!;
     await act(async () => radio.click());
-    if (plan === "monthly") {
-      const consent = container.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"]')!;
-      expect(consent.checked).toBe(false);
-      await act(async () => consent.click());
-    }
+    // Every plan authorises its own renewal now, so every plan has to be ticked before its Buy works.
+    const consent = container.querySelector<HTMLInputElement>(
+      `[data-testid="autorenew-consent-checkbox"][data-plan-code="${plan}"]`
+    )!;
+    expect(consent.checked).toBe(false);
+    await act(async () => consent.click());
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
     expect(mockOpenSubscription).not.toHaveBeenCalled();
     const buy = card(plan).querySelector<HTMLButtonElement>('button[data-plan-code]')!;
     await act(async () => { buy.click(); buy.click(); });
-    const checkout = plan === "monthly" ? mockOpenSubscription : mockHandleProCheckout;
+    const checkout = mockOpenSubscription;
     expect(checkout).toHaveBeenCalledTimes(1);
     expect(checkout.mock.calls[0][0].planCode).toBe(plan);
     await act(async () => checkout.mock.calls[0][0].onDismiss());

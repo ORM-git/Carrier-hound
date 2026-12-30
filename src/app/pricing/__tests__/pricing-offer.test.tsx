@@ -1145,6 +1145,9 @@ describe("signed-in offer (server API)", () => {
     expect(mockFetch.mock.calls.filter((c: any[]) => c[1]?.method === "POST")).toHaveLength(0);
   });
 
+  /* Restored, with the reason it is right (30 Dec 2026): an offer holder buys a ONE-TIME order, so there is no
+     recurring mandate and nothing to authorise - and the routing that says so is now `usesSubscriptionPath`, a name
+     of its own, so widening the consent rule cannot quietly move this reader onto the subscription path. */
   it("buy with an active offer uses the one-time path with offerId, never the subscription path", async () => {
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true"; // even with auto-renew on, the offer is a one-time order
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
@@ -1155,7 +1158,7 @@ describe("signed-in offer (server API)", () => {
     });
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).toContain("40% off applied");
-    // No auto-renew consent checkbox while the offer covers the first month.
+    // No auto-renew consent checkbox while the offer covers the first period: this checkout mints no mandate.
     expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).toBeNull();
     await act(async () => {
       card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
@@ -1166,6 +1169,39 @@ describe("signed-in offer (server API)", () => {
     expect(mockOpenSubscription).not.toHaveBeenCalled();
     expect(mockHandleProCheckout).toHaveBeenCalledWith(
       expect.objectContaining({ planCode: "monthly", offerId: "off_1" })
+    );
+  });
+
+  /* The third buyer (30 Dec 2026): a typed promo code is a one-time order too, so it keeps the one-time path and the
+     consent box stays off. Without this cell the promo path is only protected by the offer cell, one term away. */
+  it("buy with a promo code uses the one-time path with promoCode, and shows no consent box", async () => {
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    mockFetch.mockImplementation(async (url: any) =>
+      String(url).includes("/promo/check")
+        ? { ok: true, status: 200, json: async () => ({ percent: 40, discountedPaise: 47900, regularPaise: 79900 }) }
+        : { ok: false, status: 503, json: async () => ({ error: "fixture stops here" }) }
+    );
+    await mount();
+    const input = container.querySelector<HTMLInputElement>("#promo-code")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "FIXTURE40");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    const card = container.querySelector('[data-plan-card="monthly"]')!;
+    expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).toBeNull();
+    await act(async () => {
+      card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockOpenSubscription).not.toHaveBeenCalled();
+    expect(mockHandleProCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ planCode: "monthly", promoCode: "FIXTURE40" })
     );
   });
 

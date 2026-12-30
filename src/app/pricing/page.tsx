@@ -10,13 +10,14 @@ import {
   formatPriceINR,
   PLAN_PRICING,
 } from "@/config/plans";
-import { renewalCopy } from "@/config/renewalCopy";
+import { autoRenewConsentSentence, renewalCopy } from "@/config/renewalCopy";
+import type { AutoRenewPlanCode } from "@/lib/billing/autorenewPlans";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
-import { mayStartAutoRenewCheckout, needsAutoRenewConsent } from "@/lib/billing/autorenewConsent";
+import { mayStartAutoRenewCheckout, usesSubscriptionPath } from "@/lib/billing/autorenewConsent";
 import { phCapture } from "@/lib/analytics/posthog";
 import { cardApplyArrival } from "@/lib/jobs/cardApplyArrival";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
@@ -177,7 +178,9 @@ export default function PricingPage() {
 
   const isBillingEnabled = process.env.NEXT_PUBLIC_BILLING_ENABLED === "true";
   const isAutoRenewEnabled = process.env.NEXT_PUBLIC_AUTORENEW_ENABLED === "true";
-  const [autoRenewConsent, setAutoRenewConsent] = useState(false);
+  // Per plan (owner, 30 Dec 2026): a tick on the Monthly card must not authorise a Weekly charge, and one shared
+  // boolean made the three boxes indistinguishable. A record keyed by plan code keeps each authorisation its own.
+  const [autoRenewConsent, setAutoRenewConsent] = useState<Record<string, boolean>>({});
   // Mobile plan picker: Monthly (middle tier) preselected; selecting never starts checkout.
   const [selectedPlan, setSelectedPlan] = useState<string>("monthly");
 
@@ -488,7 +491,8 @@ export default function PricingPage() {
       planCode,
       isAutoRenewEnabled,
       hasOffer: Boolean(offer),
-      consent: autoRenewConsent,
+      hasPromoCode: Boolean(promoCode),
+      consent: Boolean(autoRenewConsent[planCode]),
     };
 
     if (!mayStartAutoRenewCheckout(consentInput)) {
@@ -497,7 +501,9 @@ export default function PricingPage() {
       return;
     }
 
-    if (needsAutoRenewConsent(consentInput)) {
+    // Routing and consent are different questions with different answers to the same inputs (30 Dec 2026): this is
+    // the path, and the box above is asked only because this path is taken.
+    if (usesSubscriptionPath(consentInput)) {
       const consentRecord = {
         agreed: true,
         version: "2026-11-autorenew-v1",
@@ -506,17 +512,17 @@ export default function PricingPage() {
 
       try {
         await openRazorpaySubscription({
-          planCode: "monthly",
+          planCode,
           consent: consentRecord,
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
-          onOrderCreated: () => phCapture("payment_started", { plan: "monthly", mode: "subscription" }),
-          onFailure: (code: string) => reportCheckoutFailure(code, "monthly", "subscription"),
+          onOrderCreated: () => phCapture("payment_started", { plan: planCode, mode: "subscription" }),
+          onFailure: (code: string) => reportCheckoutFailure(code, planCode, "subscription"),
           // Owner-facing gap, 19 Dec: between "order created" and "paid or failed" nothing was recorded, so an
           // abandoned checkout could not be told apart from a sheet that never rendered. These two say only what they
           // observed - a frame on the page, or no frame within the wait - and the wait is reported with them.
-          onSheetVisible: () => phCapture("payment_sheet_visible", { plan: "monthly", mode: "subscription" }),
+          onSheetVisible: () => phCapture("payment_sheet_visible", { plan: planCode, mode: "subscription" }),
           onSheetNotVisible: (waitedMs: number) =>
-            phCapture("payment_sheet_not_visible", { plan: "monthly", mode: "subscription", waited_ms: waitedMs }),
+            phCapture("payment_sheet_not_visible", { plan: planCode, mode: "subscription", waited_ms: waitedMs }),
           redirectTarget: paidDestination,
           onError: (errMsg) => {
             resetLock();
@@ -529,7 +535,7 @@ export default function PricingPage() {
           onDismiss: () => {
             // A closed window used to leave no trace at all: the funnel showed an order created and then nothing, which
             // is indistinguishable from a silent failure (18 Dec). Dismissal is its own fact, not a payment_failed.
-            phCapture("checkout_dismissed", { plan: "subscription", mode: "subscription", stage: "checkout", source: "pricing" });
+            phCapture("checkout_dismissed", { plan: planCode, mode: "subscription", stage: "checkout", source: "pricing" });
             resetLock();
           },
         });
@@ -1011,20 +1017,21 @@ export default function PricingPage() {
                   the button, which is what put the button below the fold at 390px and 360px. The list still follows
                   the button, so nothing is removed from the card. lg keeps the old order. */}
               <div className="mt-4 md:mt-4 min-[0px]:order-3 lg:order-[0] lg:mt-3">
-                {isPopular && isAutoRenewEnabled && isBillingEnabled && !offer && (
+                {usesSubscriptionPath({ isAutoRenewEnabled, hasOffer: Boolean(offer), hasPromoCode: Boolean(promoCode) }) && isBillingEnabled && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
                       <input
                         type="checkbox"
                         data-testid="autorenew-consent-checkbox"
-                        aria-label="Authorize monthly auto-renewal"
-                        checked={autoRenewConsent}
-                        onChange={(e) => setAutoRenewConsent(e.target.checked)}
+                        data-plan-code={plan.id}
+                        aria-label={`Authorize ${plan.name} auto-renewal`}
+                        checked={Boolean(autoRenewConsent[plan.id])}
+                        onChange={(e) =>
+                          setAutoRenewConsent((previous) => ({ ...previous, [plan.id]: e.target.checked }))
+                        }
                         className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                       />
-                      <span>
-                        I authorize Career Monke to charge {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. I can cancel anytime from Settings.
-                      </span>
+                      <span>{autoRenewConsentSentence(plan.id as AutoRenewPlanCode)}</span>
                     </label>
                   </div>
                 )}
@@ -1039,7 +1046,8 @@ export default function PricingPage() {
                         planCode: plan.id,
                         isAutoRenewEnabled,
                         hasOffer: Boolean(offer),
-                        consent: autoRenewConsent,
+                        hasPromoCode: Boolean(promoCode),
+                        consent: Boolean(autoRenewConsent[plan.id]),
                       })
                     }
                     onClick={() => handleBuyPlan(plan.id)}

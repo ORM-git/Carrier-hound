@@ -152,7 +152,9 @@ describe("Buy button: a click always ends in a visible outcome", () => {
     });
     await mountPage();
 
-    const consent = container!.querySelector('[data-testid="autorenew-consent-checkbox"]') as HTMLInputElement | null;
+    const consent = container!.querySelector(
+      '[data-testid="autorenew-consent-checkbox"][data-plan-code="monthly"]'
+    ) as HTMLInputElement | null;
     expect(consent).not.toBeNull();
     await act(async () => {
       consent!.click();
@@ -167,8 +169,9 @@ describe("Buy button: a click always ends in a visible outcome", () => {
     expect(mockOpenSubscription).toHaveBeenCalledTimes(1);
     // The subscription path, not the one-time one: the monthly plan never reaches handleProCheckout.
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
+    // The label carries the plan actually bought (30 Dec 2026): a Quarterly dismissal must not read as a Monthly one.
     expect(mockPhCapture).toHaveBeenCalledWith("checkout_dismissed", {
-      plan: "subscription",
+      plan: "monthly",
       mode: "subscription",
       stage: "checkout",
       source: "pricing",
