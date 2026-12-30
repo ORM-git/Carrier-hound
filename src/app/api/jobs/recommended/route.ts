@@ -1611,9 +1611,9 @@ async function getHandler(
     /**
      * The complement of one strict dimension, as `.or()` takes it. Null when the dimension has no complement at all.
      *
-     * Split out of `applyStrictExclusion` (30 Dec 2026) so the rung read can ask what the complement IS without also
-     * applying it: the read now composes it with a position, and a second spelling of any of these clauses is how the
-     * ladder and the strict read drift apart.
+     * Split out of `applyStrictExclusion` (30 Dec 2026) so a caller can ask what the complement IS without also
+     * applying it: a second spelling of any of these clauses is how the ladder and the strict read drift apart, and the
+     * attempt to compose one with a position is what showed it.
      */
     const strictExclusionClause = (dimension: StrictDimension): string | null => {
       if (dimension === "country") return countryExclusionClause();
@@ -1639,6 +1639,16 @@ async function getHandler(
       return clause ? negateClause(clause, () => true) : null;
     };
 
+    /** ANDs the complement of one strict dimension onto a rung's read. A dimension with no complement leaves it alone. */
+    const applyStrictExclusion = (query: any, dimension: StrictDimension): any => {
+      const exclusion = strictExclusionClause(dimension);
+      if (!exclusion) {
+        log.warn("No complement for a strict dimension; the rung reads as it did before", { dimension });
+        return query;
+      }
+      return query.or(exclusion);
+    };
+
     /**
      * Rows below a position in the feed's own order (posted_at DESC NULLS LAST, id DESC), as `.or()` takes it.
      *
@@ -1650,12 +1660,7 @@ async function getHandler(
       ? `posted_at.lt."${at}",and(posted_at.eq."${at}",id.lt.${id}),posted_at.is.null`
       : `and(posted_at.is.null,id.lt.${id})`;
 
-    /** The mirror of `belowPositionClause`: rows above a position, which are the rows a walk has not reached yet. */
-    const abovePositionClause = (at: string | null, id: string) => at
-      ? `or(posted_at.gt."${at}",and(posted_at.eq."${at}",id.gt.${id}))`
-      : `or(posted_at.not.is.null,and(posted_at.is.null,id.gt.${id}))`;
-
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote" | "countryCodes" | "countrySentinel", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean; continueFrom?: { at: string | null; id: string } }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote" | "countryCodes" | "countrySentinel", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
@@ -2006,31 +2011,13 @@ async function getHandler(
     // A rung's rows are the rows that match the relaxed filter and NOT the strict one (owner, 16 Dec, via main). Applied
     // last, so it is AND-ed with every filter the rung kept - the rung relaxes exactly one dimension, and this is the
     // other half of that one relaxation.
-    if (rung?.excludeStrict) {
-      const exclusion = strictExclusionClause(rung.excludeStrict);
-      if (exclusion) query = query.or(exclusion);
-      else log.warn("No complement for a strict dimension; the rung reads as it did before", { dimension: rung.excludeStrict });
-      // The rung's position rule (owner, 30 Dec 2026, via main): above the walk's position a rung serves only rows the
-      // strict filters exclude - new by construction - and below that position it serves everything, which is the
-      // continuation: `(NOT strict AND above(anchor)) OR below(anchor)`.
-      //
-      // With no complement there is no row that fails the excluded dimension, so NOT strict is FALSE for every row and
-      // the above arm is empty. That is the case that made a filterless reader's rung the WHOLE CORPUS read from its
-      // top: a guest has no strict filters at all, so every rung's complement is null, the read carried no position,
-      // and pages past the pool re-served page 1 (measured 30 Dec 2026: page 18 = page 1, 50 duplicate rows on a
-      // 40-page walk, and a page of 25 rows served from a cursor positioned below every row).
-      //
-      // When a complement DOES exist this composed clause is inert against the `.or(exclusion)` above it: that conjunct
-      // already restricts the read to rows failing the excluded dimension, so `(above AND exclusion) OR below`
-      // intersected with `exclusion` is just `exclusion`. It is written anyway because it states the rule the read
-      // follows, and because a future relaxation that stops AND-ing the complement would otherwise silently reopen the
-      // above half.
-      if (rung.continueFrom) {
-        const above = abovePositionClause(rung.continueFrom.at, rung.continueFrom.id);
-        const below = belowPositionClause(rung.continueFrom.at, rung.continueFrom.id);
-        query = query.or(exclusion ? `and(${above},or(${exclusion})),${below}` : below);
-      }
-    }
+    // The rung's position rule was cut here and reverted (30 Dec 2026): `(NOT strict AND above(anchor)) OR below(anchor)`
+    // composed alongside this `.or()` is NOT inert, because intersecting a disjunction with a clause does not reduce to
+    // that clause when one arm can be empty - and the empty arm is what let the read restart at the corpus top. Measured
+    // on `624fda1f`: nine `ladderWalk` cells red (a filtered reader's rung served a set it had not served before) and the
+    // guest walk still produced its 50 duplicates. The defect this card is open for is unchanged: a rung whose
+    // complement is absent is the whole corpus read from its top, and no cut so far has moved it.
+    if (rung?.excludeStrict) query = applyStrictExclusion(query, rung.excludeStrict);
     return query
       .order("posted_at", { ascending: false, nullsFirst: false })
       .order("id", { ascending: false })
@@ -4256,10 +4243,11 @@ async function getHandler(
           // this read not answer (owner, 14 Dec: the chain must not shorten because a read was slow).
           // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP, and that is
           // only safe while the complement EXISTS: then its rows are ones the reader's filters never served, so there is
-          // nothing above them to repeat. It is false when the excluded dimension is empty - then there is no
+          // nothing above them to repeat. It is FALSE when the excluded dimension is empty - then there is no
           // complement, the rung is the whole corpus, and its top is page 1 (30 Dec 2026: a guest's walk served page 18
-          // = page 1, 50 duplicate rows). The read now carries `continueFrom`, so that case continues from the reader's
-          // position instead of restarting; see the composition in `buildPoolQuery`.
+          // = page 1, 50 duplicate rows, and a cursor below every row was still served 25). That case is the card's open
+          // defect: the rung read has no position to continue from, so this line gives it one (a top) that is wrong for
+          // it. The attempt to fix it in the read is reverted; see the note at `buildPoolQuery`'s rung clause.
           // A rung entered from a RANKED cursor starts below the position that cursor carries (30 Dec 2026). On the
           // hand-off page the reader arrived on an `r2` cursor, so `feedCursor` is null and the ranked arm has already
           // served the top of the same corpus - a rung read from its own top there re-serves page 1, and the mint then
@@ -4269,7 +4257,7 @@ async function getHandler(
           // Mid-walk, a rung with a complement keeps its own top, and that is deliberate: its rows above the reader are
           // rows nobody has served - that is what a rung IS - so anchoring on every arm drops inventory rather than
           // duplicates (measured: the ladder walk served 70 rows against 85 before this was narrowed to the hand-off).
-          // The complement-less rung is the exception the rule cannot cover, and `continueFrom` is where it is handled.
+          // The complement-less rung is the exception this rule cannot cover, and it is still uncovered.
           const rankedHandoffAnchor: RungAnchor | null =
             !feedCursor && rankedCursor ? { at: rankedCursor.at, id: String(rankedCursor.id) } : null;
           const rungOwnAnchor: RungAnchor | null = cursorRung === rung && feedCursor?.rungAnchor
@@ -4309,20 +4297,7 @@ async function getHandler(
               // `dropYearsBands` has to travel with the rung: it is what turns this read into the one that serves the
               // rows the band cannot see (25 Dec 2026). Without it the experience rung is planned, walked, and reads
               // exactly what the strict read already read - an empty page over an empty page.
-              {
-                excludeStrict: spec.excludeStrict,
-                limit: rungLimit,
-                dropJobFunction: spec.dropJobFunction,
-                dropYearsBands: spec.dropYearsBands,
-                // Where this rung's read starts (30 Dec 2026). The rung's own anchor when the walk is inside it, the
-                // hand-off's position when the ranked arm brought the reader here, and otherwise the reader's own
-                // position. A rung WITH a complement is unaffected by the above arm (see the composition in
-                // `buildPoolQuery`), so this changes nothing for a filtered reader. A rung with NO complement - which
-                // is every rung a filterless reader has, since every strict clause is empty - continues from here
-                // instead of reading the whole corpus from its top, which is what served page 1 again on page 18 and
-                // served 25 rows from a cursor positioned below every row.
-                continueFrom: (rungOwnAnchor ?? (feedCursor ? { at: feedCursor.at, id: String(feedCursor.id) } : rankedHandoffAnchor)) ?? undefined,
-              },
+              { excludeStrict: spec.excludeStrict, limit: rungLimit, dropJobFunction: spec.dropJobFunction, dropYearsBands: spec.dropYearsBands },
               false, eligibilityOmitted, eligibilityOverfetch),
             budgetMs,
           ));
