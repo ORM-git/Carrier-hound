@@ -176,3 +176,38 @@ describe("a cursor that cannot be used does not open the bound", () => {
     expect(pages.slice(100).every((ids) => ids.length === 3)).toBe(true);
   }, 60000);
 });
+
+// A page is a page (30 Dec 2026). The live shape this guards: a page that handed over to the tail answered with 50 rows
+// for a pageSize of 25, because the ranked window and the tail append were each bounded and their sum was not. The fix is
+// one line after both appends in the ranked branch - `if (paginatedJobs.length > pageSize) paginatedJobs =
+// paginatedJobs.slice(0, pageSize)` (f79dc15, 29 Dec 2026) - and this cell is what stops a later assembly path adding rows
+// back over the size. It passes today and it fails the day the invariant is dropped.
+describe("a page is never wider than the page size", () => {
+  const walk = async (corpus: any[], pageSize: number, maxPages: number) => {
+    db.jobs = corpus;
+    const pages: string[][] = [];
+    let cursor = "";
+    for (let page = 1; page <= maxPages; page++) {
+      const { status, body } = await call(recommended, `/api/jobs/recommended?pageSize=${pageSize}&page=${page}${cursor}`);
+      expect(status, `page ${page}`).toBe(200);
+      pages.push((body.jobs || []).map((row: any) => row.id));
+      cursor = body.nextCursor ? `&cursor=${encodeURIComponent(body.nextCursor)}` : "";
+      if (!cursor) break;
+    }
+    return pages;
+  };
+
+  it("holds on a walk where every employer is distinct and on one where a single employer holds 60 of 200 rows", async () => {
+    const distinct = Array.from({ length: 200 }, (_, n) => job(n));
+    const bulk = Array.from({ length: 200 }, (_, n) => {
+      const row: any = job(n);
+      if (n < 60) { row.company = "Bulk Importer Pvt Ltd"; row.company_id = "co_bulk"; }
+      return row;
+    });
+    for (const [name, corpus] of [["distinct", distinct], ["bulk", bulk]] as const) {
+      const pages = await walk(corpus as any[], 25, 60);
+      const over = pages.map((ids, i) => [i + 1, ids.length]).filter(([, n]) => (n as number) > 25);
+      expect(over, `${name}: pages wider than 25 -> ${JSON.stringify(over)}`).toEqual([]);
+    }
+  }, 60000);
+});
