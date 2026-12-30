@@ -129,7 +129,45 @@ create index if not exists job_enrichment_updated_idx
   on public.job_enrichment (updated_at desc);
 
 -- ---------------------------------------------------------------------------------------------------------------
--- 4. public.job_promotion_gap - the view that reads the two tables above
+-- 4. public.jobs_feed_public - the view over jobs, moved here from 20261230b
+--
+-- ONE FILE, TWO VIEWS (30 Dec 2026, main's call). The view inventory says eight and each of the two trees alone built
+-- seven, so the pair could not both be green read alone - stacking two cards that are each red alone only moves the
+-- problem to whoever merges second. Both views now live in the file that creates what they read, and the ordering
+-- guarantee holds for both: this one needs `public.jobs` (created long before), `job_promotion_gap` needs the two
+-- tables above.
+--
+-- 16 columns in production's order, filters on is_active = true and nothing else, definition supplied verbatim.
+-- NOTE: it does not select or filter `hidden`, so anything reading the view alone cannot exclude a moderation-hidden
+-- row without joining back to jobs. That is a property of the production definition, reproduced exactly rather than
+-- fixed in a schema-sync migration: adding `hidden` here would be a behaviour change wearing a sync's clothes.
+-- ---------------------------------------------------------------------------------------------------------------
+create or replace view public.jobs_feed_public as
+ SELECT id,
+    title,
+    location,
+    category,
+    remote,
+    remote_scope,
+    remote_eligibility,
+    country_code,
+    job_type,
+    verified,
+    posted_at,
+    created_at,
+    first_seen_at,
+    status,
+    is_active,
+    source_type
+   FROM public.jobs
+  WHERE is_active = true;
+
+-- Same treatment as the other view: anon and authenticated get nothing, service_role gets SELECT.
+revoke all on table public.jobs_feed_public from public, anon, authenticated;
+grant select on table public.jobs_feed_public to service_role;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- 5. public.job_promotion_gap - the view that reads the two tables above
 --
 -- MOVED HERE FROM 20261230b (30 Dec 2026), and the ordering is the whole reason. Files sort by name, so 20261230b runs
 -- BEFORE this file: a view in that file that reads `job_enrichment` and `job_field_provenance` would find neither, take
@@ -172,6 +210,7 @@ $$;
 -- ===============================================================================================================
 -- ROLLBACK. This file is additive, so the undo is dropping what it created - and the two tables are the ones that
 -- matter, because a database built from history had neither:
+--   drop view if exists public.jobs_feed_public;
 --   drop view if exists public.job_promotion_gap;
 --   drop table if exists public.job_locations;
 --   drop table if exists public.job_field_provenance;
