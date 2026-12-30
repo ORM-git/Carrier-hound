@@ -258,12 +258,12 @@ export const YEARS_STATED_COLUMNS = { min: "experience_years_min", max: "experie
 // --- Transient (All Filters drawer) selection: three explicit modes ------------------------------------
 // inherit = no explicit choice, the saved range (if any) applies; any = explicit "Any", no years filter even if a
 // range is saved; range = explicit bounds (upper null = no upper bound). A range that restricts nothing is "any".
-export type ExplicitYears =
-  | { mode: "inherit" }
-  | { mode: "any" }
-  | { mode: "range"; min: number | null; max: number | null };
-
-export const INHERIT_YEARS: ExplicitYears = { mode: "inherit" };
+// Imported AND re-exported: a bare `export ... from` re-exports without bringing the name into this module's scope, and
+// every function below uses both names. CI caught exactly that (TS2304 on six lines) on the first cut.
+import { INHERIT_YEARS } from "./explicitYears";
+import type { ExplicitYears } from "./explicitYears";
+export type { ExplicitYears };
+export { INHERIT_YEARS };
 
 export function normalizeExplicitYears(input: unknown): ExplicitYears {
   const v = input as { mode?: unknown; min?: unknown; max?: unknown } | null | undefined;

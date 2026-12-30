@@ -40,6 +40,7 @@ import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
+import { appliedFiltersFor } from "@/lib/jobs/appliedFilters";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
@@ -731,6 +732,8 @@ function JobsPageInner() {
   // The filter values those rows were fetched with, so the Active strip keeps naming them while the new filter is
   // loading instead of labelling the old rows with the filter the reader just picked.
   const [appliedFilterValues, setAppliedFilterValues] = useState<JobFilterValues | null>(null);
+  /** The filters the ladder gave way on for the rows on screen (`x-cm-relaxed`), or null when the answer did not say. */
+  const [relaxedFilters, setRelaxedFilters] = useState<string[] | null>(null);
   /** Rows on screen that answer a question the page is no longer asking. They stay visible (a blank column is what
    *  the reader reported as "nothing happens"), they are never clickable, and the strip keeps the old label. */
   const feedListStale =
@@ -2480,6 +2483,9 @@ function JobsPageInner() {
       rowsOwnerRef.current = user?.id ?? null;
       setFeedKeyOnScreen(visibleKey);
       setAppliedFilterValues(filterValuesRef.current);
+      // A restored page is cache, not a fresh answer: it carries no x-cm-relaxed, so the strip keeps showing the
+      // reader's own filters rather than claiming a relaxed set it cannot name.
+      setRelaxedFilters(null);
 
 
       setHasNextPage(restored.n);
@@ -2622,6 +2628,7 @@ function JobsPageInner() {
           // change is the only thing that can make them stale again.
           setFeedKeyOnScreen(visibleKey);
           setAppliedFilterValues(filterValuesRef.current);
+          setRelaxedFilters(res.relaxed ?? null);
           const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
           reportNonDeadlineDegradedAnswer(res);
           setFallbackRows(servedFallbackRows);
@@ -2806,6 +2813,7 @@ function JobsPageInner() {
                 rowsOwnerRef.current = user?.id ?? null;
                 setFeedKeyOnScreen(visibleKey);
                 setAppliedFilterValues(filterValuesRef.current);
+                setRelaxedFilters(res.relaxed ?? null);
                 const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
                 reportNonDeadlineDegradedAnswer(res);
                 setFallbackRows(servedFallbackRows);
@@ -5223,7 +5231,11 @@ function JobsPageInner() {
                   // While the reader's newest filter is loading over a list that is still the previous one, the strip
                   // keeps naming the previous one and says it is updating. Labelling old rows with a filter they were
                   // not fetched with is the one thing the strip must never do (owner, 24 Dec).
-                  appliedFilters={feedListStale ? appliedFilterValues : null}
+                  appliedFilters={
+                    feedListStale
+                      ? appliedFilterValues
+                      : appliedFiltersFor(filterValues, relaxedFilters)
+                  }
                   search={search}
                   onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
