@@ -189,7 +189,7 @@ export default function PaywallScreen({
         <Link className="btn btn-cta" href={nextPath}>
           View Pro plans
         </Link>
-        <p className="pay">UPI, RuPay, NetBanking and cards · no auto-renewal</p>
+        <p className="pay">UPI, RuPay, NetBanking and cards</p>
         {onBack ? (
           <button type="button" className="back" onClick={onBack} data-testid={`${testId}-back`}>
             <Icon size={16} sw={2.2} d={<path d="m6 9 6 6 6-6" />} />

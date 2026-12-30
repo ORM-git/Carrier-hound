@@ -56,7 +56,7 @@ export function renewalCopy(): RenewalCopy {
     terms: `All three plans renew automatically: Weekly at ${WEEKLY}, Monthly at ${MONTHLY}, and Quarterly at ${QUARTERLY} - each cap is about a year of service. Your payment method is billed automatically at the start of each period until you cancel or that plan's cap is reached. You can cancel at any time before the next billing date from Settings > Billing, and cancellation takes effect at the end of the period you have already paid for. Plan prices: ${PREPAID_PRICE_SUMMARY}.`,
     cancellation: `All three plans renew automatically, and you can cancel at any time before the next billing date from Settings > Billing. Cancellation takes effect at the end of the period you have already paid for: your account returns to the free tier when that period ends, and you keep premium access until then.`,
     refund: `All three plans renew automatically - Weekly at ${WEEKLY}, Monthly at ${MONTHLY}, Quarterly at ${QUARTERLY} - and each cap is about a year of service. Cancelling stops the next charge and access continues to the end of the period you have paid for.`,
-    pricingFaq: `Yes. Weekly renews at ${WEEKLY}, Monthly at ${MONTHLY}, and Quarterly at ${QUARTERLY}. You can cancel at any time from Settings > Billing, and access continues to the end of the period you have paid for.`,
+    pricingFaq: `At full price, yes: Weekly renews at ${WEEKLY}, Monthly at ${MONTHLY}, and Quarterly at ${QUARTERLY}, and you can cancel at any time from Settings > Billing and keep access to the end of the period you have paid for. With an offer or promo code, no: it is a one-time purchase, and access ends when the period ends.`,
   };
 }
 

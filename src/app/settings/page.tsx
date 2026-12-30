@@ -852,7 +852,7 @@ function SettingsPageInner() {
                     )
                   ) : (
                     <span className="text-slate-600">
-                      Pro access ends on: <strong>{formatDate(subscription.currentPeriodEnd)}</strong> (plans do not auto-renew)
+                      Pro access ends on: <strong>{formatDate(subscription.currentPeriodEnd)}</strong> (this plan does not renew)
                     </span>
                   )}
                 </div>
