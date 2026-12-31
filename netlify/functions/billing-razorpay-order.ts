@@ -3,7 +3,6 @@ import {
   resolveOrderPricing,
   normalizePlanCode,
 } from "../../src/lib/billing/quota";
-import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
 import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "../../src/lib/billing/offers";
 import { getOwnedPlan, planRefusal } from "../../src/lib/billing/planEligibility";
@@ -20,9 +19,7 @@ const CORS_OPTIONS = {
 
 export interface BillingOrderDeps {
   getSupabaseAdmin?: () => any;
-  getServerEntitlement?: (userId: string) => Promise<any>;
   verifyUserNotBanned?: (supabaseAdmin: any, userId: string, metadata?: any) => Promise<any>;
-  checkAddonEligibility?: (userId: string) => Promise<boolean>;
   fetchFn?: typeof fetch;
   isProductionHost?: boolean;
   checkRateLimit?: (
@@ -124,7 +121,6 @@ function getDefaultSupabaseAdmin() {
 
 export function createHandler(deps: BillingOrderDeps = {}) {
   const adminGetter = deps.getSupabaseAdmin || getDefaultSupabaseAdmin;
-  const entitlementChecker = deps.getServerEntitlement || getServerEntitlement;
   const fetchCaller = deps.fetchFn || fetch;
 
   return async function handler(event: any) {
@@ -287,11 +283,20 @@ export function createHandler(deps: BillingOrderDeps = {}) {
         return {
           statusCode: 400,
           headers,
-          body: JSON.stringify({ error: "Invalid plan or addon code" }),
+          body: JSON.stringify({ error: "Invalid plan code" }),
         };
       }
 
-      // Fail-closed server ban check (verifyUserNotBanned / blocked_users) for both plans and add-ons
+      // Add-on packs are not sold: same refusal as the Next route, before any gateway call and before any order row.
+      if (pricing.type === "addon") {
+        return {
+          statusCode: 400,
+          headers,
+          body: JSON.stringify({ error: "This item is not for sale.", code: "ITEM_NOT_SOLD" }),
+        };
+      }
+
+      // Fail-closed server ban check (verifyUserNotBanned / blocked_users)
       const banChecker = deps.verifyUserNotBanned || verifyUserNotBanned;
       const banCheck = await banChecker(supabaseAdmin, user.id, user.user_metadata);
       if (banCheck?.isBlocked) {
@@ -323,75 +328,6 @@ export function createHandler(deps: BillingOrderDeps = {}) {
             body: JSON.stringify({
               error: refusal === "PLAN_ALREADY_OWNED" ? "You already have this plan" : "You already have a higher plan",
               code: refusal,
-            }),
-          };
-        }
-      }
-
-      // Add-ons require active Pro subscription (aligned with fulfillment SQL)
-      if (pricing.type === "addon") {
-        // Pre-charge eligibility check: status active/trialing AND current_period_end not null and in future
-        let isEligible = false;
-        if (deps.checkAddonEligibility) {
-          isEligible = Boolean(await deps.checkAddonEligibility(user.id));
-        } else {
-          // Direct query on subscriptions table matching fulfillment SQL
-          let checkedDb = false;
-          if (supabaseAdmin?.from) {
-            try {
-              const { data: sub, error } = await supabaseAdmin
-                .from("subscriptions")
-                .select("status, current_period_end")
-                .eq("user_id", user.id)
-                .order("created_at", { ascending: false })
-                .limit(1)
-                .maybeSingle();
-
-              if (!error && sub) {
-                checkedDb = true;
-                const isStatusValid = sub.status === "active" || sub.status === "trialing";
-                if (isStatusValid && sub.current_period_end) {
-                  const periodEnd = new Date(sub.current_period_end);
-                  if (!isNaN(periodEnd.getTime()) && periodEnd.getTime() > Date.now()) {
-                    isEligible = true;
-                  }
-                }
-              } else if (error) {
-                checkedDb = true;
-              }
-            } catch {
-              // fall through
-            }
-          }
-
-          if (!checkedDb && typeof entitlementChecker === "function") {
-            try {
-              const ent = await entitlementChecker(user.id);
-              if (
-                ent?.isPro &&
-                !ent.inGracePeriod &&
-                ent.status !== "in_grace_period" &&
-                (ent.status === "active" || ent.status === "trialing") &&
-                ent.expirationDate
-              ) {
-                const expDate = new Date(ent.expirationDate);
-                if (!isNaN(expDate.getTime()) && expDate.getTime() > Date.now()) {
-                  isEligible = true;
-                }
-              }
-            } catch {
-              // isEligible remains false
-            }
-          }
-        }
-
-        if (!isEligible) {
-          return {
-            statusCode: 403,
-            headers,
-            body: JSON.stringify({
-              error: "Active Pro subscription required to activate add-on credits",
-              code: "PRO_REQUIRED",
             }),
           };
         }
@@ -517,7 +453,7 @@ export function createHandler(deps: BillingOrderDeps = {}) {
         provider: "razorpay",
         provider_order_id: orderData.id,
         plan_code: pricing.type === "plan" ? pricing.code : null,
-        addon_code: pricing.type === "addon" ? pricing.code : null,
+        addon_code: null,
         amount_paise: amountInPaise,
         currency,
         status: "created",

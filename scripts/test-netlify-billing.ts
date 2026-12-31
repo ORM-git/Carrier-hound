@@ -469,48 +469,18 @@ async function runSuite() {
       "Monthly plan MUST resolve to 79900 paise (Rs 799)"
     );
 
-    // 3C: Free user attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
-    const freeAddonRes = await orderHandler({
-      httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-free" },
-      body: JSON.stringify({ addonCode: "addon_10" }),
-    });
-    assert.strictEqual(freeAddonRes.statusCode, 403);
-    assert.strictEqual(JSON.parse(freeAddonRes.body).code, "PRO_REQUIRED");
+    // 3C: Add-on packs are not sold: refused for every reader, an active Pro reader too
+    for (const token of ["free", "pro", "grace", "null-end"]) {
+      const addonRes = await orderHandler({
+        httpMethod: "POST",
+        headers: { authorization: `Bearer valid-token-${token}` },
+        body: JSON.stringify({ addonCode: "addon_10" }),
+      });
+      assert.strictEqual(addonRes.statusCode, 400, `Add-on order must be refused for ${token}`);
+      assert.strictEqual(JSON.parse(addonRes.body).code, "ITEM_NOT_SOLD");
+    }
 
-    // 3D: Pro user buys Add-on 10 -> Allowed, resolves to 14900 paise
-    const proAddonRes = await orderHandler({
-      httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
-      body: JSON.stringify({ addonCode: "addon_10" }),
-    });
-    assert.strictEqual(proAddonRes.statusCode, 200);
-    const proAddonOrder = JSON.parse(proAddonRes.body);
-    assert.strictEqual(
-      proAddonOrder.amount,
-      14900,
-      "Addon 10 must resolve to 14900 paise (Rs 149)"
-    );
-
-    // 3E: User in grace period attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
-    const graceAddonRes = await orderHandler({
-      httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-grace" },
-      body: JSON.stringify({ addonCode: "addon_10" }),
-    });
-    assert.strictEqual(graceAddonRes.statusCode, 403, "Grace period user must be rejected with 403");
-    assert.strictEqual(JSON.parse(graceAddonRes.body).code, "PRO_REQUIRED");
-
-    // 3F: Active user with missing/null current_period_end attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
-    const nullEndAddonRes = await orderHandler({
-      httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-null-end" },
-      body: JSON.stringify({ addonCode: "addon_10" }),
-    });
-    assert.strictEqual(nullEndAddonRes.statusCode, 403, "User with null period end must be rejected with 403");
-    assert.strictEqual(JSON.parse(nullEndAddonRes.body).code, "PRO_REQUIRED");
-
-    console.log("  -> [PASS-LOCAL] Server-authoritative pricing and add-on Pro gating verified.");
+    console.log("  -> [PASS-LOCAL] Server-authoritative pricing and the add-on refusal verified.");
 
     // ---------------------------------------------------------------------------
     // TEST 4: Signature Verification & Bad Signature Rejections

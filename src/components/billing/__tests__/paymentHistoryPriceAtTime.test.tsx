@@ -49,7 +49,7 @@ describe('order history states the price it was charged at (row 8)', () => {
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 
-  it('an add-on at today\'s price carries no note, and one at a different price does', async () => {
+  it('an old one-time purchase never names an add-on, and still carries the price note when its price differs', async () => {
     const pack = ADD_ON_PACKS[0];
     history({data: [
       order({id: 'a', provider_order_id: 'order_a', addon_code: pack.code, amount_paise: pack.price * 100}),
@@ -57,6 +57,8 @@ describe('order history states the price it was charged at (row 8)', () => {
     ]});
     await screen.findAllByText('Paid');
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    expect(screen.getAllByText('One-time purchase')).toHaveLength(2);
+    expect(document.body.textContent).not.toMatch(/add-?on/i);
   });
 
   it('a non-INR order is never compared with the INR catalog, so it gets no note', async () => {

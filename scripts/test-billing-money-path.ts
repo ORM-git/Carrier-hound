@@ -9,8 +9,7 @@
  *    - Keep 1 credit = 1 generation.
  *    - Change every user-facing add-on label/description to "extra generations", zero "sets" wording.
  * 3) Add-on orders:
- *    - Active-Pro precheck added to Cloudflare/Next order route, symmetric with Netlify.
- *    - Rejects free users with HTTP 403 PRO_REQUIRED.
+ *    - Not sold: both order handlers refuse them with ITEM_NOT_SOLD before any gateway call or order row.
  * 4) Fulfilment fail-closed and atomic:
  *    - Fulfill strictly through atomic SQL RPC fulfil_payment_order with zero JS grant writes.
  *    - Never mark order paid before entitlement grant succeeds.
@@ -214,9 +213,9 @@ async function runMoneyPathTests() {
   console.log("  -> [PASS-LOCAL] Add-on catalog uses 'extra generations'; /pricing shows no add-ons or 'sets' wording.");
 
   // ---------------------------------------------------------------------------
-  // TEST 3: Add-on Order Active-Pro Precheck Parity
+  // TEST 3: Add-on Orders Are Refused
   // ---------------------------------------------------------------------------
-  console.log("\n[TEST 3] Verifying active-Pro precheck on Next/Cloudflare Razorpay order route...");
+  console.log("\n[TEST 3] Verifying both order handlers refuse add-on orders...");
 
   const nextOrderRoutePath = path.resolve(
     __dirname,
@@ -224,64 +223,21 @@ async function runMoneyPathTests() {
   );
   const nextOrderRouteCode = fs.readFileSync(nextOrderRoutePath, "utf-8");
 
-  // Verify getServerEntitlement is imported and invoked
-  assert.ok(
-    nextOrderRouteCode.includes("getServerEntitlement"),
-    "Next order route must import and call getServerEntitlement"
-  );
-  assert.ok(
-    nextOrderRouteCode.includes('pricing.type === "addon"'),
-    "Next order route must check pricing.type === 'addon'"
-  );
-  assert.ok(
-    nextOrderRouteCode.includes('code: "PRO_REQUIRED"'),
-    "Next order route must return PRO_REQUIRED for non-Pro add-on order attempts"
-  );
-  assert.ok(
-    nextOrderRouteCode.includes("status: 403"),
-    "Next order route must return HTTP 403 when PRO_REQUIRED"
-  );
-
   // Verify parity with Netlify billing-razorpay-order.ts
   const netlifyOrderPath = path.resolve(
     __dirname,
     "../netlify/functions/billing-razorpay-order.ts"
   );
   const netlifyOrderCode = fs.readFileSync(netlifyOrderPath, "utf-8");
-  assert.ok(
-    netlifyOrderCode.includes('pricing.type === "addon"') &&
-      netlifyOrderCode.includes("PRO_REQUIRED") &&
-      netlifyOrderCode.includes("403"),
-    "Netlify order route must also enforce 403 PRO_REQUIRED for add-ons"
-  );
-
-  // Test functional logic of precheck
-  function simulateOrderRoutePrecheck(pricingType: string, isPro: boolean): { status: number; code?: string } {
-    if (pricingType === "addon") {
-      if (!isPro) {
-        return { status: 403, code: "PRO_REQUIRED" };
-      }
-    }
-    return { status: 200 };
+  for (const [name, code] of [["Next", nextOrderRouteCode], ["Netlify", netlifyOrderCode]]) {
+    const refusal = code.indexOf('code: "ITEM_NOT_SOLD"');
+    assert.ok(refusal > 0, `${name} order handler must refuse add-on orders`);
+    assert.ok(refusal < code.indexOf("https://api.razorpay.com"), `${name} refusal must come before the gateway call`);
+    assert.ok(refusal < code.indexOf(".insert("), `${name} refusal must come before any order row`);
+    assert.ok(!code.includes("add-on credits"), `${name} order handler must not offer add-on credits`);
   }
 
-  assert.deepStrictEqual(
-    simulateOrderRoutePrecheck("addon", false),
-    { status: 403, code: "PRO_REQUIRED" },
-    "Free user requesting add-on must be rejected with 403 PRO_REQUIRED"
-  );
-  assert.deepStrictEqual(
-    simulateOrderRoutePrecheck("addon", true),
-    { status: 200 },
-    "Pro user requesting add-on must be allowed"
-  );
-  assert.deepStrictEqual(
-    simulateOrderRoutePrecheck("plan", false),
-    { status: 200 },
-    "Free user requesting plan upgrade must be allowed"
-  );
-
-  console.log("  -> [PASS-LOCAL] Active-Pro precheck strictly enforced on Next and Netlify order routes.");
+  console.log("  -> [PASS-LOCAL] Add-on orders are refused on the Next and Netlify order routes.");
 
   // ---------------------------------------------------------------------------
   // TEST 4: Fail-Closed & Atomic Fulfillment

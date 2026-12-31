@@ -259,10 +259,7 @@ async function runTests() {
     false,
     "/terms-and-conditions must no longer say '60 days after purchase'"
   );
-  assert.ok(
-    termsText.includes("expire together with the subscription"),
-    "/terms-and-conditions must state that add-on packs expire together with the subscription"
-  );
+  assert.ok(!/add-?on/i.test(termsText), "/terms-and-conditions must not mention add-on packs: none are sold (owner, 31 Dec 2026)");
   assert.ok(
     /all three plans renew automatically/i.test(termsText),
     "/terms-and-conditions must state that all three plans renew automatically (owner, 30 Dec 2026)"

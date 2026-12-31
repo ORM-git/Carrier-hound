@@ -61,7 +61,7 @@ export default function TermsPage() {
           </li>
         </ul>
 
-        <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">3. Plans, Pricing, and Add-ons</h2>
+        <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">3. Plans and Pricing</h2>
         <ul className="list-disc pl-5 space-y-2 mb-2">
           <li>
             <strong>Subscription plans:</strong>
@@ -83,9 +83,6 @@ export default function TermsPage() {
               Pricing page
             </Link>
             . Prices are confirmed at checkout before you pay.
-          </li>
-          <li>
-            <strong>Add-on packs:</strong> additional generation sets can only be added for additional usage on an active subscription; add-on sets are used only after your plan quota is exhausted and expire together with the subscription.
           </li>
           <li>
             <strong>Plans and renewal:</strong> {renewalCopy().terms}

@@ -150,7 +150,7 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
   const item = newest.plan_code
     ? `${newest.plan_code} plan`
     : newest.addon_code
-      ? `${newest.addon_code} add-on`
+      ? 'one-time purchase'
       : 'payment order';
 
   return (

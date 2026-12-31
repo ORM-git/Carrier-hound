@@ -249,7 +249,7 @@ export async function POST(req: Request) {
 
     const isAddonOrder = Boolean(orderRow.addon_code);
     if (payloadAddon !== undefined && payloadAddon !== null && payloadAddon !== (orderRow.addon_code ?? null)) {
-      return NextResponse.json({ error: "Addon code does not match recorded order", code: "ADDON_MISMATCH" }, { status: 400 });
+      return NextResponse.json({ error: "Order item does not match recorded order", code: "ADDON_MISMATCH" }, { status: 400 });
     }
     const expectedItem = isAddonOrder ? orderRow.addon_code : (orderRow.plan_code ?? null);
     if (payloadPlan !== undefined && payloadPlan !== null && payloadPlan !== expectedItem) {
@@ -268,7 +268,7 @@ export async function POST(req: Request) {
 
     if (!orderRow.plan_code && !orderRow.addon_code) {
       return NextResponse.json(
-        { error: "Order record is missing valid plan or addon item", code: "INVALID_ORDER_STATE" },
+        { error: "Order record is missing a valid item", code: "INVALID_ORDER_STATE" },
         { status: 400 }
       );
     }

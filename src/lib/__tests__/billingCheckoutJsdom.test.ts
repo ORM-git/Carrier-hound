@@ -297,11 +297,11 @@ describe("Billing Checkout & Razorpay (Browser/JSDOM Environment)", () => {
       );
     });
 
-    it("opens Razorpay modal with correct addon vs plan description and prefill values", async () => {
+    it("opens Razorpay modal with the plan description and prefill values", async () => {
       const mockFetch = vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
-            orderId: "order_addon_pack_1",
+            orderId: "order_plan_1",
             amount: 14900,
             currency: "INR",
           }),
@@ -323,14 +323,14 @@ describe("Billing Checkout & Razorpay (Browser/JSDOM Environment)", () => {
       };
 
       await openRazorpayCheckout({
-        addonCode: "addon_10",
+        planCode: "monthly",
         userName: "Alex Dev",
         userEmail: "alex@careermonke.com",
         userPhone: "+919999999999",
       });
 
       expect(openCalled).toBe(true);
-      expect(capturedOptions.description).toBe("Pro Add-on Pack");
+      expect(capturedOptions.description).toBe("CareerMonke Pro Pass");
       expect(capturedOptions.prefill.name).toBe("Alex Dev");
       expect(capturedOptions.prefill.email).toBe("alex@careermonke.com");
       expect(capturedOptions.prefill.contact).toBe("+919999999999");
@@ -672,13 +672,13 @@ describe("Billing Checkout & Razorpay (Browser/JSDOM Environment)", () => {
       expect(window.location.href).toBe("/pro/welcome");
     });
 
-    it("orchestrates add-on pack checkout: passes addonCode and leaves planCode undefined", async () => {
+    it("sends a plan and no add-on field in the order request", async () => {
       let requestBody: any = null;
       const mockFetch = vi.fn().mockImplementation(async (url: string, opts: any) => {
         if (url.includes("/order")) {
           requestBody = JSON.parse(opts.body);
           return new Response(
-            JSON.stringify({ orderId: "order_addon_pack", amount: 14900, currency: "INR" }),
+            JSON.stringify({ orderId: "order_plan", amount: 14900, currency: "INR" }),
             { status: 200, headers: { "Content-Type": "application/json" } }
           );
         }
@@ -692,9 +692,9 @@ describe("Billing Checkout & Razorpay (Browser/JSDOM Environment)", () => {
         open() {}
       };
 
-      await handleProCheckout({ addonCode: "addon_10" });
-      expect(requestBody.addonCode).toBe("addon_10");
-      expect(requestBody.planCode).toBeUndefined();
+      await handleProCheckout({});
+      expect(requestBody.planCode).toBe("monthly");
+      expect(requestBody).not.toHaveProperty("addonCode");
     });
 
     it("wires onError callback when payment fails", async () => {

@@ -73,7 +73,6 @@ export interface PendingPaymentConfirmation {
 export interface RazorpayCheckoutOptions {
   userId?: string;
   planCode?: string;
-  addonCode?: string;
   /** Server-issued spin-to-unlock offer id (monthly first-month offer only). */
   offerId?: string;
   /** Typed promo code (first payment). Sent instead of offerId, never with it. */
@@ -175,7 +174,7 @@ export function watchForPaymentSheet(settle: {
 
 /**
  * Initiates Razorpay checkout in browser via server-authoritative order creation and signature verification.
- * Passes ONLY planCode and/or addonCode — NO client-supplied amounts.
+ * Passes ONLY planCode — NO client-supplied amounts.
  * Fails safe immediately if NEXT_PUBLIC_BILLING_ENABLED !== "true" without making network calls.
  */
 export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}): Promise<void> {
@@ -237,7 +236,6 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
       },
       body: JSON.stringify({
         planCode: options.planCode,
-        addonCode: options.addonCode,
         offerId: options.offerId,
         promoCode: options.promoCode,
       }),
@@ -270,7 +268,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
   // Meta pixel: the sheet is about to open. Value is the server's order amount, not one this client invents.
   metaTrackInitiateCheckout({
     planCode: options.planCode ?? null,
-    addonCode: options.addonCode ?? null,
+    addonCode: null,
     amountMinor: orderData.amount,
     currency: orderData.currency || "INR",
   });
@@ -319,7 +317,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     amount: orderData.amount, // Server-authoritative amount from order creation response
     currency: orderData.currency || "INR",
     name: "CareerMonke",
-    description: options.addonCode ? "Pro Add-on Pack" : "CareerMonke Pro Pass",
+    description: "CareerMonke Pro Pass",
     image: "/icon.png",
     prefill: {
       name: options.userName || "Candidate",
@@ -347,7 +345,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
           const verifyRes = await fetch("/api/billing/razorpay/verify", {
             method: "POST",
             headers: {"Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || token}`},
-            body: JSON.stringify({razorpay_order_id: response.razorpay_order_id, razorpay_payment_id: response.razorpay_payment_id, razorpay_signature: response.razorpay_signature, planCode: options.planCode, addonCode: options.addonCode}),
+            body: JSON.stringify({razorpay_order_id: response.razorpay_order_id, razorpay_payment_id: response.razorpay_payment_id, razorpay_signature: response.razorpay_signature, planCode: options.planCode}),
           });
           const data = await verifyRes.json().catch(() => ({}));
           if (!verifyRes.ok || !(data.verified === true || data.success === true)) {pending(data.error);return;}
@@ -360,7 +358,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
           metaTrackPurchase({
             transactionId: response.razorpay_payment_id,
             planCode: options.planCode ?? null,
-            addonCode: options.addonCode ?? null,
+            addonCode: null,
             amountMinor: orderData.amount,
             currency: orderData.currency || "INR",
           });
