@@ -33,6 +33,9 @@ export type SweepReason =
   | "AMOUNT_MISMATCH"
   | "CURRENCY_MISMATCH"
   | "ID_MISMATCH"
+  | "OK_MANDATE_ENDED_UNPAID"
+  | "MANDATE_STILL_PAYABLE"
+  | "MANDATE_AUTHORISED"
   | "CHANGED_UNDER_US"
   | "DEFERRED_CAP";
 
@@ -49,7 +52,8 @@ export interface SweepCandidate {
 /**
  * What the provider said. `ok` false means the order fetch failed; `notFound` separates "the provider says
  * this id does not exist" (what a mode mismatch looks like) from a transport or 5xx failure.
- * `paymentsCount` null means the payments call failed, which is not the same as zero payments.
+ * `paymentsCount` null means the payments call failed, which is not the same as zero payments. For a mandate it is
+ * the subscription's own `paid_count`.
  */
 export interface ProviderOrderFacts {
   ok: boolean;
@@ -71,6 +75,34 @@ export interface SweepVerdict {
 
 const EXPIRE: SweepVerdict = { decision: "EXPIRE", reason: "OK_ZERO_ATTEMPTS" };
 const skip = (reason: SweepReason): SweepVerdict => ({ decision: "SKIP", reason });
+
+/**
+ * An auto-renew checkout stores the Razorpay subscription id (`sub_`) as the row's provider order id. The provider
+ * knows it as a subscription and not as an order, so it is asked at another address and judged by other facts.
+ */
+export function isMandateId(providerOrderId: string): boolean {
+  return providerOrderId.startsWith("sub_");
+}
+
+/** The states in which Razorpay can still take a first payment on a mandate nobody has authorised. */
+const MANDATE_PAYABLE = new Set(["created", "pending"]);
+const MANDATE_ENDED = new Set(["expired", "cancelled"]);
+
+/**
+ * A mandate is dead only when the provider says it has ended AND says that it was never charged. Our mandates carry an
+ * `expire_by`, so an abandoned one reaches `expired` by itself; one that is still `created` can still be paid from an
+ * open tab, and retiring its row would hide a checkout that can take money.
+ */
+function decideMandate(candidate: SweepCandidate, facts: ProviderOrderFacts): SweepVerdict {
+  if (typeof facts.id !== "string" || facts.id !== candidate.providerOrderId) return skip("ID_MISMATCH");
+  if (typeof facts.paymentsCount !== "number") return skip("PROVIDER_ERROR");
+  if (facts.paymentsCount > 0) return skip("PROVIDER_PAID");
+  const status = facts.status ?? "";
+  if (MANDATE_ENDED.has(status)) return { decision: "EXPIRE", reason: "OK_MANDATE_ENDED_UNPAID" };
+  if (MANDATE_PAYABLE.has(status)) return skip("MANDATE_STILL_PAYABLE");
+  if (status === "authenticated" || status === "active") return skip("MANDATE_AUTHORISED");
+  return skip("STATUS_UNKNOWN");
+}
 
 /**
  * Is this row a candidate at all? The script's query already filters, so this is the second line: a wrong or
@@ -95,6 +127,7 @@ export function isSweepCandidate(
 export function decideSweep(candidate: SweepCandidate, facts: ProviderOrderFacts): SweepVerdict {
   if (!facts || typeof facts !== "object") return skip("PROVIDER_ERROR");
   if (!facts.ok) return facts.notFound ? skip("ORDER_NOT_FOUND") : skip("PROVIDER_ERROR");
+  if (isMandateId(candidate.providerOrderId)) return decideMandate(candidate, facts);
 
   if (typeof facts.id !== "string" || facts.id !== candidate.providerOrderId) return skip("ID_MISMATCH");
 

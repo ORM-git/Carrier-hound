@@ -22,6 +22,7 @@
 import {
   decideSweep,
   formatSweepLine,
+  isMandateId,
   isSweepCandidate,
   planWrites,
   ProviderOrderFacts,
@@ -104,7 +105,29 @@ async function readCandidates(cutoffIso: string): Promise<SweepCandidate[]> {
   }));
 }
 
+/** One GET at Razorpay. "The id provided does not exist" is not a failed call, and neither is proof of anything. */
+async function mandateFacts(subscriptionId: string): Promise<ProviderOrderFacts> {
+  try {
+    const res = await fetch(`https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+      method: "GET",
+      headers: { Authorization: razorpayAuth },
+    });
+    if (res.status === 400 || res.status === 404) return { ok: false, notFound: true };
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const sub: any = await res.json();
+    return {
+      ok: true,
+      id: typeof sub?.id === "string" ? sub.id : undefined,
+      status: typeof sub?.status === "string" ? sub.status : undefined,
+      paymentsCount: typeof sub?.paid_count === "number" ? sub.paid_count : null,
+    };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
 async function providerFacts(providerOrderId: string): Promise<ProviderOrderFacts> {
+  if (isMandateId(providerOrderId)) return mandateFacts(providerOrderId);
   let orderRes: Response;
   try {
     orderRes = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(providerOrderId)}`, {
