@@ -21,7 +21,10 @@ import { fnv1aHex } from "@/lib/matcher/scoring";
 import { FEED_TAIL_SERVED_MAX } from "@/lib/pagination/feedTailCursor";
 
 export interface RankedFeedCursor {
-  /** How many rows of the ranked pool the reader has already been served. */
+  /**
+   * How many rows the walk has shown. The position is `served`, not this count: the pool's order changes from page to
+   * page, so an offset into it skips rows and repeats others (31 Dec 2026). The count says whether the names are complete.
+   */
   off: number;
   /** The pool this position belongs to: 8 hex characters over the pool's row ids, in pool order. */
   pool: string;

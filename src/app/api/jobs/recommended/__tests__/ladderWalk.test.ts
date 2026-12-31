@@ -13,7 +13,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { FEED_TAIL_HELD_MAX, FEED_TAIL_SERVED_MAX, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
-import { feedCursorSecret, servedKey, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { parseRankedFeedCursor } from "@/lib/pagination/rankedFeedCursor";
+import { feedCursorSecret, servedKey, signFeedTailCursor, signRankedFeedCursor } from "@/lib/pagination/feedTailCursorSigning";
 import { isCompanyMarkRead as isCompanyMark } from "./jobsReadLabel";
 
 afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
@@ -123,9 +124,9 @@ type Page = {
   degraded: string | null;
 };
 
-const onePage = async (qs: string, cursor: string | null, pageSize: number, page = 1): Promise<Page & { body: any }> => {
+const onePage = async (qs: string, cursor: string | null, pageSize: number, page = 1, guest = false): Promise<Page & { body: any }> => {
   const url = `http://localhost/api/jobs/recommended?pageSize=${pageSize}&page=${page}${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-  const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
+  const res = await GET(new Request(url, { headers: guest ? {} : { Authorization: "Bearer tok-free" } }));
   const body = await res.json();
   return {
     n: 0,
@@ -146,15 +147,16 @@ const onePage = async (qs: string, cursor: string | null, pageSize: number, page
  * This is the harness: a cell that needs to know what a rung looks like to a reader asks this, not the payload of one
  * hand-picked request.
  */
-const walk = async (qs = "", opts: { pageSize?: number; max?: number } = {}): Promise<Page[]> => {
+const walk = async (qs = "", opts: { pageSize?: number; max?: number; guest?: boolean; between?: (served: number) => void } = {}): Promise<Page[]> => {
   const pageSize = opts.pageSize ?? 50;
   const pages: Page[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < (opts.max ?? 8); i++) {
-    const p = await onePage(qs, cursor, pageSize);
+    const p = await onePage(qs, cursor, pageSize, 1, opts.guest);
     pages.push({ ...p, n: i + 1 });
     if (!p.nextCursor) break;
     cursor = p.nextCursor;
+    opts.between?.(pages.length);
   }
   return pages;
 };
@@ -773,5 +775,107 @@ describe("the rung's complement the route actually composes", () => {
     const ids = pages.flatMap((p) => p.ids);
     expect(pages[0].rungs, `page one is not the job-type rung: ${render(pages)}`).toEqual(["job_type"]);
     expect(ids, `a NULL job_type is in neither the strict read nor its rung: ${render(pages)}`).toContain(nullType.id);
+  });
+});
+
+// The ranked walk's position (31 Dec 2026). The cursor used to be an offset into the ranked pool, and that list changes
+// under it: a page scores only as far as it needs, so each page sorted a longer prefix than the last. These cells hold
+// the three things a reader sees when a position is spent in a list it was not minted in: a job no page shows, a job
+// shown twice in a list that ends, and a list that starts again instead of ending.
+describe("the ranked walk stands on the rows it has shown", () => {
+  const ago = (hours: number) => new Date(base - hours * 3_600_000).toISOString();
+  const row = (i: number, o: Record<string, unknown> = {}) => job(UID(9000 + i), {
+    title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", posted_at: ago(i), ...o,
+  });
+  const serve = (rows: any[]) => { state.tables = { ...state.tables, jobs: rows, jobs_public: rows }; };
+  const idsOf = (rows: any[]) => rows.map((r) => String(r.id)).sort();
+  /** What the walk served: how many rows, how many different ones, and which rows of the list no page showed. */
+  const tally = (pages: Page[], rows: any[]) => {
+    const ids = pages.flatMap((p) => p.ids);
+    return { served: ids.length, unique: new Set(ids).size, neverServed: idsOf(rows).filter((id) => !ids.includes(id)) };
+  };
+  const onceEach = (rows: any[]) => ({ served: rows.length, unique: rows.length, neverServed: [] });
+
+  afterEach(() => { delete process.env.RECOMMENDED_POOL_ROWS; delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED; });
+
+  /** A reader with a resume, so every row has a score, over a list where one employer holds half of the best rows. */
+  const scoredList = () => {
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => row(i, {
+      ...(i % 2 === 0 ? { company: "Bulk", company_id: "co_bulk" } : {}),
+      skills: i % 2 === 0 || i > 40 ? ["react", "typescript"] : ["python"],
+      experience_years_min: i % 3 === 0 ? 3 : 8,
+    }));
+    serve(rows);
+    Object.assign(state.tables, {
+      user_preferences: [{ ...state.tables.user_preferences[0], roles: ["Frontend Developer"] }],
+      onboarding_resume_profiles: [{ user_id: "u1", parse_status: "parsed", source_storage_path: "resumes/u1.pdf", profile: { jobTitles: ["Senior Frontend Developer"], skills: ["React", "TypeScript"], preferredRoles: ["Frontend Developer"], education: [], yearsOfExperience: 6, location: null } }],
+      onboarding_resume_uploads: [{ user_id: "u1", storage_path: "resumes/u1.pdf" }],
+    });
+    return rows;
+  };
+
+  it("skips no job at a page boundary: the ranked pages show every job of the pool", async () => {
+    const rows = scoredList();
+    const pages = await walk("", { pageSize: 10, max: 30 });
+    expect((pages[0] as any).body.jobs.every((j: any) => typeof j.matchScore === "number"), "the list is scored").toBe(true);
+    // Only the pages before the walk leaves the ranked pool: a job that a later part of the list shows was still skipped here.
+    const crossing = pages.findIndex((p: any) => p.body.orderDepth === "past-ranked-pool");
+    const ranked = crossing < 0 ? pages : pages.slice(0, crossing);
+    expect(tally(ranked, rows), render(ranked)).toEqual(onceEach(rows));
+  }, 30000);
+
+  it("shows no job twice in a filtered list that closes", async () => {
+    // A country is sent as `countryCode`, which ranks and does not page like the other filters, so this is the ranked walk.
+    const rows = Array.from({ length: 53 }, (_, i) => row(i));
+    serve(rows);
+    const pages = await walk("&countryCode=IN", { pageSize: 25, max: 12 });
+    expect(pages.at(-1)!.hasNextPage, render(pages)).toBe(false);
+    expect(pages.at(-1)!.nextCursor).toBeNull();
+    expect(tally(pages, rows), render(pages)).toEqual(onceEach(rows));
+  });
+
+  it.each([
+    { name: "a list that fits in the pool", count: 60, pool: 100 },
+    { name: "a list that ends exactly on a page and on the pool", count: 100, pool: 100 },
+    { name: "a list longer than the pool", count: 90, pool: 25 },
+  ])("a guest's walk ends instead of starting again: $name", async ({ count, pool }) => {
+    process.env.RECOMMENDED_POOL_ROWS = String(pool);
+    // Two undated jobs: they sort last, below every dated one.
+    const rows = Array.from({ length: count }, (_, i) => row(i, i >= count - 2 ? { posted_at: null } : {}));
+    serve(rows);
+    const pages = await walk("", { pageSize: 10, max: 40, guest: true });
+    expect(pages.slice(1).flatMap((p) => p.ids).filter((id) => pages[0].ids.includes(id)), `page one came back: ${render(pages)}`).toEqual([]);
+    expect(tally(pages, rows), render(pages)).toEqual(onceEach(rows));
+    expect(pages.at(-1)!.nextCursor).toBeNull();
+    expect(pages.at(-1)!.hasNextPage).toBe(false);
+  });
+
+  it("jobs that arrive while the reader scrolls neither repeat nor hide a job", async () => {
+    process.env.RECOMMENDED_POOL_ROWS = "50";
+    const rows = Array.from({ length: 80 }, (_, i) => row(i));
+    const first = [...rows];
+    serve(rows);
+    const pages = await walk("", { pageSize: 10, max: 40, guest: true, between: (n) => { if (n <= 12) rows.unshift(row(200 + n, { posted_at: ago(-n) })); } });
+    const ids = pages.flatMap((p) => p.ids);
+    expect(new Set(ids).size, render(pages)).toBe(ids.length);
+    expect(idsOf(first).filter((id) => !ids.includes(id)), render(pages)).toEqual([]);
+    expect(pages.at(-1)!.hasNextPage, render(pages)).toBe(false);
+  });
+
+  it("a cursor minted before this change, which names fewer rows than it counts, still pages forward and ends", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => row(i));
+    serve(rows);
+    const first = await onePage("", null, 10);
+    const position = parseRankedFeedCursor(first.nextCursor)!;
+    let cursor: string | null = await signRankedFeedCursor({ ...position, served: [] }, feedCursorSecret());
+    const ids: string[] = [...first.ids];
+    for (let i = 0; cursor && i < 20; i++) {
+      const p: Page = await onePage("", cursor, 10);
+      ids.push(...p.ids);
+      cursor = p.nextCursor;
+    }
+    expect(cursor).toBeNull();
+    expect([...ids].sort()).toEqual(idsOf(rows));
   });
 });

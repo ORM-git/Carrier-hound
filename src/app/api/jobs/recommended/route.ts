@@ -1434,7 +1434,8 @@ async function getHandler(
     // path and answered by page number instead, which is how pages 3..7 of a personalized feed came back as the same
     // window: the composed list is rebuilt per request, and a page number is not an anchor in it. Measured live on
     // 2ed60974 with his saved roles: page 3, 4, 5, 6 and 7 were one window, hasNextPage true throughout.
-    const feedCursor = !dbPaging && !tailOn ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
+    // `let`: a ranked walk whose pool is spent continues as this same walk, below the pool (see the ranked position below).
+    let feedCursor = !dbPaging && !tailOn ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
     // Owner, 15 Dec, via main, the rule that replaces the cascade: one relaxed rung per batch, in order, never skipping,
     // and a page that underfills ends short rather than borrowing the next rung. The rung lives server-side and ONLY in
     // the cursor: no cursor means the strict batch, and there is no rung a client can send back (a rung the
@@ -2130,8 +2131,8 @@ async function getHandler(
     let to = from + pageSize - 1;
     /** True while this request serves the next window of the reader's ranked pool, and only that. */
     let rankedWalk = Boolean(rankedCursor);
-    /** Set when a ranked cursor found no window left: this answer is the tail's, filled from the pool's own edge. */
-    let rankedHandover = false;
+    /** The names of the rows this ranked walk has shown before this page. */
+    let rankedNamesBefore: string[] = [];
 
     let paginatedJobs: any[] = [];
     /** The reader's ranked pool in the reader's order, when this request serves from it. */
@@ -3817,12 +3818,6 @@ async function getHandler(
     // this page's rows, so printing it would give the same pool a different print per page and every cursor minted from it
     // would fail its own check on the next request (22 Dec). `cachedIds` is that list, in rank order.
     const poolPrint = poolFingerprint(cachedIds ? cachedIds.map((id) => ({ id })) : rawJobs || []);
-    if (rankedWalk && rankedCursor && rankedCursor.pool !== poolPrint) {
-      rankedWalk = false;
-      orderWord = "recency";
-      orderReason = "ranked-pool-changed";
-      orderDepth = "past-ranked-pool";
-    }
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
     // The rows the strict pool produced, before any deliberate admission is appended (a continuation refill, a tail
     // page, a relaxed tier). Only these can be dropped for scoring zero; anything admitted on purpose is kept.
@@ -3854,6 +3849,47 @@ async function getHandler(
         if (salaryBelowFloor(j, floorUsdYearly)) marked.set(String(j.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
       }
       if (marked.size > 0) tierProvenance = marked;
+    }
+    /**
+     * The ranked position is the set of rows the walk has SHOWN, never an offset (31 Dec 2026).
+     *
+     * An offset only means something in a list that does not move, and this one moves on every page: `displayOrdered`
+     * scores as far as the page it is asked for, so page 2 sorts a longer prefix of the pool than page 1 did. A better
+     * row from the new part took a place above the offset and no page ever showed it, while the row it pushed down was
+     * shown twice. The per-company limit lost rows the same way, and so did a pool re-read while the reader scrolled.
+     *
+     * So the pool gives up the rows the cursor names, and what is left is ordered and paged from its own top. A cursor
+     * whose names do not cover its count (an `r1`, or one minted under the old 400 cap) also gives up the first `off`
+     * rows of the order it was minted under, which is what that cursor meant.
+     *
+     * When nothing is left, the walk goes on as the strict keyset walk below the pool's oldest row. It used to restart
+     * at offset 0, which is page one again and then the whole pool again: the list that never ended.
+     */
+    let rankedServedCount = 0;
+    let rankedShownBelowPool = 0;
+    if (rankedCursor && !cachedIds) {
+      const names = new Set(rankedCursor.served ?? []);
+      const byCount = names.size < rankedCursor.off && !poolDegraded && !poolWindowServed
+        ? displayOrdered(cappedJobs).slice(0, rankedCursor.off)
+        : [];
+      const before = cappedJobs.length;
+      const shown = new Set<string>(byCount.map((j: any) => String(j.id)));
+      rankedNamesBefore = servedNames(rankedCursor.served, byCount);
+      cappedJobs = cappedJobs.filter((j: any) => !shown.has(String(j.id)) && !names.has(servedKey(j.id)));
+      rankedServedCount = before - cappedJobs.length;
+      const inPool = new Set<string>((rawPoolRows ?? []).map((j: any) => servedKey(j.id)));
+      rankedShownBelowPool = rankedNamesBefore.filter((name) => !inPool.has(name)).length;
+      from = 0;
+      to = pageSize - 1;
+      if (poolDegraded || poolWindowServed) {
+        rankedWalk = false;
+      } else if (cappedJobs.length === 0) {
+        rankedWalk = false;
+        orderNextWord = "recency";
+        orderDepth = "past-ranked-pool";
+        const below = lowestServedAnchor((rawPoolRows ?? []) as any[]);
+        if (!tailOn && below) feedCursor = { at: below.at, id: below.id, served: rankedNamesBefore };
+      }
     }
     // The rungs this request could step down, and the terminal rows this page continued with (both empty when the
     // ladder is off or the composed pools still cover the page).
@@ -3928,7 +3964,7 @@ async function getHandler(
     // Page one can serve a row below the anchor it hands on (see the mint). The cursor names it, and it is not read again.
     // Both cursors can carry names (29 Dec 2026). A ranked page hands over to the tail, and the cursor the reader held
     // during the ranked region is an r2 one - so the rows it names are exactly the rows the tail must not show again.
-    const servedBelow = new Set<string>([...(feedCursor?.served ?? []), ...(rankedCursor?.served ?? [])]);
+    const servedBelow = new Set<string>([...(feedCursor?.served ?? []), ...rankedNamesBefore]);
     const admitUnserved = (rows: any[]) => admitRows(rows).filter((j: any) => servedBelow.size === 0 || !servedBelow.has(servedKey(j.id)));
     const holdPage = (rows: any[], need: number) =>
       capPageHolding(rows, COMPANY_CAP_PER_PAGE, need, FEED_TAIL_HELD_MAX - heldNames.length, (j: any) => poolIds.has(String(j.id)));
@@ -3974,10 +4010,16 @@ async function getHandler(
       // A cursor page is a keyset page: the anchor is the row the client last served, so the read is the same
       // whatever page number it sent, and nothing above the anchor is re-read. Without one, the anchor is the pool's
       // oldest row and the offset is what earlier pages of that segment already served.
-      const window = feedCursor
+      const plannedWindow = feedCursor
         ? { from: 0, take: pageSize + 1, need: pageSize }
         : strictContinuationWindow({ from, to, composed: cappedJobs.length });
-      const anchorRow = feedCursor ? { id: feedCursor.id, posted_at: feedCursor.at } : cappedJobs.reduce((acc: any, j: any) => {
+      // Rows the ranked walk showed that this pool no longer holds sit below its edge: jobs that arrived since pushed them
+      // out, or an earlier page read them there. This read meets them again and drops them by name, so it asks for that
+      // many more. A read of nothing but shown rows would pass for the end of the list.
+      const window = plannedWindow && { ...plannedWindow, take: plannedWindow.take + rankedShownBelowPool };
+      // A ranked page holds only what is left of the pool, so its own oldest row is not the pool's edge: read that.
+      const poolEdge = rankedWalk ? lowestServedAnchor((rawPoolRows ?? []) as any[]) : null;
+      const anchorRow = feedCursor ? { id: feedCursor.id, posted_at: feedCursor.at } : poolEdge ? { id: poolEdge.id, posted_at: poolEdge.at } : cappedJobs.reduce((acc: any, j: any) => {
         if (!acc) return j;
         const at = (j as any).posted_at as string | null;
         const accAt = (acc as any).posted_at as string | null;
@@ -4089,6 +4131,11 @@ async function getHandler(
             // the keyset rows appended to a window the anchor never named - measured live on 54c5f138 as 50 rows per
             // cursor page instead of 25, each one starting at the same row.
             if (feedCursor) cursorPageServed = true;
+          } else if (rankedWalk && servedStrict.length > 0) {
+            // The last page of a ranked pool takes what is left below it, even when that is less than a page.
+            strictContinuationRows = servedStrict;
+            strictContinuationCovered = true;
+            skipTierContinuation = true;
           } else if (feedCursor && servedStrict.length > 0) {
             // A cursor page serves exactly what the anchor found, even when that is a short page: repeating the last
             // window to fill it is the defect this exists to remove.
@@ -4661,7 +4708,7 @@ async function getHandler(
         }
       }
     }
-    totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : composedLength; // Honestly reports the bounded pool total after exclusions
+    totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : composedLength + rankedServedCount; // Honestly reports the bounded pool total after exclusions
     /**
      * The reader's ranked pool in the reader's order, computed once (22 Dec): a ranked walk has to know how long the
      * list it is walking is before it can promise another window of it, or hand the walk to the tail.
@@ -4670,14 +4717,6 @@ async function getHandler(
     // reads later, so calling it for a request that will never use it changes what a later call sees. Guarded on
     // `rankedWalk`; page 1 gets its own copy at the mint below, where it is the page's own order anyway.
     rankedOrder = rankedWalk && !dbPaging && !cachedIds && !poolWindowServed ? displayOrdered(cappedJobs) : null;
-    if (rankedWalk && rankedOrder && from >= rankedOrder.length) {
-      rankedWalk = false;
-      rankedHandover = true;
-      orderNextWord = "recency";
-      orderDepth = "past-ranked-pool";
-      from = 0;
-      to = pageSize - 1;
-    }
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
     let moreAfterMatches = false;
@@ -4768,28 +4807,12 @@ async function getHandler(
       moreAfterMatches = to + 1 < ordered.length;
       paginatedJobs = ordered.slice(from, to + 1);
     } else {
-      // A ranked page is a WINDOW of the pool with the same per-company cap page 1 gets (22 Dec): slicing exactly pageSize
-      // skipped the cap, so one bulk importer took 20 of 25 rows on page 2 while page 1 held it to 3. The window is wider
-      // than the page so the cap can backfill, and the offset advances by what the window CONSUMED, so no row is examined
-      // twice and the cursor needs no served-id set to stay honest.
-      let rankedWindowRows: any[] | null = null;
-      let rankedWindowNextOff: number | null = null;
-      if (rankedWalk && rankedOrder && !rankedHandover && !tailPageByCursor && !cursorPageServed && !dbPaging && !cachedIds && !poolWindowServed) {
-        const windowRows = rankedOrder.slice(from, from + pageSize * 2);
-        rankedWindowRows = capJobsPerCompanyPage(windowRows, COMPANY_CAP_PER_PAGE, pageSize).page;
-        // The next offset is the row AFTER the last one this page SERVED, not the end of the window (29 Dec 2026).
-        // The window is twice the page so the per-company cap can backfill, and advancing by the window's length
-        // skipped every row between the last served row and the window's end: a live signed-in 25-page walk read
-        // r1|25, r1|75, r1|125 ... while each page served 25, so rows 25-49, 50-74 and so on were served by no page at
-        // all - about 175 unreachable rows in the first eight pages. Examined is not served: a row the cap did not need
-        // was never shown to anyone, so the next page must still offer it. When the cap fills the page from the front
-        // this is the same number as before; when it backfills, or drops the whole window, it is smaller and honest.
-        const lastServedRow = rankedWindowRows.length > 0 ? rankedWindowRows[rankedWindowRows.length - 1] : null;
-        const lastServedIndex = lastServedRow
-          ? windowRows.findIndex((row: any) => row && String(row.id) === String(lastServedRow.id))
-          : -1;
-        rankedWindowNextOff = lastServedIndex >= 0 ? from + lastServedIndex + 1 : from + windowRows.length;
-      }
+      // A ranked page is the best of the rows not shown yet, with the same per-company cap page 1 gets (22 Dec): slicing
+      // exactly pageSize skipped the cap, so one bulk importer took 20 of 25 rows on page 2 while page 1 held it to 3. The
+      // cap reads past the page to backfill, and a row it passes over stays unnamed, so a later page still offers it.
+      const rankedWindowRows: any[] | null = rankedOrder && !tailPageByCursor && !cursorPageServed && !dbPaging && !cachedIds && !poolWindowServed
+        ? capJobsPerCompanyPage(rankedOrder, COMPANY_CAP_PER_PAGE, pageSize).page
+        : null;
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
       paginatedJobs = tailPageByCursor || cursorPageServed
         ? []
@@ -4806,7 +4829,6 @@ async function getHandler(
               : rankedWindowRows
                 ? rankedWindowRows
                 : displayOrdered(cappedJobs).slice(from, to + 1);
-      if (rankedWindowNextOff !== null) to = rankedWindowNextOff - 1;
       // Strict rows past the pool are served in the query's own order, appended after the page like the tail's rows:
       // re-sorting them into tier 0 would let a score move a row across a page boundary, and a row served twice is
       // worse than a row served in recency order. Nothing on these rows is marked, because nothing about them relaxed.
@@ -5818,7 +5840,7 @@ async function getHandler(
               // row no page should show twice.
               // Seeded from whichever cursor the reader arrived with: on the hand-off page that is the ranked one, and
               // its names are the only record of what the ranked region served.
-              let served = servedNames(feedCursor?.served ?? rankedCursor?.served, paginatedJobs);
+              let served = servedNames(feedCursor?.served ?? rankedNamesBefore, paginatedJobs);
               // A held page keeps it too: its rows are above the anchor, and the names say which of them are left.
               let mintedAt = (rungPage || heldPage) && feedCursor ? feedCursor.at : last.posted_at ?? null;
               let mintedId = (rungPage || heldPage) && feedCursor ? feedCursor.id : String(last.id);
@@ -5866,20 +5888,24 @@ async function getHandler(
     // ladder handed nothing back and the ranked pool still has rows, the ranked window is the continuation; where it
     // handed nothing and the pool is spent, this page carries none, which is the honest end.
     const ladderHandedOn = ladderInvolved && Boolean((ladderContinuation as any)?.nextCursor);
-    const rankedHandsOn = !ladderInvolved && !rankedHandover && (rankedWalk || Boolean(rankedPageOrder)) && to + 1 <= (rankedPageOrder?.length ?? 0) && paginatedJobs.length > 0;
+    // A ranked cursor's page always hands on: the next request serves what is left of the pool, or the rows below it.
+    const rankedHandsOn = !ladderInvolved && paginatedJobs.length > 0
+      && (rankedWalk || (!rankedCursor && Boolean(rankedPageOrder) && to + 1 <= rankedPageOrder!.length));
+    const rankedNamesNow = servedNames(rankedNamesBefore, paginatedJobs);
     const continuation = ladderHandedOn
       ? ladderContinuation
       : rankedHandsOn
         ? {
             nextCursor: await signRankedFeedCursor(
               {
-                off: to + 1,
+                // How many rows the walk has shown. The cached list is still paged by offset, so it keeps its own count.
+                off: cachedIds ? to + 1 : rankedNamesNow.length,
                 pool: poolPrint,
                 at: (paginatedJobs[paginatedJobs.length - 1] as any).posted_at ?? null,
                 id: String(paginatedJobs[paginatedJobs.length - 1].id),
                 // The ranked cursor carries the names too, so a walk that hands over to the tail still knows what the
                 // ranked region showed. Without this the names were built on every page and dropped at the mint.
-                served: servedNames(rankedCursor?.served, paginatedJobs),
+                served: rankedNamesNow,
               },
               cursorSecret,
             ),
