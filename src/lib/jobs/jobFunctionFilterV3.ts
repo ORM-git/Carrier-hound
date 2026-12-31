@@ -15,7 +15,7 @@
  * a pill is a name in Jobright's list, not a search string.
  */
 
-import { canonicalJobFunctionNames, canonicalPillName } from "@/lib/jobs/jobFunctionTaxonomy";
+import { canonicalJobFunctionNames, canonicalPillName, curatedTree } from "@/lib/jobs/jobFunctionTaxonomy";
 
 export const JOB_FUNCTION_PILL_FILTER_FLAG = "JOB_FUNCTION_PILL_FILTER_ENABLED";
 export const JOB_FUNCTION_FILTER_RPC = "jobs_matching_job_function_filter";
@@ -218,6 +218,35 @@ export function jobFunctionArgsForReader(input: {
   hasServiceKey: boolean;
 }): JobFunctionFilterArgs | null {
   return input.hasServiceKey ? input.args : null;
+}
+
+/**
+ * The sections that hold the picked pills, for the read that stands in when the pill function is slow (row 567).
+ *
+ * A pill needs a join that only the pill function has, so each backup read called that same function again, and a slow
+ * pick had no backup at all: the reader got the error card. The sections are columns on the job row, with their own
+ * index. The rows are wider than the pick, so a read that uses this says that the job function gave way.
+ *
+ * Null when the pick has no pill, or when a pill is not in the taxonomy: there is no honest wider list for that one.
+ */
+export function pillBackupArgs(args: JobFunctionFilterArgs | null): JobFunctionFilterArgs | null {
+  if (!args?.p_pill?.length) return null;
+  const categories = new Set<string>();
+  const sections = new Set<string>();
+  for (const pill of args.p_pill) {
+    let found = false;
+    for (const { category, sections: held } of curatedTree()) {
+      for (const { section, pills } of held) {
+        if (!pills.some((p) => p.pill === pill)) continue;
+        found = true;
+        categories.add(category);
+        sections.add(section);
+      }
+    }
+    if (!found) return null;
+  }
+  // A category or section picked beside the pill still holds.
+  return { p_category: args.p_category ?? [...categories], p_section: args.p_section ?? [...sections], p_pill: null };
 }
 
 /**

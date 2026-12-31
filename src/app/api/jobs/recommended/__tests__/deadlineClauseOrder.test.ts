@@ -186,13 +186,16 @@ describe("the deadline read carries the reader's job function", () => {
     expect(recorded).not.toContain('["healthcare"]');
   });
 
-  // A pill needs the pill-map join, which this read cannot express. It used to fall through unfiltered.
-  it("a pick that carries a pill is refused, never answered with rows that ignore it", async () => {
+  // A pill needs the pill-map join, which this read cannot express. It fell through unfiltered at first, and was then
+  // refused with an error card. Since row 567 it is read as the section that holds it, and the answer names the job
+  // function as the filter that gave way. A pill with no section is still refused (pillBackupRead.test.ts).
+  it("a pick that carries a pill is read as its section and named, never answered with rows that ignore it", async () => {
     const { calls, res, body } = await run("?jobFunctionPill=Clinical%20Research%20Associate&pageSize=25");
-    expect(res.status).toBe(503);
-    expect(body.jobs).toEqual([]);
-    // The cheap read never ran: no recency order was ever asked for.
-    expect(JSON.stringify(calls)).not.toContain("order(posted_at");
+    expect(res.status).toBe(200);
+    const pillClauses = calls.filter((c) => c.includes("job_function_section"));
+    expect(pillClauses.length).toBeGreaterThan(0);
+    expect(pillClauses.join()).not.toContain("[]");
+    expect(body.relaxed?.labels ?? []).toContain("Job function");
   });
 });
 

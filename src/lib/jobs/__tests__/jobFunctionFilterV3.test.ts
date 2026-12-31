@@ -5,6 +5,7 @@ import {
   jobFunctionFilterServable,
   jobFunctionPillFilterEnabled,
   parseJobFunctionNames,
+  pillBackupArgs,
 } from "@/lib/jobs/jobFunctionFilterV3";
 
 describe("jobFunctionPillFilterEnabled", () => {
@@ -149,5 +150,25 @@ describe("jobFunctionFilterArgs resolves a name to the definition's spelling", (
       p_section: null,
       p_pill: null,
     });
+  });
+});
+
+describe("pillBackupArgs", () => {
+  const backup = (pill: string, more: { category?: string; section?: string } = {}) => pillBackupArgs(jobFunctionFilterArgs({ pill, ...more }));
+  it("gives the sections that hold the pills, each once", () => {
+    expect(backup("Data Analyst|Data Engineer|Sales Manager")).toEqual({
+      p_category: ["Software/Internet/AI", "Sales"], p_section: ["Data & Analytics", "Sales Management"], p_pill: null,
+    });
+  });
+  it("a pill that stands under two categories gives both", () => {
+    expect(backup("Network Engineer")?.p_category?.length).toBe(2);
+  });
+  it("a section picked beside the pill still holds", () => {
+    expect(backup("Data Analyst", { section: "Testing" })?.p_section).toEqual(["Testing"]);
+  });
+  it("gives nothing for a pick with no pill, and for a pill that the taxonomy does not have", () => {
+    expect(backup("", { section: "Testing" })).toBeNull();
+    expect(backup("Data Analyst|Dragon Tamer")).toBeNull();
+    expect(pillBackupArgs(null)).toBeNull();
   });
 });
