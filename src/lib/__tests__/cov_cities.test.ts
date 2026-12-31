@@ -74,19 +74,31 @@ describe("cov: geo/cities resolveLocation", () => {
     }
   });
 
-  // Pinned current behaviour that looks wrong (flagged in the PR, runtime not changed):
-  it("PINNED: a city match wins over a conflicting country code", () => {
-    expect(resolveLocation("London, Ontario", "CA", null, null)).toMatchObject({ name: "London", countryCode: "GB" });
+  // These three were pinned as "looks wrong, runtime not changed" until 31 Dec 2026.
+  it("a city counts only when it is in the job's country", () => {
+    expect(resolveLocation("London, Ontario", "CA", null, null)).toMatchObject({ type: "country", name: "Canada" });
+    expect(resolveLocation("Vancouver, WA", "US", null, null)).toMatchObject({ type: "country", name: "United States" });
+    expect(resolveLocation("London, UK", "GB", null, null).name).toBe("London");
+    // Two cities, one country code: the city in that country, not the first in the list.
+    expect(resolveLocation("New York / London", "GB", null, null).name).toBe("London");
   });
 
-  it("PINNED: ambiguous aliases resolve to the first city in the list", () => {
-    // Boston lists "cambridge" before London's "cambridge uk" is reached.
-    expect(resolveLocation("Cambridge, UK", null, null, null).name).toBe("Boston");
-    // Vancouver lists "richmond", so Richmond, Virginia lands in Canada.
+  it("with no country code, a country named in the text rules out a city elsewhere", () => {
+    // Boston lists "cambridge" as an alias. The English one is not a London suburb, so it is the country, not a city.
+    expect(resolveLocation("Cambridge, UK", null, null, null)).toMatchObject({ type: "country", name: "United Kingdom" });
+    expect(resolveLocation("Cambridge, MA", null, null, null).name).toBe("Boston");
+    // New England is not England.
+    expect(resolveLocation("Boston, New England", null, null, null).name).toBe("Boston");
+  });
+
+  it("reads a trailing 'U.S.' and 'U.K.' as the country", () => {
+    expect(resolveLocation("San Diego, U.S.", null, null, null)).toMatchObject({ type: "country", countryCode: "US" });
+    expect(resolveLocation("Leeds, U.K.", null, null, null)).toMatchObject({ type: "country", countryCode: "GB" });
+  });
+
+  // Pinned current behaviour that looks wrong: nothing here names a country, so the alias still answers.
+  it("PINNED: a US state code alone does not move Richmond out of Vancouver", () => {
     expect(resolveLocation("Richmond, VA", null, null, null).name).toBe("Vancouver");
-  });
-
-  it("PINNED: a trailing 'U.S.' is not recognised as the United States", () => {
-    expect(resolveLocation("San Diego, U.S.", null, null, null).type).toBe("unlocated");
+    expect(resolveLocation("Richmond, VA", "US", null, null).name).toBe("United States");
   });
 });

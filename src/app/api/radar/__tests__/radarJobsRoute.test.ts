@@ -192,6 +192,12 @@ describe("radar city bucket", () => {
     expect(bucket?.orFilter).not.toContain("location.ilike.%sf%");
   });
 
+  it("asks for the city's own country, or none, so Vancouver does not list Vancouver, WA", async () => {
+    expect(radarCityBucket("vancouver")?.countryFilter).toBe("country_code.is.null,country_code.eq.CA");
+    expect((await call("city=vancouver")).status).toBe(200);
+    expect(h.ors).toContain("country_code.is.null,country_code.eq.CA");
+  });
+
   it("resolves by display name as well as by id, and rejects anything unknown", () => {
     expect(radarCityBucket("San Francisco")?.id).toBe("sf-bay");
     expect(radarCityBucket("Nowhere")).toBeNull();
