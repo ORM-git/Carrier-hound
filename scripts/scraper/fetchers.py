@@ -461,7 +461,12 @@ def _detect_remote(title: str, location: str, explicit_remote: bool | None = Non
     if isinstance(explicit_remote, bool):
         return explicit_remote
     combined = f"{title} {location}".lower()
-    return any(w in combined for w in ("remote", "work from home", "wfh", "anywhere", "distributed"))
+    # The bare word "distributed" names the systems, not the workplace: "Distributed Systems Engineer" was stored remote.
+    # Same phrases as detectRemote in scripts/utils/sanitizer.ts.
+    return any(w in combined for w in (
+        "remote", "work from home", "wfh", "anywhere",
+        "distributed team", "distributed workforce", "fully distributed",
+    ))
 
 
 # Mirror of src/lib/jobs/employmentTypeMap.ts (checklist #17): only unambiguous synonyms, else 'other'.
