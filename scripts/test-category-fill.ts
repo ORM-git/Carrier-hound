@@ -25,6 +25,7 @@ import {
   CATEGORY_FILL_SLICES,
   CATEGORY_FILL_SLICES_PER_FIRE,
   CATEGORY_FILL_SLOT_MS,
+  CATEGORY_FILL_TAIL_SHARE,
   categoryFillSlices,
   fillCategoriesForRun,
   fillMissingCategories,
@@ -280,7 +281,7 @@ async function run() {
   // A row that sits in both the newest rows and this fire's slices is one row.
   const both = makeTable(sparse(new Set(Array.from({ length: 900 }, (_, i) => TABLE_ROWS - 1 - i))));
   const bothOut = await fillMissingCategories(both.client, { now: 0 });
-  check('a row read by the head and by a slice is counted once', bothOut.scanned === 900 && bothOut.filled === 900, bothOut.scanned);
+  check('a row that sits in both the head and a slice is counted once', bothOut.scanned === 900 && bothOut.filled === 900, bothOut.scanned);
 
   // A slice that fails is reported, and does not cost the fire the rows it already read.
   const broken = makeTable(sparse(new Set([TABLE_ROWS - 1])), { failIdReads: true });
@@ -288,6 +289,65 @@ async function run() {
   await fillMissingCategories(broken.client, { now: 0 }).catch((err) => (brokenError = String(err.message)));
   check('a failed slice is still an error', brokenError.startsWith('category fill read failed: '), brokenError);
   check('but the newest rows were written first', broken.written.has(uuidAt(TABLE_ROWS - 1)), [...broken.written]);
+
+  // ---- 6e. The tail runs on every fire, whatever the head holds (1 Jan 2027) ---------------------------
+  //
+  // The tail used to run only while the head had left room in the budget, and it is the only read that sees a row older
+  // than the newest CATEGORY_FILL_HEAD_ROWS. Production: 231 amazon_jobs rows sat unstamped. These cells say which rows
+  // were filled, slice by slice, because "the tail made a request" would pass a tail that reaches one slice of eight.
+  const NOW = 0;
+  const HEAD_FROM = TABLE_ROWS - CATEGORY_FILL_HEAD_ROWS;
+  const slicesNow = categoryFillSlices(NOW);
+  const sliceOf = (id: string, slices = slicesNow) => slices.findIndex((s) => id >= s.from && (!s.to || id < s.to));
+  const oldIn = (slice: number) => Array.from({ length: HEAD_FROM }, (_, i) => i).filter((i) => sliceOf(uuidAt(i)) === slice);
+  const slicesFilled = (written: Set<string>) =>
+    new Set([...written].filter((id) => parseInt(id.slice(-12), 16) < HEAD_FROM).map((id) => sliceOf(id)).filter((n) => n >= 0)).size;
+
+  // The head returns a full limit: 2,000 of the newest rows are unclassified and the budget is 1,000.
+  const oneOldPerSlice = slicesNow.map((_, n) => oldIn(n)[0]);
+  const newest = (n: number) => Array.from({ length: n }, (_, i) => TABLE_ROWS - 1 - i);
+  const fullHead = makeTable(sparse(new Set([...newest(2000), ...oneOldPerSlice])));
+  const fullHeadOut = await fillMissingCategories(fullHead.client, { limit: 1000, now: NOW });
+  check(
+    'a head that returns a full limit does not stop the tail: every slice of the fire is filled',
+    slicesFilled(fullHead.written) === CATEGORY_FILL_SLICES_PER_FIRE,
+    `${slicesFilled(fullHead.written)} of ${CATEGORY_FILL_SLICES_PER_FIRE} slices`
+  );
+  check('and the room the tail leaves goes back to the head', fullHeadOut.filled === 1000 && fullHead.written.has(uuidAt(TABLE_ROWS - 1)), fullHeadOut.filled);
+
+  // The head is empty and the old rows are dense: every one of them is unclassified, so one slice holds more than its
+  // share. The first slices must not spend the budget of the last ones.
+  const everyOld = Array.from({ length: HEAD_FROM }, (_, i) => i);
+  const emptyHead = makeTable(sparse(new Set(everyOld)));
+  const emptyHeadOut = await fillMissingCategories(emptyHead.client, { limit: 200, now: NOW });
+  check(
+    'an empty head leaves the tail the whole budget, and it still reaches every slice of the fire',
+    slicesFilled(emptyHead.written) === CATEGORY_FILL_SLICES_PER_FIRE && emptyHeadOut.filled === 200,
+    `${slicesFilled(emptyHead.written)} of ${CATEGORY_FILL_SLICES_PER_FIRE} slices, ${emptyHeadOut.filled} filled`
+  );
+
+  // Both full: the split itself, and the budget is still the budget.
+  const bothFull = makeTable(sparse(new Set([...newest(2000), ...everyOld])));
+  const bothFullOut = await fillMissingCategories(bothFull.client, { limit: 1000, now: NOW });
+  const oldFilled = [...bothFull.written].filter((id) => parseInt(id.slice(-12), 16) < HEAD_FROM).length;
+  check(
+    'when both are full the tail has its share and the head has the rest',
+    oldFilled === 1000 * CATEGORY_FILL_TAIL_SHARE && bothFullOut.filled === 1000,
+    { oldFilled, filled: bothFullOut.filled }
+  );
+
+  // The head never empties for a whole rotation (5,000 waiting, 100 a fire), and every old row is still reached.
+  const busy = makeTable(sparse(new Set([...newest(CATEGORY_FILL_HEAD_ROWS), ...oldRows])));
+  let shortestFire = Infinity;
+  for (let fire = 0; fire < cycle; fire++) {
+    const out = await fillMissingCategories(busy.client, { limit: 100, now: Date.UTC(2026, 11, 31) + fire * CATEGORY_FILL_SLOT_MS });
+    shortestFire = Math.min(shortestFire, out.scanned);
+  }
+  check(
+    'a head that is full on every fire of a rotation does not hide one old row',
+    shortestFire === 100 && oldRows.every((i) => busy.written.has(uuidAt(i))),
+    { shortestFire, reached: oldRows.filter((i) => busy.written.has(uuidAt(i))).length, of: oldRows.length }
+  );
 
   // Page two has to start at the cursor. Stated only inside an `or`, the cursor is a filter and not a position.
   const paged = makeTable(sparse(new Set(Array.from({ length: 3000 }, (_, i) => i))));
@@ -427,9 +487,9 @@ async function run() {
 /**
  * A `jobs` table that charges each read for the rows it walks.
  *
- * Plain bounds on `created_at` or `id` cut the range, as the two indexes production has can. Everything else - the
- * category, `is_active`, the title - is tested row by row inside that range, until the page is full. That is the most
- * these statements can walk; a plan that starts from an index on `category` reads fewer.
+ * Plain bounds on the ordered column cut the range, as the two indexes production has can. Everything else - the
+ * category, `is_active`, the title, a bound on the other column - is tested row by row inside that range, until the
+ * page is full. That is the most these statements can walk; a plan that starts from an index on `category` reads fewer.
  */
 function makeTable(
   source: Array<{ id: string; title: string; created_at: string; category: string | null; category_source: string | null }>,
@@ -439,7 +499,7 @@ function makeTable(
   const walked: number[] = [];
   const written = new Set<string>();
   const from = () => {
-    const bounds: Array<(row: any) => boolean> = [];
+    const bounds: Array<{ col: string; test: (row: any) => boolean }> = [];
     const filters: Array<(row: any) => boolean> = [];
     let order: [string, boolean] | null = null;
     let patch: any = null;
@@ -447,14 +507,14 @@ function makeTable(
     const read = (skip: number, take: number) => {
       const [col, ascending] = order!;
       if (opts.failIdReads && col === 'id') return Promise.resolve({ data: null, error: { message: 'upstream request timeout' } });
-      const range = table.filter((row) => bounds.every((b) => b(row)));
+      const range = table.filter((row) => bounds.every((b) => b.col !== col || b.test(row)));
       range.sort((a: any, b: any) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : a.id < b.id ? -1 : 1) * (ascending ? 1 : -1));
       const out: any[] = [];
       let n = 0;
       for (const row of range) {
         if (out.length === skip + take) break;
         n++;
-        if (filters.every((f) => f(row))) out.push(row);
+        if (filters.every((f) => f(row)) && bounds.every((b) => b.test(row))) out.push(row);
       }
       walked.push(n);
       return Promise.resolve({ data: out.slice(skip).map((row) => ({ ...row })), error: null });
@@ -488,9 +548,9 @@ function makeTable(
       },
       eq: () => q,
       not: () => q,
-      gte: (col: string, v: string) => (bounds.push((row) => row[col] >= v), q),
-      lte: (col: string, v: string) => (bounds.push((row) => row[col] <= v), q),
-      lt: (col: string, v: string) => (bounds.push((row) => row[col] < v), q),
+      gte: (col: string, v: string) => (bounds.push({ col, test: (row) => row[col] >= v }), q),
+      lte: (col: string, v: string) => (bounds.push({ col, test: (row) => row[col] <= v }), q),
+      lt: (col: string, v: string) => (bounds.push({ col, test: (row) => row[col] < v }), q),
       order: (col: string, o?: { ascending?: boolean }) => ((order ??= [col, o?.ascending !== false]), q),
       limit: (n: number) => read(0, n),
       range: (a: number, b: number) => read(a, b - a + 1),

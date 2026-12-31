@@ -97,8 +97,9 @@ export interface CategoryFillResult extends CategoryFillPlan {
  * (#405, #407, #408) while #404 and #406 filled 1,000 rows each.
  *
  * Newest first is still the order, but no longer one unbounded walk (31 Dec 2026): see CATEGORY_FILL_HEAD_ROWS. A fire
- * reads the newest rows, then a rotating share of the rest. The condition that would starve the rest is new arrivals
- * alone filling the budget on every fire, and if that happens the fix is a partial index on the queue predicate (`created_at` WHERE `is_active AND
+ * reads the newest rows and a rotating share of the rest, and each has its own part of the budget
+ * (CATEGORY_FILL_TAIL_SHARE), so new arrivals cannot starve the rest however many there are. If the two parts together
+ * fall behind the queue, the fix is a partial index on the queue predicate (`created_at` WHERE `is_active AND
  * title IS NOT NULL AND category IS NULL`), not a larger timeout and not a bigger page.
  *
  * The write is guarded by `category is null`, the same predicate as the read, so a row that gets a category between the
@@ -125,8 +126,8 @@ export const CATEGORY_FILL_PAGE = 1000;
  *
  * So the repair names a range an existing index can cut, and the predicate filters inside that range:
  *  - the head, every fire: the newest CATEGORY_FILL_HEAD_ROWS rows by `created_at`, which is where new arrivals are;
- *  - the tail: CATEGORY_FILL_SLICES_PER_FIRE of 256 slices of the primary key. Ids are random uuids, so a slice is
- *    about 1/256 of the table whatever its age. The slices rotate with the clock, so the pass needs no stored cursor.
+ *  - the tail, every fire: CATEGORY_FILL_SLICES_PER_FIRE of 256 slices of the primary key. Ids are random uuids, so a
+ *    slice is about 1/256 of the table whatever its age. The slices rotate with the clock, so the pass needs no stored cursor.
  *    At one fire per two-hour slot the whole table is covered every 64 hours; a missed slot waits for the next cycle.
  *
  * The partial index on the queue predicate is still the better answer. It reads only the queue, on every fire.
@@ -135,6 +136,17 @@ export const CATEGORY_FILL_HEAD_ROWS = 5000;
 export const CATEGORY_FILL_SLICES = 256;
 export const CATEGORY_FILL_SLICES_PER_FIRE = 8;
 export const CATEGORY_FILL_SLOT_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * The part of a fire's budget the tail always has, however full the head is (1 Jan 2027).
+ *
+ * The tail used to run only when the head came up short. On a busy table the head always filled, so the tail never ran,
+ * and it is the only read that can see a row older than the head's window. Half, because both sides lose the same when
+ * both are full: the head's window is re-read on the next fire, and a Python row is normally classified in its own run,
+ * while a tail row that is passed over waits a whole rotation. Neither side wastes the other's part: what the head
+ * leaves goes to the tail, and what the tail leaves goes back to the head.
+ */
+export const CATEGORY_FILL_TAIL_SHARE = 0.5;
 
 /** The primary-key slices the fire at `now` reads. `to` is exclusive, and null on the last slice. */
 export function categoryFillSlices(now: number): Array<{ from: string; to: string | null }> {
@@ -203,7 +215,12 @@ async function readUnclassified(
 }
 
 /**
- * The repair pass's read: the newest rows first, then this fire's slices of the rest while the budget has room.
+ * The repair pass's read: the newest rows, and this fire's slices of the rest. Both run on every fire, and the instant
+ * of the CATEGORY_FILL_HEAD_ROWS-th newest row divides them, so between them they see every row and share none.
+ *
+ * The tail's budget is CATEGORY_FILL_TAIL_SHARE of the limit, plus whatever the head left. It is dealt out slice by
+ * slice, so one dense slice cannot use up the turn of the slices after it: a slice may take an even part of what is
+ * left, and what it does not use passes to the next. Head rows beyond the head's part fill any room the tail leaves.
  *
  * A slice that cannot be read does not cost the fire what it already has: the rows are returned with the error, and
  * the caller writes them before it reports the failure.
@@ -221,31 +238,33 @@ async function readRepairQueue(
   // No such row means the table is smaller than the head, so the head is the whole table.
   const since: string | undefined = floorRows?.[0]?.created_at;
 
-  const { rows } = await readUnclassified(supabase, { since, limit: opts.limit, ascending: false });
-  if (!since) return { rows, tailError: null };
+  const { rows: head } = await readUnclassified(supabase, { since, limit: opts.limit, ascending: false });
+  if (!since) return { rows: head, tailError: null };
 
-  const seen = new Set(rows.map((row) => row.id));
-  for (const slice of categoryFillSlices(opts.now)) {
-    if (rows.length >= opts.limit) break;
+  const tail: CategoryFillRow[] = [];
+  const tailLimit = Math.max(Math.floor(opts.limit * CATEGORY_FILL_TAIL_SHARE), opts.limit - head.length);
+  const withHead = () => [...head.slice(0, opts.limit - tail.length), ...tail];
+  const slices = categoryFillSlices(opts.now);
+  for (const [i, slice] of slices.entries()) {
+    const share = Math.ceil((tailLimit - tail.length) / (slices.length - i));
+    if (share === 0) break;
     let query = supabase
       .from("jobs")
       .select("id, title")
       .is("category", null)
       .eq("is_active", true)
       .not("title", "is", null)
+      // The head's side of the table starts at `since`. Without this, new rows that share the slice use up its part.
+      .lt("created_at", since)
       .gte("id", slice.from);
     if (slice.to) query = query.lt("id", slice.to);
     const { data, error } = await query
       .order("id", { ascending: true })
-      .limit(Math.min(CATEGORY_FILL_PAGE, opts.limit - rows.length));
-    if (error) return { rows, tailError: `category fill read failed: ${error.message}` };
-    for (const row of (data || []) as CategoryFillRow[]) {
-      if (seen.has(row.id)) continue;
-      seen.add(row.id);
-      rows.push({ id: row.id, title: row.title });
-    }
+      .limit(Math.min(CATEGORY_FILL_PAGE, share));
+    if (error) return { rows: withHead(), tailError: `category fill read failed: ${error.message}` };
+    tail.push(...((data || []) as CategoryFillRow[]).map((row) => ({ id: row.id, title: row.title })));
   }
-  return { rows, tailError: null };
+  return { rows: withHead(), tailError: null };
 }
 
 export async function fillMissingCategories(
