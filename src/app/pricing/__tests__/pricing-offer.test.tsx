@@ -196,10 +196,9 @@ describe("pricing offer + mobile per-day design", () => {
       expect(await openAfterArrival()).toContain("show");
     });
 
-    // The other half, which must not change: a tap that arrives while the sheet is already up is still swallowed by
-    // the scrim, and the plan behind it is not bought. jsdom does no hit-testing, so this asserts the two properties
-    // that make it true - the scrim is the element a tap at those coordinates reaches, and clicking it buys nothing.
-    it("keeps blocking a Buy tap while the sheet is up", async () => {
+    // The other half: while the sheet is up the scrim is on top of the page, and a tap on it away from Buy closes the
+    // sheet and buys nothing. A tap aimed at Buy is in pricing-buy-under-the-sheet.test.tsx (31 Dec 2026).
+    it("a tap on the scrim closes the sheet and buys nothing", async () => {
       expect(await openAfterArrival()).toContain("show");
       const scrim = container.querySelector(".cm-scrim")!;
       expect(scrim.className).toContain("show");

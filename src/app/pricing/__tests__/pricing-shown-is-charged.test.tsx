@@ -22,7 +22,7 @@ vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: 
 vi.mock("@/components/billing/PricingOffer", () => ({ default: () => null }));
 vi.mock("@/components/billing/UnconfirmedOrdersNotice", () => ({ default: () => null }));
 vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => null }));
-vi.mock("react-toastify", () => ({ toast: { error: vi.fn() } }));
+vi.mock("react-toastify", () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 const before = vi.hoisted(() => ({ paid: false }));
 vi.mock("@/lib/billing/ownedPlan", async (orig) => ({
   ...(await orig<typeof import("@/lib/billing/ownedPlan")>()),

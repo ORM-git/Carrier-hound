@@ -570,10 +570,20 @@ export default function PricingOffer({
     }
 
     /* The scrim's state is derived from the sheets, never tracked beside them: a scrim that outlives its sheet is a
-       full-viewport blocker with nothing on it, which is the shape of the Buy Monthly no-op. */
+       full-viewport blocker with nothing on it, which is the shape of the Buy Monthly no-op.
+       "Open" is not enough (31 Dec 2026): the scrim covers the page only while the open sheet is really on the screen,
+       so a sheet that did not slide in leaves the page usable. A browser that cannot say counts an open sheet as there. */
+    const onScreen = new Set<Element>();
+    let sheetWatch: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") sheetWatch = new IntersectionObserver((entries) => {
+      entries.forEach((e) => (e.isIntersecting ? onScreen.add(e.target) : onScreen.delete(e.target)));
+      syncScrim();
+    });
     function syncScrim() {
-      scrim.classList.toggle("show", choiceSheet.classList.contains("show") || wheelSheet.classList.contains("show"));
-      scrim2.classList.toggle("show", resultSheet.classList.contains("show"));
+      const covers = (...sheets: Element[]) =>
+        sheets.some((s) => s.classList.contains("show")) && (!sheetWatch || sheets.some((s) => onScreen.has(s)));
+      scrim.classList.toggle("show", covers(choiceSheet, wheelSheet));
+      scrim2.classList.toggle("show", covers(resultSheet));
     }
 
     let angle = 0,
@@ -604,6 +614,7 @@ export default function PricingOffer({
     // Closed until something opens them: the markup must not ship three focusable modal dialogs.
     [choiceSheet, wheelSheet, resultSheet].forEach((sheet) => setSheetState(sheet, sheet.classList.contains("show")));
     syncScrim();
+    [choiceSheet, wheelSheet, resultSheet].forEach((sheet) => sheetWatch?.observe(sheet));
 
     /* Centre the sheets on the pricing column instead of the viewport. The column is
        laid out inside the app shell's content area, so its centre and the viewport's
@@ -645,7 +656,7 @@ export default function PricingOffer({
       // the scrim instead of the button - the injury the 18 Dec walk found, seven visits of seven. A reader who has
       // already interacted with the page before the timer fires has committed to something else, so the automatic open
       // stands down and their tap lands. This is only the pre-render case: a tap that arrives while the sheet is up
-      // still hits the scrim, because an open sheet blocking the page behind it is the intended rule.
+      // hits the scrim, which hands a tap on Buy to Buy (passToBuy) and takes any other as the way out.
       //
       // The checkout refusal below is unchanged and must stay: an open checkout refuses the open, and a refusal does
       // not cost the reader the visit.
@@ -657,6 +668,8 @@ export default function PricingOffer({
       if (checkoutOpenRef.current) return false;
       // A subscriber has nothing to discount: no sheet, whether it was the timer or a tap that asked.
       if (ownsPlanRef.current) return false;
+      // Already up: a Buy click that the scrim passed on asks for the drawer the reader is looking at.
+      if (choiceSheet.classList.contains("show") || wheelSheet.classList.contains("show")) return true;
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
@@ -697,7 +710,13 @@ export default function PricingOffer({
 
     /* The page owns the checkout, so it tells us when one is open. Without this the 1.2s timer can fire over a
        checkout a reader opened in the meantime. */
-    const onCheckoutOpen = () => { checkoutOpenRef.current = true; };
+    const onCheckoutOpen = () => {
+      checkoutOpenRef.current = true;
+      // Buy was pressed through the scrim by a reader who already has the offer: the sheets make way for the payment.
+      if (choiceSheet.classList.contains("show")) closeChoice(false);
+      closeResult();
+      closeWheel();
+    };
     const onCheckoutClosed = () => { checkoutOpenRef.current = false; };
     document.addEventListener("cm:checkout-open", onCheckoutOpen);
     document.addEventListener("cm:checkout-closed", onCheckoutClosed);
@@ -707,8 +726,18 @@ export default function PricingOffer({
        target check keeps that true even if the markup nests them later). Escape still closes it for a keyboard.
        The X in the corner is gone - owner, 21 Dec 2026, on a screenshot of this sheet over the feed: "isko remove
        kardo, ye cross ko" - and it was the third exit added for #1515, so nothing here is a dead end. */
+    /* A click aimed at Buy belongs to Buy (31 Dec 2026). The scrim used to take it and close the sheet, so the first
+       press did nothing that the reader could see. The page answers it: it says what is missing, or it opens the
+       payment. A click anywhere else on the scrim is still the exit above. */
+    const passToBuy = (e: MouseEvent): boolean => {
+      const buy = document.elementsFromPoint?.(e.clientX, e.clientY)
+        .map((el) => el.closest<HTMLButtonElement>("button[data-plan-code]:not(:disabled)"))
+        .find(Boolean);
+      buy?.click();
+      return Boolean(buy);
+    };
     const onScrimClick = (e: MouseEvent) => {
-      if (e.target !== scrim) return;
+      if (e.target !== scrim || passToBuy(e)) return;
       if (!choiceSheet.classList.contains("show")) return;
       closeChoice(false);
     };
@@ -732,7 +761,10 @@ export default function PricingOffer({
       syncScrim();
     };
 
-    scrim2.addEventListener("click", closeResult);
+    const onResultScrimClick = (e: MouseEvent) => {
+      if (!passToBuy(e)) closeResult();
+    };
+    scrim2.addEventListener("click", onResultScrimClick);
 
     function swipeToClose(el: HTMLElement, onClose: () => void) {
       let y0: number | null = null;
@@ -1280,7 +1312,8 @@ export default function PricingOffer({
     (window as any).CareermonkeOffer = { open: openWheel, reset };
 
     return () => {
-      scrim2.removeEventListener("click", closeResult);
+      scrim2.removeEventListener("click", onResultScrimClick);
+      sheetWatch?.disconnect();
       window.removeEventListener("resize", syncSheetCentre);
       swipeDisposers.forEach((dispose) => dispose());
       cmBarBtnEl.removeEventListener("click", onBarClick);
