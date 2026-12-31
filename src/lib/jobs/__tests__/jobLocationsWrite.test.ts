@@ -28,7 +28,8 @@ describe("writeJobLocations", () => {
     expect(rows.filter((x) => x.job_id === "j1" && x.is_primary)).toHaveLength(1);
   });
   it("returns an error instead of throwing", async () => {
-    const sb: any = { from: () => ({ upsert: async () => ({ error: { message: "boom" } }) }) };
+    // The demote reads first since 26 Dec 2026, so the fake answers the read with nothing to demote.
+    const sb: any = { from: () => ({ upsert: async () => ({ error: { message: "boom" } }), select: () => ({ in: () => ({ eq: async () => ({ data: [], error: null }) }) }) }) };
     const r = await writeJobLocations(sb, [{ jobId: "j", job: { location: "X" } }]);
     expect(r.error).toBe("boom");
   });
