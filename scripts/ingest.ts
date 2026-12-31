@@ -6283,9 +6283,9 @@ async function main() {
   };
 
   // Classify the rows that arrived without a category (26 Dec 2026). The Python scraper no longer writes the column,
-  // so its rows land NULL and this is where they get a value; the same pass heals the rows it used to write, oldest
-  // first. Bounded per run on purpose: a repair that sweeps the table during an ingest is how an ingest wave meets a
-  // table rewrite, and this column carries seven indexes, three of them covering the feed and match paths.
+  // so its rows land NULL and this is where they get a value. A row that already has a category is left alone, stamped
+  // or not (1 Jan 2027). Bounded per run on purpose: a repair that sweeps the table during an ingest is how an ingest
+  // wave meets a table rewrite, and this column carries seven indexes, three of them covering the feed and match paths.
   if (!isDryRun) {
     try {
       const categoryFill = await fillMissingCategories(supabase, { limit: CATEGORY_FILL_DEFAULT_LIMIT });

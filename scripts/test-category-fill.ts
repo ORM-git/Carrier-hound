@@ -72,11 +72,7 @@ async function run() {
   await fillMissingCategories(fake.client, { limit: 5 });
   check('the read is limited to the requested page', fake.log.limit === 5, fake.log);
   check('a smaller page than the default is honoured', (fake.log.limit ?? 0) < CATEGORY_FILL_DEFAULT_LIMIT, fake.log);
-  check(
-    'the frame is both populations: no category, or a category with no provenance',
-    fake.log.frame === 'category.is.null,category_source.is.null',
-    fake.log.frame
-  );
+  check('the frame is one population: rows with no category', fake.log.frame === 'category.is.null', fake.log.frame);
   await fillMissingCategories(fake.client, { limit: 100000 });
   // 29 Dec 2026: the observable moved when the read started paging. The budget is still capped at 2000, but no single
   // request may ask for more than the gateway returns - measured: `limit=2000` answers 1000 rows and HTTP 200 - so the
@@ -105,7 +101,7 @@ async function run() {
   const w = makeFakeClient([{ id: 'a', title: 'Senior Backend Engineer' }]);
   const out = await fillMissingCategories(w.client, { limit: 10 });
   check('the fill writes category_source rules', w.log.updates[0]?.category_source === 'rules', w.log.updates[0]);
-  check('the update guard is the same predicate as the read', w.log.updateFrame === w.log.frame && w.log.updateGuard === null, w.log);
+  check('the update guard is the same predicate as the read', w.log.updateFrame !== null && w.log.updateFrame === w.log.frame, w.log);
   check('the update asks for the rows it changed, so an empty update is not a fill', w.log.selects === 1, w.log);
   check('the result reports what it filled', out.filled === 1 && out.scanned === 1, out);
   check('and the per-category tally is recorded', typeof out.byCategory[out.writes[0].category] === 'number', out.byCategory);
@@ -298,6 +294,53 @@ async function run() {
   await fillCategoriesForRun(paged.client, { since: new Date(START).toISOString(), limit: 3000 });
   check('a later page starts at the cursor, not back at the top', Math.max(...paged.walked) <= CATEGORY_FILL_PAGE + 1, paged.walked);
 
+  // ---- 6e. A row that has a category keeps it (1 Jan 2027) ----------------------------------------------
+  //
+  // The read used to take `category_source IS NULL` as well, so a row with a category and no stamp was re-derived from
+  // its title: 118,626 rows, about 25% of which would have changed category. Each title below classifies to something
+  // other than the value stored, so a row that is re-derived is a row that visibly changes.
+  const UNSTAMPED = [3, 11_111, 25_000, TABLE_ROWS - 2];
+  const EMPTY = [5, 11_112, 25_001, TABLE_ROWS - 1];
+  const mixedRows = () =>
+    sparse(new Set(EMPTY)).map((row, i) => (UNSTAMPED.includes(i) ? { ...row, category: 'legal', category_source: null } : row));
+  const isUntouched = (t: ReturnType<typeof makeTable>) =>
+    UNSTAMPED.every((i) => t.row(uuidAt(i)).category === 'legal' && t.row(uuidAt(i)).category_source === null);
+  check('the fixture would show a re-derived row', detectCategory('Data Analyst', []) !== 'legal');
+
+  // One fire reads the head and eight slices, so a whole rotation is what puts every row in front of the read.
+  const kept = makeTable(mixedRows());
+  const readIds = new Set<string>();
+  for (let fire = 0; fire < cycle; fire++) {
+    const out = await fillMissingCategories(kept.client, { now: fire * CATEGORY_FILL_SLOT_MS });
+    out.writes.forEach((write) => readIds.add(write.id));
+  }
+  check(
+    'over a whole rotation the repair reads the rows with no category, and no others',
+    [...readIds].sort().join() === EMPTY.map(uuidAt).sort().join(),
+    { read: readIds.size, empty: EMPTY.length, unstampedRead: UNSTAMPED.filter((i) => readIds.has(uuidAt(i))) }
+  );
+  check('a row with a category and no source stamp is left exactly as it was', isUntouched(kept), UNSTAMPED.map((i) => kept.row(uuidAt(i)).category));
+  check('and every row with no category is filled, by the head or by its slice', EMPTY.every((i) => kept.written.has(uuidAt(i))), kept.written.size);
+
+  const keptByRun = makeTable(mixedRows());
+  await fillCategoriesForRun(keptByRun.client, { since: new Date(START).toISOString() });
+  check(
+    'the run fill leaves those rows alone too, and fills the empty ones',
+    isUntouched(keptByRun) && EMPTY.every((i) => keptByRun.written.has(uuidAt(i))) && keptByRun.written.size === EMPTY.length,
+    keptByRun.written.size
+  );
+
+  // The write holds the same line: another writer can set a category after the read and leave it unstamped.
+  const raced = makeTable(sparse(new Set([TABLE_ROWS - 1])), {
+    beforeWrite: (rows) => rows.forEach((row) => row.id === uuidAt(TABLE_ROWS - 1) && (row.category = 'legal')),
+  });
+  const racedOut = await fillMissingCategories(raced.client, { now: 0 });
+  check(
+    'a category that lands between the read and the write is not overwritten',
+    raced.row(uuidAt(TABLE_ROWS - 1)).category === 'legal' && racedOut.filled === 0 && racedOut.unchanged === 1,
+    { category: raced.row(uuidAt(TABLE_ROWS - 1)).category, filled: racedOut.filled, unchanged: racedOut.unchanged }
+  );
+
   // ---- 7. The Python workflow runs it, in the same run ------------------------------------------------
   //
   // The script is only half of it: if no step calls it, the rows are exactly as unclassified as they are today. This
@@ -385,17 +428,16 @@ async function run() {
  * A `jobs` table that charges each read for the rows it walks.
  *
  * Plain bounds on `created_at` or `id` cut the range, as the two indexes production has can. Everything else - the
- * `or`, `is_active`, the title - is tested row by row inside that range, until the page is full. That is the plan
- * Postgres 16 gave for these statements on 900,000 rows.
+ * category, `is_active`, the title - is tested row by row inside that range, until the page is full. That is the most
+ * these statements can walk; a plan that starts from an index on `category` reads fewer.
  */
 function makeTable(
   source: Array<{ id: string; title: string; created_at: string; category: string | null; category_source: string | null }>,
-  opts: { failIdReads?: boolean } = {}
+  opts: { failIdReads?: boolean; beforeWrite?: (rows: Array<{ id: string; category: string | null }>) => void } = {}
 ) {
   const table = source.map((row) => ({ ...row }));
   const walked: number[] = [];
   const written = new Set<string>();
-  const unclassified = (row: any) => row.category === null || row.category_source === null;
   const from = () => {
     const bounds: Array<(row: any) => boolean> = [];
     const filters: Array<(row: any) => boolean> = [];
@@ -420,7 +462,8 @@ function makeTable(
     const q: any = {
       select: () => {
         if (!patch) return q;
-        const hit = table.filter((row) => ids.includes(row.id) && unclassified(row));
+        opts.beforeWrite?.(table);
+        const hit = table.filter((row) => ids.includes(row.id) && filters.every((f) => f(row)));
         for (const row of hit) {
           Object.assign(row, patch);
           written.add(row.id);
@@ -429,8 +472,10 @@ function makeTable(
       },
       update: (payload: any) => ((patch = payload), q),
       in: (_col: string, list: string[]) => ((ids = list), q),
+      is: (col: string, value: null) => (filters.push((row) => row[col] === value), q),
       or: (expr: string) => {
-        if (expr === 'category.is.null,category_source.is.null') filters.push(unclassified);
+        // The predicate before 1 Jan 2027, kept readable so that going back to it fails a named check above.
+        if (expr === 'category.is.null,category_source.is.null') filters.push((row) => row.category === null || row.category_source === null);
         else {
           const m = expr.match(/^created_at\.(lt|gt)\.([^,]+),and\(created_at\.eq\.[^,]+,id\.(?:lt|gt)\.([^)]+)\)$/);
           if (!m) throw new Error(`makeTable cannot read or=(${expr})`);
@@ -452,7 +497,7 @@ function makeTable(
     };
     return q;
   };
-  return { client: { from }, walked, written };
+  return { client: { from }, walked, written, row: (id: string) => table.find((r) => r.id === id)! };
 }
 
 function makeFakeClient(
@@ -462,10 +507,8 @@ function makeFakeClient(
   const log: {
     limit: number | null;
     updates: any[];
-    guards: string[];
     frame: string | null;
     updateFrame: string | null;
-    updateGuard: string | null;
     selects: number;
     /** Rows carried by each write statement, in order. The grouped-write cells read this. */
     statements: number[];
@@ -480,10 +523,8 @@ function makeFakeClient(
   } = {
     limit: null,
     updates: [],
-    guards: [],
     frame: null,
     updateFrame: null,
-    updateGuard: null,
     selects: 0,
     statements: [],
     gte: null,
@@ -495,13 +536,13 @@ function makeFakeClient(
     from() {
       const q: any = {
         select: () => q,
-        is: (col: string) => {
-          log.guards.push(col);
+        is: (col: string, value: null) => {
+          log.frame = `${col}.is.${value}`;
           return q;
         },
         or: (expr: string) => {
-          if (log.updates.length === 0) log.frame = expr;
-          else log.updateFrame = expr;
+          // A later page adds its cursor as an `or`; the frame is the filter the read opened with.
+          log.frame ??= expr;
           return q;
         },
         eq: () => q,
@@ -542,11 +583,10 @@ function makeFakeClient(
           log.updates.push(payload);
           const u: any = {
             eq: () => u,
-            // The guard pin asserts on the frame the update carries. If the code under test goes back to `.is(...)`
-            // on this chain, this cell must fail with a named check rather than a TypeError from the stub.
-            is: (col: string) => {
-              log.guards.push(col);
-              log.updateGuard = col;
+            // The guard pin asserts on the frame the update carries, however it is spelled: a change of predicate has
+            // to fail a named check rather than a TypeError from the stub.
+            is: (col: string, value: null) => {
+              log.updateFrame = `${col}.is.${value}`;
               return u;
             },
             or: (expr: string) => {
