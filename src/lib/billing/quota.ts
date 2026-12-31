@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { getServerEntitlement } from "./serverEntitlement";
 import { PLAN_PRICING, getPlanPricePaise } from "@/config/plans";
 
@@ -355,7 +356,7 @@ export async function getPlanQuota(
       process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 
     if (!supabaseUrl || !serviceRoleKey) {
-      log.warn("[getPlanQuota] Missing Supabase service credentials on server");
+      if (!emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "getPlanQuota")) log.warn("[getPlanQuota] Missing Supabase service credentials on server");
       return FREE_QUOTA_DEFAULT;
     }
 

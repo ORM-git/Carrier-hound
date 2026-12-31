@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createClient } from "@supabase/supabase-js";
 import {
   resolveOrderPricing,
@@ -252,6 +253,8 @@ export async function POST(req: Request) {
         getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
 
       if (!supabaseUrl || !serviceRoleKey) {
+        const empty = emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "billing/order", cfEnv);
+        if (empty) return NextResponse.json(empty, { status: 500 });
         return NextResponse.json(
           { error: "Supabase service configuration missing" },
           { status: 500 }
@@ -304,11 +307,13 @@ export async function POST(req: Request) {
     const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", cfEnv);
 
     if (!keyId || !keySecret) {
-      log.error("Payment configuration error: gateway credentials absent", {
+      const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "billing/order", cfEnv);
+      if (!empty) log.error("Payment configuration error: gateway credentials absent", {
         key: !keyId ? "RAZORPAY_KEY_ID" : "RAZORPAY_KEY_SECRET",
         state: "absent",
       });
-      captureOrderFailure("ORDER_RAZORPAY_CREDENTIALS_MISSING", user?.id, null, cfEnv);
+      captureOrderFailure(empty ? "ORDER_ENV_EMPTY" : "ORDER_RAZORPAY_CREDENTIALS_MISSING", user?.id, null, cfEnv);
+      if (empty) return NextResponse.json(empty, { status: 503 });
       return NextResponse.json(
         {
           error: "Payment configuration error",

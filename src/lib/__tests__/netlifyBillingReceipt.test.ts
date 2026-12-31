@@ -124,7 +124,7 @@ const CASES: [string, () => Opts, number, string | undefined][] = [
   ["live order on test keys", () => ({ row: { ...paidRow(), mode: "live" } }), 400, "MODE_MISMATCH"],
   ["test order on live keys", () => ({ env: { RAZORPAY_KEY_ID: "rzp_live_fixture" } }), 400, "MODE_MISMATCH"],
   ["billing disabled", () => ({ env: { NEXT_PUBLIC_BILLING_ENABLED: "false" } }), 503, "BILLING_DISABLED"],
-  ["missing secret", () => ({ env: { RAZORPAY_KEY_SECRET: "" } }), 503, "RAZORPAY_NOT_CONFIGURED"],
+  ["empty secret", () => ({ env: { RAZORPAY_KEY_SECRET: "" } }), 503, "ENV_EMPTY"],
   ["unknown key mode", () => ({ env: { RAZORPAY_KEY_ID: "bad_key" } }), 503, "RAZORPAY_NOT_CONFIGURED"],
   ["provider error", () => ({ fetchFn: vi.fn(async () => new Response(JSON.stringify({ error: SECRET }), { status: 500 })) }), 502, "PROVIDER_VERIFICATION_FAILED"],
   ["network error", () => ({ fetchFn: vi.fn(async () => { throw new Error(`boom ${SECRET}`); }) }), 502, "PROVIDER_VERIFICATION_FAILED"],

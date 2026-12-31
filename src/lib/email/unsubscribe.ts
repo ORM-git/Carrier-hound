@@ -9,6 +9,7 @@
  */
 
 import { recordEmailSuppression } from "../events/failedEvents";
+import { emptyEnv } from "@/lib/api/envCheck";
 
 export interface UnsubscribePayload {
   email: string;
@@ -29,6 +30,7 @@ export function getUnsubscribeSecret(envOverrides?: Record<string, any>): string
   const secret = envOverrides?.UNSUBSCRIBE_SECRET || process.env.UNSUBSCRIBE_SECRET;
   if (!secret || typeof secret !== "string" || secret.trim() === "") {
     throw new Error(
+      emptyEnv(["UNSUBSCRIBE_SECRET"], "email/unsubscribe", envOverrides)?.error ??
       "Missing required UNSUBSCRIBE_SECRET environment variable for email unsubscribe token signing (fail closed)."
     );
   }

@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import { countRetainedJobsToday } from "../../src/lib/api/retainedJobsToday";
 import { twinRateLimitByIp } from "../../src/lib/security/netlifyTwinRateLimit";
 
@@ -9,6 +10,9 @@ function getSupabaseAdmin() {
   const serviceKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SERVICE_KEY;
+
+  const empty = !supabaseUrl || !serviceKey ? emptyEnv(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], "Netlify /stats") : null;
+  if (empty) throw new Error(JSON.stringify(empty));
 
   if (!supabaseUrl) {
     safeLog.error("[Netlify /stats] Missing required environment variable: NEXT_PUBLIC_SUPABASE_URL");
@@ -157,7 +161,7 @@ export async function handler(event?: any) {
     safeLog.error("[Netlify /stats]", err);
     try {
       const parsed = JSON.parse(err?.message);
-      if (parsed.missingVariable) {
+      if (parsed.missingVariable || parsed.emptyVariable) {
         return {
           statusCode: 500,
           headers,

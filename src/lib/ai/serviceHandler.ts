@@ -407,7 +407,8 @@ export function getSupabaseAdminClient(
       NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
       SUPABASE_SERVICE_ROLE_KEY: serviceKey,
     },
-    allowAnonFallback ? "API /jobs/search" : "Supabase Admin Client"
+    allowAnonFallback ? "API /jobs/search" : "Supabase Admin Client",
+    envOverrides
   );
   if (missing) {
     throw new Error(JSON.stringify(missing));
@@ -599,7 +600,8 @@ export async function executeAiCore(
           NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
           SUPABASE_SERVICE_ROLE_KEY: serviceKey,
         },
-        "AI Service"
+        "AI Service",
+        activeDeps.env
       );
       if (missingSupabase) {
         return {

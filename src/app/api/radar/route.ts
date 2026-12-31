@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createClient } from '@supabase/supabase-js';
 
 import { reportRequestErrorToSentry } from '@/lib/monitoring/sentryServerReporter';
@@ -83,6 +84,8 @@ export async function GET(req: Request) {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!supabaseUrl || !serviceKey) {
+    const empty = emptyEnv(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], "API /radar");
+    if (empty) return NextResponse.json(empty, { status: 500 });
     return NextResponse.json({ error: 'Supabase credentials not configured' }, { status: 500 });
   }
 

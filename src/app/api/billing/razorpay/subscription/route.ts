@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { normalizePlanCode, mapPlanIdToCode, type PlanCode } from "@/lib/billing/quota";
@@ -188,6 +189,8 @@ export async function POST(req: Request) {
         getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
 
       if (!supabaseUrl || !serviceRoleKey) {
+        const empty = emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "billing/subscription", cfEnv);
+        if (empty) return NextResponse.json(empty, { status: 500 });
         return NextResponse.json(
           { error: "Supabase service configuration missing" },
           { status: 500 }
@@ -234,10 +237,12 @@ export async function POST(req: Request) {
     const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", cfEnv);
 
     if (!keyId || !keySecret) {
-      log.error("Payment configuration error: gateway credentials absent", {
+      const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "billing/subscription", cfEnv);
+      if (!empty) log.error("Payment configuration error: gateway credentials absent", {
         key: !keyId ? "RAZORPAY_KEY_ID" : "RAZORPAY_KEY_SECRET",
         state: "absent",
       });
+      if (empty) return NextResponse.json(empty, { status: 503 });
       return NextResponse.json(
         { error: "Payment configuration error", code: "RAZORPAY_CONFIG_ERROR" },
         { status: 503 }
@@ -338,7 +343,9 @@ export async function POST(req: Request) {
       process.env[autoRenewPlan.envVar];
 
     if (!razorpayPlanId || !razorpayPlanId.trim()) {
-      log.error(`Payment configuration error: ${autoRenewPlan.envVar} env var missing`);
+      const empty = emptyEnv([autoRenewPlan.envVar], "billing/subscription", cfEnv);
+      if (!empty) log.error(`Payment configuration error: ${autoRenewPlan.envVar} env var missing`);
+      if (empty) return NextResponse.json(empty, { status: 503 });
       return NextResponse.json(
         {
           error: "Subscription plan is not configured on server",

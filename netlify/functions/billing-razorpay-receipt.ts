@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
@@ -25,7 +26,7 @@ function getDefaultSupabaseAdmin() {
     "https://szakevhxhwpeskidvtfs.supabase.co";
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
   if (!supabaseUrl || !serviceKey) {
-    throw new Error("Supabase service configuration missing");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /billing-razorpay-receipt")?.error ?? "Supabase service configuration missing");
   }
   return createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
 }
@@ -68,7 +69,8 @@ export function createHandler(deps: BillingReceiptDeps = {}) {
         supabaseAdmin = adminGetter();
       } catch (err: any) {
         safeLog.error("[Netlify /billing-razorpay-receipt] Admin init error:", err);
-        return fail(503, "BILLING_CONFIG_MISSING", "Billing is currently unavailable");
+        const empty = (deps.getSupabaseAdmin ? null : emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /billing-razorpay-receipt"));
+        return fail(503, empty?.code ?? "BILLING_CONFIG_MISSING", empty?.error ?? "Billing is currently unavailable");
       }
 
       const {
@@ -81,7 +83,8 @@ export function createHandler(deps: BillingReceiptDeps = {}) {
       const keySecret = process.env.RAZORPAY_KEY_SECRET;
       const serverMode = getRazorpayKeyMode(keyId);
       if (!keySecret || serverMode === "unknown") {
-        return fail(503, "RAZORPAY_NOT_CONFIGURED", "Payment provider is currently unavailable");
+        const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "Netlify /billing-razorpay-receipt");
+        return fail(503, empty?.code ?? "RAZORPAY_NOT_CONFIGURED", empty?.error ?? "Payment provider is currently unavailable");
       }
 
       // Only the internal order id is read from the client; every other receipt field comes from the row or Razorpay.

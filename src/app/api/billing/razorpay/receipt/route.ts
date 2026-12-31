@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
@@ -53,7 +54,8 @@ export async function GET(req: Request) {
       const serviceRoleKey =
         getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) || getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
       if (!supabaseUrl || !serviceRoleKey) {
-        return fail(503, "BILLING_CONFIG_MISSING", "Billing is currently unavailable");
+        const empty = emptyEnv(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], "billing/receipt", cfEnv);
+        return fail(503, empty?.code ?? "BILLING_CONFIG_MISSING", empty?.error ?? "Billing is currently unavailable");
       }
       supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
     }
@@ -68,7 +70,8 @@ export async function GET(req: Request) {
     const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", cfEnv);
     const serverMode = getRazorpayKeyMode(keyId);
     if (!keySecret || serverMode === "unknown") {
-      return fail(503, "RAZORPAY_NOT_CONFIGURED", "Payment provider is currently unavailable");
+      const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "billing/receipt", cfEnv);
+      return fail(503, empty?.code ?? "RAZORPAY_NOT_CONFIGURED", empty?.error ?? "Payment provider is currently unavailable");
     }
 
     // Only the internal order id is read from the client; every other receipt field comes from the row or Razorpay.

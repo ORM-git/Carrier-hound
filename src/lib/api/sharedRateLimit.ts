@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { rpcWithRetry } from "../db/rpcRetry";
 
 import { createLogger } from "@/lib/observability/logger";
@@ -329,7 +330,7 @@ export async function checkSharedRateLimit(
   }
 
   if (!client) {
-    recordSharedStoreFailure(key, "client_unconfigured", "Supabase client unconfigured or missing credentials");
+    recordSharedStoreFailure(key, "client_unconfigured", emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "sharedRateLimit", options?.env)?.error ?? "Supabase client unconfigured or missing credentials");
     if (isStrict) {
       return {
         allowed: false,

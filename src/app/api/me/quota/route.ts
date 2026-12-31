@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createClient } from "@supabase/supabase-js";
 import { getPlanQuota } from "@/lib/billing/quota";
 
@@ -19,7 +20,7 @@ function getSupabaseAdmin() {
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
-    throw new Error("Missing Supabase service role configuration");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "API /me/quota")?.error ?? "Missing Supabase service role configuration");
   }
 
   return createClient(supabaseUrl, serviceKey, {

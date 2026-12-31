@@ -10,11 +10,19 @@ describe("cov: api/envCheck checkRequiredEnv", () => {
     expect(checkRequiredEnv({}, "test")).toBeNull();
   });
 
-  it("names the missing variable for undefined, empty and whitespace-only values", () => {
-    for (const val of [undefined, "", "   ", "\t\n"]) {
+  it("names the missing variable for an undefined value", () => {
+    expect(checkRequiredEnv({ OK: "y", NEED: undefined }, "test")).toEqual({
+      error: "Missing required environment variable: NEED",
+      missingVariable: "NEED",
+    });
+  });
+
+  it("says present but empty, and not missing, for empty and whitespace-only values", () => {
+    for (const val of ["", "   ", "\t\n"]) {
       expect(checkRequiredEnv({ OK: "y", NEED: val }, "test")).toEqual({
-        error: "Missing required environment variable: NEED",
-        missingVariable: "NEED",
+        error: "Environment variable is present but empty: NEED",
+        code: "ENV_EMPTY",
+        emptyVariable: "NEED",
       });
     }
   });

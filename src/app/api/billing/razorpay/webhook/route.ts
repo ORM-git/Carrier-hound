@@ -1,4 +1,5 @@
 import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
@@ -224,7 +225,9 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
     // 2. Gateway and Secret Configuration
     const webhookSecret = getRuntimeEnv("RAZORPAY_WEBHOOK_SECRET", cfEnv);
     if (!webhookSecret) {
-      log.error("[Razorpay Webhook] Missing RAZORPAY_WEBHOOK_SECRET");
+      const empty = emptyEnv(["RAZORPAY_WEBHOOK_SECRET"], "Razorpay Webhook", cfEnv);
+      if (!empty) log.error("[Razorpay Webhook] Missing RAZORPAY_WEBHOOK_SECRET");
+      if (empty) return NextResponse.json(empty, { status: 500 });
       return NextResponse.json(
         { error: "Webhook secret is not configured" },
         { status: 500 }
@@ -238,7 +241,9 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
       "";
     const serverMode = getRazorpayKeyMode(serverKeyId);
     if (serverMode === "unknown") {
-      log.error("[Razorpay Webhook] Server Razorpay key configuration missing or invalid prefix");
+      const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID"], "Razorpay Webhook", cfEnv);
+      if (!empty) log.error("[Razorpay Webhook] Server Razorpay key configuration missing or invalid prefix");
+      if (empty) return NextResponse.json(empty, { status: 500 });
       return NextResponse.json(
         {
           error: "Server Razorpay key configuration invalid",
@@ -409,7 +414,7 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
           getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
 
         if (!supabaseUrl || !serviceKey) {
-          throw new Error("Supabase service configuration missing");
+          throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Razorpay Webhook", cfEnv)?.error ?? "Supabase service configuration missing");
         }
 
         supabaseAdmin = createClient(supabaseUrl, serviceKey, {
@@ -418,6 +423,8 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
       }
     } catch (err: any) {
       log.error("[Razorpay Webhook] Supabase admin init error", { error: err?.message || String(err) });
+      const empty = deps.getSupabaseAdmin ? null : emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Razorpay Webhook", cfEnv);
+      if (empty) return NextResponse.json(empty, { status: 500 });
       return NextResponse.json(
         { error: "Supabase service configuration missing" },
         { status: 500 }

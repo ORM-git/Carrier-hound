@@ -1,4 +1,5 @@
 import { withholdsSalary } from "@/lib/jobs/salaryWithhold";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { MAX_OFFSET_PAGE } from "@/lib/jobs/offsetPage";
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { UUID_REGEX } from "@/lib/pagination/cursor";
@@ -479,7 +480,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (!hasServiceKey && readerToken) {
       // Nobody can be placed without the key, and a signed-in reader is not a guest (30 Dec 2026).
       entitlementUnknown = true;
-      log.error("SUPABASE_SERVICE_ROLE_KEY is missing: /api/jobs/search cannot identify a signed-in reader");
+      if (!emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "API /jobs/search", cfEnv)) log.error("SUPABASE_SERVICE_ROLE_KEY is missing: /api/jobs/search cannot identify a signed-in reader");
     }
     if (hasServiceKey && (readerToken || hasSessionCookie(req))) {
       try {
@@ -3624,7 +3625,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
-      if (parsed.missingVariable) {
+      if (parsed.missingVariable || parsed.emptyVariable) {
         return NextResponse.json({ ...parsed, jobs: [], totalCount: null }, { status: 500 });
       }
     } catch {}

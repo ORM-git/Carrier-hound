@@ -10,6 +10,7 @@
 // service role - a policy or a column the deployed schema does not carry can no longer turn a save into silence.
 // It only ever writes the columns the profile itself owns.
 import { NextResponse } from "next/server";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createClient } from "@supabase/supabase-js";
 import { evaluatePaidGate } from "@/lib/auth/paidOnboardingGate";
 import { upsertCandidateProfileRow } from "@/lib/resume/serverProfileWrite";
@@ -44,7 +45,7 @@ function getSupabaseAdmin() {
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
-    throw new Error("Missing Supabase service role configuration");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "API /resume/profile")?.error ?? "Missing Supabase service role configuration");
   }
 
   return createClient(supabaseUrl, serviceKey, {

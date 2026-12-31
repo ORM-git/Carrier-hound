@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import crypto from "crypto";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
 import { checkOfferOrderStillPayable } from "../../src/lib/billing/offers";
@@ -42,7 +43,7 @@ function getDefaultSupabaseAdmin() {
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
-    throw new Error("Supabase service configuration missing");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /billing-razorpay-verify")?.error ?? "Supabase service configuration missing");
   }
 
   return createClient(supabaseUrl, serviceKey, {
@@ -108,7 +109,7 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
         return {
           statusCode: 500,
           headers,
-          body: JSON.stringify({ error: "Supabase service configuration missing" }),
+          body: JSON.stringify({ error: "Supabase service configuration missing", ...(deps.getSupabaseAdmin ? null : emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /billing-razorpay-verify")) }),
         };
       }
 
@@ -135,6 +136,7 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
           body: JSON.stringify({
             error: "test keys not configured",
             code: "RAZORPAY_TEST_KEYS_NOT_CONFIGURED",
+            ...emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "Netlify /billing-razorpay-verify"),
           }),
         };
       }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createClient } from "@supabase/supabase-js";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
@@ -43,7 +44,7 @@ export async function POST(request: Request) {
   const url = getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", env);
   const serviceKey = getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", env) || getRuntimeEnv("SUPABASE_SERVICE_KEY", env);
   if (!url || !serviceKey) {
-    return json({ error: "Billing is not configured", code: "NOT_CONFIGURED" }, 503);
+    return json({ error: "Billing is not configured", code: "NOT_CONFIGURED", ...emptyEnv(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], "billing/orders/cancel", env) }, 503);
   }
 
   let body: any = {};
