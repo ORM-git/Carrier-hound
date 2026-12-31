@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
 import type { User } from "@supabase/supabase-js";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
-import MobileProfileSources from "@/components/profile/MobileProfileSources";
+import MobileProfileSources, { PRICING_FROM_PROFILE } from "@/components/profile/MobileProfileSources";
 import ProfileDrawers, { ProfileSection } from "@/components/profile/ProfileDrawers";
 import { getCandidateProfile, saveConfirmedCandidateProfile } from "@/lib/resume/storage";
 import { CandidateProfile } from "@/lib/resume/types";
@@ -182,6 +182,12 @@ export default function ProfilePage() {
 
   // Drawer open handler (captures opener button for accessibility focus return)
   const handleOpenDrawer = (section: ProfileSection, e?: React.MouseEvent<HTMLElement>) => {
+    // The same rule as the resume and LinkedIn buttons on the phone layout: a Free account goes to the plans and comes
+    // back here. An unknown plan opens the drawer, and the server decides at the save.
+    if (isProDefinitive && !isPro) {
+      router.push(PRICING_FROM_PROFILE);
+      return;
+    }
     if (e && e.currentTarget) {
       setOpenerElement(e.currentTarget);
     } else {

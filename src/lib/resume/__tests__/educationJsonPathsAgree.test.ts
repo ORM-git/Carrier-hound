@@ -10,15 +10,9 @@ const CAPTURED = vi.hoisted(() => ({ payloads: [] as any[] }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     auth: {
-      getSession: async () => ({ data: { session: { user: { id: "u-1", email: "r@example.invalid" } } } }),
+      getSession: async () => ({ data: { session: { access_token: "tok", user: { id: "u-1", email: "r@example.invalid" } } } }),
       getUser: async () => ({ data: { user: { id: "u-1", email: "r@example.invalid" } } }),
     },
-    from: () => ({
-      upsert: async (payload: any) => {
-        CAPTURED.payloads.push({ path: "client", payload });
-        return { error: null };
-      },
-    }),
   }),
 }));
 
@@ -34,6 +28,8 @@ vi.mock("@/lib/resume/serverProfileWrite", () => ({
     return { error: null };
   },
 }));
+
+vi.mock("@/lib/auth/paidOnboardingGate", () => ({ evaluatePaidGate: async () => "paid" }));
 
 import { saveCandidateProfileToSupabase } from "@/lib/resume/storage";
 import { educationForStorage } from "@/lib/onboarding/resumeProfile";
@@ -72,6 +68,11 @@ const normalise = (list: any[]) =>
 describe("the paths that store education_json agree on the same entries", () => {
   beforeEach(() => {
     CAPTURED.payloads.length = 0;
+    // What the browser sends: every save goes to the route.
+    vi.stubGlobal("fetch", async (_url: string, init: any) => {
+      CAPTURED.payloads.push({ path: "client", payload: JSON.parse(init.body).profile });
+      return new Response("{}", { status: 200 });
+    });
     process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-fake";
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fake.supabase.co";
   });

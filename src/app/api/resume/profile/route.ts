@@ -4,12 +4,14 @@
 // client caught it with a console.warn, and the page went back to "Add your resume" with the file already in
 // storage. Nothing on screen said the save had failed.
 //
-// This route is the write path of last resort for a confirmed profile. It re-reads the session from the bearer
-// token, so the row's owner is always the verified user and never a client-supplied id, and it writes with the
+// This route is the only write path for a confirmed profile (31 Dec 2026): the browser no longer writes the table, and
+// migration 20261231c takes away its right to. It re-reads the session from the bearer token, so the row's owner is
+// always the verified user and never a client-supplied id, it refuses an account with no plan, and it writes with the
 // service role - a policy or a column the deployed schema does not carry can no longer turn a save into silence.
 // It only ever writes the columns the profile itself owns.
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { evaluatePaidGate } from "@/lib/auth/paidOnboardingGate";
 import { upsertCandidateProfileRow } from "@/lib/resume/serverProfileWrite";
 import { educationForStorage, skillsForStorage } from "@/lib/onboarding/resumeProfile";
 import { placeName } from "@/lib/geo/placeName";
@@ -68,6 +70,19 @@ async function handlePost(req: Request) {
     } = await supabaseAdmin.auth.getUser(token);
     if (userError || !user) {
       return NextResponse.json({ error: "Invalid user session token" }, { status: 401 });
+    }
+
+    // Saving a resume needs a plan, not only a session (owner's side, 31 Dec 2026). A plan that could not be read is not
+    // a Free verdict: the reader is asked to try again, and nothing is written.
+    const plan = await evaluatePaidGate(supabaseAdmin, user.id);
+    if (plan === "unpaid") {
+      return NextResponse.json({ error: "Pro plan required", code: "PRO_REQUIRED" }, { status: 403 });
+    }
+    if (plan !== "paid") {
+      return NextResponse.json(
+        { error: "We could not check your plan just now. Please try again.", code: "PLAN_CHECK_UNAVAILABLE" },
+        { status: 503 }
+      );
     }
 
     const body = await req.json().catch(() => null);

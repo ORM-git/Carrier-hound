@@ -9,15 +9,9 @@ const CAPTURED = vi.hoisted(() => ({ payloads: [] as any[] }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     auth: {
-      getSession: async () => ({ data: { session: { user: { id: "u-1", email: "r@example.invalid" } } } }),
+      getSession: async () => ({ data: { session: { access_token: "tok", user: { id: "u-1", email: "r@example.invalid" } } } }),
       getUser: async () => ({ data: { user: { id: "u-1", email: "r@example.invalid" } } }),
     },
-    from: () => ({
-      upsert: async (payload: any) => {
-        CAPTURED.payloads.push(payload);
-        return { error: null };
-      },
-    }),
   }),
 }));
 
@@ -44,6 +38,11 @@ function profile(location: string) {
 describe("the profile write stores a place, never a skills line", () => {
   beforeEach(() => {
     CAPTURED.payloads.length = 0;
+    // What the browser sends: every save goes to the route.
+    vi.stubGlobal("fetch", async (_url: string, init: any) => {
+      CAPTURED.payloads.push(JSON.parse(init.body).profile);
+      return new Response("{}", { status: 200 });
+    });
   });
 
   it("does not store a skills line as the location", async () => {
