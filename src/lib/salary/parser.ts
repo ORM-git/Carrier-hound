@@ -546,7 +546,12 @@ export function parseSalary(
     return nullResult;
   }
 
-  let raw = rawSalary.trim();
+  // Two spellings every rule below already reads under another form (31 Dec 2026): Swiss thousands ("90'000", also with
+  // a typographic apostrophe) as "90,000", which came out as 90 an hour, and "lacs" as "lac", which came out as nothing.
+  let raw = rawSalary
+    .trim()
+    .replace(/(\d)['\u2019](?=\d{3}(?!\d))/g, '$1,')
+    .replace(/(\d\s*)lacs\b/gi, '$1lac');
 
   // A total-OTE figure is not a base salary: writing it as base understates or overstates pay by the whole
   // commission split. Blank is the correct answer, the same as for "Competitive". Only the OTE wording is

@@ -40,3 +40,25 @@ describe("salary parser: Indian lakh grouping", () => {
     expect([r.salary_min, r.salary_max]).toEqual([120000, 150000]);
   });
 });
+
+describe("salary parser: spellings of the same figures (31 Dec 2026)", () => {
+  const read = (text: string) => {
+    const r = parseSalary(text);
+    return [r.salary_min, r.salary_max, r.currency, r.salary_period];
+  };
+
+  it("reads lacs as lakh, in a range, alone, and without a space", () => {
+    expect(read("\u20b93 - 5 Lacs P.A.")).toEqual([300000, 500000, "INR", "yearly"]);
+    expect(read("INR 4.5 lacs per annum")).toEqual([450000, 450000, "INR", "yearly"]);
+    expect(read("\u20b93-5Lacs")).toEqual(read("\u20b93-5 Lakh"));
+  });
+
+  it("reads Swiss thousands with either apostrophe", () => {
+    expect(read("CHF 90'000 - 110'000")).toEqual([90000, 110000, "CHF", "yearly"]);
+    expect(read("CHF 90\u2019000 - 110\u2019000 per year")).toEqual([90000, 110000, "CHF", "yearly"]);
+  });
+
+  it("does not join an apostrophe that groups nothing", () => {
+    expect(read("$20 - $25 per hour, summer '26 5'11")).toEqual(read("$20 - $25 per hour, summer 26 5 11"));
+  });
+});
