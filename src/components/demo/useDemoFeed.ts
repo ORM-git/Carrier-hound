@@ -60,6 +60,14 @@ export interface DemoFeed {
    * into a rate limit is a loop.
    */
   refused: boolean;
+  /**
+   * The server stopped a page short of its own read wall and said so (31 Dec 2026).
+   *
+   * The rows it already had are on screen and `hasMore` stays true, so this is neither a refusal nor an end: it is the
+   * one line the list prints so a partial page does not read as the end of the demo. Set only by the demo read's own
+   * `degraded: "read-timeout"` answer.
+   */
+  cutShort: boolean;
   /** Appends the next page. Safe to call while one is in flight (it does nothing) and from a scroll sentinel. */
   loadMore: () => void;
   /** Retry after a refusal, for the category step's fallback path. */
