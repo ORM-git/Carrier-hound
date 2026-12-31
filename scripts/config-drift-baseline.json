@@ -3,7 +3,7 @@
   "generated": "2026-12-31",
   "files": {
     "netlify.toml": "63f0e0485878d999db99651a70d02a818ff777ba5806c7dfcdcc0236a93cac85",
-    "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
+    "next.config.mjs": "1876b8eebf317a3ea479f70caf944a9dabc39901116be6b593c289ae295637ab",
     "package.json": "6bd09de6a6fb7a1662d1d2e931ab6cfd2d5770b4f7867bdf2ce0016dcb3b8995",
     ".github/workflows/board-ingest.yml": "bcf686171a7390e3fdeb115b44364fab05f6bbed7a70b0f00411d3bce38b1976",
     ".github/workflows/capacity-report-cron.yml": "79592676f1e0611debba80ab3e5b641ffab96a85ed7b1d7ba77b6c81bca9bdbf",
