@@ -9,7 +9,7 @@
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
-import { h, installBrowserStandIns, resetHarness } from "./jobsHarness";
+import { flush, h, installBrowserStandIns, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
@@ -32,6 +32,7 @@ beforeAll(installBrowserStandIns);
 beforeEach(() => {
   resetHarness();
   h.user = null;
+  h.desktop = true;
   window.localStorage.clear();
   // A feed that answers: a cell must not pass because a read failed, only because no read was made.
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
@@ -48,10 +49,21 @@ afterEach(cleanup);
 
 /** Let the page's effects run: the guard's whole point is that nothing is issued, so this waits for silence. */
 const settle = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 120));
+  await flush();
+  await flush();
 };
 
 describe("#4369 the demo does not run the feed it never renders", () => {
+  // The control (31 Dec 2026). The first version of this file passed with no guard at all, because the page's feed
+  // effect never ran in this harness - so a green here meant nothing. This cell makes the harness prove it can run the
+  // feed before any cell below is allowed to say the demo does not.
+  it("control: the ordinary /jobs page does issue a feed read", async () => {
+    window.history.replaceState({}, "", "/jobs");
+    render(<JobsPage />);
+    await settle();
+    expect(h.calls.length, "the harness never ran the feed, so the demo cells below prove nothing").toBeGreaterThan(0);
+  });
+
   it("issues no feed read on the category step", async () => {
     window.history.replaceState({}, "", "/demo?phase=category&next=%2Fjobs");
     render(<JobsPage />);
