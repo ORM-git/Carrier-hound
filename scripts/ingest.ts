@@ -150,6 +150,7 @@ import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupa
 import { titleWinsCategory } from './utils/categoryPrecedence';
 import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
 import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
+import { startCronHeartbeat, type CronHeartbeat } from './lib/cron-heartbeat';
 
 // ISO alpha-2 -> display name for the legacy `country` text column (kept in sync with country_code)
 const COUNTRY_NAMES: Record<string, string> = {
@@ -6465,6 +6466,7 @@ async function main() {
     console.error(
       `❌ [Ingest Failure] Cleanup did not complete: ${cleanupFailures.length} stage(s) failed. Exiting non-zero.`
     );
+    await heartbeat.error();
     process.exit(1);
   }
 
@@ -6472,9 +6474,18 @@ async function main() {
     console.error(
       `❌ [Ingest Failure] A source crossed its write-error budget: ${summary.totalFailed} job write errors in total, ${summary.toleratedWriteErrors || 0} tolerated inside budget. Exiting non-zero.`
     );
+    await heartbeat.error();
     process.exit(1);
   }
+
+  await heartbeat.ok();
 }
+
+// Sentry cron check-in (31 Dec 2026). The monitor "ingest" alerts when a scheduled fire never reports in, which is
+// the failure this pipeline has produced most often: a run that never starts throws nothing. The heartbeat opens at
+// the start of the run, closes ok when the run finishes, and closes error on the two explicit failure exits and in
+// the catch below. A path that exits without either is still caught by the monitor's max runtime.
+let heartbeat: CronHeartbeat = { async ok() {}, async error() {} };
 
 const isMainScript =
   Boolean(process.argv[1]) &&
@@ -6483,6 +6494,7 @@ const isMainScript =
     process.argv[1].endsWith('ingest.js'));
 
 if (isMainScript) {
+  heartbeat = startCronHeartbeat('ingest');
   main().catch(async (err) => {
     console.error('Fatal Ingestion Pipeline Failure:', err);
     // Record the failure before exiting: a thrown run must not look like a run that never started.
@@ -6491,6 +6503,7 @@ if (isMainScript) {
     } catch (recordErr: any) {
       console.warn(`   \u26a0\ufe0f ingest_runs failure record NOT written: ${recordErr?.message || recordErr}`);
     }
+    await heartbeat.error();
     process.exit(1);
   });
 }
