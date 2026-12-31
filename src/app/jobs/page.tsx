@@ -1059,6 +1059,17 @@ function JobsPageInner() {
 
   const [demoPhase, setDemoPhase] = useState<DemoPhase | null>(null);
   /**
+   * Does the demo own the feed's slot on this screen? (#4369, 31 Dec 2026)
+   *
+   * Read from the address captured during the first render and from the phase, never from `demo` or `demoPhase` alone:
+   * both are set in effects, so page 1 could already be out before they were true. `/demo?phase=category` issued three
+   * unfiltered 500-row pool reads for a chooser that renders none of them, and when those reads failed the page painted
+   * the feed's "Couldn't load jobs" card on the demo itself. `post_pricing` is not the demo owning the slot: that step
+   * renders its own top row over the list, so it keeps the feed.
+   */
+  const demoPhaseOrEntry = demoPhase ?? demoEntryRef.current?.phase ?? null;
+  const demoOwnsFeed = onDemoAddress && (demoPhaseOrEntry === "category" || demoPhaseOrEntry === "tour");
+  /**
    * True when this arrival was moved to the one-open state by the "demo already taken" marker rather than by the
    * reader finishing the tour now (25 Dec 2026).
    *
@@ -2321,6 +2332,13 @@ function JobsPageInner() {
 
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
+    // The demo owns this screen, so the feed issues nothing (#4369). This sits above the gate on purpose: with the gate
+    // closed the effect sets `loadingJobs`, and a demo in its category phase should show neither a request nor the
+    // skeleton. Whatever was in flight is aborted by this effect's own cleanup as the phase changes.
+    if (demoOwnsFeed) {
+      setLoadingJobs(false);
+      return;
+    }
     // Wait for the initial auth/account context before the first page-1 request. Firing as a
     // guest while the cookie session is still restoring dooms that request (owner report 6 Dec:
     // it aborts at ~1.6s and a second, personalized request does the real work, doubling feed
@@ -2902,6 +2920,7 @@ function JobsPageInner() {
     activeTab,
     candidate,
     preferences,
+    demoOwnsFeed,
   ]);
 
   // One ordered request chain toward refillTargetRef, following real continuations one at a time.
@@ -3759,6 +3778,9 @@ function JobsPageInner() {
   // that was ANSWERED (row 250): rows kept on screen while a new request is out are not that request's impression.
   const feedImpressionForRef = useRef<number | null>(null);
   useEffect(() => {
+    // The demo's numbers are not the feed's (#4369): a demo load counts impressions and errors on the same events, so the
+    // two surfaces could not be told apart in PostHog. Guarded on the same condition as the request itself.
+    if (demoOwnsFeed) return;
     if (displayedJobs.length === 0 || feedAnsweredFor === null) return;
     if (feedImpressionForRef.current === feedAnsweredFor) return;
     feedImpressionForRef.current = feedAnsweredFor;
@@ -3766,10 +3788,11 @@ function JobsPageInner() {
       card_count: displayedJobs.length,
       first_card_ms: Math.max(0, Date.now() - feedAnsweredFor),
     });
-  }, [displayedJobs.length, feedAnsweredFor]);
+  }, [displayedJobs.length, feedAnsweredFor, demoOwnsFeed]);
   // The failure surface, captured when it is actually shown: without this, "the feed broke" is only ever a screenshot.
   const feedErrorForRef = useRef<number | null>(null);
   useEffect(() => {
+    if (demoOwnsFeed) return;
     if (!isDegraded || feedRequestStartedAt === null) return;
     if (feedErrorForRef.current === feedRequestStartedAt) return;
     feedErrorForRef.current = feedRequestStartedAt;
@@ -3777,7 +3800,7 @@ function JobsPageInner() {
       reason: noticeReason ?? feedFailureReason ?? "degraded",
       waited_ms: Math.max(0, Date.now() - feedRequestStartedAt),
     });
-  }, [isDegraded, noticeReason, feedFailureReason, feedRequestStartedAt]);
+  }, [isDegraded, noticeReason, feedFailureReason, feedRequestStartedAt, demoOwnsFeed]);
   // The skeleton stands in for a page that has not arrived, not for a continuation: with zero rows and a continuation
   // in flight the empty state renders with its sentence and Reset, because "we are fetching more" is not an answer to
   // a column that is empty (17 Dec). Loading the first page still shows the skeleton.
