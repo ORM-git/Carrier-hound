@@ -68,6 +68,7 @@ const reset = (sort: JobFilterValues["sort"]): JobFilterValues => ({
   excludedTitles: [],
   includedCompanies: [],
   excludedCompanies: [],
+  clearedAll: true,
   sort,
 });
 

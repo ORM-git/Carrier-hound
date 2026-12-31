@@ -69,6 +69,8 @@ export interface JobFilterValues {
   excludedCompanies?: string[];
   /** Explicit required-years choice (inherit | any | range). Adapter in jobs/page + service; control owned by the drawer. */
   requiredYears?: ExplicitYears;
+  /** Set by a sheet's own Clear all, for that Apply only: the reader takes the saved values off too, seen or not. */
+  clearedAll?: boolean;
   sort: "match" | "newest";
 }
 

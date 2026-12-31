@@ -4871,9 +4871,15 @@ function JobsPageInner() {
   }, [user, preferences, salaryFloorCurrency]);
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
-    dismissSaved(SAVED_CONTROL_KEYS);
+    // An Apply changes only what the reader changed in the sheet. It dismissed all four saved values on every press, so
+    // one phone filter sent the country as "all" and the feed went worldwide (row 559). The desktop drawer opens on the
+    // feed's country and the sheets on the bar's own value, so that is what "changed" is measured from. A country the
+    // drawer only showed is not a new choice: sent as one, it would drop the reader's saved cities from the request.
+    const shown = allFiltersDrawerOpen ? badgeFilterValues : filterValues;
+    const changed = (k: SavedControlKey) => Boolean(updated.clearedAll) || (updated[k] || "") !== (shown[k] || "");
+    dismissSaved(SAVED_CONTROL_KEYS.filter(changed));
     trackFilterChanged("/jobs");
-    setSelectedCountryCode(updated.countryCode || "");
+    if (changed("countryCode")) setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
     categoryClearedRef.current = true;

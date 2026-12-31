@@ -495,6 +495,7 @@ export default function AllFiltersDrawer({
       jobFunctionSection: "",
       jobFunctionPill: "",
       ...(yearsOn ? { requiredYears: { mode: "inherit" } as ExplicitYears } : {}),
+      clearedAll: true,
       // Same scope as the bar's Clear all: sort goes back to the default ("match") as well.
       sort: "match",
     });

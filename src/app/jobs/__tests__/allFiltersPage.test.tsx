@@ -92,10 +92,11 @@ describe("the All Filters drawer and the saved country", () => {
     expect(within(dialog).getByText("Country: IN")).toBeTruthy();
     fireEvent.click(within(dialog).getByText("Confirm"));
     await flush();
-    // Read from the address bar, not from the router: a search-param change on this page is a history write (owner,
-    // 24 Dec - the address must move on the click, not when the answer lands), so a cell that watched router.replace
-    // would be pinning a mechanism the page no longer uses.
-    expect(window.location.search).toContain("country=IN");
+    // Read from the feed request. The address does not repeat a country the reader did not choose here (row 559): as a
+    // choice, it would also drop their saved cities from the request.
+    expect(last().countryCode).toBe("IN");
+    expect(last().countryChosen).toBe(false);
+    expect(window.location.search).not.toContain("country=all");
     expect(h.router.replace).not.toHaveBeenCalled();
   });
 });
