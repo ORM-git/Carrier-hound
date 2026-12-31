@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createClient } from "@supabase/supabase-js";
 import { getIssuedOrExistingOffer, readOffer } from "@/lib/billing/offerRoute";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
@@ -48,7 +49,10 @@ async function handle(req: Request, issue: boolean) {
     } else {
       const url = getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", cfEnv) || getRuntimeEnv("SUPABASE_URL", cfEnv);
       const key = getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) || getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
-      if (!url || !key) return fail(500, "CONFIG", "Supabase service configuration missing");
+      if (!url || !key) {
+        const empty = emptyEnv(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], "billing/offer", cfEnv);
+        return fail(500, empty?.code ?? "CONFIG", empty?.error ?? "Supabase service configuration missing");
+      }
       supabaseAdmin = createClient(url, key, { auth: { persistSession: false } });
     }
 

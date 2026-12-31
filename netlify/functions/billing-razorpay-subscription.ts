@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
 import { normalizePlanCode, mapPlanIdToCode, type PlanCode } from "../../src/lib/billing/quota";
 import { firstCheckoutRefusal } from "../../src/lib/billing/offers";
@@ -110,7 +111,7 @@ function getDefaultSupabaseAdmin() {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 
   if (!supabaseUrl || !serviceRoleKey) {
-    throw new Error("Supabase service configuration missing");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /billing-razorpay-subscription")?.error ?? "Supabase service configuration missing");
   }
 
   return createClient(supabaseUrl, serviceRoleKey, {
@@ -164,7 +165,7 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
         return {
           statusCode: 500,
           headers,
-          body: JSON.stringify({ error: "Supabase service configuration missing" }),
+          body: JSON.stringify({ error: "Supabase service configuration missing", ...(deps.getSupabaseAdmin ? null : emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /billing-razorpay-subscription")) }),
         };
       }
 
@@ -250,13 +251,15 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
 
         // Fail closed if payment credentials are not configured: keep DB unchanged
         if (!keyId || !keySecret) {
-          safeLog.error("[Netlify /subscription cancel] Missing Razorpay credentials");
+          const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "Netlify /billing-razorpay-subscription");
+          if (!empty) safeLog.error("[Netlify /subscription cancel] Missing Razorpay credentials");
           return {
             statusCode: 503,
             headers,
             body: JSON.stringify({
               error: "Payment gateway credentials are not configured",
               code: "RAZORPAY_CONFIG_ERROR",
+              ...empty,
             }),
           };
         }
@@ -415,13 +418,15 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
       const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
       if (!keyId || !keySecret) {
-        safeLog.error("[Netlify /billing-razorpay-subscription] Missing Razorpay credentials");
+        const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "Netlify /billing-razorpay-subscription");
+        if (!empty) safeLog.error("[Netlify /billing-razorpay-subscription] Missing Razorpay credentials");
         return {
           statusCode: 503,
           headers,
           body: JSON.stringify({
             error: "Payment configuration error",
             code: "RAZORPAY_CONFIG_ERROR",
+            ...empty,
           }),
         };
       }
@@ -562,7 +567,8 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
       const razorpayPlanId = process.env[autoRenewPlan.envVar];
 
       if (!razorpayPlanId || !razorpayPlanId.trim()) {
-        safeLog.error(
+        const empty = emptyEnv([autoRenewPlan.envVar], "Netlify /billing-razorpay-subscription");
+        if (!empty) safeLog.error(
           `[Netlify /billing-razorpay-subscription] ${autoRenewPlan.envVar} missing`
         );
         return {
@@ -571,6 +577,7 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
           body: JSON.stringify({
             error: "Subscription plan is not configured on server",
             code: "PLAN_NOT_CONFIGURED",
+            ...empty,
           }),
         };
       }

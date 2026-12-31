@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { getServerEntitlement } from "./serverEntitlement";
 import { rpcWithRetry } from "../db/rpcRetry";
 import { getPlanQuota, PLAN_DEFINITIONS, getStartOfIstDay } from "./quota";
@@ -96,7 +97,7 @@ function getSupabaseAdmin() {
     readRuntimeEnv("SUPABASE_SERVICE_KEY");
 
   if (!supabaseUrl || !serviceRoleKey) {
-    throw new Error("Missing Supabase service role configuration");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "billing/consume")?.error ?? "Missing Supabase service role configuration");
   }
 
   return createClient(supabaseUrl, serviceRoleKey, {

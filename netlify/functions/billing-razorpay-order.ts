@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import {
   resolveOrderPricing,
   normalizePlanCode,
@@ -114,7 +115,7 @@ function getDefaultSupabaseAdmin() {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 
   if (!supabaseUrl || !serviceRoleKey) {
-    throw new Error("Supabase service configuration missing");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /billing-razorpay-order")?.error ?? "Supabase service configuration missing");
   }
 
   return createClient(supabaseUrl, serviceRoleKey, {
@@ -174,7 +175,7 @@ export function createHandler(deps: BillingOrderDeps = {}) {
         return {
           statusCode: 500,
           headers,
-          body: JSON.stringify({ error: "Supabase service configuration missing" }),
+          body: JSON.stringify({ error: "Supabase service configuration missing", ...(deps.getSupabaseAdmin ? null : emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /billing-razorpay-order")) }),
         };
       }
 
@@ -213,7 +214,8 @@ export function createHandler(deps: BillingOrderDeps = {}) {
       const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
       if (!keyId || !keySecret) {
-        safeLog.error(
+        const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "Netlify /billing-razorpay-order");
+        if (!empty) safeLog.error(
           "[Netlify /billing-razorpay-order] Payment configuration error: missing credentials"
         );
         return {
@@ -222,6 +224,7 @@ export function createHandler(deps: BillingOrderDeps = {}) {
           body: JSON.stringify({
             error: "Payment configuration error",
             code: "RAZORPAY_CONFIG_ERROR",
+            ...empty,
           }),
         };
       }

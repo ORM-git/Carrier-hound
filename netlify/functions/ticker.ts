@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
 import { twinRateLimitByIp } from "../../src/lib/security/netlifyTwinRateLimit";
@@ -11,6 +12,9 @@ function getSupabaseAdmin() {
   const serviceKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SERVICE_KEY;
+
+  const empty = !supabaseUrl || !serviceKey ? emptyEnv(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], "Netlify /ticker") : null;
+  if (empty) throw new Error(JSON.stringify(empty));
 
   if (!supabaseUrl) {
     safeLog.error("[Netlify /ticker] Missing required environment variable: NEXT_PUBLIC_SUPABASE_URL");

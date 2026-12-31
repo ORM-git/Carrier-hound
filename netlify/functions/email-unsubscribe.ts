@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import {
   verifyUnsubscribeToken,
@@ -25,7 +26,7 @@ function getSupabaseAdmin() {
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 
   if (!serviceKey) {
-    throw new Error("Missing required SUPABASE_SERVICE_ROLE_KEY");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "Netlify /email-unsubscribe")?.error ?? "Missing required SUPABASE_SERVICE_ROLE_KEY");
   }
 
   return createClient(supabaseUrl, serviceKey, {

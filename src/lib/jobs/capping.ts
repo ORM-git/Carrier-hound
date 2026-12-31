@@ -1,3 +1,5 @@
+import { emptyEnv } from "@/lib/api/envCheck";
+
 /**
  * Caps jobs per company (maxPerCompany in any visible topWindow).
  * Prevents mass postings from one employer from flooding the recommended list.
@@ -163,7 +165,7 @@ export const COMPANY_GROUP_SECRET_ENV = "COMPANY_GROUP_ID_SECRET";
 
 export class CompanyGroupSecretMissingError extends Error {
   constructor() {
-    super(`${COMPANY_GROUP_SECRET_ENV} is not configured`);
+    super(emptyEnv([COMPANY_GROUP_SECRET_ENV], "jobs/capping")?.error ?? `${COMPANY_GROUP_SECRET_ENV} is not configured`);
     this.name = "CompanyGroupSecretMissingError";
   }
 }

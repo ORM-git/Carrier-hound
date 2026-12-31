@@ -460,7 +460,7 @@ export async function GET(req: Request) {
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
-      if (parsed.missingVariable) {
+      if (parsed.missingVariable || parsed.emptyVariable) {
         return NextResponse.json(parsed, { status: 500 });
       }
     } catch {}
@@ -593,7 +593,7 @@ export async function POST(req: Request) {
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
-      if (parsed.missingVariable) {
+      if (parsed.missingVariable || parsed.emptyVariable) {
         return NextResponse.json(parsed, { status: 500 });
       }
     } catch {}

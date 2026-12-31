@@ -14,6 +14,7 @@
  * out on a database blip, which is the worse fault of the two.
  */
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "auth/onboardingGateConfig" } });
@@ -61,7 +62,7 @@ export function reportOnboardingGateOpen(
     report(
       request,
       new Error(
-        "onboarding gate unconfigured: SUPABASE_SERVICE_ROLE_KEY is not set, so the deploy cannot gate and is failing open"
+        `onboarding gate unconfigured: ${emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "onboardingGate")?.error ?? "SUPABASE_SERVICE_ROLE_KEY is not set"}, so the deploy cannot gate and is failing open`
       )
     );
   } catch {

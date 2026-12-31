@@ -1,4 +1,5 @@
 import { createClient as createAdminSupabaseClient } from "@supabase/supabase-js";
+import { emptyEnv } from "@/lib/api/envCheck";
 import type { User } from "@supabase/supabase-js";
 import { noteAdminAuthFailure } from "../security/authMonitor";
 import { isLockedOut, recordFailureAndMaybeLock } from "../security/progressiveLockout";
@@ -36,7 +37,7 @@ export function getSupabaseAdmin() {
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
 
   if (!serviceKey) {
-    throw new Error("SUPABASE_SERVICE_ROLE_KEY is required for admin operations");
+    throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "admin/auth")?.error ?? "SUPABASE_SERVICE_ROLE_KEY is required for admin operations");
   }
 
   return createAdminSupabaseClient(supabaseUrl, serviceKey, {

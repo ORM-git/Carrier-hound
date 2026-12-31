@@ -1,4 +1,5 @@
 import { feedDbPaging } from "@/lib/jobs/feedSort";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
 import { MAX_OFFSET_PAGE } from "@/lib/jobs/offsetPage";
@@ -763,7 +764,7 @@ async function getHandler(
     // Without the service key this route can place nobody, so every signed-in reader is one of those. It used to answer
     // them 200 as guests, with not one line in the log (30 Dec 2026).
     let identityUnread = !hasServiceKey && Boolean(readerToken);
-    if (identityUnread) log.error("SUPABASE_SERVICE_ROLE_KEY is missing: /api/jobs/recommended cannot identify a signed-in reader");
+    if (identityUnread && !emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "API /jobs/recommended", cfEnv)) log.error("SUPABASE_SERVICE_ROLE_KEY is missing: /api/jobs/recommended cannot identify a signed-in reader");
     // The one answer for a reader whose plan is not known. Unknown is not Free, whichever read was the one that failed.
     const planUnreadable = () => rateLimitedInstead(() => respond(
       {

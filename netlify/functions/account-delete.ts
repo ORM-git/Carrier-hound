@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
 import { twinRateLimit } from "../../src/lib/security/netlifyTwinRateLimit";
@@ -14,6 +15,9 @@ function getSupabaseAdmin() {
     "https://szakevhxhwpeskidvtfs.supabase.co";
   const serviceKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+
+  const empty = !supabaseUrl || !serviceKey ? emptyEnv(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], "Netlify /account-delete") : null;
+  if (empty) throw new Error(JSON.stringify(empty));
 
   if (!supabaseUrl) {
     safeLog.error("[Netlify /account-delete] Missing required environment variable: NEXT_PUBLIC_SUPABASE_URL");
@@ -371,7 +375,7 @@ export function createHandler(deps: AccountDeleteDeps = {}) {
     safeLog.error("[Netlify /account-delete]", err);
     try {
       const parsed = JSON.parse(err?.message);
-      if (parsed.missingVariable) {
+      if (parsed.missingVariable || parsed.emptyVariable) {
         return {
           statusCode: 500,
           headers,

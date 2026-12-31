@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { ProAccessStatus } from "./types";
 
 import { createLogger } from "@/lib/observability/logger";
@@ -91,7 +92,7 @@ export async function getServerEntitlementOrNull(userId: string, existingClient?
     const serviceRoleKey = serviceRoleRoleKey.value || serviceRoleLegacyKey.value;
 
     if (!supabaseUrl || !serviceRoleKey) {
-      log.warn("[getServerEntitlement] Missing Supabase service credentials on server", {
+      if (!emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "getServerEntitlement")) log.warn("[getServerEntitlement] Missing Supabase service credentials on server", {
         checked: [
           "process.env.SUPABASE_SERVICE_ROLE_KEY",
           "process.env.SUPABASE_SERVICE_KEY",

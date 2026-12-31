@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 
 /**
  * Shared rate limiting backed by Supabase (public.check_rate_limit RPC),
@@ -150,7 +151,7 @@ export async function checkSharedRateLimit(
   const client = getRateLimitClient(options?.client, options?.env);
 
   if (!client) {
-    recordSharedStoreFailure(key, "client_unconfigured", "Supabase client unconfigured or missing credentials");
+    recordSharedStoreFailure(key, "client_unconfigured", emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "sharedRateLimit", options?.env)?.error ?? "Supabase client unconfigured or missing credentials");
     if (isStrict) {
       return {
         allowed: false,

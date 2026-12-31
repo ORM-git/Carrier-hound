@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { emptyEnv } from "../../src/lib/api/envCheck";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
 import { computeFitDiagnostics, displaySumScore, scoreInputRevision, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
@@ -22,6 +23,9 @@ function getSupabaseAdmin() {
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SERVICE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  const empty = !supabaseUrl || !serviceKey ? emptyEnv(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], "Netlify /jobs-top10") : null;
+  if (empty) throw new Error(JSON.stringify(empty));
 
   if (!supabaseUrl) {
     safeLog.error("[Netlify /jobs-top10] Missing required environment variable: NEXT_PUBLIC_SUPABASE_URL");
@@ -484,7 +488,7 @@ export async function handler(event: any) {
     safeLog.error("[Netlify /jobs-top10]", err);
     try {
       const parsed = JSON.parse(err?.message);
-      if (parsed.missingVariable) {
+      if (parsed.missingVariable || parsed.emptyVariable) {
         return {
           statusCode: 500,
           headers,

@@ -164,13 +164,25 @@ describe("the deploy has no service key", () => {
     expect(body.entitlementUnknown).toBe(true);
     expect(body.isPro).toBeUndefined();
     expect(body.jobs).toEqual([]);
-    expect(lines.join("\n")).toContain("SUPABASE_SERVICE_ROLE_KEY is missing");
+    expect(lines.join("\n")).toContain("present but empty: SUPABASE_SERVICE_ROLE_KEY");
   });
 
   it("search says the plan is not known", async () => {
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
     const lines = logged();
     const { body } = await ask("search", bearer);
+    expect(body.entitlementUnknown).toBe(true);
+    expect(lines.join("\n")).toContain("present but empty: SUPABASE_SERVICE_ROLE_KEY");
+  });
+
+  it.each(["recommended", "search"] as const)("%s: an absent key is logged as missing", async (route) => {
+    // Both names, because the check reads the alias too: with only the role key absent, a CI box that exports
+    // SUPABASE_SERVICE_KEY as blank reports that alias as present-but-empty instead, and this cell would then be
+    // asserting a different branch from the one its name describes.
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", undefined as any);
+    vi.stubEnv("SUPABASE_SERVICE_KEY", undefined as any);
+    const lines = logged();
+    const { body } = await ask(route, bearer);
     expect(body.entitlementUnknown).toBe(true);
     expect(lines.join("\n")).toContain("SUPABASE_SERVICE_ROLE_KEY is missing");
   });

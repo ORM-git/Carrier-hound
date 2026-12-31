@@ -1,4 +1,5 @@
 import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
+import { emptyEnv } from "@/lib/api/envCheck";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
@@ -39,7 +40,7 @@ export async function handleSubscriptionCancellation(
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
 
     if (!supabaseUrl || !serviceRoleKey) {
-      return NextResponse.json({ error: "Supabase service configuration missing" }, { status: 500 });
+      return NextResponse.json({ error: "Supabase service configuration missing", ...emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "billing/cancel", cfEnv) }, { status: 500 });
     }
 
     supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
@@ -109,9 +110,10 @@ export async function handleSubscriptionCancellation(
 
   // Fail closed if payment credentials are not configured: keep DB unchanged
   if (!keyId || !keySecret) {
-    log.error("Missing Razorpay credentials for subscription cancellation");
+    const empty = emptyEnv(["NEXT_PUBLIC_RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], "billing/cancel", cfEnv);
+    if (!empty) log.error("Missing Razorpay credentials for subscription cancellation");
     return NextResponse.json(
-      { error: "Payment gateway credentials are not configured", code: "RAZORPAY_CONFIG_ERROR" },
+      { error: "Payment gateway credentials are not configured", code: "RAZORPAY_CONFIG_ERROR", ...empty },
       { status: 503 }
     );
   }
