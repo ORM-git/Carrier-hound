@@ -174,6 +174,23 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         self.assertIsNone(job["country_code"])
         self.assertEqual(job["country"], "Remote")
 
+    def test_distributed_is_remote_only_when_it_names_a_team(self) -> None:
+        def remote(title: str, location: str, explicit: bool | None = None) -> bool:
+            return build_normalized_job(
+                seed={"name": "Lever Co", "slug": "lever-co", "token": "lever-co"},
+                source="lever", source_type="lever", source_job_id="lever-co-1",
+                title=title, location=location, apply_url="https://jobs.example.com/1", explicit_remote=explicit,
+            )["remote"]
+
+        for title in ("Distributed Systems Engineer", "Staff Engineer, Distributed Computing"):
+            self.assertFalse(remote(title, "Pune, India"), title)
+        for title, location in (
+            ("Engineer", "Distributed Team"), ("Engineer", "Distributed Workforce"),
+            ("Fully Distributed Engineer", "India"), ("Engineer", "Remote - India"), ("Engineer", "Anywhere"),
+        ):
+            self.assertTrue(remote(title, location), f"{title} / {location}")
+        self.assertTrue(remote("Distributed Systems Engineer", "Pune, India", True))
+
     def test_rate_limiter_spacing_and_token_bucket(self) -> None:
         """Requirement 2: Token bucket enforces proper spacing per host; 20 requests cannot pass in 0.25s at 4 req/s."""
         bucket = HostTokenBucket(rate_per_sec=4.0, capacity=1.0)
