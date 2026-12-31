@@ -284,6 +284,9 @@ describe("cancelling an unconfirmed order", () => {
     // has to give it something to write. Without this the read finds nothing, the answer is 404 and the log cell never
     // reaches the branch it is about.
     state.rows = [{ id: "00000000-0000-4000-8000-0000000000cd", user_id: "u-reader", status: "created", provider_order_id: "order_rzp_9" }];
+    // This injection reaches the WRITE only: the harness's read returns `error: null` by construction, so a cell that
+    // wants the lookup branch cannot get it from `updateError`. The assertions below name the branch anyway, because
+    // both logs now carry the same fields and a set of fields alone would not say which one fired.
     state.updateError = { code: "PGRST204", message: "Could not find the column", details: "payment_orders", hint: "reload" };
     const res = await POST(request({ providerOrderId: "order_rzp_9" }));
     spy.mockRestore();
@@ -292,6 +295,8 @@ describe("cancelling an unconfirmed order", () => {
     expect(body.code).toBe("CANCEL_FAILED");
     expect(JSON.stringify(body)).not.toContain("PGRST204"); // the reader's answer names no database code
     const line = lines.join("\n");
+    expect(line).toContain("order cancel: update failed");
+    expect(line).not.toContain("order cancel: lookup failed");
     expect(line).toContain("PGRST204");
     expect(line).toContain("provider-id");
   });
