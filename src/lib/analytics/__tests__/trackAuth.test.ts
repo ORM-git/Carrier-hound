@@ -27,9 +27,11 @@ describe("PageViewTracker wiring", () => {
   // Owner, 11 Dec: the page view no longer sends its own request - it queues with the web-vitals metrics so a load
   // issues one /api/track instead of six. The consent gate still comes before anything is read or queued, and the
   // session token is attached by the queue at flush time (see trackQueueAuth.test.ts).
-  it("keeps the consent gate first and queues the page view instead of sending it", () => {
+  it("records a signed-in reader without consent, keeps guests gated, and queues rather than sends", () => {
+    // Owner, 31 Dec 2026: "Fix it so you are sure that 499 came" - a paying account showed zero activity because
+    // its browser never pressed OK on the notice. Signed-in readers are recorded; guests are still gated.
     expect(src.indexOf("readCookieConsent()")).toBeGreaterThan(-1);
-    expect(src.indexOf("readCookieConsent()")).toBeLessThan(src.indexOf("readClientSession("));
+    expect(src).toContain("!readCookieConsent() && !userId");
     expect(src).toContain("enqueueTrackEvent(");
     expect(src).not.toContain('fetch("/api/track"');
     expect(src).not.toContain('navigator.sendBeacon("/api/track"');
