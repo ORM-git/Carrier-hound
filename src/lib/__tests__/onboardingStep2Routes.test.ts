@@ -20,6 +20,10 @@ vi.mock("@/lib/ai/serviceHandler", () => ({
   }),
   getClientIpFromRequest: (req: Request) => req.headers.get("cf-connecting-ip") || "anonymous-client",
 }));
+const plan = vi.hoisted(() => ({ answer: { isPro: true } as { isPro: boolean } | null, reads: 0 }));
+vi.mock("@/lib/billing/serverEntitlement", () => ({
+  getServerEntitlementOrNull: async () => { plan.reads += 1; return plan.answer; },
+}));
 vi.mock("@cloudflare/next-on-pages", () => ({
   getRequestContext: vi.fn(() => (state.cfEnv ? { env: state.cfEnv, ctx: {} } : undefined)),
 }));
@@ -178,6 +182,36 @@ function resumeReq(file: File | null, token = "good") {
     body: form,
   });
 }
+
+// Two surfaces save through this route (owner, 31 Dec 2026). /profile refuses a Free account; onboarding never does.
+describe("POST /api/onboarding/linkedin, by surface and plan", () => {
+  const url = "https://www.linkedin.com/in/jane-doe";
+  const post = async (body: unknown, answer: { isPro: boolean } | null) => {
+    state.admin = makeAdmin();
+    plan.answer = answer;
+    plan.reads = 0;
+    const res = await postLinkedIn(linkedInReq(body));
+    return { status: res.status, body: await res.json(), writes: state.admin.calls.updateUserById.length };
+  };
+
+  it("refuses a Free account's save from /profile with a 403 and writes nothing", async () => {
+    const res = await post({ linkedinUrl: url, surface: "profile" }, { isPro: false });
+    expect(res).toEqual({ status: 403, body: { error: "Pro plan required", code: "PRO_REQUIRED" }, writes: 0 });
+  });
+
+  it("lets a Free account save during onboarding, without reading the plan", async () => {
+    const res = await post({ linkedinUrl: url }, { isPro: false });
+    expect(res.status).toBe(200);
+    expect(res.writes).toBe(1);
+    expect(plan.reads).toBe(0);
+  });
+
+  it.each([["Pro", { isPro: true }], ["a plan that could not be read", null]])("saves from /profile for %s", async (_name, answer) => {
+    const res = await post({ linkedinUrl: url, surface: "profile" }, answer);
+    expect(res.status).toBe(200);
+    expect(res.writes).toBe(1);
+  });
+});
 
 describe("POST /api/onboarding/linkedin", () => {
   it("normalizes and saves to user_metadata only (no scraping), with no-store", async () => {

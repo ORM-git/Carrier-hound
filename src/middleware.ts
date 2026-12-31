@@ -4,7 +4,8 @@ import { createClient } from "@supabase/supabase-js";
 import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
-import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
+import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, hasFinishedOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
+import { isProfileReturnPath } from "@/lib/billing/returnTo";
 import { readAccountCategory } from "@/lib/auth/accountCategory";
 import { setupArrivalSearch } from "@/lib/auth/setupBeforePayment";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
@@ -1072,7 +1073,20 @@ async function middlewareImpl(request: NextRequest) {
         if (adminClient) {
           // A paid repair or checkout must reach the form even with legacy completion signals.
           if (request.nextUrl.searchParams.get("paidSetup") === "1" &&
-              await evaluatePaidGate(adminClient, userId) === "paid") return response;
+              await evaluatePaidGate(adminClient, userId) === "paid") {
+            // ...except a buyer who came from the profile page and finished setup before (owner, 31 Dec 2026). They
+            // paid to finish an upload there, so they go back to it. Both answers must be yes: Finish was pressed, and
+            // the account still has what the feed needs. A new signup has no Finish, so setup stays its next step.
+            const back = getValidReturnUrl(request.nextUrl.searchParams.get("next"), "/jobs");
+            if (isProfileReturnPath(back) &&
+                await hasFinishedOnboarding(adminClient, userId) &&
+                await checkAccountOnboardingCompleted(adminClient, userId)) {
+              const redirect = NextResponse.redirect(new URL(back, request.url));
+              for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+              return redirect;
+            }
+            return response;
+          }
           const completed = await checkAccountOnboardingCompleted(adminClient, userId);
           if (completed) {
             // ...unless the account has no readable resume. The feed gate sends that reader here, so redirecting

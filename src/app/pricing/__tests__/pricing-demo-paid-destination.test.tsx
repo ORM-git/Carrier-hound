@@ -115,4 +115,21 @@ describe("where a completed payment from the demo goes", () => {
 
     expect(mockHandleProCheckout.mock.calls[0][0].redirectTarget).toBe("/onboarding?paidSetup=1&next=%2Fjobs%3Fid%3Djob-7");
   });
+
+  it("a buyer from the profile page keeps it as the destination", async () => {
+    mountAt(`?next=${encodeURIComponent("/profile")}`);
+    await mountAndBuyMonthly();
+
+    expect(mockHandleProCheckout.mock.calls[0][0].redirectTarget).toBe("/onboarding?paidSetup=1&next=%2Fprofile");
+  });
+
+  it.each(["", `?next=${encodeURIComponent("/applications")}`, `?next=${encodeURIComponent("//evil.test/profile")}`])(
+    "an arrival with %s still ends on /jobs",
+    async (search) => {
+      mountAt(search);
+      await mountAndBuyMonthly();
+
+      expect(mockHandleProCheckout.mock.calls[0][0].redirectTarget).toBe("/onboarding?paidSetup=1&next=%2Fjobs");
+    },
+  );
 });

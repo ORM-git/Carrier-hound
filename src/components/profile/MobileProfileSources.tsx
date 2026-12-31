@@ -19,6 +19,9 @@ export interface MobileProfileSourcesProps {
   onProfileConfirmed: (profile: CandidateProfile) => void;
 }
 
+/** Where a Free account goes from the two saves on this page: the plans, with this page as the way back after payment. */
+const PRICING_FROM_PROFILE = `/pricing?next=${encodeURIComponent("/profile")}`;
+
 /** Phone-only source cards. Desktop profile editing is retained; no LinkedIn scraping. */
 export default function MobileProfileSources({ email, initialLinkedinUrl = "", candidate, isPro, onProfileConfirmed }: MobileProfileSourcesProps) {
   const [url, setUrl] = useState(initialLinkedinUrl);
@@ -32,6 +35,15 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
   const router = useRouter();
   const enabled = isOnboardingStep2EnabledClient();
   const saved = Boolean(savedUrl) && url === savedUrl;
+  // Only a plan read that came back and said Free sends the reader away. An unknown plan is not Free: a Pro reader whose
+  // billing read is late must not be sold what they already own (the same rule as RedirectToPricing).
+  const isFree = isPro === false;
+
+  // A file can be picked before the plan answers. The answer then decides: a Free account goes to the plans, and
+  // the review closes before its Confirm can save anything.
+  useEffect(() => {
+    if (file && isFree) router.push(PRICING_FROM_PROFILE);
+  }, [file, isFree, router]);
 
   // The auth record is the source of truth for this value. The page hands down `session.user.user_metadata`, the copy
   // the browser cached when the session was created, so a URL saved after sign-in read back empty after a reload
@@ -64,6 +76,7 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (saving || !enabled) return;
+    if (isFree) { router.push(PRICING_FROM_PROFILE); return; }
     const checked = validateAndNormalizeLinkedInUrl(url);
     if (!checked.valid || !checked.normalizedUrl) { setError(checked.error || "Invalid LinkedIn URL."); return; }
     setSaving(true); setError(null);
@@ -78,12 +91,18 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
       }
       const response = await fetch("/api/onboarding/linkedin", {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ linkedinUrl: checked.normalizedUrl }),
+        // The surface is what lets the server tell this save from onboarding's, which a Free account must be able to finish.
+        body: JSON.stringify({ linkedinUrl: checked.normalizedUrl, surface: "profile" }),
       });
       const body = await response.json().catch(() => ({}));
       // The route answers 401 when the token is no longer valid even though the browser still holds one.
       if (response.status === 401) {
         router.replace("/login?returnTo=/profile");
+        return;
+      }
+      // The server read the plan and it is Free. That is a trip to the plans, not an error under the button.
+      if (response.status === 403 && body.code === "PRO_REQUIRED") {
+        router.push(PRICING_FROM_PROFILE);
         return;
       }
       if (!response.ok) throw new Error(body.error || "Couldn't save your LinkedIn URL. Please try again.");
@@ -120,11 +139,11 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
       <div className="mx-auto mb-1 h-[100px] w-[100px] rounded-full bg-[#EFF6FF] flex items-center justify-center"><FileCheck2 className="h-12 w-12 text-[#2563EB]" aria-hidden="true" /></div>
       <h2 className="text-[15px] font-semibold text-slate-950">{candidate?.confirmedAt ? "Your resume profile is saved" : "Add your resume"}</h2>
       <p className="mt-1 mb-2 text-[13px] leading-[18px] text-slate-800">PDF, Word (.docx) or text files.<br />Files must not exceed 10MB.</p>
-      <button type="button" onClick={()=>input.current?.click()} className="w-full min-h-[44px] rounded-[9px] bg-[#2563EB] text-white text-[14px] font-semibold flex items-center justify-center gap-2"><Upload className="w-4 h-4" aria-hidden="true" />Upload Your Resume</button>
+      <button type="button" onClick={()=>{if(isFree){router.push(PRICING_FROM_PROFILE);return;}input.current?.click();}} className="w-full min-h-[44px] rounded-[9px] bg-[#2563EB] text-white text-[14px] font-semibold flex items-center justify-center gap-2"><Upload className="w-4 h-4" aria-hidden="true" />Upload Your Resume</button>
       <input ref={input} type="file" accept=".pdf,.docx,.txt" aria-label="Upload profile resume" className="hidden" onChange={event=>{const selected=event.target.files?.[0];event.target.value="";if(!selected)return;const check=validateResumeUploadFile(selected);setFileError(check.valid ? null : check.error || "Invalid resume file.");if(check.valid)setFile(selected);}} />
       {fileError && <p role="alert" className="text-xs text-red-700 mt-2">{fileError}</p>}
       <a href="/resume" className="inline-flex mt-1 min-h-[44px] items-center text-[14px] underline underline-offset-4">Resume tools on computer</a>
     </section>
-    {file && <section aria-label="Review uploaded profile resume" className="pt-3"><ResumeUploadAndConfirm key={`${file.name}-${file.lastModified}-${file.size}`} selectedFile={file} reviewOnly isPro={isPro} onProfileConfirmed={profile=>{onProfileConfirmed(profile);setFile(null);}} /></section>}
+    {file && !isFree && <section aria-label="Review uploaded profile resume" className="pt-3"><ResumeUploadAndConfirm key={`${file.name}-${file.lastModified}-${file.size}`} selectedFile={file} reviewOnly isPro={isPro} onProfileConfirmed={profile=>{onProfileConfirmed(profile);setFile(null);}} /></section>}
   </section>;
 }

@@ -25,7 +25,7 @@ import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing
 import UnconfirmedOrdersNotice from "@/components/billing/UnconfirmedOrdersNotice";
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
-import { listReturnPath, safeInternalPath } from "@/lib/billing/returnTo";
+import { isProfileReturnPath, listReturnPath, safeInternalPath } from "@/lib/billing/returnTo";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -230,8 +230,9 @@ export default function PricingPage() {
     if (!arrival) return;
     phCapture("pricing_arrived", { from: arrival.from, jobId: arrival.jobId });
   }, []);
-  // Keep the selected job as the destination after setup, including demo purchases.
-  const afterSetup = isJobReturnPath(returnTo) ? returnTo! : "/jobs";
+  // Keep the selected job as the destination after setup, including demo purchases. The profile page is kept too, and
+  // the middleware skips the setup form for a buyer who finished it before. Every other target still ends on /jobs.
+  const afterSetup = isJobReturnPath(returnTo) || isProfileReturnPath(returnTo) ? returnTo! : "/jobs";
   const paidDestination = `/onboarding?paidSetup=1&next=${encodeURIComponent(afterSetup)}`;
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
   // A promo code and the spin offer are alternatives; applying one replaces the other.

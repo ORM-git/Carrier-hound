@@ -283,6 +283,26 @@ export async function checkAccountOnboardingCompleted(
   return (await evaluateAccountOnboarding(supabase, userId, options)) === "completed";
 }
 
+/**
+ * True only when this account pressed Finish: `profiles.onboarding_completed_at` is stamped.
+ *
+ * Narrower than checkAccountOnboardingCompleted on purpose. That answer also counts a Google name or a stored resume
+ * beside one saved role, which a new signup can hold before setup. A read that fails answers false, so the caller keeps
+ * the setup form.
+ */
+export async function hasFinishedOnboarding(supabase: SupabaseClient | any, userId: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("onboarding_completed_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    return !error && Boolean(data?.onboarding_completed_at);
+  } catch {
+    return false;
+  }
+}
+
 function isMissingTombstoneTable(error: any): boolean {
   const message = String(error?.message || "").toLowerCase();
   return (error?.code === "42P01" || error?.code === "PGRST205") && message.includes("deleted_account_tombstones");
