@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+// CI probe 31 Dec 2026: comment-only line so the path filter runs both vitest shards at main's tree.
+
 export const runtime = "edge";
 
 /**
