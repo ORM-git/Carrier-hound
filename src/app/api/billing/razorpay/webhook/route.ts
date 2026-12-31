@@ -128,11 +128,28 @@ async function claimWebhookEvent(
   eventType: string,
   payload: any
 ): Promise<{ state: "claimed" | "duplicate" | "error"; error?: string }> {
-  const receipt = { event_id: eventId, provider: "razorpay", event_type: eventType };
-  const insert = (row: object) => supabaseAdmin.from("webhook_events").insert(row).select("event_id");
-  let { data, error } = await insert({ ...receipt, ...webhookEventDetails(eventType, payload) });
+  const details = webhookEventDetails(eventType, payload);
+  let { data, error } = await supabaseAdmin
+    .from("webhook_events")
+    .insert({
+      event_id: eventId,
+      provider: "razorpay",
+      event_type: eventType,
+      entity_id: details.entity_id,
+      order_id: details.order_id,
+      payment_id: details.payment_id,
+      subscription_id: details.subscription_id,
+      amount_paise: details.amount_paise,
+      status: details.status,
+    })
+    .select("event_id");
   // The detail columns come with migration 20261231a. Without them the receipt is written as before, never a 500.
-  if (error?.code === "PGRST204" || error?.code === "42703") ({ data, error } = await insert(receipt));
+  if (error?.code === "PGRST204" || error?.code === "42703") {
+    ({ data, error } = await supabaseAdmin
+      .from("webhook_events")
+      .insert({ event_id: eventId, provider: "razorpay", event_type: eventType })
+      .select("event_id"));
+  }
 
   // insert() has no ignoreDuplicates option: the client dropped it, so every repeat was answered 500 (31 Dec 2026).
   if (error?.code === "23505") return { state: "duplicate" };
