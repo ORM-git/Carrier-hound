@@ -9,3 +9,11 @@ export function radarCompanyName(company: unknown): string | null {
   const name = company.trim();
   return name && name !== MASKED_COMPANY_PLACEHOLDER ? name : null;
 }
+
+/**
+ * The company as a reader sees it. A hidden employer is called hidden, with the words the card and the detail use: the
+ * placeholder read as a verification that went away when the row became real (row 191).
+ */
+export function companyLabel(company: unknown): string {
+  return radarCompanyName(company) ?? "Company hidden";
+}

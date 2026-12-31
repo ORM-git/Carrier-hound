@@ -29,13 +29,11 @@ import { isProfileReturnPath, listReturnPath, safeInternalPath } from "@/lib/bil
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
-// List copy from the owner's pricing HTML (5 Dec 2026), kept exactly.
+// Each line is something the product does today (owner list item 2, 31 Dec 2026). The 5 Dec list also promised hidden roles,
+// fewer applicants and better odds, which nothing here can show.
 const JOB_LISTING_FEATURES = [
-  "Hidden roles you won't find on job boards",
-  "Fewer applicants per role, so you stand out",
-  "Better odds of hearing back for interviews",
-  "Send your application straight to the people hiring",
-  "Listings link to the employer's own posting",
+  "Jobs from thousands of company careers pages",
+  "Open the original posting and apply there",
   "Filters for role, location and job type",
   "Salary data where available",
 ];
