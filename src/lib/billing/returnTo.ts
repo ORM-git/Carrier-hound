@@ -43,3 +43,11 @@ export function listReturnPath(raw: unknown): string {
   const rest = params.toString();
   return `/jobs?${rest ? `${rest}&` : ""}resume=1`;
 }
+
+/**
+ * True for the profile page, the one page besides a job that a payment hands its buyer back to (owner, 31 Dec 2026):
+ * a Free reader who taps an upload or a save there is sent to the plans, and wants that page again once they have paid.
+ */
+export function isProfileReturnPath(path: string | null): boolean {
+  return path !== null && path.split(/[?#]/)[0] === "/profile";
+}

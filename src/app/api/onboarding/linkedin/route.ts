@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdminClient, getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
+import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createLogger } from "@/lib/observability/logger";
@@ -65,6 +66,16 @@ async function handle(req: Request): Promise<NextResponse> {
     body = await req.json();
   } catch {
     return json({ error: "Invalid JSON request body" }, 400);
+  }
+
+  // Two surfaces share this route. /profile names itself, and a Free account may not save there. Onboarding sends no
+  // surface and is never refused on plan: a new account is Free at that moment and must be able to finish setup. A plan
+  // that could not be read (null) is not Free, so it does not refuse either.
+  if (body?.surface === "profile") {
+    const entitlement = await getServerEntitlementOrNull(user.id, supabaseAdmin);
+    if (entitlement && !entitlement.isPro) {
+      return json({ error: "Pro plan required", code: "PRO_REQUIRED" }, 403);
+    }
   }
 
   // An explicit empty value is a clear, not a validation error. The validator refuses an empty string with
