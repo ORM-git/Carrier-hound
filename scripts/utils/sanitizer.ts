@@ -1471,7 +1471,7 @@ export function normalizeDate(input: string | number | Date | null | undefined):
  * it. Before this existed, `category_source` and `category_model_version` were null on all 689,468 active rows and
  * "why is this row devops" could only be answered by re-reading the rule text and guessing.
  */
-export const CATEGORY_MODEL_VERSION = "2026-12-30.1";
+export const CATEGORY_MODEL_VERSION = "2026-12-31.1";
 
 export type CategorySource = "rules" | "source" | "unattributed";
 
@@ -1620,7 +1620,14 @@ function detectCategoryInner(title: string = '', tags: string[] = []): string {
   }
   // Short guard per QA2: technician/technical/scientist are NOT technical words here, so
   // HVAC/Maintenance/Lab/Pharmacy/Veterinary Technician classify by domain.
-  const hasTechnicalWord = /engineer|developer|programmer|software|architect|devops|reliability/i.test(titleOnly);
+  // 30 Dec 2026: a named stack is software work. "TECHNICAL LEAD .NET / ANGULAR" was landing in `other` because the
+  // trigger list asked for a role noun and the title named only a stack; "technical lead" alone stays out, since a
+  // technical lead in a plant or a lab is not software.
+  const hasTechnicalWord =
+    /engineer|developer|programmer|software|architect|devops|reliability/i.test(titleOnly) ||
+    /\.net\b|\bc#|\bangular\b|\breact\b|\bnode\.?js\b|\bjava\b|\bpython\b|\bgolang\b|\bphp\b|\bruby\b|\btypescript\b/i.test(
+      titleOnly
+    );
   // 30 Dec 2026, measured on a 200-row sample: "AI" in a title is not evidence of an AI role. Five of 200 stamped rows
   // were `ai` where the title named something else - a data scientist, a product designer, a business-strategy
   // associate, a product owner, and a nurse posting for AI training - and 4,134 of the 27,456 `ai` rows carry no AI
@@ -1640,6 +1647,7 @@ function detectCategoryInner(title: string = '', tags: string[] = []): string {
       combined.includes('machine learning') ||
       /\bml\b/i.test(combined) ||
       combined.includes('deep learning') ||
+      combined.includes('computer vision') ||
       /\b(nlp|llm)\b/i.test(combined))
   ) {
     return 'ai';
@@ -2220,6 +2228,25 @@ function detectCategoryInner(title: string = '', tags: string[] = []): string {
     for (const [pattern, category] of GERMAN_ROLE_RULES) {
       if (pattern.test(germanTitle)) return category;
     }
+  }
+  // 31 Dec 2026: the ambiguous tail. 83 of the 108 placeable `other` rows in sample B are still there, and what they
+  // have in common is a generic role noun - manager, lead, technician, consultant, assistant - with no discipline word
+  // to place them. Those nouns are not evidence of anything on their own: "Assistant General Manager" is retail,
+  // "Assistant F&B Director" is hospitality, and the same word appears in both. So this block keys on tokens that name
+  // a domain by themselves and never on the generic noun. Each line is a token that a person outside that domain would
+  // not put in a job title; the generic words are deliberately absent, and the control sample of 200 titles carrying
+  // manager/technician/consultant/lead/assistant with none of these tokens moves zero rows.
+  const TAIL_RULES: Array<[RegExp, string]> = [
+    [/\b(kyc|aml|fincrime|fin-crime|treasury|cost controls?|internal audit|audit senior|tax associate)\b/i, 'finance'],
+    [/\b(nachhilfelehrer|learning support assistant|youth worker|summer camp|afterschool|after school)\b/i, 'education'],
+    [/\b(gastgewerbe|event staff|kitchen manager|steward|tour leader|f&b|marine ticketing|concierge)\b/i, 'hospitality'],
+    [/\b(shift lead|zone lead|store manager|assistant store manager|retail associate|customer assistant)\b/i, 'retail'],
+    [/\b(patient services|cardiac telemetry|healthcare executive|licensed professional counselor|counselor \(lpc\)|care worker|direct care|orthopedist|orthodont|zahnarzt|audioloog|audiologist|audiolog)\b/i, 'healthcare'],
+    [/\b(sailpoint|snowflake architect|wordpress|golang|cam-programmierer)\b/i, 'engineering'],
+    [/\b(?:tech|team) lead\b.*\b(android|ios|backend|frontend|api|platform|core product|software)\b|\b(android|ios|backend|frontend|api|platform|software)\b.*\b(?:tech|team) lead\b/i, 'engineering'],
+  ];
+  for (const [pattern, category] of TAIL_RULES) {
+    if (pattern.test(titleOnly)) return category;
   }
   // 30 Dec 2026: French titles, the same shape as the German fallback and for the same reason - the largest
   // non-English groups in `other` are French after German (4,418 rows carrying an H/F marker, 4,823 carrying a French
