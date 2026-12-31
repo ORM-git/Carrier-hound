@@ -815,6 +815,18 @@ describe("a rung whose named dimension has no complement is not walked", () => {
     // nothing" rather than "nothing matched".
     expect(warns.join("\n"), `a rung was walked with no complement to exclude with: ${warns.filter((w) => w.includes("No complement")).join(" | ")}`).not.toContain("No complement for a strict dimension");
     expect(pages.flatMap((p) => p.rungs), `a rung was named that cannot change the rows: ${render(pages)}`).toEqual([]);
+    // Diagnostic (31 Dec 2026, main's instruction): the page's own marks say whether the ladder ran at all and what the
+    // probe answered. Printed, not asserted - the assertions above are the cell, this is the instrument for the next read
+    // of this card, because two shapes have now come back green and the answer is upstream of the rung.
+    const marksRes = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const marksBody: any = await marksRes.json();
+    console.log("4306 marks", JSON.stringify({
+      serverTiming: marksRes.headers.get("Server-Timing"),
+      relaxed: marksBody.relaxed ?? null,
+      degraded: marksBody.degraded ?? null,
+      rows: (marksBody.jobs || []).length,
+      hasNextPage: marksBody.hasNextPage ?? null,
+    }));
     expect(pages.flatMap((p) => p.ids), `a row was served outside the strict set: ${render(pages)}`).toEqual([]);
     expectHonestPages(pages);
   }, 30000);
