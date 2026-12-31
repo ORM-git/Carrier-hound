@@ -107,7 +107,7 @@ function json(body: unknown, status = 200) {
  * the rows it has rather than none. The wall is a race, not a cancellation - the losing query is left to finish and its
  * answer is dropped, because a Response cannot be un-sent and killing the query buys the reader nothing.
  */
-export const DEMO_CORPUS_READ_BUDGET_MS = 4000;
+const DEMO_CORPUS_READ_BUDGET_MS = 4000;
 
 /** This request's read budget: the constant, or a deployment's override (the suite sets it small). */
 function corpusReadBudgetMs(cfEnv?: Record<string, any>): number {
