@@ -597,7 +597,9 @@ export async function POST(req: Request) {
         },
         body: JSON.stringify({
           plan_id: razorpayPlanId.trim(),
-          ...(razorpayOfferId ? { offer_id: razorpayOfferId } : {}),
+          // Never on the discounted plan: that plan already charges the wheel's price, so an offer on top takes a
+          // first payment lower than the order, and the grant refuses a payment that is not the agreed amount.
+          ...(razorpayOfferId && !usingDiscountedPlan ? { offer_id: razorpayOfferId } : {}),
           total_count: totalCount,
           expire_by: expireBy,
           customer_notify: 1,

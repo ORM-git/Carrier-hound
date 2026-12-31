@@ -1603,6 +1603,28 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     expect(orders[0].amount_paise).toBe(47900);
   });
 
+  it("a wheel checkout never carries the gateway offer, and a full-price one still does", async () => {
+    process.env.RAZORPAY_AUTORENEW_OFFER_ID = "offer_probe_1";
+    const sent = () => {
+      const create = fetchSpy.mock.calls.filter((c: any) => String(c[0]).endsWith("/subscriptions")).pop();
+      return JSON.parse(create![1].body);
+    };
+
+    const wheel = await call(createMockSupabase(undefined, { offer: offerRow(40) }), {
+      planCode: "monthly",
+      consent: { ...validConsent, recurring_paise: 47900 },
+      offerId: OFFER_ID,
+    });
+    expect(wheel.status).toBe(200);
+    expect(sent().plan_id).toBe("plan_UIHIrbNguJI3pj");
+    expect("offer_id" in sent()).toBe(false);
+
+    const full = await call(createMockSupabase(), { planCode: "monthly", consent: validConsent });
+    expect(full.status).toBe(200);
+    expect(sent().plan_id).toBe("plan_monthly_rzp_499");
+    expect(sent().offer_id).toBe("offer_probe_1");
+  });
+
   it("without an offer the full plan is used and the amount is recorded on the consent", async () => {
     const db = createMockSupabase();
     const res = await call(db, { planCode: "monthly", consent: validConsent });
