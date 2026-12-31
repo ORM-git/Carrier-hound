@@ -96,10 +96,12 @@ export async function callGroqCompletion(options: {
 /**
  * AI-enhanced Resume Fact Extraction via server-side /api/ai.
  * Strictly enforces zero-hallucination extraction without exposing keys.
+ * Every failure returns `baseProfile`, which reads like an answer, so `onFailed` is how a caller learns of one.
  */
 export async function extractResumeFactsWithGroq(
   rawText: string,
-  baseProfile: CandidateProfile
+  baseProfile: CandidateProfile,
+  onFailed?: () => void
 ): Promise<CandidateProfile> {
   try {
     const output = await callGroqCompletion({
@@ -112,6 +114,7 @@ export async function extractResumeFactsWithGroq(
     if (output) {
       const check = validateAndSanitizeAiOutput("resume_extraction", output);
       if (!check.ok || !check.parsedJson) {
+        onFailed?.();
         return baseProfile;
       }
       const parsed = check.parsedJson;
@@ -134,6 +137,7 @@ export async function extractResumeFactsWithGroq(
     log.warn("Failed to parse AI extraction output, retaining deterministic output:", { error: err });
   }
 
+  onFailed?.();
   return baseProfile;
 }
 

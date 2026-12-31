@@ -97,6 +97,10 @@ export default function ResumeUploadAndConfirm({
   const [pastedText, setPastedText] = useState("");
   const [initialProfileStr, setInitialProfileStr] = useState<string>("");
   const [showReplaceUpload, setShowReplaceUpload] = useState(false);
+  // Set when the AI step failed and the review is showing the parser's own read: the text to try again with, the
+  // parser's profile, and what was put on screen (so a retry can tell the reader's edits from it).
+  const [aiFailedRead, setAiFailedRead] = useState<{ text: string; base: CandidateProfile; shown: CandidateProfile } | null>(null);
+  const [isRetryingAi, setIsRetryingAi] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
   const parsedFileRef = useRef<File | null>(null);
@@ -114,6 +118,34 @@ export default function ResumeUploadAndConfirm({
       setIsLoadingProfile(false);
     });
   }, [manualEntry]);
+
+  // The model's answer replaces the scan's skills rather than adding to them, so the document's own section is put back
+  // on top. `failed` is what the review screen could not tell before: a failed step hands back the parser's profile.
+  const readWithAi = async (text: string, base: CandidateProfile) => {
+    let failed = false;
+    const facts = await extractResumeFactsWithGroq(text, base, () => { failed = true; });
+    return { facts: unionSectionSkills(facts, text), failed };
+  };
+
+  const handleRetryAi = async () => {
+    if (!aiFailedRead) return;
+    const { text, base, shown } = aiFailedRead;
+    setIsRetryingAi(true);
+    try {
+      const ai = await readWithAi(text, base);
+      if (ai.failed) return;
+      setProfile((current) => {
+        // Another document, the sample or a blank form is on screen by now: this answer is not about it.
+        if (!current || current.rawText !== shown.rawText) return current;
+        // Every field the reader changed since the first read stays as they left it.
+        const edited = Object.entries(current).filter(([field, value]) => value !== shown[field as keyof CandidateProfile]);
+        return { ...ai.facts, ...Object.fromEntries(edited) };
+      });
+      setAiFailedRead((latest) => (latest === aiFailedRead ? null : latest));
+    } finally {
+      setIsRetryingAi(false);
+    }
+  };
 
   // One entry per picked file, across every route into processFile (change, drop, and the restored pick below).
   const reportedPicksRef = useRef<Set<string>>(new Set());
@@ -144,8 +176,9 @@ export default function ResumeUploadAndConfirm({
       // SKILLS heading lost the rest (five stored, seven listed). The document's own section is the authority.
       let profileResult = unionSectionSkills(parsed.profile, text);
       if (isProUser && getGroqApiKey()) {
-        // The model's answer replaces the scan's list rather than adding to it, so the section is put back on top.
-        profileResult = unionSectionSkills(await extractResumeFactsWithGroq(text, parsed.profile), text);
+        const ai = await readWithAi(text, parsed.profile);
+        profileResult = ai.facts;
+        setAiFailedRead(ai.failed ? { text, base: parsed.profile, shown: ai.facts } : null);
       }
       if (reviewOnly) parsedFileRef.current = file;
       // A parse that yields no skills is the one failure this screen cannot show by being empty: the box looks like a
@@ -240,9 +273,9 @@ export default function ResumeUploadAndConfirm({
       // identical defect the file path has carried the fix for since 19 Dec. One screen, two doors, one rule.
       let profileResult = unionSectionSkills(parsed.profile, pastedText);
       if (isProUser && getGroqApiKey()) {
-        // The model's answer replaces the scan's list rather than adding to it, so the section is put back on top here
-        // too - the Pro door is the one least likely to be tested and the one a reader is most likely to be on.
-        profileResult = unionSectionSkills(await extractResumeFactsWithGroq(pastedText, parsed.profile), pastedText);
+        const ai = await readWithAi(pastedText, parsed.profile);
+        profileResult = ai.facts;
+        setAiFailedRead(ai.failed ? { text: pastedText, base: parsed.profile, shown: ai.facts } : null);
       }
       setProfile(profileResult);
       setShowPasteBox(false);
@@ -682,6 +715,25 @@ export default function ResumeUploadAndConfirm({
             </div>
           </div>
         </div>
+
+        {/* The AI step failed, so these details are the parser's read alone. Only over the document it failed on. The
+            wording leaves out "AI": product pages may not carry it (test-launch-scope-controls 5.7). */}
+        {aiFailedRead && aiFailedRead.shown.rawText === profile.rawText && (
+          <div role="alert" data-testid="resume-ai-failed" className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>We couldn&apos;t finish reading your resume. These details come from a basic scan, so check for anything missing.</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRetryAi}
+              disabled={isRetryingAi || isSaving}
+              className="px-3.5 py-1.5 min-h-[44px] bg-amber-200 hover:bg-amber-300 disabled:opacity-50 text-amber-900 rounded-lg font-bold text-xs shrink-0 cursor-pointer self-start sm:self-auto"
+            >
+              {isRetryingAi ? "Trying again..." : "Try again"}
+            </button>
+          </div>
+        )}
 
         {/* Unsaved Edits Attention Banner */}
         {isDirty && (
