@@ -799,10 +799,21 @@ describe("a rung whose named dimension has no complement is not walked", () => {
       // The country is saved, not asked for: no `countryCode` param on the request.
       user_preferences: [{ user_id: "u1", roles: [], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: [] }],
     };
-    const pages = await walk("", { pageSize: 25, max: 4 });
-    // The claim: a rung that cannot change the rows must not be named as a rung the reader's filters gave way on. Naming
-    // it tells the reader their country was relaxed when the read they got was the strict one, and the empty page then
-    // reads as "we widened and still found nothing" rather than "nothing matched".
+    // The route's own words, because a rung that serves nothing is not named in the response: `applyStrictExclusion`
+    // says "No complement for a strict dimension" when it hands the query back unchanged, and that line is the only
+    // place this defect is visible from outside.
+    const warns: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((...args) => { warns.push(args.map(String).join(" ")); });
+    let pages: Page[];
+    try {
+      pages = await walk("", { pageSize: 25, max: 4 });
+    } finally {
+      spy.mockRestore();
+    }
+    // The claim: a rung that cannot change the rows must not be walked at all. Walking it tells the reader their country
+    // was relaxed when the read they got was the strict one, and the empty page then reads as "we widened and still found
+    // nothing" rather than "nothing matched".
+    expect(warns.join("\n"), `a rung was walked with no complement to exclude with: ${warns.filter((w) => w.includes("No complement")).join(" | ")}`).not.toContain("No complement for a strict dimension");
     expect(pages.flatMap((p) => p.rungs), `a rung was named that cannot change the rows: ${render(pages)}`).toEqual([]);
     expect(pages.flatMap((p) => p.ids), `a row was served outside the strict set: ${render(pages)}`).toEqual([]);
     expectHonestPages(pages);
