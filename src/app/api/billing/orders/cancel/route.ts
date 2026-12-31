@@ -90,7 +90,10 @@ export async function POST(request: Request) {
   lookup = orderId ? lookup.eq("id", orderId) : lookup.eq("provider_order_id", providerOrderId);
   const { data: existing, error: lookupError } = await lookup.eq("user_id", user.id).maybeSingle();
   if (lookupError) {
-    log.error("order cancel: lookup failed", { error: String((lookupError as any)?.message || lookupError) });
+    // The database's own code is what names the cause, the same way the update's log does (30 Dec 2026): the message
+    // alone left a 503 seen on the live page untraceable to a missing column, a refused value or a timeout.
+    const { message, code, details, hint } = lookupError as { message?: string; code?: string; details?: string; hint?: string };
+    log.error("order cancel: lookup failed", { error: message || String(lookupError), dbCode: code, details, hint, by: orderId ? "row-id" : "provider-id" });
     return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
   }
 
@@ -137,7 +140,10 @@ export async function POST(request: Request) {
     .select("id");
 
   if (error) {
-    log.error("order cancel: update failed", { error: String((error as any)?.message || error) });
+    // The database's own code is what names the cause (a missing column, a refused value, a trigger, a timeout). The
+    // message alone was logged until 30 Dec 2026, and a 503 seen on the live page could not be traced to any of them.
+    const { message, code, details, hint } = error as { message?: string; code?: string; details?: string; hint?: string };
+    log.error("order cancel: update failed", { error: message || String(error), dbCode: code, details, hint, by: orderId ? "row-id" : "provider-id" });
     return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
   }
 
