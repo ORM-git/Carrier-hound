@@ -1676,6 +1676,18 @@ async function getHandler(
       return query.or(negated);
     };
 
+    /**
+     * Whether a rung's named dimension has a complement to exclude with (#4306). A dimension with no strict clause has
+     * nothing to negate, so such a rung reads its positive filters and nothing else - and when it also clears nothing the
+     * reader set, that read IS the strict read.
+     */
+    const hasComplement = (dimension: StrictDimension): boolean => {
+      if (dimension === "country") return Boolean(countryExclusionClause());
+      if (dimension === "work_model") return Boolean(workModelExclusionClause(strictFilters.remoteOnly, strictFilters.workModel));
+      if (dimension === "date") return Boolean(datePostedCutoff(strictFilters.date));
+      return Boolean(strictDimensionClause(dimension));
+    };
+
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote" | "countryCodes" | "countrySentinel", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
@@ -4250,7 +4262,21 @@ async function getHandler(
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
         // The ladder owns the rung -> relaxation name mapping, so a rung can never be planned under one name and
         // stepped under another.
-      }).map((rung) => RUNG_RELAXATION[rung]);
+      })
+        .map((rung) => RUNG_RELAXATION[rung])
+        // A rung that can only re-read the strict set is not a rung (#4306). When its named dimension has no complement
+        // to exclude with AND it clears nothing the reader set AND it drops nothing (no years band, no job function), the
+        // rung's read is the strict read: stepping into it serves no row the strict walk has not served, and it tells the
+        // reader a filter gave way that did not. Skipped at plan time, which is the honest shape - the rung is never
+        // entered rather than entered and discarded. The guards matter: a rung that still relaxes years or the job
+        // function has a set that is NOT the strict set, so it must not be skipped.
+        .filter((relaxation) => {
+          const spec = relaxTier[relaxation as Relaxation];
+          if (!spec?.excludeStrict) return true;
+          if (spec.dropJobFunction || spec.dropYearsBands) return true;
+          const clears = Object.entries(spec.filters).some(([key, value]) => (strictFilters as any)[key] !== value);
+          return clears || hasComplement(spec.excludeStrict);
+        });
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       rowsByIdForLadder = rowsById;
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];

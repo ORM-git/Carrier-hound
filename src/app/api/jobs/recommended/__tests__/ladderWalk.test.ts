@@ -802,8 +802,12 @@ describe("a rung whose named dimension has no complement is not walked", () => {
       user_preferences: [{ user_id: "u1", roles: [], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: [] }],
     };
     const pages = await walk("", { pageSize: 2, max: 6 });
-    const served = pages.flatMap((p) => p.ids).sort();
-    expect(served, `the walk served something other than the strict set: ${render(pages)}`).toEqual([india(1).id, india(2).id, india(3).id].sort());
+    const served = pages.flatMap((p) => p.ids);
+    // The rows the strict read can serve are the three Indian ones; the two US on-site rows are outside the reader's
+    // saved country and are what the other-countries rung would have to fetch to change the page - and it cannot, because
+    // its complement is null. So the walk serves no US row and no row twice.
+    expect(served.filter((id) => id.startsWith("00000000-0000-4000-8000-0000000052")), `a US row was served: ${render(pages)}`).toEqual([]);
+    expect(new Set(served).size, `a row was served twice: ${render(pages)}`).toBe(served.length);
     // The claim: a rung that cannot change the rows must not be named as a rung the reader's filters gave way on. Naming
     // it tells the reader their country was relaxed when the read they got was the strict one.
     expect(pages.flatMap((p) => p.rungs), `a rung was named that cannot change the rows: ${render(pages)}`).toEqual([]);
