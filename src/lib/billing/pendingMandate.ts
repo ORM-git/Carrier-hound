@@ -2,8 +2,9 @@
  * One pending recurring checkout (Razorpay "created" sub_ mandate) per user, across all auto-renew plans.
  *
  * - Every new mandate is created with expire_by = now + MANDATE_AUTH_WINDOW_SECONDS. While inside that window it is
- *   the user's one pending checkout: the same plan, mode and terms reuse it, another plan or mode gets an explicit
- *   409, and the same plan at other terms retires it (by the rule below) and starts a new one.
+ *   the user's one pending checkout: the same plan, mode and terms reuse it, and another plan or other terms retires
+ *   it (by the rule below) and starts a new one. A buyer who switches plan is never made to wait out the window: an
+ *   un-authorised mandate cannot charge, so it is cancelled and the new plan starts.
  *   Terms are what the customer is agreeing to beyond the plan code: the Razorpay plan the mandate was created
  *   against, and the payment method. A discounted plan and its full-price sibling share a plan code, so the plan
  *   id is what tells them apart - reusing one for the other would authorise a checkout that charges an amount the
@@ -250,18 +251,12 @@ export async function resolvePendingMandates(opts: {
 
   if (isStillAuthorisable(newest)) {
     if (matchesRequest(newest, request)) return { kind: "reuse", order: newest };
-    if (!matchesPlan(newest, request)) {
-      return conflict(
-        409,
-        "PENDING_SUBSCRIPTION_OTHER_PLAN",
-        `You have a pending checkout for the ${newest.plan_code || "another"} plan. Complete it, or try another plan after ${Math.round(
-          MANDATE_AUTH_WINDOW_SECONDS / 60
-        )} minutes.`
-      );
-    }
-    // Same plan, different terms (the buyer closed a full-price sheet, then won the wheel). The old mandate cannot be
-    // reused - it charges an amount this page does not show - and a wait is no answer either: the window is 30 minutes
-    // and the offer lasts 10. It is retired below instead, by the same proof an old one needs.
+    // A different plan, or the same plan on other terms (the buyer closed a full-price sheet, then won the wheel), is
+    // not a wait: the old mandate is retired below by the same proof an old one needs. It used to answer 409
+    // PENDING_SUBSCRIPTION_OTHER_PLAN with a countdown, which locked a buyer out of every other plan for the whole
+    // 30-minute window even though nobody had authorised the abandoned mandate and it could never charge - measured
+    // on 31 Dec: one reader opened the quarterly sheet three times, walked away, and was then refused monthly with
+    // that 409 for half an hour. Switching plans cancels the old sheet, which is what the reader meant by switching.
   }
 
   // Past its window by our clock, or replaced by the buyer: the slot is only freed once Razorpay confirms the mandate

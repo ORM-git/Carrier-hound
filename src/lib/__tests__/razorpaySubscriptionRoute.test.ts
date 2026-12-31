@@ -894,16 +894,19 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
 
     for (const [platform, call] of Object.entries(routes)) {
       for (const [first, second] of [["weekly", "quarterly"], ["quarterly", "weekly"]]) {
-        it(`${platform}: ${first} then ${second} refuses the second with 409 and creates one mandate`, async () => {
+        it(`${platform}: ${first} then ${second} retires the abandoned mandate and starts the second plan`, async () => {
+          // A buyer who switches plan is not made to wait out the 30-minute window: the un-authorised mandate is
+          // cancelled at Razorpay, its row is retired, and the plan they asked for starts.
           const mockDb = createMockSupabase();
           const a = await call(mockDb, first);
           const b = await call(mockDb, second);
           expect(a.status).toBe(200);
-          expect(b.status).toBe(409);
-          expect(b.body.code).toBe("PENDING_SUBSCRIPTION_OTHER_PLAN");
-          expect(b.body.subscriptionId).toBeUndefined();
-          expect(created).toHaveLength(1);
-          expect(mockDb._getOrders().map((o: any) => o.plan_code)).toEqual([first]);
+          expect(b.status).toBe(200);
+          expect(b.body.subscriptionId).toBeTruthy();
+          expect(created).toHaveLength(2);
+          const orders = mockDb._getOrders();
+          expect(orders.map((o: any) => o.plan_code)).toEqual([first, second]);
+          expect(orders.filter((o: any) => o.status === "created").map((o: any) => o.plan_code)).toEqual([second]);
         });
       }
 
