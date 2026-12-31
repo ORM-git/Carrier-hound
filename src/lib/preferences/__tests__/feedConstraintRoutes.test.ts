@@ -465,10 +465,19 @@ describe.each([
     const on = await call(`pageSize=50&${ex("react")}`);
     expect(on.status).toBe(200);
     expect(titles(on.body)).toEqual(ALL.filter((t) => t !== "Frontend Engineer"));
-    // Without a service key the skills column cannot be read, so the param is ignored and the feed is never refused.
+    // Without a service key the skills column cannot be read, so the param is ignored. "The feed is never refused" holds
+    // for a caller with no token: a guest has no plan to read, so the plain page is the right answer.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
-    expect(titles((await call(`pageSize=50&${ex("react")}`)).body)).toEqual(ALL);
+    const guest = await call(`pageSize=50&${ex("react")}`, "");
+    expect(guest.status).toBe(200);
+    expect(titles(guest.body)).toEqual(ALL);
+    // It does not hold for a signed-in reader (30 Dec 2026). Without the key the server cannot say who the token is, and
+    // the page it used to serve was a guest's, with "isPro: false" on it, to a reader who may have paid. So the feed says
+    // "plan not known" and gives no rows. Search keeps its rows and says the same in the body.
+    const signedIn = await call(`pageSize=50&${ex("react")}`);
+    expect(signedIn.body.entitlementUnknown).toBe(true);
+    expect(signedIn.status).toBe(_name === "recommended" ? 503 : 200);
+    expect(titles(signedIn.body)).toEqual(_name === "recommended" ? [] : ALL);
     expect(db.rpcCalls).toEqual([]);
   });
 });

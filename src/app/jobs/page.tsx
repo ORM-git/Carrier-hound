@@ -531,6 +531,29 @@ function JobsPageInner() {
   const [fallbackRows, setFallbackRows] = useState<boolean>(false);
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
+  // One writer for the plan, because two reads answer it and they land in either order (30 Dec 2026: a paying reader
+  // was drawn as Free). The feed's answer is handled by the render that SENT the request, which is before billing has
+  // answered, so the state that handler holds still says "not known yet" after the reader is confirmed Pro. The ref is
+  // the plan as it stands now. The rule: an unconfirmed answer never replaces a confirmed one.
+  //   feed    the server's word on this session. "Pro" confirms the plan. "Not Pro" confirms nothing: a request it
+  //           answered as a guest says the same thing.
+  //   billing the first read of the account. A confirmed answer counts, but its "Free" does not undo the server's Pro.
+  //   event   a read made because the plan or the session changed. A confirmed answer replaces whatever was here.
+  const planRef = useRef({ confirmed: false, byServer: false });
+  const adoptPlan = useCallback((source: "feed" | "billing" | "event", answer: { isPro?: boolean; isDefinitive?: boolean } | null) => {
+    const held = planRef.current;
+    const saysPro = Boolean(answer?.isPro);
+    if (source === "feed" && !saysPro) {
+      if (!held.confirmed) setIsPro(false);
+      return;
+    }
+    const confirmed = source === "feed" || Boolean(answer?.isDefinitive);
+    if (held.confirmed && !confirmed) return;
+    if (source === "billing" && held.byServer && !saysPro) return;
+    planRef.current = { confirmed, byServer: source === "feed" };
+    setIsPro(saysPro);
+    setIsProDefinitive(confirmed);
+  }, []);
   // Unknown is not Free. Until the billing answer is definitive, the feed and the detail render the
   // Pro shape (no locks, no upgrade CTA) instead of telling a paying user they are on the Free plan.
   // That shape is safe for company, applyUrl, description and skills: the job routes gate those on the
@@ -586,7 +609,8 @@ function JobsPageInner() {
   const categoryTier: CategoryTier = authUnresolved ? "unknown" : !user ? "guest" : !isProDefinitive ? "unknown" : isPro ? "paid" : "free";
   // Unknown is not Free, and an unread session is not Free either: the plan claim waits for the session that will
   // carry it, so the Pro furniture and the locks both stay off until it lands or the grace runs out.
-  const planUnknown = !isProDefinitive || entitlementUnknown || authUnresolved;
+  // A feed read that could not name the plan does not take it away from a reader who is confirmed Pro.
+  const planUnknown = !isProDefinitive || (entitlementUnknown && !isPro) || authUnresolved;
   const proFieldsVisible = isPro && !planUnknown;
   // Both depend on the plan claim above, so they sit below it rather than above the session state it now needs.
   const canOpenJobDetail = isPro && !planUnknown;
@@ -1863,7 +1887,10 @@ function JobsPageInner() {
           // it just must not gate the feed. Awaited by nothing, so a slow read costs the card nothing.
           void getProAccessStatus(undefined)
             .then((proRes) => {
-              if (cancelled || !proRes) return;
+              // A session that arrived while this read was out has its own plan read. This one asked for nobody, so its
+              // "Free" is about nobody and must not land on the reader who is here now.
+              if (cancelled || !proRes || hasUser) return;
+              // For the same reason it is drawn but not held: the reader who signs in next starts from "not known".
               setIsPro(Boolean(proRes.isPro));
               setIsProDefinitive(Boolean(proRes.isDefinitive));
             })
@@ -1917,10 +1944,7 @@ function JobsPageInner() {
           },
         );
         if (cancelled) return;
-        const applyTier = (answer: { isPro?: boolean; isDefinitive?: boolean } | null) => {
-          setIsPro(Boolean(answer?.isPro));
-          setIsProDefinitive(Boolean(answer?.isDefinitive));
-        };
+        const applyTier = (answer: { isPro?: boolean; isDefinitive?: boolean } | null) => adoptPlan("billing", answer);
 
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
@@ -1991,10 +2015,9 @@ function JobsPageInner() {
     });
 
     const handleSubUpdate = () => {
-      getProAccessStatus().then((res) => {
-        setIsPro(res.isPro);
-        setIsProDefinitive(Boolean(res.isDefinitive));
-      });
+      // Asked for the reader who is here: without the id the read finds the session first, and a session read that times
+      // out answers "nobody", which is a confirmed Free.
+      getProAccessStatus(userRef.current?.id).then((res) => adoptPlan("event", res));
     };
 
     const handlePreferencesUpdate = () => {
@@ -2668,8 +2691,7 @@ function JobsPageInner() {
           // subscriptions read that came back with no row) must not mask a payload the server already opened
           // (owner, 15 Dec, on his own Pro feed). The reverse never happens: a server false leaves a definitive
           // client answer in place.
-          if (res.isPro === true) setIsPro(true);
-          else if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
+          if (typeof res.isPro === "boolean") adoptPlan("feed", { isPro: res.isPro });
           setEntitlementUnknown(Boolean((res as { entitlementUnknown?: boolean }).entitlementUnknown));
           // Owner bar, 13 Dec: no error page anywhere in the path, and no plausible claim made from no evidence.
           // A failed first load used to fall through to "No positions currently found" unless the error string
