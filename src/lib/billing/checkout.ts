@@ -119,6 +119,8 @@ export async function openRazorpaySubscription(
   options: {
     planCode?: string;
     consent?: AutoRenewConsent;
+    /** The claimed wheel offer pricing this checkout, when there is one. */
+    offerId?: string;
     redirectTarget?: string;
     onStart?: () => void;
     onError?: (errorMsg: string) => void;
@@ -142,6 +144,7 @@ export async function openRazorpaySubscription(
   const {
     planCode = "monthly",
     consent,
+    offerId,
     redirectTarget,
     onStart,
     onError,
@@ -181,6 +184,7 @@ export async function openRazorpaySubscription(
   await openRazorpaySubscriptionGateway({
     planCode,
     consent,
+    offerId,
     onOrderCreated,
     onFailure,
     onSheetVisible,

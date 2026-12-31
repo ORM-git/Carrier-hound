@@ -32,15 +32,20 @@ export interface AutoRenewCheckoutInput {
  * It is a separate function because on 30 Dec 2026 the two were the same expression and one change to the consent
  * rule silently moved the money path: `needsAutoRenewConsent` was used as the branch in `handleBuyPlan`, so widening
  * it made the one-time order path unreachable from /pricing and dropped promo codes with it. A reader holding a wheel
- * offer buys a one-time order - there is no mandate, so there is nothing recurring to authorise - and the routing has
- * to keep saying that no matter what the consent rule becomes.
+ * offer now buys a SUBSCRIPTION on the discounted plan (owner, 30 Dec 2026), so the routing and the consent rule agree
+ * for them; a typed promo code is still a one-time order and must keep saying so.
  */
 export function usesSubscriptionPath({
   isAutoRenewEnabled,
-  hasOffer,
   hasPromoCode,
-}: Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer" | "hasPromoCode">): boolean {
-  return isAutoRenewEnabled && !hasOffer && !hasPromoCode;
+}: // `hasOffer` stays in the accepted type so a caller can pass the whole consent input, and it is deliberately not
+// read: a wheel offer no longer changes the answer, and leaving it in the signature is what makes that visible at every
+// call site instead of silently dropping a field someone still passes.
+Pick<AutoRenewCheckoutInput, "isAutoRenewEnabled" | "hasOffer" | "hasPromoCode">): boolean {
+  // A wheel offer no longer leaves the subscription path (owner, 30 Dec 2026): "no one-time, from the start it is a
+  // subscription" - a wheel buyer subscribes to the discounted plan, and every renewal is charged that amount. A
+  // typed promo code is still a one-time order, and nothing here changes that.
+  return isAutoRenewEnabled && !hasPromoCode;
 }
 
 /**

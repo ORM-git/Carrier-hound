@@ -25,26 +25,32 @@ function everyCombination(): AutoRenewCheckoutInput[] {
 }
 
 describe("auto-renew consent decision", () => {
-  it("requires the box for every plan with auto-renew on and no offer", () => {
+  it("requires the box for every plan with auto-renew on and no promo code", () => {
     // All three plans open their own subscription since 30 Dec 2026, so the box is not a monthly privilege: every
-    // plan that can take a recurring charge has to be authorised, and an offer is still the one exception.
+    // plan that can take a recurring charge has to be authorised. A wheel offer is no longer an exception either - a
+    // wheel buyer subscribes to the discounted plan (owner, 30 Dec 2026), so there IS a mandate to authorise. The one
+    // exception left is a typed promo code, which is still a one-time order.
     for (const row of everyCombination()) {
-      // Consent follows the PATH, not the plan (30 Dec 2026): a reader holding a wheel offer buys a one-time order,
-      // so there is no mandate to authorise - and every plan that does take the subscription path is asked.
-      const expected = row.isAutoRenewEnabled && !row.hasOffer && !row.hasPromoCode;
+      const expected = row.isAutoRenewEnabled && !row.hasPromoCode;
       expect(needsAutoRenewConsent(row), JSON.stringify(row)).toBe(expected);
     }
   });
 
   it("refuses exactly the rows that need the box and have not been given it", () => {
     const refused = everyCombination().filter((row) => !mayStartAutoRenewCheckout(row));
-    // Exactly the rows that take the subscription path and were not ticked: no offer, no promo code, consent off.
+    // Exactly the rows that take the subscription path and were not ticked: no promo code, consent off - and that is
+    // now six rows, because a wheel offer subscribes too and its box is the authorisation for the discounted charge.
     expect(
-      refused.map((row) => [row.planCode, row.isAutoRenewEnabled, row.hasOffer, row.hasPromoCode, row.consent])
+      refused
+        .map((row) => [row.planCode, row.isAutoRenewEnabled, row.hasOffer, row.hasPromoCode, row.consent])
+        .sort()
     ).toEqual([
-      ["weekly", true, false, false, false],
       ["monthly", true, false, false, false],
+      ["monthly", true, true, false, false],
       ["quarterly", true, false, false, false],
+      ["quarterly", true, true, false, false],
+      ["weekly", true, false, false, false],
+      ["weekly", true, true, false, false],
     ]);
   });
 
@@ -65,9 +71,11 @@ describe("auto-renew consent decision", () => {
       expect(needsAutoRenewConsent(row), JSON.stringify(row)).toBe(usesSubscriptionPath(row));
       expect(mayStartAutoRenewCheckout(row), JSON.stringify(row)).toBe(!usesSubscriptionPath(row) || row.consent);
     }
-    // The one-time path stays reachable: an offer holder with the flag on does not become a subscriber.
-    expect(usesSubscriptionPath({ isAutoRenewEnabled: true, hasOffer: true, hasPromoCode: false })).toBe(false);
-    // A promo code is a one-time order too, so it takes the box off the same way an offer does.
+    // A wheel offer is a subscriber now (owner, 30 Dec 2026: "no one-time, from the start it is a subscription"), so
+    // the box is required for it exactly as it is for a plain plan.
+    expect(usesSubscriptionPath({ isAutoRenewEnabled: true, hasOffer: true, hasPromoCode: false })).toBe(true);
+    // The one-time path stays reachable, and this is the row that keeps it so: a typed promo code is still an order.
     expect(usesSubscriptionPath({ isAutoRenewEnabled: true, hasOffer: false, hasPromoCode: true })).toBe(false);
+    expect(usesSubscriptionPath({ isAutoRenewEnabled: true, hasOffer: true, hasPromoCode: true })).toBe(false);
   });
 });
