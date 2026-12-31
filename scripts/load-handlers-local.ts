@@ -191,7 +191,7 @@ global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
 import { handler as jobsSearchHandler, _resetSearchRateLimitStore } from "../netlify/functions/jobs-search";
 import { handler as statsHandler } from "../netlify/functions/stats";
 import { handler as jobsProHandler } from "../netlify/functions/jobs-pro";
-import { handler as aiHandler, _resetAiRateLimitStore } from "../netlify/functions/ai";
+import { handleNetlifyAiRequest as aiHandler, _resetAiRateLimitStore } from "../src/lib/ai/serviceHandler";
 
 interface BenchmarkResult {
   handler: string;

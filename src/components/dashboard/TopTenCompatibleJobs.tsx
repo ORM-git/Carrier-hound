@@ -28,7 +28,6 @@ import { useLiveStats } from "@/lib/api/stats";
 import WhyMatchPanel from "./WhyMatchPanel";
 
 interface TopTenCompatibleJobsProps {
-  userId?: string | null;
   candidate: CandidateProfile;
   isPro: boolean;
   /**
@@ -47,7 +46,6 @@ export default function TopTenCompatibleJobs({
   candidate,
   isPro,
   isProDefinitive = true,
-  userId,
 }: TopTenCompatibleJobsProps) {
   const { totalJobs } = useLiveStats();
   const [loading, setLoading] = useState(true);
@@ -341,7 +339,6 @@ export default function TopTenCompatibleJobs({
                     job={job}
                     candidate={candidate}
                     isPro={isProDefinitive ? isPro : undefined}
-                    userId={userId}
                     isSaved={isSaved}
                     onToggleSave={() => handleToggleSave(job)}
                     onHideJob={handleHideJob}

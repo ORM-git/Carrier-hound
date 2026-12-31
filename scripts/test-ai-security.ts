@@ -32,9 +32,9 @@ async function runSecurityTests() {
 
   // Test 3: Test Netlify function simulation
   console.log("\n3. Testing Netlify function handler auth guard:");
-  const { createHandler } = await import("../netlify/functions/ai");
+  const { handleNetlifyAiRequest } = await import("../src/lib/ai/serviceHandler");
   const tokens: string[] = [];
-  const handler = createHandler({
+  const handler = (event: any) => handleNetlifyAiRequest(event, {
     checkSharedRateLimit: async () => ({ allowed: true, retryAfter: 0, currentCount: 1 }),
     getSupabaseAdmin: () => ({
       auth: {
@@ -44,7 +44,7 @@ async function runSecurityTests() {
         },
       },
     }),
-  });
+  } as any);
 
   // Call without Authorization header
   const resNoAuth = await handler({

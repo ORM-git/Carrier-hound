@@ -432,14 +432,9 @@ async function run() {
     failures.push("TailorResumeModal.tsx is back; AI tailoring must appear nowhere on the site.");
   }
 
-  // WhyMatchPanel CM blue check
-  const whyMatchCode = fs.readFileSync(whyMatchPath, "utf-8");
-  const lockMatch = whyMatchCode.match(/data-testid="why-match-explain-pro-lock"[\s\S]*?<\/Link>/);
-  if (!lockMatch || !lockMatch[0].includes("#2563EB")) {
-    failures.push("WhyMatchPanel.tsx 'Explain with AI (Pro)' link must use CM blue (#2563EB).");
-  }
-  if (lockMatch && lockMatch[0].includes("purple")) {
-    failures.push("WhyMatchPanel.tsx 'Explain with AI (Pro)' lock link must NOT use purple.");
+  // 31 Dec 2026: Explain with AI is removed for every plan, its /pricing link included.
+  if (fs.readFileSync(whyMatchPath, "utf-8").includes("Explain with AI")) {
+    failures.push("WhyMatchPanel.tsx must not offer Explain with AI (removed 31 Dec 2026).");
   }
 
   // -----------------------------------------------------------------------------

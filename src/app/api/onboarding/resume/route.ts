@@ -460,16 +460,11 @@ export async function POST(req: Request) {
     else await sweep;
 
     // Post-commit parse and profile save: parser CPU/memory is hard-bounded per document,
-    // AI has an internal timeout, and saveResumeProfile bounds the RPC with a timeout so
+    // null is "rules only": no AI provider is asked (removed 31 Dec 2026), and saveResumeProfile bounds the RPC with a timeout so
     // a slow or hanging database/parse can never delay the upload response.
     let parse: ResumeParseSummary = { status: "unavailable" };
     try {
-      const outcome = await parseOnboardingResume(bytes, kind, {
-        clientIp: getClientIpFromRequest(req),
-        authHeader,
-        env: cfEnv,
-        supabaseAdmin,
-      });
+      const outcome = await parseOnboardingResume(bytes, kind, null);
       const saved = await saveResumeProfile(supabaseAdmin, user.id, storagePath, outcome);
       parse = summarizeOutcome(outcome, saved);
       // Main's decision, 21 Dec: the onboarding door writes the same email and phone the Resume page door

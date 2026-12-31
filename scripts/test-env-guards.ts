@@ -305,7 +305,7 @@ async function runSuite() {
     };
 
     try {
-      const { POST } = await import("../src/app/api/ai/route");
+      const { handleAiRequest: POST } = await import("../src/lib/ai/serviceHandler");
       const req = new Request("http://localhost:3000/api/ai", {
         method: "POST",
         headers: {
@@ -322,7 +322,7 @@ async function runSuite() {
 
       assert(
         res.status === 500 && data.missingVariable === "GROQ_API_KEY",
-        "Next.js POST /api/ai fails with 500 and names GROQ_API_KEY",
+        "AI engine (Next.js) fails with 500 and names GROQ_API_KEY",
         `Expected status 500 and missingVariable GROQ_API_KEY, got status ${res.status}: ${JSON.stringify(data)}`
       );
     } finally {
@@ -339,7 +339,7 @@ async function runSuite() {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://mock.supabase.co";
     process.env.GROQ_API_KEY = "mock-groq-key";
 
-    const { POST } = await import("../src/app/api/ai/route");
+    const { handleAiRequest: POST } = await import("../src/lib/ai/serviceHandler");
     const req = new Request("http://localhost:3000/api/ai", {
       method: "POST",
       headers: {
@@ -356,7 +356,7 @@ async function runSuite() {
 
     assert(
       res.status === 500 && data.missingVariable === "SUPABASE_SERVICE_ROLE_KEY",
-      "Next.js POST /api/ai fails closed with 500 and names SUPABASE_SERVICE_ROLE_KEY when service-role key is missing (anon key ignored)",
+      "AI engine (Next.js) fails closed with 500 and names SUPABASE_SERVICE_ROLE_KEY when service-role key is missing (anon key ignored)",
       `Expected status 500 and missingVariable SUPABASE_SERVICE_ROLE_KEY, got status ${res.status}: ${JSON.stringify(data)}`
     );
   }
@@ -384,7 +384,7 @@ async function runSuite() {
     };
 
     try {
-      const { POST } = await import("../src/app/api/ai/route");
+      const { handleAiRequest: POST } = await import("../src/lib/ai/serviceHandler");
       const req = new Request("http://localhost:3000/api/ai", {
         method: "POST",
         headers: {
@@ -401,7 +401,7 @@ async function runSuite() {
 
       assert(
         !String(data.error || "").includes("Early access only"),
-        "Next.js POST /api/ai does not block new user with Early access only",
+        "AI engine (Next.js) does not block new user with Early access only",
         `Expected no Early access only, got status ${res.status}: ${JSON.stringify(data)}`
       );
     } finally {
@@ -526,7 +526,7 @@ async function runSuite() {
     };
 
     try {
-      const { handler: aiHandler } = await import("../netlify/functions/ai");
+      const { handleNetlifyAiRequest: aiHandler } = await import("../src/lib/ai/serviceHandler");
       const res = await aiHandler({
         httpMethod: "POST",
         headers: { authorization: "Bearer mock-token-pro" },
@@ -539,7 +539,7 @@ async function runSuite() {
 
       assert(
         res.statusCode === 500 && data.missingVariable === "GROQ_API_KEY",
-        "Netlify ai handler fails with 500 and names GROQ_API_KEY",
+        "AI engine (Netlify) fails with 500 and names GROQ_API_KEY",
         `Expected statusCode 500 and missingVariable GROQ_API_KEY, got ${res.statusCode}: ${res.body}`
       );
     } finally {
@@ -556,7 +556,7 @@ async function runSuite() {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://mock.supabase.co";
     process.env.GROQ_API_KEY = "mock-groq-key";
 
-    const { handler: aiHandler } = await import("../netlify/functions/ai");
+    const { handleNetlifyAiRequest: aiHandler } = await import("../src/lib/ai/serviceHandler");
     const res = await aiHandler({
       httpMethod: "POST",
       headers: { authorization: "Bearer mock-token-pro" },
@@ -569,7 +569,7 @@ async function runSuite() {
 
     assert(
       res.statusCode === 500 && data.missingVariable === "SUPABASE_SERVICE_ROLE_KEY",
-      "Netlify ai handler fails closed with 500 and names SUPABASE_SERVICE_ROLE_KEY when service-role key is missing (anon key ignored)",
+      "AI engine (Netlify) fails closed with 500 and names SUPABASE_SERVICE_ROLE_KEY when service-role key is missing (anon key ignored)",
       `Expected statusCode 500 and missingVariable SUPABASE_SERVICE_ROLE_KEY, got ${res.statusCode}: ${res.body}`
     );
   }

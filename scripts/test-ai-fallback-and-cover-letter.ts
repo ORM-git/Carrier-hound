@@ -226,7 +226,7 @@ async function main() {
   }
 
   // ============================================================================
-  // TEST 5: Inspection of TailorResumeModal.tsx & WhyMatchPanel.tsx
+  // TEST 5: No AI entry point in the UI
   // ============================================================================
   console.log("TEST 5: UI component inspection for GROQ_API_KEY leaks...");
 
@@ -240,17 +240,9 @@ async function main() {
   const whyMatchPath = path.resolve(process.cwd(), "src/components/dashboard/WhyMatchPanel.tsx");
   const whyMatchCode = fs.readFileSync(whyMatchPath, "utf-8");
 
-  // Check WhyMatchPanel for sanitization
-  if (!whyMatchCode.includes("sanitizeUserFacingAiError")) {
-    failures.push("WhyMatchPanel.tsx does not call sanitizeUserFacingAiError on error messages");
-  }
-  if (!whyMatchCode.includes("GENERIC_AI_UNAVAILABLE_MESSAGE")) {
-    failures.push("WhyMatchPanel.tsx does not reference GENERIC_AI_UNAVAILABLE_MESSAGE");
-  }
-
-  // Verify the remaining UI component does not hardcode GROQ_API_KEY in its code
-  if (whyMatchCode.includes("GROQ_API_KEY")) {
-    failures.push("WhyMatchPanel.tsx contains direct reference to GROQ_API_KEY");
+  // 31 Dec 2026: Explain with AI is removed, so the panel has no AI error to clean. It must not come back.
+  if (/Explain with AI|ai\/groq/.test(whyMatchCode)) {
+    failures.push("WhyMatchPanel.tsx offers Explain with AI again; the owner removed it");
   }
 
   // ============================================================================

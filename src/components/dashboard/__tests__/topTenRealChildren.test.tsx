@@ -97,7 +97,7 @@ describe("the panel's own chrome while the plan is unknown", () => {
     await waitFor(() => expect(screen.getByTestId("why-match-toggle-fx-1")).toBeTruthy());
     fireEvent.click(screen.getByTestId("why-match-toggle-fx-1"));
     await waitFor(() => expect(screen.getByText("Fit analysis")).toBeTruthy());
-    expect(screen.queryByTestId("why-match-explain-pro-lock")).toBeNull();
+    expect(document.querySelector(".lucide-lock")).toBeNull();
   });
 
   it("still shows the free chrome on a definitive Free answer", async () => {
@@ -106,7 +106,7 @@ describe("the panel's own chrome while the plan is unknown", () => {
 
     await waitFor(() => expect(screen.getByTestId("why-match-toggle-fx-1")).toBeTruthy());
     fireEvent.click(screen.getByTestId("why-match-toggle-fx-1"));
-    await waitFor(() => expect(screen.getByTestId("why-match-explain-pro-lock")).toBeTruthy());
+    await waitFor(() => expect(document.querySelector(".lucide-lock")).toBeTruthy());
   });
 });
 

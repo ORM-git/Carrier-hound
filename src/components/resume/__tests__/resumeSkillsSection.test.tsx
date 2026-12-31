@@ -15,8 +15,7 @@ const h = vi.hoisted(() => ({ extract: vi.fn(), save: vi.fn() }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...p }: any) => <a href={href} {...p}>{children}</a> }));
-// The key is a mock, not a constant: the three file cells and the paste cell all run with it nulled, and the Pro cell
-// below turns it on to take the branch where the model's answer is merged (28 Dec 2026).
+// Nothing in the component may ask for these since 31 Dec 2026; one cell turns the key on to show it.
 const gq = vi.hoisted(() => ({ key: vi.fn(() => null as string | null), extract: vi.fn() }));
 vi.mock("@/lib/ai/groq", () => ({ getGroqApiKey: gq.key, extractResumeFactsWithGroq: gq.extract }));
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: true, isDefinitive: true }) }));
@@ -128,26 +127,24 @@ describe("the Resume page keeps the skills the document lists", () => {
     }
   });
 
-  it("keeps the document's skills when the model answers with a shorter list (Pro, pasted text)", async () => {
-    // The Pro branch on the paste door (28 Dec 2026). Every cell above runs with `getGroqApiKey` nulled, so the merge at
-    // ResumeUploadAndConfirm's paste path - `unionSectionSkills(await extractResumeFactsWithGroq(...), text)` - was
-    // code-correct and unpinned. The model here answers with two of the document's seven skills, the shape a real answer
-    // takes when it summarises rather than lists.
+  it("asks no AI provider for a Pro reader, by file or by paste, and still reads the resume", async () => {
+    // 31 Dec 2026 (owner): no AI. The key is on here, so a door that still asked would ask.
     gq.key.mockReturnValue("test-key");
-    gq.extract.mockImplementation(async (_text: string, base: any) => ({ ...base, skills: ["brand strategy", "seo"] }));
+    gq.extract.mockImplementation(async (_text: string, base: any) => ({ ...base, skills: ["brand strategy"] }));
+    render(<Upload selectedFile={pick()} isPro />);
+    await screen.findByText("Review resume details");
+    expect(gq.extract).not.toHaveBeenCalled();
+    cleanup();
     render(<Upload isPro />);
     fireEvent.click(await screen.findByRole("button", { name: /Paste plain text/i }));
     fireEvent.change(screen.getByPlaceholderText(/Paste your resume contents here/i), { target: { value: WALK_TEXT } });
     fireEvent.click(screen.getByRole("button", { name: /Parse Pasted Text/i }));
     await screen.findByText("Review resume details");
+    expect(gq.extract).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm & save" }));
     await waitFor(() => expect(h.save).toHaveBeenCalled());
-    expect(gq.extract, "the Pro branch was not taken, so nothing was merged").toHaveBeenCalled();
-    const saved = h.save.mock.calls.at(-1)![0];
-    const skills: string[] = (saved.skills || []).map((s: string) => s.toLowerCase());
-    for (const skill of ["brand strategy", "paid social", "seo", "content marketing", "email", "analytics", "copywriting"]) {
-      expect(skills, `"${skill}" is in the pasted text's SKILLS line and the model dropped it`).toContain(skill);
-    }
+    const skills: string[] = h.save.mock.calls.at(-1)![0].skills.map((s: string) => s.toLowerCase());
+    expect(skills).toEqual(expect.arrayContaining(["brand strategy", "paid social", "copywriting"]));
   });
 
   it("says it could not find a skills list when the file has none", async () => {

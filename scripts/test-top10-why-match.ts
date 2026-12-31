@@ -19,7 +19,6 @@ import {
   extractJobSummary,
   computeSubScores,
   getMatchThresholdLabel,
-  getCandidateResumeHash,
 } from "../src/components/dashboard/WhyMatchPanel";
 import { generateJobFitExplanation } from "../src/lib/ai/groq";
 
@@ -148,20 +147,12 @@ async function run() {
   }
 
   // ============================================================================
-  // TEST 3: Gating "Explain with AI" Button (Pro + Confirmed Resume ONLY)
+  // TEST 3: No "Explain with AI" (removed 31 Dec 2026)
   // ============================================================================
-  console.log("\nTEST 3: Verifying 'Explain with AI' button gating...");
-
-  // The gate variable is the Pro answer or a derived Pro view: isProView is "Pro, or the plan is not
-  // known yet", the fail-open shape the owner approved so an unanswered billing read cannot strip a
-  // paying user's Pro surface. What the gate must still require is both halves - a Pro answer AND a
-  // confirmed resume - so either variable name is accepted and the confirmedAt half is not optional.
-  const hasAiButtonGating = /(?<![!\w])(isPro|isProView)\s*&&\s*candidate(\?\.|\s*&&\s*candidate\.)confirmedAt/.test(panelCode);
-
-  if (!hasAiButtonGating) {
-    failures.push("GATING FAIL: 'Explain with AI' button must be gated by a Pro flag (isPro or isProView) && candidate?.confirmedAt.");
+  if (/Explain with AI|generateJobFitExplanation|cm_job_fit_/.test(panelCode)) {
+    failures.push("REMOVED FEATURE: WhyMatchPanel offers the AI explanation again.");
   } else {
-    console.log("  [PASS] 'Explain with AI' button strictly gated for Pro users with confirmed resume");
+    console.log("\nTEST 3:\n  [PASS] No AI explanation in the panel, for any plan");
   }
 
   // ============================================================================
@@ -249,22 +240,6 @@ async function run() {
   }
 
   // ============================================================================
-  // TEST 5: Cache Hit Makes No Second Call
-  // ============================================================================
-  console.log("\nTEST 5: Verifying client-side localStorage caching prevents duplicate calls...");
-
-  const resumeHash = getCandidateResumeHash(testCandidate);
-  const cacheKey = `cm_job_fit_user1_${testJob.id}_${resumeHash}`;
-
-  // Check that WhyMatchPanel checks cacheKey before making call
-  const hasCacheCheck = panelCode.includes("localStorage.getItem(cacheKey)");
-  if (!hasCacheCheck) {
-    failures.push("CACHE FAIL: WhyMatchPanel does not inspect localStorage cacheKey before calling AI.");
-  } else {
-    console.log("  [PASS] localStorage cache inspection verified: cache hit bypasses server fetch");
-  }
-
-  // ============================================================================
   // TEST 6: Failure / Quota / Empty Output Falls Back Honestly
   // ============================================================================
   console.log("\nTEST 6: Verifying error/quota/empty fallback behavior...");
@@ -283,17 +258,6 @@ async function run() {
     failures.push(`ERROR MESSAGE FAIL: Did not return honest quota message: "${errorResult.error}"`);
   } else {
     console.log("  [PASS] Honest failure response on HTTP 429 quota returned");
-  }
-
-  const hasFallbackUI =
-    panelCode.includes("aiError") &&
-    panelCode.includes("Showing verified match summary below") &&
-    panelCode.includes("deterministicSummary");
-
-  if (!hasFallbackUI) {
-    failures.push("FALLBACK UI FAIL: WhyMatchPanel must show honest alert and fall back to deterministic summary on error.");
-  } else {
-    console.log("  [PASS] Fallback UI verified: Honest error alert displayed with deterministic summary fallback");
   }
 
   // Restore fetch

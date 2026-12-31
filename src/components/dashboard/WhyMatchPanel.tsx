@@ -1,20 +1,15 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { Sparkles, Ban, Heart, ArrowRight, Lock, RefreshCw, AlertCircle } from "lucide-react";
+import { Sparkles, Ban, Heart, ArrowRight, Lock } from "lucide-react";
 import { LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, displaySumScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
-import {
-  generateJobFitExplanation,
-  GENERIC_AI_UNAVAILABLE_MESSAGE,
-  sanitizeUserFacingAiError,
-} from "@/lib/ai/groq";
 
 const FitDiagnosticsModal = dynamic(
   () => import("@/components/matcher/FitDiagnosticsModal"),
@@ -117,26 +112,6 @@ const PANEL_SERVER_SCORE_ENABLED = process.env.NEXT_PUBLIC_PANEL_SERVER_SCORE_EN
 export function panelOverallScore(job: { matchScore?: number | null }, diagnostics: { score: number } | null, serverScoreOn: boolean = PANEL_SERVER_SCORE_ENABLED): number | null {
   if (serverScoreOn) return displayMatchScore(job, diagnostics);
   return diagnostics ? displaySumScore(diagnostics.score) : null;
-}
-
-/**
- * Computes a deterministic hash of confirmed resume facts for localStorage caching.
- */
-export function getCandidateResumeHash(candidate: CandidateProfile | null): string {
-  if (!candidate) return "anon";
-  const parts = [
-    candidate.confirmedAt || "",
-    candidate.headline || "",
-    (candidate.skills || []).slice().sort().join(","),
-    (candidate.experience || []).map((e) => `${e.company}:${e.role}`).join(","),
-  ].join("::");
-
-  let hash = 0;
-  for (let i = 0; i < parts.length; i++) {
-    hash = (hash << 5) - hash + parts.charCodeAt(i);
-    hash |= 0;
-  }
-  return String(Math.abs(hash));
 }
 
 /**
@@ -310,7 +285,6 @@ export interface WhyMatchPanelProps {
   job: LiveJob;
   candidate: CandidateProfile | null;
   isPro?: boolean;
-  userId?: string | null;
   isSaved?: boolean;
   onToggleSave?: (job: LiveJob) => void;
   onHideJob?: (jobId: string) => void;
@@ -322,7 +296,6 @@ export default function WhyMatchPanel({
   job,
   candidate,
   isPro,
-  userId = null,
   isSaved = false,
   onToggleSave,
   onHideJob,
@@ -337,24 +310,6 @@ export default function WhyMatchPanel({
   const isProView = isPro === true;
   const planUnknown = isPro === undefined;
   const [isFitModalOpen, setIsFitModalOpen] = useState(false);
-
-  // AI explanation state
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiSummary, setAiSummary] = useState<string | null>(null);
-  const [aiGaps, setAiGaps] = useState<string[]>([]);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [isAiGenerated, setIsAiGenerated] = useState(false);
-  const [lastRegenTime, setLastRegenTime] = useState<number | null>(null);
-  const [isRegenRateLimited, setIsRegenRateLimited] = useState(false);
-
-  useEffect(() => {
-    if (!lastRegenTime) return;
-    setIsRegenRateLimited(true);
-    const timer = setTimeout(() => {
-      setIsRegenRateLimited(false);
-    }, 5000);
-    return () => clearTimeout(timer);
-  }, [lastRegenTime]);
 
   // Lazy computation of fit diagnostics memoized by job and candidate
   const diagnostics = useMemo(
@@ -377,84 +332,6 @@ export default function WhyMatchPanel({
     diagnostics?.matchedSkills && diagnostics.matchedSkills.length > 0
       ? `Matches ${diagnostics.matchedSkills.length} of your skills (${diagnostics.matchedSkills.slice(0, 3).join(", ")}${diagnostics.matchedSkills.length > 3 ? ", ..." : ""})`
       : null;
-
-  // Build storage cache key
-  const resumeHash = useMemo(() => getCandidateResumeHash(candidate), [candidate]);
-  const cacheKey = useMemo(() => {
-    return `cm_job_fit_${userId || "anon"}_${job.id}_${resumeHash}`;
-  }, [userId, job.id, resumeHash]);
-
-  const handleExplainWithAi = async (bypassCache = false) => {
-    if (!candidate || !candidate.confirmedAt || !isProView) return;
-
-    // Rate-limit regenerate calls: 5-second cooldown
-    const now = Date.now();
-    if (bypassCache && lastRegenTime && now - lastRegenTime < 5000) {
-      return;
-    }
-
-    setAiError(null);
-
-    // Check localStorage cache first unless bypass requested
-    if (!bypassCache && typeof window !== "undefined") {
-      try {
-        const cachedStr = localStorage.getItem(cacheKey);
-        if (cachedStr) {
-          const cached = JSON.parse(cachedStr);
-          if (cached && typeof cached.summary === "string" && cached.summary.trim()) {
-            setAiSummary(cached.summary.trim());
-            setAiGaps(Array.isArray(cached.missingSkills) ? cached.missingSkills : []);
-            setIsAiGenerated(true);
-            return;
-          }
-        }
-      } catch {}
-    }
-
-    setAiLoading(true);
-    try {
-      const res = await generateJobFitExplanation(candidate, {
-        title: job.title,
-        company: job.company,
-        description: job.description,
-      });
-
-      if (res.success && res.summary) {
-        setAiSummary(res.summary);
-        setAiGaps(res.missingSkills || []);
-        setIsAiGenerated(true);
-        setLastRegenTime(Date.now());
-
-        // Cache in localStorage
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.setItem(
-              cacheKey,
-              JSON.stringify({
-                summary: res.summary,
-                missingSkills: res.missingSkills || [],
-                cachedAt: Date.now(),
-              })
-            );
-          } catch {}
-        }
-      } else {
-        setAiSummary(null);
-        setAiGaps([]);
-        const rawErr = res.error || "AI match explanation temporarily unavailable.";
-        setAiError(sanitizeUserFacingAiError(rawErr));
-        setIsAiGenerated(false);
-      }
-    } catch (err: any) {
-      setAiSummary(null);
-      setAiGaps([]);
-      const rawErr = err?.message || "Failed to generate AI match explanation.";
-      setAiError(sanitizeUserFacingAiError(rawErr));
-      setIsAiGenerated(false);
-    } finally {
-      setAiLoading(false);
-    }
-  };
 
   const handleFitAnalysisClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -479,7 +356,7 @@ export default function WhyMatchPanel({
       {/* =================================================================== */}
       <div className="flex-1 bg-white p-4 sm:p-4 flex flex-col justify-between min-w-0 space-y-4 sm:space-y-3">
         <div className="space-y-3">
-          {/* Header Row: Sparkle Icon + Title + AI Action Button */}
+          {/* Header Row: Sparkle Icon + Title */}
           <div className="flex flex-wrap items-center justify-between gap-2 w-full">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center shrink-0">
@@ -489,109 +366,13 @@ export default function WhyMatchPanel({
                 Why this job is a match
               </h3>
             </div>
-
-            {/* AI Action Button (Pro + Confirmed Resume ONLY) */}
-            {!isProView && !planUnknown && candidate?.confirmedAt && (
-              <Link
-                href="/pricing"
-                data-testid="why-match-explain-pro-lock"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-bold text-[#2563EB] bg-blue-50 hover:bg-blue-100 border border-blue-200 transition shadow-2xs cursor-pointer"
-                title="Recruiters filter by fit. Unlock to see AI match explanation."
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Explain with AI (Pro)</span>
-              </Link>
-            )}
-
-            {isProView && candidate?.confirmedAt && (
-              <div className="flex items-center gap-2">
-                {isAiGenerated ? (
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                      <Sparkles className="w-3 h-3 text-purple-600" />
-                      AI-generated
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleExplainWithAi(true)}
-                      disabled={aiLoading || isRegenRateLimited}
-                      data-testid="regenerate-ai-button"
-                      title={isRegenRateLimited ? "Please wait a moment before regenerating" : "Regenerate AI explanation"}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[36px] rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition disabled:opacity-50 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${aiLoading ? "animate-spin text-purple-600" : ""}`} />
-                      <span>Regenerate</span>
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleExplainWithAi(false)}
-                    disabled={aiLoading}
-                    data-testid="explain-with-ai-button"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 transition shadow-2xs disabled:opacity-60 cursor-pointer"
-                  >
-                    <Sparkles className={`w-3.5 h-3.5 text-purple-600 ${aiLoading ? "animate-spin" : ""}`} />
-                    <span>{aiLoading ? "Analyzing match..." : "Explain with AI"}</span>
-                  </button>
-                )}
-              </div>
-            )}
           </div>
 
-          {/* Error Message with Fallback Notice */}
-          {aiError && (
-            <div
-              data-testid="ai-error-fallback-message"
-              role="alert"
-              className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium"
-            >
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                {aiError.includes(GENERIC_AI_UNAVAILABLE_MESSAGE)
-                  ? aiError
-                  : `${aiError} Showing verified match summary below.`}
-              </span>
-            </div>
-          )}
-
-          {/* Summary Section: AI-generated OR Deterministic Fallback */}
+          {/* Summary Section */}
           {diagnostics ? (
             <>
-              {isAiGenerated && aiSummary ? (
-                /* AI Match Explanation (Summary + Gaps only; NEVER shows AI score) */
-                <div className="space-y-2">
-                  <p
-                    data-testid="ai-match-summary"
-                    className="text-[13px] text-[#334155] leading-relaxed"
-                  >
-                    {aiSummary}
-                  </p>
-
-                  {/* Missing Skills / Gaps to Address */}
-                  {Array.isArray(aiGaps) && aiGaps.length > 0 && (
-                    <div
-                      data-testid="ai-match-gaps"
-                      className="flex flex-wrap items-center gap-1.5 pt-0.5"
-                    >
-                      <span className="text-[11.5px] font-semibold text-slate-500 mr-1">
-                        Gaps to address:
-                      </span>
-                      {aiGaps.map((gap) => (
-                        <span
-                          key={gap}
-                          className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-900 border border-amber-200"
-                        >
-                          {gap}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                /* Deterministic Per-Job Summary: ONLY from job's own description. Omitted if empty */
-                summarySection(deterministicSummary)
-              )}
+              {/* Deterministic Per-Job Summary: ONLY from job's own description. Omitted if empty */}
+              {summarySection(deterministicSummary)}
 
               {/* Factual Matched Skills Line (rendered only when real skills match) */}
               {matchedSkillsLine && (

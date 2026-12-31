@@ -664,7 +664,7 @@ export default function ProfilePage() {
                   <div className="flex items-start gap-2 text-xs text-[#92400E] bg-[#FEF3C7] p-2.5 rounded-xl border border-[#FDE68A]">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#92400E]" />
                     <span>
-                      Complete your profile to improve job matching accuracy and tailor applications.
+                      Complete your profile to improve job matching accuracy.
                     </span>
                   </div>
 

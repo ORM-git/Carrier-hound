@@ -12,7 +12,6 @@
  * 3. Fails if any route's source-text Cache-Control handling drifts from the documented baseline snapshot.
  * 4. Verifies corrected factual classifications:
  *    - Both /api/jobs/search endpoints split anonymous-safe ("public cacheable") vs authenticated/private ("private/no-store").
- *    - SSE /api/ai/stream uses "no-cache, no-transform", explicitly distinguished from "private/no-store" (no-store absent).
  *    - Both /jobs/top10 endpoints strictly require Bearer authentication (never guest) and target "private/no-store".
  * 5. Docs accurately describe the guard as a textual snapshot guard and match computed summary counts.
  * 6. Every route that stores its own answer in the Workers Cache API declares `usesWorkerCacheApi`, and the
@@ -421,12 +420,10 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   "src/app/api/ai/stream/route.ts": {
     filePath: "src/app/api/ai/stream/route.ts",
     authRequirement: "User Auth (Bearer) / Quota",
-    classification: "private/no-store",
-    hasCacheControl: true,
-    // RFC 9111: "no-cache, no-transform" permits storage w/ revalidation; it is NOT "no-store".
+    classification: "intentionally uncached",
+    hasCacheControl: false,
     directiveProvidesNoStore: false,
-    expectedHeaderSnippet: "no-cache, no-transform",
-    needsRemediation: true,
+    needsRemediation: false,
   },
   "src/app/api/auth/security-event/route.ts": {
     filePath: "src/app/api/auth/security-event/route.ts",
@@ -1180,15 +1177,6 @@ for (const searchPath of ["src/app/api/jobs/search/route.ts", "src/app/api/jobs/
   );
 }
 
-// Verify SSE stream does NOT conflate no-cache with no-store
-const streamEntry = BASELINE_CACHE_CATALOG["src/app/api/ai/stream/route.ts"];
-check(
-  "src/app/api/ai/stream/route.ts distinguishes no-cache, no-transform from private/no-store",
-  streamEntry.expectedHeaderSnippet === "no-cache, no-transform" &&
-    streamEntry.directiveProvidesNoStore === false &&
-    streamEntry.needsRemediation === true
-);
-
 // Verify top10 endpoints strictly require Bearer auth (never guest)
 for (const top10Path of ["src/app/api/jobs/top10/route.ts", "netlify/functions/jobs-top10.ts"]) {
   const entry = BASELINE_CACHE_CATALOG[top10Path];
@@ -1221,15 +1209,11 @@ function testNegativeControl(): boolean {
   const healthContent = fs.readFileSync("src/app/api/health/route.ts", "utf8");
   const detectedDrift = !healthContent.includes("public, max-age=999999");
 
-  const streamContent = fs.readFileSync("src/app/api/ai/stream/route.ts", "utf8");
-  const detectedSseNoStoreGap =
-    streamContent.includes("no-cache, no-transform") && !/\bno-store\b/i.test(streamContent);
-
-  return detectedUncataloged && detectedDrift && detectedSseNoStoreGap;
+  return detectedUncataloged && detectedDrift;
 }
 
 check(
-  "negative control: textual snapshot guard detects uncataloged routes, snippet drift, and missing no-store",
+  "negative control: textual snapshot guard detects uncataloged routes, and snippet drift",
   testNegativeControl()
 );
 

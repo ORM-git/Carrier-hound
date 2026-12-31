@@ -1,5 +1,9 @@
 # Streaming responses (INTERNAL)
 
+**Off since 31 Dec 2026.** `/api/ai/stream` and `/api/ai` answer 410 `FEATURE_NOT_AVAILABLE` to everyone
+(`src/lib/ai/notAvailable.ts`) and no flag turns them on. What follows describes the route as it was; only
+`src/lib/ai/upstreamStream.ts` and the engine option it names are still in the repo.
+
 Backend sheet rank 16 ("Streaming Responses"): AI answers were one-shot
 JSON only. This adds an SSE transport scaffold at
 `POST /api/ai/stream` without changing any existing behavior.

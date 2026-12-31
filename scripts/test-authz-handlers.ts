@@ -237,7 +237,8 @@ global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
 
 // Import Handlers after mock fetch is established
 import { handler as jobsProHandler } from "../netlify/functions/jobs-pro";
-import { handler as aiHandler } from "../netlify/functions/ai";
+// The /api/ai routes answer 410 to everyone since 31 Dec 2026; these cases hold the engine behind them.
+import { handleNetlifyAiRequest as aiHandler } from "../src/lib/ai/serviceHandler";
 import { handler as jobsTop10Handler } from "../netlify/functions/jobs-top10";
 import { handler as accountDeleteHandler } from "../netlify/functions/account-delete";
 

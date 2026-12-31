@@ -41,14 +41,13 @@ import {
   downloadAtsResumeDocx,
   downloadAtsResumeText,
 } from "@/lib/resume/tailor";
-import { extractResumeFactsWithGroq, getGroqApiKey } from "@/lib/ai/groq";
-import { getProAccessStatus } from "@/lib/billing/subscription";
 import Link from "next/link";
 
 export interface ResumeUploadAndConfirmProps {
   onProfileConfirmed?: (profile: CandidateProfile) => void;
   /** Called whenever the parse starts or stops, so the surface that owns the upload button can show a busy state. */
   onParsingChange?: (parsing: boolean) => void;
+  /** The plan changes nothing on this screen since the AI step was removed (31 Dec 2026); the callers still state it. */
   isPro?: boolean;
   selectedFile?: File | null;
   manualEntry?: boolean;
@@ -58,24 +57,10 @@ export interface ResumeUploadAndConfirmProps {
 export default function ResumeUploadAndConfirm({
   onProfileConfirmed,
   onParsingChange,
-  isPro,
   selectedFile = null,
   manualEntry = false,
   reviewOnly = false,
 }: ResumeUploadAndConfirmProps = {}) {
-  const [isProUser, setIsProUser] = useState<boolean | null>(
-    typeof isPro === "boolean" ? isPro : null
-  );
-
-  useEffect(() => {
-    if (typeof isPro === "boolean") {
-      setIsProUser(isPro);
-    } else {
-      getProAccessStatus()
-        .then((res) => setIsProUser(res.isDefinitive === false ? null : res.isPro))
-        .catch(() => setIsProUser(null));
-    }
-  }, [isPro]);
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [isParsing, setIsParsing] = useState(false);
@@ -142,11 +127,7 @@ export default function ResumeUploadAndConfirm({
       const parsed: ParsedResumeResult = parseResumeText(text);
       // Owner walk, 19 Dec: the scan above only knows the skills it has a word for, so a resume listing them under a
       // SKILLS heading lost the rest (five stored, seven listed). The document's own section is the authority.
-      let profileResult = unionSectionSkills(parsed.profile, text);
-      if (isProUser && getGroqApiKey()) {
-        // The model's answer replaces the scan's list rather than adding to it, so the section is put back on top.
-        profileResult = unionSectionSkills(await extractResumeFactsWithGroq(text, parsed.profile), text);
-      }
+      const profileResult = unionSectionSkills(parsed.profile, text);
       if (reviewOnly) parsedFileRef.current = file;
       // A parse that yields no skills is the one failure this screen cannot show by being empty: the box looks like a
       // field the reader has not filled in yet. Measured 22 Dec 2026 on two accounts, both times with a skills line
@@ -238,12 +219,7 @@ export default function ResumeUploadAndConfirm({
       // The same union as the file path above (row 536, 28 Dec 2026): the scan only knows the skills it has a word for,
       // and pasted text that lists them under a SKILLS heading lost the rest - five stored against seven listed, the
       // identical defect the file path has carried the fix for since 19 Dec. One screen, two doors, one rule.
-      let profileResult = unionSectionSkills(parsed.profile, pastedText);
-      if (isProUser && getGroqApiKey()) {
-        // The model's answer replaces the scan's list rather than adding to it, so the section is put back on top here
-        // too - the Pro door is the one least likely to be tested and the one a reader is most likely to be on.
-        profileResult = unionSectionSkills(await extractResumeFactsWithGroq(pastedText, parsed.profile), pastedText);
-      }
+      const profileResult = unionSectionSkills(parsed.profile, pastedText);
       setProfile(profileResult);
       setShowPasteBox(false);
     } catch (err: any) {
