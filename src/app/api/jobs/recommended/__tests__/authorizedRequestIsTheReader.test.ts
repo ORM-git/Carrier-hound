@@ -176,7 +176,11 @@ describe("the deploy has no service key", () => {
   });
 
   it.each(["recommended", "search"] as const)("%s: an absent key is logged as missing", async (route) => {
+    // Both names, because the check reads the alias too: with only the role key absent, a CI box that exports
+    // SUPABASE_SERVICE_KEY as blank reports that alias as present-but-empty instead, and this cell would then be
+    // asserting a different branch from the one its name describes.
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", undefined as any);
+    vi.stubEnv("SUPABASE_SERVICE_KEY", undefined as any);
     const lines = logged();
     const { body } = await ask(route, bearer);
     expect(body.entitlementUnknown).toBe(true);
