@@ -20,7 +20,12 @@ import {
   CATEGORY_FILL_DEFAULT_LIMIT,
   CATEGORY_FILL_IDS_PER_STATEMENT,
   CATEGORY_FILL_RUN_LIMIT,
+  CATEGORY_FILL_HEAD_ROWS,
   CATEGORY_FILL_PAGE,
+  CATEGORY_FILL_SLICES,
+  CATEGORY_FILL_SLICES_PER_FIRE,
+  CATEGORY_FILL_SLOT_MS,
+  categoryFillSlices,
   fillCategoriesForRun,
   fillMissingCategories,
   planCategoryFill,
@@ -231,6 +236,68 @@ async function run() {
     `limit 1 over [old, recent] classified ${queue.log.writtenIds.join(',') || 'nothing'}`
   );
 
+  // ---- 6d. What one request may READ, not what it may return (31 Dec 2026) -----------------------------
+  //
+  // Production: the repair read was still running at 119 s and 141 s, and one was given up on after about 175 s. The
+  // queue had thinned out, so a 1,000-row page never filled and the walk went to the end of the table. `limit` was
+  // right the whole time, so a cell on the limit passes. These count the rows each request walks: `makeTable` below
+  // applies the filters, and charges a request for every row in the range its created_at or id bounds cut.
+  const TABLE_ROWS = 40_000;
+  const START = Date.UTC(2026, 8, 1);
+  const uuidAt = (i: number) => `${((i * 2654435761) % 2 ** 32).toString(16).padStart(8, '0')}-0000-4000-8000-${i.toString(16).padStart(12, '0')}`;
+  const sparse = (unclassified: Set<number>) =>
+    Array.from({ length: TABLE_ROWS }, (_, i) => ({
+      id: uuidAt(i),
+      title: 'Data Analyst',
+      created_at: new Date(START + i * 1000).toISOString(),
+      category: unclassified.has(i) ? null : 'data',
+      category_source: unclassified.has(i) ? null : 'rules',
+    }));
+  // Slices are even only in expectation, so the bound is the head, or twice an average slice, whichever is larger.
+  const READ_BOUND = Math.max(CATEGORY_FILL_HEAD_ROWS, (2 * TABLE_ROWS) / CATEGORY_FILL_SLICES);
+
+  const thin = makeTable(sparse(new Set([TABLE_ROWS - 1, 7])));
+  await fillMissingCategories(thin.client, { now: 0 });
+  check(
+    'a nearly empty queue does not make any one request walk the table',
+    Math.max(...thin.walked) <= READ_BOUND,
+    { longest: Math.max(...thin.walked), bound: READ_BOUND, table: TABLE_ROWS }
+  );
+  check('and the newest unclassified row is still filled on that fire', thin.written.has(uuidAt(TABLE_ROWS - 1)), [...thin.written]);
+
+  // The bound must not be bought by never looking at old rows. Every row has to be reached within one rotation.
+  const oldRows = [0, 7, 1234, 19_999, 30_000];
+  const rotated = makeTable(sparse(new Set(oldRows)));
+  const cycle = CATEGORY_FILL_SLICES / CATEGORY_FILL_SLICES_PER_FIRE;
+  for (let fire = 0; fire < cycle; fire++) await fillMissingCategories(rotated.client, { now: Date.UTC(2026, 11, 31) + fire * CATEGORY_FILL_SLOT_MS });
+  check('every old unclassified row is filled within one rotation', oldRows.every((i) => rotated.written.has(uuidAt(i))), rotated.written.size);
+  check('and a row that was already classified is never written', rotated.written.size === oldRows.length, rotated.written.size);
+  const allSlices = Array.from({ length: cycle }, (_, f) => categoryFillSlices(f * CATEGORY_FILL_SLOT_MS)).flat();
+  check(
+    'the slices of one rotation meet end to end, from the first id to the last',
+    allSlices.length === CATEGORY_FILL_SLICES &&
+      allSlices[0].from.startsWith('00000000-') &&
+      allSlices.every((slice, i) => slice.to === (allSlices[i + 1]?.from ?? null)),
+    allSlices.length
+  );
+
+  // A row that sits in both the newest rows and this fire's slices is one row.
+  const both = makeTable(sparse(new Set(Array.from({ length: 900 }, (_, i) => TABLE_ROWS - 1 - i))));
+  const bothOut = await fillMissingCategories(both.client, { now: 0 });
+  check('a row read by the head and by a slice is counted once', bothOut.scanned === 900 && bothOut.filled === 900, bothOut.scanned);
+
+  // A slice that fails is reported, and does not cost the fire the rows it already read.
+  const broken = makeTable(sparse(new Set([TABLE_ROWS - 1])), { failIdReads: true });
+  let brokenError = '';
+  await fillMissingCategories(broken.client, { now: 0 }).catch((err) => (brokenError = String(err.message)));
+  check('a failed slice is still an error', brokenError.startsWith('category fill read failed: '), brokenError);
+  check('but the newest rows were written first', broken.written.has(uuidAt(TABLE_ROWS - 1)), [...broken.written]);
+
+  // Page two has to start at the cursor. Stated only inside an `or`, the cursor is a filter and not a position.
+  const paged = makeTable(sparse(new Set(Array.from({ length: 3000 }, (_, i) => i))));
+  await fillCategoriesForRun(paged.client, { since: new Date(START).toISOString(), limit: 3000 });
+  check('a later page starts at the cursor, not back at the top', Math.max(...paged.walked) <= CATEGORY_FILL_PAGE + 1, paged.walked);
+
   // ---- 7. The Python workflow runs it, in the same run ------------------------------------------------
   //
   // The script is only half of it: if no step calls it, the rows are exactly as unclassified as they are today. This
@@ -314,6 +381,80 @@ async function run() {
   if (failed > 0) process.exit(1);
 }
 
+/**
+ * A `jobs` table that charges each read for the rows it walks.
+ *
+ * Plain bounds on `created_at` or `id` cut the range, as the two indexes production has can. Everything else - the
+ * `or`, `is_active`, the title - is tested row by row inside that range, until the page is full. That is the plan
+ * Postgres 16 gave for these statements on 900,000 rows.
+ */
+function makeTable(
+  source: Array<{ id: string; title: string; created_at: string; category: string | null; category_source: string | null }>,
+  opts: { failIdReads?: boolean } = {}
+) {
+  const table = source.map((row) => ({ ...row }));
+  const walked: number[] = [];
+  const written = new Set<string>();
+  const unclassified = (row: any) => row.category === null || row.category_source === null;
+  const from = () => {
+    const bounds: Array<(row: any) => boolean> = [];
+    const filters: Array<(row: any) => boolean> = [];
+    let order: [string, boolean] | null = null;
+    let patch: any = null;
+    let ids: string[] = [];
+    const read = (skip: number, take: number) => {
+      const [col, ascending] = order!;
+      if (opts.failIdReads && col === 'id') return Promise.resolve({ data: null, error: { message: 'upstream request timeout' } });
+      const range = table.filter((row) => bounds.every((b) => b(row)));
+      range.sort((a: any, b: any) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : a.id < b.id ? -1 : 1) * (ascending ? 1 : -1));
+      const out: any[] = [];
+      let n = 0;
+      for (const row of range) {
+        if (out.length === skip + take) break;
+        n++;
+        if (filters.every((f) => f(row))) out.push(row);
+      }
+      walked.push(n);
+      return Promise.resolve({ data: out.slice(skip).map((row) => ({ ...row })), error: null });
+    };
+    const q: any = {
+      select: () => {
+        if (!patch) return q;
+        const hit = table.filter((row) => ids.includes(row.id) && unclassified(row));
+        for (const row of hit) {
+          Object.assign(row, patch);
+          written.add(row.id);
+        }
+        return Promise.resolve({ data: hit.map((row) => ({ id: row.id })), error: null });
+      },
+      update: (payload: any) => ((patch = payload), q),
+      in: (_col: string, list: string[]) => ((ids = list), q),
+      or: (expr: string) => {
+        if (expr === 'category.is.null,category_source.is.null') filters.push(unclassified);
+        else {
+          const m = expr.match(/^created_at\.(lt|gt)\.([^,]+),and\(created_at\.eq\.[^,]+,id\.(?:lt|gt)\.([^)]+)\)$/);
+          if (!m) throw new Error(`makeTable cannot read or=(${expr})`);
+          const [, op, at, id] = m;
+          filters.push((row) =>
+            op === 'lt' ? row.created_at < at || (row.created_at === at && row.id < id) : row.created_at > at || (row.created_at === at && row.id > id)
+          );
+        }
+        return q;
+      },
+      eq: () => q,
+      not: () => q,
+      gte: (col: string, v: string) => (bounds.push((row) => row[col] >= v), q),
+      lte: (col: string, v: string) => (bounds.push((row) => row[col] <= v), q),
+      lt: (col: string, v: string) => (bounds.push((row) => row[col] < v), q),
+      order: (col: string, o?: { ascending?: boolean }) => ((order ??= [col, o?.ascending !== false]), q),
+      limit: (n: number) => read(0, n),
+      range: (a: number, b: number) => read(a, b - a + 1),
+    };
+    return q;
+  };
+  return { client: { from }, walked, written };
+}
+
 function makeFakeClient(
   rows: Array<{ id: string; title: string | null; created_at?: string }>,
   opts: { updatedRows?: number } = {}
@@ -369,7 +510,14 @@ function makeFakeClient(
           log.gte = [col, value];
           return q;
         },
+        lte: () => q,
         in: () => q,
+        // The one read that asks for a range is "which instant is the Nth newest row". These tables hold fewer rows
+        // than that, so the answer is no row, as PostgREST answers it: 200 and an empty list.
+        range: (from: number) => {
+          log.order = null;
+          return Promise.resolve({ data: rows.slice(from, from + 1).map((r) => ({ created_at: r.created_at })), error: null });
+        },
         order: (col: string, orderOpts?: { ascending?: boolean }) => {
           // The FIRST order is the primary key; `id` is only the tie-breaker. Recording the last one made the fake
           // sort by id and hid the newest-first property the ordering cell exists for.
