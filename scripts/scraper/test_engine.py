@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import pytest
 
 from scripts.scraper import engine as engine_module
 from scripts.scraper.engine import (
@@ -26,6 +27,7 @@ from scripts.scraper.engine import (
     partition_set_diff,
     values_equal,
 )
+from scripts.scraper import enrichment as enrichment_module
 from scripts.scraper.enrichment import (
     assign_company_category,
     assign_role_category,
@@ -1490,3 +1492,39 @@ class StatementTimeoutRetryTests(unittest.TestCase):
         self.assertEqual(attempts.count("id-stripe-0"), 1, "only 57014 is retried")
         self.assertEqual(len(result["tolerated_write_errors"]), 1)
         self.assertEqual(result["statement_timeout_retries"], 0)
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        # A US state code after a city that also names a US town.
+        ("Cambridge, MA", "US"),
+        ("London, KY", "US"),
+        ("Manchester, NH (Hybrid)", "US"),
+        ("Vancouver, WA", "US"),
+        ("Waterloo, IA", "US"),
+        ("Dublin, OH", "US"),
+        ("Dublin, CA", "US"),
+        ("Paris, TX", "US"),
+        ("Berlin, CT", "US"),
+        ("Melbourne, FL 32901", "US"),
+        # The code is the city's own country, or could be: unchanged.
+        ("Berlin, DE", "DE"),
+        ("Vancouver, CA", "CA"),
+        ("London, CA", "GB"),
+        # Not a state code at all: unchanged.
+        ("Cambridge, UK", "GB"),
+        ("Vancouver, BC", "CA"),
+        ("London, or remote", "GB"),
+        ("PARIS, LA DEFENSE", "FR"),
+        # Another place in the text still decides.
+        ("Cambridge, MA; Bengaluru", "IN"),
+        # Hyderabad has a namesake in Pakistan; an Indian state code is not Tennessee.
+        ("Hyderabad, Pakistan", None),
+        ("Hyderabad, Sindh, Pakistan", None),
+        ("Hyderabad, India", "IN"),
+        ("Chennai, TN", "IN"),
+    ],
+)
+def test_country_of_a_city_that_shares_its_name(location, expected):
+    assert enrichment_module.detect_country_code(location) == expected
