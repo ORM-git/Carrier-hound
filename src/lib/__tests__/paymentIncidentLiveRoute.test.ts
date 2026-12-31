@@ -145,7 +145,7 @@ describe("live webhook route: record-only provider incidents", () => {
     expect(db.rpc).not.toHaveBeenCalled();
     expect(db.ops.filter((o) => !["webhook_events", "payment_orders"].includes(o.table))).toEqual([]);
     expect(db.ops.filter((o) => o.op !== "select")).toEqual([
-      { table: "webhook_events", op: "insert", row: { event_id: "evt_live_fail_1", provider: "razorpay", event_type: "payment.failed" } },
+      { table: "webhook_events", op: "insert", row: { event_id: "evt_live_fail_1", provider: "razorpay", event_type: "payment.failed", entity_id: "pay_LIVE1", order_id: "order_live_1", payment_id: "pay_LIVE1", subscription_id: null, amount_paise: 49900, status: "failed" } },
     ]);
     // The claim row is the receipt: it is taken before the incident is recorded and is not released on success.
     expect(db.webhookEvents.size).toBe(1);

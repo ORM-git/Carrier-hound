@@ -71,7 +71,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | `ingest_runs` | Job-ingestion run state. |
 | `canonical_dedupe_hash_backfill_progress` | Dedupe-hash backfill cursor and counters (no user data). Service-role read only (20261121a, NOT APPLIED). |
 | `failed_events` | Webhook/event replay queue. Replayed/dead rows purged after 90 days. |
-| `webhook_events` | Provider webhook receipts (event ids, no payload PII). 90-day retention. |
+| `webhook_events` | Provider webhook receipts (event type, ids, amount, status; no payload PII). 90-day retention. |
 | `rate_limits` | Rate-limit buckets keyed by route/ip hash. |
 | `ai_usage_quotas` / `plan_usage_events` / `ai_concurrency_leases` / `ai_global_budget_daily` | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
 | `web_vitals` | Anonymous performance telemetry (no identifiers by design). |
