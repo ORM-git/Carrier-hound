@@ -35,7 +35,6 @@ import { resumeUploadCompleted, resumeUploadFailed, resumeUploadStarted } from "
 import { phCapture } from "@/lib/analytics/posthog";
 import {
   getCandidateProfile,
-  saveCandidateProfileLocally,
   saveCandidateProfileToSupabase,
 } from "@/lib/resume/storage";
 import {
@@ -420,7 +419,6 @@ export default function ResumeUploadAndConfirm({
         confirmedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      saveCandidateProfileLocally(confirmedProfile);
       await saveCandidateProfileToSupabase(confirmedProfile);
       setProfile(confirmedProfile);
       setInitialProfileStr(JSON.stringify(confirmedProfile));

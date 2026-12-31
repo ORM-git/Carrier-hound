@@ -309,7 +309,7 @@ export function saveCandidateProfileLocally(
 }
 
 /**
- * Saves confirmed candidate profile to both local storage and Supabase
+ * Saves the confirmed candidate profile on the server, then in local storage.
  */
 export async function saveConfirmedCandidateProfile(profile: CandidateProfile): Promise<void> {
   const updatedProfile: CandidateProfile = {
@@ -325,8 +325,6 @@ export async function saveConfirmedCandidateProfile(profile: CandidateProfile): 
   const { data: { session } } = await supabase.auth.getSession();
   const user = session?.user || (await supabase.auth.getUser()).data.user;
 
-  saveCandidateProfileLocally(updatedProfile, true, user?.id);
-
   // A save with no session used to fall through this whole block and resolve as if it had written the row: the
   // profile was in localStorage only, the page looked empty on the next load, and nothing said why. A save that
   // cannot reach the server is a failure, not a no-op.
@@ -336,66 +334,43 @@ export async function saveConfirmedCandidateProfile(profile: CandidateProfile): 
     );
   }
 
-  {
-    const payload: any = {
-      user_id: user.id,
-      name: updatedProfile.name,
-      email: updatedProfile.email || user.email,
-      phone: updatedProfile.phone,
-      headline: updatedProfile.headline,
-      summary: updatedProfile.summary,
-      skills: updatedProfile.skills,
-      experience_json: updatedProfile.experience,
-      // Cleaned the way the parse cleans it (divergence cell, 20 Dec): a placeholder degree, a free-text year and an
-      // over-long list were stored here exactly as given, while the onboarding parse stored the cleaned shape.
-      education_json: educationForStorage(updatedProfile.education),
-      certifications: updatedProfile.certifications,
-      raw_resume_text: updatedProfile.rawText,
-      confirmed_at: updatedProfile.confirmedAt,
-      updated_at: updatedProfile.updatedAt,
-    };
+  // One door for every save (31 Dec 2026): the server route, which checks the plan. This used to write the table straight
+  // from the browser, so nothing on the way could tell a Free account from a paid one.
+  const payload: Record<string, unknown> = {
+    name: updatedProfile.name,
+    email: updatedProfile.email || user.email,
+    phone: updatedProfile.phone,
+    headline: updatedProfile.headline,
+    summary: updatedProfile.summary,
+    skills: updatedProfile.skills,
+    experience_json: updatedProfile.experience,
+    // Cleaned the way the parse cleans it (divergence cell, 20 Dec): a placeholder degree, a free-text year and an
+    // over-long list were stored here exactly as given, while the onboarding parse stored the cleaned shape.
+    education_json: educationForStorage(updatedProfile.education),
+    certifications: updatedProfile.certifications,
+    raw_resume_text: updatedProfile.rawText,
+    confirmed_at: updatedProfile.confirmedAt,
+    updated_at: updatedProfile.updatedAt,
+  };
 
-    // The write door (row 34, 20 Dec): whatever the client holds is stored here, and the profile page then shows it
-    // and the ranker scores it. A resume with no place in it had "Python, SQL" stored this way. Only a value that
-    // names a place is written; the parse path already checks, this closes the door a client object can carry past it.
-    const cleanedLocation = placeName(updatedProfile.location);
-    if (cleanedLocation) {
-      payload.location = cleanedLocation;
-    }
+  // The write door (row 34, 20 Dec): whatever the client holds is stored here, and the profile page then shows it
+  // and the ranker scores it. A resume with no place in it had "Python, SQL" stored this way. Only a value that
+  // names a place is written; the parse path already checks, this closes the door a client object can carry past it.
+  const cleanedLocation = placeName(updatedProfile.location);
+  if (cleanedLocation) payload.location = cleanedLocation;
 
-    let { error } = await supabase.from("candidate_profiles").upsert(payload);
-
-    // If live table doesn't have location column yet, retry without location
-    if (error && (error.message?.includes("location") || error.code === "42703")) {
-      delete payload.location;
-      const retry = await supabase.from("candidate_profiles").upsert(payload);
-      error = retry.error;
-    }
-
-    if (error) {
-      log.error("Failed to sync candidate profile to Supabase:", { error: error });
-      // Owner report 11 Dec: the browser write failed for a signed-in user and the only trace was this
-      // log line, so the page went back to its empty state with the file already in storage and no error
-      // on screen. Retry once through the server route, which writes with the service role from the
-      // verified session: a policy or column the deployed schema does not carry can no longer swallow the
-      // save, and when the route also fails its message is the one the user is shown.
-      const serverError = await saveCandidateProfileViaServer(
-        payload,
-        session?.access_token
-      );
-      if (serverError) {
-        throw new Error(serverError);
-      }
-    }
+  const serverError = await saveCandidateProfileViaServer(payload, session?.access_token);
+  if (serverError) {
+    log.error("Candidate profile not saved", { error: serverError });
+    throw new Error(serverError);
   }
+  // Only after the server took it: a refused or failed save must not show on the page as saved.
+  saveCandidateProfileLocally(updatedProfile, true, user.id);
 }
 
 /**
- * Server-side fallback for the confirmed-profile write.
- *
- * The browser upsert runs under the caller's own JWT and RLS. When that fails, this posts the same row to
- * /api/resume/profile, which re-reads the session server-side and writes with the service role. Returns null
- * on success, or the message to show the user on failure.
+ * Posts the confirmed profile to /api/resume/profile, which reads the session and the plan server-side and writes with
+ * the service role. Returns null on success, or the message to show the user.
  */
 async function saveCandidateProfileViaServer(
   payload: Record<string, unknown>,

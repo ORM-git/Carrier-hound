@@ -32,6 +32,8 @@ vi.mock("@/lib/auth/onboarding", () => ({
   checkAccountOnboardingCompleted: async () => completed,
   markAccountOnboardingCompleted: vi.fn(async () => undefined),
 }));
+// A request of its own after the save; finishSyncWiring.test.tsx covers it. The counts here are of the preference save.
+vi.mock("@/lib/onboarding/commitResumeFacts", () => ({ commitParsedResumeFacts: async () => true }));
 vi.mock("@/lib/auth/session", async (orig) => ({
   ...(await orig<typeof import("@/lib/auth/session")>()),
   getAuthUser: async () => ({ id: USER_ID, email: "fixture@example.com" }),

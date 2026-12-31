@@ -4,7 +4,8 @@ import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getOwnedPlan } from "@/lib/billing/ownedPlan";
 import { createClient } from "@/lib/supabase/client";
-import { checkAccountOnboardingCompleted, markAccountOnboardingCompleted, syncParsedResumeFactsAtCommit } from "@/lib/auth/onboarding";
+import { commitParsedResumeFacts } from "@/lib/onboarding/commitResumeFacts";
+import { checkAccountOnboardingCompleted, markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 import {
   getValidReturnUrl,
   getAuthUser,
@@ -492,16 +493,17 @@ function OnboardingPageInner() {
       // Door two (20 Dec): a resume replaced on this step is written to onboarding_resume_profiles and nowhere else, so
       // /profile kept serving the PREVIOUS resume's skills after the reader had replaced the file. Finish is the commit
       // point - the reader has just seen these facts - so the confirmed facts are brought up to date here, and only
-      // when the parse is strictly newer than the row (the three limits live in syncParsedResumeFactsAtCommit).
+      // when the parse is strictly newer than the row (the three limits live in syncParsedResumeFactsAtCommit,
+      // which the server runs: the browser may not write that table).
       // Bounded like the save above and never fatal: a failure is logged and the reader still moves on.
       try {
         const synced = await awaitWithBound(
-          syncParsedResumeFactsAtCommit(createClient(), userId),
+          commitParsedResumeFacts(),
           FINISH_SAVE_BOUND_MS,
           "resume facts sync timed out"
         );
-        if (synced === "skipped-write-failed") {
-          console.warn("[onboarding] parsed resume facts not synced at commit", synced);
+        if (!synced) {
+          console.warn("[onboarding] parsed resume facts not synced at commit");
           phCapture("onboarding_facts_sync_failed");
         }
       } catch (err) {

@@ -207,6 +207,34 @@ export async function DELETE(req: Request) {
   return json({ deleted: true, document: Boolean(storagePath) });
 }
 
+/**
+ * The end of setup: copies the facts this server read from the reader's own file to their profile. The browser did this
+ * itself until 31 Dec 2026; it no longer has the right to write candidate_profiles (20261231c). The request carries no
+ * profile data: the only input is the session.
+ */
+export async function PATCH(req: Request) {
+  let cfEnv: Record<string, any> | undefined;
+  try {
+    const ctx = getRequestContext();
+    if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
+  } catch {}
+
+  const authHeader = req.headers.get("authorization") || "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return json({ error: "Unauthorized: Missing authentication token" }, 401);
+  }
+  try {
+    const supabaseAdmin: any = getSupabaseAdminClient(cfEnv);
+    const { data, error } = await supabaseAdmin.auth.getUser(authHeader.slice(7).trim());
+    if (error || !data?.user) return json({ error: "Unauthorized: Invalid session" }, 401);
+    const result = await syncParsedResumeFactsAtCommit(supabaseAdmin, data.user.id);
+    return json({ result }, result === "skipped-write-failed" ? 500 : 200);
+  } catch (err: any) {
+    log.error("Resume facts sync at the end of setup failed", { error: err?.message });
+    return json({ error: "Service unavailable" }, 503);
+  }
+}
+
 export async function POST(req: Request) {
   let cfEnv: Record<string, any> | undefined;
   let waitUntil: ((p: Promise<unknown>) => void) | undefined;

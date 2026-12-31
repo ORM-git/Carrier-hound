@@ -12,7 +12,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const sync = vi.fn(async (_client?: unknown, _userId?: string) => "updated" as const);
+const sync = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 200 }));
 const hardNavigate = vi.fn();
 const routerReplace = vi.fn();
 const phCapture = vi.fn();
@@ -20,7 +20,6 @@ const phCapture = vi.fn();
 vi.mock("@/lib/auth/onboarding", () => ({
   checkAccountOnboardingCompleted: vi.fn(async () => false),
   markAccountOnboardingCompleted: vi.fn(async () => undefined),
-  syncParsedResumeFactsAtCommit: (client: unknown, userId: string) => sync(client, userId),
 }));
 vi.mock("@/lib/auth/session", () => ({
   getValidReturnUrl: (_value: string | null, fallback: string) => fallback,
@@ -62,7 +61,8 @@ beforeEach(() => {
   sync.mockClear();
   hardNavigate.mockClear();
   phCapture.mockClear();
-  sync.mockImplementation(async () => "updated" as const);
+  sync.mockImplementation(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (init?.method === "PATCH" ? sync(url, init) : new Response(JSON.stringify({ ok: true, preferences: { onboardingCompleted: true } }))));
   localStorage.clear();
 });
 afterEach(cleanup);
@@ -71,7 +71,15 @@ describe("row 200: the onboarding Finish actually syncs the parsed resume facts"
   it("Finish calls the commit-point sync for this reader", async () => {
     await driveToFinish();
     await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
-    expect(sync.mock.calls[0][1]).toBe("u-1");
+    // The server does the write, for the session it reads itself; the page sends no profile data.
+    expect(sync.mock.calls[0]).toEqual(["/api/onboarding/resume", { method: "PATCH", headers: { Authorization: "Bearer t" } }]);
+  });
+
+  it("a server that could not write is recorded, and the reader still moves on", async () => {
+    sync.mockImplementation(async () => new Response("{}", { status: 500 }));
+    await driveToFinish();
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalled());
+    expect(phCapture).toHaveBeenCalledWith("onboarding_facts_sync_failed", undefined);
   });
 
   it("a sync that throws does not strand the reader: Finish still leaves the page", async () => {

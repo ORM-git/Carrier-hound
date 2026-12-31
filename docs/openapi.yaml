@@ -938,13 +938,26 @@ paths:
         "401": { description: Unauthorized }
         "500": { description: "Delete failed. Body: error, code (RESUME_READ_FAILED | RESUME_DOCUMENT_DELETE_FAILED | RESUME_UPLOAD_ROW_DELETE_FAILED | RESUME_PARSE_DELETE_FAILED)" }
         "503": { description: Service unavailable }
+    patch:
+      tags: [account]
+      summary: Copy the parsed resume facts to the caller's profile at the end of setup
+      description: >-
+        Takes no profile data. The session comes from the Bearer token, and the facts are the ones this server read
+        from the caller's own uploaded resume. They are copied only when the parse is newer than the confirmed
+        profile. Responses are private, no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "Body: result (updated | skipped-newer-confirmed | skipped-no-parse)" }
+        "401": { description: Unauthorized }
+        "500": { description: The profile row could not be written }
+        "503": { description: Service unavailable }
   /api/resume/profile:
     post:
       tags: [account]
       summary: Write the caller's confirmed resume profile with the service role
       description: >-
-        The write path of last resort for a confirmed profile. Re-reads the session from the Bearer token, so the
-        row owner is always the verified user and never a client-supplied id, then writes with the service role,
+        The only write path for a confirmed profile. Re-reads the session from the Bearer token, refuses an account
+        with no plan before anything is written, and keeps the row owner as the verified user and never a client-supplied id, then writes with the service role,
         so a policy or a column the deployed schema does not carry cannot turn a save into silence. Only the
         columns the profile owns are written (allowlisted; a body field outside that list is ignored). A deployed
         schema without the location column drops it and retries once. Responses are private, no-store.
@@ -953,7 +966,9 @@ paths:
         "200": { description: Profile written }
         "400": { description: Missing profile payload }
         "401": { description: Missing, invalid or expired session }
+        "403": { description: "The account has no plan. Body: error, code (PRO_REQUIRED)" }
         "500": { description: The row could not be written; the message is shown to the user }
+        "503": { description: "The plan could not be read. Body: error, code (PLAN_CHECK_UNAVAILABLE)" }
   /api/radar:
     get:
       tags: [public]

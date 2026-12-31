@@ -20,7 +20,7 @@ export interface MobileProfileSourcesProps {
 }
 
 /** Where a Free account goes from the two saves on this page: the plans, with this page as the way back after payment. */
-const PRICING_FROM_PROFILE = `/pricing?next=${encodeURIComponent("/profile")}`;
+export const PRICING_FROM_PROFILE = `/pricing?next=${encodeURIComponent("/profile")}`;
 
 /** Phone-only source cards. Desktop profile editing is retained; no LinkedIn scraping. */
 export default function MobileProfileSources({ email, initialLinkedinUrl = "", candidate, isPro, onProfileConfirmed }: MobileProfileSourcesProps) {
