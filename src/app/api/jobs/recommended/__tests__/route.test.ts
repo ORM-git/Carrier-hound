@@ -7461,7 +7461,16 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     const cursorEntry = [...store.keys()].find((k) => decodeURIComponent(k).includes("feedpool"));
     expect(cursorEntry, `the cold cursor request filled a pool entry; wrote: ${[...store.keys()].join(" | ")}`).toBeTruthy();
     const cursorIds: string[] = JSON.parse(await (await store.get(cursorEntry!)!).text()).map((r: any) => r.id);
-    expect(cursorIds).toEqual(pageOneIds);
+    // Diagnostic (31 Dec 2026): this cell passes when it runs alone and reds only in the full file, so the failure has
+    // to name which two entries it compared and which row differs. The assertion itself is unchanged - the message is
+    // the instrument, not a looser check.
+    const onlyInCursor = cursorIds.filter((id) => !pageOneIds.includes(id));
+    const onlyInPage = pageOneIds.filter((id) => !cursorIds.includes(id));
+    const poolDiagnostic =
+      `pool key ${decodeURIComponent(cursorEntry!)}; page-1 key ${decodeURIComponent(pageOneEntry!)}; `
+      + `rows page-1 ${pageOneIds.length} then cursor ${cursorIds.length}; `
+      + `only in the cursor entry ${JSON.stringify(onlyInCursor)}; only in the page-1 entry ${JSON.stringify(onlyInPage)}`;
+    expect(cursorIds, poolDiagnostic).toEqual(pageOneIds);
   }, 30000);
 
   // Owner, 15 Dec: the first page is the mobile bounce. Measured live on 1d8a8a5dc, the same request with the
