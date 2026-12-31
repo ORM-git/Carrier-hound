@@ -14,7 +14,8 @@ import { appendServerTiming, serverTimingHeaders, startTiming } from "@/lib/obse
  * aggregate (public.radar_aggregate_cache, rebuilt every 15 minutes), which already counts active jobs per
  * country: one cheap read, no scan of jobs.
  *
- * "XX" is the ingest sentinel for "no country" and is never offered as a country. A code with no jobs is not
+ * "XX" is the remote-anywhere sentinel (owner rule, 9 Dec; countries.ts COUNTRY_REMOTE_ANYWHERE_CODE), not "no country"
+ * - a NULL code is "no country". It is never offered as a country because it is not one. A code with no jobs is not
  * offered either. When the cache is cold the route answers the static list with no counts, so the filter keeps
  * working exactly as it did before rather than going empty.
  */

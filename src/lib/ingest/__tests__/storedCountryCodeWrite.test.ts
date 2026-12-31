@@ -6,6 +6,7 @@ import {
   updateExistingJobs,
 } from "../../../../scripts/ingest";
 import { isAbsentCountryCode, keepStoredCountryCode } from "../../../../scripts/utils/storedCountryCode";
+import { cleanText, detectCountryCode } from "../../../../scripts/utils/sanitizer";
 
 /**
  * An absent country code must not destroy a stored one (owner, 29 Dec 2026).
@@ -24,12 +25,18 @@ const CASES: Case[] = [
   { name: "stored code, incoming different code: replaced", stored: "US", incoming: "GB", expected: "GB" },
   { name: "stored NULL, incoming code: filled", stored: null, incoming: "IN", expected: "IN" },
   { name: "stored NULL, incoming NULL: stays NULL", stored: null, incoming: null, expected: null },
+  // The amendment (29 Dec 2026): XX never replaces a stored real code.
+  { name: "stored IN, incoming XX: kept", stored: "IN", incoming: "XX", expected: "IN" },
+  { name: "stored DE, incoming XX: kept", stored: "DE", incoming: "XX", expected: "DE" },
+  { name: "stored NULL, incoming XX: filled", stored: null, incoming: "XX", expected: "XX" },
+  { name: "stored XX, incoming real code: replaced", stored: "XX", incoming: "DE", expected: "DE" },
+  { name: "stored XX, incoming XX: stays XX", stored: "XX", incoming: "XX", expected: "XX" },
 ];
 
 describe("the rule", () => {
   it("treats NULL, undefined, empty and whitespace as absent, and nothing else", () => {
     for (const v of [null, undefined, "", " ", "\t\n"]) expect(isAbsentCountryCode(v)).toBe(true);
-    for (const v of ["US", "XX", " in "]) expect(isAbsentCountryCode(v)).toBe(false);
+    for (const v of ["US", "XX", " in "]) expect(isAbsentCountryCode(v)).toBe(false); // XX is a code, not an absence
   });
 
   it.each(CASES)("$name", ({ stored, incoming, expected }) => {
@@ -69,6 +76,29 @@ describe("the change plan (what decides whether either write runs)", () => {
     expect(p.toUpdate[0].item.title).toBe("Senior Backend Engineer");
     expect(p.toUpdate[0].item.country_code).toBe("US");
     expect(p.toUpdate[0].changedColumns).toEqual(["title"]);
+  });
+
+  // What the resolver really returns, not an assumed code. Since 29 Dec a board that sends no location ('Unspecified', as
+  // keka.ts builds it) resolves to null, which the original rule keeps. XX still arrives for a label that names no one
+  // place, and that is the write the amendment stops.
+  it.each([
+    ["no location", "", null],
+    ["Multiple Locations", "Multiple Locations", "XX"],
+    ["Location TBD", "Location TBD", "XX"],
+  ])("a repaired code survives a re-fetch whose board sends %s, and causes no write", (_label, sent, resolved) => {
+    const location = cleanText(sent || "Unspecified");
+    const incoming = detectCountryCode(location);
+    expect(incoming).toBe(resolved);
+    for (const repaired of ["IN", "DE"]) {
+      const p = planExistingWrites(
+        [{ title: "Backend Engineer", location, country_code: incoming, source_job_id: "s1" }],
+        [{ source_job_id: "s1" } as any],
+        [{ id: "job-1", source: "keka", row: { ...LIVE, title: "Backend Engineer", location, country_code: repaired } }],
+        ["title", "location", "country_code", "is_active", "status"]
+      );
+      expect(p.toUpdate, `stored ${repaired}`).toEqual([]);
+      expect(p.unchanged.length).toBe(1);
+    }
   });
 
   it("a different code is a change and is written", () => {
