@@ -20,7 +20,6 @@ const BANNERS: Array<{ file: string; marker: string }> = [
   { file: "src/app/login/page.tsx", marker: 'data-testid="auth-error-banner"' },
   { file: "src/app/signup/page.tsx", marker: 'data-testid="auth-error-banner"' },
   { file: "src/components/jobs/JobDetailView.tsx", marker: 'data-testid="pro-unlock-error-banner"' },
-  { file: "src/components/dashboard/WhyMatchPanel.tsx", marker: 'data-testid="ai-error-fallback-message"' },
   { file: "src/components/JobRadarGlobe.tsx", marker: 'data-testid="radar-pro-unlock-error-banner"' },
   { file: "src/components/resume/ResumeUploadAndConfirm.tsx", marker: "{parseError && (" },
   { file: "src/app/onboarding/page.tsx", marker: "{processingError && (" },

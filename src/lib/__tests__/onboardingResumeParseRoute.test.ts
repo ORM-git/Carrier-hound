@@ -131,20 +131,18 @@ describe("POST /api/onboarding/resume parses the upload for ranking", () => {
     expect(JSON.stringify(row)).not.toMatch(/Priya|linkedin\.com|rawText/);
   });
 
-  it("goes through the existing AI pipeline with the user's token and IP, and uses its result on 200", async () => {
+  it("asks no AI provider, whatever the plan: the profile is the parser's own", async () => {
+    // 31 Dec 2026 (owner): no AI. The engine here would answer 200 with a skill that the document does not have.
     state.executeAiCore = vi.fn(async () => ({
       statusCode: 200,
-      body: { success: true, result: { skills: ["React", "Storybook"], experience: [{ role: "Frontend Engineer", startDate: "Jan 2020", endDate: "Present" }] } },
+      body: { success: true, result: { skills: ["React", "Not In The File"], experience: [{ role: "Frontend Engineer", startDate: "Jan 2020", endDate: "Present" }] } },
     }));
     const res = await POST(uploadRequest(fixture("resume.docx"), "cv.docx", RESUME_MIME.docx));
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body.parse).toMatchObject({ status: "parsed", source: "ai" });
-    const [ip, auth, payload] = state.executeAiCore.mock.calls[0];
-    expect(ip).toBe("203.0.113.9");
-    expect(auth).toBe("Bearer good");
-    expect(payload).toMatchObject({ operation: "resume_extraction" });
-    expect(state.admin.tables.onboarding_resume_profiles.get(USER_ID).profile.skills).toContain("Storybook");
+    expect(state.executeAiCore).not.toHaveBeenCalled();
+    expect(body.parse).toMatchObject({ status: "parsed", source: "rules" });
+    expect(state.admin.tables.onboarding_resume_profiles.get(USER_ID).profile.skills).not.toContain("Not In The File");
   });
 
   it("rejects a DOCX zip bomb (declared 200 bytes, inflates to 60 MB) with 400 and stores nothing", async () => {

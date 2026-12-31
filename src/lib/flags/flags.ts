@@ -160,10 +160,6 @@ export const FLAGS: readonly FlagDefinition[] = [
   { envVar: "SEARCH_SPONSORSHIP_FILTER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Task 11: lets /api/jobs/search?excludeSponsorshipNo=true drop jobs whose posting states no visa sponsorship (unstated kept). Needs migration 20261204e (#1150) first." },
   // Read through getRuntimeEnv (Cloudflare env first, then process.env). Registered 5 Dec; call sites unchanged.
-  { envVar: "AI_STREAMING_ENABLED", rule: "one_or_true", defaultEnabled: false, scope: "server",
-    description: "/api/ai/stream answers 404 unless this is \"1\" or \"true\"." },
-  { envVar: "AI_UPSTREAM_STREAMING_ENABLED", rule: "one_or_true", defaultEnabled: false, scope: "server",
-    description: "/api/ai/stream asks the provider for a streamed completion and assembles it server-side before sanitizing." },
   { envVar: "SHARED_RANKING_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 73: shared ranked-list cache on /api/jobs/recommended for signed-in users; needs RANKING_POOL_VERSION and is skipped while either continuation flag is on." },
   // Owner, 13 Dec: the feed relaxes filters one at a time instead of ending, on both job routes. Ships on: an unset

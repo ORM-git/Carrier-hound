@@ -168,18 +168,10 @@ async function main() {
   assert.ok(hEmpty.refunded());
   ok("empty stream is refunded like a failed generation");
 
-  // 8. Route wiring (static)
-  const route = fs.readFileSync("src/app/api/ai/stream/route.ts", "utf8");
-  assert.ok(route.includes('getRuntimeEnv("AI_UPSTREAM_STREAMING_ENABLED", cfEnv)'));
-  assert.ok(/upstreamFlag === "1" \|\| upstreamFlag === "true"/.test(route));
-  assert.ok(/executeAiCore\(clientIp, authHeader, body, \{ env: cfEnv, upstreamStream \}, "ai:ip:"\)/.test(route));
-  assert.ok(route.indexOf('"AI_STREAMING_ENABLED"') < route.indexOf("AI_UPSTREAM_STREAMING_ENABLED"), "outer 404 gate still comes first");
-  ok("stream route: second flag is read after the outer 404 gate and defaults off");
+  // 8. The flag is a dependency of the engine and nothing else turns it on (the routes answer 410 since 31 Dec 2026).
   const core = fs.readFileSync("src/lib/ai/serviceHandler.ts", "utf8");
   assert.ok(core.includes("activeDeps.upstreamStream === true"));
-  const api = fs.readFileSync("src/app/api/ai/route.ts", "utf8");
-  assert.ok(!api.includes("upstreamStream"), "/api/ai never enables upstream streaming");
-  ok("/api/ai route is untouched and never enables upstream streaming");
+  ok("upstream streaming is on only when the caller asks for it");
 
   console.log(`\n${passed} checks passed`);
 }

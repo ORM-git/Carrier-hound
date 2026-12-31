@@ -8,11 +8,9 @@
 
 process.env.NODE_ENV = "test";
 
-import {
-  createHandler as createAiHandler,
-  _resetAiRateLimitStore,
-  AI_RATE_LIMIT,
-} from "../netlify/functions/ai";
+import { handleNetlifyAiRequest, _resetAiRateLimitStore, AI_RATE_LIMIT } from "../src/lib/ai/serviceHandler";
+// The route answers 410 since 31 Dec 2026; the engine's own limiter is what these sections count.
+const createAiHandler = (deps: any) => (event: any) => handleNetlifyAiRequest(event, deps);
 import {
   createHandler as createSearchHandler,
   _resetSearchRateLimitStore,
@@ -162,7 +160,7 @@ async function runRateLimitTests() {
   }
 
   // 1. TEST AI ROUTE (netlify/functions/ai.ts)
-  console.log("1. Testing AI Handler (netlify/functions/ai.ts)...");
+  console.log("1. Testing AI Handler (engine)...");
   process.env.EARLY_ACCESS_ALLOWED_EMAILS = "test@example.com";
   _resetAiRateLimitStore();
 

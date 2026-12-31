@@ -51,7 +51,6 @@ const REVIEWED_BASELINE = {
   "cm_attribution": { medium: "sessionStorage", versioned: "No", verdict: "BOUNDED-EXCEPTION" },
   "careermonke_resume_title": { medium: "localStorage", versioned: "No", verdict: "BOUNDED-EXCEPTION" },
   "cm_hidden_jobs_*": { medium: "localStorage", versioned: "No", verdict: "NEEDS-MIGRATION" },
-  "cm_job_fit_*": { medium: "localStorage", versioned: "No", verdict: "NEEDS-MIGRATION" },
   "careermonke:profile-draft:*": { medium: "localStorage", versioned: "No", verdict: "NEEDS-MIGRATION" },
   "careermonke_preferences": { medium: "localStorage", versioned: "No", verdict: "NEEDS-MIGRATION" },
   "careermonke_applications_*": { medium: "localStorage", versioned: "No", verdict: "NEEDS-MIGRATION" },

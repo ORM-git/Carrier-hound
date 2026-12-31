@@ -3,6 +3,9 @@
 Status: a code-reading note. It changes no code and calls no model. All four rows stay PARTIAL. Statements below are
 what the code shows today, with file names so they can be re-checked.
 
+Since 31 Dec 2026 `/api/ai` and `/api/ai/stream` answer 410 `FEATURE_NOT_AVAILABLE` and no page or route asks the
+provider; the notes below describe the engine code that is still in the repo.
+
 ## Where prompts are built
 
 `buildOperationPayload` in `src/lib/ai/security.ts` builds the messages on the server for four operations:

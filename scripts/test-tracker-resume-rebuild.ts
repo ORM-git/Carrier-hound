@@ -60,7 +60,7 @@ function runAudit() {
   if (isNegativeControl) {
     // Sabotage code: simulate re-adding fake Default chip or Set as default action
     manualCode = manualCode.replace("isPro={access.isPro}", "isPro={true}");
-    uploadCode = uploadCode.replaceAll("if (isProUser && getGroqApiKey())", "if (getGroqApiKey())");
+    uploadCode += 'import { extractResumeFactsWithGroq } from "@/lib/ai/groq";';
     resumeCode += '<span data-testid="resume-default-chip">Default</span>\n<button>Set as default</button>';
   }
 
@@ -263,14 +263,14 @@ function runAudit() {
     failures.push("Own Resume Access: Free access, signed-out redirect or real plan pass-through changed.");
   }
   const hasPaidAiAndOwnerBoundary =
-    (uploadCode.match(/if \(isProUser && getGroqApiKey\(\)\)/g) || []).length === 2 &&
+    !uploadCode.includes("ai/groq") &&
     uploadCode.includes("const handleSaveConfirmedProfile = async () =>") &&
     uploadCode.includes("await saveCandidateProfileToSupabase(confirmedProfile)") &&
     storageCode.includes("await supabase.auth.getSession()") &&
     storageCode.includes("await supabase.auth.getUser()") &&
     storageCode.includes("user_id: user.id");
   if (hasPaidAiAndOwnerBoundary) {
-    console.log("  [PASS] Resume Boundaries: both AI extraction paths need Pro + key; explicit confirmed save uses authenticated owner");
+    console.log("  [PASS] Resume Boundaries: no AI extraction path; explicit confirmed save uses authenticated owner");
   } else {
     failures.push("Resume Boundaries: Pro AI gating, explicit confirmation or authenticated owner binding changed.");
   }

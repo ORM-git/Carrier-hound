@@ -420,25 +420,18 @@ paths:
   /api/ai:
     post:
       tags: [ai]
-      summary: AI assistant request
+      summary: Not available (Tailor Resume, Cover Letter and Explain with AI are removed)
       description: >-
-        Delegates to handleAiRequest (src/lib/ai/serviceHandler); Groq-backed
-        with timeout and circuit breaker. Wrapped in the per-route response
-        time budget (measureRouteBudget).
+        Every operation (resume_tailor, cover_letter, job_fit, resume_extraction) gets the same answer, before
+        sign-in, plan or environment is read. No provider is asked. See src/lib/ai/notAvailable.ts.
       responses:
-        "200": { description: AI response }
+        "410": { description: "{ error: 'This feature is not available.', code: 'FEATURE_NOT_AVAILABLE' }" }
   /api/ai/stream:
     post:
       tags: [ai]
-      summary: AI assistant request delivered as Server-Sent Events
-      description: >-
-        SSE variant of /api/ai (transport scaffold). Feature-gated: the route
-        answers 404 unless AI_STREAMING_ENABLED is set ("1" or "true"). Same
-        guarded path as /api/ai (auth, rate limits, quotas, budget, circuit
-        breaker); non-200 outcomes return the same JSON error body as /api/ai,
-        not an SSE stream.
+      summary: Not available (stream form of /api/ai)
       responses:
-        "200": { description: "text/event-stream: meta, chunk, done frames" }
+        "410": { description: "The same body as /api/ai, as JSON: code FEATURE_NOT_AVAILABLE" }
   /api/billing/razorpay/order:
     post:
       tags: [billing]

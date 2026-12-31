@@ -99,17 +99,12 @@ check("AI_GLOBAL_DISABLE rule matches the handler's own parser",
 check("strict_one: only exact 1 is on",
   isFlagEnabled("RECOMMENDED_FILTERED_DB_PAGING", { RECOMMENDED_FILTERED_DB_PAGING: "1" }) === true
   && ["true", " 1", "yes", "", undefined].every((v) => isFlagEnabled("RECOMMENDED_FILTERED_DB_PAGING", { RECOMMENDED_FILTERED_DB_PAGING: v }) === false));
-check("one_or_true: exact 1 or true is on, nothing else",
-  ["1", "true"].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === true)
-  && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));
 // 27 Dec 2026: back to strict_one, and the ship-on entry that made it ON when unset is gone. It was ON when unset for
 // one day and the served build filtered every reader's feed with nobody having decided it, so this cell now pins the
 // direction that matters: nothing but an exact "1" turns the filter on.
 check("CM_EXCLUDED_SKILLS_KEYS is off unless the variable is exactly 1",
   excludedSkillsKeysEnabled("1") === true
   && [undefined, "", "true", "yes", "TRUE", "0", "false", "off"].every((v) => excludedSkillsKeysEnabled(v as any) === false));
-check("AI streaming rule matches the stream route's own check",
-  /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
 check("off_by_explicit_false: unset, empty, unrecognised are on",
   [undefined, "", "yes", "TRUE", "1"].every((v) => isFlagEnabled("TIER_CONTINUATION_ENABLED", { TIER_CONTINUATION_ENABLED: v as any }) === true));
 check("off_by_explicit_false: explicit false, 0, off, no are off",

@@ -31,29 +31,28 @@ const candidate = { confirmedAt: "2026-01-01T00:00:00.000Z", skills: ["SQL"] } a
 
 afterEach(() => cleanup());
 
-const lockedCta = () => screen.queryByTestId("why-match-explain-pro-lock");
-const proCta = () => screen.queryByTestId("explain-with-ai-button");
+// Explain with AI is removed for every plan (owner, 31 Dec 2026): no button, no upsell link.
+const aiEntry = () => screen.queryByText(/with AI/i) || document.querySelector('a[href="/pricing"]');
 const lockIcon = () => document.querySelector(".lucide-lock");
 
 describe("unknown plan in the why-match panel", () => {
-  it("isPro undefined: neither the Pro control nor the locked CTA", () => {
+  it("isPro undefined: no lock and no AI entry", () => {
     render(<WhyMatchPanel job={job} candidate={candidate} isPro={undefined} />);
-    expect(proCta()).toBeNull();
-    expect(lockedCta()).toBeNull();
+    expect(aiEntry()).toBeNull();
     // The Apply pill must not carry the lock either: that is the same wrong claim in the other direction.
     expect(lockIcon()).toBeNull();
   });
 
-  it("definitive Free: the locked CTA and the lock render", () => {
+  it("definitive Free: the lock renders, with no AI upsell", () => {
     render(<WhyMatchPanel job={job} candidate={candidate} isPro={false} />);
-    expect(lockedCta()).toBeTruthy();
+    expect(aiEntry()).toBeNull();
     expect(lockIcon()).toBeTruthy();
   });
 
-  it("definitive Pro: the Pro control renders and nothing is locked", () => {
+  it("definitive Pro: nothing is locked, no AI button, and the job's own summary stays", () => {
     render(<WhyMatchPanel job={job} candidate={candidate} isPro={true} />);
-    expect(proCta()).toBeTruthy();
-    expect(lockedCta()).toBeNull();
+    expect(aiEntry()).toBeNull();
+    expect(screen.getByTestId("deterministic-job-summary").textContent).toContain("FIXTURE description.");
     expect(lockIcon()).toBeNull();
   });
 });

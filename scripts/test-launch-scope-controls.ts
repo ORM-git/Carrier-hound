@@ -145,7 +145,6 @@ async function runSuite() {
     process.env.GROQ_API_KEY = "mock_groq_api_key";
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://mock.supabase.co";
     process.env.NODE_ENV = "test";
-    process.env.AI_STREAMING_ENABLED = "true";
     // No rate-limit mock on purpose: the shared store is unreachable offline, so a 401 here
     // proves the AI handler rejects missing auth before consulting the (fail-closed) limiter.
 
@@ -177,14 +176,19 @@ async function runSuite() {
       console.log(`  [PASS] ${name} (${method}) anonymous -> ${res.status} (restored, auth required)`);
     }
 
-    await assertRestoredRouteRejectsAnonymous("/api/ai", postAi, "http://localhost:3000/api/ai", "POST", { action: "tailor" });
-    await assertRestoredRouteRejectsAnonymous("/api/ai/stream", postAiStream, "http://localhost:3000/api/ai/stream", "POST", { action: "tailor" });
+    // Owner, 31 Dec 2026: AI is out. Both routes give the documented answer to everyone, signed in or not.
+    for (const [name, handler] of [["/api/ai", postAi], ["/api/ai/stream", postAiStream]] as const) {
+      const res = await handler(new Request(`http://localhost:3000${name}`, { method: "POST", body: "{}" }));
+      assert.strictEqual(res.status, 410, `${name} must answer 410, got ${res.status}`);
+      assert.strictEqual((await res.json()).code, "FEATURE_NOT_AVAILABLE");
+      console.log(`  [PASS] ${name} -> 410 FEATURE_NOT_AVAILABLE`);
+    }
     await assertRestoredRouteRejectsAnonymous("/api/jobs/top10", postTop10, "http://localhost:3000/api/jobs/top10", "POST", {});
     await assertRestoredRouteRejectsAnonymous("/api/me/quota", getQuota, "http://localhost:3000/api/me/quota", "GET");
 
     const netAiRes = await netlifyAiHandler({ httpMethod: "POST", headers: {}, body: JSON.stringify({ action: "tailor" }) } as any);
-    assert.notStrictEqual(JSON.parse(netAiRes.body || "{}").code, "FEATURE_COMING_SOON", "Netlify ai must not be Coming Soon");
-    assert.ok(netAiRes.statusCode === 401 || netAiRes.statusCode === 403, `Netlify ai anonymous must be 401/403, got ${netAiRes.statusCode}`);
+    assert.strictEqual(JSON.parse(netAiRes.body || "{}").code, "FEATURE_NOT_AVAILABLE");
+    assert.strictEqual(netAiRes.statusCode, 410, `Netlify ai must answer 410, got ${netAiRes.statusCode}`);
     console.log(`  [PASS] Netlify ai anonymous -> ${netAiRes.statusCode}`);
 
     const netTop10Res = await netlifyTop10Handler({ httpMethod: "POST", headers: {}, body: "{}" } as any);
