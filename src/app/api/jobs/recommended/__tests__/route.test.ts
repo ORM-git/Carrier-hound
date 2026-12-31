@@ -7428,17 +7428,27 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // request would fill the entry with the rows below its anchor - and the next reader with the same filters would be
   // served that slice as the pool, which is the one failure this cache must never have.
   it("the pool read runs without the cursor, so a cold cursor request fills the whole pool", async () => {
+    // This cell owns BOTH writes (31 Dec 2026). A write scheduled by an earlier cell can land in this store after the
+    // beforeEach cleared it and before page 1 reads, and the cell then compared a stranger's pool against its own - the
+    // red at 58e3a98d, which passed alone and failed in the file. So the clear and the epoch bump happen before page 1,
+    // and each half takes its entry from this cell's own write rather than from whichever pool key is first in the map.
+    store.clear();
+    currentEpoch += 1;
     const first = await routeInCell(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const firstBody = await first.json();
     expect(typeof firstBody.nextCursor).toBe("string");
-    const pageOneEntry = [...store.keys()].find((k) => decodeURIComponent(k).includes("feedpool"));
-    expect(pageOneEntry, `page 1 wrote a pool entry; wrote: ${[...store.keys()].join(" | ")}`).toBeTruthy();
-    const pageOneIds: string[] = JSON.parse(await (await store.get(pageOneEntry!)!).text()).map((r: any) => r.id);
+    // The put is scheduled by the route, not awaited by it. Wait for it before the clear, or a late put lands in the
+    // fresh store and is served to the cursor request as a hit - the same crossing write, one cell in.
+    for (let i = 0; i < 100 && poolPuts().length === 0; i += 1) await new Promise((r) => setTimeout(r, 2));
+    const pageOneWrites = poolPuts();
+    expect(pageOneWrites.length, `page 1 writes exactly one pool entry; wrote: ${JSON.stringify(pageOneWrites)}`).toBe(1);
+    const pageOneEntry = pageOneWrites[0];
+    const pageOneIds: string[] = JSON.parse(await (await store.get(pageOneEntry)!).text()).map((r: any) => r.id);
     expect(pageOneIds.length).toBeGreaterThan(25);
 
-    // Cold cache, so the cursor request has to read the pool itself rather than hit the entry above. The watermark
-    // moves with the clear: `puts` is never truncated, so this cell's second half counts only what the cursor request
-    // writes.
+    // Cold cache, so the cursor request has to read the pool itself rather than hit the entry above. `puts` is never
+    // truncated, so the bump is what separates the two halves: the cursor request's write is the only one carrying the
+    // new tag.
     store.clear();
     currentEpoch += 1;
     const before = state.reads.length;
@@ -7458,9 +7468,11 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     }
 
     // And the entry it wrote is the pool, not the slice below the anchor.
-    const cursorEntry = [...store.keys()].find((k) => decodeURIComponent(k).includes("feedpool"));
-    expect(cursorEntry, `the cold cursor request filled a pool entry; wrote: ${[...store.keys()].join(" | ")}`).toBeTruthy();
-    const cursorIds: string[] = JSON.parse(await (await store.get(cursorEntry!)!).text()).map((r: any) => r.id);
+    for (let i = 0; i < 100 && poolPuts().length === 0; i += 1) await new Promise((r) => setTimeout(r, 2));
+    const cursorWrites = poolPuts();
+    expect(cursorWrites.length, `the cold cursor request fills exactly one pool entry; wrote: ${JSON.stringify(cursorWrites)}`).toBe(1);
+    const cursorEntry = cursorWrites[0];
+    const cursorIds: string[] = JSON.parse(await (await store.get(cursorEntry)!).text()).map((r: any) => r.id);
     expect(cursorIds).toEqual(pageOneIds);
   }, 30000);
 
