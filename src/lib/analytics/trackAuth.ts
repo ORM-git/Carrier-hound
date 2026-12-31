@@ -42,24 +42,40 @@ function decodeCookieValue(raw: string): string | null {
   } catch { return null; }
 }
 
+function readCookieAuthPayload(cookieString: string): string | null {
+  try {
+    let single: string | null = null;
+    const chunks: Record<number, string> = {};
+    for (const pair of cookieString.split(";")) {
+      const c = pair.trim();
+      const eq = c.indexOf("=");
+      if (eq === -1) continue;
+      const key = c.slice(0, eq);
+      if (!/^sb-.+-auth-token(?:\.\d+)?$/.test(key)) continue;
+      const m = key.match(/-auth-token\.(\d+)$/);
+      if (m) chunks[parseInt(m[1], 10)] = c.slice(eq + 1);
+      else single = c.slice(eq + 1);
+    }
+    let full = single;
+    if (!full && Object.keys(chunks).length) full = Object.keys(chunks).map(Number).sort((a, b) => a - b).map((k) => chunks[k]).join("");
+    if (!full) return null;
+    return decodeCookieValue(full);
+  } catch { return null; }
+}
+
+/** Read only the session email for a local pre-init privacy decision. It is never sent to analytics. */
+export function readCookieUserEmail(cookieString: string): string | null {
+  try {
+    const payload = readCookieAuthPayload(cookieString);
+    if (!payload) return null;
+    const email = JSON.parse(payload)?.user?.email;
+    return typeof email === "string" && email.trim() ? email : null;
+  } catch { return null; }
+}
+
 /** Session from the Supabase auth cookie (sb-*-auth-token, combined or chunked .0/.1). The browser client keeps the session there, not in localStorage. */
 export function readCookieTrackSession(cookieString: string, nowMs: number = Date.now()): TrackSession | null {
-  let single: string | null = null;
-  const chunks: Record<number, string> = {};
-  for (const pair of cookieString.split(";")) {
-    const c = pair.trim();
-    const eq = c.indexOf("=");
-    if (eq === -1) continue;
-    const key = c.slice(0, eq);
-    if (!key.startsWith("sb-") || !key.includes("-auth-token")) continue;
-    const m = key.match(/-auth-token\.(\d+)$/);
-    if (m) chunks[parseInt(m[1], 10)] = c.slice(eq + 1);
-    else single = c.slice(eq + 1);
-  }
-  let full = single;
-  if (!full && Object.keys(chunks).length) full = Object.keys(chunks).map(Number).sort((a, b) => a - b).map((k) => chunks[k]).join("");
-  if (!full) return null;
-  const text = decodeCookieValue(full);
+  const text = readCookieAuthPayload(cookieString);
   if (!text) return null;
   const fake: StorageLike = { length: 1, key: () => "sb-cookie-auth-token", getItem: () => text };
   return readFullSession(fake, nowMs);

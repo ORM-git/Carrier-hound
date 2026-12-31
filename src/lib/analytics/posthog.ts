@@ -15,6 +15,7 @@
  */
 import type { PostHog, PostHogConfig } from "posthog-js/dist/module.slim";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
+import { readCookieUserEmail } from "@/lib/analytics/trackAuth";
 import {
   internalSessionProperties,
   isInternalSessionMarked,
@@ -180,7 +181,7 @@ export async function afterLoadAndIdle(): Promise<void> {
   }
 }
 
-async function loadAndInit(): Promise<PostHog | null> {
+async function loadAndInit(disableRecordingForInternalEmail: boolean): Promise<PostHog | null> {
   try {
     // Slim build: no bundled replay / surveys / toolbar / experiments code. Autocapture and the
     // session-replay class are added back; the replay class lazy-loads recorder.js from the
@@ -209,10 +210,10 @@ async function loadAndInit(): Promise<PostHog | null> {
       // personal surfaces carry data-ph-mask, so resume/profile/contact text is masked while labels,
       // filters and buttons stay readable (owner, 17 Dec). See REPLAY_MASK_TEXT_SELECTOR for the
       // policy and the exact surfaces. Elements can opt into blocking with ph-block/data-ph-block.
-      // A browser carrying the internal marker never starts recording at all (owner, 21 Dec): the cookie is
-      // readable before init, so this is decided before the recorder is constructed rather than stopped after
-      // its first frames. Ordinary visitors are unaffected.
-      disable_session_recording: !SESSION_RECORDING_ENABLED || isInternalSessionMarked(),
+      // A browser carrying the internal marker or a known internal email never starts recording: both are decided before
+      // the recorder is constructed. Ordinary visitors are unaffected, and the email itself is never sent.
+      disable_session_recording:
+        !SESSION_RECORDING_ENABLED || disableRecordingForInternalEmail || isInternalSessionMarked(),
       enable_recording_console_log: false,
       session_recording: {
         maskAllInputs: true,
@@ -261,7 +262,19 @@ export async function initPostHog(): Promise<PostHog | null> {
   if (!initPromise) {
     initPromise = (async () => {
       await afterLoadAndIdle();
-      const ph = await loadAndInit();
+      // Known internal accounts are checked from the readable auth cookie before the recorder is constructed.
+      // Missing or malformed cookies return null immediately, so they neither throw nor hold up normal init.
+      let disableRecordingForInternalEmail = false;
+      try {
+        const email = readCookieUserEmail(document.cookie);
+        if (email) {
+          disableRecordingForInternalEmail =
+            (await internalTrafficProperties(email)).$internal_or_test_user === true;
+        }
+      } catch {
+        // Fail open for analytics init; the post-auth stop remains the second layer.
+      }
+      const ph = await loadAndInit(disableRecordingForInternalEmail);
       if (ph) {
         client = ph;
         if (pendingIdentify) {

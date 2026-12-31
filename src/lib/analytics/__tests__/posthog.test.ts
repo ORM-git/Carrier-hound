@@ -18,6 +18,7 @@ const consent = (on: boolean) =>
 
 beforeEach(() => {
   window.localStorage.clear();
+  document.cookie = "sb-ref-auth-token=; path=/; max-age=0";
   vi.resetModules();
   Object.values(posthogMock).forEach((f) => f.mockReset());
   process.env.NEXT_PUBLIC_POSTHOG_KEY = KEY;
@@ -26,6 +27,7 @@ beforeEach(() => {
   (window as any).requestIdleCallback = (cb: () => void) => cb();
 });
 afterEach(() => {
+  document.cookie = "sb-ref-auth-token=; path=/; max-age=0";
   delete process.env.NEXT_PUBLIC_POSTHOG_KEY;
   delete process.env.NEXT_PUBLIC_POSTHOG_HOST;
   delete (window as any).requestIdleCallback;
@@ -95,6 +97,31 @@ describe("posthog facade", () => {
     expect(posthogMock.identify).toHaveBeenCalledWith("user-uuid-1");
     ph.phReset();
     expect(posthogMock.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables recording before init for a known internal email in the auth cookie", async () => {
+    consent(true);
+    const session = JSON.stringify({ user: { id: "internal-user", email: "qa@example.org" } });
+    const encoded = "base64-" + Buffer.from(session).toString("base64url");
+    document.cookie = `sb-ref-auth-token=${encoded}; path=/`;
+    const ph = await freshFacade();
+
+    await ph.initPostHog();
+
+    const config = posthogMock.init.mock.calls[0][1];
+    expect(config.disable_session_recording).toBe(true);
+    expect(JSON.stringify(posthogMock.init.mock.calls)).not.toContain("qa@example.org");
+  });
+
+  it("does not wait on or fail for a malformed auth cookie", async () => {
+    consent(true);
+    document.cookie = "sb-ref-auth-token=not-a-session; path=/";
+    const ph = await freshFacade();
+
+    await expect(ph.initPostHog()).resolves.not.toBeNull();
+
+    expect(posthogMock.init).toHaveBeenCalledTimes(1);
+    expect(posthogMock.init.mock.calls[0][1].disable_session_recording).toBe(false);
   });
 
   it("init waits for idle time: no library work happens synchronously at call time", async () => {

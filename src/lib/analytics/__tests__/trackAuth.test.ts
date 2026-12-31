@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readCookieTrackSession, readTrackSession } from "../trackAuth";
+import { readCookieTrackSession, readCookieUserEmail, readTrackSession } from "../trackAuth";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -33,6 +33,24 @@ describe("PageViewTracker wiring", () => {
     expect(src).toContain("enqueueTrackEvent(");
     expect(src).not.toContain('fetch("/api/track"');
     expect(src).not.toContain('navigator.sendBeacon("/api/track"');
+  });
+});
+
+describe("readCookieUserEmail", () => {
+  const sess = JSON.stringify({ user: { id: "u1", email: "qa@example.org" } });
+  const b64 = "base64-" + Buffer.from(sess).toString("base64url");
+
+  it("reads the email synchronously from combined and chunked auth cookies", () => {
+    expect(readCookieUserEmail(`sb-ref-auth-token=${b64}`)).toBe("qa@example.org");
+    const h = Math.floor(b64.length / 2);
+    expect(readCookieUserEmail(`sb-ref-auth-token.1=${b64.slice(h)}; sb-ref-auth-token.0=${b64.slice(0, h)}`)).toBe("qa@example.org");
+  });
+
+  it("returns null for a missing, malformed, or email-less cookie", () => {
+    const emailLess = "base64-" + Buffer.from(JSON.stringify({ user: { id: "u1" } })).toString("base64url");
+    expect(readCookieUserEmail("a=1")).toBeNull();
+    expect(readCookieUserEmail("sb-ref-auth-token=not-a-session")).toBeNull();
+    expect(readCookieUserEmail(`sb-ref-auth-token=${emailLess}`)).toBeNull();
   });
 });
 
