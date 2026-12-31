@@ -48,23 +48,22 @@ const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
 /**
- * How many served names a cursor may carry (29 Dec 2026: 100 -> 400).
+ * How many served names a cursor may carry (29 Dec 2026: 100 -> 400; 31 Dec: 400 -> 600).
  *
- * The names are what stops a later read serving a row an earlier page already showed. A 25-page walk at pageSize 25
- * serves about 600 rows, and the repeats a live signed-in walk measured were up to fourteen pages apart - so a hundred
- * names covered only the first four pages and the rest repeated. 400 covers a 16-page walk at 25 rows a page, which is
- * deeper than a reader scrolls; past it the oldest names fall out and a repeat becomes possible again, which is the
- * behaviour every page had before this. A cursor that cannot carry the names never becomes an error: an absent or
- * shorter set simply excludes less.
+ * The names are what stops a later read serving a row an earlier page already showed, and in the ranked region they are
+ * the position itself: a page is the best of the pool's rows that the cursor does not name. So the list has to hold a
+ * whole pool, which is 500 rows at most (RECOMMENDED_POOL_SIZE in the recommended route), with room for the rows the
+ * last pool page reads below it. Past it the oldest names fall out, and a repeat becomes possible again. A cursor that
+ * cannot carry the names never becomes an error: an absent or shorter set simply excludes less.
  */
-export const FEED_TAIL_SERVED_MAX = 400;
+export const FEED_TAIL_SERVED_MAX = 600;
 /**
  * 600 held names, 4,800 characters. When the list is full, a page ends before the next row that it would have to name.
  *
  * The ceiling is measured, not picked (30 Dec 2026). Against the deployed feed, a request with a deliberately long query
  * string was accepted at 64,000 bytes and refused at 66,000 with "Header overflow", so the deployment's limit sits
- * between the two. 700 names in total is 5,600 characters plus the position and the signature - under a tenth of that
- * limit, with room for every other parameter the feed sends.
+ * between the two. The two lists together are 1,200 names at most, 9,600 characters plus the position and the signature -
+ * under a sixth of that limit, with room for every other parameter the feed sends.
  *
  * It was 200 because the repeats measured 73 to 207 rows behind their first service, and a set covering four pages of
  * 25 would not reach the far end of that. 600 covers roughly twenty-four pages, which is past the measured depth with
