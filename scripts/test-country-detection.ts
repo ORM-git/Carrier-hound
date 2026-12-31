@@ -287,6 +287,17 @@ async function runTestSuite() {
   testCase('Remote (US) -> US', detectCountryCode('Remote (US)'), 'US');
   testCase('Remote UK -> GB', detectCountryCode('Remote UK'), 'GB');
   testCase('Remote India -> IN', detectCountryCode('Remote India'), 'IN');
+  // The same statement with a word around the name (31 Dec 2026): these stored no country at all.
+  for (const text of ['Remote in US', 'Remote, US only', 'Remote - US only', 'Remote (US only)', 'Remote US only',
+    'Remote in the US', 'Remote - Anywhere in the US', 'Remote (Anywhere in the United States)']) {
+    testCase(`${text} -> US`, detectCountryCode(text), 'US');
+  }
+  testCase('Remote, India only -> IN', detectCountryCode('Remote, India only'), 'IN');
+  testCase('Remote in UK -> GB', detectCountryCode('Remote in UK'), 'GB');
+  testCase('Remote only -> not a country', detectCountryCode('Remote only'), null);
+  for (const text of ['Remote in IN', 'Remote, CA only', 'Remote in DE', 'Remote - Georgia only']) {
+    testCase(`${text} -> null, still ambiguous`, detectCountryCode(text), null);
+  }
 
   // ---------------------------------------------------------------------------
   // 13. Ambiguous Cases (Must Stay null) - a null still means "we could not resolve this"

@@ -1026,7 +1026,14 @@ export function detectCountryCode(
   // The location string wins over the ATS country code here: "Remote US" with an ATS value of CA/DE/IN resolves
   // to US, because the location text is the explicit statement about where the remote sits. Do not "fix" this by
   // preferring the ATS code.
-  const qualified = loc.match(/^remote\s*[-\u2013\u2014:(\[]?\s*([a-z][a-z .]{0,40}?)\s*[)\]]?$/i);
+  // "Remote in US", "Remote, US only" and "Remote - Anywhere in the US" say the same thing with a word around the name
+  // (31 Dec 2026: all three stored no country, so a US-only role was offered everywhere). The wording is dropped for this
+  // branch alone; every rule below, the ambiguous codes included, still decides the name that is left.
+  const unworded = loc
+    .replace(/^(remote\s*[-\u2013\u2014:,(\[]?\s*)(?:anywhere\s+)?in\s+(?:the\s+)?/i, '$1')
+    .replace(/\s+only(\s*[)\]]?)$/i, '$1');
+  const qualifiedText = unworded === loc ? loc : unworded.replace(/^remote\s*,/i, 'Remote -');
+  const qualified = qualifiedText.match(/^remote\s*[-\u2013\u2014:(\[]?\s*([a-z][a-z .]{0,40}?)\s*[)\]]?$/i);
   if (qualified) {
     const target = qualified[1].trim().toLowerCase();
     const trap = resolveTrapCases(target);
