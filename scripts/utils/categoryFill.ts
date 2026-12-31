@@ -98,10 +98,9 @@ export interface CategoryFillResult extends CategoryFillPlan {
  * walk was the failure: "category fill read failed: upstream request timeout" on three of five consecutive ingest runs
  * (#405, #407, #408) while #404 and #406 filled 1,000 rows each.
  *
- * Nothing starves while the page is bigger than the arrivals: a fire adds a few hundred rows to a 1,000-row page, so
- * the descending read returns those and then fills the rest of the page from the legacy tail - roughly 660 of the
- * 119,756 measured on 28 Dec, every fire. The condition that would change that is new arrivals alone exceeding the
- * page, and if that happens the fix is a partial index on the queue predicate (`created_at` WHERE `is_active AND
+ * Newest first is still the order, but no longer one unbounded walk (31 Dec 2026): see CATEGORY_FILL_HEAD_ROWS. A fire
+ * reads the newest rows, then a rotating share of the rest. The condition that would starve the rest is new arrivals
+ * alone filling the budget on every fire, and if that happens the fix is a partial index on the queue predicate (`created_at` WHERE `is_active AND
  * title IS NOT NULL AND (category IS NULL OR category_source IS NULL)`), not a larger timeout and not a bigger page.
  *
  * The write is guarded by `category_source is null`, so a row classified between the read and
@@ -117,6 +116,39 @@ export interface CategoryFillResult extends CategoryFillPlan {
  * complete. Paging at the cap and keeping the budget as a budget is what makes the number honest.
  */
 export const CATEGORY_FILL_PAGE = 1000;
+
+/**
+ * How much of the table one repair request may read (31 Dec 2026).
+ *
+ * `limit` bounds the rows a request RETURNS. It never bounded the rows it reads: neither half of
+ * `category IS NULL OR category_source IS NULL` can be answered from an index, so Postgres walks the table and tests
+ * every row until 1,000 match. While the queue was dense that stopped early. Once it thinned out, fewer than 1,000
+ * rows match anywhere and the walk only ends at the end of the table: production showed the same statement still
+ * reading at 119 s and 141 s, and one that was given up on after about 175 s, having filled nothing.
+ *
+ * So the repair names a range an existing index can cut, and the predicate filters inside that range:
+ *  - the head, every fire: the newest CATEGORY_FILL_HEAD_ROWS rows by `created_at`, which is where new arrivals are;
+ *  - the tail: CATEGORY_FILL_SLICES_PER_FIRE of 256 slices of the primary key. Ids are random uuids, so a slice is
+ *    about 1/256 of the table whatever its age. The slices rotate with the clock, so the pass needs no stored cursor.
+ *    At one fire per two-hour slot the whole table is covered every 64 hours; a missed slot waits for the next cycle.
+ *
+ * The partial index on the queue predicate is still the better answer. It reads only the queue, on every fire.
+ */
+export const CATEGORY_FILL_HEAD_ROWS = 5000;
+export const CATEGORY_FILL_SLICES = 256;
+export const CATEGORY_FILL_SLICES_PER_FIRE = 8;
+export const CATEGORY_FILL_SLOT_MS = 2 * 60 * 60 * 1000;
+
+/** The primary-key slices the fire at `now` reads. `to` is exclusive, and null on the last slice. */
+export function categoryFillSlices(now: number): Array<{ from: string; to: string | null }> {
+  const bound = (n: number) => `${n.toString(16).padStart(2, "0")}000000-0000-0000-0000-000000000000`;
+  const groups = CATEGORY_FILL_SLICES / CATEGORY_FILL_SLICES_PER_FIRE;
+  const first = (Math.floor(now / CATEGORY_FILL_SLOT_MS) % groups) * CATEGORY_FILL_SLICES_PER_FIRE;
+  return Array.from({ length: CATEGORY_FILL_SLICES_PER_FIRE }, (_, i) => ({
+    from: bound(first + i),
+    to: first + i + 1 < CATEGORY_FILL_SLICES ? bound(first + i + 1) : null,
+  }));
+}
 
 /**
  * The unclassified rows, read by keyset instead of by offset into a sort (29 Dec 2026).
@@ -146,7 +178,11 @@ async function readUnclassified(
       .or("category.is.null,category_source.is.null")
       .eq("is_active", true)
       .not("title", "is", null);
-    if (opts.since) query = query.gte("created_at", opts.since);
+    // The cursor's own instant is also stated as a plain bound. The `or` below cannot be an index condition, so on its
+    // own every page after the first re-reads the walk from the start and throws those rows away.
+    const from: string | undefined = opts.ascending && cursor ? cursor.created_at : opts.since;
+    if (from) query = query.gte("created_at", from);
+    if (cursor && !opts.ascending) query = query.lte("created_at", cursor.created_at);
     if (cursor) {
       // The same shape as keysetAfterFilter in src/lib/pagination/cursor.ts, minus the null arm: jobs.created_at is
       // not null, so there is no null bucket to keep ahead of the cursor.
@@ -169,15 +205,64 @@ async function readUnclassified(
   return { rows, truncated: true };
 }
 
+/**
+ * The repair pass's read: the newest rows first, then this fire's slices of the rest while the budget has room.
+ *
+ * A slice that cannot be read does not cost the fire what it already has: the rows are returned with the error, and
+ * the caller writes them before it reports the failure.
+ */
+async function readRepairQueue(
+  supabase: any,
+  opts: { limit: number; now: number }
+): Promise<{ rows: CategoryFillRow[]; tailError: string | null }> {
+  const { data: floorRows, error: floorError } = await supabase
+    .from("jobs")
+    .select("created_at")
+    .order("created_at", { ascending: false })
+    .range(CATEGORY_FILL_HEAD_ROWS - 1, CATEGORY_FILL_HEAD_ROWS - 1);
+  if (floorError) throw new Error(`category fill read failed: ${floorError.message}`);
+  // No such row means the table is smaller than the head, so the head is the whole table.
+  const since: string | undefined = floorRows?.[0]?.created_at;
+
+  const { rows } = await readUnclassified(supabase, { since, limit: opts.limit, ascending: false });
+  if (!since) return { rows, tailError: null };
+
+  const seen = new Set(rows.map((row) => row.id));
+  for (const slice of categoryFillSlices(opts.now)) {
+    if (rows.length >= opts.limit) break;
+    let query = supabase
+      .from("jobs")
+      .select("id, title")
+      .or("category.is.null,category_source.is.null")
+      .eq("is_active", true)
+      .not("title", "is", null)
+      .gte("id", slice.from);
+    if (slice.to) query = query.lt("id", slice.to);
+    const { data, error } = await query
+      .order("id", { ascending: true })
+      .limit(Math.min(CATEGORY_FILL_PAGE, opts.limit - rows.length));
+    if (error) return { rows, tailError: `category fill read failed: ${error.message}` };
+    for (const row of (data || []) as CategoryFillRow[]) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      rows.push({ id: row.id, title: row.title });
+    }
+  }
+  return { rows, tailError: null };
+}
+
 export async function fillMissingCategories(
   supabase: any,
-  opts: { limit?: number; dryRun?: boolean } = {}
+  opts: { limit?: number; dryRun?: boolean; now?: number } = {}
 ): Promise<CategoryFillResult> {
   const limit = Math.max(1, Math.min(opts.limit ?? CATEGORY_FILL_DEFAULT_LIMIT, 2000));
-  const { rows } = await readUnclassified(supabase, { limit, ascending: false });
+  const { rows, tailError } = await readRepairQueue(supabase, { limit, now: opts.now ?? Date.now() });
 
   const plan = planCategoryFill(rows);
-  if (opts.dryRun) return { ...plan, filled: 0, failed: 0, unchanged: 0, byCategory: {} };
+  if (opts.dryRun) {
+    if (tailError) throw new Error(tailError);
+    return { ...plan, filled: 0, failed: 0, unchanged: 0, byCategory: {} };
+  }
 
   // Grouped writes: one statement per (category, chunk of ids), not one per row.
   //
@@ -196,7 +281,9 @@ export async function fillMissingCategories(
     else idsByCategory.set(w.category, [w.id]);
   }
 
-  return { ...plan, ...(await applyCategoryPlan(supabase, idsByCategory)) };
+  const written = await applyCategoryPlan(supabase, idsByCategory);
+  if (tailError) throw new Error(`${tailError} (after filling ${written.filled} of ${rows.length} rows read)`);
+  return { ...plan, ...written };
 }
 
 /**

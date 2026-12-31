@@ -162,7 +162,14 @@ if (process.argv.includes('--trace-child')) {
   );
   // The steady state must not include the legacy identity read: the canonical pass answered for every row, so a second
   // read of the same table for the same jobs is the round trip this suite exists to keep out.
-  const perBoard = two.slice(one.length);
+  // What the second board added: the two-board run's requests with the one-board run's taken out one for one. This was
+  // the last N requests of the run, which is the board's own only while nothing at the end of a run changes length.
+  const same = (a: Req, b: Req) => a.method === b.method && a.path === b.path && a.query === b.query;
+  const perBoard = [...two];
+  for (const q of one) {
+    const at = perBoard.findIndex((p) => same(p, q));
+    if (at !== -1) perBoard.splice(at, 1);
+  }
   assert.ok(
     !perBoard.some((q) => q.path === 'jobs' && /source=eq\./.test(q.query)),
     'the legacy identity read is back: a board whose rows are all canonical paid a second read for the same jobs'
