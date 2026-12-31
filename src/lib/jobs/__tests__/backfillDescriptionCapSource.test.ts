@@ -2,14 +2,13 @@
  * Where the store cap lives for bodies the source backfill writes.
  *
  * scripts/backfill-source-descriptions.ts writes the body an adapter returned into job_descriptions. It does not clean
- * or cap that body itself, and that is deliberate today: every adapter the backfill reads bodies from applies
+ * that body itself, and it caps it only as a last guard (31 Dec 2026): every adapter the backfill reads bodies from applies
  * cleanAndTruncateDescription(..., DESCRIPTION_STORE_CHARS) before returning a posting, so the text reaches the write
  * path already cleaned and already inside the storage budget the sanitizer states.
  *
- * These cells pin that division. They are what makes the missing write cap a latent gap rather than a live one: if an
- * adapter drops its cap, the backfill starts storing whatever that source publishes, and this file fails first.
+ * These cells pin that division: if an adapter drops its cap, this file fails first.
  *
- * The write path's own missing cap is pinned as an expected failure in backfillDescriptionCapGap.test.ts, next door.
+ * The write path's own cap is pinned in backfillDescriptionCapGap.test.ts, next door.
  * All fixtures here are invented.
  */
 import { readFileSync } from 'node:fs';

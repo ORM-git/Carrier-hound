@@ -35,6 +35,7 @@ import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
 import { blocksTheRun } from './utils/robotsRequest';
 import { clampPostingDate } from './utils/postingDate';
+import { cleanAndTruncateDescription, DESCRIPTION_STORE_CHARS } from './utils/sanitizer';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -416,6 +417,11 @@ export function descriptionUpdatesFor(
   return updates;
 }
 
+/** What the row may hold: the same store cap every adapter applies. A body inside the cap is written unchanged. */
+function storedBody(text: string): string {
+  return text.length <= DESCRIPTION_STORE_CHARS ? text : (cleanAndTruncateDescription(text) ?? '');
+}
+
 export async function writeDescriptions(
   supabase: SupabaseClient,
   updates: DescriptionUpdate[]
@@ -451,7 +457,7 @@ export async function writeDescriptions(
       // a duplicate is neither replaced nor counted.
       const { data: inserted, error } = await supabase
         .from('job_descriptions')
-        .upsert(fresh.map((u) => ({ job_id: u.id, description_text: u.description, updated_at: now })), {
+        .upsert(fresh.map((u) => ({ job_id: u.id, description_text: storedBody(u.description), updated_at: now })), {
           onConflict: 'job_id',
           ignoreDuplicates: true,
         })
@@ -467,7 +473,7 @@ export async function writeDescriptions(
         for (const u of fresh) {
           const one = await supabase
             .from('job_descriptions')
-            .upsert([{ job_id: u.id, description_text: u.description, updated_at: now }], {
+            .upsert([{ job_id: u.id, description_text: storedBody(u.description), updated_at: now }], {
               onConflict: 'job_id',
               ignoreDuplicates: true,
             })
@@ -487,7 +493,7 @@ export async function writeDescriptions(
       // forever and still be counted as written; the suite's whitespace fixture is what caught it.
       let fill = supabase
         .from('job_descriptions')
-        .update({ description_text: u.description, updated_at: now })
+        .update({ description_text: storedBody(u.description), updated_at: now })
         .eq('job_id', u.id);
       fill = u.storedText === null ? fill.is('description_text', null) : fill.eq('description_text', u.storedText);
       const { data: filled, error } = await fill.select('job_id');
