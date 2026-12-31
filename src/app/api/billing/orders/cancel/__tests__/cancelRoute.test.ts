@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   rows: [] as any[],
   updateError: null as any,
   user: { id: "u-reader" } as { id: string } | null,
+  /** Every call the route made to Razorpay, in order, so a cell can say what happened before our row moved. */
+  fetches: [] as { url: string; method?: string }[],
 }));
 
 vi.mock("@supabase/supabase-js", () => ({
@@ -17,6 +19,28 @@ vi.mock("@supabase/supabase-js", () => ({
       getUser: async () => (state.user ? { data: { user: state.user }, error: null } : { data: { user: null }, error: { message: "bad token" } }),
     },
     from: (table: string) => ({
+      // The route reads the row before closing it (30 Dec 2026): a subscription checkout's row carries the Razorpay
+      // mandate, and the mandate is what can be charged. This read does NOT filter on status - the route decides what a
+      // non-`created` row means - so it is a separate matcher from the update's.
+      select: (_cols: string) => {
+        const filter: any = { table };
+        const chain: any = {
+          eq: (col: string, val: any) => {
+            filter[col] = val;
+            return chain;
+          },
+          maybeSingle: async () => ({
+            data:
+              state.rows.find(
+                (r) =>
+                  (filter.id !== undefined ? r.id === filter.id : r.provider_order_id === filter.provider_order_id) &&
+                  r.user_id === filter.user_id
+              ) ?? null,
+            error: null,
+          }),
+        };
+        return chain;
+      },
       update: (values: any) => {
         const filter: any = { table, values };
         state.updates.push(filter);
@@ -56,6 +80,7 @@ beforeEach(() => {
   state.updates.length = 0;
   state.rows = [];
   state.updateError = null;
+  state.fetches.length = 0;
   state.user = { id: "u-reader" };
 });
 
@@ -71,8 +96,8 @@ function request(body: any, bearer = "tok") {
 
 describe("cancelling an unconfirmed order", () => {
   it("retires the reader's own created order as expired", async () => {
-    state.rows = [{ id: "order-1", user_id: "u-reader", status: "created" }];
-    const res = await POST(request({ orderId: "order-1" }));
+    state.rows = [{ id: "00000000-0000-4000-8000-000000000001", user_id: "u-reader", status: "created" }];
+    const res = await POST(request({ orderId: "00000000-0000-4000-8000-000000000001" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ cancelled: true });
     expect(state.updates[0].values.status).toBe("expired");
@@ -80,9 +105,109 @@ describe("cancelling an unconfirmed order", () => {
     expect(state.updates[0].status).toBe("created");
   });
 
+  // A subscription checkout's row carries a mandate at Razorpay, and the mandate is what can be charged. Closing the row
+  // alone left it payable (30 Dec 2026). Cancelling it blind is the other half of the same mistake: a mandate that was
+  // paid while our webhook failed has a `created` row too, and a cancel ends what the reader paid for.
+  describe("a subscription checkout", () => {
+    const ROW = "00000000-0000-4000-8000-0000000000ab";
+    const LIVE = { NEXT_PUBLIC_RAZORPAY_KEY_ID: "rzp_live_fake", RAZORPAY_KEY_SECRET: "secret-fake" };
+    /** The mandate as Razorpay holds it, and what the cancel call does to it. */
+    let mandate: any;
+    let onCancel: () => boolean;
+    let env: Record<string, string>;
+
+    beforeEach(() => {
+      state.rows = [{ id: ROW, user_id: "u-reader", status: "created", provider_order_id: "sub_live_1", mode: "live" }];
+      mandate = { id: "sub_live_1", status: "created", paid_count: 0 };
+      onCancel = () => { mandate.status = "cancelled"; return true; };
+      env = { ...LIVE };
+    });
+
+    // The gateway is always injected: without it the route falls back to the real `fetch`.
+    const cancel = async () => {
+      const req = request({ orderId: ROW });
+      (req as any).__testDeps = {
+        cfEnv: env,
+        fetchFn: async (url: any, init: any) => {
+          state.fetches.push({ url: String(url), method: init?.method });
+          const ok = init?.method === "POST" ? onCancel() : mandate !== null;
+          return new Response(JSON.stringify(ok ? mandate : { error: {} }), { status: ok ? 200 : 502 });
+        },
+      };
+      const res = await POST(req);
+      return { status: res.status, body: await res.json() };
+    };
+    const cancelCalls = () => state.fetches.filter((f) => f.method === "POST").length;
+
+    it("open and never charged: the mandate ends at Razorpay, then our row is closed", async () => {
+      expect(await cancel()).toEqual({ status: 200, body: { cancelled: true } });
+      expect(state.fetches.find((f) => f.method === "POST")?.url).toMatch(/\/subscriptions\/sub_live_1\/cancel$/);
+      expect(mandate.status).toBe("cancelled");
+      expect(state.updates[0].values.status).toBe("expired");
+    });
+
+    it.each([["authenticated", 0], ["active", 1], ["cancelled", 1]])(
+      "%s with %i charges: nothing is cancelled and the row stays, because it is what the payment is granted from",
+      async (status, paid_count) => {
+        mandate = { id: "sub_live_1", status, paid_count };
+        const res = await cancel();
+        expect([res.status, res.body.code]).toEqual([409, "ALREADY_AUTHORISED"]);
+        expect(cancelCalls()).toBe(0);
+        expect(state.updates).toHaveLength(0);
+      }
+    );
+
+    it("paid while the cancel is on its way: the row stays", async () => {
+      onCancel = () => { mandate = { id: "sub_live_1", status: "cancelled", paid_count: 1 }; return true; };
+      expect((await cancel()).status).toBe(409);
+      expect(state.updates).toHaveLength(0);
+    });
+
+    it("already ended and never charged: the row is closed with no second cancel", async () => {
+      mandate.status = "expired";
+      expect((await cancel()).status).toBe(200);
+      expect(cancelCalls()).toBe(0);
+    });
+
+    it.each([
+      ["Razorpay refuses the cancel", () => { onCancel = () => false; }],
+      ["Razorpay does not answer", () => { mandate = null; }],
+      ["there is no secret", () => { env.RAZORPAY_KEY_SECRET = ""; }],
+      ["the key is of the other mode", () => { env.NEXT_PUBLIC_RAZORPAY_KEY_ID = "rzp_test_fake"; }],
+    ])("%s: 503 and the row stays open", async (_label, arrange) => {
+      arrange();
+      const res = await cancel();
+      expect([res.status, res.body.code]).toEqual([503, "CANCEL_FAILED"]);
+      expect(state.updates).toHaveLength(0);
+      expect(mandate?.status ?? "created").toBe("created");
+    });
+
+    it("a second press on a closed row does not end a subscription that was paid for", async () => {
+      state.rows[0].status = "expired";
+      mandate = { id: "sub_live_1", status: "active", paid_count: 1 };
+      const res = await cancel();
+      expect([res.status, res.body.code]).toEqual([404, "NOTHING_TO_CANCEL"]);
+      expect(state.fetches).toEqual([]);
+      expect(state.updates).toHaveLength(0);
+    });
+  });
+
+  it.each(["order-1", "undefined", "order_rzp_9"])("a row id that is not a uuid (%s) closes nothing and asks the database nothing", async (id) => {
+    // #4336's finding, carried here because this branch reads the row before closing it: without the guard the pre-read
+    // hands the text to Postgres, 22P02 comes back as a lookup error and the reader gets a blind 503 for an id that
+    // could never have matched a row.
+    process.env.RAZORPAY_KEY_ID = "rzp_test_fake";
+    process.env.RAZORPAY_KEY_SECRET = "secret-fake";
+    const res = await POST(request({ orderId: id }));
+    expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe("NOTHING_TO_CANCEL");
+    expect(state.updates).toHaveLength(0);
+    expect(state.fetches).toHaveLength(0);
+  });
+
   it("does not move another reader's order, and does not say whose it is", async () => {
-    state.rows = [{ id: "order-2", user_id: "someone-else", status: "created" }];
-    const res = await POST(request({ orderId: "order-2" }));
+    state.rows = [{ id: "00000000-0000-4000-8000-000000000002", user_id: "someone-else", status: "created" }];
+    const res = await POST(request({ orderId: "00000000-0000-4000-8000-000000000002" }));
     expect(res.status).toBe(404);
     const body = await res.json();
     // The canonical error shape: a printable `error` and a machine `code`. The body must not carry the other reader's
@@ -93,20 +218,21 @@ describe("cancelling an unconfirmed order", () => {
   });
 
   it("does not move a paid order", async () => {
-    state.rows = [{ id: "order-3", user_id: "u-reader", status: "paid" }];
-    const res = await POST(request({ orderId: "order-3" }));
+    state.rows = [{ id: "00000000-0000-4000-8000-000000000003", user_id: "u-reader", status: "paid" }];
+    const res = await POST(request({ orderId: "00000000-0000-4000-8000-000000000003" }));
     expect(res.status).toBe(404);
-    // The 404 is the answer; the property is that nothing moved. The fixture answers a filterless update with no rows,
-    // so this cell passed whether or not the route scoped the write: the status alone cannot tell "refused" from
-    // "expired it and then reported the miss". The update the route issued is the evidence - one write, scoped to
-    // `created`, the only status this route may move (route.ts:77).
-    expect(state.updates).toHaveLength(1);
-    expect(state.updates[0].status, "the write is scoped to created rows, so a paid row cannot match it").toBe("created");
+    // The 404 is the answer; the property is that nothing moved. **The evidence changed with the flow (30 Dec 2026),
+    // not to suit the test:** this route used to update first and find out from the write's row count that nothing
+    // matched, so "one write, scoped to `created`" was the proof that a paid row could not move. It now reads the row
+    // first - it has to, because a subscription checkout's mandate must be retired before our row is closed - so a paid
+    // row is refused BEFORE any write is issued. The proof is therefore no write at all, which is the stronger
+    // statement: not "the write missed it" but "no write was attempted".
+    expect(state.updates).toHaveLength(0);
   });
 
   it("asks for a session", async () => {
     state.user = null;
-    const res = await POST(request({ orderId: "order-1" }));
+    const res = await POST(request({ orderId: "00000000-0000-4000-8000-000000000001" }));
     expect(res.status).toBe(401);
     expect(state.updates).toHaveLength(0);
   });
