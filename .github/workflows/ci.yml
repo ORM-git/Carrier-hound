@@ -630,7 +630,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.sql == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 20, not 15: the PGlite replay below is 76 s measured, and the job's own deadlock proof still needs its room.
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Code
@@ -671,6 +672,14 @@ jobs:
       # here rather than a green that never ran.
       - name: Real deadlock, two sessions on a disposable cluster
         run: npx tsx scripts/test-deadlock-retry-postgres.ts
+
+      # A migration-only diff sets `sql` and not `scripts`, so script shards 1 and 2 never wake for it - and the
+      # PGlite replay of the migrations lives in shard 1 (it is the heaviest non-export suite, so the shard deal
+      # puts it first), which means it sat unrun on exactly the changes it exists to check. It runs here instead:
+      # this job already wakes on `sql`, already installs node and npm ci, and already exists to prove SQL against a
+      # real PostgreSQL. Replaying the migrations in PGlite is the same question asked in-process.
+      - name: Replay the migrations in PGlite
+        run: npx tsx scripts/test-ingest-pglite-integration.ts
 
   coverage-gate:
     name: Coverage Gate (merged from 2 shards)
