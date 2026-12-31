@@ -5,8 +5,9 @@ import { COUNTRY_CODE_TO_NAME } from "@/lib/countries";
  * which already counts active jobs per country.
  *
  * On 14 Dec the picker offered ~45 countries while the corpus carried 192 distinct country codes, so a reader could
- * not filter for most of the countries we hold jobs in. "XX" is the ingest sentinel for "no country" and is never
- * offered as a country; a code with no active jobs is not offered either.
+ * not filter for most of the countries we hold jobs in. "XX" is the remote-anywhere sentinel (owner rule, 9 Dec;
+ * countries.ts COUNTRY_REMOTE_ANYWHERE_CODE), not "no country" - a NULL code is "no country". It is never offered as
+ * a country because it is not one; a code with no active jobs is not offered either.
  */
 export interface CountryOptionWithCount {
   code: string;
