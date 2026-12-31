@@ -10,7 +10,8 @@ type Row = Record<string, any>;
  * resolution path (select + eq + maybeSingle + insert). No ilike, because resolution no longer
  * guesses at names.
  */
-function fakeDb(state: { companies: Row[] }) {
+type DbError = { code: string; message: string };
+function fakeDb(state: { companies: Row[]; lookupError?: DbError; onInsert?: () => DbError }) {
   const inserted: Row[] = [];
   const from = (table: string) => {
     const filters: [string, any][] = [];
@@ -29,11 +30,15 @@ function fakeDb(state: { companies: Row[] }) {
         data: rows().filter((r) => filters.every(([c, v]) => r[c] === v)).slice(0, n),
         error: null,
       }),
-      maybeSingle: async () => ({
-        data: rows().filter((r) => filters.every(([c, v]) => r[c] === v))[0] ?? null,
-        error: null,
-      }),
+      maybeSingle: async () =>
+        table === "companies" && state.lookupError
+          ? { data: null, error: state.lookupError }
+          : { data: rows().filter((r) => filters.every(([c, v]) => r[c] === v))[0] ?? null, error: null },
       insert: (rowsToInsert: Row[]) => {
+        if (state.onInsert) {
+          const error = state.onInsert();
+          return { select: () => ({ maybeSingle: async () => ({ data: null, error }) }) };
+        }
         const created = rowsToInsert.map((r, i) => ({ id: `new-${inserted.length + i + 1}`, ...r }));
         inserted.push(...created.map((r) => ({ table, ...r })));
         return { select: () => ({ maybeSingle: async () => ({ data: { id: created[0]?.id }, error: null }) }) };
@@ -180,6 +185,48 @@ describe("company resolution for boards whose target is not a slug", () => {
     expect(id).toBe("new-1");
     expect(inserted).toHaveLength(1);
     expect(inserted[0]).toMatchObject({ table: "companies", name: "ACI Worldwide", slug: "aci-worldwide" });
+  });
+});
+
+// 31 Dec 2026: both errors were dropped, so the job was saved with no company and nothing was logged.
+describe("a failed company read or write is not silent", () => {
+  const b = board("oracle", "ACI Worldwide");
+  const slug = boardCompanySlug(b.target, b.name);
+  const run = async (state: Parameters<typeof fakeDb>[0]) => {
+    const ingest = await loadIngest();
+    // The capability probe reads the same table, so it runs against a healthy client first.
+    await ingest.detectSchemaCapabilities(fakeDb({ companies: [] }).client);
+    const db = fakeDb(state);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const id = await ingest.getOrCreateCompany(db.client, b.name, slug, b.type, undefined, { boardTarget: b.target });
+    const warned = warn.mock.calls.map((c) => String(c[0])).filter((line) => line.includes("company resolution"));
+    warn.mockRestore();
+    return { id, inserted: db.inserted, warned };
+  };
+
+  it("uses the row another shard inserted between the lookup and the insert", async () => {
+    const companies: Row[] = [];
+    const onInsert = () => {
+      companies.push({ id: "c-raced", name: b.name, slug });
+      return { code: "23505", message: "duplicate key value violates unique constraint" };
+    };
+    expect(await run({ companies, onInsert })).toEqual({ id: "c-raced", inserted: [], warned: [] });
+  });
+
+  it("records any other insert error and leaves the company unresolved", async () => {
+    const onInsert = () => ({ code: "42501", message: "permission denied for table companies" });
+    const { id, warned } = await run({ companies: [], onInsert });
+    expect(id).toBeNull();
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain("permission denied for table companies");
+  });
+
+  it("records a failed lookup and inserts nothing", async () => {
+    const lookupError = { code: "57014", message: "canceling statement due to statement timeout" };
+    const { id, inserted, warned } = await run({ companies: [], lookupError });
+    expect(id).toBeNull();
+    expect(inserted).toHaveLength(0);
+    expect(warned[0]).toContain("statement timeout");
   });
 });
 
