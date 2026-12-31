@@ -145,8 +145,10 @@ export function matchesJobTypeFilter(type: string | null | undefined, value?: st
 // stamps the location row every time and `jobs.last_seen_at` only when the job row changed.
 //
 // So: filter on the row, and do not "fix" this by joining `job_locations` - a fifteenth of the corpus has no row there,
-// and the join is not one-to-one either (701,488 primary rows against 701,364 active jobs with a location row, so at
-// least 124 jobs carry more than one `is_primary` row).
+// and nothing but application code holds the one-primary-per-job rule there (scripts/utils/jobLocationsWrite.ts), which
+// is why a partial unique index on job_locations (job_id) WHERE is_primary is wanted. Production read 26 Dec 2026 11:57Z:
+// 879,941 primary rows on 879,941 distinct jobs, 0 jobs with more than one. An earlier figure here (701,488 primary rows
+// against 701,364 jobs) predated a backfill and no longer holds.
 const NOT_HYBRID = "and(or(location.is.null,location.not.ilike.%hybrid%),or(remote_scope.is.null,remote_scope.neq.hybrid))";
 const NOT_ONSITE_SCOPE = "or(remote_scope.is.null,and(remote_scope.neq.onsite,remote_scope.neq.on-site,remote_scope.neq.on_site))";
 const NOT_REMOTE_SCOPE = "or(remote_scope.is.null,and(remote_scope.neq.remote,remote_scope.neq.worldwide,remote_scope.neq.any))";
