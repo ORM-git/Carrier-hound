@@ -2,6 +2,7 @@ import { createClient } from "../supabase/client";
 import { openRazorpayCheckout, openRazorpaySubscription as openRazorpaySubscriptionGateway } from "./razorpay";
 import type { PendingPaymentConfirmation } from "./razorpay";
 import type { AutoRenewConsent } from "./types";
+import { reloadedBeforePayment } from "@/lib/build/staleBuild";
 
 export interface CheckoutResult {
   success: boolean;
@@ -74,6 +75,8 @@ export async function handleProCheckout(
     }
     return;
   }
+
+  if (await reloadedBeforePayment()) return;
 
   onStart?.();
 
@@ -178,6 +181,8 @@ export async function openRazorpaySubscription(
     }
     return;
   }
+
+  if (await reloadedBeforePayment()) return;
 
   onStart?.();
 

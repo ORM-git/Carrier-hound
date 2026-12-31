@@ -13,7 +13,8 @@ import { getBuildId } from "@/lib/analytics/posthog";
  * load? Either answer is a single reload, and only a single one: a deploy that is genuinely broken must not be able
  * to turn every open tab into a reload loop.
  *
- * It is deliberately not a poller and not a timer. It reads /api/version when the tab is looked at again, because
+ * It is deliberately not a poller and not a timer, except on /pricing, where an old page shows an old price
+ * (PriceFreshnessWatcher). It reads /api/version when the tab is looked at again, because
  * that is the moment the stale build would be seen, and it stays silent while the reader is mid-form.
  */
 
@@ -119,11 +120,28 @@ export function reloadOnceForFailedChunk(deps: {
 /** Messages browsers and Next use when a chunk fetch fails. Matched, never parsed. */
 const CHUNK_FAILURE_PATTERN = /ChunkLoadError|Loading chunk [\w-]+ failed|Failed to load chunk|error loading dynamically imported module/i;
 
-/** True while the reader has a field, editor or select focused: a reload here loses what they typed. */
-function readerIsTyping(): boolean {
-  const active = typeof document === "undefined" ? null : document.activeElement;
+/** Inputs that hold no typed text. The auto-renew box on /pricing keeps the focus after a tick, and that used to switch
+ * the guard off for a reader who was one press away from paying (31 Dec 2026). */
+const NOT_TYPING = ["checkbox", "radio", "button", "submit"];
+
+/**
+ * True while a payment is open on /pricing. A reader who pays in a UPI app leaves the tab and comes back, and that look
+ * used to be able to reload the page under the open payment sheet when a deploy had landed in between. The path is part
+ * of the answer, so a checkout that never said it closed cannot switch the guard off on every other page.
+ */
+let checkoutOpen = false;
+export function noteCheckout(event: Event): void {
+  checkoutOpen = event.type === "cm:checkout-open";
+}
+
+/** True while a reload would lose something: a field, editor or select in use, an open payment, or the open wheel. */
+function readerIsBusy(): boolean {
+  if (typeof document === "undefined") return false;
+  if (window.location.pathname.startsWith("/pricing") && (checkoutOpen || document.querySelector("#cmScrim.show"))) return true;
+  const active = document.activeElement;
   if (!active) return false;
   const tag = active.tagName;
+  if (tag === "INPUT" && NOT_TYPING.includes((active as HTMLInputElement).type)) return false;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   return active instanceof HTMLElement && active.isContentEditable;
 }
@@ -149,6 +167,8 @@ export const FIRST_LOOK_MS = 2000;
 export interface StaleBuildGuard {
   /** The due check, throttled: two looks closer together than a minute are the same look. */
   checkIfDue: () => void;
+  /** The same check without the throttle, for a page whose old copy costs more than one small request. */
+  checkNow: () => void;
   /** A tab coming back into view. */
   onVisibilityChange: () => void;
   /** A route's chunk that failed to load. */
@@ -157,13 +177,12 @@ export interface StaleBuildGuard {
   onUnhandledRejection: (event: PromiseRejectionEvent) => void;
 }
 
-export function createStaleBuildGuard(): StaleBuildGuard | null {
+/** The tab's own answers to what the check asks. Null where there is no deploy to be stale against. */
+function tabDeps(): StaleBuildDeps | null {
   if (typeof window === "undefined") return null;
   if (process.env.NODE_ENV !== "production") return null;
-
-  const ownBuildId = getBuildId();
-  const deps: StaleBuildDeps = {
-    ownBuildId,
+  return {
+    ownBuildId: getBuildId(),
     storage: window.sessionStorage,
     reload: () => window.location.reload(),
     readServedBuildId: async () => {
@@ -172,8 +191,37 @@ export function createStaleBuildGuard(): StaleBuildGuard | null {
       const body = (await response.json()) as { buildId?: unknown };
       return typeof body?.buildId === "string" ? body.buildId : null;
     },
-    isBusy: readerIsTyping,
+    isBusy: readerIsBusy,
   };
+}
+
+/** How long a press on Buy waits for the build check. Past this the checkout goes on: the server decides the charge. */
+export const BUY_CHECK_MS = 1500;
+
+/**
+ * Before a payment opens: is this page older than the site? An old page can show an old price, so it is reloaded and
+ * the reader sees today's price before paying (31 Dec 2026). True when the page is on its way out and the caller must
+ * stop. It does not ask whether the reader is busy, because pressing Buy is what makes them busy.
+ */
+export async function reloadedBeforePayment(): Promise<boolean> {
+  const deps = tabDeps();
+  if (!deps) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooSlow = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), BUY_CHECK_MS);
+  });
+  const outcome = await checkForNewBuild({
+    ...deps,
+    isBusy: undefined,
+    readServedBuildId: () => Promise.race([deps.readServedBuildId(), tooSlow]),
+  });
+  clearTimeout(timer);
+  return outcome === "reloaded";
+}
+
+export function createStaleBuildGuard(): StaleBuildGuard | null {
+  const deps = tabDeps();
+  if (!deps) return null;
 
   let lastCheckAt = 0;
   const checkIfDue = () => {
@@ -199,5 +247,10 @@ export function createStaleBuildGuard(): StaleBuildGuard | null {
     reloadOnceForFailedChunk({ storage: window.sessionStorage, reload: () => window.location.reload() });
   };
 
-  return { checkIfDue, onVisibilityChange, onError, onUnhandledRejection };
+  const checkNow = () => {
+    lastCheckAt = 0;
+    checkIfDue();
+  };
+
+  return { checkIfDue, checkNow, onVisibilityChange, onError, onUnhandledRejection };
 }
