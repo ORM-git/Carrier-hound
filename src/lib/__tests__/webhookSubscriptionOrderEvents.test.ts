@@ -98,7 +98,7 @@ describe("order events that belong to a subscription answer 200 and grant nothin
       event: "payment.captured",
       payload: {
         payment: {
-          entity: { id: "pay_sub_1", order_id: "order_we_never_made", amount: 47900, subscription_id: "sub_abc" },
+          entity: { id: "pay_sub_1", order_id: "order_we_never_made", amount: 49900, subscription_id: "sub_abc" },
         },
       },
     });

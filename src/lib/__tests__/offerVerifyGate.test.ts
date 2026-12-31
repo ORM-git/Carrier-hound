@@ -63,7 +63,7 @@ describe("reusableOfferOrder", () => {
     expect(reusableOfferOrder({ ...o, status: "paid" }, 49900, "test")).toBeNull();
     // A subscription checkout of the same offer: its mandate id must never be handed to the one-time sheet.
     expect(reusableOfferOrder({ ...o, provider_order_id: "sub_1" }, 49900, "test")).toBeNull();
-    expect(reusableOfferOrder(o, 47900, "test")).toBeNull();
+    expect(reusableOfferOrder(o, 29900, "test")).toBeNull();
     expect(reusableOfferOrder(o, 49900, "live")).toBeNull();
     expect(reusableOfferOrder({ ...o, provider_order_id: null }, 49900, "test")).toBeNull();
     expect(reusableOfferOrder(null, 49900, "test")).toBeNull();

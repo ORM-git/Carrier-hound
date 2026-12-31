@@ -56,13 +56,13 @@ describe("recordProviderPayment", () => {
       providerOrderId: "order_ABC",
       paymentId: "pay_XYZ",
       method: "upi",
-      amountPaise: 47900,
+      amountPaise: 49900,
     });
     expect(outcome).toBe("recorded");
     expect(calls[0]).toMatchObject({
       table: "payment_orders",
       op: "update",
-      payload: { provider_payment_id: "pay_XYZ", provider_payment_method: "upi", provider_amount_paise: 47900 },
+      payload: { provider_payment_id: "pay_XYZ", provider_payment_method: "upi", provider_amount_paise: 49900 },
     });
   });
 

@@ -273,7 +273,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // 5. Parse and validate plan code: weekly Rs 499, monthly Rs 799, quarterly Rs 1,799
+    // 5. Parse and validate plan code: weekly, monthly or quarterly
     const rawPlan = bodyJson?.planCode || bodyJson?.planId || "monthly";
     const planCode = normalizePlanCode(rawPlan);
     const autoRenewPlan = getAutoRenewPlan(planCode);
@@ -333,7 +333,7 @@ export async function POST(req: Request) {
     ).trim();
 
     // 7. Plan ID from environment variables only — NEVER hardcoded
-    let razorpayPlanId =
+    const razorpayPlanId =
       getRuntimeEnv(autoRenewPlan.envVar, cfEnv) ||
       process.env[autoRenewPlan.envVar];
 
@@ -348,13 +348,9 @@ export async function POST(req: Request) {
       );
     }
 
-    // 7a. The wheel offer, when the page sends one (owner, 30 Dec 2026): the buyer subscribes to the discounted
-    // Razorpay plan and every renewal is charged that same amount, so the discount is a plan and not an offer on
-    // the first cycle. A claimed offer we cannot honour is a refusal, never a silent full-price charge.
-    let chosenAmountPaise = autoRenewPlan.amountPaise;
-    // Whether this checkout subscribes to the discounted plan, which bills daily 7 / 30 / 90 rather than the weekly
-    // or monthly periods the full-price plans use.
-    let usingDiscountedPlan = false;
+    // 7a. The wheel offer, when the page sends one (owner, 31 Dec 2026): the wheel is a gate, never a second price. A
+    // valid offer lets the checkout go on; the plan and the amount are the ones every reader gets.
+    const chosenAmountPaise = autoRenewPlan.amountPaise;
     // The offer this checkout spends. It goes on the order row, the same link the one-time route writes, so the
     // database's one-open-order-per-offer rule covers subscriptions too.
     let appliedOfferId: string | null = null;
@@ -380,41 +376,12 @@ export async function POST(req: Request) {
           { status: offerCheck.status }
         );
       }
-      const discountedPlanId = (
-        getRuntimeEnv(autoRenewPlan.discountedEnvVar, cfEnv) ||
-        process.env[autoRenewPlan.discountedEnvVar] ||
-        ""
-      ).trim();
-      if (!discountedPlanId) {
-        log.error(`Payment configuration error: ${autoRenewPlan.discountedEnvVar} env var missing for a claimed offer`);
-        return NextResponse.json(
-          { error: "This offer cannot be used right now. Please try again later.", code: "OFFER_NOT_CONFIGURED" },
-          { status: 503 }
-        );
-      }
-      // The wheel's percentage is a display figure, not the price: the owner chose round numbers (499 is 37.5% off
-      // 799 while the wheel says 40%). What decides is the amount the page states, checked against this plan's
-      // configured discounted amount below - an exact match on the amount, never on a percentage.
-      razorpayPlanId = discountedPlanId;
-      chosenAmountPaise = autoRenewPlan.discountedAmountPaise;
-      usingDiscountedPlan = true;
       appliedOfferId = offerCheck.offerId;
     }
 
     // The amount on the page has to be the amount we charge. A tick given for one price never authorises another.
-    // A discounted checkout states its amount and it must match exactly; one that states nothing is refused rather
-    // than charged at whatever the plan happens to be, because the page showed a price and we cannot check it.
     const statedPaise = Number((bodyJson?.consent as any)?.recurring_paise);
     const statedAmount = Number.isFinite(statedPaise) && statedPaise > 0 ? Math.round(statedPaise) : null;
-    if (chosenAmountPaise !== autoRenewPlan.amountPaise && statedAmount === null) {
-      return NextResponse.json(
-        {
-          error: "The price on this page could not be confirmed. Please reload and tick the box again.",
-          code: "CONSENT_AMOUNT_MISMATCH",
-        },
-        { status: 409 }
-      );
-    }
     if (statedAmount !== null && statedAmount !== chosenAmountPaise) {
       return NextResponse.json(
         {
@@ -430,8 +397,7 @@ export async function POST(req: Request) {
       version: consent.version.trim(),
       timestamp: new Date(consentTimestampMs).toISOString(),
       recorded_at: new Date().toISOString(),
-      // The amount every renewal is charged. Under a wheel offer this is the discounted amount, so the record
-      // states the price the buyer actually consented to.
+      // The amount every renewal is charged.
       recurring_paise: chosenAmountPaise,
     };
 
@@ -443,12 +409,7 @@ export async function POST(req: Request) {
       {
         fetchFn: deps.fetchFn,
         timeoutMs: deps.planValidationTimeoutMs,
-        // The discounted plans are daily 7 / 30 / 90; the full-price plans keep the weekly or monthly pair they have.
-        expected: { ...autoRenewPlan, amountPaise: chosenAmountPaise },
-        // The discounted plans bill daily 7 / 30 / 90; the full-price plans keep the weekly or monthly pair they have.
-        accept: usingDiscountedPlan
-          ? { period: autoRenewPlan.discountedPeriod, interval: autoRenewPlan.discountedInterval }
-          : undefined,
+        expected: autoRenewPlan,
       }
     );
 
@@ -597,9 +558,9 @@ export async function POST(req: Request) {
         },
         body: JSON.stringify({
           plan_id: razorpayPlanId.trim(),
-          // Never on the discounted plan: that plan already charges the wheel's price, so an offer on top takes a
-          // first payment lower than the order, and the grant refuses a payment that is not the agreed amount.
-          ...(razorpayOfferId && !usingDiscountedPlan ? { offer_id: razorpayOfferId } : {}),
+          // Never on a wheel checkout: an offer on top takes a first payment lower than the order, and the grant refuses
+          // a payment that is not the agreed amount.
+          ...(razorpayOfferId && !appliedOfferId ? { offer_id: razorpayOfferId } : {}),
           total_count: totalCount,
           expire_by: expireBy,
           customer_notify: 1,
@@ -683,8 +644,8 @@ export async function POST(req: Request) {
           metadata: {
             consent: consentRecord,
             expire_by: expireBy,
-            // Which Razorpay plan this mandate was created against. A discounted plan and its full-price sibling
-            // share a plan code, so this is what tells them apart when a pending checkout is reused.
+            // Which Razorpay plan this mandate was created against. Plans made before a price change share a plan
+            // code with today's, so this is what tells them apart when a pending checkout is reused.
             razorpay_plan_id: razorpayPlanId.trim(),
           },
         });

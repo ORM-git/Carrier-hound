@@ -1815,7 +1815,7 @@ async function runTestSuite() {
       event: "subscription.activated",
       payload: {
         subscription: { entity: { id: "sub_rzp_new_user" } },
-        payment: { entity: { id: "pay_initial_101", amount: 49900 } },
+        payment: { entity: { id: "pay_initial_101", amount: 29900 } },
       },
     });
     const req = buildMockRequest({
@@ -1888,7 +1888,7 @@ async function runTestSuite() {
       event: "subscription.charged",
       payload: {
         subscription: { entity: { id: "sub_rzp_same_cycle" } },
-        payment: { entity: { id: "pay_initial_101", amount: 49900 } },
+        payment: { entity: { id: "pay_initial_101", amount: 29900 } },
       },
     });
     const req = buildMockRequest({

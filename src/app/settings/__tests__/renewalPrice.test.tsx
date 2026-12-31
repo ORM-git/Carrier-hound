@@ -92,22 +92,19 @@ async function renewalBlock(over: Record<string, unknown>) {
 }
 
 describe("Settings states the renewal the reader agreed to", () => {
-  it.each([
-    ["weekly", 299, "(₹299 every 7 days)", "Renews every 7 days for up to 52 cycles", "₹499"],
-    ["monthly", 479, "(₹479 every 30 days)", "Renews every 30 days for up to 12 cycles", "₹799"],
-    ["quarterly", 1079, "(₹1,079 every 90 days)", "Renews every 90 days for up to 4 cycles", "₹1,799"],
-  ])("wheel buyer, %s at %i", async (planId, amount, price, cadence, listPrice) => {
-    const text = await renewalBlock({ planId, amount });
-    expect(text).toContain(price);
-    expect(text).toContain(cadence);
-    expect(text).not.toContain(listPrice);
+  it("a mandate from the wheel's old monthly plan keeps its own price and its 30 days", async () => {
+    const text = await renewalBlock({ planId: "monthly", amount: 479 });
+    expect(text).toContain("(₹479 every 30 days)");
+    expect(text).toContain("Renews every 30 days for up to 12 cycles");
+    expect(text).not.toContain("₹499");
   });
 
   it.each([
-    ["weekly", 499, "(₹499 every week)", "Renews every week for up to 52 cycles"],
+    ["weekly", 299, "(₹299 every week)", "Renews every week for up to 52 cycles"],
+    ["monthly", 499, "(₹499 every month)", "Renews every month for up to 12 cycles"],
+    ["quarterly", 1079, "(₹1,079 every 3 months)", "Renews every 3 months for up to 4 cycles"],
     ["monthly", 799, "(₹799 every month)", "Renews every month for up to 12 cycles"],
-    ["quarterly", 1799, "(₹1,799 every 3 months)", "Renews every 3 months for up to 4 cycles"],
-  ])("full price buyer, %s at %i", async (planId, amount, price, cadence) => {
+  ])("%s at %i", async (planId, amount, price, cadence) => {
     const text = await renewalBlock({ planId, amount });
     expect(text).toContain(price);
     expect(text).toContain(cadence);
@@ -116,7 +113,7 @@ describe("Settings states the renewal the reader agreed to", () => {
   it("an older mandate keeps the price it agreed to", async () => {
     const text = await renewalBlock({ planId: "monthly", amount: 692 });
     expect(text).toContain("(₹692 every month)");
-    expect(text).not.toContain("₹799");
+    expect(text).not.toContain("₹499");
   });
 
   it("a row with no rupee amount states no price, and cancel stays", async () => {

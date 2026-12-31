@@ -96,53 +96,53 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
 
   describe("Single Source of Truth Plan Pricing (plans.ts & quota.ts)", () => {
     it("exports authoritative prepaid prices in paise and INR", () => {
-      // Weekly: Rs 499, 7 days
-      expect(PLAN_PRICING.weekly.price_paise).toBe(49900);
+      // Weekly: Rs 299, 7 days
+      expect(PLAN_PRICING.weekly.price_paise).toBe(29900);
       expect(PLAN_PRICING.weekly.duration_days).toBe(7);
-      expect(getPlanPricePaise("weekly")).toBe(49900);
-      expect(getPlanPriceINR("weekly")).toBe(499);
+      expect(getPlanPricePaise("weekly")).toBe(29900);
+      expect(getPlanPriceINR("weekly")).toBe(299);
 
-      // Monthly: Rs 799 for everyone, 30 days
-      expect(PLAN_PRICING.monthly.price_paise).toBe(79900);
+      // Monthly: Rs 499 for everyone, 30 days
+      expect(PLAN_PRICING.monthly.price_paise).toBe(49900);
       expect(PLAN_PRICING.monthly.duration_days).toBe(30);
-      expect(getPlanPricePaise("monthly")).toBe(79900);
-      expect(getPlanPriceINR("monthly")).toBe(799);
+      expect(getPlanPricePaise("monthly")).toBe(49900);
+      expect(getPlanPriceINR("monthly")).toBe(499);
 
-      // Quarterly: Rs 1,799, 90 days
-      expect(PLAN_PRICING.quarterly.price_paise).toBe(179900);
+      // Quarterly: Rs 1,079, 90 days
+      expect(PLAN_PRICING.quarterly.price_paise).toBe(107900);
       expect(PLAN_PRICING.quarterly.duration_days).toBe(90);
-      expect(getPlanPricePaise("quarterly")).toBe(179900);
-      expect(getPlanPriceINR("quarterly")).toBe(1799);
+      expect(getPlanPricePaise("quarterly")).toBe(107900);
+      expect(getPlanPriceINR("quarterly")).toBe(1079);
     });
 
     it("PLAN_DEFINITIONS in quota.ts matches PLAN_PRICING single source of truth", () => {
-      expect(PLAN_DEFINITIONS.weekly.price_paise).toBe(49900);
+      expect(PLAN_DEFINITIONS.weekly.price_paise).toBe(29900);
       expect(PLAN_DEFINITIONS.weekly.duration_days).toBe(7);
 
-      expect(PLAN_DEFINITIONS.monthly.price_paise).toBe(79900);
+      expect(PLAN_DEFINITIONS.monthly.price_paise).toBe(49900);
       expect(PLAN_DEFINITIONS.monthly.duration_days).toBe(30);
 
-      expect(PLAN_DEFINITIONS.quarterly.price_paise).toBe(179900);
+      expect(PLAN_DEFINITIONS.quarterly.price_paise).toBe(107900);
       expect(PLAN_DEFINITIONS.quarterly.duration_days).toBe(90);
     });
 
     it("resolveOrderPricing resolves exact prepaid pricing for all plans", () => {
       const weekly = resolveOrderPricing({ planCode: "weekly" });
-      expect(weekly?.amount_paise).toBe(49900);
+      expect(weekly?.amount_paise).toBe(29900);
       expect(weekly?.duration_days).toBe(7);
 
       const monthly = resolveOrderPricing({ planCode: "monthly" });
-      expect(monthly?.amount_paise).toBe(79900);
+      expect(monthly?.amount_paise).toBe(49900);
       expect(monthly?.duration_days).toBe(30);
 
       const quarterly = resolveOrderPricing({ planCode: "quarterly" });
-      expect(quarterly?.amount_paise).toBe(179900);
+      expect(quarterly?.amount_paise).toBe(107900);
       expect(quarterly?.duration_days).toBe(90);
     });
   });
 
   describe("Order Route Server-Side Amount Enforcement (Tampered Amount Immunity)", () => {
-    it("ignores client-supplied tampered amount (e.g. 100 paise) and bills Rs 799 for monthly", async () => {
+    it("ignores client-supplied tampered amount (e.g. 100 paise) and bills Rs 499 for monthly", async () => {
       let createdOrderAmount = 0;
       const fakeOrderReq = new Request("http://localhost:3000/api/billing/razorpay/order", {
         method: "POST",
@@ -181,10 +181,10 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
 
       const res = await handleOrderPost(fakeOrderReq);
       expect(res.status).toBe(200);
-      // Authoritative Rs 799 (79900 paise) must be sent to Razorpay, NOT the client's 100
-      expect(createdOrderAmount).toBe(79900);
+      // Authoritative Rs 499 (49900 paise) must be sent to Razorpay, NOT the client's 100
+      expect(createdOrderAmount).toBe(49900);
       const resJson = await res.json();
-      expect(resJson.amount).toBe(79900);
+      expect(resJson.amount).toBe(49900);
     });
   });
 
@@ -207,7 +207,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
           order_id: orderId,
           payment_id: paymentId,
           razorpay_signature: signature,
-          amount: 39900, // payload claims 39900 but recorded order is 79900
+          amount: 39900, // payload claims 39900 but recorded order is 49900
         }),
       });
 
@@ -229,7 +229,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
                     mode: "test",
                     provider_order_id: orderId,
                     plan_code: "monthly",
-                    amount_paise: 79900,
+                    amount_paise: 49900,
                     currency: "INR",
                     status: "created",
                   },
@@ -283,7 +283,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
                     mode: "test",
                     provider_order_id: orderId,
                     plan_code: "monthly",
-                    amount_paise: 79900,
+                    amount_paise: 49900,
                     currency: "INR",
                     status: "created",
                   },
@@ -301,7 +301,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
           id: paymentId,
           order_id: orderId,
           status: "captured",
-          amount: 20000, // Provider charged 20000 instead of recorded 79900
+          amount: 20000, // Provider charged 20000 instead of recorded 49900
           currency: "INR",
         }),
       };

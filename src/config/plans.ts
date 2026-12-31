@@ -4,12 +4,11 @@
  * Central configuration file for CareerMonke subscription plans, quotas, and pricing.
  * Single source of truth for pricing amounts, intervals and badges.
  *
- * APPROVED PRICES, read from PLAN_PRICING below - the comment said ₹399 / ₹799 / ₹2,199 for months after the constants
- * moved to ₹499 / ₹799 / ₹1,799, and a comment that contradicts its own constants sends the next reader hunting for a
- * stale build that does not exist (30 Dec 2026):
- * - Weekly: ₹499, access 7 days.
- * - Monthly: ₹799 for everyone, access 30 days. Badge: "Recommended". Default selected.
- * - Quarterly: ₹1,799, access 90 days. Badge: "Best value".
+ * APPROVED PRICES (owner, 31 Dec 2026), read from PLAN_PRICING below. This is the only price list for plans: the wheel
+ * on /pricing sets no price, and the recurring plans read their amount from here.
+ * - Weekly: ₹299, access 7 days.
+ * - Monthly: ₹499, access 30 days. Badge: "Recommended". Default selected.
+ * - Quarterly: ₹1,079, access 90 days. Badge: "Best value".
  * - Anti-abuse daily limit: 30 generations/day.
  *
  * The add-on packs are a separate, still-open question (the order path can create one): this block says nothing about
@@ -38,22 +37,22 @@ export const PLAN_PRICING: Record<"weekly" | "monthly" | "quarterly", PlanPricin
     code: "weekly",
     name: "Weekly",
     duration_days: 7,
-    price_paise: 49900,
-    price_inr: 499,
+    price_paise: 29900,
+    price_inr: 299,
   },
   monthly: {
     code: "monthly",
     name: "Monthly",
     duration_days: 30,
-    price_paise: 79900,
-    price_inr: 799,
+    price_paise: 49900,
+    price_inr: 499,
   },
   quarterly: {
     code: "quarterly",
     name: "Quarterly",
     duration_days: 90,
-    price_paise: 179900,
-    price_inr: 1799,
+    price_paise: 107900,
+    price_inr: 1079,
   },
 } as const;
 
@@ -71,7 +70,7 @@ export function getPlanPriceINR(
 
 /**
  * Flat prepaid price summary built from PLAN_PRICING, used by Pricing, Terms and Refund copy.
- * e.g. "Weekly: ₹499 for 7 days, Monthly: ₹799 for 30 days, Quarterly: ₹1,799 for 90 days"
+ * e.g. "Weekly: ₹299 for 7 days, Monthly: ₹499 for 30 days, Quarterly: ₹1,079 for 90 days"
  */
 export const PREPAID_PRICE_SUMMARY: string = (["weekly", "monthly", "quarterly"] as const)
   .map((code) => {

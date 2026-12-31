@@ -62,30 +62,8 @@ export function renewalCopy(): RenewalCopy {
 
 /**
  * The authorisation sentence on a plan's consent box, built from the same price and period the page and the policy
- * state (owner, 30 Dec 2026). A box that said "₹799/month" could not authorise a ₹479 charge, so this takes the plan
- * and nothing else - there is no second copy of a price here to drift.
- *
- * `discounted` is the wheel buyer's case (30 Dec 2026): they subscribe to the discounted plan, which charges its own
- * amount on its own cadence - daily 7 / 30 / 90 - so the sentence names 479 "every 30 days", not 479 "every month".
- * The record the route stores carries that same amount and that same plan, which is why both come from the spec here
- * rather than from the catalogue price and a word.
+ * state (owner, 30 Dec 2026): the amount in this sentence is the amount the mandate charges.
  */
-export function autoRenewConsentSentence(
-  code: AutoRenewPlanCode,
-  options: { discounted?: boolean } = {},
-): string {
-  const spec = AUTORENEW_PLANS[code];
-  const discounted = options.discounted === true;
-  const amountInr = discounted
-    ? Math.round(spec.discountedAmountPaise / 100)
-    : PLAN_PRICING[code].price_inr;
-  const period = discounted ? spec.discountedPeriod : spec.period;
-  const interval = discounted ? spec.discountedInterval : spec.interval;
-  const cadence =
-    period === "daily"
-      ? interval === 1
-        ? "every day"
-        : `every ${interval} days`
-      : PERIOD[code];
-  return `I authorize Career Monke to charge ${formatPriceINR(amountInr)} ${cadence}, up to ${spec.totalCount} cycles, until cancelled. I can cancel anytime from Settings.`;
+export function autoRenewConsentSentence(code: AutoRenewPlanCode): string {
+  return `I authorize Career Monke to charge ${formatPriceINR(PLAN_PRICING[code].price_inr)} ${PERIOD[code]}, up to ${AUTORENEW_PLANS[code].totalCount} cycles, until cancelled. I can cancel anytime from Settings.`;
 }

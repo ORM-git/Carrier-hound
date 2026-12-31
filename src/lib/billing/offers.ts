@@ -1,9 +1,7 @@
-// Server-issued pricing-page offer: a percentage off the first period of each of the three paid plans
-// (owner, 5 Dec 2026: after a valid spin the discount shows on weekly, monthly and quarterly, and each plan
-// can be bought once at the discounted price inside the window). The server owns the percent and the expiry;
-// the client only displays them. Wheel eligibility is first-time payers only: consumed = a paid order before
-// the offer was issued (migration 20261205b). Later payments and renewals are always the regular catalog
-// price. DB access goes through service-role rpc functions (migrations 20261204a, 20261205b, 20261212a).
+// Server-issued pricing-page offer: a gate, never a second price (owner, 31 Dec 2026). A valid offer lets a checkout
+// go on, and the amount is always the catalog price. The server owns the percent and the expiry; the client only
+// displays them. Wheel eligibility is first-time payers only: consumed = a paid order before
+// the offer was issued (migration 20261205b). DB access goes through service-role rpc functions (migrations 20261204a, 20261205b, 20261212a).
 //
 // One row per user, and that row is reissued once it lapses unused (20261212a): a wheel that looks alive has
 // to produce a usable offer. Before that change a short-lived offer that went unpaid was dead for good while
@@ -13,14 +11,12 @@
 // only when it has lapsed and the user has no paid order.
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
-import { AUTORENEW_PLANS } from "@/lib/billing/autorenewPlans";
 
 /** The wheel slice the owner chose. Fixed on the server, never taken from the request. */
 export const OFFER_PERCENT = 40;
 /**
- * First-payment amount in paise. null = derive from OFFER_PERCENT with whole-rupee rounding for the plan
- * being ordered (owner, 5 Dec 2026: the 40% offer applies to the first period of EVERY plan - weekly 499
- * -> 299, monthly 799 -> 479, quarterly 1,799 -> 1,079). The earlier Rs 499 monthly pin (4 Dec) is superseded.
+ * A pinned amount for discountedPaise below, in paise. null = derive it from the percent with whole-rupee rounding.
+ * Only promo codes are priced this way now; the wheel prices nothing.
  */
 export const OFFER_FIRST_PAYMENT_PAISE: number | null = null;
 /**
@@ -31,10 +27,10 @@ export const OFFER_FIRST_PAYMENT_PAISE: number | null = null;
  * 1 to 1440 minutes (20261204a, kept in 20261212a), so no migration is needed at either end of that range.
  */
 export const OFFER_MINUTES = 10;
-/** Issue-time plan label stored on the row (the DB constraint allows only 'monthly'). The offer itself is
- *  percent-based and applies to the first period of any plan (owner, 5 Dec 2026). */
+/** Issue-time plan label stored on the row (the DB constraint allows only 'monthly'). The offer opens
+ *  a checkout for any plan. */
 export const OFFER_PLAN_CODE = "monthly" as const;
-/** Plans the offer can discount: the first period of any of the three paid plans. */
+/** Plans an offer opens: any of the three paid plans. */
 export const OFFER_PLAN_CODES = ["weekly", "monthly", "quarterly"] as const;
 export const ALLOWED_OFFER_PERCENTS = [10, 15, 20, 30, 40, 50] as const;
 
@@ -62,7 +58,7 @@ export interface OfferView {
   discountedPaise: number;
 }
 
-/** Whole-rupee discount (same rounding as the pricing page: round(799 * 0.6) = 479). Integer paise out. */
+/** Whole-rupee discount for a promo code (same rounding as the pricing page: round(499 * 0.6) = 299). Integer paise out. */
 export function discountedPaise(
   regularPaise: number,
   percent: number,
@@ -113,14 +109,8 @@ export function toOfferView(row: OfferRow): OfferView {
     expiresAt: row.expires_at,
     serverNow: row.server_now,
     regularPaise: regular,
-    // The price a wheel buyer is shown is the discounted plan's amount, not the percentage applied to the catalogue
-    // price (owner, 30 Dec 2026: the wheel says "40% off" as a label, and the amounts are 299 / 479 / 1,079). Only a
-    // 40% row is the wheel: any other percent is a different offer and keeps the price its own percent names, so this
-    // view cannot tell a 20% holder they pay 479.
-    discountedPaise:
-      row.percent === OFFER_PERCENT
-        ? AUTORENEW_PLANS[OFFER_PLAN_CODE].discountedAmountPaise
-        : discountedPaise(regular, row.percent),
+    // The wheel is a gate, never a second price (owner, 31 Dec 2026): a wheel buyer is shown the price they pay.
+    discountedPaise: regular,
   };
 }
 
@@ -147,8 +137,8 @@ export type OfferCheck =
   | { ok: false; code: "OFFER_UNAVAILABLE" | "OFFER_INVALID" | "OFFER_EXPIRED" | "OFFER_USED" | "OFFER_PLAN_MISMATCH"; status: number };
 
 /**
- * Validate an offer for an order. Fail closed: any doubt refuses the order instead of charging the full price
- * for an offer the user was shown.
+ * Validate an offer for an order. The offer is a gate (owner, 31 Dec 2026): the amount is the plan price, whatever the
+ * row's percent says. Fail closed: any doubt refuses the order.
  */
 export async function validateOfferForOrder(
   supabaseAdmin: any,
@@ -168,13 +158,8 @@ export async function validateOfferForOrder(
   }
   if (row.consumed) return { ok: false, code: "OFFER_USED", status: 409 };
   if (row.expired) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
-  let amountPaise: number;
-  try {
-    amountPaise = discountedPaise(pricing.amount_paise, row.percent);
-  } catch {
-    return { ok: false, code: "OFFER_INVALID", status: 409 };
-  }
-  return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise };
+  if (!(ALLOWED_OFFER_PERCENTS as readonly number[]).includes(row.percent)) return { ok: false, code: "OFFER_INVALID", status: 409 };
+  return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise: pricing.amount_paise };
 }
 
 /** An offer order may still be paid and verified this long after the offer expired (checkout is already open). */

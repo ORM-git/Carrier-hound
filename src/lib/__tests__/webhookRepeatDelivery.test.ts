@@ -33,7 +33,7 @@ function database(order: { status: string } | null = null) {
         }
         if (target === "webhook_events" && init?.method === "DELETE") return claims.delete(url.searchParams.get("event_id")!.replace("eq.", "")), new Response(null, { status: 204 });
         if (target === "payment_orders") {
-          const row = order && { id: "po_1", provider: "razorpay", mode: "live", provider_order_id: "order_1", user_id: "user_1", plan_code: "pro_monthly", amount_paise: 47900, ...order };
+          const row = order && { id: "po_1", provider: "razorpay", mode: "live", provider_order_id: "order_1", user_id: "user_1", plan_code: "pro_monthly", amount_paise: 49900, ...order };
           return reply(new Headers(init?.headers).get("accept")?.includes("pgrst.object") ? row : row ? [row] : []);
         }
         if (target === "rpc/fulfil_payment_order") return reply({ success: true });
@@ -63,7 +63,7 @@ async function deliver(db: ReturnType<typeof database>, body: object) {
   return { status: res.status, body: await res.json() };
 }
 
-const payment = { id: "pay_1", order_id: "order_1", amount: 47900, currency: "INR", status: "captured", captured: true };
+const payment = { id: "pay_1", order_id: "order_1", amount: 49900, currency: "INR", status: "captured", captured: true };
 const captured = { event: "payment.captured", payload: { payment: { entity: payment } } };
 const failed = { event: "payment.failed", payload: { payment: { entity: { ...payment, status: "failed", captured: false } } } };
 

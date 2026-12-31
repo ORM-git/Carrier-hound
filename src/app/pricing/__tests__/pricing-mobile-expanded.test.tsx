@@ -162,11 +162,11 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
     }
   );
 
-  it("price and duration contract: ₹499/7d, ₹799/30d, ₹1,799/90d", () => {
+  it("price and duration contract: ₹299/7d, ₹499/30d, ₹1,079/90d", () => {
     expect([PLAN_PRICING.weekly, PLAN_PRICING.monthly, PLAN_PRICING.quarterly].map((p) => [p.price_inr, p.duration_days])).toEqual([
-      [499, 7],
-      [799, 30],
-      [1799, 90],
+      [299, 7],
+      [499, 30],
+      [1079, 90],
     ]);
   });
 

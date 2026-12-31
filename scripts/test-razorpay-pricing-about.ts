@@ -267,7 +267,7 @@ async function runTests() {
     /all three plans renew automatically/i.test(termsText),
     "/terms-and-conditions must state that all three plans renew automatically (owner, 30 Dec 2026)"
   );
-  for (const clause of [/499[^.]{0,40}every week[^.]{0,40}52 cycles/i, /799[^.]{0,40}every month[^.]{0,40}12 cycles/i, /1,799[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i]) {
+  for (const clause of [/299[^.]{0,40}every week[^.]{0,40}52 cycles/i, /499[^.]{0,40}every month[^.]{0,40}12 cycles/i, /1,079[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i]) {
     assert.ok(clause.test(termsText), `/terms-and-conditions must state the renewal ${clause}`);
   }
   assert.ok(

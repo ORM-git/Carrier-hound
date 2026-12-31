@@ -55,7 +55,7 @@ describe("pricing page on desktop", () => {
   const button = (id: string) => card(id).querySelector<HTMLButtonElement>("button[data-plan-code]")!;
   const claim = () =>
     act(async () => {
-      document.dispatchEvent(new CustomEvent("cm:offer-claimed", { detail: { offer: 40, firstMonth: 479, regular: 799, offerId: "off_1" } }));
+      document.dispatchEvent(new CustomEvent("cm:offer-claimed", { detail: { offer: 40, firstMonth: 499, regular: 499, offerId: "off_1" } }));
     });
 
   it("draws every card at lg+ and hides the picker there, with Monthly still preselected", async () => {
@@ -76,14 +76,15 @@ describe("pricing page on desktop", () => {
     }
   });
 
-  it("an offer replaces those figures on all three cards, and its expiry brings them back", async () => {
+  it("a spin changes no figure on any card, and neither does its expiry", async () => {
     await mount();
+    const cards = () => IDS.map((id) => card(id).textContent);
+    const before = cards();
+    expect(before[1]).toContain("₹499");
     await claim();
-    expect(container.querySelector('[data-testid="pricing-desktop-price"]')).toBeNull();
-    expect(IDS.map((id) => button(id).textContent)).toEqual(["Buy Weekly \u00B7 ₹299", "Buy Monthly \u00B7 ₹479", "Buy Quarterly \u00B7 ₹1,079"]);
+    expect(cards()).toEqual(before);
     await act(async () => { document.dispatchEvent(new CustomEvent("cm:offer-expired")); });
-    expect(container.querySelectorAll('[data-testid="pricing-desktop-price"]')).toHaveLength(3);
-    expect(IDS.map((id) => button(id).textContent)).toEqual(["Buy Weekly", "Buy Monthly", "Buy Quarterly"]);
+    expect(cards()).toEqual(before);
   });
 
   it("states the owned, included and upgrade plans side by side, with or without an offer", async () => {

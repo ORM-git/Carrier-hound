@@ -222,7 +222,7 @@ check("unknown provider status: skipped", decideSweep(candidate(), untouched({ s
   fs.writeFileSync(
     stub,
     `const old = new Date(Date.now() - 48 * 3600000).toISOString();
-     const row = (id, ref) => ({ id, provider_order_id: ref, amount_paise: 47900, currency: "INR", created_at: old, mode: "live" });
+     const row = (id, ref) => ({ id, provider_order_id: ref, amount_paise: 49900, currency: "INR", created_at: old, mode: "live" });
      const subs = { sub_dead: { status: "expired", paid_count: 0 }, sub_open: { status: "created", paid_count: 0 }, sub_paid: { status: "active", paid_count: 1 } };
      globalThis.fetch = async (input, init) => {
        const u = new URL(String(input)); const method = (init && init.method) || "GET";

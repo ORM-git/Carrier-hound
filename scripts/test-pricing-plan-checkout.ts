@@ -14,7 +14,7 @@
  *    - Keeps card height/spacing footprint identical between flag states (invisible badge row space).
  *    - Redirects unauthenticated visitors to /login?returnTo=%2Fpricing.
  * 3. Server-Authoritative Pricing Resolution:
- *    - resolveOrderPricing resolves approved paise amounts for weekly (49900), monthly (79900), and quarterly (179900).
+ *    - resolveOrderPricing resolves approved paise amounts for weekly (29900), monthly (49900), and quarterly (107900).
  * 4. Server-Side Ban Checks on Plan Orders (Next & Netlify routes):
  *    - Fail-closed verification runs on plan orders (not only add-ons).
  *    - Rejects blocked users (metadata or blocked_users table) with 403 USER_BLOCKED.
@@ -171,13 +171,13 @@ async function main() {
     assert.deepStrictEqual(ids, ["weekly", "monthly", "quarterly"]);
 
     const weekly = PLANS.find((p) => p.id === "weekly")!;
-    assert.strictEqual(weekly.price, 499, "Weekly price must be ₹499");
+    assert.strictEqual(weekly.price, 299, "Weekly price must be ₹299");
 
     const monthly = PLANS.find((p) => p.id === "monthly")!;
-    assert.strictEqual(monthly.price, 799, "Monthly price must be ₹799");
+    assert.strictEqual(monthly.price, 499, "Monthly price must be ₹499");
 
     const quarterly = PLANS.find((p) => p.id === "quarterly")!;
-    assert.strictEqual(quarterly.price, 1799, "Quarterly price must be ₹1,799");
+    assert.strictEqual(quarterly.price, 1079, "Quarterly price must be ₹1,079");
   });
 
   // 2. Static & Markup Conformance
@@ -250,19 +250,19 @@ async function main() {
   await check("resolveOrderPricing returns correct paise amounts for all subscription plans", () => {
     const weeklyOrder = resolveOrderPricing({ planCode: "weekly" });
     assert.ok(weeklyOrder, "Weekly plan must resolve");
-    assert.strictEqual(weeklyOrder.amount_paise, 49900, "Weekly order amount must be 49900 paise");
+    assert.strictEqual(weeklyOrder.amount_paise, 29900, "Weekly order amount must be 29900 paise");
     assert.strictEqual(weeklyOrder.currency, "INR");
     assert.strictEqual(weeklyOrder.code, "weekly");
 
     const monthlyOrder = resolveOrderPricing({ planCode: "monthly" });
     assert.ok(monthlyOrder, "Monthly plan must resolve");
-    assert.strictEqual(monthlyOrder.amount_paise, 79900, "Monthly order amount must be 79900 paise");
+    assert.strictEqual(monthlyOrder.amount_paise, 49900, "Monthly order amount must be 49900 paise");
     assert.strictEqual(monthlyOrder.currency, "INR");
     assert.strictEqual(monthlyOrder.code, "monthly");
 
     const quarterlyOrder = resolveOrderPricing({ planCode: "quarterly" });
     assert.ok(quarterlyOrder, "Quarterly plan must resolve");
-    assert.strictEqual(quarterlyOrder.amount_paise, 179900, "Quarterly order amount must be 179900 paise");
+    assert.strictEqual(quarterlyOrder.amount_paise, 107900, "Quarterly order amount must be 107900 paise");
     assert.strictEqual(quarterlyOrder.currency, "INR");
     assert.strictEqual(quarterlyOrder.code, "quarterly");
   });
@@ -351,7 +351,7 @@ async function main() {
     });
 
     await check("Next route creates plan order with server-resolved amounts for unblocked user", async () => {
-      for (const [code, expectedPaise] of [["weekly", 49900], ["monthly", 79900], ["quarterly", 179900]] as const) {
+      for (const [code, expectedPaise] of [["weekly", 29900], ["monthly", 49900], ["quarterly", 107900]] as const) {
         const mock = createMockSupabaseAdmin();
         const req = new Request("http://localhost:3000/api/billing/razorpay/order", {
           method: "POST",
@@ -419,7 +419,7 @@ async function main() {
     });
 
     await check("Netlify handler creates plan order with server-resolved amounts for unblocked user", async () => {
-      for (const [code, expectedPaise] of [["weekly", 49900], ["monthly", 79900], ["quarterly", 179900]] as const) {
+      for (const [code, expectedPaise] of [["weekly", 29900], ["monthly", 49900], ["quarterly", 107900]] as const) {
         const mock = createMockSupabaseAdmin();
         const handler = createNetlifyOrderHandler({
           checkRateLimit: allowOrderRateLimit,
