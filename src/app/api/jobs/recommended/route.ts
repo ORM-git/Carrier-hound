@@ -1283,8 +1283,10 @@ async function getHandler(
       flagOn: jobFunctionFlagOn,
       hasServiceKey,
       args: jobFunctionArgsForQuery,
-      // The real value, not a literal: this is the line that let a pill and an industry filter both look servable.
-      industryActive,
+      // The real value, not a literal: this is the line that let a pill and an industry filter both look servable. Only a
+      // pill conflicts, because only a pill needs the relation the industry RPC replaces. A category or section pick is a
+      // column predicate that applies on top of that RPC, so the pair is served, as /api/jobs/search serves it.
+      industryActive: industryActive && Boolean(jobFunctionArgsForQuery?.p_pill?.length),
     });
     // The relation function is for the PILL and nothing else (mirrors search/route.ts:886-891, main 24 Dec). A section or
     // category pick is a plain equality on a column that already carries a partial index whose key order is this route's

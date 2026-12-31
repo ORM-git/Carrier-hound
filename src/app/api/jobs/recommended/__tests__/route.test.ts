@@ -8801,6 +8801,30 @@ describe("a pill and an industry filter cannot both be served", () => {
     expect(state.rpcCalls.map((c) => c.name)).toContain("jobs_matching_industry_filter");
   });
 
+  // 31 Dec 2026: the refusal above was given to every job-function pick, but only a pill needs the relation the industry
+  // RPC replaces. A category or section is a column predicate and rides on that RPC, as it does on /api/jobs/search.
+  it.each([
+    ["category", "jobFunctionCategory=Healthcare", "in:job_function_category=Healthcare"],
+    ["section", "jobFunctionSection=Clinical%20%26%20Regulatory", "in:job_function_section=Clinical & Regulatory"],
+  ])("serves a %s pick with an industry filter, both applied", async (_level, param, predicate) => {
+    const base = state.tables.jobs[0];
+    state.tables["jobs_rpc_jobs_matching_industry_filter"] = [
+      { ...base, id: "both-1", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
+      { ...base, id: "industry-only", job_function_category: "Sales", job_function_section: "Account Management" },
+    ];
+    state.reads.length = 0;
+    const res = await recommendedRoute(
+      new Request(`${URL_INDUSTRY_ONLY}&${param}`, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(200);
+    expect(body.jobs.map((j: any) => j.id)).toEqual(["both-1"]);
+    const industryReads = state.reads.filter((r) => r.table === "jobs_rpc_jobs_matching_industry_filter");
+    expect(industryReads.length).toBeGreaterThan(0);
+    for (const r of industryReads) expect(r.calls).toContain(predicate);
+    expect(state.rpcCalls.map((c) => c.name)).not.toContain("jobs_matching_job_function_filter");
+  });
+
   it("answers the same refusal /api/jobs/search answers for the same pair", async () => {
     const { GET: searchRoute } = await import("@/app/api/jobs/search/route");
     const recRes = await recommendedRoute(
