@@ -27,7 +27,7 @@ import os
 import sys
 import urllib.request
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Tuple, List, Dict, Optional
 
 
@@ -35,6 +35,23 @@ DEFAULT_CADENCE_MINUTES = 240
 DEFAULT_OVERDUE_GRACE_MINUTES = 45
 DEFAULT_OVERDUE_THRESHOLD_SECONDS = (DEFAULT_CADENCE_MINUTES + DEFAULT_OVERDUE_GRACE_MINUTES) * 60  # 285 min = 17,100s
 DEFAULT_ATTEMPT_COOLDOWN_SECONDS = 45 * 60  # 45 minutes = 2,700s
+
+# How far back a run can still change the admission decision (31 Dec 2026, run 52856097735).
+#
+# The decision reads two things per cohort: the latest success inside the freshness threshold, and the latest
+# attempt inside the attempt cooldown. A run older than both of those together can do neither - it cannot make a
+# cohort fresh, and it cannot be the newest attempt while any newer run exists - so its jobs are not worth a
+# request and are never fetched. They used to be, once per run across a thirty-run sweep, and a single transient
+# 502 on one of them failed the whole fire closed: run 52856097735 died at 22:49Z on a five-day-old run
+# (#51772928861) that answered 200 to every direct probe afterwards.
+#
+# This is the WHOLE of the 31 Dec fix. Inside the window nothing is softened: a jobs fetch that fails still
+# raises and still fails the fire closed, because a run the decision can still read must be read, and treating one
+# as "no evidence" would let a fire run straight after an attempt that may have succeeded - the double run this
+# gate exists to prevent.
+#
+# Derived from the two thresholds rather than picked, so changing either moves the window with it.
+DECISION_WINDOW_SECONDS = DEFAULT_OVERDUE_THRESHOLD_SECONDS + DEFAULT_ATTEMPT_COOLDOWN_SECONDS
 
 
 class GateVerificationError(Exception):
@@ -90,10 +107,16 @@ def fetch_workflow_runs_and_jobs(
     api_url: str = "https://api.github.com",
     per_page: int = 30,
     max_pages: int = 3,
+    decision_window_seconds: int = DECISION_WINDOW_SECONDS,
+    now: Optional[datetime] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[int, List[Dict[str, Any]]], bool]:
     """
     Queries GitHub Actions API for workflow runs on branch, paginates with explicit bounds,
     and fetches job steps for each run.
+
+    Jobs are fetched only for runs inside `decision_window_seconds` of now: an older run cannot change the
+    decision, so it is listed but never asked about. Every run inside the window is fetched and must verify -
+    a failure there raises, exactly as it always has.
 
     Returns:
         (runs, jobs_by_run_id, is_verified_bootstrap)
@@ -180,10 +203,19 @@ def fetch_workflow_runs_and_jobs(
         )
 
     jobs_by_run_id: Dict[int, List[Dict[str, Any]]] = {}
+    window_start = (now or datetime.now(timezone.utc)) - timedelta(seconds=decision_window_seconds)
 
     for r in runs:
         run_id = r.get("id")
         if not run_id:
+            continue
+
+        run_dt = parse_iso8601(r.get("updated_at") or r.get("completed_at") or r.get("run_started_at"))
+        if run_dt is not None and run_dt < window_start:
+            # Outside the decision window: it cannot make a cohort fresh and cannot be the newest attempt while any
+            # newer run exists, so it is never asked about and a bad response for it cannot deny a fire. A run whose
+            # date cannot be read is NOT skipped - unknown is not the same as old, and the decision already ignores a
+            # run it cannot date.
             continue
 
         jobs_url = f"{api_url.rstrip('/')}/repos/{repo_full_name}/actions/runs/{run_id}/jobs?per_page=100"
@@ -408,6 +440,7 @@ def main() -> int:
             token=github_token,
             branch="main",
             api_url=api_url,
+            decision_window_seconds=overdue_threshold_seconds + attempt_cooldown_seconds,
         )
     except GateVerificationError as e:
         err_msg = f"Fail-closed: {e}"
