@@ -533,7 +533,8 @@ async function getHandler(
       ));
     }
 
-    const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
+    // `limit` is the public name for the page size, as on /api/jobs/search. An explicit `pageSize` still wins.
+    const rawPageSize = parseInt(searchParams.get("pageSize") || searchParams.get("limit") || "25", 10);
     const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
 
     // Row 393: a token that is no band was dropped, and with none left the unfiltered feed came back as if it applied.
