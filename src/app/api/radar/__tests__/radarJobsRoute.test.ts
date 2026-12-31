@@ -196,6 +196,8 @@ describe("radar city bucket", () => {
     expect(radarCityBucket("vancouver")?.countryFilter).toBe("country_code.is.null,country_code.eq.CA");
     expect((await call("city=vancouver")).status).toBe(200);
     expect(h.ors).toContain("country_code.is.null,country_code.eq.CA");
+    // A job with no code has to pass this one too: "Vancouver, WA" does not (cov_cities.test.ts reads the pattern).
+    expect(h.ors).toContain(radarCityBucket("vancouver")?.uncodedFilter);
   });
 
   it("resolves by display name as well as by id, and rejects anything unknown", () => {

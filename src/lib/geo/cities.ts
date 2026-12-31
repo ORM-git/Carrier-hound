@@ -2,6 +2,7 @@
  * Trusted Geo Registry & Location Normalizer for CareerMonke 3D Radar.
  * Coordinates are [longitude, latitude] in degrees.
  */
+import usStates from "../../../data/us-states.json";
 
 export interface GeoLocation {
   id: string;
@@ -418,6 +419,62 @@ function countryNamedIn(loc: string): string {
 }
 
 /**
+ * State codes that mean something else after a city in this country, so they are no evidence of the US: the country's
+ * own code is always one, and these are its regions ("Amsterdam, NH" is Noord-Holland, "Chennai, TN" is Tamil Nadu,
+ * "Dublin, Co" is County Dublin). "London, CA" is Canada as often as California and keeps the answer it had.
+ */
+const NOT_A_US_STATE_AFTER: Record<string, string[]> = {
+  ES: ['CT', 'MD'],
+  GB: ['CA'],
+  IE: ['CO'],
+  IN: ['TN'],
+  NL: ['NH', 'UT'],
+  PL: ['MA'],
+};
+
+/**
+ * A case-insensitive pattern for "this text names the city, and not as a US town", or null for a US city.
+ *
+ * "Vancouver, WA", "Vancouver, Washington, United States" and "WA-Vancouver-98665" do not match for Vancouver.
+ * "Vancouver, BC; Seattle, WA" does: only the state written against the city's own name counts, the rule the Python
+ * ingest applies (_US_NAMESAKE_RE in scripts/scraper/enrichment.py), so another place in the list never decides.
+ *
+ * The pin's count runs this as a RegExp and the pin's list sends the same string to Postgres, so the two cannot
+ * disagree. It holds no backslash and no quote, which mean different things to JavaScript, PostgREST and Postgres.
+ */
+export function cityOutsideUsPattern(city: GeoLocation): string | null {
+  if (city.countryCode === 'US') return null;
+  const notHere = [city.countryCode, ...(NOT_A_US_STATE_AFTER[city.countryCode] ?? [])];
+  const codes = Object.keys(usStates).filter((code) => !notHere.includes(code)).join('|');
+  // "London, New York" and "London, Washington, DC" are two cities.
+  const names = Object.values(usStates)
+    .filter((name) => name !== 'New York')
+    .map((name) => (name === 'Washington' ? 'Washington(?![ ,]+D[.]?C)' : name))
+    .join('|');
+  const us = 'United States|USA?|U[.]S[.]?(?:A[.]?)?';
+  const state = `(?:${codes}|${names})`;
+  // The state has to end the place, so "London, or remote" is not Oregon and "Dublin, in-office" is not Indiana.
+  const ends = '(?= *(?:$|[,;/|()]|-?[0-9]{5}|-US)| +(?:-|&|or |and ))';
+  // The other order: "WA-Vancouver-98665", "US-WA-Vancouver". It counts only where a place starts, so the WA in
+  // "Seattle, WA, Vancouver, BC" stays with Seattle.
+  const before = `(?<!(?:^|[;/|]) *(?:(?:${us}) *[-,] *(?:(?:${codes}) *[-,] *)?|(?:${codes})-))`;
+  const others = (city.aliases ?? []).join('|');
+  const named = `(?:${city.name}[a-z0-9]*${others ? `|(?<![a-z0-9])(?:${others})` : ''})(?![a-z0-9])`;
+  return `${before}${named}(?! *[ ,(-] *(?:${state}|${us})${ends})`;
+}
+
+const outsideUs = new Map<string, RegExp | null>();
+function namedOnlyAsUsTown(city: GeoLocation, loc: string): boolean {
+  let pattern = outsideUs.get(city.id);
+  if (pattern === undefined) {
+    const source = cityOutsideUsPattern(city);
+    pattern = source ? new RegExp(source, 'i') : null;
+    outsideUs.set(city.id, pattern);
+  }
+  return pattern !== null && !pattern.test(loc);
+}
+
+/**
  * Normalizes raw location string and country_code into a resolved Geo target.
  */
 export function resolveLocation(
@@ -448,41 +505,36 @@ export function resolveLocation(
 
   // The job's country: its code, else a country the text names. A city counts only when it is in that country (31 Dec
   // 2026): "London, Ontario" with code CA was a London pin, and "Cambridge, UK" was a Boston one.
-  const effectiveCc = cc || countryNamedIn(loc);
+  let effectiveCc = cc || countryNamedIn(loc);
+  let usTown = false;
 
   // 2. Match trusted tech hub cities by alias or name
   if (loc) {
     for (const city of TRUSTED_CITIES) {
       if (effectiveCc && city.countryCode !== effectiveCc) continue;
-      if (loc.includes(city.name.toLowerCase())) {
-        return {
-          type: 'city',
-          id: city.id,
-          name: city.name,
-          countryCode: city.countryCode,
-          region: city.region,
-          coordinates: city.coordinates,
-        };
+      const named =
+        loc.includes(city.name.toLowerCase()) ||
+        // Word boundary check for a city alias
+        (city.aliases ?? []).some((alias) =>
+          new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(loc)
+        );
+      if (!named) continue;
+      // With no code, a state written against the city says which one it is: "Richmond, VA" is not in Vancouver.
+      if (!cc && namedOnlyAsUsTown(city, loc)) {
+        usTown = true;
+        continue;
       }
-      if (city.aliases) {
-        for (const alias of city.aliases) {
-          // Word boundary or substring check for city alias
-          const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-          if (regex.test(loc)) {
-            return {
-              type: 'city',
-              id: city.id,
-              name: city.name,
-              countryCode: city.countryCode,
-              region: city.region,
-              coordinates: city.coordinates,
-            };
-          }
-        }
-      }
+      return {
+        type: 'city',
+        id: city.id,
+        name: city.name,
+        countryCode: city.countryCode,
+        region: city.region,
+        coordinates: city.coordinates,
+      };
     }
   }
+  if (!effectiveCc && usTown) effectiveCc = 'US';
 
   // 3. Fallback: the country itself, when it is known or named.
   if (effectiveCc && COUNTRY_CENTROIDS[effectiveCc]) {

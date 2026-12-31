@@ -151,6 +151,7 @@ export async function GET(req: Request) {
       } else {
         query = query.or(bucket!.orFilter);
         if (bucket!.countryFilter) query = query.or(bucket!.countryFilter);
+        if (bucket!.uncodedFilter) query = query.or(bucket!.uncodedFilter);
       }
 
       const country = twoLetterCountry(searchParams.get("country"));
