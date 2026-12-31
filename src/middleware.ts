@@ -7,8 +7,7 @@ import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, hasFinishedOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { isProfileReturnPath } from "@/lib/billing/returnTo";
 import { readAccountCategory } from "@/lib/auth/accountCategory";
-import { setupArrivalSearch } from "@/lib/auth/setupBeforePayment";
-import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
+import { evaluatePaidGate, hasPaidForPlan, pricingRedirectFor, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
 import { evaluateResumeGate, resumeStepRedirectFor } from "@/lib/auth/resumeGate";
 import { reportOnboardingGateOpen } from "@/lib/auth/onboardingGateConfig";
 import {
@@ -1069,8 +1068,8 @@ async function middlewareImpl(request: NextRequest) {
       }
       const modeParam = request.nextUrl.searchParams.get("mode") || request.nextUrl.searchParams.get("edit");
       const isEditMode = modeParam === "edit" || modeParam === "true";
-      if (!isEditMode) {
-        if (adminClient) {
+      if (adminClient) {
+        if (!isEditMode) {
           // A paid repair or checkout must reach the form even with legacy completion signals.
           if (request.nextUrl.searchParams.get("paidSetup") === "1" &&
               await evaluatePaidGate(adminClient, userId) === "paid") {
@@ -1105,21 +1104,23 @@ async function middlewareImpl(request: NextRequest) {
             }
             return redirect;
           }
-          // Matches setup comes before payment (owner, 27 Dec 2026), so an unfinished Free reader may enter setup
-          // instead of being turned away to the paywall. The arrival is handed on to the plans page rather than
-          // dropped: `next` becomes /pricing?next=<the destination the reader actually asked for>, and Finish is what
-          // takes them there. An arrival already pointing at the plans page is left alone, so this cannot nest.
-          const paidGate = await evaluatePaidGate(adminClient, userId);
-          if (paidGate === "unpaid") {
-            const arrival = setupArrivalSearch(search);
-            // An arrival that already names the plans page comes back unchanged, and redirecting to it would be the
-            // same URL again: a loop with no screen in it. The page is what this reader needs, so it is served.
-            if (arrival && arrival !== search.replace(/^\?/, "")) {
-              const redirect = NextResponse.redirect(new URL(`${pathname}?${arrival}`, request.url));
-              for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
-              return redirect;
-            }
-          }
+        }
+        // Payment comes before setup (owner, 28 Dec 2026: "onboarding shouldn't be before payment"). That change took
+        // the setup-first gate off /pricing and left this door open: an unpaid account was let into setup with the
+        // plans queued behind it, and two accounts finished setup with no order (31 Dec 2026). An account with no plan
+        // now goes to the plans, and its destination goes with it. mode=edit opens the same form, so it has the same
+        // gate. Only a plan read that answered "unpaid" does this; a read that failed serves the page.
+        if (await evaluatePaidGate(adminClient, userId) === "unpaid") {
+          // A buyer can be here before the plan is: the webhook writes an auto-renew plan, not the browser.
+          const gateway = {
+            keyId: getServerEnv("NEXT_PUBLIC_RAZORPAY_KEY_ID") || getServerEnv("RAZORPAY_KEY_ID"),
+            keySecret: getServerEnv("RAZORPAY_KEY_SECRET"),
+          };
+          if (await hasPaidForPlan(adminClient, userId, gateway)) return response;
+          const plans = pricingRedirectFor(getValidReturnUrl(request.nextUrl.searchParams.get("next"), "/jobs"));
+          const redirect = NextResponse.redirect(new URL(plans, request.url));
+          for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+          return redirect;
         }
       }
     }

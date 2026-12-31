@@ -26,6 +26,7 @@
  * grandfathered: nothing here can send a reader who is already using the product to a payment page
  * because their plan lapsed.
  */
+import { isMandateAuthorised } from "@/lib/billing/pendingMandate";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { createLogger } from "@/lib/observability/logger";
 import { getValidReturnUrl } from "./returnTo";
@@ -57,6 +58,40 @@ export async function evaluatePaidGate(
     return entitlement.isPro ? "paid" : "unpaid";
   } catch {
     return "unknown";
+  }
+}
+
+/** How long a checkout may still be settling. The same hour as LIVE_CHECKOUT_WINDOW_MS in UnconfirmedOrdersNotice. */
+const LIVE_CHECKOUT_MS = 60 * 60 * 1000;
+
+/**
+ * True when an account with no plan row has paid for a plan, or when that cannot be read (owner's side, 31 Dec 2026:
+ * an opened checkout is not payment; a paying customer locked out is worse than a bypass).
+ *
+ * A paid plan order is payment. An auto-renew order stays "created" until the webhook answers, while the browser leaves
+ * for setup as soon as the mandate is authorised, so for a recent one Razorpay is asked. "Not authorised" is the only
+ * answer that refuses. A failed orders read, missing keys or no answer from Razorpay all let the reader in.
+ */
+export async function hasPaidForPlan(adminClient: any, userId: string, gateway: { keyId?: string; keySecret?: string }): Promise<boolean> {
+  try {
+    const { data, error } = await adminClient
+      .from("payment_orders")
+      .select("status, provider_order_id, created_at")
+      .eq("user_id", userId)
+      .not("plan_code", "is", null)
+      .in("status", ["created", "paid"])
+      .order("created_at", { ascending: false })
+      .limit(20);
+    if (error || !Array.isArray(data)) return true;
+    if (data.some((order) => order.status === "paid")) return true;
+    const settling = data.find((order) =>
+      String(order.provider_order_id ?? "").startsWith("sub_") && Date.now() - Date.parse(order.created_at) <= LIVE_CHECKOUT_MS);
+    if (!settling) return false;
+    if (!gateway.keyId || !gateway.keySecret) return true;
+    const { keyId, keySecret } = gateway;
+    return (await isMandateAuthorised(settling.provider_order_id, { keyId, keySecret, timeoutMs: 3000 })) !== false;
+  } catch {
+    return true;
   }
 }
 
