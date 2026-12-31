@@ -1304,6 +1304,13 @@ export function detectRemoteEligibility(
   remote: boolean = false
 ): 'worldwide' | 'country_restricted' | 'unknown' {
   if (!remote) return 'unknown';
+  // The country first: "Anywhere in the United States" names one, and "anywhere" alone read it as worldwide, which
+  // offered a US-only role to every other country (31 Dec 2026; same order as fetchers.py). The remote-anywhere sentinel
+  // means "no country could be resolved", so it is not a restriction.
+  const country = detectCountryCode(location);
+  if (country && country !== COUNTRY_REMOTE_ANYWHERE_CODE) {
+    return 'country_restricted';
+  }
   const lower = location.toLowerCase();
   if (
     lower.includes('anywhere') ||
@@ -1313,11 +1320,6 @@ export function detectRemoteEligibility(
     lower.includes('work from anywhere')
   ) {
     return 'worldwide';
-  }
-  const country = detectCountryCode(location);
-  // The remote-anywhere sentinel means "no country could be resolved", so it is not a restriction.
-  if (country && country !== COUNTRY_REMOTE_ANYWHERE_CODE) {
-    return 'country_restricted';
   }
   // No geography stated is not worldwide (same as scripts/scraper/fetchers.py _greenhouse_remote_eligibility).
   return 'unknown';
