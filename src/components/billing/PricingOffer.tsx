@@ -574,7 +574,8 @@ export default function PricingOffer({
        "Open" is not enough (31 Dec 2026): the scrim covers the page only while the open sheet is really on the screen,
        so a sheet that did not slide in leaves the page usable. A browser that cannot say counts an open sheet as there. */
     const onScreen = new Set<Element>();
-    const sheetWatch = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
+    let sheetWatch: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") sheetWatch = new IntersectionObserver((entries) => {
       entries.forEach((e) => (e.isIntersecting ? onScreen.add(e.target) : onScreen.delete(e.target)));
       syncScrim();
     });
