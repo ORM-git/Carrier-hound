@@ -25,8 +25,6 @@ const PACK_WORDS = /\badd[- ]ons?\b|\baddon (?:pack|credit|item|code)s?\b|\bcred
 
 /** Not reader-facing: the admin console names a database table, and the payment reconcile report goes to operators. */
 const INTERNAL = ["src/app/admin/", "src/lib/billing/reconcile.ts"];
-/** The refund page waits for the owner's own yes, line by line. It is named here so that it cannot be forgotten. */
-const WAITING_FOR_OWNER: Record<string, number> = { "src/app/refund-policy/page.tsx": 4 };
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -46,7 +44,7 @@ function mentions(path: string): string[] {
 }
 
 describe("add-on packs are gone from everything a reader can see", () => {
-  it("no page, component, route, library string or public file says add-on, except the lines that wait for the owner", () => {
+  it("no page, component, route, library string or public file says add-on", () => {
     const found: Record<string, number> = {};
     for (const root of ["src", "public", "netlify"]) {
       for (const path of files(root)) {
@@ -55,7 +53,7 @@ describe("add-on packs are gone from everything a reader can see", () => {
         if (count) found[path] = count;
       }
     }
-    expect(found).toEqual(WAITING_FOR_OWNER);
+    expect(found).toEqual({});
   });
 });
 

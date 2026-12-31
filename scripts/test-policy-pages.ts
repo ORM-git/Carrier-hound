@@ -234,7 +234,6 @@ async function main() {
     "Cancellation &amp; Refund Policy",
     "subscription plans that renew automatically for a fixed number of cycles",
     "all sales are final",
-    "when offered, are valid for 60 days from purchase",
     "duplicate or failed-but-debited payment",
     "5-7 business days",
     "5-7 working days",
