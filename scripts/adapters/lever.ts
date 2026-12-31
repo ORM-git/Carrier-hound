@@ -113,6 +113,19 @@ export class LeverAdapter implements SourceAdapter {
       allJobs.push(...pageData);
 
       if (pageData.length < limit) {
+        // THE ONLY END-OF-BOARD EVIDENCE THIS SOURCE OFFERS (28 Dec 2026). Lever's v0 postings endpoint returns a bare
+        // JSON array: no total, no cursor, no `Link` header, and nothing on the items themselves says whether more
+        // exist - the response headers carry only Content-Length. So a short page is the entire proof that a board
+        // ended, and a source that silently under-returns a middle page is indistinguishable from a board that really
+        // did end. There is no independent check to add here; the ceiling below is the only other bound, and it reports
+        // an error page when it is what stopped the walk.
+        //
+        // This is also why a lever read can never certify complete: the adapter reports `reportedTotal: null`, nothing
+        // declares lever a single-response source, and `evaluateBoardCompleteness` therefore returns `total_unknown`.
+        // The consequence is deliberate and worth knowing before anyone "fixes" it: every lever board sits on the long
+        // (168h) staleness window for good, because we cannot prove any of its reads were whole. Measured 28 Dec 2026:
+        // limit=1000 returns 1,000 and limit=2000 returns 2,000 on this endpoint, so the page size is not clamped - the
+        // limit Lever documents as "1 to 100" is the v1 API, not this one.
         break; // Board exhausted
       }
 
