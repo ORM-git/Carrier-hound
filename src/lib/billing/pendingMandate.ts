@@ -106,6 +106,25 @@ export async function ensureMandateNotChargeable(subscriptionId: string, gw: Gat
 }
 
 /**
+ * Ends a checkout its reader gave up on. "closed" only when Razorpay says that the mandate has ended and was never
+ * charged. A mandate the reader has authorised is left alone: it is a live subscription, and closing a checkout is not
+ * the way to end one. The state is read again after the cancel, because the reader can pay in between, and that payment
+ * is granted from the row the caller would otherwise retire.
+ */
+export async function closeUnpaidMandate(subscriptionId: string, gw: GatewayOptions): Promise<"closed" | "authorised" | "unconfirmed"> {
+  const read = () => razorpay(`/subscriptions/${encodeURIComponent(subscriptionId)}`, gw);
+  let state = await read();
+  if (state.ok && state.data?.status === "created" && !(Number(state.data?.paid_count) > 0)) {
+    await cancelRazorpayMandate(subscriptionId, gw);
+    state = await read();
+  }
+  if (!state.ok || state.data?.id !== subscriptionId || typeof state.data?.paid_count !== "number") return "unconfirmed";
+  const status = String(state.data.status ?? "");
+  if (state.data.paid_count > 0 || AUTHORISED_STATES.has(status)) return "authorised";
+  return NON_CHARGEABLE_STATES.has(status) ? "closed" : "unconfirmed";
+}
+
+/**
  * A mandate Razorpay already charged gets its paid invoices fulfilled (idempotent on payment id), so the user is
  * granted access instead of being refunded. Returns false if anything could not be confirmed.
  */

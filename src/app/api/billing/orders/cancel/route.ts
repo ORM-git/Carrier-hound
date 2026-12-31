@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
-import { ensureMandateNotChargeable } from "@/lib/billing/pendingMandate";
+import { getRazorpayKeyMode } from "@/lib/billing/mode";
+import { closeUnpaidMandate } from "@/lib/billing/pendingMandate";
 import { createLogger } from "@/lib/observability/logger";
 
 /**
@@ -96,35 +97,32 @@ export async function POST(request: Request) {
   /** A Razorpay subscription id is the mandate; anything else on this table is a one-time order. */
   const isMandate = (providerOrderId: string | null | undefined) =>
     typeof providerOrderId === "string" && providerOrderId.startsWith("sub_");
-  const gateway = () => {
-    const keyId = getRuntimeEnv("RAZORPAY_KEY_ID", env);
-    const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", env);
-    if (!keyId || !keySecret) return null;
-    return { keyId, keySecret, fetchFn: (deps as any).fetchFn || fetch };
-  };
 
   if (!existing || existing.status !== "created") {
-    // A repeat cancel (or an order that was never this reader's) moves nothing. It still confirms the mandate cannot
-    // charge when the row is one of ours and already retired: a first cancel that died between Razorpay and the update
-    // leaves the row `expired` with a live mandate, and this is the only call that will ever look at it again.
-    if (existing && existing.status === "expired" && isMandate(existing.provider_order_id)) {
-      const gw = gateway();
-      if (gw) await ensureMandateNotChargeable(String(existing.provider_order_id), gw);
-    }
+    // A row that already closed closes nothing, and its mandate is left alone (30 Dec 2026). Closing asks Razorpay first
+    // now, so no closed row leaves a payable mandate behind, and a mandate behind one can be a subscription that was
+    // paid for: a second press must not end it.
     return json({ error: "That order is already closed.", code: "NOTHING_TO_CANCEL" }, 404);
   }
 
   if (isMandate(existing.provider_order_id)) {
-    const gw = gateway();
-    if (!gw) {
-      // No keys: nothing can be confirmed, so nothing is closed. The row stays `created` and the reader can retry,
-      // which is the same answer this route gives when the gateway refuses.
-      return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+    const mandateId = String(existing.provider_order_id);
+    // The same order as the route that creates the mandate: with only the public name set, the other one reads nothing.
+    const keyId = getRuntimeEnv("NEXT_PUBLIC_RAZORPAY_KEY_ID", env) || getRuntimeEnv("RAZORPAY_KEY_ID", env);
+    const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", env);
+    // A key of the other mode does not know this mandate, so its answer proves nothing.
+    const outcome =
+      keyId && keySecret && getRazorpayKeyMode(keyId) === (existing.mode ?? "test")
+        ? await closeUnpaidMandate(mandateId, { keyId, keySecret, fetchFn: (deps as any).fetchFn || fetch })
+        : "unconfirmed";
+    if (outcome === "authorised") {
+      // A paid mandate whose webhook has not landed yet looks just like an abandoned one in our table. Ending it here
+      // would take away the subscription the reader paid for.
+      return json({ error: "That checkout was paid or approved. Refresh to see your plan.", code: "ALREADY_AUTHORISED" }, 409);
     }
-    const retired = await ensureMandateNotChargeable(String(existing.provider_order_id), gw);
-    if (!retired) {
-      // Razorpay did not confirm the mandate is dead. Closing our row here is what orphans it, so the row stays.
-      log.error("order cancel: mandate not retired at Razorpay", { providerOrderId: existing.provider_order_id });
+    if (outcome === "unconfirmed") {
+      // Closing our row here is what orphans the mandate, so the row stays and the reader can try again.
+      log.error("order cancel: Razorpay did not confirm that the mandate ended", { providerOrderId: mandateId });
       return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
     }
   }

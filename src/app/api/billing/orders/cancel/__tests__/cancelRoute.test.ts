@@ -105,57 +105,91 @@ describe("cancelling an unconfirmed order", () => {
     expect(state.updates[0].status).toBe("created");
   });
 
-  it("retires the Razorpay mandate before it closes a subscription checkout", async () => {
-    // The defect this pins (30 Dec 2026): the row was closed and the mandate left payable, so a reader who cancelled
-    // and started again could end up with two mandates that could both be charged.
-    process.env.RAZORPAY_KEY_ID = "rzp_test_fake";
-    process.env.RAZORPAY_KEY_SECRET = "secret-fake";
-    state.rows = [{ id: "00000000-0000-4000-8000-0000000000ab", user_id: "u-reader", status: "created", provider_order_id: "sub_live_1" }];
-    const req = request({ orderId: "00000000-0000-4000-8000-0000000000ab" });
-    (req as any).__testDeps = {
-      cfEnv: {},
-      fetchFn: async (url: any, init: any) => {
-        state.fetches.push({ url: String(url), method: init?.method });
-        return new Response(JSON.stringify({ id: "sub_live_1", status: "cancelled" }), { status: 200 });
-      },
-    };
-    const res = await POST(req);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ cancelled: true });
-    // The mandate is retired first, and only then is our row closed.
-    expect(state.fetches).toHaveLength(1);
-    expect(state.fetches[0].url).toContain("/subscriptions/sub_live_1/cancel");
-    expect(state.updates[0].values.status).toBe("expired");
-  });
+  // A subscription checkout's row carries a mandate at Razorpay, and the mandate is what can be charged. Closing the row
+  // alone left it payable (30 Dec 2026). Cancelling it blind is the other half of the same mistake: a mandate that was
+  // paid while our webhook failed has a `created` row too, and a cancel ends what the reader paid for.
+  describe("a subscription checkout", () => {
+    const ROW = "00000000-0000-4000-8000-0000000000ab";
+    const LIVE = { NEXT_PUBLIC_RAZORPAY_KEY_ID: "rzp_live_fake", RAZORPAY_KEY_SECRET: "secret-fake" };
+    /** The mandate as Razorpay holds it, and what the cancel call does to it. */
+    let mandate: any;
+    let onCancel: () => boolean;
+    let env: Record<string, string>;
 
-  it("a repeat cancel does not open a second mandate", async () => {
-    // A second press on an already-closed checkout must not create or authorise anything: the row is not `created`, so
-    // nothing moves and the answer is the same one a stranger's id gets.
-    //
-    // The gateway is injected here for the same reason the cell above injects it, and the reason is not tidiness: this
-    // route falls back to the real `fetch` when `__testDeps.fetchFn` is absent, so a cell that omits it makes a LIVE
-    // POST to api.razorpay.com with whatever keys happen to be in `process.env`. A test that reaches the internet is
-    // worse than no test - it passes for reasons nobody controls.
-    process.env.RAZORPAY_KEY_ID = "rzp_test_fake";
-    process.env.RAZORPAY_KEY_SECRET = "secret-fake";
-    state.rows = [{ id: "00000000-0000-4000-8000-0000000000ab", user_id: "u-reader", status: "expired", provider_order_id: "sub_live_1" }];
-    const req = request({ orderId: "00000000-0000-4000-8000-0000000000ab" });
-    (req as any).__testDeps = {
-      cfEnv: {},
-      fetchFn: async (url: any, init: any) => {
-        state.fetches.push({ url: String(url), method: init?.method });
-        return new Response(JSON.stringify({ id: "sub_live_1", status: "cancelled" }), { status: 200 });
-      },
+    beforeEach(() => {
+      state.rows = [{ id: ROW, user_id: "u-reader", status: "created", provider_order_id: "sub_live_1", mode: "live" }];
+      mandate = { id: "sub_live_1", status: "created", paid_count: 0 };
+      onCancel = () => { mandate.status = "cancelled"; return true; };
+      env = { ...LIVE };
+    });
+
+    // The gateway is always injected: without it the route falls back to the real `fetch`.
+    const cancel = async () => {
+      const req = request({ orderId: ROW });
+      (req as any).__testDeps = {
+        cfEnv: env,
+        fetchFn: async (url: any, init: any) => {
+          state.fetches.push({ url: String(url), method: init?.method });
+          const ok = init?.method === "POST" ? onCancel() : mandate !== null;
+          return new Response(JSON.stringify(ok ? mandate : { error: {} }), { status: ok ? 200 : 502 });
+        },
+      };
+      const res = await POST(req);
+      return { status: res.status, body: await res.json() };
     };
-    const res = await POST(req);
-    expect(res.status).toBe(404);
-    expect((await res.json()).code).toBe("NOTHING_TO_CANCEL");
-    expect(state.updates).toHaveLength(0);
-    // Exactly one call, and it is the cancel: re-confirming a terminal mandate is idempotent at Razorpay, and "opens
-    // nothing" is asserted against a call that was actually made rather than against an empty array, which would have
-    // been true by construction.
-    expect(state.fetches).toHaveLength(1);
-    expect(state.fetches[0].url).toMatch(/\/subscriptions\/sub_live_1\/cancel$/);
+    const cancelCalls = () => state.fetches.filter((f) => f.method === "POST").length;
+
+    it("open and never charged: the mandate ends at Razorpay, then our row is closed", async () => {
+      expect(await cancel()).toEqual({ status: 200, body: { cancelled: true } });
+      expect(state.fetches.find((f) => f.method === "POST")?.url).toMatch(/\/subscriptions\/sub_live_1\/cancel$/);
+      expect(mandate.status).toBe("cancelled");
+      expect(state.updates[0].values.status).toBe("expired");
+    });
+
+    it.each([["authenticated", 0], ["active", 1], ["cancelled", 1]])(
+      "%s with %i charges: nothing is cancelled and the row stays, because it is what the payment is granted from",
+      async (status, paid_count) => {
+        mandate = { id: "sub_live_1", status, paid_count };
+        const res = await cancel();
+        expect([res.status, res.body.code]).toEqual([409, "ALREADY_AUTHORISED"]);
+        expect(cancelCalls()).toBe(0);
+        expect(state.updates).toHaveLength(0);
+      }
+    );
+
+    it("paid while the cancel is on its way: the row stays", async () => {
+      onCancel = () => { mandate = { id: "sub_live_1", status: "cancelled", paid_count: 1 }; return true; };
+      expect((await cancel()).status).toBe(409);
+      expect(state.updates).toHaveLength(0);
+    });
+
+    it("already ended and never charged: the row is closed with no second cancel", async () => {
+      mandate.status = "expired";
+      expect((await cancel()).status).toBe(200);
+      expect(cancelCalls()).toBe(0);
+    });
+
+    it.each([
+      ["Razorpay refuses the cancel", () => { onCancel = () => false; }],
+      ["Razorpay does not answer", () => { mandate = null; }],
+      ["there is no secret", () => { env.RAZORPAY_KEY_SECRET = ""; }],
+      ["the key is of the other mode", () => { env.NEXT_PUBLIC_RAZORPAY_KEY_ID = "rzp_test_fake"; }],
+    ])("%s: 503 and the row stays open", async (_label, arrange) => {
+      arrange();
+      const res = await cancel();
+      expect([res.status, res.body.code]).toEqual([503, "CANCEL_FAILED"]);
+      expect(state.updates).toHaveLength(0);
+      expect(mandate?.status ?? "created").toBe("created");
+    });
+
+    it("a second press on a closed row does not end a subscription that was paid for", async () => {
+      state.rows[0].status = "expired";
+      mandate = { id: "sub_live_1", status: "active", paid_count: 1 };
+      const res = await cancel();
+      expect([res.status, res.body.code]).toEqual([404, "NOTHING_TO_CANCEL"]);
+      expect(state.fetches).toEqual([]);
+      expect(state.updates).toHaveLength(0);
+    });
   });
 
   it.each(["order-1", "undefined", "order_rzp_9"])("a row id that is not a uuid (%s) closes nothing and asks the database nothing", async (id) => {
