@@ -443,8 +443,10 @@ export default function PricingPage() {
       return;
     }
     if (!priceUnlocked) {
-      // No spin and no code yet: Buy opens the drawer that offers both, and nothing is created.
+      // No spin and no code yet: Buy opens the drawer that offers both, says so, and nothing is created.
+      // The message is at the top: at the bottom it covers the promo code button on a phone.
       phCapture("payment_click_blocked", { reason: "discount_required", plan: planCode });
+      toast.info("Spin the wheel or use a promo code first. Then press Buy again.", { toastId: "discount-required", position: "top-center" });
       document.dispatchEvent(new CustomEvent("cm:try-luck"));
       return;
     }
