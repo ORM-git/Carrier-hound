@@ -1,23 +1,13 @@
 /**
- * EXPECTED FAILURE FILE: the source backfill writes a body over the store cap into the row uncapped.
+ * The source backfill writes no body over the store cap (DESCRIPTION_STORE_CHARS, "what we STORE per posting").
  *
- * scripts/backfill-source-descriptions.ts never applies the storage cap itself. writeDescriptions hands
- * `description_text: u.description` straight to the client, and the fill path does the same, so the only cap in the
- * chain is the adapter's. The sanitizer states the budget as a fact about what we store
- * (DESCRIPTION_STORE_CHARS = 16,000, "what we STORE per posting") and every adapter applies it, so a real body arrives
- * capped today and this gap is latent: it goes live the moment an adapter, a caller or a new source hands the backfill
- * a longer body.
+ * This file was an expected failure until 31 Dec 2026: writeDescriptions handed `u.description` straight to the client,
+ * so the only cap in the chain was the adapter's. The cap now sits at the write as well.
  *
- * Boundary: this case asserts at the payload boundary, on the text the client is actually asked to write, not on the
- * intermediate update list. A cap added anywhere above the client would flip it.
- *
- * Structure, on purpose: every fixture and every setup assertion runs in beforeAll, outside the wrapper. The `it.fails`
- * below contains the one assertion that does not hold today, so a broken fixture cannot pass as the cap failure, and no
- * setup assertion pins the current payload text, so a cap added at the write boundary reaches that case and reports
- * "expected to fail but passed" rather than failing setup. When that happens, move the case into the passing suite.
+ * Boundary: the cases assert on the text the client is actually asked to write, not on the intermediate update list.
  *
  * The client is a strictly local fake: it records the payload and answers as a successful write would. No database, no
- * network. All fixtures are invented. The implementation is not touched.
+ * network. All fixtures are invented.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DESCRIPTION_STORE_CHARS } from '../../../../scripts/utils/sanitizer';
@@ -76,17 +66,28 @@ beforeAll(async () => {
 
   const written = await writeDescriptions(recordingClient(log) as never, updates);
   expect(written).toBe(1);
-  // Setup only: one payload was recorded, and it is a body. Its text is deliberately NOT compared here, so that a
-  // cap added at the write boundary reaches the `it.fails` case below and reports "expected to fail but passed"
-  // instead of breaking this setup.
+  // Setup only: one payload was recorded, and it is a body.
   expect(log.descriptionWrites).toHaveLength(1);
   expect(typeof log.descriptionWrites[0]).toBe('string');
   expect(log.descriptionWrites[0].length).toBeGreaterThan(0);
   writes = log.descriptionWrites;
 });
 
-describe('the store cap the backfill write path does not apply', () => {
-  it.fails('writes no more than the store cap into the row', () => {
+describe('the store cap on the backfill write path', () => {
+  it('writes no more than the store cap into the row', () => {
     expect(writes[0].length).toBeLessThanOrEqual(DESCRIPTION_STORE_CHARS);
+  });
+
+  it('holds on the path that fills an existing empty row, and leaves a body inside the cap unchanged', async () => {
+    const log = { descriptionWrites: [] as string[] };
+    const inside = INVENTED_BODY.slice(0, DESCRIPTION_STORE_CHARS - 1).trim();
+    const row = { hasDescriptionRow: true, storedText: '', title: 'Bench Keeper' };
+    await writeDescriptions(recordingClient(log) as never, [
+      { ...row, id: 'job-1', description: INVENTED_BODY },
+      { ...row, id: 'job-2', description: inside },
+    ] as never);
+    expect(log.descriptionWrites).toHaveLength(2);
+    expect(log.descriptionWrites[0].length).toBeLessThanOrEqual(DESCRIPTION_STORE_CHARS);
+    expect(log.descriptionWrites[1]).toBe(inside);
   });
 });
