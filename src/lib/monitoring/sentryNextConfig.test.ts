@@ -51,8 +51,8 @@ describe("next.config.mjs Sentry auto-instrumentation", () => {
     expect(wrappedKinds(repoConfig, "nodejs")).toEqual([]);
   });
 
-  it("keeps client source maps off and the other Sentry build options", () => {
-    expect(repoConfig.productionBrowserSourceMaps).toBe(false);
+  it("turns client source maps on so the Sentry plugin can upload them, and leaves output alone", () => {
+    expect(repoConfig.productionBrowserSourceMaps).toBe(true);
     expect(repoConfig.output).toBeUndefined();
   });
 

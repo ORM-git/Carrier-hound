@@ -8,13 +8,13 @@ import { createClient } from "@supabase/supabase-js";
 import { buildRadarPayload, radarRefreshNeeded } from "../src/lib/jobs/radarAggregate";
 import { newestCompletedIngest } from "../src/lib/jobs/ingestFreshness";
 import { readRadarCacheRow, writeRadarCacheRow } from "../src/lib/cache/radarAggregateRow";
+import { startCronHeartbeat } from "./lib/cron-heartbeat";
 
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
   if (!url || !key) {
-    console.error("Missing NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY");
-    process.exit(1);
+    throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY");
   }
   const supabase = createClient(url, key, { auth: { persistSession: false } });
 
@@ -60,10 +60,16 @@ async function main() {
   const payload = await buildRadarPayload(supabase);
   const ok = await writeRadarCacheRow(supabase, payload);
   console.log(`radar aggregate: totalActive=${payload?.header?.totalActive} cities=${payload?.cities?.length} built in ${Math.round((Date.now() - started) / 1000)}s, row written=${ok}`);
-  if (!ok) process.exit(1);
+  if (!ok) throw new Error("radar aggregate: the cache row was not written");
 }
 
-main().catch((err) => {
-  console.error(err?.message || err);
-  process.exit(1);
-});
+// Sentry cron check-in (31 Dec 2026): the monitor "radar" alerts when a run never reports in. A skip is a
+// successful run, so it closes as ok; a throw closes as error.
+const heartbeat = startCronHeartbeat("radar");
+main()
+  .then(() => heartbeat.ok())
+  .catch(async (err) => {
+    console.error(err?.message || err);
+    await heartbeat.error();
+    process.exit(1);
+  });

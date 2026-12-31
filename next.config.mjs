@@ -48,7 +48,10 @@ const nextConfig = {
       : "",
     NEXT_PUBLIC_CM_BUILT_AT: new Date().toISOString(),
   },
-  productionBrowserSourceMaps: false,
+  // Browser source maps are generated so the Sentry build plugin can upload them (31 Dec 2026). The plugin
+  // deletes them from the build output after upload (sourcemaps.deleteSourcemapsAfterUpload), so nothing
+  // becomes public and scripts/check-public-sourcemaps.mjs still passes.
+  productionBrowserSourceMaps: true,
   images: {
     domains: [],
     unoptimized: true,
