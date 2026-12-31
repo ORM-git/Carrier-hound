@@ -90,9 +90,9 @@ async function runAutorenewTests() {
     assert.ok(/renew/i.test(text), `${where} must describe the renewals`);
     // All three plans renew (owner, 30 Dec 2026), each with its own price, period and cap. Asserted per plan so a
     // half-migration cannot leave one plan described as one-time while the others renew.
-    assert.ok(/499[^.]{0,40}every week[^.]{0,40}52 cycles/i.test(text), `${where} must state Weekly: 499, weekly, 52 cycles`);
-    assert.ok(/799[^.]{0,40}every month[^.]{0,40}12 cycles/i.test(text), `${where} must state Monthly: 799, monthly, 12 cycles`);
-    assert.ok(/1,799[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i.test(text), `${where} must state Quarterly: 1,799, quarterly, 4 cycles`);
+    assert.ok(/299[^.]{0,40}every week[^.]{0,40}52 cycles/i.test(text), `${where} must state Weekly: 299, weekly, 52 cycles`);
+    assert.ok(/499[^.]{0,40}every month[^.]{0,40}12 cycles/i.test(text), `${where} must state Monthly: 499, monthly, 12 cycles`);
+    assert.ok(/1,079[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i.test(text), `${where} must state Quarterly: 1,079, quarterly, 4 cycles`);
     assert.ok(!/do not renew automatically/i.test(text), `${where} must no longer say any plan does not renew`);
   }
   assert.ok(copy.terms.includes("Settings > Billing"), "terms must say where to cancel");

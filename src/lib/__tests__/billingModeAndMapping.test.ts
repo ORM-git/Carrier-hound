@@ -177,18 +177,18 @@ describe("Billing Mode, Plan Mapping & Entitlements", () => {
           type: "plan",
           code: "weekly",
           name: PLAN_DEFINITIONS.weekly.name,
-          amount_paise: 49900,
+          amount_paise: 29900,
           currency: "INR",
           duration_days: 7,
         });
 
-        // Flat monthly purchase: Rs 799 (79900 paise) for everyone
+        // Flat monthly purchase: Rs 499 (49900 paise) for everyone
         const monthly = resolveOrderPricing({ planId: "monthly" });
-        expect(monthly?.amount_paise).toBe(79900);
+        expect(monthly?.amount_paise).toBe(49900);
         expect(monthly?.duration_days).toBe(30);
 
         const quarterly = resolveOrderPricing({ planCode: "quarterly" });
-        expect(quarterly?.amount_paise).toBe(179900);
+        expect(quarterly?.amount_paise).toBe(107900);
         expect(quarterly?.duration_days).toBe(90);
       });
 

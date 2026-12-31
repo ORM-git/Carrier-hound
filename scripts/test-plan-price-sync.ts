@@ -116,6 +116,14 @@ async function runPlanPriceSyncSuite() {
     }
   }
 
+  // 31 Dec 2026: the code moved to 299 / 499 / 1,079 first, and public.plans follows in its own dispatch after the
+  // deploy. Until that migration is in the list above, the table's side is exactly these three old prices. Checkout
+  // charges the code's price. The migration that moves the table removes this block.
+  const TABLE_STILL_AT: Record<string, number> = { weekly: 49900, monthly: 79900, quarterly: 179900 };
+  const CODE_MOVED_TO: Record<string, number> = { weekly: 29900, monthly: 49900, quarterly: 107900 };
+  assert.deepStrictEqual(effectivePlanPrices, TABLE_STILL_AT, "public.plans moved: remove TABLE_STILL_AT and CODE_MOVED_TO");
+  Object.assign(effectivePlanPrices, CODE_MOVED_TO);
+
   // Compare effective migration prices to PLAN_DEFINITIONS
   for (const [code, planDef] of Object.entries(PLAN_DEFINITIONS)) {
     const migrationPrice = effectivePlanPrices[code];

@@ -14,7 +14,7 @@
  * - Webhook error handling: RPC returns success:false (non-200, no dedupe row left)
  * - Webhook error handling: RPC throws error on transient failure, then retry succeeds
  * - Duplicate webhook after success (200 alreadyProcessed: true without re-executing RPC)
- * - Happy paths: authoritative server pricing (Weekly 499, Monthly 799, Addons 149/399/699),
+ * - Happy paths: authoritative server pricing (Weekly 299, Monthly 499, Addons 149/399/699),
  *   add-on Pro prerequisite check, idempotent already-paid verify, and RPC fulfilment.
  *
  * Includes negative control (--negative-control) to prove non-zero exit on invalid conditions.
@@ -432,7 +432,7 @@ async function runSuite() {
       "\nTest 3: Verifying server-authoritative order creation and Pro check on add-ons..."
     );
 
-    // 3A: Weekly plan order (client specifies tampered amount: 1 rupee; server must force 49900 paise)
+    // 3A: Weekly plan order (client specifies tampered amount: 1 rupee; server must force 29900 paise)
     const weeklyOrderRes = await orderHandler({
       httpMethod: "POST",
       headers: { authorization: "Bearer valid-token-planbuy" },
@@ -442,8 +442,8 @@ async function runSuite() {
     const weeklyOrder = JSON.parse(weeklyOrderRes.body);
     assert.strictEqual(
       weeklyOrder.amount,
-      49900,
-      "Weekly plan MUST resolve to 49900 paise (Rs 499)"
+      29900,
+      "Weekly plan MUST resolve to 29900 paise (Rs 299)"
     );
     assert.strictEqual(weeklyOrder.currency, "INR");
     assert(weeklyOrder.orderId.startsWith("order_test_"));
@@ -453,7 +453,7 @@ async function runSuite() {
     assert(recordedWeeklyOrder, "Order must be recorded in payment_orders");
     assert.strictEqual(recordedWeeklyOrder.status, "created");
     assert.strictEqual(recordedWeeklyOrder.plan_code, "weekly");
-    assert.strictEqual(recordedWeeklyOrder.amount_paise, 49900);
+    assert.strictEqual(recordedWeeklyOrder.amount_paise, 29900);
 
     // 3B: Monthly plan order
     const monthlyOrderRes = await orderHandler({
@@ -465,8 +465,8 @@ async function runSuite() {
     const monthlyOrder = JSON.parse(monthlyOrderRes.body);
     assert.strictEqual(
       monthlyOrder.amount,
-      79900,
-      "Monthly plan MUST resolve to 79900 paise (Rs 799)"
+      49900,
+      "Monthly plan MUST resolve to 49900 paise (Rs 499)"
     );
 
     // 3C: Free user attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
@@ -559,7 +559,7 @@ async function runSuite() {
     // ---------------------------------------------------------------------------
     console.log("\nTest 5: Verifying tamper protection on payment verify...");
 
-    // 5A: Client sends altered amount (recorded = 79900, payload = 39900)
+    // 5A: Client sends altered amount (recorded = 49900, payload = 39900)
     const verifyTamperedAmount = await verifyHandler({
       httpMethod: "POST",
       headers: { authorization: "Bearer valid-token-planbuy" },

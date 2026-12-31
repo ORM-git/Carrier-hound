@@ -11,7 +11,7 @@ import {
   PLAN_PRICING,
 } from "@/config/plans";
 import { autoRenewConsentSentence, renewalCopy } from "@/config/renewalCopy";
-import { AUTORENEW_PLANS, type AutoRenewPlanCode } from "@/lib/billing/autorenewPlans";
+import { type AutoRenewPlanCode } from "@/lib/billing/autorenewPlans";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
@@ -45,7 +45,7 @@ const JOB_LISTING_FEATURES = [
    moves it. Below lg the owner asked for the 3-month plan to carry the highlight, so the two widths disagree.
    What does NOT move is the plan a reader buys without choosing: selectedPlan starts at "monthly" (see
    PLAN_PRICING, "Monthly ... Default selected") and stays monthly on both widths, so a reader who taps the CTA
-   without choosing still buys Monthly at ₹799. The phone highlight is a claim about value, not a pre-ticked
+   without choosing still buys Monthly at ₹499. The phone highlight is a claim about value, not a pre-ticked
    purchase; making Quarterly the default would change what that tap charges and is the owner's call, not ours. */
 const HIGHLIGHT_PLAN_DESKTOP = "monthly";
 /* Owner, 29 Dec 2026, later the same evening: the highlight moved off the 3-month plan and back onto Monthly on the
@@ -77,32 +77,11 @@ const MOBILE_PLAN_DISPLAY: Record<string, { unit: string; billed: string; short:
   quarterly: { unit: "/3 mo", billed: "billed every 3 months", short: "/3 mo", first: "first 3 months", renew: " every 3 months" },
 };
 /**
- * The price a wheel buyer pays, in whole rupees. The wheel shows "40% off" as a LABEL only; the amount comes from the
- * plan's configured discounted price (owner, 30 Dec 2026: weekly 299, monthly 479, quarterly 1,079), so the page and
- * the charge are the same number and nothing derives a price from the percentage.
- */
-const discountedPriceINR = (planCode: string) => {
-  const spec = AUTORENEW_PLANS[planCode as AutoRenewPlanCode];
-  return spec ? Math.round(spec.discountedAmountPaise / 100) : 0;
-};
-/**
  * A typed promo code is a different offer with its own percentage, and it is a one-time order priced by that
  * percentage (30 Dec 2026). The wheel's fixed amount belongs to the wheel alone, so a code must never inherit it:
  * a 20% code shows its own price, not 479, and this is the helper that keeps the wheel's number out of its card.
  */
 const promoPriceINR = (priceInr: number, percent: number) => Math.round(priceInr * (1 - percent / 100));
-/**
- * The cadence a wheel buyer's card states, from the same spec the route subscribes to (30 Dec 2026): the monthly
- * discounted plan bills every 30 days, not "monthly", and the card has to say the period the record carries.
- */
-const wheelCadenceLabel = (planCode: string) => {
-  const spec = AUTORENEW_PLANS[planCode as AutoRenewPlanCode];
-  if (!spec) return "";
-  const interval = spec.discountedInterval;
-  if (spec.discountedPeriod === "daily") return interval === 1 ? "every day" : `every ${interval} days`;
-  if (spec.discountedPeriod === "weekly") return interval === 1 ? "every week" : `every ${interval} weeks`;
-  return interval === 1 ? "every month" : `every ${interval} months`;
-};
 const perDayINR = (priceInr: number, days: number) =>
   `\u20B9${Math.round(priceInr / days).toLocaleString("en-IN")}`;
 // Period end shown to a reader who already owns a plan. Same locale and timezone everywhere on the site.
@@ -209,8 +188,8 @@ export default function PricingPage() {
   // Mobile plan picker: Monthly (middle tier) preselected; selecting never starts checkout.
   const [selectedPlan, setSelectedPlan] = useState<string>("monthly");
 
-  // Spin-to-unlock offer (owner's design): a claimed offer discounts the first period of any plan;
-  // the payment server re-validates the offerId and computes the charge.
+  // Spin-to-unlock offer (owner's design): a gate, never a second price (owner, 31 Dec 2026). The payment server
+  // re-validates the offerId and charges the plan price.
   type ClaimedOffer = { offer: number; firstMonth: number; regular: number; offerId: string | null };
   const [offer, setOffer] = useState<ClaimedOffer | null>(null);
   // Where a confirmed payment sends the reader (owner, 14 Dec: applying to a job leads here with
@@ -237,10 +216,10 @@ export default function PricingPage() {
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
   // A promo code and the spin offer are alternatives; applying one replaces the other.
   const [promoCode, setPromoCode] = useState<string | null>(null);
-  // The wheel's offer and a typed promo code both arrive as `offer`, and they are priced differently: the wheel's price
-  // is the plan's configured discounted amount, a code's is its own percentage off the list price. Only the wheel's
-  // can become a subscription at 299 / 479 / 1,079, so only the wheel's may set the amount the page sends.
+  // The wheel's offer and a typed promo code both arrive as `offer`. Only a code changes a price: its own percentage off
+  // the plan price, on a one-time order. After a spin the cards keep the plan price, which is the amount charged.
   const wheelOffer = Boolean(offer) && !promoCode;
+  const priceOffer = promoCode ? offer : null;
   const promoRef = useRef<string | null>(null);
   promoRef.current = promoCode;
   // A tick authorises the terms on screen when it was made. When a wheel offer or a promo code arrives or goes, the
@@ -541,12 +520,9 @@ export default function PricingPage() {
     // Routing and consent are different questions with different answers to the same inputs (30 Dec 2026): this is
     // the path, and the box above is asked only because this path is taken.
     if (usesSubscriptionPath(consentInput)) {
-      // The amount on this page is the amount the server must charge: the discounted plan's price when a wheel offer
-      // is pricing this checkout, the plan price otherwise. It travels with the consent, and the route refuses the
-      // checkout when the two disagree.
-      const shownPaise = wheelOffer
-        ? AUTORENEW_PLANS[planCode as AutoRenewPlanCode].discountedAmountPaise
-        : PLAN_PRICING[planCode as AutoRenewPlanCode].price_paise;
+      // The amount on this page is the amount the server must charge. It travels with the consent, and the route refuses
+      // the checkout when the two disagree.
+      const shownPaise = PLAN_PRICING[planCode as AutoRenewPlanCode].price_paise;
       const consentRecord = {
         agreed: true,
         version: "2026-11-autorenew-v1",
@@ -558,8 +534,7 @@ export default function PricingPage() {
         await openRazorpaySubscription({
           planCode,
           consent: consentRecord,
-          // The claimed offer, when one is pricing this checkout: it is what makes the server subscribe to the
-          // discounted plan for this plan code.
+          // The claimed offer. The server checks it and charges the plan price.
           offerId: wheelOffer ? offer?.offerId || undefined : undefined,
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
           onOrderCreated: () => phCapture("payment_started", { plan: planCode, mode: "subscription" }),
@@ -835,12 +810,8 @@ export default function PricingPage() {
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
               const durationDays = PLAN_PRICING[plan.id].duration_days;
-            const discounted = !!offer;
-            const tabPrice = wheelOffer
-              ? discountedPriceINR(plan.id)
-              : offer
-                ? promoPriceINR(plan.price, offer.offer)
-                : plan.price;
+            const discounted = !!priceOffer;
+            const tabPrice = priceOffer ? promoPriceINR(plan.price, priceOffer.offer) : plan.price;
             return (
               <label
                 key={plan.id}
@@ -874,7 +845,7 @@ export default function PricingPage() {
                 />
                 {discounted && (
                   <span className="absolute -top-[9px] right-2 rounded-full bg-[#D4F73A] px-[7px] py-1 text-[11px] font-bold leading-none text-[#0B0B0B] ring-1 ring-black/15">
-                    −{offer.offer}%
+                    −{priceOffer.offer}%
                   </span>
                 )}
                 <span className={cnTokens("text-sm leading-[normal] font-semibold", selectedPlan === plan.id ? "text-[#090E34] dark:text-white" : "text-[#334155] dark:text-slate-300")}>{plan.name}</span>
@@ -939,7 +910,7 @@ export default function PricingPage() {
                   block below already prints the price, so this line keeps only the name. */}
               <div className="lg:hidden flex items-baseline justify-between gap-3">
                 <span className="text-[15px] font-semibold text-[#090E34] dark:text-white">{plan.name}</span>
-                {!offer && (
+                {!priceOffer && (
                   <span className="text-[15px] font-semibold text-[#090E34] dark:text-white">
                     {formatPriceINR(plan.price)}
                     {MOBILE_PLAN_DISPLAY[plan.id].short}
@@ -961,16 +932,16 @@ export default function PricingPage() {
                     Most popular
                   </span>
                 )}
-                {offer && (
+                {priceOffer && (
                   <span className="rounded-full bg-[#D4F73A] px-[7px] py-1 text-[11px] font-bold leading-none text-[#0B0B0B]">
-                    −{offer.offer}%
+                    −{priceOffer.offer}%
                   </span>
                 )}
               </div>
 
               {/* lg+ without an offer: the two figures the plan picker shows below lg, on the card itself. With an offer
                   the block below takes over at every width. */}
-              {!offer && (
+              {!priceOffer && (
                 <div data-testid="pricing-desktop-price" className="hidden lg:block mt-1">
                   <div className="text-[17px] leading-[22px] font-semibold text-[#090E34] dark:text-white pb-2.5 border-b border-[#E2E8F0] dark:border-slate-800">
                     {formatPriceINR(plan.price)}{MOBILE_PLAN_DISPLAY[plan.id].short}
@@ -984,23 +955,17 @@ export default function PricingPage() {
 
               {/* Mobile (<md): owner's per-day framing. The discount shown here is display only; checkout charges the configured price. */}
               {(() => {
-                const discounted = !!offer;
-                const shownPrice = wheelOffer
-                  ? discountedPriceINR(plan.id)
-                  : offer
-                    ? promoPriceINR(plan.price, offer.offer)
-                    : plan.price;
+                const discounted = !!priceOffer;
+                const shownPrice = priceOffer ? promoPriceINR(plan.price, priceOffer.offer) : plan.price;
                 return (
                   <div className={cnTokens(" mt-4 lg:mt-1", !discounted && "hidden")}>
                     <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] lg:pb-2.5 border-b border-[#E2E8F0] dark:border-slate-800">
                       {discounted && <s className="text-[#64748B] mr-1">{formatPriceINR(plan.price)}</s>}
                       <b className="font-semibold">{formatPriceINR(shownPrice)}</b>{" "}
                       <span className="text-sm text-[#64748B] dark:text-slate-400">
-                        {wheelOffer
-                          ? wheelCadenceLabel(plan.id)
-                          : discounted
-                            ? MOBILE_PLAN_DISPLAY[plan.id].first
-                            : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
+                        {discounted
+                          ? MOBILE_PLAN_DISPLAY[plan.id].first
+                          : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
                       </span>
                     </div>
                     <div className="mt-[14px] lg:mt-3 flex items-baseline gap-2.5 flex-wrap">
@@ -1012,7 +977,7 @@ export default function PricingPage() {
                     </div>
                     {discounted && (
                       <p className="mt-1 text-sm leading-[normal] text-[#64748B] dark:text-slate-400">
-                        <span className="text-[#2563EB] font-semibold">{offer.offer}% off applied</span>
+                        <span className="text-[#2563EB] font-semibold">{priceOffer.offer}% off applied</span>
                         {/* Owner, 25 Dec 2026, via main: nothing on this page may describe a charge the product does
                             not make today. Auto-renew is built but its flag is off and Razorpay Subscriptions is not
                             unlocked, so nothing renews - yet this line promised a second period at the full price on
@@ -1094,7 +1059,7 @@ export default function PricingPage() {
                         }
                         className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                       />
-                      <span>{autoRenewConsentSentence(plan.id as AutoRenewPlanCode, { discounted: wheelOffer })}</span>
+                      <span>{autoRenewConsentSentence(plan.id as AutoRenewPlanCode)}</span>
                     </label>
                   </div>
                 )}
@@ -1127,8 +1092,8 @@ export default function PricingPage() {
                       "Your current plan"
                     ) : planState === "lower" ? (
                       "Included in your plan"
-                    ) : offer && !planUpgrade ? (
-                      `Buy ${plan.name} \u00B7 ${formatPriceINR(wheelOffer ? discountedPriceINR(plan.id) : promoPriceINR(plan.price, offer.offer))}`
+                    ) : priceOffer && !planUpgrade ? (
+                      `Buy ${plan.name} \u00B7 ${formatPriceINR(promoPriceINR(plan.price, priceOffer.offer))}`
                     ) : planUpgrade ? (
                       "Upgrade"
                     ) : (

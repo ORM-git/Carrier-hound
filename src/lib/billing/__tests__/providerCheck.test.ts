@@ -8,10 +8,10 @@ import { checkAgainstProvider, type ProviderPayment, type RecordedOrder } from "
 const NOW = Date.parse("2026-12-31T04:30:00Z");
 const HOUR = 3_600_000;
 const payment = (p: Partial<ProviderPayment> = {}): ProviderPayment => ({
-  id: "pay_1", status: "captured", amount: 47900, order_id: "order_1", invoice_id: null, created_at: (NOW - 5 * HOUR) / 1000, ...p,
+  id: "pay_1", status: "captured", amount: 49900, order_id: "order_1", invoice_id: null, created_at: (NOW - 5 * HOUR) / 1000, ...p,
 });
 const order = (o: Partial<RecordedOrder> = {}): RecordedOrder => ({
-  provider_order_id: "order_1", provider_payment_id: "pay_1", payment_id: null, status: "paid", amount_paise: 47900,
+  provider_order_id: "order_1", provider_payment_id: "pay_1", payment_id: null, status: "paid", amount_paise: 49900,
   paid_at: new Date(NOW - 5 * HOUR).toISOString(), ...o,
 });
 const kinds = (payments: ProviderPayment[], orders: RecordedOrder[], processed: string[] = []) =>
@@ -52,14 +52,14 @@ describe("the daily script", () => {
     writeFileSync(
       stub,
       `const at = Math.floor(Date.now() / 1000) - 7200;
-       const all = Array.from({ length: 101 }, (_, i) => ({ id: "pay_" + i, status: "captured", amount: 47900, order_id: "order_" + i, invoice_id: null, created_at: at, email: "reader@example.com" }));
+       const all = Array.from({ length: 101 }, (_, i) => ({ id: "pay_" + i, status: "captured", amount: 49900, order_id: "order_" + i, invoice_id: null, created_at: at, email: "reader@example.com" }));
        globalThis.fetch = async (input, init) => {
          const u = new URL(String(input));
          console.log("NET " + ((init && init.method) || "GET") + " " + u.hostname + u.pathname);
          const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
          if (u.hostname === "api.razorpay.com") { const s = Number(u.searchParams.get("skip")); return answer({ items: all.slice(s, s + 100) }, ${razorpayStatus}); }
          if (u.pathname.endsWith("/subscriptions")) return answer([]);
-         return answer(all.slice(0, 100).map((p) => ({ provider_order_id: p.order_id, provider_payment_id: p.id, payment_id: null, status: "paid", amount_paise: 47900, paid_at: new Date().toISOString() })));
+         return answer(all.slice(0, 100).map((p) => ({ provider_order_id: p.order_id, provider_payment_id: p.id, payment_id: null, status: "paid", amount_paise: 49900, paid_at: new Date().toISOString() })));
        };`
     );
     const names = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"];

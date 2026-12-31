@@ -13,7 +13,7 @@ import { webhookEventDetails } from "@/lib/billing/paymentIncident";
 const SECRET = "whsec_event_details_test";
 const originalEnv = { ...process.env };
 const PRIVATE = { email: "buyer@example.com", contact: "+919800000000", vpa: "buyer@upi", card: { name: "A Buyer", last4: "1111" }, description: "for my son", notes: { user_id: "user-1", address: "12 Road" } };
-const payment = { id: "pay_1", order_id: "order_1", amount: 47900, currency: "INR", status: "captured", ...PRIVATE };
+const payment = { id: "pay_1", order_id: "order_1", amount: 49900, currency: "INR", status: "captured", ...PRIVATE };
 const body = (event: string, entities: Record<string, object>) => ({ event, payload: Object.fromEntries(Object.entries(entities).map(([k, entity]) => [k, { entity }])) });
 
 async function deliver(event: object, admin: any) {
@@ -54,18 +54,18 @@ afterEach(() => {
 });
 
 const none = { entity_id: null, order_id: null, payment_id: null, subscription_id: null, amount_paise: null, status: null };
-const paid = { ...none, entity_id: "pay_1", order_id: "order_1", payment_id: "pay_1", amount_paise: 47900, status: "captured" };
+const paid = { ...none, entity_id: "pay_1", order_id: "order_1", payment_id: "pay_1", amount_paise: 49900, status: "captured" };
 
 describe("what a webhook receipt keeps", () => {
   it.each([
     ["payment.captured", { payment }, paid],
-    ["order.paid", { payment, order: { id: "order_1", amount: 47900, status: "paid" } }, { ...paid, entity_id: "order_1", status: "paid" }],
+    ["order.paid", { payment, order: { id: "order_1", amount: 49900, status: "paid" } }, { ...paid, entity_id: "order_1", status: "paid" }],
     ["refund.processed", { payment, refund: { id: "rfnd_1", payment_id: "pay_1", amount: 10000, status: "processed" } }, { ...paid, entity_id: "rfnd_1", amount_paise: 10000, status: "processed" }],
     ["payment.dispute.created", { payment, dispute: { id: "disp_1", payment_id: "pay_1", amount: 30000, status: "open" } }, { ...paid, entity_id: "disp_1", amount_paise: 30000, status: "open" }],
     ["subscription.charged", { payment, subscription: { id: "sub_1", status: "active" } }, { ...paid, entity_id: "sub_1", subscription_id: "sub_1", status: "active" }],
     ["subscription.cancelled", { subscription: { id: "sub_1", status: "cancelled" } }, { ...none, entity_id: "sub_1", subscription_id: "sub_1", status: "cancelled" }],
     ["account.updated", {}, none],
-    ["payment.failed", { payment: { id: "buyer@example.com", amount: "47900", status: "free text here" } }, none],
+    ["payment.failed", { payment: { id: "buyer@example.com", amount: "49900", status: "free text here" } }, none],
   ] as Array<[string, Record<string, object>, object]>)("%s", (event, entities, want) => {
     expect(webhookEventDetails(event, body(event, entities))).toEqual(want);
   });
@@ -105,7 +105,7 @@ describe("what a webhook receipt keeps", () => {
     await db.query(`INSERT INTO public.webhook_events (${names.join(", ")}) VALUES (${names.map((_, i) => `$${i + 1}`).join(", ")})`, Object.values(tried[0]));
     const { rows } = await db.query("SELECT event_id, order_id, amount_paise FROM public.webhook_events ORDER BY event_id");
     expect(rows).toEqual([
-      { event_id: "evt_1", order_id: "order_1", amount_paise: 47900 },
+      { event_id: "evt_1", order_id: "order_1", amount_paise: 49900 },
       { event_id: "evt_old", order_id: null, amount_paise: null },
     ]);
     await db.close();

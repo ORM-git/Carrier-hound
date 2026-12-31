@@ -77,19 +77,19 @@ async function runSuite() {
     assert(!content.includes("Hidden CI compatibility text"), "Hidden CI compatibility block must be removed");
   });
 
-  // 2. Plan and pricing data consistency (Weekly ₹499, Monthly ₹799, Quarterly ₹1,799)
+  // 2. Plan and pricing data consistency (Weekly ₹299, Monthly ₹499, Quarterly ₹1,079)
   check("Plan definitions in quota.ts and config/plans.ts match approved prices", () => {
-    assert.strictEqual(PLAN_DEFINITIONS.weekly.price_paise, 49900, "Weekly plan must be 49900 paise (₹499)");
-    assert.strictEqual(PLAN_DEFINITIONS.monthly.price_paise, 79900, "Monthly plan must be 79900 paise (₹799)");
-    assert.strictEqual(PLAN_DEFINITIONS.quarterly.price_paise, 179900, "Quarterly plan must be 179900 paise (₹1,799)");
+    assert.strictEqual(PLAN_DEFINITIONS.weekly.price_paise, 29900, "Weekly plan must be 29900 paise (₹299)");
+    assert.strictEqual(PLAN_DEFINITIONS.monthly.price_paise, 49900, "Monthly plan must be 49900 paise (₹499)");
+    assert.strictEqual(PLAN_DEFINITIONS.quarterly.price_paise, 107900, "Quarterly plan must be 107900 paise (₹1,079)");
 
     const weekly = PLANS.find((p) => p.id === "weekly");
     const monthly = PLANS.find((p) => p.id === "monthly");
     const quarterly = PLANS.find((p) => p.id === "quarterly");
 
-    assert.strictEqual(weekly?.price, 499, "Config weekly price must be 499");
-    assert.strictEqual(monthly?.price, 799, "Config monthly price must be 799");
-    assert.strictEqual(quarterly?.price, 1799, "Config quarterly price must be 1,799");
+    assert.strictEqual(weekly?.price, 299, "Config weekly price must be 299");
+    assert.strictEqual(monthly?.price, 499, "Config monthly price must be 499");
+    assert.strictEqual(quarterly?.price, 1079, "Config quarterly price must be 1,079");
   });
 
   // 3. HMAC-SHA256 Signature verification math

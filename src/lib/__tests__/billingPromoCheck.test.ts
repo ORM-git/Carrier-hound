@@ -25,7 +25,7 @@ function call(body: any, headers: Record<string, string> = { authorization: "Bea
 beforeEach(() => {
   state.rl = vi.fn(async () => ({ allowed: true, source: "db" }));
   state.pricing = { code: "monthly", amountPaise: 79900 };
-  state.validate = vi.fn(async () => ({ ok: true, percent: 40, regularPaise: 79900, amountPaise: 47900 }));
+  state.validate = vi.fn(async () => ({ ok: true, percent: 40, regularPaise: 79900, amountPaise: 49900 }));
 });
 
 describe("promo check route", () => {
@@ -34,7 +34,7 @@ describe("promo check route", () => {
   it("returns the discounted price, no db write", async () => {
     const res = await call({ code: "CM-AAAA", planCode: "monthly" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: true, percent: 40, plan: "monthly", regularPaise: 79900, discountedPaise: 47900 });
+    expect(await res.json()).toMatchObject({ ok: true, percent: 40, plan: "monthly", regularPaise: 79900, discountedPaise: 49900 });
   });
   it("returns a 100% full grant at zero without running it through the discount arithmetic", async () => {
     state.validate = vi.fn(async () => ({ ok: true, promoId: "p1", percent: 100, regularPaise: 79900, amountPaise: 0 }));

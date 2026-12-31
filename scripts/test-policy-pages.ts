@@ -127,14 +127,14 @@ async function main() {
   // Prepaid flat prices: Terms and Refund render PREPAID_PRICE_SUMMARY (built from PLAN_PRICING)
   // with the exact flat prices and durations, and no legacy, first-month or recurring billing copy.
   const EXPECTED_PRICE_LINES = [
-    "Weekly: ₹499 for 7 days",
-    "Monthly: ₹799 for 30 days",
-    "Quarterly: ₹1,799 for 90 days",
+    "Weekly: ₹299 for 7 days",
+    "Monthly: ₹499 for 30 days",
+    "Quarterly: ₹1,079 for 90 days",
   ];
   assert.strictEqual(
     PREPAID_PRICE_SUMMARY,
     EXPECTED_PRICE_LINES.join(", "),
-    "PREPAID_PRICE_SUMMARY must be exactly Weekly 499 / 7 days, Monthly 799 / 30 days, Quarterly 1799 / 90 days"
+    "PREPAID_PRICE_SUMMARY must be exactly Weekly 299 / 7 days, Monthly 499 / 30 days, Quarterly 1079 / 90 days"
   );
   for (const [route, html] of [["/terms-and-conditions", termsHtml], ["/refund-policy", refundHtml]] as const) {
     assert.ok(html.includes(PREPAID_PRICE_SUMMARY), `${route} must render PREPAID_PRICE_SUMMARY`);
@@ -150,17 +150,17 @@ async function main() {
     // "prepaid, does not renew" sentence that used to be the whole story must be gone - so a half-migration cannot
     // leave one plan renewing in the copy and another described as one-time.
     for (const renewal of [
-      /499[^.]{0,40}every week[^.]{0,40}52 cycles/i,
-      /799[^.]{0,40}every month[^.]{0,40}12 cycles/i,
-      /1,799[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i,
+      /299[^.]{0,40}every week[^.]{0,40}52 cycles/i,
+      /499[^.]{0,40}every month[^.]{0,40}12 cycles/i,
+      /1,079[^.]{0,40}every 3 months[^.]{0,40}4 cycles/i,
     ]) {
       assert.ok(renewal.test(text), `${route} must state the renewal ${renewal} (price, period and cap)`);
     }
     assert.ok(!/do not renew automatically/i.test(text), `${route} must no longer say any plan does not renew`);
-    assert.ok(text.includes("799"), `${route} must mention flat 799 price`);
+    assert.ok(text.includes("499"), `${route} must mention flat 499 price`);
     assert.ok(/cancel/i.test(text), `${route} must explain how to cancel`);
     assert.ok(!/reminder/i.test(text), `${route} must NOT promise email renewal reminders without a real sender`);
-    console.log(`  [PASS-LOCAL] ${route} has no old 399/2,199, no "first month", renders 799 one-time pricing, all three renewals stated, and excludes false reminders`);
+    console.log(`  [PASS-LOCAL] ${route} has no old 399/2,199, no "first month", renders 499 one-time pricing, all three renewals stated, and excludes false reminders`);
   }
 
   // Plan prices are final and rendered from the central config (PREPAID_PRICE_SUMMARY in src/config/plans.ts).

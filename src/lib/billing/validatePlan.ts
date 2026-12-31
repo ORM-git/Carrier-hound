@@ -3,7 +3,7 @@
  *
  * Pre-flight validation of Razorpay Auto-Renew Subscription Plan.
  * Before creating a subscription, fetches the plan from Razorpay API and asserts it matches
- * the expected auto-renew spec (amount, INR, period, interval). Defaults to the ₹799 monthly plan.
+ * the expected auto-renew spec (amount, INR, period, interval). Defaults to the monthly plan.
  *
  * Refuses subscription creation if any attribute fails to match.
  */
@@ -25,12 +25,6 @@ export async function validateRazorpayPlan(
     fetchFn?: typeof fetch;
     timeoutMs?: number;
     expected?: AutoRenewPlanSpec;
-    /**
-     * A different cadence to accept for this plan id, when the plan being validated is not the one the spec describes.
-     * The discounted plans bill daily 7 / 30 / 90 while their full-price siblings bill weekly 1 / monthly 1 /
-     * monthly 3, and both are correct for their own plan; amount and currency are still compared against the spec.
-     */
-    accept?: { period?: string; interval?: number };
   }
 ): Promise<PlanValidationResult> {
   const expected = options?.expected ?? AUTORENEW_PLANS.monthly;
@@ -103,22 +97,19 @@ export async function validateRazorpayPlan(
       };
     }
 
-    const acceptedPeriod = options?.accept?.period ?? expected.period;
-    const acceptedInterval = options?.accept?.interval ?? expected.interval;
-
-    if (period !== acceptedPeriod) {
+    if (period !== expected.period) {
       return {
         valid: false,
         code: "INVALID_PLAN_PERIOD",
-        error: `Configured Razorpay plan period (${period}) does not match required ${acceptedPeriod} period`,
+        error: `Configured Razorpay plan period (${period}) does not match required ${expected.period} period`,
       };
     }
 
-    if (interval !== acceptedInterval) {
+    if (interval !== expected.interval) {
       return {
         valid: false,
         code: "INVALID_PLAN_INTERVAL",
-        error: `Configured Razorpay plan interval (${interval}) does not match required interval ${acceptedInterval}`,
+        error: `Configured Razorpay plan interval (${interval}) does not match required interval ${expected.interval}`,
       };
     }
 

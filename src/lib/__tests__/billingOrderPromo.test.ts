@@ -54,7 +54,7 @@ vi.mock("@/lib/api/sharedRateLimit", () => ({
 vi.mock("@/lib/billing/quota", () => ({
   resolveOrderPricing: vi.fn(() => state.pricing),
   normalizePlanCode: (value: any) => value,
-  PLAN_DEFINITIONS: { monthly: { price_paise: 79900 } },
+  PLAN_DEFINITIONS: { monthly: { price_paise: 49900 } },
   mapPlanIdToCode: (v: any) => v,
 }));
 vi.mock("@/lib/billing/mode", () => ({
@@ -141,14 +141,14 @@ function makeRequest(payload: Record<string, any>) {
 const PROMO_ID = "33333333-3333-4333-8333-333333333333";
 const promo = (o: Record<string, unknown> = {}) => ({ id: PROMO_ID, code: "CM-TESTCODE", percent: 40, active: true, max_redemptions: null, ...o });
 const rzpBody = () => JSON.parse(state.fetchFn.mock.calls[0][1].body);
-const ORDER_BASE = { user_id: USER_ID, promo_code_id: PROMO_ID, plan_code: "monthly", amount_paise: 47900, currency: "INR", mode: "test", provider_order_id: "order_old", status: "created" };
+const ORDER_BASE = { user_id: USER_ID, promo_code_id: PROMO_ID, plan_code: "monthly", amount_paise: 29900, currency: "INR", mode: "test", provider_order_id: "order_old", status: "created" };
 
 beforeEach(() => {
   state.env = {
     NEXT_PUBLIC_BILLING_ENABLED: "true", RAZORPAY_MODE: "test",
     NEXT_PUBLIC_RAZORPAY_KEY_ID: "rzp_test_123", RAZORPAY_KEY_SECRET: "test-secret",
   };
-  state.pricing = { type: "plan", code: "monthly", amount_paise: 79900, currency: "INR" };
+  state.pricing = { type: "plan", code: "monthly", amount_paise: 49900, currency: "INR" };
   state.offerRow = null;
   state.promoRows = [promo()];
   state.orders = [];
@@ -158,7 +158,7 @@ beforeEach(() => {
   state.admin = makeAdmin();
   state.rateLimit = vi.fn(async () => ({ allowed: true, retryAfter: 0, currentCount: 1, source: "shared" }));
   state.banCheck = vi.fn(async () => ({ isBlocked: false }));
-  state.fetchFn = vi.fn(async () => ({ ok: true, json: async () => ({ id: "order_123", amount: 47900, currency: "INR" }) }));
+  state.fetchFn = vi.fn(async () => ({ ok: true, json: async () => ({ id: "order_123", amount: 29900, currency: "INR" }) }));
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -168,22 +168,23 @@ describe("POST /api/billing/razorpay/order typed promo code", () => {
   it("no promoCode: regular price, no promo lookup", async () => {
     const res = await POST(makeRequest({ planId: "monthly" }));
     expect(ok(res)).toBe(true);
-    expect(rzpBody().amount).toBe(79900);
+    expect(rzpBody().amount).toBe(49900);
     expect(state.admin.calls.inserted[0].promo_code_id).toBeUndefined();
   });
 
   it("valid code (any case, spaces): server-computed 40% off, client amount ignored, order stores promo_code_id", async () => {
     const res = await POST(makeRequest({ planId: "monthly", promoCode: " cm-testcode ", amount: 1, amount_paise: 1 }));
     expect(ok(res)).toBe(true);
-    expect(rzpBody().amount).toBe(47900);
+    expect(rzpBody().amount).toBe(29900);
     expect(rzpBody().notes).toMatchObject({ promo_code_id: PROMO_ID, promo_percent: "40", code: "monthly" });
-    expect(state.admin.calls.inserted[0]).toMatchObject({ amount_paise: 47900, plan_code: "monthly", promo_code_id: PROMO_ID });
+    expect(state.admin.calls.inserted[0]).toMatchObject({ amount_paise: 29900, plan_code: "monthly", promo_code_id: PROMO_ID });
   });
 
+  // The percent comes off today's price, not off 499 / 799 / 1,799.
   it.each([
-    ["weekly", 49900, 29900],
-    ["monthly", 79900, 47900],
-    ["quarterly", 179900, 107900],
+    ["weekly", 29900, 17900],
+    ["monthly", 49900, 29900],
+    ["quarterly", 107900, 64700],
   ])("applies to the %s plan", async (code, regular, discounted) => {
     state.pricing = { type: "plan", code, amount_paise: regular, currency: "INR" };
     const res = await POST(makeRequest({ planId: code, promoCode: "CM-TESTCODE" }));
@@ -245,7 +246,7 @@ describe("POST /api/billing/razorpay/order typed promo code", () => {
     state.promoRows = [promo({ percent: 50 })];
     const res = await POST(makeRequest({ planId: "monthly", promoCode: "CM-TESTCODE" }));
     expect(res.status).toBe(200);
-    expect(rzpBody().amount).toBe(40000);
+    expect(rzpBody().amount).toBe(25000);
   });
 
   it("a code and the spin offer together: refused with DISCOUNT_CHOICE_REQUIRED, nothing created", async () => {
@@ -259,13 +260,13 @@ describe("POST /api/billing/razorpay/order typed promo code", () => {
     state.orders = [{ ...ORDER_BASE }];
     const res = await POST(makeRequest({ planId: "monthly", promoCode: "CM-TESTCODE" }));
     expect(ok(res)).toBe(true);
-    expect(await res.json()).toMatchObject({ orderId: "order_old", amount: 47900 });
+    expect(await res.json()).toMatchObject({ orderId: "order_old", amount: 29900 });
     expect(state.fetchFn).not.toHaveBeenCalled();
     expect(state.admin.calls.paymentOrdersInsert).toBe(0);
   });
 
   it("an open order with this code for ANOTHER plan blocks a second one (once per user)", async () => {
-    state.orders = [{ ...ORDER_BASE, plan_code: "weekly", amount_paise: 29900 }];
+    state.orders = [{ ...ORDER_BASE, plan_code: "weekly", amount_paise: 17900 }];
     const res = await POST(makeRequest({ planId: "monthly", promoCode: "CM-TESTCODE" }));
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe("PROMO_ORDER_PENDING");

@@ -13,7 +13,7 @@ import { POST } from "@/app/api/billing/razorpay/verify/route";
 const SECRET = "rzp_test_verify_secret";
 const ORDER_ID = "order_test_abc123";
 const PAYMENT_ID = "pay_test_xyz789";
-const ORDER_ROW = { id: "po_1", provider: "razorpay", mode: "test", provider_order_id: ORDER_ID, plan_code: "monthly", addon_code: null, amount_paise: 47900, currency: "INR", status: "created", promo_code_id: "promo-1" };
+const ORDER_ROW = { id: "po_1", provider: "razorpay", mode: "test", provider_order_id: ORDER_ID, plan_code: "monthly", addon_code: null, amount_paise: 49900, currency: "INR", status: "created", promo_code_id: "promo-1" };
 
 function client(orderRow: any, earlier: any[], rpc: any) {
   return {
@@ -34,7 +34,7 @@ async function run(c: any) {
     method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" },
     body: JSON.stringify({ order_id: ORDER_ID, payment_id: PAYMENT_ID, razorpay_signature: sig }),
   });
-  (req as any).__testDeps = { getSupabaseAdmin: () => c, fetchRazorpayPayment: async () => ({ id: PAYMENT_ID, order_id: ORDER_ID, status: "captured", amount: 47900, currency: "INR" }) };
+  (req as any).__testDeps = { getSupabaseAdmin: () => c, fetchRazorpayPayment: async () => ({ id: PAYMENT_ID, order_id: ORDER_ID, status: "captured", amount: 49900, currency: "INR" }) };
   return POST(req);
 }
 

@@ -73,11 +73,11 @@ async function runPlanPickerSuite() {
   assert.deepStrictEqual(
     PLANS.map((p) => [p.id, p.price, PLAN_PRICING[p.id].duration_days]),
     [
-      ["weekly", 499, 7],
-      ["monthly", 799, 30],
-      ["quarterly", 1799, 90],
+      ["weekly", 299, 7],
+      ["monthly", 499, 30],
+      ["quarterly", 1079, 90],
     ],
-    "Plans must be Weekly ₹499/7d, Monthly ₹799/30d, Quarterly ₹1,799/90d"
+    "Plans must be Weekly ₹299/7d, Monthly ₹499/30d, Quarterly ₹1,079/90d"
   );
   assert.strictEqual(PLANS[1].isDefault, true, "Monthly plan must be default");
 
@@ -122,9 +122,9 @@ async function runPlanPickerSuite() {
   // Three plan cards with name, price and its renewal line (owner, 30 Dec 2026: all three plans renew, so the card
   // states the renewal instead of a fixed window - the duration is still the plan's period, named in the sentence).
   for (const [name, price, renewal] of [
-    ["Weekly", "₹499", "Auto-renews weekly"],
-    ["Monthly", "₹799", "Auto-renews monthly"],
-    ["Quarterly", "₹1,799", "Auto-renews every 3 months"],
+    ["Weekly", "₹299", "Auto-renews weekly"],
+    ["Monthly", "₹499", "Auto-renews monthly"],
+    ["Quarterly", "₹1,079", "Auto-renews every 3 months"],
   ] as const) {
     assert.ok(serverHtml.includes(name), `${name} plan title must be present`);
     assert.ok(serverHtml.includes(price), `${name} price must be ${price}`);
@@ -146,7 +146,7 @@ async function runPlanPickerSuite() {
   }
 
   // Removed rows must stay removed. ("/week" is NOT in this list: the owner's pricing design shows
-  // "₹499 /week · billed weekly" on the weekly card, so the string is allowed.)
+  // "₹299 /week · billed weekly" on the weekly card, so the string is allowed.)
   for (const removed of [
     "Free Plan",
     "All features included in Premium",

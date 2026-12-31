@@ -49,7 +49,7 @@ vi.mock("@/lib/api/sharedRateLimit", () => ({
 vi.mock("@/lib/billing/quota", () => ({
   resolveOrderPricing: vi.fn(() => state.pricing),
   normalizePlanCode: (value: any) => value,
-  PLAN_DEFINITIONS: { monthly: { price_paise: 79900 } },
+  PLAN_DEFINITIONS: { monthly: { price_paise: 49900 } },
   mapPlanIdToCode: (v: any) => v,
 }));
 vi.mock("@/lib/billing/mode", () => ({
@@ -146,7 +146,7 @@ beforeEach(() => {
     NEXT_PUBLIC_BILLING_ENABLED: "true", RAZORPAY_MODE: "test",
     NEXT_PUBLIC_RAZORPAY_KEY_ID: "rzp_test_123", RAZORPAY_KEY_SECRET: "test-secret",
   };
-  state.pricing = { type: "plan", code: "monthly", amount_paise: 79900, currency: "INR" };
+  state.pricing = { type: "plan", code: "monthly", amount_paise: 49900, currency: "INR" };
   state.offerRow = offerRow();
   state.offerErr = null;
   state.openOrders = [];
@@ -157,7 +157,7 @@ beforeEach(() => {
   state.admin = makeAdmin();
   state.rateLimit = vi.fn(async () => ({ allowed: true, retryAfter: 0, currentCount: 1, source: "shared" }));
   state.banCheck = vi.fn(async () => ({ isBlocked: false }));
-  state.fetchFn = vi.fn(async () => ({ ok: true, json: async () => ({ id: "order_123", amount: 47900, currency: "INR" }) }));
+  state.fetchFn = vi.fn(async () => ({ ok: true, json: async () => ({ id: "order_123", amount: 49900, currency: "INR" }) }));
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -165,7 +165,7 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
   it("no offerId: regular catalog price, no offer lookup", async () => {
     const res = await POST(makeRequest({ planId: "monthly" }));
     expect(res.status).toBe(200);
-    expect(rzpBody().amount).toBe(79900);
+    expect(rzpBody().amount).toBe(49900);
     expect(rzpBody().notes.offer_id).toBeUndefined();
     expect(state.admin.rpc).not.toHaveBeenCalled();
   });
@@ -173,9 +173,9 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
   it("valid offer: Razorpay order and payment_orders row carry the server-computed discounted amount; client amount ignored", async () => {
     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID, amount: 1, amount_paise: 1 }));
     expect(res.status).toBe(200);
-    expect(rzpBody().amount).toBe(47900);
+    expect(rzpBody().amount).toBe(49900);
     expect(rzpBody().notes).toMatchObject({ offer_id: OFFER_ID, offer_percent: "40", code: "monthly" });
-    expect(state.admin.calls.inserted[0]).toMatchObject({ amount_paise: 47900, plan_code: "monthly" });
+    expect(state.admin.calls.inserted[0]).toMatchObject({ amount_paise: 49900, plan_code: "monthly" });
     expect(state.admin.rpc).toHaveBeenCalledWith("get_pricing_offer", { p_user_id: USER_ID });
   });
 
@@ -215,19 +215,19 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
   });
 
   it("second tab / abandoned checkout: the existing unpaid offer order is REUSED (same Razorpay order, no new order, no new row)", async () => {
-    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 47900, currency: "INR", mode: "test", status: "created" }];
+    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "test", status: "created" }];
     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ orderId: "order_old", amount: 47900, currency: "INR" });
+    expect(await res.json()).toMatchObject({ orderId: "order_old", amount: 49900, currency: "INR" });
     expect(state.fetchFn).not.toHaveBeenCalled();
     expect(state.admin.calls.paymentOrdersInsert).toBe(0);
   });
 
   it.each([
-    ["already paid", { provider_order_id: "order_old", amount_paise: 47900, currency: "INR", mode: "test", status: "paid" }],
+    ["already paid", { provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "test", status: "paid" }],
     ["different amount", { provider_order_id: "order_old", amount_paise: 79900, currency: "INR", mode: "test", status: "created" }],
-    ["different mode", { provider_order_id: "order_old", amount_paise: 47900, currency: "INR", mode: "live", status: "created" }],
-    ["no provider order id", { provider_order_id: null, amount_paise: 47900, currency: "INR", mode: "test", status: "created" }],
+    ["different mode", { provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "live", status: "created" }],
+    ["no provider order id", { provider_order_id: null, amount_paise: 49900, currency: "INR", mode: "test", status: "created" }],
   ])("not reusable (%s): 409 OFFER_ORDER_PENDING, nothing created", async (_n, row) => {
     state.openOrders = [row];
     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
@@ -258,12 +258,12 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
   });
 
   it("no offerId: the open-order check is not made", async () => {
-    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 47900, currency: "INR", mode: "test", status: "paid" }];
+    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "test", status: "paid" }];
     expect((await POST(makeRequest({ planId: "monthly" }))).status).toBe(200);
   });
 
-  it("offer applies to the weekly first period too: 499 -> 299 server side (owner, 5 Dec)", async () => {
-    state.pricing = { type: "plan", code: "weekly", amount_paise: 49900, currency: "INR" };
+  it("an offer changes no price on weekly either: 299 with the offer, 299 without", async () => {
+    state.pricing = { type: "plan", code: "weekly", amount_paise: 29900, currency: "INR" };
     const res = await POST(makeRequest({ planId: "weekly", offerId: OFFER_ID }));
     expect(res.status).toBe(200);
     expect(rzpBody().amount).toBe(29900);
@@ -274,7 +274,7 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
     state.openOrders = [{ provider_order_id: "order_old", amount_paise: 29900, currency: "INR", mode: "test", status: "paid", plan_code: "weekly" }];
     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
     expect(res.status).toBe(200);
-    expect(rzpBody().amount).toBe(47900);
+    expect(rzpBody().amount).toBe(49900);
     expect(rzpBody().notes).toMatchObject({ offer_id: OFFER_ID, offer_percent: "40", code: "monthly" });
   });
 
@@ -282,11 +282,11 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
     state.openOrders = [{ provider_order_id: "order_old", amount_paise: 29900, currency: "INR", mode: "test", status: "created", plan_code: "weekly" }];
     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
     expect(res.status).toBe(200);
-    expect(rzpBody().amount).toBe(47900);
+    expect(rzpBody().amount).toBe(49900);
   });
 
   it("a paid discounted order for the SAME plan still blocks a second discounted order for that plan", async () => {
-    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 47900, currency: "INR", mode: "test", status: "paid", plan_code: "monthly" }];
+    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "test", status: "paid", plan_code: "monthly" }];
     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe("OFFER_ORDER_PENDING");
@@ -295,10 +295,10 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
   });
 
   it("an unpaid checkout for the SAME plan is still reused, never duplicated", async () => {
-    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 47900, currency: "INR", mode: "test", status: "created", plan_code: "monthly" }];
+    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "test", status: "created", plan_code: "monthly" }];
     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ orderId: "order_old", amount: 47900 });
+    expect(await res.json()).toMatchObject({ orderId: "order_old", amount: 49900 });
     expect(state.fetchFn).not.toHaveBeenCalled();
     expect(state.admin.calls.paymentOrdersInsert).toBe(0);
   });

@@ -14,7 +14,7 @@
  *    - Repeat login: visiting /onboarding redirects to /jobs (Dashboard retired) (seen exactly once).
  *    - Guest: visiting /onboarding redirects to /login?returnTo=/onboarding.
  * 3. Settings > Billing & Plans Real Catalog & Subscription:
- *    - Uses real catalog from src/config/plans.ts (Monthly: ₹1,799 / month).
+ *    - Uses real catalog from src/config/plans.ts (Monthly: ₹1,079 / month).
  *    - No fake renewal date when user has no real subscription record.
  *    - Hardcoded obsolete "Rs 199 / month" and "12/14/2026" removed.
  * 4. Negative Control Mode:
@@ -473,17 +473,17 @@ async function runOnboardingSuite() {
   // 4a. Real plan catalog verification
   const monthlyPlan = PLANS.find((p) => p.id === "monthly");
   assert.ok(monthlyPlan, "Catalog must define monthly plan.");
-  assert.strictEqual(monthlyPlan.price, 799, "Default Pro monthly plan price must be ₹799.");
+  assert.strictEqual(monthlyPlan.price, 499, "Default Pro monthly plan price must be ₹499.");
   assert.strictEqual(monthlyPlan.currency, "INR", "Default Pro monthly currency must be INR.");
   assert.strictEqual(monthlyPlan.isDefault, true, "Monthly plan must be marked isDefault: true.");
 
   const weeklyPlan = PLANS.find((p) => p.id === "weekly");
   assert.ok(weeklyPlan, "Catalog must define weekly plan.");
-  assert.strictEqual(weeklyPlan.price, 499, "Weekly plan price must be ₹499.");
+  assert.strictEqual(weeklyPlan.price, 299, "Weekly plan price must be ₹299.");
 
   const quarterlyPlan = PLANS.find((p) => p.id === "quarterly");
   assert.ok(quarterlyPlan, "Catalog must define quarterly plan.");
-  assert.strictEqual(quarterlyPlan.price, 1799, "Quarterly plan price must be ₹1,799.");
+  assert.strictEqual(quarterlyPlan.price, 1079, "Quarterly plan price must be ₹1,079.");
 
   // 4b. No fake renewal date fallback in getUserSubscription
   const mockSubClient = {
@@ -638,7 +638,7 @@ async function runOnboardingSuite() {
   };
   const subInrResult = await getUserSubscription("user-inr-3-month", mockSubInrNoAmount as any);
   assert.strictEqual(subInrResult?.planId, "quarterly", "'3_month' must map to 'quarterly'.");
-  assert.strictEqual(subInrResult?.amount, 1799, "INR quarterly must use catalog price 1799 INR.");
+  assert.strictEqual(subInrResult?.amount, 1079, "INR quarterly must use catalog price 1079 INR.");
   assert.strictEqual(subInrResult?.currency, "INR");
 
   // When amount is present in paise, explicit conversion takes place
@@ -652,7 +652,7 @@ async function runOnboardingSuite() {
                 data: {
                   status: "active",
                   current_period_end: "2026-12-31T23:59:59Z",
-                  amount: 179900, // 1799 INR in paise
+                  amount: 107900, // 1079 INR in paise
                   currency: "INR",
                   plan_id: "quarterly",
                 },
@@ -665,7 +665,7 @@ async function runOnboardingSuite() {
     }),
   };
   const subPaiseResult = await getUserSubscription("user-paise", mockSubPaise as any);
-  assert.strictEqual(subPaiseResult?.amount, 1799, "Amount 179900 paise must convert to 1799.");
+  assert.strictEqual(subPaiseResult?.amount, 1079, "Amount 107900 paise must convert to 1079.");
 
   console.log("  ✓ Billing settings catalog and subscription checks passed.\n");
 

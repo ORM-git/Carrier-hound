@@ -39,7 +39,7 @@ describe("consent is kept only for the amount it was given for", () => {
 
   it("keeps a stored consent given for the same recurring amount, and writes nothing", async () => {
     const a = admin();
-    const ok = await ensureOrderConsent(a.client, "u1", order({ consent: consent(47900) }), consent(47900));
+    const ok = await ensureOrderConsent(a.client, "u1", order({ consent: consent(49900) }), consent(49900));
     expect(ok).toBe(true);
     expect(a.writes).toHaveLength(0);
   });
@@ -47,26 +47,26 @@ describe("consent is kept only for the amount it was given for", () => {
   it("replaces a consent given for a different amount and keeps the earlier one beside it", async () => {
     const a = admin();
     const stored = consent(79900);
-    const ok = await ensureOrderConsent(a.client, "u1", order({ consent: stored, other: "kept" }), consent(47900));
+    const ok = await ensureOrderConsent(a.client, "u1", order({ consent: stored, other: "kept" }), consent(49900));
     expect(ok).toBe(true);
     expect(a.writes).toHaveLength(1);
     const meta = a.writes[0].metadata;
-    expect(meta.consent.recurring_paise).toBe(47900);
+    expect(meta.consent.recurring_paise).toBe(49900);
     expect(meta.consent_history).toEqual([stored]);
     expect(meta.other).toBe("kept"); // unrelated metadata survives
   });
 
   it("does not treat a stored consent with no amount as covering a priced checkout", async () => {
     const a = admin();
-    const ok = await ensureOrderConsent(a.client, "u1", order({ consent: consent() }), consent(47900));
+    const ok = await ensureOrderConsent(a.client, "u1", order({ consent: consent() }), consent(49900));
     expect(ok).toBe(true);
     expect(a.writes).toHaveLength(1);
-    expect(a.writes[0].metadata.consent.recurring_paise).toBe(47900);
+    expect(a.writes[0].metadata.consent.recurring_paise).toBe(49900);
   });
 
   it("writes the consent when the order carries none", async () => {
     const a = admin();
-    const ok = await ensureOrderConsent(a.client, "u1", order(), consent(47900));
+    const ok = await ensureOrderConsent(a.client, "u1", order(), consent(49900));
     expect(ok).toBe(true);
     expect(a.writes).toHaveLength(1);
     expect(a.writes[0].metadata.consent_history).toBeUndefined();
@@ -74,14 +74,14 @@ describe("consent is kept only for the amount it was given for", () => {
 
   it("fails closed when the write fails", async () => {
     const chain: any = { update: () => chain, eq: () => chain, then: (r: any) => r({ error: { message: "boom" } }) };
-    const ok = await ensureOrderConsent({ from: () => chain }, "u1", order(), consent(47900));
+    const ok = await ensureOrderConsent({ from: () => chain }, "u1", order(), consent(49900));
     expect(ok).toBe(false);
   });
 
   it("consentCoversAmount compares amounts, not presence", () => {
-    expect(consentCoversAmount(consent(47900), 47900)).toBe(true);
-    expect(consentCoversAmount(consent(47900), 79900)).toBe(false);
-    expect(consentCoversAmount(consent(), 47900)).toBe(false);
-    expect(consentCoversAmount(consent(47900), null)).toBe(false);
+    expect(consentCoversAmount(consent(49900), 49900)).toBe(true);
+    expect(consentCoversAmount(consent(49900), 79900)).toBe(false);
+    expect(consentCoversAmount(consent(), 49900)).toBe(false);
+    expect(consentCoversAmount(consent(49900), null)).toBe(false);
   });
 });

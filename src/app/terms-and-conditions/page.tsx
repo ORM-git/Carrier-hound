@@ -2,6 +2,7 @@ import React from "react";
 import Link from "next/link";
 import GuideHeader from "@/components/GuideHeader";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
+import { formatPriceINR, PLAN_PRICING } from "@/config/plans";
 import { renewalCopy } from "@/config/renewalCopy";
 
 export const metadata = {
@@ -67,13 +68,13 @@ export default function TermsPage() {
             <strong>Subscription plans:</strong>
             <ul className="list-disc pl-5 space-y-1 mt-1">
               <li>
-                <strong>Weekly:</strong> 7 days of premium access for ₹499.
+                <strong>Weekly:</strong> 7 days of premium access for {formatPriceINR(PLAN_PRICING.weekly.price_inr)}.
               </li>
               <li>
-                <strong>Monthly:</strong> 30 days of premium access for ₹799.
+                <strong>Monthly:</strong> 30 days of premium access for {formatPriceINR(PLAN_PRICING.monthly.price_inr)}.
               </li>
               <li>
-                <strong>Quarterly:</strong> 90 days of premium access for ₹1,799.
+                <strong>Quarterly:</strong> 90 days of premium access for {formatPriceINR(PLAN_PRICING.quarterly.price_inr)}.
               </li>
             </ul>
           </li>

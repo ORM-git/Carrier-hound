@@ -161,8 +161,8 @@ async function runPricingHeaderFirstRenderSuite() {
     "Pricing page must include the Weekly plan row"
   );
   assert.ok(
-    markup.includes("₹499"),
-    "Pricing page must include the Weekly price ₹499"
+    markup.includes("₹299"),
+    "Pricing page must include the Weekly price ₹299"
   );
   assert.ok(
     markup.includes("Auto-renews monthly"),
@@ -185,8 +185,8 @@ async function runPricingHeaderFirstRenderSuite() {
     "No plan card may render a fixed-window fallback: every plan renews and every card states its renewal"
   );
   assert.ok(
-    markup.includes("₹1,799"),
-    "Pricing page must include the Quarterly price ₹1,799"
+    markup.includes("₹1,079"),
+    "Pricing page must include the Quarterly price ₹1,079"
   );
   assert.ok(
     !markup.includes("Free Plan") && !markup.includes("Add-on Packs"),

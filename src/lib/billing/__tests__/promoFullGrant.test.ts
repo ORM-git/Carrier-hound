@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { validatePromoForOrder } from "@/lib/billing/promoCodes";
 
-const MONTHLY = { type: "plan", code: "monthly", amount_paise: 79900 };
+const MONTHLY = { type: "plan", code: "monthly", amount_paise: 49900 };
 
 function admin(opts: { promo: any; paid?: any[]; mine?: any[]; count?: number }) {
   const call: any = { paid: opts.paid ?? [], mine: opts.mine ?? [], count: opts.count ?? 0 };
@@ -46,7 +46,7 @@ describe("validatePromoForOrder with a full-grant code", () => {
     if (!res.ok) return;
     expect(res.percent).toBe(100);
     expect(res.amountPaise).toBe(0);
-    expect(res.regularPaise).toBe(79900);
+    expect(res.regularPaise).toBe(49900);
     expect(res.maxRedemptions).toBe(10);
   });
 
@@ -72,7 +72,7 @@ describe("validatePromoForOrder with a full-grant code", () => {
     );
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.amountPaise).toBe(47900);
+    expect(res.amountPaise).toBe(29900);
   });
 
   it("refuses a 100% code once the row's cap is reached", async () => {

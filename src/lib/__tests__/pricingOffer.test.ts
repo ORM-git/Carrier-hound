@@ -10,24 +10,22 @@ const row = (o: Record<string, unknown> = {}) => ({
 });
 const admin = (r: any, err: any = null) => ({ rpc: async () => ({ data: r ? [r] : [], error: err }) });
 const REG = PLAN_DEFINITIONS.monthly.price_paise; // catalog price, whatever it is
-const OFF = discountedPaise(REG, 40); // derived: round(799 x 0.6) = 479 (owner, 5 Dec)
 const monthly = { type: "plan", code: "monthly", amount_paise: REG };
 
 describe("discountedPaise", () => {
-  it("whole-rupee rounding (no pinned amount): 499 at 40% is 299, 799 at 40% is 479", () => {
+  it("whole-rupee rounding (no pinned amount): 499 at 40% is 299, 1,079 at 40% is 647", () => {
     expect(discountedPaise(49900, 40, null)).toBe(29900);
-    expect(discountedPaise(79900, 40, null)).toBe(47900);
+    expect(discountedPaise(107900, 40, null)).toBe(64700);
     expect(discountedPaise(49900, 10, null)).toBe(44900);
   });
-  it("no pinned amount (owner, 5 Dec): the 40% is derived per plan - 799 -> 479, 499 -> 299, 1799 -> 1079", () => {
+  it("no pinned amount: a code's 40% is derived per plan", () => {
     expect(OFFER_FIRST_PAYMENT_PAISE).toBeNull();
-    expect(discountedPaise(79900, 40)).toBe(47900);
+    expect(discountedPaise(29900, 40)).toBe(17900);
     expect(discountedPaise(49900, 40)).toBe(29900);
-    expect(discountedPaise(179900, 40)).toBe(107900);
-    expect(OFF).toBe(47900);
+    expect(discountedPaise(107900, 40)).toBe(64700);
   });
   it("a pinned first-payment amount wins, and must be below the regular price", () => {
-    expect(discountedPaise(79900, 40, 47900)).toBe(47900);
+    expect(discountedPaise(79900, 40, 29900)).toBe(29900);
     expect(discountedPaise(79900, 40, 49900)).toBe(49900);
     expect(() => discountedPaise(79900, 40, 79900)).toThrow();
     expect(() => discountedPaise(79900, 40, 50)).toThrow();
@@ -42,15 +40,15 @@ describe("discountedPaise", () => {
 });
 
 describe("validateOfferForOrder", () => {
-  it("accepts an active offer for the monthly plan and prices it server side", async () => {
+  it("accepts an active offer for the monthly plan and answers the plan price, not a second one", async () => {
     const r = await validateOfferForOrder(admin(row()), "u1", ID, monthly);
-    expect(r).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: REG, amountPaise: OFF });
+    expect(r).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: REG, amountPaise: REG });
   });
-  it("accepts the same offer for the weekly and quarterly first period too (owner, 5 Dec)", async () => {
-    const weekly = await validateOfferForOrder(admin(row()), "u1", ID, { type: "plan", code: "weekly", amount_paise: 49900 });
-    expect(weekly).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: 49900, amountPaise: 29900 });
-    const quarterly = await validateOfferForOrder(admin(row()), "u1", ID, { type: "plan", code: "quarterly", amount_paise: 179900 });
-    expect(quarterly).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: 179900, amountPaise: 107900 });
+  it("accepts the same offer for weekly and quarterly too, at their plan price", async () => {
+    const weekly = await validateOfferForOrder(admin(row()), "u1", ID, { type: "plan", code: "weekly", amount_paise: 29900 });
+    expect(weekly).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: 29900, amountPaise: 29900 });
+    const quarterly = await validateOfferForOrder(admin(row()), "u1", ID, { type: "plan", code: "quarterly", amount_paise: 107900 });
+    expect(quarterly).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: 107900, amountPaise: 107900 });
   });
   it("refuses expired, used, wrong id, missing offer, wrong plan, addon, bad id, and rpc errors", async () => {
     expect(await validateOfferForOrder(admin(row({ expired: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_EXPIRED" });
@@ -73,7 +71,7 @@ describe("offer view", () => {
     expect(offerStatus({ expired: true, consumed: true })).toBe("used");
     expect(offerStatus({ expired: true, consumed: false })).toBe("expired");
     const v = toOfferView(row() as any);
-    expect(v).toMatchObject({ status: "active", regularPaise: REG, discountedPaise: OFF, plan: "monthly" });
+    expect(v).toMatchObject({ status: "active", regularPaise: REG, discountedPaise: REG, plan: "monthly" });
     expect("percent" in v).toBe(false); // amounts only: the stored percent is never a display label
   });
 });
@@ -103,7 +101,7 @@ describe("/api/billing/offer", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     const offer = (await res.json()).offer;
-    expect(offer).toMatchObject({ id: ID, status: "active", regularPaise: REG, discountedPaise: OFF });
+    expect(offer).toMatchObject({ id: ID, status: "active", regularPaise: REG, discountedPaise: REG });
     expect("percent" in offer).toBe(false);
     // 10 minutes: the window the owner settled on for the second time on 14 Dec ("wohi rakho").
     expect(calls).toEqual([`issue_pricing_offer:${JSON.stringify({ p_user_id: "u1", p_percent: 40, p_minutes: 10 })}`]);
