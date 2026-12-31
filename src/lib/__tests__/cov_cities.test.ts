@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COUNTRY_CENTROIDS, resolveLocation, TRUSTED_CITIES } from "../geo/cities";
+import { radarCityBucket } from "../geo/radarCityBucket";
 
 describe("cov: geo/cities resolveLocation", () => {
   it("returns the unlocated bucket for null/empty input", () => {
@@ -96,9 +97,82 @@ describe("cov: geo/cities resolveLocation", () => {
     expect(resolveLocation("Leeds, U.K.", null, null, null)).toMatchObject({ type: "country", countryCode: "GB" });
   });
 
-  // Pinned current behaviour that looks wrong: nothing here names a country, so the alias still answers.
-  it("PINNED: a US state code alone does not move Richmond out of Vancouver", () => {
-    expect(resolveLocation("Richmond, VA", null, null, null).name).toBe("Vancouver");
-    expect(resolveLocation("Richmond, VA", "US", null, null).name).toBe("United States");
+  it("with no country code, a US state written against the city rules it out", () => {
+    for (const loc of [
+      "Vancouver, WA",
+      "WA-Vancouver-98665",
+      "Roseville, CA; Vancouver, WA",
+      "Richmond, VA",
+      "US-WA-Vancouver",
+      "Dublin, OH",
+      "Warsaw, Indiana",
+    ]) {
+      expect(resolveLocation(loc, null, null, null), loc).toMatchObject({ type: "country", countryCode: "US" });
+    }
+    // Another place in the list still answers for itself.
+    expect(resolveLocation("London, KY; London, UK", null, null, null).name).toBe("London");
+  });
+
+  it("a code that is not a US state there, or not a state at all, changes nothing", () => {
+    const unchanged: Array<[string, string]> = [
+      ["Vancouver", "Vancouver"],
+      ["Vancouver, BC", "Vancouver"],
+      ["Vancouver, CA", "Vancouver"],
+      ["Vancouver, BC; Portland, OR", "Vancouver"],
+      ["Richmond, British Columbia", "Vancouver"],
+      ["London, CA", "London"],
+      ["London, or remote", "London"],
+      ["Dublin, in-office", "Dublin"],
+      ["Berlin, DE", "Berlin"],
+      ["Paris, LA DEFENSE", "Paris"],
+      ["Amsterdam, NH", "Amsterdam"],
+      ["Chennai, TN", "Chennai"],
+      ["Tel Aviv, IL", "Tel Aviv"],
+    ];
+    for (const [loc, name] of unchanged) expect(resolveLocation(loc, null, null, null).name, loc).toBe(name);
+  });
+});
+
+/** The list's filter for a job with no country code, run the way Postgres runs `~*`. */
+function listed(cityId: string, location: string): boolean {
+  const bucket = radarCityBucket(cityId)!;
+  const city = TRUSTED_CITIES.find((c) => c.id === cityId)!;
+  const names = [city.name, ...(city.aliases ?? [])].some((n) => new RegExp(`\\b${n}\\b`, "i").test(location));
+  const pattern = /location\.imatch\."([^"]+)"/.exec(bucket.uncodedFilter ?? "")?.[1];
+  return names && (!pattern || new RegExp(pattern, "i").test(location));
+}
+
+describe("the pin's list, for jobs with no country code", () => {
+  // Read off the live Vancouver pin on 1 Jan 2027, build f2503940c0fd. All US, all listed under Vancouver, Canada.
+  const US_ROWS = [
+    "Vancouver, WA",
+    "Bethesda, Maryland, United States; Vancouver, Washington, United States; Waltham, Massachusetts, United States",
+    "WA-Vancouver-98665",
+    "Vancouver, Washington, United States",
+    "Vancouver, Washington",
+    "Roseville, CA; Vancouver, WA",
+  ];
+
+  it("holds none of the US jobs, and the pin counts none of them", () => {
+    expect(US_ROWS.filter((loc) => listed("vancouver", loc))).toEqual([]);
+    expect(US_ROWS.filter((loc) => resolveLocation(loc, null, null, null).name === "Vancouver")).toEqual([]);
+  });
+
+  it("keeps the ones that name no US state against the city", () => {
+    for (const loc of ["Vancouver", "Vancouver, BC", "Burnaby, British Columbia", "Vancouver, BC; Seattle, WA", "Vancouver, CA"]) {
+      expect(listed("vancouver", loc), loc).toBe(true);
+    }
+  });
+
+  it("asks nothing new of a US city, or of a job that has a country code", () => {
+    expect(radarCityBucket("boston")!.uncodedFilter).toBeNull();
+    expect(radarCityBucket("vancouver")!.uncodedFilter).toMatch(/^country_code\.eq\.CA,and\(/);
+  });
+
+  it("sends a pattern that means the same to JavaScript, PostgREST and Postgres", () => {
+    for (const city of TRUSTED_CITIES) {
+      const quoted = /imatch\."(.*)"\)$/.exec(radarCityBucket(city.id)!.uncodedFilter ?? "");
+      if (city.countryCode !== "US") expect(quoted?.[1], city.id).toMatch(/^[^"\\]+$/);
+    }
   });
 });

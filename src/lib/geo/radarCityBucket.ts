@@ -1,5 +1,5 @@
-import { countryCodeOrNoneClause } from "@/lib/countries";
-import { TRUSTED_CITIES, type GeoLocation } from "@/lib/geo/cities";
+import { countryCodeOrNoneClause, getCountryCodeClause } from "@/lib/countries";
+import { cityOutsideUsPattern, TRUSTED_CITIES, type GeoLocation } from "@/lib/geo/cities";
 
 /**
  * The city predicate behind one radar pin, shared by the aggregate that counts the pin and the
@@ -15,6 +15,11 @@ export interface RadarCityBucket {
    * ("Vancouver, WA"). A job with no country code stays in, because the pin counts it too.
    */
   countryFilter: string | null;
+  /**
+   * For the jobs with no country code: their text must not put this city in a US state ("Vancouver, WA"), again as
+   * `resolveLocation` reads it. Null for a US city.
+   */
+  uncodedFilter: string | null;
 }
 
 /** What a city token in a URL actually means. */
@@ -29,11 +34,18 @@ function bucketFor(city: GeoLocation): RadarCityBucket {
     if (alias.toLowerCase() === city.name.toLowerCase()) continue;
     parts.push(`location.imatch.\\y${alias}\\y`);
   }
+  const orFilter = parts.join(",");
+  const outsideUs = cityOutsideUsPattern(city);
   return {
     id: city.id,
     name: city.name,
-    orFilter: parts.join(","),
+    orFilter,
     countryFilter: countryCodeOrNoneClause(city.countryCode),
+    // orFilter is repeated so that Postgres, which runs the cheapest filter first, leaves the long pattern for the few
+    // rows that already matched the city. Quoted, because the pattern holds commas and parentheses.
+    uncodedFilter:
+      outsideUs &&
+      `${getCountryCodeClause(city.countryCode)},and(or(${orFilter}),location.imatch."${outsideUs}")`,
   };
 }
 

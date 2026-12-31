@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import re
 import unicodedata
 from collections import deque
 from html.parser import HTMLParser
+from pathlib import Path
 
 COMPANY_CATEGORIES = (
     "MNC_BIGTECH",
@@ -607,10 +609,9 @@ def resolve_logo_url(ats_logo_url: str | None, canonical_domain: str | None) -> 
     return None
 
 
-_US_STATE_CODES = (
-    "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|"
-    "RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC"
-)
+# Code to name. The job map reads the same file (src/lib/geo/cities.ts), so a state code means one thing in both.
+_US_STATES_PATH = Path(__file__).resolve().parents[2] / "data" / "us-states.json"
+_US_STATE_CODES = "|".join(json.loads(_US_STATES_PATH.read_text(encoding="utf-8")))
 # Cities below that also name a US town: "Cambridge, MA", "Dublin, OH". The state code must be in capitals and end the
 # place ("London, or remote" is not Oregon). CA after a city with a Canadian namesake, and DE after Berlin, are
 # country codes as often as states, so those keep the answer they had.
