@@ -820,6 +820,16 @@ describe("a rung whose named dimension has no complement is not walked", () => {
     // of this card, because two shapes have now come back green and the answer is upstream of the rung.
     const marksRes = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
     const marksBody: any = await marksRes.json();
+    // Second probe (31 Dec 2026): the same reader with the country NAMED on the request. `other_countries` is then
+    // planned through the param path instead of the saved-answers path, so whether `rungprobe` appears here and not
+    // above says which of the two planning inputs is missing.
+    const namedRes = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&countryCode=IN", { headers: { Authorization: "Bearer tok-free" } }));
+    const namedBody: any = await namedRes.json();
+    console.log("4306 marks named-country", JSON.stringify({
+      serverTiming: namedRes.headers.get("Server-Timing"),
+      relaxed: namedBody.relaxed ?? null,
+      rows: (namedBody.jobs || []).length,
+    }));
     console.log("4306 marks", JSON.stringify({
       serverTiming: marksRes.headers.get("Server-Timing"),
       relaxed: marksBody.relaxed ?? null,
