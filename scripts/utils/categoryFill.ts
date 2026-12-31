@@ -8,14 +8,14 @@
  * (construction-trades, hospitality, education, program-management) could not appear in its output at all.
  *
  * The Python writer no longer writes the column, so a row it creates arrives with `category` NULL. This fills those
- * rows, and it heals the legacy ones on the way, oldest first, at a bounded rate per ingest run: the alternative was a
- * mass update across 55,000 rows and the seven indexes that carry this column, three of them covering indexes on the
- * feed and match paths.
+ * rows, and only those (1 Jan 2027). It used to take a row with a category and no `category_source` as well, and
+ * re-derive it from the title alone. 118,626 rows are in that state and about 25% of them would change category, so
+ * that half was a reclassification running inside a fill. A row that has a category keeps it here, stamped or not.
  *
- * Two rules this file exists to keep:
+ * Three rules this file exists to keep:
  *  - one classifier. `detectCategory` is the only function that decides a category here; Python does not compute one.
- *  - a bounded run. `limit` caps the rows examined per call, and the count of what was filled is returned so the
- *    55,000 can be watched falling rather than assumed to be falling.
+ *  - nothing is replaced. The read and the write both require `category` to be NULL.
+ *  - a bounded run. `limit` caps the rows examined per call, and the count of what was filled is returned.
  */
 import { detectCategory } from "./sanitizer";
 import { jobsWrite } from "./jobsWriteGate";
@@ -85,10 +85,8 @@ export interface CategoryFillResult extends CategoryFillPlan {
 /**
  * Read a bounded page of unclassified active rows, classify them, and write.
  *
- * The frame is two populations in one query: rows with no category at all (the Python writer no longer sets one), and
- * rows that carry a value with no `category_source` - the 55,000 the old writer left behind. Measured 26 Dec: zero
- * active rows have a NULL category today, so without the second half of this predicate the legacy rows would never be
- * read and would only stop growing, never heal.
+ * The frame is one population: rows with no category at all. A category with no `category_source` is not in it (1 Jan
+ * 2027): the missing stamp says nobody recorded which rules chose the value, not that the value is missing.
  *
  * Newest first (29 Dec 2026). The order was oldest-first while a legacy backlog existed, so the rows that had been
  * wrong longest healed first. Measured on production on 28 Dec: that backlog is drained, and the queue is now the rows
@@ -101,11 +99,10 @@ export interface CategoryFillResult extends CategoryFillPlan {
  * Newest first is still the order, but no longer one unbounded walk (31 Dec 2026): see CATEGORY_FILL_HEAD_ROWS. A fire
  * reads the newest rows, then a rotating share of the rest. The condition that would starve the rest is new arrivals
  * alone filling the budget on every fire, and if that happens the fix is a partial index on the queue predicate (`created_at` WHERE `is_active AND
- * title IS NOT NULL AND (category IS NULL OR category_source IS NULL)`), not a larger timeout and not a bigger page.
+ * title IS NOT NULL AND category IS NULL`), not a larger timeout and not a bigger page.
  *
- * The write is guarded by `category_source is null`, so a row classified between the read and
- * the write is never overwritten - the guard covers both populations, and it is the provenance, not the value, that
- * says whether this pass owns the row.
+ * The write is guarded by `category is null`, the same predicate as the read, so a row that gets a category between the
+ * read and the write is never overwritten, whoever wrote it and whether or not they stamped it.
  */
 /**
  * Rows one response may carry, whatever the caller asked for (29 Dec 2026).
@@ -120,9 +117,9 @@ export const CATEGORY_FILL_PAGE = 1000;
 /**
  * How much of the table one repair request may read (31 Dec 2026).
  *
- * `limit` bounds the rows a request RETURNS. It never bounded the rows it reads: neither half of
- * `category IS NULL OR category_source IS NULL` can be answered from an index, so Postgres walks the table and tests
- * every row until 1,000 match. While the queue was dense that stopped early. Once it thinned out, fewer than 1,000
+ * `limit` bounds the rows a request RETURNS. It never bounded the rows it reads: the predicate was then
+ * `category IS NULL OR category_source IS NULL`, which no index answers, so Postgres walked the table and tested
+ * every row until 1,000 matched. While the queue was dense that stopped early. Once it thinned out, fewer than 1,000
  * rows match anywhere and the walk only ends at the end of the table: production showed the same statement still
  * reading at 119 s and 141 s, and one that was given up on after about 175 s, having filled nothing.
  *
@@ -175,7 +172,7 @@ async function readUnclassified(
     let query = supabase
       .from("jobs")
       .select("id, title, created_at")
-      .or("category.is.null,category_source.is.null")
+      .is("category", null)
       .eq("is_active", true)
       .not("title", "is", null);
     // The cursor's own instant is also stated as a plain bound. The `or` below cannot be an index condition, so on its
@@ -233,7 +230,7 @@ async function readRepairQueue(
     let query = supabase
       .from("jobs")
       .select("id, title")
-      .or("category.is.null,category_source.is.null")
+      .is("category", null)
       .eq("is_active", true)
       .not("title", "is", null)
       .gte("id", slice.from);
@@ -345,7 +342,7 @@ export async function fillCategoriesForRun(
  * Write a planned batch: one grouped statement per (category, chunk of ids), through the ingest write gate.
  *
  * Shared by the repair pass and the per-run fill so the two cannot drift on the guard, the payload or the provenance:
- * a row this writes is a row that had no category or no provenance, and it comes out with both.
+ * a row this writes is a row that had no category, and it comes out with one and with its provenance.
  */
 async function applyCategoryPlan(
   supabase: any,
@@ -365,7 +362,7 @@ async function applyCategoryPlan(
             .from("jobs")
             .update({ category, category_source: "rules" })
             .in("id", chunk)
-            .or("category.is.null,category_source.is.null")
+            .is("category", null)
             .select("id"),
         { rows: chunk.length }
       );
