@@ -21,9 +21,13 @@ TARGET_BRANCH = "main"
 # before it. Wide enough to absorb GitHub's own delayed delivery, narrow enough that the next fire
 # is still a separate decision.
 IDEMPOTENCY_MINUTES = "20"
-# Off until ingest.yml's guard reads the fire input. See README: a dispatch without it runs the full
-# 12-shard profile and skips the DB-connection pre-flight, so light fires must not be dispatched yet.
-LIGHT_FIRES_ENABLED = "false"
+# ON (30 Dec 2026). This file said "false" while the deployment was dispatching every light fire: ingest #426 was
+# dispatched by this worker's own PAT at 08:17:53Z, and decideFire refuses every `profile === "light"` fire when this
+# is false - and every ingest.yml fire is light. So the deployed value was already "true" and the file was stale, which
+# meant a redeploy from the repo would have stopped every ingest dispatch while nobody was looking at ingest.
+# The file now describes the worker we want, not the worker we once had. Deploying it is still a separate action:
+# this file only takes effect on redeploy, which is exactly how it drifted.
+LIGHT_FIRES_ENABLED = "true"
 
 # Secrets (npx wrangler secret put <NAME>):
 # - GITHUB_TOKEN: fine-grained PAT, only ORM-git/Carrier-hound, permission "Actions: Read and write".

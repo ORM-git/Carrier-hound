@@ -304,6 +304,67 @@ async function record(fetchFn: Fetch, cfg: ReturnType<typeof readConfig>, line: 
 }
 
 /**
+ * One row per tick, including the ticks that matched nothing (30 Dec 2026).
+ *
+ * Why: "the worker is ticking" was an inference from a dispatch happening to appear, and "the worker ticked at :30 and
+ * found nothing due" could not be seen at all - the tick returned silently. That is how the source-health slot went
+ * dark for 17 hours with no run, no error and no record. The row carries the minute, the fires that were due and what
+ * the worker did with each, so the next absence is a query instead of a diagnosis.
+ *
+ * `cron_run_logs` is the sink because it already exists and is already read by the health checks; the Python lane's
+ * claim degradation writes to it the same way. No key, no secret and no reader data goes in the row.
+ */
+export interface TickRecord {
+  fireTimeMs: number;
+  due: readonly DeclaredFire[];
+  decisions: readonly { workflow: Workflow; action: string; reason?: string }[];
+}
+
+export function tickLine(tick: TickRecord): string {
+  const at = new Date(tick.fireTimeMs);
+  const minute = String(at.getUTCMinutes()).padStart(2, "0");
+  if (tick.due.length === 0) {
+    return `tick ${at.toISOString()} (:${minute}Z) -> no declared fire at this minute`;
+  }
+  const parts = tick.decisions.map((d) => `${d.workflow} ${d.action}${d.reason ? `: ${d.reason}` : ""}`);
+  return `tick ${at.toISOString()} (:${minute}Z) -> ${parts.join("; ")}`;
+}
+
+export async function recordTick(fetchFn: Fetch, cfg: ReturnType<typeof readConfig>, tick: TickRecord): Promise<void> {
+  const line = tickLine(tick);
+  console.log(line);
+  if (!cfg.supabaseUrl || !cfg.supabaseKey) return;
+  const at = new Date(tick.fireTimeMs);
+  try {
+    await fetchFn(`${cfg.supabaseUrl}/rest/v1/cron_run_logs`, {
+      method: "POST",
+      headers: {
+        apikey: cfg.supabaseKey,
+        Authorization: `Bearer ${cfg.supabaseKey}`,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal",
+      },
+      body: JSON.stringify({
+        job_type: "ingest_dispatcher_tick",
+        status: "success",
+        started_at: at.toISOString(),
+        completed_at: new Date().toISOString(),
+        error_message: line.slice(0, 1000),
+        metadata: {
+          minute: at.getUTCMinutes(),
+          hour: at.getUTCHours(),
+          due: tick.due.map((f) => `${f.workflow}@${f.minute} ${f.hour}`),
+          decisions: tick.decisions,
+          dispatched: tick.decisions.filter((d) => d.action === "dispatch").length,
+        },
+      }),
+    });
+  } catch {
+    /* the record is not allowed to fail the tick */
+  }
+}
+
+/**
  * The last few runs' own records, newest first. Empty when the database is not configured or cannot be read: the
  * recovery check then does nothing, which is the safe direction - a fire is not added on a guess.
  */
@@ -382,14 +443,18 @@ export default {
     // The tick's own scheduled minute, not Date.now(): a late tick still belongs to the fire it was for.
     const fireTimeMs = Number.isFinite(event?.scheduledTime) ? event.scheduledTime : Date.now();
     const due = firesAt(fireTimeMs);
-    if (due.length === 0) return;
+    const decisions: Array<{ workflow: Workflow; action: string; reason?: string }> = [];
     for (const fire of due) {
-      await runFire(fetch, cfg, fire, fireTimeMs);
+      const decision = await runFire(fetch, cfg, fire, fireTimeMs);
+      decisions.push({ workflow: fire.workflow, action: decision.action, reason: decision.reason });
     }
     // After the declared fire, and only on a fire tick: one recovery at most every two hours.
     if (due.some((f) => f.workflow === "ingest.yml")) {
       await recoverUnfinishedSlice(fetch, cfg, fireTimeMs);
     }
+    // Every tick leaves a row, including the one that matched no declared fire: that is the tick whose silence hid
+    // the missing source-health fire.
+    await recordTick(fetch, cfg, { fireTimeMs, due, decisions });
   },
 
   // No HTTP surface: the only write this worker makes is a workflow dispatch.

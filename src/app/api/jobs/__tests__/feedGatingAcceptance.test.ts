@@ -503,7 +503,9 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
     // because jobs_public cannot express a company constraint at all. Either way it never broadens the set.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     const { status, body } = await ROUTES[route]("free", { includeCompany: "Acmeqxid Corp" });
-    if (COMPANY_FILTER_REQUIRES_PRO) {
+    // The feed route answers a signed-in reader 503 before either rule (30 Dec 2026): without the key it cannot tell a
+    // Free reader from a paying one.
+    if (COMPANY_FILTER_REQUIRES_PRO && route === "search") {
       expect(status).toBe(200);
       expect(body.jobs).toEqual([]);
     } else {

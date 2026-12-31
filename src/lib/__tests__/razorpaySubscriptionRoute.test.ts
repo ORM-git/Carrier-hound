@@ -31,7 +31,7 @@ const validPlanResponse = {
 function createMockSupabase(
   initialSub?: any,
   // raceOrder: the row another server instance inserted first; it appears when this insert gets 23505
-  opts: { orders?: any[]; insertConflict?: boolean; failOrderUpdate?: boolean; raceOrder?: any; concurrentPaid?: boolean; offer?: any } = {}
+  opts: { orders?: any[]; insertConflict?: boolean; failOrderUpdate?: boolean; raceOrder?: any; concurrentPaid?: boolean; offer?: any; offerReadFails?: boolean } = {}
 ) {
   const rpcCalls: any[] = [];
   let sub = initialSub ? { ...initialSub } : null;
@@ -53,6 +53,8 @@ function createMockSupabase(
       let filterUserId: string | null = null;
       let filterStatus: string | null = null;
       let filterPlanCode: string | null = null;
+      let filterOfferId: string | null = null;
+      let filterStatuses: string[] | null = null;
 
       const chain: any = {
         select: () => chain,
@@ -62,7 +64,24 @@ function createMockSupabase(
           if (col === "user_id") filterUserId = val;
           if (col === "status") filterStatus = val;
           if (col === "plan_code") filterPlanCode = val;
+          if (col === "offer_id") filterOfferId = val;
           return chain;
+        },
+        in: (_col: string, vals: string[]) => {
+          filterStatuses = vals;
+          return chain;
+        },
+        // The offer lookup awaits a list instead of asking for one row.
+        then: (resolve: any, reject: any) => {
+          const rows = orders.filter(
+            (o) =>
+              o.user_id === filterUserId &&
+              o.plan_code === filterPlanCode &&
+              o.offer_id === filterOfferId &&
+              (filterStatuses || []).includes(o.status)
+          );
+          const answer = opts.offerReadFails ? { data: null, error: { message: "read failed" } } : { data: rows, error: null };
+          return Promise.resolve(answer).then(resolve, reject);
         },
         maybeSingle: async () => {
           if (table === "subscriptions") {
@@ -1406,6 +1425,48 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     expect(orders[0].metadata.consent.recurring_paise).toBe(47900);
   });
 
+  const wheelBody = { planCode: "monthly", consent: { ...validConsent, recurring_paise: 47900 }, offerId: OFFER_ID };
+  const mandatesCreated = () => fetchSpy.mock.calls.filter((c: any) => String(c[0]).endsWith("/subscriptions")).length;
+
+  it("links the order to the offer it spends, and a full-price order to none", async () => {
+    const db = createMockSupabase(undefined, { offer: offerRow(40) });
+    expect((await call(db, wheelBody)).status).toBe(200);
+    expect(db._getOrders()[0].offer_id).toBe(OFFER_ID);
+
+    const full = createMockSupabase();
+    expect((await call(full, { planCode: "monthly", consent: validConsent })).status).toBe(200);
+    expect("offer_id" in full._getOrders()[0]).toBe(false);
+  });
+
+  it("refuses a second purchase on an offer that already paid for one, before Razorpay is asked for a mandate", async () => {
+    const db = createMockSupabase(undefined, { offer: offerRow(40) });
+    expect((await call(db, wheelBody)).status).toBe(200);
+    db._getOrders()[0].status = "paid";
+
+    const again = await call(db, wheelBody);
+    expect(again.status).toBe(409);
+    expect((await again.json()).code).toBe("OFFER_USED");
+    expect(mandatesCreated()).toBe(1);
+    expect(db._getOrders()).toHaveLength(1);
+  });
+
+  it("refuses while a one-time order for the same offer is still open, before Razorpay is asked for a mandate", async () => {
+    const open = { id: "po_1", user_id: mockUser.id, plan_code: "monthly", offer_id: OFFER_ID, status: "created", provider: "razorpay", provider_order_id: "order_1", mode: "test", amount_paise: 47900 };
+    const db = createMockSupabase(undefined, { offer: offerRow(40), orders: [open] });
+    const res = await call(db, wheelBody);
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("OFFER_ORDER_PENDING");
+    expect(mandatesCreated()).toBe(0);
+  });
+
+  it("a failed offer read refuses the checkout instead of assuming the offer is unused", async () => {
+    const db = createMockSupabase(undefined, { offer: offerRow(40), offerReadFails: true });
+    const res = await call(db, wheelBody);
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("OFFER_UNAVAILABLE");
+    expect(mandatesCreated()).toBe(0);
+  });
+
   it("refuses instead of charging full price when the discounted plan is not configured", async () => {
     delete process.env.RAZORPAY_AUTORENEW_PLAN_MONTHLY_DISCOUNTED;
     const db = createMockSupabase(undefined, { offer: offerRow(40) });
@@ -1540,6 +1601,28 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     const orders = db._getOrders();
     expect(orders).toHaveLength(1);
     expect(orders[0].amount_paise).toBe(47900);
+  });
+
+  it("a wheel checkout never carries the gateway offer, and a full-price one still does", async () => {
+    process.env.RAZORPAY_AUTORENEW_OFFER_ID = "offer_probe_1";
+    const sent = () => {
+      const create = fetchSpy.mock.calls.filter((c: any) => String(c[0]).endsWith("/subscriptions")).pop();
+      return JSON.parse(create![1].body);
+    };
+
+    const wheel = await call(createMockSupabase(undefined, { offer: offerRow(40) }), {
+      planCode: "monthly",
+      consent: { ...validConsent, recurring_paise: 47900 },
+      offerId: OFFER_ID,
+    });
+    expect(wheel.status).toBe(200);
+    expect(sent().plan_id).toBe("plan_UIHIrbNguJI3pj");
+    expect("offer_id" in sent()).toBe(false);
+
+    const full = await call(createMockSupabase(), { planCode: "monthly", consent: validConsent });
+    expect(full.status).toBe(200);
+    expect(sent().plan_id).toBe("plan_monthly_rzp_499");
+    expect(sent().offer_id).toBe("offer_probe_1");
   });
 
   it("without an offer the full plan is used and the amount is recorded on the consent", async () => {

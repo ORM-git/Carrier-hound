@@ -220,9 +220,13 @@ export async function findOpenOfferOrder(
   return { ok: true, exists: Boolean(row), order: row ? (row as OpenOfferOrderRow) : null };
 }
 
-/** Reusable = still unpaid, same mode, same server-computed amount, has a provider order id. */
+/**
+ * Reusable = still unpaid, same mode, same server-computed amount, has a provider order id. A subscription's row is
+ * never reusable here: its id is a `sub_` mandate, which the one-time payment sheet cannot open.
+ */
 export function reusableOfferOrder(order: OpenOfferOrderRow | null, amountPaise: number, mode: string): OpenOfferOrderRow | null {
   if (!order || order.status !== "created" || !order.provider_order_id) return null;
+  if (order.provider_order_id.startsWith("sub_")) return null;
   if (order.amount_paise !== amountPaise || order.mode !== mode) return null;
   return order;
 }

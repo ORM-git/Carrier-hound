@@ -101,7 +101,14 @@ describe("owner-gated rows and staged proposals", () => {
     expect(doc).toMatch(/## Rows 63 \/ 64 — no proposal here/);
     expect(doc).toContain("#980");
     expect(doc).not.toMatch(/ALTER TABLE|CREATE INDEX|ADD COLUMN search_tsv/);
-    const onMain = ["20261106k_autocomplete_pg_trgm.sql"]; // autocomplete trigram index, predates this bundle
+    // Named exceptions, each with its reason. The cell's job is that rows 63/64 added no full-text migration - not that
+    // the word "trigram" never appears in a filename.
+    const onMain = [
+      "20261106k_autocomplete_pg_trgm.sql", // autocomplete trigram index, predates this bundle
+      // The feed pool's location trigram index (30 Dec 2026): a GIN on public.job_pool(location) for the no-city arm of
+      // the place filter. Unrelated to rows 63/64 - it does not touch jobs.search_vector and adds no column to jobs.
+      "20261230h_job_pool_location_trgm.sql",
+    ];
     for (const dir of ["supabase/migrations", "docs/proposed/executable"])
       expect(readdirSync(join(root, dir)).filter((f) => /fts|trgm|tsv|lexical|row6[34]/i.test(f) && !onMain.includes(f))).toEqual([]);
   });

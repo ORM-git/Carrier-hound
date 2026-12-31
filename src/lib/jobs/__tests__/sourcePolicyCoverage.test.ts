@@ -67,8 +67,9 @@ describe("the recommended route's feedSource() reads are filtered", () => {
   const reads = Array.from(src.matchAll(/feedSource\(\)/g));
 
   it("every read that goes through feedSource() applies the source policy", () => {
-    // 4, and each one is a page read: the deadline fallback, the by-id refill, the cheap plan and its sibling.
-    expect(reads.length).toBe(4);
+    // 5, and each one is a page read: the deadline fallback, the by-id refill, the cheap plan and its sibling, and the
+    // pool city rows (the guest city read that fetches its 100-id batches back from `jobs`, 30 Dec 2026).
+    expect(reads.length).toBe(5);
     for (const m of reads) {
       const tail = src.slice(m.index!, m.index! + 1200);
       const stmt = tail.slice(0, tail.search(/;\s*\n/) + 1 || tail.length);

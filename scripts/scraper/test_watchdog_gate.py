@@ -639,3 +639,128 @@ class TestFailureResetsFreshness(unittest.TestCase):
         skip, reason, cohorts = self._admit(runs, jobs)
         self.assertFalse(skip, reason)
         self.assertEqual(cohorts, ["non-workday"])
+
+
+class _Resp:
+    """The two attributes fetch_workflow_runs_and_jobs reads from a urlopen response."""
+
+    def __init__(self, payload: bytes):
+        self.status = 200
+        self._payload = payload
+
+    def read(self) -> bytes:
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class TestDecisionWindow(unittest.TestCase):
+    """Run 52856097735, 30 Dec 2026: one transient 502 on a five-day-old run killed an entire fire.
+
+    The gate fetched jobs for every run in a thirty-run sweep, so any single bad response anywhere in that sweep
+    failed the fire closed. The decision only ever reads the latest success inside the freshness threshold and the
+    latest attempt inside the attempt cooldown, so a run older than both together cannot change it and is no longer
+    asked about. Inside the window nothing is softened: a fetch that fails there still raises.
+    """
+
+    NOW = datetime(2026, 12, 30, 22, 49, 0, tzinfo=timezone.utc)
+    OLD_RUN = 51772928861  # created 25 Dec, five days before the fire that died on it
+
+    def _run(self, run_id: int, minutes_ago: int) -> dict:
+        stamp = (self.NOW - timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+        return {
+            "id": run_id,
+            "head_branch": "main",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": stamp,
+            "updated_at": stamp,
+        }
+
+    def _jobs(self, conclusion: str = "success") -> dict:
+        return {
+            "jobs": [
+                {
+                    "name": "Python ingestion [non-workday] (write-production-expire)",
+                    "status": "completed",
+                    "conclusion": conclusion,
+                    "steps": [{"name": "Run ingestion", "conclusion": conclusion}],
+                }
+            ]
+        }
+
+    def _urlopen(self, runs, fail_ids=(), calls=None):
+        def _open(req, timeout=0):
+            url = getattr(req, "full_url", str(req))
+            if calls is not None:
+                calls.append(url)
+            if "/actions/workflows/" in url:
+                return _Resp(json.dumps({"total_count": len(runs), "workflow_runs": runs}).encode())
+            for rid in fail_ids:
+                if f"/runs/{rid}/jobs" in url:
+                    raise urllib.error.HTTPError(url, 502, "Bad Gateway", {}, None)
+            return _Resp(json.dumps(self._jobs()).encode())
+
+        return _open
+
+    def test_a_502_on_a_five_day_old_run_does_not_deny_the_fire(self):
+        # The incident. #51772928861 was five days old when its jobs fetch answered 502 and killed run 52856097735.
+        runs = [self._run(52856097735, 2), self._run(self.OLD_RUN, 5 * 24 * 60)]
+        with patch("urllib.request.urlopen", self._urlopen(runs, fail_ids={self.OLD_RUN})):
+            fetched_runs, jobs, bootstrap = fetch_workflow_runs_and_jobs(
+                "ORM-git/Carrier-hound", "token", now=self.NOW
+            )
+        self.assertFalse(bootstrap)
+        self.assertNotIn(self.OLD_RUN, jobs)
+        self.assertIn(52856097735, jobs)
+
+    def test_a_run_outside_the_window_is_never_fetched(self):
+        runs = [self._run(self.OLD_RUN, 5 * 24 * 60)]
+        calls: list = []
+        with patch("urllib.request.urlopen", self._urlopen(runs, calls=calls)):
+            fetch_workflow_runs_and_jobs("ORM-git/Carrier-hound", "token", now=self.NOW)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("/actions/workflows/", calls[0])
+        self.assertNotIn(f"/runs/{self.OLD_RUN}/jobs", " ".join(calls))
+
+    def test_a_502_inside_the_window_still_fails_closed(self):
+        # No softening inside the window: whether the failing run is the newest or an older one, the fire fails
+        # closed exactly as it did before the window existed.
+        newest, older = 52856097735, 52850000000
+        for failing, label in ((newest, "newest"), (older, "older")):
+            runs = [self._run(newest, 2), self._run(older, 300)]
+            with patch("urllib.request.urlopen", self._urlopen(runs, fail_ids={failing})):
+                with self.assertRaises(GateVerificationError) as ctx:
+                    fetch_workflow_runs_and_jobs("ORM-git/Carrier-hound", "token", now=self.NOW)
+            self.assertIn(f"Failed to fetch jobs for run #{failing}", str(ctx.exception), label)
+
+    def test_a_verified_success_inside_the_threshold_still_refuses_a_catch_up(self):
+        runs = [self._run(52856097735, 200)]
+        with patch("urllib.request.urlopen", self._urlopen(runs)):
+            fetched_runs, jobs, _ = fetch_workflow_runs_and_jobs("ORM-git/Carrier-hound", "token", now=self.NOW)
+        should_skip, reason, cohorts = evaluate_watchdog_admission(
+            is_watchdog=True,
+            runs=fetched_runs,
+            jobs_by_run_id=jobs,
+            target_cohort="non-workday",
+            current_time=self.NOW,
+        )
+        self.assertTrue(should_skip, reason)
+        self.assertEqual(cohorts, [])
+        self.assertIn("succeeded 200m ago", reason)
+
+    def test_a_verified_newest_run_with_an_older_failed_fetch_fails_closed(self):
+        # The case that keeps the window from widening the decision: the newest run verified a success 200 minutes
+        # ago, and a run 300 minutes old inside the window cannot be fetched. If that run were treated as "no
+        # evidence" the cohort would read as fresh and a second run could start straight after one that may have
+        # succeeded. It raises instead, so the fire never reaches the decision.
+        newest, older = 52856097735, 52850000000
+        runs = [self._run(newest, 200), self._run(older, 300)]
+        with patch("urllib.request.urlopen", self._urlopen(runs, fail_ids={older})):
+            with self.assertRaises(GateVerificationError) as ctx:
+                fetch_workflow_runs_and_jobs("ORM-git/Carrier-hound", "token", now=self.NOW)
+        self.assertIn(f"Failed to fetch jobs for run #{older}", str(ctx.exception))

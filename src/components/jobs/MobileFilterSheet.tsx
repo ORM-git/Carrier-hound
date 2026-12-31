@@ -198,6 +198,7 @@ export default function MobileFilterSheet({
       salaryMin: "",
       sourceType: "",
       company: "",
+      clearedAll: true,
       sort: filters.sort,
     });
   };

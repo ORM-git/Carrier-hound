@@ -466,7 +466,9 @@ export async function POST(req: Request) {
 
     const responsePayload = {
       jobs: topRanked,
+      // This counts rows the scorer evaluated, not the number of results returned.
       totalScored: usingStored ? dedupedScoredJobs.length : 0,
+      jobsReturned: topRanked.length,
       totalCorpus,
       isPro: true,
     };

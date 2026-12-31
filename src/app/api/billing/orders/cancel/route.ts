@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+import { getRazorpayKeyMode } from "@/lib/billing/mode";
+import { closeUnpaidMandate } from "@/lib/billing/pendingMandate";
 import { createLogger } from "@/lib/observability/logger";
 
 /**
@@ -26,6 +28,9 @@ import { createLogger } from "@/lib/observability/logger";
 export const runtime = "edge";
 
 const log = createLogger({ context: { route: "/api/billing/orders/cancel" } });
+
+/** The row id is a uuid. Any other text makes the database refuse the statement, which is not a failed cancel. */
+const ROW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Every answer here is private to one reader and changes state: never stored, at the edge or in the browser. */
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -66,6 +71,60 @@ export async function POST(request: Request) {
   const user = userData?.user;
   if (userError || !user?.id) {
     return json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, 401);
+  }
+
+  if (orderId && !ROW_ID.test(orderId)) {
+    // No row can carry this id, so nothing is closed by it: the same answer as an id that is not this reader's. Without
+    // this the pre-read sends the text to Postgres, 22P02 comes back as a lookup error and the reader gets a blind 503
+    // for an id that could never have matched anything (#4336's finding, carried here because this branch reads first).
+    return json({ error: "That order is already closed.", code: "NOTHING_TO_CANCEL" }, 404);
+  }
+
+  // Read the row BEFORE closing it (30 Dec 2026). A subscription checkout's row carries a Razorpay mandate
+  // (`provider_order_id` = `sub_...`), and the mandate - not our row - is what can be charged. Closing the row first is
+  // how a cancelled subscription checkout left a payable mandate behind: the reader could cancel, start again, and end
+  // up with two mandates that could both be charged, while this table said one of them was closed.
+  let lookup = supabaseAdmin
+    .from("payment_orders")
+    .select("id, provider, provider_order_id, status, mode");
+  lookup = orderId ? lookup.eq("id", orderId) : lookup.eq("provider_order_id", providerOrderId);
+  const { data: existing, error: lookupError } = await lookup.eq("user_id", user.id).maybeSingle();
+  if (lookupError) {
+    log.error("order cancel: lookup failed", { error: String((lookupError as any)?.message || lookupError) });
+    return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+  }
+
+  /** A Razorpay subscription id is the mandate; anything else on this table is a one-time order. */
+  const isMandate = (providerOrderId: string | null | undefined) =>
+    typeof providerOrderId === "string" && providerOrderId.startsWith("sub_");
+
+  if (!existing || existing.status !== "created") {
+    // A row that already closed closes nothing, and its mandate is left alone (30 Dec 2026). Closing asks Razorpay first
+    // now, so no closed row leaves a payable mandate behind, and a mandate behind one can be a subscription that was
+    // paid for: a second press must not end it.
+    return json({ error: "That order is already closed.", code: "NOTHING_TO_CANCEL" }, 404);
+  }
+
+  if (isMandate(existing.provider_order_id)) {
+    const mandateId = String(existing.provider_order_id);
+    // The same order as the route that creates the mandate: with only the public name set, the other one reads nothing.
+    const keyId = getRuntimeEnv("NEXT_PUBLIC_RAZORPAY_KEY_ID", env) || getRuntimeEnv("RAZORPAY_KEY_ID", env);
+    const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", env);
+    // A key of the other mode does not know this mandate, so its answer proves nothing.
+    const outcome =
+      keyId && keySecret && getRazorpayKeyMode(keyId) === (existing.mode ?? "test")
+        ? await closeUnpaidMandate(mandateId, { keyId, keySecret, fetchFn: (deps as any).fetchFn || fetch })
+        : "unconfirmed";
+    if (outcome === "authorised") {
+      // A paid mandate whose webhook has not landed yet looks just like an abandoned one in our table. Ending it here
+      // would take away the subscription the reader paid for.
+      return json({ error: "That checkout was paid or approved. Refresh to see your plan.", code: "ALREADY_AUTHORISED" }, 409);
+    }
+    if (outcome === "unconfirmed") {
+      // Closing our row here is what orphans the mandate, so the row stays and the reader can try again.
+      log.error("order cancel: Razorpay did not confirm that the mandate ended", { providerOrderId: mandateId });
+      return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+    }
   }
 
   let retire = supabaseAdmin

@@ -8,7 +8,9 @@
  * Run: npx tsx scripts/test-order-sweep.ts
  */
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
+import { execFileSync } from "child_process";
 import {
   decideSweep,
   formatSweepLine,
@@ -195,6 +197,60 @@ check("unknown provider status: skipped", decideSweep(candidate(), untouched({ s
     webhookRoute.indexOf("reopenExpiredOrderForCapture(") > 0 &&
       webhookRoute.indexOf("reopenExpiredOrderForCapture(") < webhookRoute.indexOf('rpc("fulfil_payment_order"')
   );
+}
+
+// 18. An auto-renew checkout is a subscription at the provider, not an order (30 Dec 2026). Every `sub_` row used to be
+// asked for at /v1/orders, answered "no such order", and was skipped for ever.
+{
+  const mandate = candidate({ providerOrderId: "sub_U1abandoned" });
+  const says = (p: Partial<ProviderOrderFacts> = {}): ProviderOrderFacts => ({ ok: true, id: "sub_U1abandoned", status: "expired", paymentsCount: 0, ...p });
+  const reason = (p: Partial<ProviderOrderFacts>) => decideSweep(mandate, says(p)).reason;
+  check("a mandate the provider ended, never charged: expires", decideSweep(mandate, says()).decision === "EXPIRE" && reason({}) === "OK_MANDATE_ENDED_UNPAID");
+  check("a cancelled mandate, never charged: expires", reason({ status: "cancelled" }) === "OK_MANDATE_ENDED_UNPAID");
+  check("a mandate that can still be paid is left alone", reason({ status: "created" }) === "MANDATE_STILL_PAYABLE");
+  check("an authorised mandate is left alone", reason({ status: "authenticated" }) === "MANDATE_AUTHORISED" && reason({ status: "active" }) === "MANDATE_AUTHORISED");
+  check("a mandate that was charged is left alone, ended or not", reason({ paymentsCount: 1 }) === "PROVIDER_PAID" && reason({ status: "active", paymentsCount: 1 }) === "PROVIDER_PAID");
+  check("no paid_count is not zero charges", reason({ paymentsCount: null }) === "PROVIDER_ERROR");
+  check("another mandate's answer is not proof", reason({ id: "sub_OTHER" }) === "ID_MISMATCH");
+  check("a mandate state we do not know is not proof", reason({ status: "halted" }) === "STATUS_UNKNOWN");
+}
+
+// 19. The script itself, run whole with a stand-in network: which address it asks, and what it writes.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sweep-"));
+  const stub = path.join(dir, "network.cjs");
+  fs.writeFileSync(
+    stub,
+    `const old = new Date(Date.now() - 48 * 3600000).toISOString();
+     const row = (id, ref) => ({ id, provider_order_id: ref, amount_paise: 47900, currency: "INR", created_at: old, mode: "live" });
+     const subs = { sub_dead: { status: "expired", paid_count: 0 }, sub_open: { status: "created", paid_count: 0 }, sub_paid: { status: "active", paid_count: 1 } };
+     globalThis.fetch = async (input, init) => {
+       const u = new URL(String(input)); const method = (init && init.method) || "GET";
+       console.log("NET " + method + " " + u.pathname + (method === "PATCH" ? " " + u.searchParams.get("id") : ""));
+       const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
+       if (u.hostname === "api.razorpay.com") {
+         const id = u.pathname.split("/").pop();
+         return u.pathname.startsWith("/v1/subscriptions/") ? answer({ id, ...subs[id] }) : answer({ error: "no such order" }, 400);
+       }
+       if (method === "PATCH") return answer([{ id: "x" }]);
+       if (u.searchParams.get("select") === "id,status") return answer([{ id: "row-dead", status: "expired" }]);
+       return answer([row("row-dead", "sub_dead"), row("row-open", "sub_open"), row("row-paid", "sub_paid")]);
+     };`
+  );
+  const out = execFileSync(
+    process.execPath,
+    ["--require", stub, "--import", "tsx", path.join(__dirname, "sweep-abandoned-payment-orders.ts"), "--window-hours", "24", "--mode", "live", "--apply"],
+    {
+      encoding: "utf8",
+      cwd: path.join(__dirname, ".."),
+      env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: "https://db.invalid", SUPABASE_SERVICE_ROLE_KEY: "k", RAZORPAY_KEY_ID: "rzp_live_x", RAZORPAY_KEY_SECRET: "s" },
+    }
+  );
+  fs.rmSync(dir, { recursive: true, force: true });
+  check("the script asks for a mandate at /v1/subscriptions, never at /v1/orders", out.includes("NET GET /v1/subscriptions/sub_dead") && !out.includes("/v1/orders/"));
+  const writes = out.split("\n").filter((l) => l.startsWith("NET PATCH"));
+  check("the script retires the dead mandate's row and no other", writes.length === 1 && writes[0].endsWith("eq.row-dead"));
+  check("the script only reads from the provider", !/NET (POST|PATCH|DELETE) \/v1\/(subscriptions|orders)/.test(out));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

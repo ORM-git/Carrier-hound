@@ -3255,6 +3255,20 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // first cell of deadlineFallbackCursorAdvances.test.ts (page 2 is exactly job-029, job-030, disjoint from page 1).
       // Two cells, two facts.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      // The cell owns its rows (31 Dec 2026). It set no corpus of its own, so in a full-file run it inherited `[]` from
+      // the cell above it and in an isolated run it had nothing at all - which is why the same cell failed in both. And
+      // a generated corpus would not have saved it: `generateTestCorpus` dates its rows a few days back, which is ABOVE
+      // the anchor this cell signs (2026-12-01), so the fallback's keyset below the anchor could serve nothing from it
+      // either. The deadline path then composed a zero-row answer and the route answered 503 `deadline-empty` - the
+      // honest answer to "a fallback that found nothing", asserted against as if it were a broken route.
+      const belowAnchor = generateTestCorpus(8);
+      belowAnchor.forEach((j: any, i: number) => {
+        const at = new Date(Date.parse("2026-11-20T00:00:00.000Z") - i * 3600000).toISOString();
+        j.posted_at = at;
+        j.created_at = at;
+      });
+      state.tables.jobs = belowAnchor;
+      state.tables.jobs_public = belowAnchor;
       // The cursor is signed now (owner, 15 Dec), so a hand-built one is not a cursor at all: it reads as "no cursor".
       // This mints a real one, then checks the two behaviours the rule needs - a signed cursor comes back unchanged, and
       // an unsigned one is not echoed as if it had been honoured.

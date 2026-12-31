@@ -39,6 +39,7 @@ describe("jobs page saved preselection", () => {
     expect(src).toMatch(/handleResetFilters = \(\) => \{\s*resetSessionFilters\(\)/);
     expect(src).toMatch(/resetSessionFilters = \(\) => \{\s*setDismissedSaved\(\[\]\)/);
     expect(src).toMatch(/handleClearSavedPriorities = \(\) => \{\s*resetSessionFilters\(\);\s*dismissSaved\(SAVED_CONTROL_KEYS\)/);
-    expect(src).toMatch(/handleApplyAllFilters[\s\S]{0,120}dismissSaved\(SAVED_CONTROL_KEYS\)/);
+    // An Apply dismisses what the reader changed, not all four (row 559). sheetApplyKeepsSavedFilters.test.tsx holds it.
+    expect(src).not.toMatch(/handleApplyAllFilters[\s\S]{0,900}dismissSaved\(SAVED_CONTROL_KEYS\)/);
   });
 });

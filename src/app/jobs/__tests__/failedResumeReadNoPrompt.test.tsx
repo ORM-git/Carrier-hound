@@ -75,6 +75,14 @@ describe("a reader whose resume read failed is not told to upload one", () => {
     expect(document.body.textContent).not.toMatch(PROMPT);
   });
 
+  it("and a reader with no resume gets their own state when the first read hangs and the second answers (row 504)", async () => {
+    let reads = 0;
+    tables.onboarding_resume_uploads = () => (reads++ === 0 ? new Promise(() => {}) : NONE());
+    await open();
+    expect(screen.queryAllByTestId("card-score-preview")).toHaveLength(0);
+    await waitFor(() => expect(screen.getAllByTestId("card-score-preview").length).toBeGreaterThan(0), { timeout: 6000 });
+  }, 15000);
+
   it("when loading the page's context breaks after the resume was found", async () => {
     tables.onboarding_resume_uploads = async () => ({ data: { storage_path: "fx/r.pdf" }, error: null });
     tables.onboarding_resume_profiles = async () => ({ data: { parse_status: "parsed", source_storage_path: "fx/r.pdf" }, error: null });

@@ -2221,6 +2221,44 @@ function detectCategoryInner(title: string = '', tags: string[] = []): string {
       if (pattern.test(germanTitle)) return category;
     }
   }
+  // 30 Dec 2026: French titles, the same shape as the German fallback and for the same reason - the largest
+  // non-English groups in `other` are French after German (4,418 rows carrying an H/F marker, 4,823 carrying a French
+  // role word). A 200-row French sample keyed by id and hand-read before this rule existed judged 174 of them
+  // placeable in a category the frozen list already has (engineering 49, construction-trades 30, sales 23).
+  //
+  // The trigger is the marker, not the role word. `commercial`, `assistant`, `consultant` and `charge` are ordinary
+  // English job titles - "Salesforce Lead Consultant", "Assistant Manager", "Senior Consultant" sit in `other` today -
+  // and a rule that fired on those words alone would move English rows into French buckets while a German-signal
+  // control reported zero wrongly moved, because that control never sees them. So: the marker, or a role word with no
+  // English reading. `chargé` only as the phrases `chargé de` / `chargé d'`, never the bare word.
+  //
+  // Runs last, beside the German fallback, so an English discipline branch that already answers the title keeps it.
+  const frenchMarker = /\bh\s*\/\s*f\b|\bf\s*\/\s*h\b|\(\s*h\s*\/\s*f\s*\)|\(\s*f\s*\/\s*h\s*\)/i.test(titleOnly);
+  const frenchTitle = titleOnly.toLowerCase();
+  const FRENCH_ROLE_RULES: Array<[RegExp, string]> = [
+    [/contrôleur qualité|controleur qualite|contrôle qualité|controle qualite|testeur|ingénieur qualité|ingenieur qualite|vérification & validation|verification & validation|ivvq/i, 'qa-testing'],
+    [/infirmier|aide-soignant|assistant de vie|assistante de vie|assistants de vie|auxiliaire de vie|aide aux personnes âgées|aide aux personnes âgés|audioprothésiste|secrétaire médical|secretaire medical|pharmacien|kinésithérapeute|kinesitherapeute|électrophysiologie|electrophysiologie/i, 'healthcare'],
+    [/référent ia|referent ia|intelligence artificielle/i, 'ai'],
+    [/responsable projet|chef de projet|responsable de projet/i, 'program-management'],
+    [/commercial|technico|vendeur|conseiller de vente|conseiller commercial|chargé de clientèle|charge de clientele|chargé de développement|charge de developpement|promoteur des ventes|administration des ventes/i, 'sales'],
+    [/logistique|logisticien|acheteur|cariste|magasinier|approvisionneur|approvisionnement|planificateur|préparateur de commandes|preparateur de commandes|chauffeur|pilote de performance|gestionnaire des demandes/i, 'logistics'],
+    [/ressources humaines|responsable rh|chargé de recrutement|charge de recrutement|responsable recrutement|gestionnaire rh/i, 'hr'],
+    [/cuisinier|second de cuisine|serveur|réceptionniste|receptionniste|femme de chambre|gouvernant|équipier|equipier|extra |responsable de salle|préposé|prepose|front office|hôtelière|hoteliere|capitaine service|agent de réservation|plongeur|barman/i, 'hospitality'],
+    [/chargé d'affaires travaux|charge d'affaires travaux|chargé d'affaires sav|charge d'affaires sav|conducteur de travaux|chargé de maintenance|charge de maintenance|agent polyvalent|technicien|installateur|monteur|électricien|electricien|soudeur|étancheur|etancheur|ravaleur|plombier|mécanicien|mecanicien|câbleur|cableur|chaudronnier|menuisier/i, 'construction-trades'],
+    [/ingénieur|ingenieur|développeur|developpeur|dessinateur|architecte|concepteur|automaticien|informaticien|tech lead|bureau d'études|bureau d'etudes|chargé d'affaires|charge d'affaires|responsable d'exploitation|responsable qos|expert microsoft|spécialiste installation|specialiste installation|jumeaux numériques|jumeaux numeriques/i, 'engineering'],
+    [/comptable|contrôleur de gestion|controleur de gestion|cost contrôleur|cost controleur|économe|econome|gestionnaire des tiers|internal control/i, 'finance'],
+    [/merchandising|communication|marketing|relations presse|graphiste/i, 'marketing'],
+    [/support applicatif|relation clients|service client|support technique/i, 'customer-support'],
+    [/surveillant|formateur|enseignant/i, 'education'],
+    [/juriste|conformité|conformite|droit des affaires/i, 'legal'],
+    [/infrastructure|systèmes et réseaux|systemes et reseaux|admin système|admin systeme/i, 'devops'],
+    [/styliste|designer graphique/i, 'design'],
+  ];
+  if (frenchMarker) {
+    for (const [pattern, category] of FRENCH_ROLE_RULES) {
+      if (pattern.test(frenchTitle)) return category;
+    }
+  }
   // Neutral fallback: unmatched titles are 'other', never 'engineering'.
   return 'other';
 }
