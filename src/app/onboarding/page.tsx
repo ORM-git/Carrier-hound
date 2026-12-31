@@ -12,6 +12,7 @@ import {
   getUserPreferences,
   saveUserPreferences,
   signOutUser,
+  writePrefsCache,
 } from "@/lib/auth/session";
 import { UserPreferences } from "@/lib/auth/types";
 import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
@@ -404,7 +405,7 @@ function OnboardingPageInner() {
 
       if (serverPreferences) {
         // Cache the server's validated copy, not a local rebuild, so cache and DB agree.
-        localStorage.setItem("careermonke_preferences", JSON.stringify(serverPreferences));
+        writePrefsCache(serverPreferences, userId);
         window.dispatchEvent(new Event("careermonke_preferences_updated"));
       } else {
         // Fallback (network failure only): client-side session save. saveUserPreferences

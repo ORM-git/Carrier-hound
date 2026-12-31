@@ -292,8 +292,8 @@ async function runMobileOnboardingSuite() {
   await test("Local-only old user: localStorage key careermonke_preferences is refreshed and event dispatched", () => {
     const code = fs.readFileSync(path.resolve(__dirname, "../src/app/onboarding/page.tsx"), "utf-8");
     assert.ok(
-      code.includes('localStorage.setItem("careermonke_preferences"'),
-      "Must update careermonke_preferences in localStorage"
+      code.includes("writePrefsCache(serverPreferences, userId)"),
+      "Must update careermonke_preferences in localStorage, with the account id beside it"
     );
     assert.ok(
       code.includes('window.dispatchEvent(new Event("careermonke_preferences_updated"))'),
@@ -326,7 +326,7 @@ async function runMobileOnboardingSuite() {
   await test("Successful save caches the API's validated preferences, not a local rebuild", () => {
     const code = fs.readFileSync(path.resolve(__dirname, "../src/app/onboarding/page.tsx"), "utf-8");
     assert.ok(
-      code.includes('localStorage.setItem("careermonke_preferences", JSON.stringify(serverPreferences))'),
+      code.includes("writePrefsCache(serverPreferences, userId)"),
       "Must cache the preferences returned by /api/onboarding"
     );
   });

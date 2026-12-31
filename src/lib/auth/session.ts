@@ -302,11 +302,15 @@ function mapBasePreferenceRow(data: any): UserPreferences {
  * Write the browser copy of a reader's preferences, tagged with the account it belongs to.
  *
  * The copy is a cache of the row, and the tag is what makes reading it back safe: the feed sends these values to the
- * server to rank against, so serving another account's copy would rank a reader against someone else's roles.
+ * server to rank against, so serving another account's copy would rank a reader against someone else's roles. This is
+ * the only writer of the copy, setup included: a write past it left the previous account's tag on the new answers.
  */
-function writePrefsCache(prefs: UserPreferences, userId?: string | null): void {
+export function writePrefsCache(prefs: UserPreferences, userId?: string | null): void {
   if (typeof window === "undefined") return;
   try {
+    // The old tag goes first (31 Dec 2026): if a write below is refused, or there is no account to name, the copy is
+    // left with no tag and no account gets it, instead of standing under the account that was here before.
+    localStorage.removeItem(PREFS_OWNER_KEY);
     localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
     if (userId) localStorage.setItem(PREFS_OWNER_KEY, userId);
   } catch {
@@ -1080,7 +1084,7 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
 
   // Cache only after the DB accepted the write, so the local cache never runs ahead of the DB.
   if (typeof window !== "undefined") {
-    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(updatedPrefs));
+    writePrefsCache(updatedPrefs, userId);
     window.dispatchEvent(new Event("careermonke_preferences_updated"));
   }
 
