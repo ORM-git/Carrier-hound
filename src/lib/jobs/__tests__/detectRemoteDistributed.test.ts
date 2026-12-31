@@ -44,6 +44,20 @@ describe('detectRemote, distributed wording', () => {
     expect(detectRemote('Engineer')).toBe(false);
   });
 
+  it('does not read a refusal, remote sensing or a remotely operated vehicle as remote (31 Dec 2026)', () => {
+    expect(detectRemote('Software Engineer', 'Bangalore (No remote)')).toBe(false);
+    expect(detectRemote('Engineer, not remote', 'Delhi')).toBe(false);
+    expect(detectRemote('Engineer', 'Pune, non-remote')).toBe(false);
+    expect(detectRemote('Remote Sensing Scientist', 'Pune, India')).toBe(false);
+    expect(detectRemote('Remotely Operated Vehicle Technician', 'Houston')).toBe(false);
+  });
+
+  it('still reads remote when the same text also offers it', () => {
+    expect(detectRemote('Remote Sensing Scientist (Remote)')).toBe(true);
+    expect(detectRemote('Remote Sensing Scientist', 'Work from home')).toBe(true);
+    expect(detectRemote('Remotely Operated Vehicle Analyst', 'Remote - India')).toBe(true);
+  });
+
   it('still lets an explicit flag win', () => {
     expect(detectRemote('Engineer', 'Distributed Systems', true)).toBe(true);
     expect(detectRemote('Engineer', 'Remote', false)).toBe(false);

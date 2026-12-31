@@ -1354,7 +1354,11 @@ export function detectRemote(
   explicitFlag?: boolean
 ): boolean {
   if (typeof explicitFlag === 'boolean') return explicitFlag;
-  const combined = `${title} ${location}`.toLowerCase();
+  // Wording that uses the word without offering remote work: a refusal ("No remote", "Not remote"), the field of remote
+  // sensing, and remotely operated vehicles. Dropped first, so a second, real "remote" in the same text still counts.
+  const combined = `${title} ${location}`
+    .toLowerCase()
+    .replace(/\b(?:no|not|non)[\s-]+remote(?:ly)?\b|\bremote[\s-]+sensing\b|\bremotely[\s-]+operated\b/g, ' ');
   return (
     combined.includes('remote') || // also covers remote-first, remote first, remote (EU)
     combined.includes('work from home') ||
