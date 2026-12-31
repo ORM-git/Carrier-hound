@@ -27,16 +27,21 @@ const db = vi.hoisted(() => ({
   corpusPages: [] as any[][],
   /** True when a jobs read must come from `corpusPages` (and from nowhere else) instead of the ordinary fixture rows. */
   corpusMode: false,
+  /**
+   * Corpus reads that never answer, so the route's own read wall is the thing that ends the wait (31 Dec 2026). The
+   * stall is expressed here rather than with fake timers because the wall is a real race against a real clock.
+   */
+  stallNextCorpusReads: 0,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: cf.env }) }));
 
 function builder(result: () => { data: any; error: any }) {
-  // Every clause the route builds is recorded, so a test can assert the query the corpus page actually makes rather
-  // than only the rows it got back. `db.lastQuery` is the most recent builder; `db.queries` keeps them in order.
   const record = { ors: [] as string[], eqs: [] as Array<[string, any]>, orders: [] as string[], limit: 0 };
   db.queries.push(record);
   db.lastQuery = record;
+  // Every clause the route builds is recorded, so a test can assert the query the corpus page actually makes rather
+  // than only the rows it got back. `db.lastQuery` is the most recent builder; `db.queries` keeps them in order.
   const b: any = {
     select: () => b,
     or: (clause: string) => { record.ors.push(clause); return b; },
@@ -47,6 +52,22 @@ function builder(result: () => { data: any; error: any }) {
     limit: (n: number) => { record.limit = n; return b; },
     in: () => b,
     then: (resolve: any) => Promise.resolve(result()).then(resolve),
+  };
+  return b;
+}
+
+/** A builder whose read never settles: the shape a stalled database has to this route. */
+function stalledBuilder() {
+  const b: any = {
+    select: () => b,
+    or: () => b,
+    eq: () => b,
+    neq: () => b,
+    not: () => b,
+    order: () => b,
+    limit: () => b,
+    in: () => b,
+    then: () => new Promise<void>(() => {}),
   };
   return b;
 }
@@ -63,8 +84,16 @@ vi.mock("@/lib/ai/serviceHandler", async (importOriginal) => {
         // A queued corpus page wins over the ordinary job rows: the corpus tests hand the route one page per query so
         // that "what came back" and "what was asked for" can be asserted separately.
         if (db.corpusPages.length || db.corpusMode) {
-          const next = (db.corpusPages.shift() as any[]) || [];
-          return builder(() => ({ data: next, error: db.error }));
+          // A queued page answers first, so a test can let the first rung succeed and stall a later one.
+          if (db.corpusPages.length) {
+            const next = (db.corpusPages.shift() as any[]) || [];
+            return builder(() => ({ data: next, error: db.error }));
+          }
+          if (db.stallNextCorpusReads > 0) {
+            db.stallNextCorpusReads -= 1;
+            return stalledBuilder();
+          }
+          return builder(() => ({ data: [], error: db.error }));
         }
         return builder(() => ({ data: db.jobRows.length ? db.jobRows : db.idRows, error: db.error }));
       },
@@ -156,6 +185,7 @@ beforeEach(async () => {
   db.lastQuery = null;
   db.corpusPages = [];
   db.corpusMode = false;
+  db.stallNextCorpusReads = 0;
   const corpus = await import("@/lib/demo/demoCorpusPage");
   corpus._resetDemoCorpusPages();
   cf.env = undefined;
@@ -1076,6 +1106,39 @@ describe("the guest corpus pages", () => {
     expect(query.orders).toEqual(["posted_at", "id"]);
     // One row more than the page, so the route knows the rung has more below the anchor.
     expect(query.limit).toBe(31);
+  });
+
+  it("a rung read that outlives the page budget answers with the rows it already has, marked degraded", async () => {
+    // 31 Dec 2026, from the live events: 17.7s and 32.7s waits on /demo with no wall on this route at all.
+    cf.env = { DEMO_CORPUS_READ_BUDGET_MS: "300" };
+    const session = await mintGuest();
+    db.corpusMode = true;
+    // The first rung answers, the second never does: the wall has to end the wait, not the page.
+    db.corpusPages = [corpusRows(2)];
+    db.stallNextCorpusReads = 1;
+    const started = Date.now();
+    const res = await readCorpus(session.token);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs).toHaveLength(2);
+    expect(body.degraded).toBe("read-timeout");
+    // The walk stopped short rather than ended, so the cursor is the position it stopped at and the list can go on.
+    expect(body.hasMore).toBe(true);
+    expect(typeof body.nextCursor).toBe("string");
+  });
+
+  it("a page that is cut before it has a single row is a retryable refusal, never an empty list", async () => {
+    cf.env = { DEMO_CORPUS_READ_BUDGET_MS: "300" };
+    const session = await mintGuest();
+    db.corpusMode = true;
+    db.stallNextCorpusReads = 4;
+    const res = await readCorpus(session.token);
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.error).toBe("read_timeout");
+    // An empty list would say the corpus ended. It did not: this page never found out.
+    expect(body.jobs).toBeUndefined();
   });
 
   it("strips every corpus row at the same boundary as the sample's fourth card", async () => {

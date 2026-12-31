@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
-import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
+import { checkRateLimit, getClientIpFromRequest, getRuntimeEnv, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { verifyDemoSession, DEMO_GUEST_OPEN_IDS } from "@/lib/demo/demoSession";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
@@ -90,6 +90,45 @@ const NO_STORE_HEADERS = { "cache-control": "no-store" };
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+}
+
+/**
+ * How long the guest corpus page may spend on its rung reads before it answers with what it already has (31 Dec 2026).
+ *
+ * Why this exists: this route had no request-level deadline of any kind. The rung loop below issues up to four Supabase
+ * reads in series and every one of them was awaited with no bound, so a slow database held the whole page and the
+ * reader sat on the feed skeleton. Measured on /demo, 31 Dec: feed_error waited_ms 32,705ms (session 01a2c9a4,
+ * reason pool-timeout-fallback) and 17,681ms (session 01a2ca26, reason degraded), both from this endpoint, with nothing
+ * on the server able to cut the wait short. The recommended route answers at 6.5s because it is wrapped in
+ * withResponseDeadline; this one never was.
+ *
+ * 4000 bounds the READS, not the request: the session verify, the rate limit and the cursor signing are already marked
+ * and cheap (0.36-0.76s for the whole request on a warm build), and a page that has spent its four seconds answers with
+ * the rows it has rather than none. The wall is a race, not a cancellation - the losing query is left to finish and its
+ * answer is dropped, because a Response cannot be un-sent and killing the query buys the reader nothing.
+ */
+const DEMO_CORPUS_READ_BUDGET_MS = 4000;
+
+/** This request's read budget: the constant, or a deployment's override (the suite sets it small). */
+function corpusReadBudgetMs(cfEnv?: Record<string, any>): number {
+  const raw = parseInt(getRuntimeEnv("DEMO_CORPUS_READ_BUDGET_MS", cfEnv) || "", 10);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEMO_CORPUS_READ_BUDGET_MS;
+}
+
+/** One rung read, given up on after `ms`, so a single slow query cannot hold the page. */
+async function readWithin<T>(work: PromiseLike<T>, ms: number): Promise<{ value: T | null; timedOut: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wall = new Promise<{ value: null; timedOut: true }>((resolve) => {
+    timer = setTimeout(() => resolve({ value: null, timedOut: true }), Math.max(1, ms));
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve(work).then((value) => ({ value, timedOut: false as const })),
+      wall,
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** Exactly the columns the card renders, and no description: the demo shows cards, and a lean row keeps the read small. */
@@ -242,8 +281,17 @@ async function serveGuestCorpusPage(args: {
   const supabaseAdmin = getSupabaseAdminClient(cfEnv);
   const rows: any[] = [];
   let hasMore = true;
+  // This page's read wall (31 Dec 2026): see DEMO_CORPUS_READ_BUDGET_MS. Checked before every rung read, so the loop
+  // cannot start a read it has no room to wait for.
+  const readDeadline = Date.now() + corpusReadBudgetMs(cfEnv);
+  let cutShort = false;
   // Three rungs, so four passes fill a page even when the first two are dry at this anchor.
   for (let pass = 0; pass < 4 && rows.length < DEMO_CORPUS_PAGE_SIZE; pass += 1) {
+    const room = readDeadline - Date.now();
+    if (room <= 0) {
+      cutShort = true;
+      break;
+    }
     const clauses = demoCorpusRungClauses(rung, session.category);
     if (clauses.unprovable) {
       // A rung whose complement this code cannot write would repeat rows the reader has already seen, so it is treated
@@ -264,12 +312,24 @@ async function serveGuestCorpusPage(args: {
     for (const exclusion of clauses.exclusions) query = query.or(exclusion);
     const anchorClause = demoCorpusAnchorClause(anchor);
     if (anchorClause) query = query.or(anchorClause);
-    const { data, error } = await timed(marks, "db", async () =>
-      query
-        .order("posted_at", { ascending: false, nullsFirst: false })
-        .order("id", { ascending: false })
-        .limit(remaining + 1)
+    const read = await readWithin(
+      timed(marks, "db", async () =>
+        query
+          .order("posted_at", { ascending: false, nullsFirst: false })
+          .order("id", { ascending: false })
+          .limit(remaining + 1)
+      ),
+      room
     );
+    if (read.timedOut) {
+      // A rung read that outlived the page's budget stops the WALK, not the page: whatever the earlier rungs already
+      // answered is served below, marked degraded. Throwing the rows away to punish a slow query is the failure this
+      // wall exists to prevent.
+      log.warn("demo corpus: rung read exceeded the page budget", { rung, roomMs: room });
+      cutShort = true;
+      break;
+    }
+    const { data, error } = read.value as { data: any; error: any };
     if (error) {
       log.error("demo corpus: read failed", { error: String(error?.message || error) });
       return json({ error: "read_failed" }, 503);
@@ -322,6 +382,11 @@ async function serveGuestCorpusPage(args: {
   );
 
   if (!jobs.length) {
+    if (cutShort) {
+      // Nothing to serve and no room left to find any: a retryable refusal is the honest answer, because an empty list
+      // would claim the corpus ended when this page never found out.
+      return json({ error: "read_timeout", retryAfter: 2 }, 503);
+    }
     // Only reachable when every rung is dry against the whole corpus, which means there is no visible row left to
     // serve. An honest end here beats a loop that re-serves rows the reader has already seen - and it costs the
     // reader no page, because there was nothing to charge for.
@@ -339,7 +404,11 @@ async function serveGuestCorpusPage(args: {
   const budgeted = await spendGuestReadBudget(request, session, marks);
   if (budgeted) return budgeted;
 
-  return json({ jobs, nextCursor, hasMore });
+  // A cut page keeps its rows and says so: `degraded` is what the demo tail prints its one line from, and `hasMore`
+  // stays true because the walk stopped short rather than ended - the cursor is the position it stopped at.
+  return cutShort
+    ? json({ jobs, nextCursor, hasMore: true, degraded: "read-timeout" })
+    : json({ jobs, nextCursor, hasMore });
 }
 
 /**
