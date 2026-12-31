@@ -605,6 +605,19 @@ const CITY_TO_COUNTRY: Record<string, string> = {
   'thiruvananthapuram': 'IN',
   'indore': 'IN',
   'chandigarh': 'IN',
+  'coimbatore': 'IN',
+  'nagpur': 'IN',
+  'lucknow': 'IN',
+  'mysuru': 'IN',
+  'visakhapatnam': 'IN',
+  'bhubaneswar': 'IN',
+  'vadodara': 'IN',
+  'nashik': 'IN',
+  // States a board writes on their own. Names another country also uses (Punjab, Salem, Surat) are left out on purpose.
+  'karnataka': 'IN',
+  'maharashtra': 'IN',
+  'tamil nadu': 'IN',
+  'kerala': 'IN',
 
   // Germany Cities
   'berlin': 'DE',

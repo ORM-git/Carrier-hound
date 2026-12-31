@@ -44,6 +44,17 @@ describe("country names the map was missing now resolve", () => {
     }
   });
 
+  it("Indian cities and states a board writes without the country resolve to IN (31 Dec 2026)", () => {
+    const places = ["Coimbatore", "Nagpur", "Lucknow", "Mysuru", "Visakhapatnam", "Bhubaneswar", "Vadodara", "Nashik", "Karnataka", "Maharashtra", "Tamil Nadu", "Kerala"];
+    for (const place of places) {
+      expect(detectCountryCode(place), place).toBe("IN");
+      expect(detectCountryCode(`${place}, India`), `${place}, India`).toBe("IN");
+    }
+    expect(detectCountryCode("Pune, Maharashtra")).toBe("IN");
+    // Shared names still say nothing on their own, and a stated second country still wins the doubt.
+    for (const shared of ["Salem", "Punjab", "Surat", "Hyderabad, Pakistan"]) expect(detectCountryCode(shared), shared).toBeNull();
+  });
+
   it("a name inside a longer word does not resolve", () => {
     // The full-name search is word-bounded, so a shop on "Chinatown" is not China.
     expect(detectCountryCode("Chinatown, San Francisco")).toBe("US");
