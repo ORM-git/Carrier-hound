@@ -103,7 +103,15 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       skip: ${{ steps.gate.outputs.skip }}
       skip_reason: ${{ steps.gate.outputs.skip_reason }}
+      started_at: ${{ steps.run_start.outputs.now }}
     steps:
+      - name: Note this run's start
+        # The instant before any cohort can write, read by the classify job as the start of its window. It has to be
+        # captured in this job, not in classify: classify starts after the cohorts finish, so an instant taken there is
+        # later than every created_at the run wrote and the window matches none of them (31 Dec 2026).
+        id: run_start
+        run: echo "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -454,7 +462,9 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
     # A repair dispatch (classify_since set) is admitted even when the cohorts are skipped: that is the whole point of
     # it - one scoped pass over rows a broken fire left behind, as its own recorded run rather than a hand-run script.
-    if: ${{ always() && needs.plan.result == 'success' && (needs.plan.outputs.skip != 'true' || inputs.classify_since) }}
+    # A dry-run dispatch is not admitted: it inserts nothing, and now that the window really covers the run, this job
+    # would write categories onto rows the other lane inserted meanwhile. A skipped plan has mode=skipped, so it is out.
+    if: ${{ always() && needs.plan.result == 'success' && (needs.plan.outputs.mode == 'write-production-expire' || inputs.classify_since) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -470,15 +480,9 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Note this run's start
-        # The instant this job's clock started, captured as a value the next step can read. The workflow used to name
-        # `github.run_started_at` here, which is not a value the github context carries: it rendered as the empty
-        # string on every dispatch that did not pass `classify_since`, and the classify step then refused its own
-        # empty argument - run 251 (06:15Z) and run 250 (04:00Z) both died there, before reading a row.
-        id: run_start
-        run: echo "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-
       - name: Classify the rows this run inserted
         # Scoped to this run's own start, so classifying older rows stays a separate, deliberate act.
         # Empty on every normal path, so the window is this run's own start; a repair dispatch names the window instead.
-        run: npx tsx scripts/classify-run-rows.ts --since "${{ inputs.classify_since || steps.run_start.outputs.now }}"
+        # The start is the plan job's captured instant. `github.run_started_at` is not a value the github context
+        # carries: it rendered as the empty string, and runs 250 and 251 died on that before reading a row.
+        run: npx tsx scripts/classify-run-rows.ts --since "${{ inputs.classify_since || needs.plan.outputs.started_at }}"
