@@ -1450,6 +1450,15 @@ describe("A claimed wheel offer picks the discounted plan", () => {
     expect(db._getOrders()).toHaveLength(1);
   });
 
+  it("refuses while a one-time order for the same offer is still open, before Razorpay is asked for a mandate", async () => {
+    const open = { id: "po_1", user_id: mockUser.id, plan_code: "monthly", offer_id: OFFER_ID, status: "created", provider: "razorpay", provider_order_id: "order_1", mode: "test", amount_paise: 47900 };
+    const db = createMockSupabase(undefined, { offer: offerRow(40), orders: [open] });
+    const res = await call(db, wheelBody);
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("OFFER_ORDER_PENDING");
+    expect(mandatesCreated()).toBe(0);
+  });
+
   it("a failed offer read refuses the checkout instead of assuming the offer is unused", async () => {
     const db = createMockSupabase(undefined, { offer: offerRow(40), offerReadFails: true });
     const res = await call(db, wheelBody);

@@ -572,15 +572,15 @@ export async function POST(req: Request) {
         if (!open.ok) {
           return NextResponse.json({ error: "Offer is temporarily unavailable", code: "OFFER_UNAVAILABLE" }, { status: 503 });
         }
-        if (open.exists) {
-          const used = open.order?.status === "paid";
+        if (open.exists && open.order?.status === "paid") {
           return NextResponse.json(
-            {
-              error: used
-                ? "Your offer was already used. The regular price applies."
-                : "An order for this offer is already in progress",
-              code: used ? "OFFER_USED" : "OFFER_ORDER_PENDING",
-            },
+            { error: "Your offer was already used. The regular price applies.", code: "OFFER_USED" },
+            { status: 409 }
+          );
+        }
+        if (open.exists) {
+          return NextResponse.json(
+            { error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" },
             { status: 409 }
           );
         }
