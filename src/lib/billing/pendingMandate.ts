@@ -162,6 +162,13 @@ export async function cancelRazorpayMandate(subscriptionId: string, gw: GatewayO
   return res.ok;
 }
 
+/** Whether the buyer has authorised or paid this mandate. Null when Razorpay does not answer for it. Reads only. */
+export async function isMandateAuthorised(subscriptionId: string, gw: GatewayOptions): Promise<boolean | null> {
+  const state = await razorpay(`/subscriptions/${encodeURIComponent(subscriptionId)}`, gw);
+  if (!state.ok || typeof state.data?.status !== "string") return null;
+  return Number(state.data.paid_count) > 0 || AUTHORISED_STATES.has(state.data.status);
+}
+
 /**
  * True only when Razorpay confirms the mandate can no longer charge: our cancel succeeded, or (e.g. on a retry
  * after an earlier cancel) Razorpay reports a terminal state.

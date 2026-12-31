@@ -3,7 +3,8 @@
  *
  * Owner, 28 Dec 2026: "onboarding shouldn't be before payment". The middleware gate that used this module to divert a
  * signed-in, not-yet-onboarded reader from /pricing to /onboarding was removed that day, so the funnel runs payment
- * then onboarding again. Nothing here calls into the request path any more; the module is kept because it holds the
+ * then onboarding again. setupArrivalSearch left the /onboarding handler on 31 Dec 2026 for the same reason (two
+ * accounts finished setup unpaid). Nothing here calls into the request path any more; the module is kept because it holds the
  * reasoning for the 27 Dec order and the owner has changed this order twice in two days.
  *
  * Re-wiring it means editing src/middleware.ts back, and src/lib/auth/__tests__/pricingNotDivertedToSetup.test.ts is

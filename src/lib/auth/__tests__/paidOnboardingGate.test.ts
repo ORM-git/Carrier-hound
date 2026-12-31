@@ -1,8 +1,7 @@
 // @vitest-environment node
 //
-// Matches setup before payment (owner, 27 Dec 2026, app chat: "Matches setup pehele"), which reverses the 16 Dec order
-// these cases were first written for ("signup karana signup ke baad payment karna uske baad hi onboarding and resume").
-// The setup screen and the plans page both still exist, unchanged; what moved is which of them a reader reaches first.
+// Payment before setup (owner, 16 Dec 2026: "signup karana signup ke baad payment karna uske baad hi onboarding and
+// resume"; reversed on 27 Dec, and back since 28 Dec: "onboarding shouldn't be before payment").
 //
 // These are behavioural tests: a real request goes through the middleware and the response is read.
 // The entitlement module is mocked so the three answers it can give - paid, unpaid, and a read that
@@ -20,6 +19,9 @@ const READER = {
 
 /** "empty": an account that has done no onboarding work. "completed": one that has. */
 const db = vi.hoisted(() => ({ mode: "empty" as "empty" | "completed" }));
+/** The plan orders on the account, or a read of them that fails. */
+const razorpay = vi.hoisted(() => ({ asked: [] as string[], answer: null as null | { ok: boolean; body: unknown } }));
+const orders = vi.hoisted(() => ({ answer: { data: [] as unknown[] | null, error: null as unknown } }));
 /** What the plan read answers. "unknown" is the failed read. */
 const plan = vi.hoisted(() => ({ state: "unpaid" as "paid" | "unpaid" | "unknown" }));
 
@@ -30,6 +32,7 @@ const plan = vi.hoisted(() => ({ state: "unpaid" as "paid" | "unpaid" | "unknown
 function chainFor(table: string) {
   const POINTER = "reader/onboarding/cv.pdf";
   const answer = () => {
+    if (table === "payment_orders") return orders.answer;
     if (db.mode === "completed" && table === "profiles") {
       return { data: { user_id: READER.id, onboarding_completed_at: "2026-01-01T00:00:00Z" }, error: null };
     }
@@ -104,6 +107,10 @@ vi.mock("@/lib/billing/serverEntitlement", () => ({
   }),
 }));
 vi.stubGlobal("fetch", async (u: unknown) => {
+  if (String(u).startsWith("https://api.razorpay.com/") && razorpay.answer) {
+    razorpay.asked.push(String(u));
+    return new Response(JSON.stringify(razorpay.answer.body), { status: razorpay.answer.ok ? 200 : 502 });
+  }
   throw new Error("network disabled in tests: " + String(u).slice(0, 40));
 });
 
@@ -111,6 +118,11 @@ beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "svc-test";
   db.mode = "empty";
   plan.state = "unpaid";
+  orders.answer = { data: [], error: null };
+  razorpay.asked = [];
+  razorpay.answer = null;
+  process.env.RAZORPAY_KEY_ID = "rzp_test_fixture";
+  process.env.RAZORPAY_KEY_SECRET = "fixture";
   session.signedIn = true;
   (globalThis as any).__mockSupabaseClient = {
     auth: {
@@ -187,14 +199,84 @@ describe("payment before onboarding", () => {
     expect(target.searchParams.get("next")).toBe("/jobs?id=job-123");
   });
 
-  it("lets an unpaid reader into setup, with payment queued behind it", async () => {
-    // Owner, 27 Dec 2026: "Matches setup pehele". This arrival used to be answered with the paywall (/start); setup is
-    // the step that comes first now, and the plans page is what Finish hands the reader to.
-    const res = await run("/onboarding?next=%2Fjobs");
-    const target = new URL(location(res));
-    expect(target.pathname).toBe("/onboarding");
-    expect(location(res)).not.toContain("/start");
-    expect(target.searchParams.get("next")).toBe("/pricing?next=%2Fjobs");
+  // Two accounts finished setup with no order of any status (31 Dec 2026). Signup sends a new account to a bare
+  // /onboarding, and this handler let it in with the plans queued behind setup.
+  it.each([
+    ["the signup default, a bare arrival", "/onboarding", "/pricing?next=%2Fjobs"],
+    ["the link behind the plans button on /start", "/onboarding?next=%2Fpricing%3Fnext%3D%252Fjobs", "/pricing?next=%2Fjobs"],
+    ["an arrival with a job behind it", "/onboarding?next=%2Fjobs%3Fid%3Djob-7", "/pricing?next=%2Fjobs%3Fid%3Djob-7"],
+    ["a paidSetup mark that no checkout stands behind", "/onboarding?paidSetup=1&next=%2Fjobs", "/pricing?next=%2Fjobs"],
+  ])("sends a signed-up account with no plan and no order to the plans: %s", async (_name, path, plans) => {
+    const res = await run(path);
+    expect(location(res).replace("http://localhost:3000", "")).toBe(plans);
+    // The plans page is served to the same reader, so this cannot turn in a circle.
+    const next = await run(plans);
+    expect(next.headers.get("location")).toBeNull();
+    expect(next.status).toBe(200);
+  });
+
+  const pending = (minutes: number, id = "sub_fixture") =>
+    [{ status: "created", provider_order_id: id, created_at: new Date(Date.now() - minutes * 60_000).toISOString() }];
+  const PAID_ARRIVAL = "/onboarding?paidSetup=1&next=%2Fjobs";
+
+  it.each(["authenticated", "active"])("lets an auto-renew buyer in before the webhook has written the plan: mandate %s", async (status) => {
+    orders.answer = { data: pending(1), error: null };
+    razorpay.answer = { ok: true, body: { id: "sub_fixture", status, paid_count: 0 } };
+    expect((await run(PAID_ARRIVAL)).headers.get("location")).toBeNull();
+    expect(razorpay.asked).toEqual(["https://api.razorpay.com/v1/subscriptions/sub_fixture"]);
+  });
+
+  it("an opened checkout is not payment: a mandate nobody authorised goes to the plans", async () => {
+    orders.answer = { data: pending(1), error: null };
+    razorpay.answer = { ok: true, body: { id: "sub_fixture", status: "created", paid_count: 0 } };
+    expect(location(await run(PAID_ARRIVAL))).toContain("/pricing?next=%2Fjobs");
+  });
+
+  it.each([["a one-time order", pending(1, "order_fixture")], ["a mandate opened two hours ago", pending(120)]])(
+    "%s that was never paid goes to the plans, and Razorpay is not asked",
+    async (_name, data) => {
+      orders.answer = { data, error: null };
+      razorpay.answer = { ok: true, body: { status: "active" } };
+      expect(location(await run(PAID_ARRIVAL))).toContain("/pricing?next=%2Fjobs");
+      expect(razorpay.asked).toHaveLength(0);
+    },
+  );
+
+  it("a paid order lets the buyer in when the plan is not written", async () => {
+    orders.answer = { data: [{ status: "paid", provider_order_id: "order_fixture", created_at: "2026-12-30T00:00:00Z" }], error: null };
+    expect((await run(PAID_ARRIVAL)).headers.get("location")).toBeNull();
+  });
+
+  it("serves setup when Razorpay does not answer, or when the keys are missing", async () => {
+    orders.answer = { data: pending(1), error: null };
+    razorpay.answer = { ok: false, body: {} };
+    expect((await run(PAID_ARRIVAL)).headers.get("location")).toBeNull();
+    delete process.env.RAZORPAY_KEY_SECRET;
+    razorpay.answer = { ok: true, body: { status: "created" } };
+    expect((await run(PAID_ARRIVAL)).headers.get("location")).toBeNull();
+  });
+
+  it("serves setup when the orders cannot be read", async () => {
+    orders.answer = { data: null, error: { code: "57P01" } };
+    expect((await run(PAID_ARRIVAL)).headers.get("location")).toBeNull();
+  });
+
+  it.each(["mode=edit", "edit=true", "edit=edit"])("?%s is the same door: no plan goes to the plans", async (query) => {
+    for (const mode of ["empty", "completed"] as const) {
+      db.mode = mode;
+      expect(location(await run(`/onboarding?${query}`))).toBe("http://localhost:3000/pricing?next=%2Fjobs");
+    }
+  });
+
+  it.each(["paid", "unknown"] as const)("mode=edit is served when the plan is %s", async (state) => {
+    plan.state = state;
+    db.mode = "completed";
+    expect((await run("/onboarding?mode=edit")).headers.get("location")).toBeNull();
+  });
+
+  it("serves setup when the plan cannot be read", async () => {
+    plan.state = "unknown";
+    expect((await run("/onboarding?next=%2Fjobs")).headers.get("location")).toBeNull();
   });
 
   it("lets a paid, unfinished account reach onboarding instead of pricing", async () => {
@@ -274,12 +356,9 @@ describe("payment before onboarding", () => {
     expect(returnTo).not.toContain("requireResume");
   });
 
-  it("serves the demo funnel's own setup arrival instead of bouncing it, and keeps its resume requirement", async () => {
-    // This arrival already names the plans page, so there is nothing to queue behind setup: it is the setup step, and
-    // the page is served. Redirecting it to itself is the loop this case exists to rule out.
+  it("sends the demo funnel's setup arrival to the demo's own plans visit", async () => {
     const res = await run("/onboarding?requireResume=1&next=%2Fpricing%3Fdemo%3D1");
-    expect(res.headers.get("location")).toBeNull();
-    expect(res.status).toBe(200);
+    expect(location(res).replace("http://localhost:3000", "")).toBe("/pricing?demo=1");
   });
 });
 
@@ -326,11 +405,8 @@ describe("payment before matches setup (owner, 28 Dec 2026)", () => {
     expect(res.status).toBe(200);
   });
 
-  it("leaves a reader already mid-flow on the setup screen instead of throwing them back to the plans page", async () => {
-    // Someone who is on setup today finishes in the order setup-then-payment. The arrival already names the plans page,
-    // so there is nothing to queue behind it and the screen is served: no redirect, in either direction.
-    const res = await run("/onboarding?next=%2Fpricing");
-    expect(location(res)).toBe("");
-    expect(res.status).toBe(200);
+  it("sends an unpaid reader who is on setup to the plans page when the page loads again", async () => {
+    // 28 Dec left this reader on setup, to finish in the old order. That is the door the two accounts used.
+    expect(location(await run("/onboarding?next=%2Fpricing"))).toBe("http://localhost:3000/pricing");
   });
 });
