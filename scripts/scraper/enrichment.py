@@ -607,11 +607,31 @@ def resolve_logo_url(ats_logo_url: str | None, canonical_domain: str | None) -> 
     return None
 
 
+_US_STATE_CODES = (
+    "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|"
+    "RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC"
+)
+# Cities below that also name a US town: "Cambridge, MA", "Dublin, OH". The state code must be in capitals and end the
+# place ("London, or remote" is not Oregon). CA after a city with a Canadian namesake, and DE after Berlin, are
+# country codes as often as states, so those keep the answer they had.
+_US_NAMESAKE_RE = re.compile(
+    r"\b(?i:(?:london|cambridge|vancouver|waterloo)[,\s]+(?-i:(?!CA\b))"
+    r"|berlin[,\s]+(?-i:(?!DE\b))"
+    r"|(?:manchester|dublin|paris|melbourne)[,\s]+)"
+    rf"(?:{_US_STATE_CODES})(?=\s*(?:$|[,;/|()-]|\d{{5}}))"
+)
+_HYDERABAD_PAKISTAN_RE = re.compile(r"\bhyderabad\W+(?:sindh\W+)?pakistan\b", re.IGNORECASE)
+
+
 def detect_country_code(location: str | None) -> str | None:
     """Lightweight country code detector for common locations."""
     if not location:
         return None
-    loc = location.lower()
+    # Any other place in the text still decides, exactly as before; only the namesake itself is set aside.
+    others = _US_NAMESAKE_RE.sub(" ", location)
+    if others != location:
+        return detect_country_code(others.strip()) or "US"
+    loc = _HYDERABAD_PAKISTAN_RE.sub(" ", location).lower()
     mapping = [
         (r"\b(united states|usa|u\.s\.a\.|u\.s\.|san francisco|new york|seattle|austin|boston|chicago|los angeles|sunnyvale|santa clara|mountain view|menlo park|palo alto|redmond|bellevue|bentonville|atlanta|denver|dallas)\b", "US"),
         (r"\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|gurgaon|gurugram|noida|chennai|delhi|new delhi|ncr|bhubaneswar|kolkata|ahmedabad|kochi)\b", "IN"),
