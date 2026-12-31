@@ -2,15 +2,16 @@
  * One pending recurring checkout (Razorpay "created" sub_ mandate) per user, across all auto-renew plans.
  *
  * - Every new mandate is created with expire_by = now + MANDATE_AUTH_WINDOW_SECONDS. While inside that window it is
- *   the user's one pending checkout: the same plan, mode and terms reuse it, anything else gets an explicit 409.
+ *   the user's one pending checkout: the same plan, mode and terms reuse it, another plan or mode gets an explicit
+ *   409, and the same plan at other terms retires it (by the rule below) and starts a new one.
  *   Terms are what the customer is agreeing to beyond the plan code: the Razorpay plan the mandate was created
  *   against, and the payment method. A discounted plan and its full-price sibling share a plan code, so the plan
  *   id is what tells them apart - reusing one for the other would authorise a checkout that charges an amount the
  *   page did not show.
- * - After the window (or after 15 minutes for #670 rows without expire_by) the slot is only freed once Razorpay
- *   confirms the mandate cannot charge (cancelled / expired / completed, or our cancel is confirmed). A mandate that
- *   was paid is reconciled through fulfil_subscription_renewal (access granted), never refunded. Any provider or
- *   database uncertainty keeps the slot and refuses the new checkout.
+ * - After the window (or after 15 minutes for #670 rows without expire_by), or on other terms, the slot is only freed
+ *   once Razorpay confirms the mandate cannot charge (cancelled / expired / completed, or our cancel is confirmed). A
+ *   mandate that was paid is reconciled through fulfil_subscription_renewal (access granted), never refunded. Any
+ *   provider or database uncertainty keeps the slot and refuses the new checkout.
  * - The database serializes this across server instances: migration 20261120c adds a partial unique index
  *   (one status='created' sub_ order per user). A request that loses that race gets 23505, cancels the
  *   subscription it just created at Razorpay and only returns the existing mandate when plan, mode and
@@ -232,34 +233,35 @@ export async function resolvePendingMandates(opts: {
         )} minutes.`
       );
     }
-    // Same plan, different terms: reusing it would authorise a checkout that charges an amount or a method the
-    // customer was not shown on this page.
-    return conflict(
-      409,
-      "PENDING_SUBSCRIPTION_OTHER_TERMS",
-      `You have a pending checkout for this plan at different payment terms. Complete it, or start again after ${Math.round(
-        MANDATE_AUTH_WINDOW_SECONDS / 60
-      )} minutes.`
-    );
+    // Same plan, different terms (the buyer closed a full-price sheet, then won the wheel). The old mandate cannot be
+    // reused - it charges an amount this page does not show - and a wait is no answer either: the window is 30 minutes
+    // and the offer lasts 10. It is retired below instead, by the same proof an old one needs.
   }
 
-  // Past its window by our clock: the slot is only freed once Razorpay confirms the mandate cannot charge
+  // Past its window by our clock, or replaced by the buyer: the slot is only freed once Razorpay confirms the mandate
+  // cannot charge
   const unverified = () =>
     conflict(503, "PENDING_MANDATE_UNVERIFIED", "We could not confirm the state of your previous checkout. Please try again shortly.");
   const state = await razorpay(`/subscriptions/${encodeURIComponent(newest.provider_order_id)}`, gateway);
   if (!state.ok) return unverified();
   const providerStatus = String(state.data?.status ?? "");
 
-  if (Number(state.data?.paid_count) > 0) {
+  const reconcilePaid = async () => {
     const reconciled = await reconcilePaidMandate(supabaseAdmin, newest.provider_order_id, mode, gateway);
     if (!reconciled.ok) return unverified();
     return conflict(409, "PENDING_MANDATE_RECONCILED", "Your previous checkout was paid and is now active. Refresh to see your plan.");
-  }
+  };
+  if (Number(state.data?.paid_count) > 0) return reconcilePaid();
   if (AUTHORISED_STATES.has(providerStatus)) {
     return conflict(409, "SUBSCRIPTION_ALREADY_AUTHORIZED", "Your previous checkout was authorized. Refresh to see your plan before starting another.");
   }
   if (providerStatus === "created") {
     if (!(await ensureMandateNotChargeable(newest.provider_order_id, gateway))) return unverified();
+    // The old sheet can still be open in another tab. Razorpay also cancels a mandate that was paid a moment ago, so
+    // ask once more: that payment is granted, not replaced by a second one.
+    const after = await razorpay(`/subscriptions/${encodeURIComponent(newest.provider_order_id)}`, gateway);
+    if (!after.ok) return unverified();
+    if (Number(after.data?.paid_count) > 0) return reconcilePaid();
   } else if (!NON_CHARGEABLE_STATES.has(providerStatus)) {
     return unverified();
   }

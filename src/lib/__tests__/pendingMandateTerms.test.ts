@@ -6,7 +6,7 @@ import { resolvePendingMandates, recoverFromPendingConflict } from "../billing/p
  * stored: a mandate created against the discounted Razorpay plan must not be reused for a full-price request
  * (the two share a plan code, so the plan id is what tells them apart), and one created for UPI must not be
  * reused for a card request. Absent on both sides is a match, which is what every row written before these
- * fields existed looks like.
+ * fields existed looks like. A mandate that is not reused is retired, so the buyer never waits for its window.
  */
 
 const pendingRow = (metadata: Record<string, any> = {}, over: Record<string, any> = {}) => ({
@@ -20,17 +20,43 @@ const pendingRow = (metadata: Record<string, any> = {}, over: Record<string, any
   ...over,
 });
 
-const admin = (row: any) => {
+const admin = (row: any, writes: any[] = []) => {
   const chain: any = {
     select: () => chain,
     eq: () => chain,
     order: () => chain,
     limit: () => chain,
     maybeSingle: async () => ({ data: row, error: null }),
-    update: () => chain,
-    then: (r: any) => r({ error: null }),
+    update: (values: any) => {
+      writes.push(values);
+      return chain;
+    },
+    then: (r: any) => r({ data: [{ id: row?.id }], error: null }),
   };
-  return { from: () => chain };
+  return {
+    from: () => chain,
+    rpc: async (fn: string, args: any) => {
+      writes.push({ fn, args });
+      return { data: { success: true }, error: null };
+    },
+  };
+};
+
+/**
+ * Razorpay's side of one mandate. `states` are the answers to successive reads of it, the last one repeating.
+ */
+const provider = (states: Array<{ status: string; paid_count?: number }>, opts: { cancelOk?: boolean } = {}) => {
+  const calls: string[] = [];
+  let read = 0;
+  const fetchFn = vi.fn(async (url: any) => {
+    const path = String(url).replace("https://api.razorpay.com/v1", "");
+    calls.push(path);
+    const answer = (body: any, status = 200) => new Response(JSON.stringify(body), { status });
+    if (path.endsWith("/cancel")) return opts.cancelOk === false ? answer({}, 400) : answer({ status: "cancelled" });
+    if (path.startsWith("/invoices")) return answer({ items: [{ status: "paid", payment_id: "pay_1", amount_paid: 79900 }] });
+    return answer(states[Math.min(read++, states.length - 1)]);
+  });
+  return { calls, gateway: { keyId: "test", keySecret: "test", fetchFn: fetchFn as any } };
 };
 
 // The pending row is authorisable, so nothing may reach the provider in these cases.
@@ -65,27 +91,44 @@ describe("pending mandate reuse matches the terms the customer was shown", () =>
     expect(d.kind).toBe("reuse");
   });
 
-  it("refuses to reuse a discounted-plan mandate for a full-price request on the same plan code", async () => {
-    const d = await resolve(pendingRow({ razorpay_plan_id: "plan_discount" }), { razorpayPlanId: "plan_full" });
-    expect(d.kind).toBe("conflict");
-    if (d.kind !== "conflict") return;
-    expect(d.status).toBe(409);
-    expect(d.code).toBe("PENDING_SUBSCRIPTION_OTHER_TERMS");
-    expect(d.error).not.toMatch(/plan_discount|plan_full/); // the refusal names neither plan id
+  it.each([
+    ["a full-price mandate, then the wheel's plan", { razorpay_plan_id: "plan_full" }, { razorpayPlanId: "plan_discount" }],
+    ["a wheel mandate, then the full price", { razorpay_plan_id: "plan_discount" }, { razorpayPlanId: "plan_full" }],
+    ["a wheel mandate, then a request that names no plan", { razorpay_plan_id: "plan_discount" }, {}],
+    ["a UPI mandate, then a card request", { payment_method: "upi" }, { paymentMethod: "card" }],
+  ])("%s: the unpaid mandate is cancelled at Razorpay and a new one may start", async (_label, stored, wanted) => {
+    const writes: any[] = [];
+    const rzp = provider([{ status: "created", paid_count: 0 }, { status: "cancelled", paid_count: 0 }]);
+    const d = await resolve(pendingRow(stored), { ...wanted, supabaseAdmin: admin(pendingRow(stored), writes), gateway: rzp.gateway });
+    expect(d.kind).toBe("create");
+    expect(rzp.calls).toContain("/subscriptions/sub_pending/cancel");
+    expect(writes.map((w) => w.status)).toEqual(["expired"]);
   });
 
-  it("refuses to reuse a discounted-plan mandate for a request that names no plan", async () => {
-    const d = await resolve(pendingRow({ razorpay_plan_id: "plan_discount" }));
-    expect(d.kind).toBe("conflict");
-    if (d.kind !== "conflict") return;
-    expect(d.code).toBe("PENDING_SUBSCRIPTION_OTHER_TERMS");
+  const otherTerms = { razorpayPlanId: "plan_discount" };
+  const fullRow = () => pendingRow({ razorpay_plan_id: "plan_full" });
+
+  it("keeps the old mandate, and starts nothing, when Razorpay does not confirm the cancel", async () => {
+    const writes: any[] = [];
+    const rzp = provider([{ status: "created", paid_count: 0 }], { cancelOk: false });
+    const d = await resolve(fullRow(), { ...otherTerms, supabaseAdmin: admin(fullRow(), writes), gateway: rzp.gateway });
+    expect(d).toMatchObject({ kind: "conflict", status: 503, code: "PENDING_MANDATE_UNVERIFIED" });
+    expect(writes).toEqual([]);
   });
 
-  it("refuses to reuse a mandate created for another payment method", async () => {
-    const d = await resolve(pendingRow({ payment_method: "upi" }), { paymentMethod: "card" });
-    expect(d.kind).toBe("conflict");
-    if (d.kind !== "conflict") return;
-    expect(d.code).toBe("PENDING_SUBSCRIPTION_OTHER_TERMS");
+  it("never cancels a mandate the buyer has already authorised", async () => {
+    const rzp = provider([{ status: "authenticated", paid_count: 0 }]);
+    const d = await resolve(fullRow(), { ...otherTerms, gateway: rzp.gateway });
+    expect(d).toMatchObject({ kind: "conflict", status: 409, code: "SUBSCRIPTION_ALREADY_AUTHORIZED" });
+    expect(rzp.calls.some((c) => c.endsWith("/cancel"))).toBe(false);
+  });
+
+  it("a payment that lands while the old mandate is being retired is granted, not charged a second time", async () => {
+    const writes: any[] = [];
+    const rzp = provider([{ status: "created", paid_count: 0 }, { status: "cancelled", paid_count: 1 }]);
+    const d = await resolve(fullRow(), { ...otherTerms, supabaseAdmin: admin(fullRow(), writes), gateway: rzp.gateway });
+    expect(d).toMatchObject({ kind: "conflict", status: 409, code: "PENDING_MANDATE_RECONCILED" });
+    expect(writes.map((w) => w.fn)).toEqual(["fulfil_subscription_renewal"]);
   });
 
   it("still answers OTHER_PLAN when the plan itself differs", async () => {
