@@ -749,8 +749,8 @@ async function getHandler(
     const readerToken = bearerToken || readSessionCookieToken(req);
     // Set when nobody could say who this token belongs to. That is not a guest: it is a reader we could not place, and a
     // guest's answer carries "isPro: false", which the page reads as a Free plan.
-    // Without the service key this route can place nobody, so every signed-in reader is one of those (30 Dec 2026: a
-    // deploy lost the key, and every paying reader was served the Free page with a 200 and not one line in the log).
+    // Without the service key this route can place nobody, so every signed-in reader is one of those. It used to answer
+    // them 200 as guests, with not one line in the log (30 Dec 2026).
     let identityUnread = !hasServiceKey && Boolean(readerToken);
     if (identityUnread) log.error("SUPABASE_SERVICE_ROLE_KEY is missing: /api/jobs/recommended cannot identify a signed-in reader");
     // The one answer for a reader whose plan is not known. Unknown is not Free, whichever read was the one that failed.

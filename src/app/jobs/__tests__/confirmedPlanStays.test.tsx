@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // M0, 30 Dec 2026: a paying reader was drawn as Free on /jobs - "Upgrade to Pro" in the bar, the Free pill, the Pro
-// filters locked - while /resume and /tracker, which use the account's own read alone, drew Pro in the same minute.
+// filters locked - while the same page still drew them signed in, and /resume and /tracker, which use the account's own
+// read alone, drew Pro in the same minute. It held through two full page loads, and nothing on screen said why.
 //
 // Two reads answer "is this reader Pro" here: the account's read and the feed's answer. The feed's answer is handled by
 // the render that sent the request, before the account's read has landed, so it wrote its own "not Pro" over a plan that

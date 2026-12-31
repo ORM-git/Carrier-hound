@@ -1,10 +1,9 @@
-// M0, 30 Dec 2026. A deploy went out without SUPABASE_SERVICE_ROLE_KEY. The feed skipped its whole identity block, read
-// the masked view, and answered every paying reader 200 as a guest with `isPro: false`: nine of nine answers, each to a
-// request that carried the Authorization header and both chunks of the session cookie. The page drew the locked Free
-// product, and nothing in the answer or the log said a key was gone.
+// M0, 30 Dec 2026. Token resolution works: a good bearer or cookie is answered as its reader, and the first block below
+// only holds that. The defect is the silence. When the job routes could not find out who a signed-in reader is (no
+// service key, no verdict from the auth service, a throw), they answered 200 as a guest with `isPro: false`, and nothing
+// in the answer or the log said so.
 //
-// Two rules. A valid bearer or cookie is the reader, never a guest. And when a route cannot find out who a signed-in
-// reader is, it says so: "plan not known", never "not Pro".
+// The rule: when a route cannot find out who a signed-in reader is, it says "plan not known", never "not Pro".
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -120,8 +119,8 @@ const CREDENTIALS: [string, Record<string, string>][] = [
   ["both, as the page sends it", { ...bearer, ...cookie }],
 ];
 
-describe("a valid bearer or cookie is the reader", () => {
-  it.each(CREDENTIALS)("%s: the feed answers a Pro reader, not a guest", async (_label, headers) => {
+describe("token resolution, which works on main and must stay so", () => {
+  it.each(CREDENTIALS)("%s: the feed answers the reader the token names", async (_label, headers) => {
     const { status, viewer, body } = await ask("recommended", headers);
     expect(status).toBe(200);
     expect(viewer).toBe("pro");
@@ -137,7 +136,9 @@ describe("a valid bearer or cookie is the reader", () => {
     expect(body.isPro).toBe(false);
     expect(state.entitlementFor).toEqual([]);
   });
+});
 
+describe("a read in the signed-in block throws", () => {
   it("a bug that breaks the signed-in reads does not cost a paying reader their plan", async () => {
     state.throwingTable = "user_preferences";
     const { status, viewer, body } = await ask("recommended", bearer);
