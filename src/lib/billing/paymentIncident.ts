@@ -40,11 +40,36 @@ export interface PaymentIncidentSummary {
 }
 
 const SAFE = /^[A-Za-z0-9_.:-]{1,120}$/;
-const safe = (v: unknown): string | null => (typeof v === "string" && SAFE.test(v.trim()) ? v.trim() : null);
+export const safe = (v: unknown): string | null => (typeof v === "string" && SAFE.test(v.trim()) ? v.trim() : null);
 const entity = (p: any, key: string): Record<string, any> | null => {
   const e = p?.payload?.[key]?.entity;
   return e && typeof e === "object" && !Array.isArray(e) ? e : null;
 };
+
+export interface WebhookEventDetails {
+  /** What the event is about: a refund or dispute has an id of its own beside the payment's. */
+  entity_id: string | null;
+  order_id: string | null;
+  payment_id: string | null;
+  subscription_id: string | null;
+  amount_paise: number | null;
+  status: string | null;
+}
+
+/** All that is kept of a webhook body: ids, amount and status, for every event type (owner, 31 Dec 2026). */
+export function webhookEventDetails(eventType: string, payload: any): WebhookEventDetails {
+  const [payment, order, refund, dispute, subscription] = ["payment", "order", "refund", "dispute", "subscription"].map((k) => entity(payload, k));
+  const subject = eventType.startsWith("payment.dispute.") ? dispute : { order, refund, subscription }[eventType.split(".")[0]] ?? payment;
+  const amount = subject?.amount ?? payment?.amount;
+  return {
+    entity_id: safe(subject?.id),
+    order_id: safe(order?.id) ?? safe(payment?.order_id),
+    payment_id: safe(payment?.id) ?? safe(refund?.payment_id) ?? safe(dispute?.payment_id),
+    subscription_id: safe(subscription?.id) ?? safe(payment?.subscription_id),
+    amount_paise: Number.isSafeInteger(amount) && amount >= 0 ? amount : null,
+    status: safe(subject?.status),
+  };
+}
 
 /** Sanitized summary, or null when the verified payload lacks the entity this event type requires. */
 export function summarizePaymentIncident(eventType: string, payload: any, providerEventId?: unknown): PaymentIncidentSummary | null {

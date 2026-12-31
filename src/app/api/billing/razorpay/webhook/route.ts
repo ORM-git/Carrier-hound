@@ -20,7 +20,9 @@ import {
   PAYMENT_INCIDENT_SOURCE,
   describePaymentIncident,
   paymentIncidentKey,
+  safe,
   summarizePaymentIncident,
+  webhookEventDetails,
 } from "@/lib/billing/paymentIncident";
 
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/webhook" } });
@@ -112,8 +114,8 @@ type WebhookClaim = {
 /**
  * Claims an event id for this delivery.
  *
- * `insert ... on conflict (event_id) do nothing returning event_id` is a single statement, so of two
- * deliveries of the same event exactly one comes back with a row and the other comes back empty. The
+ * The insert is a single statement on the primary key, so of two deliveries of the same event exactly one
+ * comes back with a row and the other comes back with the unique violation 23505, which is the duplicate. The
  * old shape selected first, processed, and wrote the receipt at the end: two concurrent deliveries
  * both read "no receipt" and both ran their side effects, and only the final upsert collapsed.
  *
@@ -123,16 +125,34 @@ type WebhookClaim = {
 async function claimWebhookEvent(
   supabaseAdmin: any,
   eventId: string,
-  eventType: string
+  eventType: string,
+  payload: any
 ): Promise<{ state: "claimed" | "duplicate" | "error"; error?: string }> {
-  const { data, error } = await supabaseAdmin
+  const details = webhookEventDetails(eventType, payload);
+  let { data, error } = await supabaseAdmin
     .from("webhook_events")
-    .insert(
-      { event_id: eventId, provider: "razorpay", event_type: eventType },
-      { ignoreDuplicates: true }
-    )
+    .insert({
+      event_id: eventId,
+      provider: "razorpay",
+      event_type: eventType,
+      entity_id: details.entity_id,
+      order_id: details.order_id,
+      payment_id: details.payment_id,
+      subscription_id: details.subscription_id,
+      amount_paise: details.amount_paise,
+      status: details.status,
+    })
     .select("event_id");
+  // The detail columns come with migration 20261231a. Without them the receipt is written as before, never a 500.
+  if (error?.code === "PGRST204" || error?.code === "42703") {
+    ({ data, error } = await supabaseAdmin
+      .from("webhook_events")
+      .insert({ event_id: eventId, provider: "razorpay", event_type: eventType })
+      .select("event_id"));
+  }
 
+  // insert() has no ignoreDuplicates option: the client dropped it, so every repeat was answered 500 (31 Dec 2026).
+  if (error?.code === "23505") return { state: "duplicate" };
   if (error) return { state: "error", error: error.message };
   if (!Array.isArray(data)) return { state: "error", error: "webhook_events claim returned no row set" };
   return { state: data.length > 0 ? "claimed" : "duplicate" };
@@ -407,7 +427,7 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
     // -------------------------------------------------------------------------
     // Atomic idempotency claim: one statement, one winner.
     // -------------------------------------------------------------------------
-    const claimResult = await claimWebhookEvent(supabaseAdmin, eventId, eventType);
+    const claimResult = await claimWebhookEvent(supabaseAdmin, eventId, eventType, payload);
 
     if (claimResult.state === "error") {
       log.error("[Razorpay Webhook] DB error claiming webhook event", {
@@ -1455,7 +1475,12 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
         await recordFailedEvent({
           source: "razorpay_webhook",
           eventId,
-          payload: payload || {},
+          // The replay needs the event, the order and the reader. The rest of the body stays out of the table.
+          payload: {
+            event: payload?.event,
+            ...webhookEventDetails(String(payload?.event), payload),
+            user_id: safe(payload?.payload?.payment?.entity?.notes?.user_id),
+          },
           error: err,
           supabaseClient: supabaseAdmin,
         });

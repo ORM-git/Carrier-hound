@@ -73,7 +73,7 @@ async function main() {
   // 1. The newest webhook receipts. One row per delivered event (dedupe is the primary key), so the newest
   //    processed_at answers "is the endpoint receiving anything at all" without a dashboard.
   const events = await read(
-    `webhook_events?select=event_id,provider,event_type,processed_at&order=processed_at.desc&limit=${eventsLimit}`,
+    `webhook_events?select=*&order=processed_at.desc&limit=${eventsLimit}`,
   );
   line("webhook_events total", events.total ?? "unknown");
   line("newest event at", events.rows[0]?.processed_at ?? "none recorded");
@@ -81,7 +81,10 @@ async function main() {
     console.log("  (no webhook event has ever been recorded)");
   }
   for (const row of events.rows) {
-    console.log(`  ${row.processed_at}  ${row.provider || "-"}  ${row.event_type || "-"}  ${row.event_id}`);
+    console.log(
+      `  ${row.processed_at}  ${row.provider || "-"}  ${row.event_type || "-"}  ${row.event_id}  ` +
+        `${row.entity_id || "-"} order=${row.order_id || "-"} amount=${row.amount_paise ?? "-"} ${row.status || "-"}`,
+    );
   }
   console.log("");
 

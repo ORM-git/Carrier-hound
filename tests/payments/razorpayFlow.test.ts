@@ -267,7 +267,19 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
         {
           table: "webhook_events",
           op: "insert",
-          row: { event_id: "evt_payfail_1", provider: "razorpay", event_type: "payment.failed" },
+          // The exact row: ids, amount and status, and nothing else from the body. This event carries only a payment id
+          // and a subscription id, so the rest is null.
+          row: {
+            event_id: "evt_payfail_1",
+            provider: "razorpay",
+            event_type: "payment.failed",
+            entity_id: "pay_F1",
+            order_id: null,
+            payment_id: "pay_F1",
+            subscription_id: "sub_OFFLINE1",
+            amount_paise: null,
+            status: null,
+          },
           error: null,
           data: [{ event_id: "evt_payfail_1" }],
         },
@@ -378,18 +390,18 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
     // payment.failed no longer takes this generic path (#908 moved it to the record-only incident path), so this
     // pins the path that is left: an event the handler has no rule for is acknowledged, and a duplicate delivery
     // of it is absorbed by the unique event_id rather than failing the second delivery.
-    it("an event with no handler rule: duplicate insert error is ignored and both deliveries return 200", async () => {
+    it("an event with no handler rule: the second insert is refused with 23505 and answered already done, both 200", async () => {
       const { handler, db } = makeHandler(() => ({ success: true }));
       const ev = { id: "evt_replay_auth", event: "payment.authorized", payload: {} };
       const a = await handler(post(ev));
       const b = await handler(post(ev));
       expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
-      // The live route upserts the receipt instead of inserting it: the Netlify handler inserted and let the second
-      // delivery's 23505 duplicate-key error through, which the live one never produces. Both deliveries are 200 and
-      // the receipt is written twice against the same event id, which is the idempotence this case is about.
+      // The live route inserts the receipt on each delivery. The second insert hits the primary key (23505), and the
+      // route reads that as "already done", so Razorpay stops sending the event.
       const receipts = db.writes.filter((w) => w.table === "webhook_events" && (w.op === "upsert" || w.op === "insert"));
       expect(receipts).toHaveLength(2);
-      expect(receipts[1].error ?? null).toBeNull();
+      expect(receipts[1].error).toMatchObject({ code: "23505" });
+      expect(JSON.parse(b.body)).toMatchObject({ received: true, alreadyProcessed: true, eventId: "evt_replay_auth" });
       expect(db.rpc).not.toHaveBeenCalled();
     });
 
