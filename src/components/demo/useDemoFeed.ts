@@ -183,6 +183,11 @@ export function useDemoFeed(input: {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refused, setRefused] = useState(false);
+  /**
+   * The server stopped a page short of its own read wall and said so (31 Dec 2026). The rows it had are on screen; this
+   * is the one line that stops them reading as the end of the list, which is the failure the wall trades against.
+   */
+  const [cutShort, setCutShort] = useState(false);
   // The token outlives the phase change: the post-pricing read has to name the same ten the tour showed.
   const sessionRef = useRef<{ key: string; token: string; ids: string[] } | null>(null);
   // The page position the server handed back, and a guard so a second request cannot start from a stale cursor.
@@ -228,6 +233,7 @@ export function useDemoFeed(input: {
       const payload = await res.json().catch(() => null);
       const next = readDemoRows(payload);
       const record = asRecord(payload);
+      if (record?.degraded === "read-timeout") setCutShort(true);
       const nextCursor = typeof record?.nextCursor === "string" && record.nextCursor ? record.nextCursor : null;
       cursorRef.current = nextCursor;
       if (next.length) {
@@ -339,6 +345,9 @@ export function useDemoFeed(input: {
         if (!res.ok) return fail();
         const payload = await res.json().catch(() => null);
         const list = readDemoRows(payload);
+        // The first corpus page can be cut by the same read wall as any other: the rows it has are served, and the line
+        // below the list says the walk stopped short rather than ended.
+        if (asRecord(payload)?.degraded === "read-timeout") setCutShort(true);
         if (!list.length) return setStatusSafe("empty");
         if (cancelled) return;
         setRows(list);
@@ -391,5 +400,5 @@ export function useDemoFeed(input: {
     // localStorage set, so re-running when it arrives is idempotent rather than a second mark.
   }, [enabled, category, phase, attempt, idsKey, input.userId]);
 
-  return { rows, topRow, status, retry, retryAfterSeconds, hasMore, loadingMore, refused, loadMore };
+  return { rows, topRow, status, retry, retryAfterSeconds, hasMore, loadingMore, refused, cutShort, loadMore };
 }

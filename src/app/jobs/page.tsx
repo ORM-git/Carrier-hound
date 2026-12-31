@@ -5910,6 +5910,14 @@ function JobsPageInner() {
                           You have reached the end of what the demo shows. Sign in to keep browsing jobs.
                         </p>
                       )}
+                      {/* A page the server stopped short of its own read wall (31 Dec 2026). The rows it had are on
+                          screen, and the tail above is still live, so this line only stops those rows reading as the
+                          end of the list. It says nothing about the corpus. */}
+                      {demo && demoPhase === "tour" && demoFeed.cutShort && (
+                        <p className="pt-3 text-center text-xs text-[#475569]" data-testid="demo-corpus-cut-short">
+                          This part of the demo took too long to load. Scroll down and it picks up where it stopped.
+                        </p>
+                      )}
                       {demo && !user && (
                         <div className="pt-2 pb-1 text-center" data-testid="demo-guest-signin-line">
                           <button
