@@ -41,6 +41,21 @@ changing table can still need a rerun.
 - Never run against live data by this change. Whether the live tables match the migrations is
   unproven. No schedule or alert is wired (owner decision).
 
+## Daily check against Razorpay
+
+`scripts/check-payments-with-provider.ts` compares Razorpay's payments of the last 3 days with our records. It reads
+only (`src/lib/billing/providerCheck.ts` holds the rules), and a person repairs. It runs in
+`dunning-dispatch-cron.yml` only when the repository variable `PAYMENT_CHECK_ENABLED` is `true`. The default is off.
+
+- `PAID_NOT_RECORDED`: Razorpay took the money and we have no record of the payment. A webhook did not land.
+- `PAID_BUT_ORDER_OPEN`: Razorpay took the money and our order is not `paid`.
+- `AMOUNT_DIFFERS`: Razorpay took another amount than our order says.
+- `RECORDED_NOT_PAID`: our order is `paid` and Razorpay shows no payment for it.
+
+A payment less than one hour old is not reported as missing. A missing key gives a `SKIP` line that names it, with exit 0:
+a skipped run proves nothing. Exit 1 = findings, exit 2 = a read failed. A deleted account shows as
+`PAID_NOT_RECORDED`, because its order is deleted with it. A mandate that ended with no payment is not checked.
+
 ## Boundary with provider incident flags
 
 - This report stays DB orders vs DB entitlements only.

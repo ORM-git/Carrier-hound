@@ -81,6 +81,18 @@ jobs:
         # write re-checks status = 'created' in its own statement.
         run: npx tsx scripts/sweep-abandoned-payment-orders.ts --window-hours 24 --mode live --apply
 
+      # Daily check of Razorpay's captured payments against our own records (owner, 31 Dec 2026). It only reads, and a
+      # finding turns the run red so that a person looks. OFF until PAYMENT_CHECK_ENABLED=true, which waits for the
+      # discounted checkout to be proven live. A key that is not here gives a SKIP line with its name, not a failure.
+      - name: Check payments against Razorpay (read-only)
+        if: ${{ always() && vars.PAYMENT_CHECK_ENABLED == 'true' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+          RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+        run: npx tsx scripts/check-payments-with-provider.ts
+
       # ------------------------------------------------------------------------------------------------------------
       # Read-only diagnostics (23 Dec 2026). Both steps print and write nothing, and both exist because the answer
       # lives in tables and at the provider, reachable only from here: webhook_events is service-role only and
