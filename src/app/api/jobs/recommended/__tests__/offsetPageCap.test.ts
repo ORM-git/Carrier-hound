@@ -248,3 +248,23 @@ describe("a page that hands back a cursor never says the list ended", () => {
     expect(terminal!.hasNextPage, `the terminal page ${JSON.stringify(terminal)} did not say the list had ended`).toBe(false);
   }, 60000);
 });
+
+// The feed read only `pageSize`, so `?limit=5` was ignored and served 25 rows (live, 31 Dec 2026). Search reads both.
+describe("limit is the page size on the recommended route too", () => {
+  const served = async (query: string) => {
+    db.jobs = Array.from({ length: 60 }, (_, n) => job(n));
+    const { status, body } = await call(recommended, `/api/jobs/recommended?${query}`);
+    expect(status).toBe(200);
+    return { rows: body.jobs.length, pageSize: body.pageSize };
+  };
+
+  it("limit=5 serves five rows, and no parameter still serves 25", async () => {
+    expect(await served("limit=5")).toEqual({ rows: 5, pageSize: 5 });
+    expect(await served("page=1")).toEqual({ rows: 25, pageSize: 25 });
+  });
+
+  it("an explicit pageSize wins, and limit keeps the cap of 50", async () => {
+    expect((await served("pageSize=10&limit=5")).pageSize).toBe(10);
+    expect((await served("limit=500")).pageSize).toBe(50);
+  });
+});
