@@ -1334,12 +1334,18 @@ export async function getOrCreateCompany(
 
   try {
     for (const candidate of lookupSlugs) {
-      const { data: existing } = await supabase
+      const { data: existing, error: lookupError } = await supabase
         .from('companies')
         .select('id, logo_url, domain')
         .eq('slug', candidate)
         .maybeSingle();
 
+      if (lookupError) {
+        // A read that failed is not "no row": going on to the next slug, or to the insert, could put this board on
+        // another employer's row. No company this run, and the summary says why.
+        recordDegradation('company resolution', lookupError.message);
+        return null;
+      }
       if (existing?.id) {
         companyCache.set(candidate, existing.id);
         logoRepairQueue.add(existing.id); // SQL enqueue keeps only companies without an eligible logo
@@ -1347,7 +1353,7 @@ export async function getOrCreateCompany(
       }
     }
 
-    const { data: inserted } = await supabase
+    const { data: inserted, error: insertError } = await supabase
       .from('companies')
       .insert([
         {
@@ -1368,6 +1374,17 @@ export async function getOrCreateCompany(
       logoRepairQueue.add(inserted.id);
       return inserted.id;
     }
+    if (insertError?.code === '23505') {
+      // Another shard inserted this slug between the lookup and the insert. Its row is the one to use.
+      const { data: raced } = await supabase.from('companies').select('id').eq('slug', slug).maybeSingle();
+      if (raced?.id) {
+        companyCache.set(slug, raced.id);
+        opts?.slugIndex?.set(slug, raced.id);
+        logoRepairQueue.add(raced.id);
+        return raced.id;
+      }
+    }
+    if (insertError) recordDegradation('company resolution', insertError.message);
   } catch (err) {
     // A board with no company row loses its company_id and its logo: degraded, not silent.
     recordDegradation('company resolution', err);
