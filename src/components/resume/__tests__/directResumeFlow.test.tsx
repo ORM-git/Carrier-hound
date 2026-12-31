@@ -32,13 +32,23 @@ describe('an unconfirmed upload cannot be lost without a word',()=>{
   await waitFor(()=>expect(added.mock.calls.some(([type])=>type==='beforeunload'),'the review screen registered no beforeunload listener').toBe(true));
   expect(leave()).toBe(true);
  });
- it('does not ask once the reader has saved',async()=>{
+ it('does not ask once the reader has saved',async({onTestFinished})=>{
+  const added=vi.spyOn(window,'addEventListener');
+  const removed=vi.spyOn(window,'removeEventListener');
+  onTestFinished(()=>{added.mockRestore();removed.mockRestore();});
   h.extract.mockResolvedValue('Resume text with enough content for a real extraction to proceed successfully');
   h.parse.mockReturnValue({profile:{...empty,name:'Real Test'}});
   render(<Upload selectedFile={new File(['resume'],'resume.txt',{type:'text/plain'})} reviewOnly isPro/>);
   await screen.findByText('Review resume details');
+  // Not asking means nothing unless the screen was asking before: with no guard at all, leave() is false here too.
+  await waitFor(()=>expect(added.mock.calls.some(([type])=>type==='beforeunload'),'the review screen registered no beforeunload listener').toBe(true));
+  const guard=added.mock.calls.find(([type])=>type==='beforeunload')![1];
+  expect(leave()).toBe(true);
   fireEvent.click(screen.getByRole('button',{name:/Confirm & save/}));
   await waitFor(()=>expect(h.save).toHaveBeenCalled());
+  // The save resolves before the effect's cleanup runs, so wait for the cleanup - and for that same listener, because
+  // removeEventListener is called happily for one that was never added.
+  await waitFor(()=>expect(removed.mock.calls.some(([type,listener])=>type==='beforeunload'&&listener===guard),'saving did not remove the beforeunload listener').toBe(true));
   expect(leave()).toBe(false);
  });
 });
