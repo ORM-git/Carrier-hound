@@ -163,7 +163,7 @@ const walk = async (qs = "", opts: { pageSize?: number; max?: number } = {}): Pr
 const render = (pages: Page[]) => pages.map((p) =>
   `page ${p.n}: ${p.ids.length} row(s)${p.ids.length ? ` [${p.ids.join(", ")}]` : ""}` +
   `${p.rungs.length ? ` rung=${p.rungs.join("+")} label=${p.labels.join("+")}` : " strict"}` +
-  `${p.cursorRung ? ` -> hands on ${p.cursorRung}` : ""} hasNextPage=${p.hasNextPage}` +
+  `${p.nextCursor ? ` -> cursor${p.cursorRung ? ` rung=${p.cursorRung}` : ""}` : " -> NO CURSOR"} hasNextPage=${p.hasNextPage}` +
   `${p.degraded ? ` degraded=${p.degraded}` : ""}`
 ).join("\n");
 
@@ -783,34 +783,28 @@ describe("the rung's complement the route actually composes", () => {
 // and hands the query back: the rung reads the strict filters with a scope flag and nothing else, which is the strict set
 // again. This cell walks that reader to exhaustion, because the claim is about the whole walk and not one page.
 describe("a rung whose named dimension has no complement is not walked", () => {
-  const india = (n: number) => job(UID(5100 + n), {
-    title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN",
-    remote: true, remote_scope: "remote", posted_at: new Date(base + n * 60_000).toISOString(),
-  });
   const usOnsite = (n: number) => job(UID(5200 + n), {
     title: "Frontend Developer", location: "Austin, United States", country_code: "US", country: "US",
     remote: false, remote_scope: "onsite", posted_at: new Date(base + n * 60_000).toISOString(),
   });
-  it("serves the strict rows and names no rung that cannot change them", async () => {
-    const rows = [india(1), india(2), india(3), usOnsite(1), usOnsite(2)];
+  it("names no rung when the rung's complement does not exist", async () => {
+    // A corpus the strict read cannot serve, so the page is empty and the ladder is asked to step. Nothing here is in the
+    // reader's saved country, and the only rung that could widen it is the other-countries one - whose complement is null
+    // while the country-equality rule is off, so its read is the strict read with a scope flag and it can serve nothing.
+    const rows = [usOnsite(1), usOnsite(2)];
     state.tables = {
       ...state.tables,
       jobs: rows,
       jobs_public: rows,
-      // The country is saved, not asked for: no `countryCode` param on the request, so the rung's complement is the
-      // saved-countries one, and the country-equality rule is off in this environment.
+      // The country is saved, not asked for: no `countryCode` param on the request.
       user_preferences: [{ user_id: "u1", roles: [], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: [] }],
     };
-    const pages = await walk("", { pageSize: 2, max: 6 });
-    const served = pages.flatMap((p) => p.ids);
-    // The rows the strict read can serve are the three Indian ones; the two US on-site rows are outside the reader's
-    // saved country and are what the other-countries rung would have to fetch to change the page - and it cannot, because
-    // its complement is null. So the walk serves no US row and no row twice.
-    expect(served.filter((id) => id.startsWith("00000000-0000-4000-8000-0000000052")), `a US row was served: ${render(pages)}`).toEqual([]);
-    expect(new Set(served).size, `a row was served twice: ${render(pages)}`).toBe(served.length);
+    const pages = await walk("", { pageSize: 25, max: 4 });
     // The claim: a rung that cannot change the rows must not be named as a rung the reader's filters gave way on. Naming
-    // it tells the reader their country was relaxed when the read they got was the strict one.
+    // it tells the reader their country was relaxed when the read they got was the strict one, and the empty page then
+    // reads as "we widened and still found nothing" rather than "nothing matched".
     expect(pages.flatMap((p) => p.rungs), `a rung was named that cannot change the rows: ${render(pages)}`).toEqual([]);
+    expect(pages.flatMap((p) => p.ids), `a row was served outside the strict set: ${render(pages)}`).toEqual([]);
     expectHonestPages(pages);
   }, 30000);
 });
