@@ -48,6 +48,12 @@ vi.mock("react-toastify", () => ({
   },
 }));
 
+// The reader here has paid before, so Buy opens the checkout with no spin and no code: the gate has its own cells.
+vi.mock("@/lib/billing/ownedPlan", async (original) => ({
+  ...(await original<typeof import("@/lib/billing/ownedPlan")>()),
+  getOwnedPlan: async () => ({ status: "none", plan: null, expiresAt: null, paidBefore: true }),
+}));
+
 import PricingPage from "../page";
 
 describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => {
@@ -245,9 +251,9 @@ describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => 
       const monthlyBtns = buyButtons.filter((b) => b.getAttribute("data-plan-code") === "monthly");
       const quarterlyBtns = buyButtons.filter((b) => b.getAttribute("data-plan-code") === "quarterly");
 
-      for (const btn of weeklyBtns) expect(btn.textContent).toBe("Buy Weekly");
-      for (const btn of monthlyBtns) expect(btn.textContent).toBe("Buy Monthly");
-      for (const btn of quarterlyBtns) expect(btn.textContent).toBe("Buy Quarterly");
+      for (const btn of weeklyBtns) expect(btn.textContent).toBe("Buy Weekly · ₹299");
+      for (const btn of monthlyBtns) expect(btn.textContent).toBe("Buy Monthly · ₹499");
+      for (const btn of quarterlyBtns) expect(btn.textContent).toBe("Buy Quarterly · ₹1,079");
 
       const text = container?.textContent || "";
       expect(text).not.toContain("Payments are currently unavailable.");

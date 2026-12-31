@@ -1,21 +1,5 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the order request each Buy button sends > monthly > no offer 1`] = `
-[
-  {
-    "body": {
-      "planCode": "monthly",
-    },
-    "headers": {
-      "Authorization": "Bearer fixture-token",
-      "Content-Type": "application/json",
-    },
-    "method": "POST",
-    "url": "/api/billing/razorpay/order",
-  },
-]
-`;
-
 exports[`the order request each Buy button sends > monthly > promo code applied 1`] = `
 [
   {
@@ -50,22 +34,6 @@ exports[`the order request each Buy button sends > monthly > spin offer applied 
 ]
 `;
 
-exports[`the order request each Buy button sends > quarterly > no offer 1`] = `
-[
-  {
-    "body": {
-      "planCode": "quarterly",
-    },
-    "headers": {
-      "Authorization": "Bearer fixture-token",
-      "Content-Type": "application/json",
-    },
-    "method": "POST",
-    "url": "/api/billing/razorpay/order",
-  },
-]
-`;
-
 exports[`the order request each Buy button sends > quarterly > promo code applied 1`] = `
 [
   {
@@ -89,22 +57,6 @@ exports[`the order request each Buy button sends > quarterly > spin offer applie
     "body": {
       "offerId": "off_1",
       "planCode": "quarterly",
-    },
-    "headers": {
-      "Authorization": "Bearer fixture-token",
-      "Content-Type": "application/json",
-    },
-    "method": "POST",
-    "url": "/api/billing/razorpay/order",
-  },
-]
-`;
-
-exports[`the order request each Buy button sends > weekly > no offer 1`] = `
-[
-  {
-    "body": {
-      "planCode": "weekly",
     },
     "headers": {
       "Authorization": "Bearer fixture-token",

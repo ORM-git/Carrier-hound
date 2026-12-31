@@ -21,9 +21,9 @@ import {
 
 const CORRECT_BODY = `
   <h1>Plans and pricing</h1>
-  <p>Weekly <span>₹299</span> one-time</p>
-  <p>Monthly <span>&#8377;499</span> one-time</p>
-  <p>Quarterly <span>₹1,079</span> one-time</p>
+  <p>Weekly <span>₹499</span> one-time</p>
+  <p>Monthly <span>&#8377;799</span> one-time</p>
+  <p>Quarterly <span>₹1,799</span> one-time</p>
   <p>Plans are prepaid for a fixed duration and do not auto-renew.</p>
 `;
 
@@ -40,7 +40,7 @@ const HARMLESS_NOISE_HEAD = `
 const HARMLESS_NOISE_BODY = `
   <img src="/_next/image?url=%2F692.png&w=499" alt="">
   <script>self.__next_f.push([1,"692:I[499,[],\\"\\"] plan auto-renews monthly first month"])</script>
-  <noscript>₹299 first month</noscript>
+  <noscript>₹499 first month</noscript>
   <svg viewBox="0 0 692 499"><text>499</text></svg>
 `;
 
@@ -112,38 +112,38 @@ async function run() {
   });
 
   await check("visible text extraction keeps responsive-visible content (hidden sm:block)", () => {
-    const text = extractVisibleText(page(`<span class="hidden sm:block">₹1,079</span><span class="hidden">₹399</span>`));
-    assert.ok(text.includes("₹1,079"), text);
+    const text = extractVisibleText(page(`<span class="hidden sm:block">₹1,799</span><span class="hidden">₹399</span>`));
+    assert.ok(text.includes("₹1,799"), text);
     assert.ok(!text.includes("399"), text);
   });
 
   // ---------------------------------------------------------------------------
   // Negative controls
   // ---------------------------------------------------------------------------
-  await check("negative control: a wrong visible price (₹899 instead of ₹499) fails", async () => {
-    const html = page(CORRECT_BODY.replace("&#8377;499", "₹899"));
+  await check("negative control: a wrong visible price (₹899 instead of ₹799) fails", async () => {
+    const html = page(CORRECT_BODY.replace("&#8377;799", "₹899"));
     await withServer(serveHtml(html), async (origin) => {
       const result = await checkPricingCopy(origin);
       assert.strictEqual(result.passed, false, "wrong price must fail");
-      assert.match(result.summary, /₹499/);
+      assert.match(result.summary, /₹799/);
     });
   });
 
-  await check("negative control: a missing price (no ₹1,079) fails", async () => {
-    const html = page(CORRECT_BODY.replace("₹1,079", "₹2,999"));
+  await check("negative control: a missing price (no ₹1,799) fails", async () => {
+    const html = page(CORRECT_BODY.replace("₹1,799", "₹2,999"));
     await withServer(serveHtml(html), async (origin) => {
       const result = await checkPricingCopy(origin);
       assert.strictEqual(result.passed, false, "missing price must fail");
-      assert.match(result.summary, /₹1,079/);
+      assert.match(result.summary, /₹1,799/);
     });
   });
 
   await check("negative control: required prices only in scripts/hidden markup do not count", async () => {
     const html = page(
       `<h1>Pricing</h1><p>Plans do not auto-renew.</p>
-       <script>window.__prices = "₹299 ₹499 ₹1,079"</script>
-       <div hidden>₹299 ₹499 ₹1,079</div>
-       <a href="/plans?p=299&q=499&r=1,079">See plans</a>`
+       <script>window.__prices = "₹499 ₹799 ₹1,799"</script>
+       <div hidden>₹499 ₹799 ₹1,799</div>
+       <a href="/plans?p=499&q=799&r=1,799">See plans</a>`
     );
     await withServer(serveHtml(html), async (origin) => {
       const result = await checkPricingCopy(origin);
@@ -178,21 +178,21 @@ async function run() {
   // Number boundaries
   // ---------------------------------------------------------------------------
   await check("number boundaries: 1,499 / 4990 / 2,499 / 692.5 are not 299 or 692", () => {
-    const evaluation = evaluatePricingText("₹299 ₹499 ₹1,079 do not auto-renew. ₹1,499 4990 2,499 1692 692.5");
+    const evaluation = evaluatePricingText("₹499 ₹799 ₹1,799 do not auto-renew. ₹1,499 4990 2,499 1692 692.5");
     assert.deepStrictEqual(evaluation.forbidden, []);
     assert.strictEqual(evaluation.passed, true);
   });
 
-  await check("number boundaries: ₹4,499 / ₹1079 / ₹1,0790 do not satisfy required prices", () => {
-    const evaluation = evaluatePricingText("₹4,499 ₹1079 ₹1,0790 plans do not auto-renew.");
-    assert.deepStrictEqual(evaluation.missing, ["₹299", "₹499", "₹1,079"]);
+  await check("number boundaries: ₹4,499 / ₹1799 / ₹1,7990 do not satisfy required prices", () => {
+    const evaluation = evaluatePricingText("₹4,499 ₹1799 ₹1,7990 plans do not auto-renew.");
+    assert.deepStrictEqual(evaluation.missing, ["₹499", "₹799", "₹1,799"]);
   });
 
   await check("number boundaries: standalone 692 is caught; first-period offer prices are allowed", () => {
-    assert.deepStrictEqual(evaluatePricingText("₹299 ₹499 ₹1,079 was 692").forbidden, ["692"]);
-    assert.deepStrictEqual(evaluatePricingText("₹299 ₹499 ₹1,079 (₹299)").forbidden, []);
+    assert.deepStrictEqual(evaluatePricingText("₹499 ₹799 ₹1,799 was 692").forbidden, ["692"]);
+    assert.deepStrictEqual(evaluatePricingText("₹499 ₹799 ₹1,799 (₹499)").forbidden, []);
     // 40% first-period prices (weekly 299 / monthly 479 / quarterly 1,079) shown after a spin are not violations.
-    assert.deepStrictEqual(evaluatePricingText("₹299 ₹499 ₹1,079 ₹799 ₹479 ₹1,799"), { passed: true, missing: [], forbidden: [] });
+    assert.deepStrictEqual(evaluatePricingText("₹499 ₹799 ₹1,799 ₹299 ₹479 ₹1,079"), { passed: true, missing: [], forbidden: [] });
   });
 
   // ---------------------------------------------------------------------------

@@ -24,7 +24,10 @@ const mockCreateClient = vi.fn((_url: string, _key: string, _opts?: any) => ({
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
     order: vi.fn().mockReturnThis(),
-    limit: vi.fn().mockReturnThis(),
+    // The paid-order lookup awaits the list: this account has paid before.
+    limit: vi.fn(function (this: any) {
+      return table === "payment_orders" ? Object.assign(Promise.resolve({ data: [{ id: "paid_before" }], error: null }), { maybeSingle: this.maybeSingle }) : this;
+    }),
     update: vi.fn().mockReturnThis(),
     upsert: vi.fn().mockResolvedValue({ data: null, error: null }),
     maybeSingle: vi.fn().mockResolvedValue({

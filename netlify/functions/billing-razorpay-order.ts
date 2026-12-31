@@ -5,7 +5,7 @@ import {
 } from "../../src/lib/billing/quota";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
-import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "../../src/lib/billing/offers";
+import { firstCheckoutRefusal, validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "../../src/lib/billing/offers";
 import { getOwnedPlan, planRefusal } from "../../src/lib/billing/planEligibility";
 import type { PlanCode } from "../../src/lib/billing/quota";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
@@ -473,6 +473,11 @@ export function createHandler(deps: BillingOrderDeps = {}) {
         }
         amountInPaise = offerCheck.amountPaise;
         appliedOffer = { offerId: offerCheck.offerId, percent: offerCheck.percent };
+      } else if (pricing.type === "plan") {
+        // The first checkout needs a spin or a promo code (owner, 31 Dec 2026). This handler does not read codes, so
+        // here a code alone does not open the checkout.
+        const gate = await firstCheckoutRefusal(supabaseAdmin, user.id);
+        if (gate) return { statusCode: gate.status, headers, body: JSON.stringify({ error: gate.error, code: gate.code }) };
       }
       const currency = pricing.currency;
       const receipt = `rcpt_${user.id.slice(0, 8)}_${Date.now()}`;

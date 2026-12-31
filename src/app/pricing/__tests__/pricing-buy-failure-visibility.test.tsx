@@ -47,6 +47,12 @@ vi.mock("@/components/Footer", () => ({ default: () => null }));
 vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => null }));
 vi.mock("react-toastify", () => ({ toast: { error: (...a: any[]) => mockToastError(...a), success: vi.fn(), info: vi.fn() } }));
 
+// The reader here has paid before, so Buy opens the checkout with no spin and no code: the gate has its own cells.
+vi.mock("@/lib/billing/ownedPlan", async (original) => ({
+  ...(await original<typeof import("@/lib/billing/ownedPlan")>()),
+  getOwnedPlan: async () => ({ status: "none", plan: null, expiresAt: null, paidBefore: true }),
+}));
+
 import PricingPage from "../page";
 
 describe("Buy button: a click always ends in a visible outcome", () => {
@@ -143,7 +149,7 @@ describe("Buy button: a click always ends in a visible outcome", () => {
   // The half that actually broke. 14 Dec's failed checkout was a monthly plan, and the monthly path does not go through
   // handleProCheckout at all - it goes through openRazorpaySubscription, with its own onDismiss. A dismissal test that
   // only drives the one-time path leaves the subscription capture unproven, which is exactly the capture the incident
-  // needed. This drives the subscription path: consent ticked, monthly plan, subscription window closed.
+  // needed. This drives the subscription path: monthly plan, subscription window closed.
   it("records a dismissed subscription checkout with its plan and mode", async () => {
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     mockGetSession.mockResolvedValue({ data: { session: { user: { id: "free-user" } } } });
@@ -152,14 +158,6 @@ describe("Buy button: a click always ends in a visible outcome", () => {
     });
     await mountPage();
 
-    const consent = container!.querySelector(
-      '[data-testid="autorenew-consent-checkbox"][data-plan-code="monthly"]'
-    ) as HTMLInputElement | null;
-    expect(consent).not.toBeNull();
-    await act(async () => {
-      consent!.click();
-      await Promise.resolve();
-    });
 
     await act(async () => {
       buy("monthly").click();

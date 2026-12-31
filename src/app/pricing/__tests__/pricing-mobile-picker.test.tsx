@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // CM mobile item 23: mobile plan picker with Monthly (middle tier) preselected; CTA follows the selection;
-// selecting never starts checkout; recurring consent stays unchecked.
+// selecting never starts checkout; there is no consent box to tick.
 const mockHandleProCheckout = vi.fn();
 const mockOpenSubscription = vi.fn();
 vi.mock("@/lib/billing/checkout", () => ({
@@ -19,6 +19,12 @@ vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: 
 vi.mock("@/components/Footer", () => ({ default: () => null }));
 vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => null }));
 vi.mock("react-toastify", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
+
+// The reader here has paid before, so Buy opens the checkout with no spin and no code: the gate has its own cells.
+vi.mock("@/lib/billing/ownedPlan", async (original) => ({
+  ...(await original<typeof import("@/lib/billing/ownedPlan")>()),
+  getOwnedPlan: async () => ({ status: "none", plan: null, expiresAt: null, paidBefore: true }),
+}));
 
 import PricingPage from "../page";
 
@@ -63,32 +69,24 @@ describe("mobile plan picker (item 23)", () => {
     await act(async () => radios()[0].click());
     expect(card("weekly").className).not.toContain("min-[0px]:hidden");
     expect(card("monthly").className).toContain("min-[0px]:hidden");
-    expect(card("weekly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Weekly");
+    expect(card("weekly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Weekly · ₹299");
     await act(async () => radios()[2].click());
     expect(card("quarterly").className).not.toContain("min-[0px]:hidden");
-    expect(card("quarterly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Quarterly");
+    expect(card("quarterly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Quarterly · ₹1,079");
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
     expect(mockOpenSubscription).not.toHaveBeenCalled();
   });
 
-  it("keeps prices, durations and the unchecked recurring consent gating Buy Monthly", () => {
-    const consent = container.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"][data-plan-code="monthly"]')!;
-    // One box per plan that can take a recurring charge (30 Dec 2026): all three renew, so all three carry one.
-    expect(container.querySelectorAll('[data-testid="autorenew-consent-checkbox"]').length).toBe(3);
-    expect(consent.checked).toBe(false);
-    expect((card("monthly").querySelector("button[data-plan-code]") as HTMLButtonElement).disabled).toBe(true);
+  it("keeps the three cards and prices, with the authorisation sentence on each and no box", () => {
+    expect(container.querySelectorAll('[data-testid="autorenew-consent-sentence"]').length).toBe(3);
+    expect(container.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+    expect((card("monthly").querySelector("button[data-plan-code]") as HTMLButtonElement).disabled).toBe(false);
     expect(container.querySelectorAll("[data-plan-card]").length).toBe(3); // desktop cards all still rendered
     for (const r of radios()) expect(r.closest("label")?.textContent).toMatch(/₹/);
   });
   it.each(["weekly", "monthly", "quarterly"])("explicit Buy %s uses correct checkout and cancellation unlocks retry", async (plan) => {
     const radio = radios().find(r => r.value === plan)!;
     await act(async () => radio.click());
-    // Every plan authorises its own renewal now, so every plan has to be ticked before its Buy works.
-    const consent = container.querySelector<HTMLInputElement>(
-      `[data-testid="autorenew-consent-checkbox"][data-plan-code="${plan}"]`
-    )!;
-    expect(consent.checked).toBe(false);
-    await act(async () => consent.click());
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
     expect(mockOpenSubscription).not.toHaveBeenCalled();
     const buy = card(plan).querySelector<HTMLButtonElement>('button[data-plan-code]')!;

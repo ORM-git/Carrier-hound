@@ -157,7 +157,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
         }),
       });
 
-      const mockSupabaseAdmin = createMockSupabase();
+      const mockSupabaseAdmin = createMockSupabase({ paidOrders: [{ id: "paid_before" }] });
 
       (fakeOrderReq as any).__testDeps = {
         getSupabaseAdmin: () => mockSupabaseAdmin,

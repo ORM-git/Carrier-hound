@@ -35,7 +35,7 @@ function admin(opts: { promo: any; paid?: any[]; mine?: any[]; count?: number })
 }
 
 describe("validatePromoForOrder with a full-grant code", () => {
-  it("accepts a 100% code at exactly zero, without going through discountedPaise", async () => {
+  it("accepts a 100% code at exactly zero", async () => {
     const res = await validatePromoForOrder(
       admin({ promo: { id: "p1", code: "BANANA100", percent: 100, active: true, max_redemptions: 10 } }),
       "u1",
@@ -63,7 +63,7 @@ describe("validatePromoForOrder with a full-grant code", () => {
     expect(res.status).toBe(422);
   });
 
-  it("prices an ordinary discount exactly as before", async () => {
+  it("prices an ordinary discount code at the plan price, never below it", async () => {
     const res = await validatePromoForOrder(
       admin({ promo: { id: "p3", code: "CM-AAAA", percent: 40, active: true, max_redemptions: null } }),
       "u1",
@@ -72,7 +72,7 @@ describe("validatePromoForOrder with a full-grant code", () => {
     );
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.amountPaise).toBe(29900);
+    expect(res.amountPaise).toBe(49900);
   });
 
   it("refuses a 100% code once the row's cap is reached", async () => {

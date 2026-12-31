@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { discountedPaise, validateOfferForOrder, toOfferView, offerStatus, OFFER_FIRST_PAYMENT_PAISE } from "@/lib/billing/offers";
+import { firstCheckoutRefusal, validateOfferForOrder, toOfferView, offerStatus } from "@/lib/billing/offers";
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 import { GET, POST } from "@/app/api/billing/offer/route";
 
@@ -12,30 +12,35 @@ const admin = (r: any, err: any = null) => ({ rpc: async () => ({ data: r ? [r] 
 const REG = PLAN_DEFINITIONS.monthly.price_paise; // catalog price, whatever it is
 const monthly = { type: "plan", code: "monthly", amount_paise: REG };
 
-describe("discountedPaise", () => {
-  it("whole-rupee rounding (no pinned amount): 499 at 40% is 299, 1,079 at 40% is 647", () => {
-    expect(discountedPaise(49900, 40, null)).toBe(29900);
-    expect(discountedPaise(107900, 40, null)).toBe(64700);
-    expect(discountedPaise(49900, 10, null)).toBe(44900);
+describe("firstCheckoutRefusal: a checkout with no spin and no code", () => {
+  const db = (o: { orders?: any[]; ordersErr?: any; sub?: any }) => ({
+    from: (table: string) => {
+      const filters: Record<string, unknown> = {};
+      const answer = () => table === "payment_orders"
+        ? { data: o.ordersErr ? null : (o.orders ?? []).filter((r) => r.user_id === filters.user_id && r.status === filters.status), error: o.ordersErr ?? null }
+        : { data: o.sub ?? null, error: null };
+      const q: any = {
+        select: () => q, order: () => q, limit: () => q,
+        eq: (k: string, v: unknown) => { filters[k] = v; return q; },
+        maybeSingle: async () => answer(),
+        then: (ok: any) => Promise.resolve(answer()).then(ok),
+      };
+      return q;
+    },
   });
-  it("no pinned amount: a code's 40% is derived per plan", () => {
-    expect(OFFER_FIRST_PAYMENT_PAISE).toBeNull();
-    expect(discountedPaise(29900, 40)).toBe(17900);
-    expect(discountedPaise(49900, 40)).toBe(29900);
-    expect(discountedPaise(107900, 40)).toBe(64700);
+  const live = { plan_id: "weekly", status: "active", current_period_end: new Date(Date.now() + 86400000).toISOString(), provider: "razorpay", customer_id: null, subscription_id: null };
+
+  it("refuses an account with no paid order", async () => {
+    expect(await firstCheckoutRefusal(db({}), "u1")).toMatchObject({ status: 409, code: "OFFER_REQUIRED" });
+    expect(await firstCheckoutRefusal(db({ orders: [{ user_id: "u1", status: "created" }, { user_id: "u2", status: "paid" }] }), "u1")).toMatchObject({ code: "OFFER_REQUIRED" });
   });
-  it("a pinned first-payment amount wins, and must be below the regular price", () => {
-    expect(discountedPaise(79900, 40, 29900)).toBe(29900);
-    expect(discountedPaise(79900, 40, 49900)).toBe(49900);
-    expect(() => discountedPaise(79900, 40, 79900)).toThrow();
-    expect(() => discountedPaise(79900, 40, 50)).toThrow();
+  it("lets an account with a paid order through, and one that holds a plan now", async () => {
+    expect(await firstCheckoutRefusal(db({ orders: [{ user_id: "u1", status: "paid" }] }), "u1")).toBeNull();
+    expect(await firstCheckoutRefusal(db({ sub: live }), "u1")).toBeNull();
+    expect(await firstCheckoutRefusal(db({ sub: { ...live, current_period_end: "2026-01-01T00:00:00Z" } }), "u1")).toMatchObject({ code: "OFFER_REQUIRED" });
   });
-  it("rejects percents outside the allowlist and bad prices", () => {
-    expect(() => discountedPaise(79900, 99, null)).toThrow();
-    expect(() => discountedPaise(79900, 0, null)).toThrow();
-    expect(() => discountedPaise(0, 40, null)).toThrow();
-    expect(() => discountedPaise(79.5, 40, null)).toThrow();
-    expect(() => discountedPaise(49900, 40, 49900)).toThrow(); // pinned amount not below the regular price
+  it("sells nothing when the orders cannot be read", async () => {
+    expect(await firstCheckoutRefusal(db({ ordersErr: { message: "down" }, sub: live }), "u1")).toMatchObject({ status: 503, code: "OFFER_UNAVAILABLE" });
   });
 });
 

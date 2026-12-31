@@ -102,8 +102,7 @@ describe("a billing read that fails on /pricing is counted, with its status", ()
   // constant; they read the page.
   // -------------------------------------------------------------------------------------------------------------------
 
-  const STRIP_COPY = "We could not load your discount just now. Regular prices apply.";
-  const USED_COPY = "Your 40% offer has already been used. Regular prices apply.";
+  const STRIP_COPY = "We could not load your discount just now. Reload the page to try again.";
   const text = () => document.body.textContent || "";
 
   it("a first read that fails and a second that answers shows no strip and the live offer", async () => {
@@ -178,7 +177,8 @@ describe("a billing read that fails on /pricing is counted, with its status", ()
     );
     expect(calls, "an answer was retried").toBe(1);
     expect(captured("pricing_offer_unavailable"), "an answer was reported as a failure").toHaveLength(0);
-    expect(text(), "the spent offer was not stated").toContain(USED_COPY);
+    // A spent offer means a paid account: it sees the price it pays, struck list price included.
+    expect(document.querySelector('[data-plan-card="monthly"] s')?.textContent).toBe("₹799");
   });
 
   it("a 429 with Retry-After: 30 does not hold the page for 30 seconds", async () => {

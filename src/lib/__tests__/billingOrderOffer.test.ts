@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
   openOrders: [] as any[],
   openErr: null as any,
   insertErr: null as any,
+  // An earlier paid order, so a cell about something else buys with no spin and no code. The gate cells set it false.
+  paidBefore: true,
   subRow: null as any,
   subErr: null as any,
 }));
@@ -107,6 +109,7 @@ function makeAdmin() {
         const filters: Record<string, any> = {};
         const builder: any = {
           eq: (field: string, value: any) => { filters[field] = value; return builder; },
+          limit: async () => ({ data: state.paidBefore ? [{ id: "paid_before" }] : [], error: null }),
           order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: state.subRow, error: state.subErr }) }) }),
           in: () => ({
             limit: async () => ({
@@ -152,6 +155,7 @@ beforeEach(() => {
   state.openOrders = [];
   state.openErr = null;
   state.insertErr = null;
+  state.paidBefore = true;
   state.subRow = null;
   state.subErr = null;
   state.admin = makeAdmin();
@@ -168,6 +172,18 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
     expect(rzpBody().amount).toBe(49900);
     expect(rzpBody().notes.offer_id).toBeUndefined();
     expect(state.admin.rpc).not.toHaveBeenCalled();
+  });
+
+  it("a first checkout with no spin and no code is refused with OFFER_REQUIRED: no provider call, no row", async () => {
+    state.paidBefore = false;
+    for (const extra of [{}, { offerId: "" }, { offerId: null, promoCode: "" }]) {
+      const res = await POST(makeRequest({ planId: "monthly", ...extra }));
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("OFFER_REQUIRED");
+    }
+    expect(state.fetchFn).not.toHaveBeenCalled();
+    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
+    expect((await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }))).status).toBe(200);
   });
 
   it("valid offer: Razorpay order and payment_orders row carry the server-computed discounted amount; client amount ignored", async () => {
@@ -317,7 +333,7 @@ describe("plan eligibility on the order route (no downgrade, no same-plan purcha
     state.fetchFn.mockClear();
     return POST(makeRequest({ planId: plan }));
   };
-  it("free user: all plans allowed", async () => {
+  it("nothing owned now: all plans allowed", async () => {
     for (const p of ["weekly", "monthly", "quarterly"]) expect((await buy(p)).status).toBe(200);
   });
   it.each([

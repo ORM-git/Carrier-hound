@@ -1,7 +1,8 @@
-// Typed promo codes (owner, 7 Dec 2026): percent off the FIRST payment of any of the three plans, once per user per
-// code, no expiry. The server owns the percent and the price; the client only sends the code text and the plan.
+// Typed promo codes (owner, 7 Dec 2026): for the FIRST payment of any of the three plans, once per user per code, no
+// expiry. A discount code opens the checkout at the plan price, like the wheel, and never goes below it (owner,
+// 31 Dec 2026). The server owns the price; the client only sends the code text and the plan.
 // A promo code and the spin offer are alternatives and are never stacked. DB: migration 20261207c_promo_codes.sql.
-import { OFFER_PLAN_CODES, discountedPaise } from "@/lib/billing/offers";
+import { ALLOWED_OFFER_PERCENTS, OFFER_PLAN_CODES, hasPaidBefore } from "@/lib/billing/offers";
 
 export const PROMO_CODE_RE = /^[A-Z0-9-]{4,24}$/;
 /** No 0/O/1/I so a code read aloud or typed from a screenshot is not mistyped. */
@@ -48,10 +49,9 @@ export async function validatePromoForOrder(
 ): Promise<PromoCheck> {
   // First payment only. Checked before the code is looked up so a real code and a fake one answer the same
   // for a user who already paid.
-  const { data: paid, error: paidErr } = await supabaseAdmin
-    .from("payment_orders").select("id").eq("user_id", userId).eq("status", "paid").limit(1);
-  if (paidErr) return { ok: false, code: "PROMO_UNAVAILABLE", status: 503 };
-  if (Array.isArray(paid) ? paid.length > 0 : Boolean(paid)) return { ok: false, code: "PROMO_FIRST_PAYMENT_ONLY", status: 409 };
+  const before = await hasPaidBefore(supabaseAdmin, userId);
+  if (!before.ok) return { ok: false, code: "PROMO_UNAVAILABLE", status: 503 };
+  if (before.paid) return { ok: false, code: "PROMO_FIRST_PAYMENT_ONLY", status: 409 };
 
   const code = normalizePromoCode(rawCode);
   if (!code) return { ok: false, code: "PROMO_INVALID", status: 422 };
@@ -83,15 +83,12 @@ export async function validatePromoForOrder(
     if (count >= row.max_redemptions) return { ok: false, code: "PROMO_EXHAUSTED", status: 409 };
   }
 
-  // A full grant is not a discount. discountedPaise() deliberately refuses any percent outside
-  // ALLOWED_OFFER_PERCENTS and floors its result at 100 paise, so a 100% code must never reach it: it is priced
-  // at exactly zero here and redeemed without a payment (owner, 18 Dec). The shared percent list stays as it is,
-  // so the spin offer and every paid path can never produce a zero charge.
-  let amountPaise: number;
-  if (row.percent >= 100) {
-    amountPaise = 0;
-  } else {
-    try { amountPaise = discountedPaise(pricing.amount_paise, row.percent); } catch { return { ok: false, code: "PROMO_INVALID", status: 422 }; }
+  // A code never prices below the plan price (owner, 31 Dec 2026: 299 / 499 / 1,079 is the floor). A discount code is
+  // the same gate as the wheel: whatever its percent says, the amount is the plan price. A full grant is not a discount:
+  // it is exactly zero here and is redeemed without a payment (owner, 18 Dec).
+  if (row.percent < 100 && !(ALLOWED_OFFER_PERCENTS as readonly number[]).includes(row.percent)) {
+    return { ok: false, code: "PROMO_INVALID", status: 422 };
   }
+  const amountPaise = row.percent >= 100 ? 0 : pricing.amount_paise;
   return { ok: true, promoId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise, maxRedemptions: row.max_redemptions ?? null, openOrder: own ? { provider_order_id: own.provider_order_id ?? null, amount_paise: own.amount_paise ?? null, currency: own.currency ?? null, mode: own.mode ?? null, plan_code: own.plan_code ?? null } : null };
 }

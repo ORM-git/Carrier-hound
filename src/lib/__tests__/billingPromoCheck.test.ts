@@ -36,7 +36,7 @@ describe("promo check route", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, percent: 40, plan: "monthly", regularPaise: 79900, discountedPaise: 49900 });
   });
-  it("returns a 100% full grant at zero without running it through the discount arithmetic", async () => {
+  it("returns a 100% full grant at zero as the validator priced it", async () => {
     state.validate = vi.fn(async () => ({ ok: true, promoId: "p1", percent: 100, regularPaise: 79900, amountPaise: 0 }));
     const res = await call({ code: "BANANA100", planCode: "monthly" });
     expect(res.status).toBe(200);

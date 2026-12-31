@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // CM mobile item 23: mobile plan picker with Monthly (middle tier) preselected; CTA follows the selection;
-// selecting never starts checkout; recurring consent stays unchecked.
+// selecting never starts checkout; there is no consent box to tick.
 const mockHandleProCheckout = vi.fn();
 const mockOpenSubscription = vi.fn();
 vi.mock("@/lib/billing/checkout", () => ({
@@ -22,6 +22,12 @@ vi.mock("@/components/Footer", () => ({ default: () => null }));
 vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => null }));
 const mockToast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn() }));
 vi.mock("react-toastify", () => ({ toast: mockToast }));
+
+// The reader here has paid before, so Buy opens the checkout with no spin and no code: the gate has its own cells.
+vi.mock("@/lib/billing/ownedPlan", async (original) => ({
+  ...(await original<typeof import("@/lib/billing/ownedPlan")>()),
+  getOwnedPlan: async () => ({ status: "none", plan: null, expiresAt: null, paidBefore: true }),
+}));
 
 import PricingPage from "../page";
 import { PLAN_PRICING, PLANS } from "@/config/plans";
@@ -67,20 +73,18 @@ describe("mobile plan picker (item 23)", () => {
     await act(async () => radios()[0].click());
     expect(card("weekly").className).not.toContain("min-[0px]:hidden");
     expect(card("monthly").className).toContain("min-[0px]:hidden");
-    expect(card("weekly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Weekly");
+    expect(card("weekly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Weekly · ₹299");
     await act(async () => radios()[2].click());
     expect(card("quarterly").className).not.toContain("min-[0px]:hidden");
-    expect(card("quarterly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Quarterly");
+    expect(card("quarterly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Quarterly · ₹1,079");
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
     expect(mockOpenSubscription).not.toHaveBeenCalled();
   });
 
-  it("keeps prices, durations and the unchecked recurring consent gating Buy Monthly", () => {
-    const consent = container.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"][data-plan-code="monthly"]')!;
-    // One box per plan that can take a recurring charge (30 Dec 2026).
-    expect(container.querySelectorAll('[data-testid="autorenew-consent-checkbox"]').length).toBe(3);
-    expect(consent.checked).toBe(false);
-    expect((card("monthly").querySelector("button[data-plan-code]") as HTMLButtonElement).disabled).toBe(true);
+  it("keeps the three cards and prices, with the authorisation sentence on each and no box", () => {
+    expect(container.querySelectorAll('[data-testid="autorenew-consent-sentence"]').length).toBe(3);
+    expect(container.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+    expect((card("monthly").querySelector("button[data-plan-code]") as HTMLButtonElement).disabled).toBe(false);
     expect(container.querySelectorAll("[data-plan-card]").length).toBe(3); // desktop cards all still rendered
     for (const r of radios()) expect(r.closest("label")?.textContent).toMatch(/₹/);
   });
@@ -124,8 +128,6 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
     Array.from(container.querySelectorAll("[data-plan-card]"))
       .filter((c) => !c.className.includes("min-[0px]:hidden"))
       .map((c) => c.getAttribute("data-plan-card"));
-  const consent = (plan = "monthly") =>
-    container.querySelector<HTMLInputElement>(`[data-testid="autorenew-consent-checkbox"][data-plan-code="${plan}"]`)!;
 
   it("radios form one native group (arrow keys move within it) and are reachable by keyboard", async () => {
     expect(new Set(radios().map((r) => r.name)).size).toBe(1);
@@ -147,7 +149,7 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
       await act(async () => radios().find((r) => r.value === id)!.click());
       expect(visibleCards()).toEqual([id]);
       expect(buy(id).getAttribute("data-plan-code")).toBe(id);
-      expect(buy(id).textContent).toBe(`Buy ${PLANS.find((p) => p.id === id)!.name}`);
+      expect(buy(id).textContent).toBe(`Buy ${PLANS.find((p) => p.id === id)!.name} · ₹${PLAN_PRICING[id].price_inr.toLocaleString("en-IN")}`);
       const label = radios().find((r) => r.value === id)!.closest("label")!.textContent!;
       expect(label).toContain(`₹${PLAN_PRICING[id].price_inr.toLocaleString("en-IN")}`);
       // All three plans renew (owner, 30 Dec 2026), so every card states its own renewal instead of a fixed window.
@@ -170,11 +172,7 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
     ]);
   });
 
-  it("consent starts unchecked; ticking it never starts checkout; only the explicit Buy click does, once", async () => {
-    expect(consent().checked).toBe(false);
-    expect(buy("monthly").disabled).toBe(true);
-    await act(async () => consent().click());
-    expect(consent().checked).toBe(true);
+  it("only the explicit Buy click starts the checkout, once, and it carries the consent", async () => {
     expect(mockOpenSubscription).not.toHaveBeenCalled();
     mockOpenSubscription.mockImplementation(() => new Promise(() => {})); // provider sheet stays open
     await act(async () => buy("monthly").click());

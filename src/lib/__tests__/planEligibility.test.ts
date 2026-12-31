@@ -89,6 +89,34 @@ describe("GET /api/billing/plan-eligibility", () => {
   });
 });
 
+describe("GET /api/billing/plan-eligibility: paidBefore", () => {
+  const read = async (orders: any[] | null) => {
+    const wanted: Record<string, unknown> = {};
+    const table = (name: string) => {
+      const q: any = {
+        select: () => q, order: () => q, limit: () => q,
+        eq: (k: string, v: unknown) => { if (name === "payment_orders") wanted[k] = v; return q; },
+        maybeSingle: async () => ({ data: null, error: null }),
+        then: (ok: any) => Promise.resolve(orders ? { data: orders.filter((o) => o.user_id === wanted.user_id && o.status === wanted.status), error: null } : { data: null, error: { message: "down" } }).then(ok),
+      };
+      return q;
+    };
+    const req: any = new Request("https://x.test/api/billing/plan-eligibility", { headers: { Authorization: "Bearer t" } });
+    req.__testDeps = {
+      env: { NEXT_PUBLIC_BILLING_ENABLED: "true" },
+      getSupabaseAdmin: () => ({ from: table, auth: { getUser: async () => ({ data: { user: { id: "u1" } }, error: null }) } }),
+      checkRateLimit: async () => ({ allowed: true, retryAfter: 0 }),
+    };
+    const res = await GET(req);
+    return [res.status, (await res.json()).paidBefore];
+  };
+  it("is true only for the reader's own paid order, and an unread table is a 503", async () => {
+    expect(await read([{ user_id: "u1", status: "paid" }])).toEqual([200, true]);
+    expect(await read([{ user_id: "u1", status: "created" }, { user_id: "u2", status: "paid" }])).toEqual([200, false]);
+    expect(await read(null)).toEqual([503, undefined]);
+  });
+});
+
 describe("subscription route guard (Next + Netlify)", () => {
   it("both refuse same/lower plans via planRefusal, only for a live subscription with a plan_id, before reuse/creation", async () => {
     const fs = await import("node:fs");

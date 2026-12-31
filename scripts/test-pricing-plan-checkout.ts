@@ -114,6 +114,8 @@ function createMockSupabaseAdmin(options: MockSupabaseOptions = {}) {
 
         if (table === "payment_orders") {
           return {
+            // The first-checkout gate: this account has paid before.
+            select: () => ({ eq: () => ({ eq: () => ({ limit: async () => ({ data: [{ id: "paid_before" }], error: null }) }) }) }),
             insert: (data: any) => {
               insertedOrder = data;
               return {

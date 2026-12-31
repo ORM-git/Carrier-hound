@@ -45,7 +45,7 @@ describe("the order request each Buy button sends", () => {
     sessionStorage.clear();
     fetchMock.mockReset().mockImplementation(async (url: string) =>
       String(url).includes("/promo/check")
-        ? { ok: true, status: 200, json: async () => ({ percent: 40, discountedPaise: 29900, regularPaise: 49900 }) }
+        ? { ok: true, status: 200, json: async () => ({ percent: 40, discountedPaise: 49900, regularPaise: 49900 }) }
         : { ok: false, status: 503, json: async () => ({ error: "fixture stops here" }) }
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -68,9 +68,13 @@ describe("the order request each Buy button sends", () => {
   };
 
   describe.each(["weekly", "monthly", "quarterly"])("%s", (id) => {
-    it("no offer", async () => {
+    it("no spin and no code: Buy opens the drawer and sends nothing", async () => {
+      const opened = vi.fn();
+      document.addEventListener("cm:try-luck", opened);
       await buy(id);
-      expect(orders()).toMatchSnapshot();
+      document.removeEventListener("cm:try-luck", opened);
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(orders()).toEqual([]);
     });
     it("spin offer applied", async () => {
       await act(async () => {

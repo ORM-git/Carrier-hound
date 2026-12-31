@@ -56,6 +56,16 @@ export const PLAN_PRICING: Record<"weekly" | "monthly" | "quarterly", PlanPricin
   },
 } as const;
 
+/**
+ * The list price /pricing shows struck through (owner, 31 Dec 2026: 499 / 799 / 1,799). Display only. No route, order,
+ * mandate or email reads it: the charge is always PLAN_PRICING above.
+ */
+export const LIST_PRICE_INR: Record<PlanPricingItem["code"], number> = { weekly: 499, monthly: 799, quarterly: 1799 };
+
+/** The marker on a card: how far the charge is below the list price, rounded down so it never claims too much. */
+export const listDiscountPercent = (code: PlanPricingItem["code"]): number =>
+  Math.floor((1 - PLAN_PRICING[code].price_inr / LIST_PRICE_INR[code]) * 100);
+
 export function getPlanPricePaise(
   planCode: "weekly" | "monthly" | "quarterly"
 ): number {

@@ -18,6 +18,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const state = vi.hoisted(() => ({
   rateLimit: null as any,
+  // An earlier paid order, so these cells buy with no spin. The gate cell sets it false.
+  paidBefore: true,
   admin: null as any,
   fetchFn: null as any,
   banCheck: null as any,
@@ -86,6 +88,8 @@ function makeAdmin() {
       },
       select: () => ({
         eq: () => ({
+          // An earlier paid order: this file is about the limiter, not the spin.
+          eq: () => ({ limit: async () => ({ data: state.paidBefore ? [{ id: "paid_before" }] : [], error: null }) }),
           order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
         }),
       }),
@@ -122,6 +126,7 @@ beforeEach(() => {
   process.env.RAZORPAY_MODE = "test";
   process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = "rzp_test_123";
   process.env.RAZORPAY_KEY_SECRET = "test-secret";
+  state.paidBefore = true;
   state.admin = makeAdmin();
   state.rateLimit = vi.fn(async () => ({ allowed: true, retryAfter: 0, currentCount: 1, source: "shared" }));
   state.banCheck = vi.fn(async () => ({ isBlocked: false }));
@@ -156,6 +161,16 @@ describe("Netlify billing-razorpay-order rate limiting (parity with Next route)"
 
     expect(state.fetchFn).toHaveBeenCalledTimes(1);
     expect(state.admin.calls.paymentOrdersInsert).toBe(1);
+  });
+
+  it("a first checkout with no spin is refused with OFFER_REQUIRED, a typed code alone included: no provider call, no row", async () => {
+    state.paidBefore = false;
+    for (const extra of [{}, { promoCode: "BANANA40" }]) {
+      const res = await createHandler(makeDeps())({ ...makeEvent(), body: JSON.stringify({ planId: "monthly", ...extra }) });
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([409, "OFFER_REQUIRED"]);
+    }
+    expect(state.fetchFn).not.toHaveBeenCalled();
+    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
   });
 
   it("quota denied: 429 RATE_LIMITED, canonical error+code body, numeric Retry-After header, zero side effects", async () => {
