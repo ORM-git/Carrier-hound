@@ -34,18 +34,18 @@ export default function PageViewTracker() {
 
     const track = () => {
       try {
-        if (typeof window !== "undefined") {
-          if (!readCookieConsent()) {
-            // Strictly gate pageview analytics behind user consent
-            return;
-          }
-          // First-touch UTM / referrer capture (sessionStorage only, nothing
-          // leaves the device; consumed by future attribution-aware payloads).
-          captureAttribution(pathname);
-        }
-
         const session = typeof window !== "undefined" ? readClientSession() : null;
         const userId = session?.userId ?? null;
+
+        if (typeof window !== "undefined") {
+          // Guests stay gated behind the cookie notice. A signed-in reader is recorded either way (owner, 31 Dec
+          // 2026: "Fix it so you are sure that 499 came") - they accepted the terms at signup, and without this the
+          // admin panel showed a paying account with zero activity because that browser never pressed OK.
+          if (!readCookieConsent() && !userId) return;
+          // First-touch UTM / referrer capture (sessionStorage only, nothing
+          // leaves the device; consumed by future attribution-aware payloads).
+          if (readCookieConsent()) captureAttribution(pathname);
+        }
 
         const payload = {
           path: fullPath,
