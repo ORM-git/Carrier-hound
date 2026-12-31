@@ -681,11 +681,11 @@ class TestDecisionWindow(unittest.TestCase):
             "updated_at": stamp,
         }
 
-    def _jobs(self, conclusion: str = "success") -> dict:
+    def _cohort_jobs(self, cohort: str = "non-workday", conclusion: str = "success") -> dict:
         return {
             "jobs": [
                 {
-                    "name": "Python ingestion [non-workday] (write-production-expire)",
+                    "name": f"Python ingestion [{cohort}] (write-production-expire)",
                     "status": "completed",
                     "conclusion": conclusion,
                     "steps": [{"name": "Run ingestion", "conclusion": conclusion}],
@@ -693,7 +693,10 @@ class TestDecisionWindow(unittest.TestCase):
             ]
         }
 
-    def _urlopen(self, runs, fail_ids=(), calls=None):
+    def _jobs(self, conclusion: str = "success") -> dict:
+        return self._cohort_jobs("non-workday", conclusion)
+
+    def _urlopen(self, runs, fail_ids=(), calls=None, cohorts=None):
         def _open(req, timeout=0):
             url = getattr(req, "full_url", str(req))
             if calls is not None:
@@ -703,7 +706,8 @@ class TestDecisionWindow(unittest.TestCase):
             for rid in fail_ids:
                 if f"/runs/{rid}/jobs" in url:
                     raise urllib.error.HTTPError(url, 502, "Bad Gateway", {}, None)
-            return _Resp(json.dumps(self._jobs()).encode())
+            rid = int(url.split("/runs/")[1].split("/")[0])
+            return _Resp(json.dumps(self._cohort_jobs((cohorts or {}).get(rid, "non-workday"))).encode())
 
         return _open
 
@@ -754,13 +758,30 @@ class TestDecisionWindow(unittest.TestCase):
         self.assertIn("succeeded 200m ago", reason)
 
     def test_a_verified_newest_run_with_an_older_failed_fetch_fails_closed(self):
-        # The case that keeps the window from widening the decision: the newest run verified a success 200 minutes
-        # ago, and a run 300 minutes old inside the window cannot be fetched. If that run were treated as "no
-        # evidence" the cohort would read as fresh and a second run could start straight after one that may have
-        # succeeded. It raises instead, so the fire never reaches the decision.
+        # Why an unfetchable in-window run must raise rather than count as "no evidence", stated as the mechanism
+        # rather than as a mood. The cohorts are separate: run A verifies the workday cohort and says nothing about
+        # the non-workday one. Run B, 300 minutes old and inside the window, is the only run that would speak for
+        # non-workday, and its jobs cannot be fetched. With B contributing nothing, non-workday reads as no success,
+        # no attempt and no cooldown, so the very next fire is admitted - a run straight after one that may have
+        # succeeded, which is the double run this gate exists to prevent. The assertion below measures that
+        # admission, so nobody has to take it on trust; the fetch above it raises, so the gate never gets there.
         newest, older = 52856097735, 52850000000
         runs = [self._run(newest, 200), self._run(older, 300)]
-        with patch("urllib.request.urlopen", self._urlopen(runs, fail_ids={older})):
+        cohorts = {newest: "workday", older: "non-workday"}
+
+        with patch("urllib.request.urlopen", self._urlopen(runs, fail_ids={older}, cohorts=cohorts)):
             with self.assertRaises(GateVerificationError) as ctx:
                 fetch_workflow_runs_and_jobs("ORM-git/Carrier-hound", "token", now=self.NOW)
         self.assertIn(f"Failed to fetch jobs for run #{older}", str(ctx.exception))
+
+        # The softening this raise replaces, measured: with the older run absent from the evidence, non-workday is
+        # admitted on the spot.
+        should_skip, reason, admitted = evaluate_watchdog_admission(
+            is_watchdog=True,
+            runs=runs,
+            jobs_by_run_id={newest: self._cohort_jobs("workday")["jobs"]},
+            target_cohort="non-workday",
+            current_time=self.NOW,
+        )
+        self.assertFalse(should_skip, reason)
+        self.assertEqual(admitted, ["non-workday"])
