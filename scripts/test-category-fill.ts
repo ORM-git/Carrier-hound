@@ -266,11 +266,41 @@ async function run() {
   check(
     'the classify window can be named by a repair dispatch, and otherwise defaults to a captured run start',
     pythonWorkflow.includes('classify_since') &&
-      pythonWorkflow.includes('inputs.classify_since || steps.run_start.outputs.now') &&
+      pythonWorkflow.includes('--since "${{ inputs.classify_since || ') &&
       pythonWorkflow.includes('id: run_start') &&
       capturedInstant,
     'the classify step cannot be pointed at a chosen window, or its default is not a real captured instant, so rows a broken fire left unclassified need a hand-run script with no run record'
   );
+
+  // ---- 7b. The window opens before the rows are written (31 Dec 2026) ----------------------------------
+  //
+  // The cell above passed while the job classified nothing: the instant was real, but it was captured inside the
+  // classify job, which starts only after the cohorts finish. So this one plays a run through on a clock. Each job
+  // starts when the jobs it needs have ended, the ingest job writes two rows, and the window is whatever instant the
+  // workflow's own `--since` expression resolves to on that clock.
+  const clock = simulateJobClock(pythonWorkflow, { plan: 1, ingest: 30, classify: 3 });
+  const minutesIn = (job: string, m: number) => new Date(clock[job].start + m * 60_000).toISOString();
+  const timeline = makeFakeClient([
+    { id: 'before-the-run', title: 'Data Analyst', created_at: new Date(clock.plan.start - 3_600_000).toISOString() },
+    { id: 'cohort-1', title: 'Warehouse Associate', created_at: minutesIn('ingest', 5) },
+    { id: 'cohort-2', title: 'Registered Nurse - ICU', created_at: minutesIn('ingest', 25) },
+  ]);
+  const windowStart = new Date(clock[sinceCapturedIn(pythonWorkflow)].start).toISOString();
+  const timelineOut = await fillCategoriesForRun(timeline.client, { since: windowStart });
+  check(
+    'a run that writes two rows classifies those two rows, and no older one',
+    [...timeline.log.writtenIds].sort().join(',') === 'cohort-1,cohort-2',
+    `window from ${windowStart}, rows written ${minutesIn('ingest', 5)} and ${minutesIn('ingest', 25)}: read ${timelineOut.scanned}, classified ${timeline.log.writtenIds.join(',') || 'nothing'}`
+  );
+
+  // A dry run promises to write nothing. With an empty window the classify job kept that promise by accident; with a
+  // real one it would label rows the TypeScript lane inserted meanwhile, so the job itself has to stay out.
+  const admits = (outputs: { skip?: string; mode: string }, classifySince?: string) =>
+    classifyJobRuns(classifyJob, { plan: { result: 'success', outputs } }, { classify_since: classifySince });
+  check('the classify job runs after a write run', admits({ mode: 'write-production-expire' }) === true);
+  check('and stays out of a dry run', admits({ mode: 'dry-run' }) === false);
+  check('and stays out of a skipped run', admits({ skip: 'true', mode: 'skipped' }) === false);
+  check('and a repair dispatch still gets in on the default mode', admits({ mode: 'dry-run' }, '2026-12-28T00:00:00Z') === true);
 
   // ---- 8. The reclass CSV carries the stamp its hand-applied update must write -------------------------
   //
@@ -351,7 +381,9 @@ function makeFakeClient(
           log.pages++;
           // Answer the way the database would: in the order asked for, cut to the page size. A fake that ignored the
           // order would let a wrong read pass, which is the defect the ordering cell exists to catch.
-          const ordered = [...rows];
+          // The `>=` scope applies too, to rows that state when they were created: a window that opens late reads nothing.
+          const since = log.gte ? Date.parse(log.gte[1]) : -Infinity;
+          const ordered = rows.filter((row) => !row.created_at || Date.parse(row.created_at) >= since);
           if (log.order?.[0] === 'created_at') {
             const direction = log.order[1] ? 1 : -1;
             ordered.sort((a, b) => (Date.parse(a.created_at || '') - Date.parse(b.created_at || '')) * direction);
@@ -391,6 +423,48 @@ function makeFakeClient(
     },
   };
   return { client, log };
+}
+
+/** One job's block out of the workflow, so a match cannot come from another job. */
+function jobBlock(workflow: string, job: string): string {
+  const jobs = workflow.slice(workflow.indexOf('\njobs:'));
+  const at = jobs.indexOf(`\n  ${job}:\n`);
+  if (at === -1) throw new Error(`no job named ${job} in the workflow`);
+  return jobs.slice(at + 1).split(/\n  [a-z]+:\n/)[0];
+}
+
+/** When each job starts and ends if every job starts the moment the jobs it needs have ended. */
+function simulateJobClock(workflow: string, minutes: Record<string, number>): Record<string, { start: number; end: number }> {
+  const clock: Record<string, { start: number; end: number }> = {};
+  const at = (job: string): { start: number; end: number } => {
+    if (clock[job]) return clock[job];
+    const needs = /^    needs: \[?([a-z, ]+)\]?$/m.exec(jobBlock(workflow, job))?.[1].split(',').map((n) => n.trim()) ?? [];
+    const start = Math.max(Date.UTC(2026, 11, 31, 6, 20), ...needs.map((n) => at(n).end));
+    return (clock[job] = { start, end: start + minutes[job] * 60_000 });
+  };
+  Object.keys(minutes).forEach(at);
+  return clock;
+}
+
+/** The job whose step captures the instant the classify step falls back to, followed through a job output if it is one. */
+function sinceCapturedIn(workflow: string): string {
+  const ref = /--since "\$\{\{ inputs\.classify_since \|\| ([\w.]+) \}\}"/.exec(jobBlock(workflow, 'classify'))?.[1] ?? '';
+  const viaOutput = /^needs\.(\w+)\.outputs\.(\w+)$/.exec(ref);
+  const job = viaOutput ? viaOutput[1] : 'classify';
+  const block = jobBlock(workflow, job);
+  const step = viaOutput ? new RegExp(`^      ${viaOutput[2]}: \\$\\{\\{ (.+) \\}\\}$`, 'm').exec(block)?.[1] ?? '' : ref;
+  const id = /^steps\.(\w+)\.outputs\.now$/.exec(step)?.[1];
+  if (!id || !new RegExp(`id: ${id}\\n\\s+run: echo "now=\\$\\(date -u `).test(block)) {
+    throw new Error(`the classify window ${JSON.stringify(ref)} does not resolve to a captured instant`);
+  }
+  return job;
+}
+
+/** The classify job's own `if:`, evaluated. The operators it uses mean the same in JavaScript. */
+function classifyJobRuns(block: string, needs: unknown, inputs: unknown): boolean {
+  const condition = /^    if: \$\{\{ (.+) \}\}$/m.exec(block)?.[1];
+  if (!condition) throw new Error('the classify job has no condition');
+  return Boolean(new Function('always', 'needs', 'inputs', `return ${condition};`)(() => true, needs, inputs));
 }
 
 run().catch((err) => {
