@@ -110,6 +110,7 @@ describe("Actual phone Jobs filter contract", () => {
       sourceType: "",
       company: "",
       experience: "",
+      clearedAll: true, // so the page takes the saved values off too, which this sheet does not show (row 559)
       sort: "newest",
     });
   });
