@@ -105,6 +105,7 @@ import {
   jobFunctionPickResolves,
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
+  pillBackupArgs,
 } from "@/lib/jobs/jobFunctionFilterV3";
 import { cursorAdvances, FEED_TAIL_BELOW_READ_ROWS, FEED_TAIL_HELD_MAX, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
@@ -567,9 +568,18 @@ async function getHandler(
      * continuation, which is a worse lie than the unfiltered feed this replaces.
      */
     const feedSource = () =>
-      jobFunctionRelation
+      jobFunctionRelation && !backupPick
         ? feedDb().rpc(JOB_FUNCTION_FILTER_RPC, jobFunctionRelation)
         : feedDb().from(targetTable);
+    /**
+     * Builds a backup read. A pill pick is read from the table by the sections that hold the pills, never from the pill
+     * function: a backup that calls the read it stands in for is no backup (row 567).
+     */
+    let backupPick: typeof jobFunctionBackup = null;
+    const asBackupRead = <T,>(build: () => T): T => {
+      backupPick = jobFunctionBackup;
+      try { return build(); } finally { backupPick = null; }
+    };
     // A recorder stands in for the database while droppedByCheapRead() asks what a query says. Nothing awaits meanwhile.
     let recorder: any = null;
     const feedDb = (): any => recorder ?? supabaseAdmin;
@@ -585,10 +595,11 @@ async function getHandler(
      * unfiltered continuation - the reason the filter went through one relation in the first place.
      */
     const applyJobFunctionDirect = (q: any) => {
-      if (!jobFunctionDirect) return q;
+      const pick = backupPick ?? jobFunctionDirect;
+      if (!pick) return q;
       let out = q;
-      if (jobFunctionDirect.p_section?.length) out = out.in("job_function_section", jobFunctionDirect.p_section);
-      if (jobFunctionDirect.p_category?.length) out = out.in("job_function_category", jobFunctionDirect.p_category);
+      if (pick.p_section?.length) out = out.in("job_function_section", pick.p_section);
+      if (pick.p_category?.length) out = out.in("job_function_category", pick.p_category);
       return out;
     };
     // A location filter cannot run against the view (21 Dec): jobs_public.location is a CASE that returns nothing for
@@ -1289,6 +1300,7 @@ async function getHandler(
       jobFunctionServable.servable && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
     const jobFunctionRelation =
       jobFunctionServable.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    const jobFunctionBackup = pillBackupArgs(jobFunctionRelation);
     if (jobFunctionArgs && !jobFunctionServable.servable && jobFunctionServable.reason !== "no-filter") {
       // A filter the route cannot serve is not the unfiltered feed: saying so is the whole point of this change.
       return rateLimitedInstead(() => respond(
@@ -2462,8 +2474,7 @@ async function getHandler(
         location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
       });
       cheapCarries = cheapPlan.steps.map((step) => (step.filter === "location" ? "place" : step.filter));
-      let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
-      query = applyJobFunctionDirect(query);
+      let query = asBackupRead(() => applyJobFunctionDirect(feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active")));
       // is_active is not a reader filter, and it must NOT ride in a reader clause slot (25 Dec 2026): it used to be
       // inserted before the category step, and `applyReaderClauses` only runs an insert when its step is in the plan - so
       // a reader with no category pick silently lost the predicate. Without it, every posted_at-ordered index is
@@ -2554,6 +2565,7 @@ async function getHandler(
           excluded_titles: clausesOf((db) => applyFeedConstraints(db, { ...noList, excludedTitles: feedConstraints.excludedTitles })),
           included_companies: clausesOf((db) => applyFeedConstraints(db, { ...noList, includedCompanies: feedConstraints.includedCompanies })),
           excluded_companies: clausesOf((db) => applyFeedConstraints(db, { ...noList, excludedCompanies: feedConstraints.excludedCompanies })),
+          job_function: jobFunctionBackup ? strict.filter((clause) => clause.startsWith("rpc(")) : [],
           industry: industryActive ? strict.filter((clause) => clause.startsWith("rpc(")) : [],
           job_exclusions: preferenceExclusionsActive(prefExclusions) ? clausesOf((db) => applyPreferenceExclusions(db, prefExclusions)) : [],
         }) as Relaxation[];
@@ -2575,8 +2587,7 @@ async function getHandler(
      * build ff4de768, `cheap;dur=1550` with `poolshape;desc="rows=0,bytes=0,kind=timeout"`.
      */
     const readCountryBoundedNewest = async () => {
-      let q = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
-      q = applyJobFunctionDirect(q);
+      let q = asBackupRead(() => applyJobFunctionDirect(feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active")));
       if (hasServiceKey) q = q.eq("is_active", true);
       if (eligibilityCodes.length > 0) q = q.in("country_code", eligibilityCodes);
       // The category stays. A page headed "Engineering & Software" filled with another category's rows is the same
@@ -2618,6 +2629,7 @@ async function getHandler(
         included_companies: feedConstraints.includedCompanies.length,
         excluded_companies: feedConstraints.excludedCompanies.length,
         excluded_titles: feedConstraints.excludedTitles.length,
+        job_function: jobFunctionBackup,
         industry: industryActive,
         job_exclusions: preferenceExclusionsActive(prefExclusions),
       }).filter(([, set]) => Boolean(set)).map(([name]) => name as Relaxation);

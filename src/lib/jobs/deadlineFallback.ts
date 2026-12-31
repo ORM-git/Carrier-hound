@@ -115,7 +115,7 @@ async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | nu
   }
 }
 
-import { jobFunctionFilterArgs } from "@/lib/jobs/jobFunctionFilterV3";
+import { jobFunctionFilterArgs, pillBackupArgs } from "@/lib/jobs/jobFunctionFilterV3";
 import { SEARCH_DEADLINE_REASON, SEARCH_DEADLINE_SENTENCE } from "@/lib/jobs/feedFailureReason";
 
 /**
@@ -324,13 +324,17 @@ export async function cheapDegradedResponse(
     }
     // The job function, resolved by the same function every other read uses (audit, 25 Dec): it resolves case, so
     // "healthcare" and "Healthcare" are one pick here too, as they are on the pool since 96af40a1. A PILL needs the
-    // pill-map join, which this direct read cannot express, so a pick that carries a pill is refused here rather than
-    // answered with rows that ignore it: the unfiltered page under a filter's name is the one answer this path may not give.
-    const jobFunctionPick = jobFunctionFilterArgs({
+    // pill-map join, which this direct read cannot express, so a pill is read as the sections that hold it, and the
+    // answer names the job function as the filter that gave way (row 567; it was refused with an error card before). A
+    // pill with no section is still refused: the unfiltered page under a filter's name is the one answer this path may
+    // not give.
+    const askedJobFunction = jobFunctionFilterArgs({
       category: params.get("jobFunctionCategory"),
       section: params.get("jobFunctionSection"),
       pill: params.get("jobFunctionPill"),
     });
+    const pillBackup = hasServiceKey ? pillBackupArgs(askedJobFunction) : null;
+    const jobFunctionPick = pillBackup ?? askedJobFunction;
     if (jobFunctionPick?.p_pill?.length) {
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
@@ -508,6 +512,7 @@ export async function cheapDegradedResponse(
     for (const filter of readerClausePlan("deadline", {}, deadlinePlanOverrides).dropped) {
       if (readerSetFilters.includes(filter)) droppedFilters.push(filter as Relaxation);
     }
+    if (pillBackup) droppedFilters.push("job_function");
     // No `experience` entry in droppedFilters: both tables carry the pair since 25 Dec 2026 (jobs_public gained
     // experience_years_min/max at 16:15:45Z), so this read can always apply a band it parsed. Naming a drop here would
     // be the same lie pointing the other way - telling the reader a filter gave way when it did not.
@@ -573,9 +578,7 @@ export async function cheapDegradedResponse(
       // silently diverging into an empty page. No RPC needed: the column predicate is the one search already applies
       // (search/route.ts:1110), and if it makes the cheap read too slow the read answers null and the 503 says so.
       // Both levels: a reader who picks a SECTION with no category is the common case, and filtering on the category
-      // alone leaves that reader completely unfiltered. A PILL-only pick is different: search resolves it through
-      // jobs_matching_job_function_filter (search/route.ts:905 and :1085), a join on job_function_pill_map that this
-      // direct PostgREST query cannot express, so a pill-only pick stays unfiltered in the fallback and only here.
+      // alone leaves that reader completely unfiltered. A pill arrives here as the sections that hold it (see above).
       if (jobFunctionPick?.p_category?.length) withPlan = withPlan.in("job_function_category", jobFunctionPick.p_category);
       if (jobFunctionPick?.p_section?.length) withPlan = withPlan.in("job_function_section", jobFunctionPick.p_section);
       for (const step of plan.steps) {
