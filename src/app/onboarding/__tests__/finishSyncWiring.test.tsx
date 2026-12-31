@@ -27,6 +27,7 @@ vi.mock("@/lib/auth/session", () => ({
   getUserPreferences: vi.fn(async () => null),
   saveUserPreferences: vi.fn(async () => undefined),
   signOutUser: vi.fn(async () => undefined),
+  writePrefsCache: vi.fn(),
 }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "t" } } }) } }),
