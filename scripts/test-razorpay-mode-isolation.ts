@@ -77,6 +77,9 @@ function createMockSupabase(db: MockDbState, validUsers: Record<string, any>) {
         select: () => queryObj,
         order: () => queryObj,
         limit: () => queryObj,
+        // Awaited as a list only by the first-checkout gate: every account here has paid before.
+        then: (resolve: any, reject: any) =>
+          Promise.resolve({ data: table === "payment_orders" ? [{ id: "paid_before" }] : [], error: null }).then(resolve, reject),
         eq: (col: string, val: any) => {
           if (col === "provider_order_id" || col === "id") filterOrderId = val;
           if (col === "user_id") filterUserId = val;

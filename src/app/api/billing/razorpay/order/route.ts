@@ -10,7 +10,7 @@ import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { ORDER_LIMIT, orderRateLimitOptions } from "@/lib/billing/orderRateLimit";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
-import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "@/lib/billing/offers";
+import { firstCheckoutRefusal, validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "@/lib/billing/offers";
 import { validatePromoForOrder } from "@/lib/billing/promoCodes";
 import { getOwnedPlan, planRefusal } from "@/lib/billing/planEligibility";
 import type { PlanCode } from "@/lib/billing/quota";
@@ -489,6 +489,14 @@ export async function POST(req: Request) {
         { error: "Choose either the offer or the promo code", code: "DISCOUNT_CHOICE_REQUIRED" },
         { status: 409 }
       );
+    }
+    // The first checkout needs a spin or a code (owner, 31 Dec 2026). Someone who has paid before has no gate.
+    if (pricing.type === "plan" && !hasOffer && !hasPromo) {
+      const refusal = await firstCheckoutRefusal(supabaseAdmin, user.id);
+      if (refusal) {
+        captureOrderFailure(refusal.code, user.id, pricing.code, cfEnv);
+        return NextResponse.json({ error: refusal.error, code: refusal.code }, { status: refusal.status });
+      }
     }
     if (hasPromo) {
       const promoCheck = await validatePromoForOrder(supabaseAdmin, user.id, body.promoCode, pricing);

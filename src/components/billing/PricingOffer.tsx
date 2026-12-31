@@ -809,13 +809,15 @@ export default function PricingOffer({
       setSheetState(resultSheet, false);
       syncScrim();
       barNote.textContent =
-        kind === "expired" ? "Your 40% offer has expired. Regular prices apply."
-        : kind === "used" ? "Your 40% offer has already been used. Regular prices apply."
-        : "We could not load your discount just now. Regular prices apply.";
+        kind === "expired" ? "Your 40% offer has expired. Reload the page to spin again."
+        : "We could not load your discount just now. Reload the page to try again.";
       bar.classList.remove("expired", "urgent");
-      bar.classList.add("show", "note");
-      setBarSpace(true);
-      document.dispatchEvent(new CustomEvent("cm:offer-reset"));
+      // Used means paid: the cards already show the price this account pays, so there is nothing to say about it.
+      const note = kind !== "used" && !ownsPlanRef.current;
+      bar.classList.toggle("show", note);
+      bar.classList.toggle("note", note);
+      setBarSpace(note);
+      document.dispatchEvent(new CustomEvent("cm:offer-reset", { detail: { paid: kind === "used" } }));
     }
 
     function setBarSpace(on: boolean) {
@@ -870,6 +872,10 @@ export default function PricingOffer({
       closeResult();
       spinning = false;
       closeWheel();
+      // A lapsed offer can be spun again (the server reissues it), and Buy now needs one, so the wheel starts over.
+      spun = false;
+      spinLabel().textContent = "Spin";
+      announceEligible(true);
       document.dispatchEvent(new CustomEvent("cm:offer-expired"));
       barHideTimer = setTimeout(() => {
         bar.classList.remove("show");
@@ -1113,6 +1119,7 @@ export default function PricingOffer({
       bar.classList.remove("show", "expired", "urgent");
       setBarSpace(false);
       spun = spinning = false;
+      spinLabel().textContent = "Spin";
     };
     document.addEventListener("cm:offer-revoked", onRevoked);
 

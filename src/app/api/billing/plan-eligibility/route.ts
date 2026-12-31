@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { eligibilityMap, getOwnedPlan } from "@/lib/billing/planEligibility";
+import { hasPaidBefore } from "@/lib/billing/offers";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
 import { PLAN_ELIGIBILITY_LIMIT, planEligibilityRateLimitOptions } from "@/lib/billing/planEligibilityRateLimit";
@@ -87,8 +88,14 @@ export async function GET(req: Request) {
       log.error("plan lookup failed");
       return fail(503, "PLAN_CHECK_UNAVAILABLE", "Could not verify your current plan");
     }
+    // The pricing page asks for a spin or a code before a first checkout, and only for a first one.
+    const before = await hasPaidBefore(supabaseAdmin, user.id);
+    if (!before.ok) {
+      log.error("paid order lookup failed");
+      return fail(503, "PLAN_CHECK_UNAVAILABLE", "Could not verify your current plan");
+    }
     return NextResponse.json(
-      { currentPlan: owned.plan, plans: eligibilityMap(owned.plan) },
+      { currentPlan: owned.plan, plans: eligibilityMap(owned.plan), paidBefore: before.paid },
       { status: 200, headers: HEADERS }
     );
   } catch (err: any) {

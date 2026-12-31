@@ -20,7 +20,7 @@ import { singleFlight } from "@/lib/cache/singleFlight";
 import { handleSubscriptionCancellation } from "@/lib/billing/subscriptionCancellation";
 import { validateRazorpayPlan } from "@/lib/billing/validatePlan";
 import { ensureOrderConsent } from "@/lib/billing/orderConsent";
-import { findOpenOfferOrder, validateOfferForOrder } from "@/lib/billing/offers";
+import { firstCheckoutRefusal, findOpenOfferOrder, validateOfferForOrder } from "@/lib/billing/offers";
 import { cancelRazorpayMandate } from "@/lib/billing/pendingMandate";
 
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/subscription" } });
@@ -367,25 +367,33 @@ export async function POST(req: Request) {
           {
             error:
               offerCheck.code === "OFFER_USED"
-                ? "Your offer was already used. The regular price applies."
+                ? "Your offer was already used."
                 : offerCheck.code === "OFFER_EXPIRED"
-                  ? "Your offer is no longer valid. The regular price applies."
-                  : "This offer cannot be used for this plan. The regular price applies.",
+                  ? "Your offer has expired. Spin again or use a promo code."
+                  : "This offer cannot be used for this plan.",
             code: offerCheck.code,
           },
           { status: offerCheck.status }
         );
       }
       appliedOfferId = offerCheck.offerId;
+    } else {
+      // The first checkout needs a spin or a code, and a code goes to the order route (owner, 31 Dec 2026). Someone
+      // who has paid before has no gate.
+      const refusal = await firstCheckoutRefusal(supabaseAdmin, user.id);
+      if (refusal) {
+        log.warn("Subscription create refused: no spin and no promo code", { code: refusal.code });
+        return NextResponse.json({ error: refusal.error, code: refusal.code }, { status: refusal.status });
+      }
     }
 
-    // The amount on the page has to be the amount we charge. A tick given for one price never authorises another.
+    // The amount on the page has to be the amount we charge. Consent given for one price never authorises another.
     const statedPaise = Number((bodyJson?.consent as any)?.recurring_paise);
     const statedAmount = Number.isFinite(statedPaise) && statedPaise > 0 ? Math.round(statedPaise) : null;
     if (statedAmount !== null && statedAmount !== chosenAmountPaise) {
       return NextResponse.json(
         {
-          error: "The price on this page has changed. Please review it and tick the box again.",
+          error: "The price on this page has changed. Please review it and try again.",
           code: "CONSENT_AMOUNT_MISMATCH",
         },
         { status: 409 }
@@ -535,7 +543,7 @@ export async function POST(req: Request) {
         }
         if (open.exists && open.order?.status === "paid") {
           return NextResponse.json(
-            { error: "Your offer was already used. The regular price applies.", code: "OFFER_USED" },
+            { error: "Your offer was already used.", code: "OFFER_USED" },
             { status: 409 }
           );
         }

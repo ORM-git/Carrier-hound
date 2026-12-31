@@ -61,9 +61,10 @@ export function renewalCopy(): RenewalCopy {
 }
 
 /**
- * The authorisation sentence on a plan's consent box, built from the same price and period the page and the policy
- * state (owner, 30 Dec 2026): the amount in this sentence is the amount the mandate charges.
+ * The authorisation sentence above a plan's Buy button, built from the same price and period the page and the policy
+ * state. The owner took the tick box away (31 Dec 2026), so the sentence names the press that agrees to it, and the
+ * amount in it is the amount the mandate charges.
  */
 export function autoRenewConsentSentence(code: AutoRenewPlanCode): string {
-  return `I authorize Career Monke to charge ${formatPriceINR(PLAN_PRICING[code].price_inr)} ${PERIOD[code]}, up to ${AUTORENEW_PLANS[code].totalCount} cycles, until cancelled. I can cancel anytime from Settings.`;
+  return `By tapping Buy, you authorize Career Monke to charge ${formatPriceINR(PLAN_PRICING[code].price_inr)} ${PERIOD[code]}, up to ${AUTORENEW_PLANS[code].totalCount} cycles, until cancelled. Cancel anytime from Settings.`;
 }

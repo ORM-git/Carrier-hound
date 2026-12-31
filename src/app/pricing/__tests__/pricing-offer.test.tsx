@@ -174,12 +174,14 @@ describe("pricing offer + mobile per-day design", () => {
         vi.advanceTimersByTime(1300);
       });
       expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
-      // The tap still lands: the reader's click reaches the plan, not a scrim that appeared under it.
+      // The tap still lands on Buy, and with no spin and no code Buy opens the drawer itself. Nothing is bought.
       await act(async () => {
         buy.click();
         await Promise.resolve();
       });
-      expect(mockHandleProCheckout).toHaveBeenCalled();
+      expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+      expect(mockHandleProCheckout).not.toHaveBeenCalled();
+      expect(mockOpenSubscription).not.toHaveBeenCalled();
     });
 
     // The guard is a pointerdown and nothing else. A reader who scrolls inside the first second is not aiming at
@@ -521,29 +523,30 @@ describe("pricing offer + mobile per-day design", () => {
   it("mobile tabs show per-day price and total derived from plan config", () => {
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
     const text = picker.textContent!;
-    expect(text).toContain("₹43/day");
-    expect(text).toContain("₹299/wk");
-    expect(text).toContain("₹17/day");
-    expect(text).toContain("₹499/mo");
-    expect(text).toContain("₹12/day");
-    expect(text).toContain("₹1,079/3 mo");
+    // The list price, until a spin or a code.
+    expect(text).toContain("₹71/day");
+    expect(text).toContain("₹499/wk");
+    expect(text).toContain("₹27/day");
+    expect(text).toContain("₹799/mo");
+    expect(text).toContain("₹20/day");
+    expect(text).toContain("₹1,799/3 mo");
   });
 
   it("mobile card shows the billed line and big per-day price for the selected plan", async () => {
     const card = () => container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card().textContent).toContain("₹499");
+    expect(card().textContent).toContain("₹799");
     expect(card().textContent).toContain("/month · billed monthly");
-    expect(card().textContent).toContain("₹17");
+    expect(card().textContent).toContain("₹27");
     expect(card().textContent).toContain("/day");
     await act(async () => {
       container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="weekly"]')!.click();
     });
     const weekly = container.querySelector('[data-plan-card="weekly"]')!;
     expect(weekly.textContent).toContain("/week · billed weekly");
-    expect(weekly.textContent).toContain("₹43");
+    expect(weekly.textContent).toContain("₹71");
   });
 
-  it("spin to win shows the timer bar, and every plan keeps its one price", async () => {
+  it("spin to win shows the timer bar, and every card strikes its list price beside the price charged", async () => {
     // Before the first tick paints, the clock must already show the real window - it used to be hardcoded to
     // "24 hr : 00 min", which flashed a 24-hour window on slow devices after the window became ten minutes.
     expect(container.querySelector("#cmMin")!.textContent).toBe("10");
@@ -560,17 +563,19 @@ describe("pricing offer + mobile per-day design", () => {
     expect(saved.offer).toBe(40);
     expect(saved.expiresAt).toBeGreaterThan(Date.now());
 
-    // No card draws a struck price, a percent or a second amount: the spin changes nothing on it.
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
-    expect(container.querySelectorAll("[data-plan-card] s, [data-testid=mobile-plan-picker] s")).toHaveLength(0);
-    expect(picker.textContent).not.toContain("−40%");
-    for (const [plan, name, price] of [["weekly", "Weekly", "₹299"], ["monthly", "Monthly", "₹499"], ["quarterly", "Quarterly", "₹1,079"]]) {
+    for (const [plan, name, list, price, off] of [
+      ["weekly", "Weekly", "₹499", "₹299", 40], ["monthly", "Monthly", "₹799", "₹499", 37], ["quarterly", "Quarterly", "₹1,799", "₹1,079", 40],
+    ] as const) {
       const text = container.querySelector(`[data-plan-card="${plan}"]`)!.textContent!;
-      expect(text, plan).toContain(price);
-      expect(text, plan).not.toContain("off applied");
-      expect(container.querySelector(`[data-plan-card="${plan}"] button[data-plan-code]`)!.textContent).toBe(`Buy ${name}`);
-      expect(picker.textContent, plan).toContain(price);
+      expect(container.querySelector(`[data-plan-card="${plan}"] s`)!.textContent, plan).toBe(list);
+      expect(text, plan).toContain(`${off}% off applied`);
+      expect(container.querySelector(`[data-plan-card="${plan}"] button[data-plan-code]`)!.textContent).toBe(`Buy ${name} · ${price}`);
+      const tile = picker.querySelector(`input[value="${plan}"]`)!.closest("label")!;
+      expect(tile.querySelector("s")!.textContent, plan).toBe(list);
+      expect(tile.textContent, plan).toContain(`−${off}%`);
+      expect(tile.textContent, plan).toContain(price);
     }
 
     // Guests must sign in before the claim is honored: claim navigates to login, no checkout fired.
@@ -599,6 +604,9 @@ describe("pricing offer + mobile per-day design", () => {
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).not.toContain("40% off applied");
     expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly");
+    expect(card.querySelector('[data-testid="pricing-desktop-price"]')!.textContent).toContain("₹799/mo");
+    // Buy needs a new spin now, so the wheel has to be able to give one: the button spins again.
+    expect(container.querySelector("#cmSpinBtn")!.textContent).toBe("Spin");
   });
 
   it("restores a saved unexpired offer from localStorage", async () => {
@@ -639,12 +647,9 @@ describe("pricing offer + mobile per-day design", () => {
     void location;
   });
 
-  /* One price per card, for a wheel buyer, on all three plans (owner, 30 Dec 2026, via main: "the buyer reads two
-     prices"). This is the cell that fails if any card grows a second price again - it looks for the word "then", not
-     for one exact sentence, so a reworded second charge is caught too.
-     It runs with AUTO-RENEW ON, and remounts to do it: the "then ₹799/month" line only ever rendered when the flag was
-     on, so a cell that ran with the flag off could not fail even with the old line put back - which is exactly what
-     Claude caught in the first version of this cell. */
+  /* A wheel buyer pays one amount on every renewal, so no card may name a second charge (owner, 30 Dec 2026, via main:
+     "the buyer reads two prices"). The struck list price is not a charge. The cell looks for the words "then" and
+     "first", with auto-renew on, so a reworded second charge is caught too. */
   it("no card names a second price for a wheel buyer, on any plan, with auto-renew on", async () => {
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     localStorage.clear();
@@ -661,6 +666,7 @@ describe("pricing offer + mobile per-day design", () => {
     for (const plan of ["weekly", "monthly", "quarterly"]) {
       const card = container.querySelector(`[data-plan-card="${plan}"]`)!;
       expect(card.textContent, plan).not.toContain("then ");
+      expect(card.textContent, plan).not.toContain("first ");
       // And the price it does name is the plan's.
       expect(card.textContent, plan).toMatch(/\u20B9(299|499|1,079)/);
     }
@@ -807,15 +813,13 @@ describe("signed-in offer (server API)", () => {
     }
     expect(container.querySelector("#cm-offer")!.getAttribute("data-cm-offer-locked")).toBeNull();
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.textContent).not.toContain("40% off applied");
+    expect(card.textContent).toContain("37% off applied");
     expect(card.textContent).not.toContain("then ₹");
-    expect(card.textContent).toContain("₹499");
-    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly");
+    expect(card.querySelector("s")!.textContent).toBe("₹799");
+    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹499");
   });
 
-  /* The box a wheel buyer ticks has to name the price and the period the record actually carries (30 Dec 2026). This
-     cell reads the sentence off the card as it renders. */
-  it("a wheel buyer's consent box names the plan price and its monthly period", async () => {
+  it("a wheel buyer's authorisation sentence names the plan price and its monthly period", async () => {
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
     await mount();
@@ -823,34 +827,106 @@ describe("signed-in offer (server API)", () => {
       vi.advanceTimersByTime(2000);
     });
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    const label = card.querySelector('[data-testid="autorenew-consent-checkbox"]')!.closest("label")!;
+    const label = card.querySelector('[data-testid="autorenew-consent-sentence"]')!;
     expect(label.textContent).toContain("₹499 every month");
     expect(label.textContent).not.toContain("every 30 days");
   });
 
-  it("used offer: no wheel, no discount, and the page says the offer is spent", async () => {
+  it("used offer: no wheel, and the cards show the price this account pays, with no gate on Buy", async () => {
+    // Paid with the offer, and she ruled the drawer out for this reader: "must not be shown the drawer, the wheel or
+    // the promo option for it". They can buy again with no spin (owner, 31 Dec 2026).
+    mockHandleProCheckout.mockClear();
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "used" }) });
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
-    // A dead wheel that looks alive is worse than no wheel: the state is stated in one line.
-    expect(container.querySelector("#cmBar")!.className).toContain("note");
-    expect(container.querySelector("#cmBarNote")!.textContent).toContain("already been used");
-    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
-    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).toContain("₹499");
-    // Paid with the offer, and she ruled the drawer out for this reader: "must not be shown the drawer, the wheel or
-    // the promo option for it". The bar states it, and there is no entry to reopen one.
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
     expect(container.querySelector("#cmTryLuckBtn")).toBeNull();
+    expect(container.querySelector("#cmBar")!.className).not.toContain("show");
+    const card = container.querySelector('[data-plan-card="monthly"]')!;
+    expect(card.querySelector("s")!.textContent).toBe("₹799");
+    const buy = card.querySelector<HTMLButtonElement>("button[data-plan-code]")!;
+    expect(buy.textContent).toBe("Buy Monthly · ₹499");
+    await act(async () => { buy.click(); await Promise.resolve(); });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(mockHandleProCheckout).toHaveBeenCalledTimes(1);
+    mockHandleProCheckout.mockClear();
+  });
+
+  it("no spin and no code: Buy opens the drawer with both choices, and nothing is sent", async () => {
+    mockHandleProCheckout.mockClear();
+    mockOpenSubscription.mockClear();
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null, currentPlan: null, paidBefore: false }) });
+    await mount();
+    const card = container.querySelector('[data-plan-card="monthly"]')!;
+    // Buy charges nothing yet, so the card asks for no authorisation yet.
+    expect(card.querySelector('[data-testid="autorenew-consent-sentence"]')).toBeNull();
+    await act(async () => { card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click(); await Promise.resolve(); });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    expect(container.querySelector("#cmTryLuckBtn")).not.toBeNull();
+    expect(container.querySelector("#cmUsePromoBtn")).not.toBeNull();
+    expect(container.querySelector("#promo-code")!.getAttribute("placeholder")).toBe("BANANA40");
+    expect(mockHandleProCheckout).not.toHaveBeenCalled();
+    expect(mockOpenSubscription).not.toHaveBeenCalled();
+  });
+
+  it("an account that has paid before sees the struck price at once, no drawer, and Buy goes on", async () => {
+    mockOpenSubscription.mockClear();
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null, currentPlan: null, paidBefore: true }) });
+    await mount();
+    await act(async () => { vi.advanceTimersByTime(3000); await Promise.resolve(); });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    const card = container.querySelector('[data-plan-card="weekly"]')!;
+    expect(card.querySelector("s")!.textContent).toBe("₹499");
+    await act(async () => { card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click(); await Promise.resolve(); });
+    expect(mockOpenSubscription).toHaveBeenCalledTimes(1);
+    expect(mockOpenSubscription.mock.calls[0][0]).toMatchObject({ planCode: "weekly", offerId: undefined, consent: { recurring_paise: 29900 } });
+    mockOpenSubscription.mockClear();
+  });
+
+  it.each(["SUBSCRIPTION_OFFER_REQUIRED", "SUBSCRIPTION_OFFER_EXPIRED"])("the server answers %s: the list price is back and the drawer opens", async (code) => {
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    mockFetch.mockImplementation(async (url: string) => ({ ok: true, json: async () => (String(url).includes("/offer") ? activeOffer() : { currentPlan: null, paidBefore: false }) }));
+    mockOpenSubscription.mockImplementation(async (opts: any) => { opts.onFailure(code); opts.onError("fixture"); });
+    await mount();
+    await act(async () => { vi.advanceTimersByTime(100); await Promise.resolve(); });
+    const card = container.querySelector('[data-plan-card="monthly"]')!;
+    const buy = card.querySelector<HTMLButtonElement>("button[data-plan-code]")!;
+    expect(buy.textContent).toBe("Buy Monthly · ₹499");
+    await act(async () => { buy.click(); for (let i = 0; i < 4; i++) await Promise.resolve(); });
+    expect(buy.textContent).toBe("Buy Monthly");
+    expect(buy.disabled).toBe(false);
+    expect(card.querySelector("s")).toBeNull();
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    mockOpenSubscription.mockReset();
+  });
+
+  it("the server answers that the offer is spent: this account has paid, so the price stays and no drawer opens", async () => {
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    mockFetch.mockImplementation(async (url: string) => ({ ok: true, json: async () => (String(url).includes("/offer") ? activeOffer() : { currentPlan: null, paidBefore: false }) }));
+    mockOpenSubscription.mockImplementation(async (opts: any) => { opts.onFailure("SUBSCRIPTION_OFFER_USED"); opts.onError("fixture"); });
+    await mount();
+    await act(async () => { vi.advanceTimersByTime(100); await Promise.resolve(); });
+    const buy = container.querySelector<HTMLButtonElement>('[data-plan-card="monthly"] button[data-plan-code]')!;
+    await act(async () => { buy.click(); for (let i = 0; i < 4; i++) await Promise.resolve(); });
+    expect(buy.textContent).toBe("Buy Monthly · ₹499");
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    await act(async () => { buy.click(); for (let i = 0; i < 4; i++) await Promise.resolve(); });
+    expect(mockOpenSubscription).toHaveBeenCalledTimes(2);
+    expect(mockOpenSubscription.mock.calls[1][0].offerId).toBeUndefined();
+    mockOpenSubscription.mockReset();
   });
 
   it("clicking the real Buy button is what tells the drawer a checkout is open", async () => {
     // The guard in the drawer is only worth anything if the page still announces its checkout. This drives the real
     // button, so deleting either dispatch line in the page fails here rather than passing 26 green tests.
-    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
     await mount();
+    await act(async () => { vi.advanceTimersByTime(100); });
     const buy = container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!;
     expect(buy.disabled).toBe(false);
     act(() => {
@@ -872,11 +948,12 @@ describe("signed-in offer (server API)", () => {
   it("a checkout that fails hands the visit back, so the drawer can still open", async () => {
     // The close announcement is what clears the guard. If it is dropped the flag sticks true and the drawer never
     // opens again for the rest of the visit - a quiet failure nobody would report as a bug.
-    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
     mockHandleProCheckout.mockImplementation(async (opts: any) => {
       opts.onError("CHECKOUT_FAILED");
     });
     await mount();
+    await act(async () => { vi.advanceTimersByTime(100); });
     const buy = container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!;
     expect(buy.disabled).toBe(false);
     act(() => {
@@ -896,8 +973,9 @@ describe("signed-in offer (server API)", () => {
   it("a pending payment found when Buy is pressed keeps the drawer shut for the rest of the visit", async () => {
     // The restore effect catches a pending payment that was there when the page loaded. This is the one that shows
     // up after it, so the handler announces it too instead of relying on the restore having run.
-    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
     await mount();
+    await act(async () => { vi.advanceTimersByTime(100); });
     sessionStorage.setItem("cm_pending_payment:fixture-user", JSON.stringify({ orderId: "order_pending", paymentId: "pay_pending" }));
     const buy = container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!;
     expect(buy.disabled).toBe(false);
@@ -1152,7 +1230,7 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmChoiceSheet")!.hasAttribute("hidden")).toBe(false);
     expect(container.querySelector("#cmTryLuckBtn")).toBeNull();
     expect(container.querySelector("#cm-offer")!.getAttribute("data-cm-offer-locked")).toBe("true");
-    expect(container.querySelector("#cmBar")!.className).toContain("note");
+    expect(container.querySelector("#cmBar")!.className).not.toContain("show");
 
     // A page open from before the state was known must not be able to claim either.
     (window as any).CareermonkeOffer.open();
@@ -1167,7 +1245,7 @@ describe("signed-in offer (server API)", () => {
   });
 
   /* Owner, 30 Dec 2026: "no one-time, from the start it is a subscription". An active offer
-     takes the SUBSCRIPTION path, the consent box is shown, and the request carries both the offer id and the amount the
+     takes the SUBSCRIPTION path, the authorisation sentence is shown, and the request carries both the offer id and the amount the
      page shows, which is the plan price. */
   it.each([
     ["weekly", 29900],
@@ -1186,13 +1264,10 @@ describe("signed-in offer (server API)", () => {
         await Promise.resolve();
       });
       const card = container.querySelector(`[data-plan-card="${plan}"]`)!;
-      expect(card.textContent).not.toContain("40% off applied");
+      expect(card.textContent).toContain(plan === "monthly" ? "37% off applied" : "40% off applied");
       // The price on the card is the plan's, in whole rupees.
       expect(card.textContent).toContain(new Intl.NumberFormat("en-IN").format(recurringPaise / 100));
-      // A subscription needs the authorisation box, and the box is on screen for an offer holder now.
-      const box = card.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"]');
-      expect(box).not.toBeNull();
-      await act(async () => box!.click());
+      expect(card.querySelector('[data-testid="autorenew-consent-sentence"]')).not.toBeNull();
       await act(async () => {
         card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
         await Promise.resolve();
@@ -1211,13 +1286,13 @@ describe("signed-in offer (server API)", () => {
     }
   );
 
-  /* A promo code is its own offer with its own percentage, so its card must show ITS price. Before this cell the page
-     priced every offer at one fixed amount, so a 20% code showed one price and charged another. */
-  it("a 20% promo code shows its own price on the card, taken off the plan price", async () => {
+  /* A code opens the checkout at the plan price and never below it (owner, 31 Dec 2026: 299 / 499 / 1,079 is the floor),
+     whatever its own percent says, so the card shows the same marker and price as after a spin. */
+  it("a 20% promo code shows the same marker and price as a spin", async () => {
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     mockFetch.mockImplementation(async (url: string) =>
       String(url).includes("/api/billing/promo/check")
-        ? { ok: true, json: async () => ({ percent: 20, discountedPaise: 39900, regularPaise: 49900 }) }
+        ? { ok: true, json: async () => ({ percent: 20, discountedPaise: 49900, regularPaise: 49900 }) }
         : { ok: true, json: async () => ({ offer: null }) }
     );
     await mount();
@@ -1231,19 +1306,21 @@ describe("signed-in offer (server API)", () => {
       await Promise.resolve();
     });
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹399");
-    expect(card.textContent).toContain("20% off applied");
+    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹499");
+    expect(card.querySelector("s")!.textContent).toBe("₹799");
+    expect(card.textContent).toContain("37% off applied");
+    expect(card.textContent).not.toContain("20%");
   });
 
   /* The third buyer (30 Dec 2026): a typed promo code is a one-time order too, so it keeps the one-time path and the
-     consent box stays off. Without this cell the promo path is only protected by the offer cell, one term away. */
-  it("buy with a promo code uses the one-time path with promoCode, and shows no consent box", async () => {
+     authorisation sentence stays off. Without this cell the promo path is only protected by the offer cell, one term away. */
+  it("buy with a promo code uses the one-time path with promoCode, and shows no authorisation sentence", async () => {
     mockHandleProCheckout.mockClear();
     mockOpenSubscription.mockClear();
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
     mockFetch.mockImplementation(async (url: any) =>
       String(url).includes("/promo/check")
-        ? { ok: true, status: 200, json: async () => ({ percent: 40, discountedPaise: 29900, regularPaise: 49900 }) }
+        ? { ok: true, status: 200, json: async () => ({ percent: 40, discountedPaise: 49900, regularPaise: 49900 }) }
         : { ok: false, status: 503, json: async () => ({ error: "fixture stops here" }) }
     );
     await mount();
@@ -1257,7 +1334,7 @@ describe("signed-in offer (server API)", () => {
       await Promise.resolve();
     });
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).toBeNull();
+    expect(card.querySelector('[data-testid="autorenew-consent-sentence"]')).toBeNull();
     await act(async () => {
       card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
       await Promise.resolve();
@@ -1271,14 +1348,14 @@ describe("signed-in offer (server API)", () => {
   });
 
   it.each(["weekly", "monthly", "quarterly"])(
-    "buy %s with a promo code is a one-time order carrying promoCode, with no consent box, when auto-renew is on",
+    "buy %s with a promo code is a one-time order carrying promoCode, with no authorisation sentence, when auto-renew is on",
     async (plan) => {
       mockHandleProCheckout.mockClear();
       mockOpenSubscription.mockClear();
       process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
       mockFetch.mockImplementation(async (url: string) =>
         String(url).includes("/api/billing/promo/check")
-          ? { ok: true, json: async () => ({ percent: 20, discountedPaise: 39900, regularPaise: 49900 }) }
+          ? { ok: true, json: async () => ({ percent: 20, discountedPaise: 49900, regularPaise: 49900 }) }
           : { ok: true, json: async () => ({ offer: null }) }
       );
       await mount();
@@ -1292,8 +1369,8 @@ describe("signed-in offer (server API)", () => {
         for (let i = 0; i < 8; i++) await Promise.resolve();
       });
       const card = container.querySelector(`[data-plan-card="${plan}"]`)!;
-      expect(card.textContent).toContain("20% off applied");
-      expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).toBeNull();
+      expect(card.textContent).toContain(plan === "monthly" ? "37% off applied" : "40% off applied");
+      expect(card.querySelector('[data-testid="autorenew-consent-sentence"]')).toBeNull();
       await act(async () => {
         card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
         for (let i = 0; i < 4; i++) await Promise.resolve();
@@ -1305,39 +1382,6 @@ describe("signed-in offer (server API)", () => {
       );
     }
   );
-
-  it("a tick made before an offer does not survive it: when the offer lapses the box comes back empty", async () => {
-    mockHandleProCheckout.mockClear();
-    mockOpenSubscription.mockClear();
-    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
-    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
-    await mount();
-    const card = container.querySelector('[data-plan-card="weekly"]')!;
-    const box = () => card.querySelector<HTMLInputElement>('[data-testid="autorenew-consent-checkbox"]');
-    const buy = () => card.querySelector<HTMLButtonElement>("button[data-plan-code]")!;
-    await act(async () => box()!.click());
-    expect(box()!.checked).toBe(true);
-    expect(buy().disabled).toBe(false);
-
-    await act(async () => {
-      document.dispatchEvent(
-        new CustomEvent("cm:offer-claimed", { detail: { offer: 40, firstMonth: 499, regular: 499, offerId: "off_1" } })
-      );
-    });
-    // A wheel buyer subscribes now, so the box is on screen for them - and the tick made before the offer is gone.
-    expect(box()).not.toBeNull();
-    expect(box()!.checked).toBe(false);
-    expect(buy().disabled).toBe(true);
-
-    await act(async () => {
-      document.dispatchEvent(new CustomEvent("cm:offer-expired"));
-    });
-    expect(box()!.checked).toBe(false);
-    expect(buy().disabled).toBe(true);
-    await act(async () => buy().click());
-    expect(mockOpenSubscription).not.toHaveBeenCalled();
-    expect(mockHandleProCheckout).not.toHaveBeenCalled();
-  });
 
   it("a 409 offer rejection at order creation clears the offer state and hides the bar", async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
@@ -1355,8 +1399,34 @@ describe("signed-in offer (server API)", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(card.textContent).toContain("₹499");
+    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly");
+    expect(card.querySelector("s")).toBeNull();
     expect(container.querySelector("#cmBar")!.className).not.toContain("show");
+  });
+
+  it("an offer that lapses on the page can be spun again, and the second spin opens Buy again", async () => {
+    let live = true;
+    mockFetch.mockImplementation(async (url: string, init?: any) => ({
+      ok: true,
+      json: async () => {
+        if (!String(url).includes("/offer")) return { currentPlan: null, paidBefore: false };
+        if (init?.method === "POST") live = true;
+        return live ? activeOffer({ expiresAt: new Date(Date.now() + 60_000).toISOString() }) : { offer: null };
+      },
+    }));
+    await mount();
+    await act(async () => { vi.advanceTimersByTime(100); });
+    const buy = container.querySelector<HTMLButtonElement>('[data-plan-card="monthly"] button[data-plan-code]')!;
+    expect(buy.textContent).toBe("Buy Monthly · ₹499");
+    live = false;
+    await act(async () => { vi.setSystemTime(Date.now() + 61_000); vi.advanceTimersByTime(500); });
+    expect(buy.textContent).toBe("Buy Monthly");
+    await act(async () => { buy.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click(); });
+    for (let i = 0; i < 3; i++) await act(async () => { vi.advanceTimersByTime(700); for (let j = 0; j < 6; j++) await Promise.resolve(); });
+    expect(mockFetch.mock.calls.filter((c: any[]) => c[1]?.method === "POST")).toHaveLength(1);
+    expect(buy.textContent).toBe("Buy Monthly · ₹499");
   });
 
   it("GET failure (503) is stated, and a signed-in page never falls back to the local guest offer", async () => {

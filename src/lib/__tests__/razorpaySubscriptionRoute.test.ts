@@ -31,7 +31,7 @@ const validPlanResponse = {
 function createMockSupabase(
   initialSub?: any,
   // raceOrder: the row another server instance inserted first; it appears when this insert gets 23505
-  opts: { orders?: any[]; insertConflict?: boolean; failOrderUpdate?: boolean; raceOrder?: any; concurrentPaid?: boolean; offer?: any; offerReadFails?: boolean } = {}
+  opts: { orders?: any[]; insertConflict?: boolean; failOrderUpdate?: boolean; raceOrder?: any; concurrentPaid?: boolean; offer?: any; offerReadFails?: boolean; firstCheckout?: boolean } = {}
 ) {
   const rpcCalls: any[] = [];
   let sub = initialSub ? { ...initialSub } : null;
@@ -73,6 +73,10 @@ function createMockSupabase(
         },
         // The offer lookup awaits a list instead of asking for one row.
         then: (resolve: any, reject: any) => {
+          // Has this account paid before? Yes, unless a cell asks for a first checkout: the gate has its own cells.
+          if (table === "payment_orders" && filterStatus === "paid" && !filterOfferId) {
+            return Promise.resolve({ data: opts.firstCheckout ? [] : [{ id: "paid_before" }], error: null }).then(resolve, reject);
+          }
           const rows = orders.filter(
             (o) =>
               o.user_id === filterUserId &&
@@ -705,6 +709,23 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
       expect(res.statusCode).toBe(400);
       expect(JSON.parse(res.body).code).toBe("CONSENT_REQUIRED");
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("Netlify handler refuses a first checkout with no spin and no code", async () => {
+      const mockDb = createMockSupabase(undefined, { firstCheckout: true });
+      const handler = createNetlifySubscriptionHandler({
+        getSupabaseAdmin: () => mockDb,
+        verifyUserNotBanned: async () => ({ isBlocked: false }),
+        fetchFn: fetchSpy,
+      });
+      const res = await handler({
+        httpMethod: "POST",
+        headers: { authorization: "Bearer valid-token" },
+        body: JSON.stringify({ planCode: "monthly", consent: { ...validConsent, recurring_paise: 49900 } }),
+      });
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([409, "OFFER_REQUIRED"]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(mockDb._getOrders()).toHaveLength(0);
     });
 
     /* The Netlify handler does not check a wheel offer, so it refuses one. */

@@ -104,6 +104,8 @@ function makeAdmin() {
       },
       select: () => ({
         eq: () => ({
+          // An earlier paid order: this file is about the limiter, not the spin.
+          eq: () => ({ limit: async () => ({ data: [{ id: "paid_before" }], error: null }) }),
           order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
         }),
       }),

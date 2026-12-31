@@ -171,7 +171,8 @@ function wholeNumberPattern(value: string, requireRupee: boolean): RegExp {
   return new RegExp(`${prefix}${escapeRegExp(value)}(?![\\d]|[.,]\\d)`);
 }
 
-export const REQUIRED_PRICES = ["299", "499", "1,079"] as const;
+/** What /pricing shows a visitor before a spin or a code: the list prices. The charged prices appear after one. */
+export const REQUIRED_PRICES = ["499", "799", "1,799"] as const;
 export const FORBIDDEN_PRICES = ["692"] as const;
 
 export interface PricingEvaluation {

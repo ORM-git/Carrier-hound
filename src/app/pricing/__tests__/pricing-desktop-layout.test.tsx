@@ -76,15 +76,28 @@ describe("pricing page on desktop", () => {
     }
   });
 
-  it("a spin changes no figure on any card, and neither does its expiry", async () => {
+  it("shows the list price before a spin; after it the list price struck, the marker and the price charged", async () => {
     await mount();
-    const cards = () => IDS.map((id) => card(id).textContent);
-    const before = cards();
-    expect(before[1]).toContain("₹499");
+    const seen = (id: string) => ({
+      line: card(id).querySelector('[data-testid="pricing-desktop-price"]')?.textContent ?? null,
+      struck: Array.from(card(id).querySelectorAll("s")).map((s) => s.textContent).filter((t) => !t!.includes("/day")),
+      marker: card(id).textContent!.match(/−\d+%/)?.[0] ?? null,
+      applied: card(id).textContent!.match(/\d+% off applied/)?.[0] ?? null,
+      buy: button(id).textContent,
+    });
+    const before = IDS.map(seen);
+    expect(before.map((c) => [c.line!.match(/₹[\d,]+/)![0], c.marker, c.buy])).toEqual([
+      ["₹499", null, "Buy Weekly"], ["₹799", null, "Buy Monthly"], ["₹1,799", null, "Buy Quarterly"],
+    ]);
+    for (const id of IDS) for (const charged of ["₹299", "₹1,079"]) expect(card(id).textContent).not.toContain(charged);
     await claim();
-    expect(cards()).toEqual(before);
+    expect(IDS.map(seen)).toEqual([
+      { line: null, struck: ["₹499"], marker: "−40%", applied: "40% off applied", buy: "Buy Weekly · ₹299" },
+      { line: null, struck: ["₹799"], marker: "−37%", applied: "37% off applied", buy: "Buy Monthly · ₹499" },
+      { line: null, struck: ["₹1,799"], marker: "−40%", applied: "40% off applied", buy: "Buy Quarterly · ₹1,079" },
+    ]);
     await act(async () => { document.dispatchEvent(new CustomEvent("cm:offer-expired")); });
-    expect(cards()).toEqual(before);
+    expect(IDS.map(seen)).toEqual(before);
   });
 
   it("states the owned, included and upgrade plans side by side, with or without an offer", async () => {

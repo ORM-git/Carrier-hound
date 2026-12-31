@@ -16,7 +16,8 @@ export type OwnedPlanCode = "weekly" | "monthly" | "quarterly";
 export type OwnedPlan = OwnedPlanCode | null;
 
 export type OwnedPlanState =
-  | { status: "none"; plan: null; expiresAt: null }
+  /** `paidBefore`: this account has a paid order, so /pricing asks for no spin and no code. */
+  | { status: "none"; plan: null; expiresAt: null; paidBefore?: true }
   | { status: "owned"; plan: OwnedPlanCode; expiresAt: string | null }
   /** `failure` says why the read failed: "network", or "http_<status>". Optional so every existing caller and cell
    * that only reads `status` is unchanged (main, 28 Dec 2026: the failed read was reader-facing and uncounted). */
@@ -30,6 +31,7 @@ export const OWNED_PLAN_RANK: Record<OwnedPlanCode, number> = {
 
 interface PlanEligibilityResponse {
   currentPlan?: { code?: string; expiresAt?: string } | null;
+  paidBefore?: boolean;
   plans?: Record<string, { purchasable: boolean; reason: string | null; upgrade: boolean }>;
 }
 
@@ -51,7 +53,7 @@ export async function getOwnedPlan(accessToken: string | null): Promise<OwnedPla
     if (code === "weekly" || code === "monthly" || code === "quarterly") {
       return { status: "owned", plan: code, expiresAt };
     }
-    return NOTHING_OWNED;
+    return body?.paidBefore === true ? { status: "none", plan: null, expiresAt: null, paidBefore: true } : NOTHING_OWNED;
   } catch {
     return lookupFailed("network");
   }

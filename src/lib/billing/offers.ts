@@ -10,15 +10,11 @@
 // What never comes back is a used offer, or a row for a user who has already paid: 20261212a rewrites a row
 // only when it has lapsed and the user has no paid order.
 
+import { getOwnedPlan } from "@/lib/billing/planEligibility";
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 
 /** The wheel slice the owner chose. Fixed on the server, never taken from the request. */
 export const OFFER_PERCENT = 40;
-/**
- * A pinned amount for discountedPaise below, in paise. null = derive it from the percent with whole-rupee rounding.
- * Only promo codes are priced this way now; the wheel prices nothing.
- */
-export const OFFER_FIRST_PAYMENT_PAISE: number | null = null;
 /**
  * How long a claimed offer can be used, in minutes. Ten minutes, which is what the owner settled on for the
  * second time on 14 Dec 2026: the 24-hour window he asked for that morning was reverted in the evening, and
@@ -56,24 +52,6 @@ export interface OfferView {
   serverNow: string;
   regularPaise: number;
   discountedPaise: number;
-}
-
-/** Whole-rupee discount for a promo code (same rounding as the pricing page: round(499 * 0.6) = 299). Integer paise out. */
-export function discountedPaise(
-  regularPaise: number,
-  percent: number,
-  firstPaymentPaise: number | null = OFFER_FIRST_PAYMENT_PAISE,
-): number {
-  if (!Number.isInteger(regularPaise) || regularPaise <= 0) throw new Error("invalid regular price");
-  if (!(ALLOWED_OFFER_PERCENTS as readonly number[]).includes(percent)) throw new Error("invalid offer percent");
-  if (firstPaymentPaise !== null) {
-    if (!Number.isInteger(firstPaymentPaise) || firstPaymentPaise < 100 || firstPaymentPaise >= regularPaise) {
-      throw new Error("invalid first payment amount");
-    }
-    return firstPaymentPaise;
-  }
-  const rupees = Math.round((regularPaise / 100) * (100 - percent) / 100);
-  return Math.max(100, rupees * 100);
 }
 
 export function offerStatus(row: Pick<OfferRow, "expired" | "consumed">): OfferStatus {
@@ -160,6 +138,31 @@ export async function validateOfferForOrder(
   if (row.expired) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
   if (!(ALLOWED_OFFER_PERCENTS as readonly number[]).includes(row.percent)) return { ok: false, code: "OFFER_INVALID", status: 409 };
   return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise: pricing.amount_paise };
+}
+
+/** True when this account has a paid order, from any plan at any time. The wheel and promo codes read the same fact. */
+export async function hasPaidBefore(supabaseAdmin: any, userId: string): Promise<{ ok: true; paid: boolean } | { ok: false }> {
+  const { data, error } = await supabaseAdmin
+    .from("payment_orders").select("id").eq("user_id", userId).eq("status", "paid").limit(1);
+  if (error) return { ok: false };
+  return { ok: true, paid: Array.isArray(data) ? data.length > 0 : Boolean(data) };
+}
+
+/**
+ * The gate for a plan checkout that carries no spin and no promo code (owner, 31 Dec 2026: one of the two is mandatory
+ * before Buy). An account that has paid before passes, and so does one that holds a plan now: neither can use the wheel
+ * or a code. null = the checkout may go on. Fail closed: when the orders cannot be read, nothing is sold.
+ */
+export async function firstCheckoutRefusal(
+  supabaseAdmin: any,
+  userId: string,
+): Promise<{ status: number; code: "OFFER_REQUIRED" | "OFFER_UNAVAILABLE"; error: string } | null> {
+  const before = await hasPaidBefore(supabaseAdmin, userId);
+  if (!before.ok) return { status: 503, code: "OFFER_UNAVAILABLE", error: "Could not check your account. Please try again shortly." };
+  if (before.paid) return null;
+  const owned = await getOwnedPlan(supabaseAdmin, userId);
+  if (owned.ok && owned.plan) return null;
+  return { status: 409, code: "OFFER_REQUIRED", error: "Spin the wheel or use a promo code before you buy." };
 }
 
 /** An offer order may still be paid and verified this long after the offer expired (checkout is already open). */

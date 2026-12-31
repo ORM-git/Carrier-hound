@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
 import { normalizePlanCode, mapPlanIdToCode, type PlanCode } from "../../src/lib/billing/quota";
+import { firstCheckoutRefusal } from "../../src/lib/billing/offers";
 import { planRefusal } from "../../src/lib/billing/planEligibility";
 import { getAutoRenewPlan } from "../../src/lib/billing/autorenewPlans";
 import {
@@ -510,10 +511,8 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
         };
       }
 
-      // A wheel offer is a subscription on a discounted plan, and this handler cannot create one: it has no discounted
-      // plan id, no amount record and no consent-amount check. Serving that request here would charge full price on a
-      // page that showed 479 and record 799 as the amount consented to, so it is refused instead. The Next.js route is
-      // the only place an offer checkout is created.
+      // This handler does not check or record a wheel offer, so a request that carries one is refused. The Next.js route
+      // is the only place an offer checkout is created.
       const rawOfferId = (body as any)?.offerId;
       if (rawOfferId !== undefined && rawOfferId !== null && String(rawOfferId).trim() !== "") {
         safeLog.warn(
@@ -529,7 +528,11 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
         };
       }
 
-      // The page states the amount it showed. If that is not the amount this handler will charge, refuse: a tick given
+      // The first checkout needs a spin or a promo code (owner, 31 Dec 2026), the same rule as the Next.js route.
+      const gate = await firstCheckoutRefusal(supabaseAdmin, user.id);
+      if (gate) return { statusCode: gate.status, headers, body: JSON.stringify({ error: gate.error, code: gate.code }) };
+
+      // The page states the amount it showed. If that is not the amount this handler will charge, refuse: consent given
       // for one price never authorises another. An absent statement is the old page, which showed the plan price.
       const statedPaise = Number((consent as any)?.recurring_paise);
       const statedAmount = Number.isFinite(statedPaise) && statedPaise > 0 ? Math.round(statedPaise) : null;
@@ -542,7 +545,7 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
           statusCode: 409,
           headers,
           body: JSON.stringify({
-            error: "The price on this page has changed. Please review it and tick the box again.",
+            error: "The price on this page has changed. Please review it and try again.",
             code: "CONSENT_AMOUNT_MISMATCH",
           }),
         };
