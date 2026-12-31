@@ -98,12 +98,20 @@ export function cleanText(input: string | null | undefined, maxLength?: number):
   return cleaned.slice(0, maxLength - 3).trimEnd() + '...';
 }
 
-/** UTF-16 surrogate halves, so a truncation can be kept on a code-point boundary. */
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff;
+/**
+ * Half of a surrogate pair with no partner. JSON.stringify escapes it as \udXXX, and Postgres refuses the whole request
+ * body with "invalid input syntax for type json", so one such row loses its batch. Whole pairs never match.
+ */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/** `text` cut to `maxChars` with a "..." marker, or cut bare where the marker itself would not fit beside any text. */
+function truncateWithMarker(text: string, maxChars: number): string {
+  if (maxChars <= 3) return dropLoneSurrogates(text.slice(0, Math.max(0, maxChars)));
+  // The cut can split a pair, so the half it leaves behind is dropped after it, not before.
+  return dropLoneSurrogates(text.slice(0, maxChars - 3)).trim() + '...';
 }
-function isLowSurrogate(code: number): boolean {
-  return code >= 0xdc00 && code <= 0xdfff;
+function dropLoneSurrogates(text: string): string {
+  return text.replace(LONE_SURROGATE, '');
 }
 
 /**
@@ -113,22 +121,12 @@ function isLowSurrogate(code: number): boolean {
 export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = DESCRIPTION_STORE_CHARS): string | null {
   if (!raw || !raw.trim()) return null;
   // Remove script and style blocks with their contents, then strip the remaining markup
-  let text = stripHtml(stripScriptAndStyleBlocks(raw));
+  const text = dropLoneSurrogates(stripHtml(stripScriptAndStyleBlocks(raw)));
   if (!text) return null;
-  if (text.length > maxChars) {
-    let cut = Math.max(0, maxChars - 3);
-    // Never cut between the two halves of a surrogate pair. The half left behind is a lone surrogate, JSON.stringify
-    // escapes it as \udXXX, and Postgres refuses the whole request body with "invalid input syntax for type json".
-    // Measured 22 Dec 2026: bamboohr kintiga, koltin and euna plus workable huzzle all truncated at 3,997 in the
-    // middle of an emoji, and every fire lost those boards' whole batch - 102 rows in one fire, the same boards on
-    // 20, 21 and 22 Dec, while the jobs reported success around them. A description that is a code unit shorter is
-    // not a loss; a batch that cannot be written at all is.
-    if (cut > 0 && isHighSurrogate(text.charCodeAt(cut - 1)) && isLowSurrogate(text.charCodeAt(cut))) cut -= 1;
-    let kept = text.substring(0, cut).trim();
-    // Belt and braces: a source that already carries half a pair must not hand one on either.
-    if (kept.length > 0 && isHighSurrogate(kept.charCodeAt(kept.length - 1))) kept = kept.slice(0, -1);
-    return kept + '...';
-  }
+  // Measured 22 Dec 2026: bamboohr kintiga, koltin and euna plus workable huzzle all truncated at 3,997 in the middle of
+  // an emoji, and every fire lost those boards' whole batch - 102 rows in one fire - while the jobs reported success. A
+  // description that is a code unit shorter is not a loss; a batch that cannot be written at all is.
+  if (text.length > maxChars) return truncateWithMarker(text, maxChars);
   return text;
 }
 
@@ -189,14 +187,9 @@ export function cleanDescriptionForExtraction(
   maxChars = DESCRIPTION_EXTRACT_MAX_CHARS
 ): string | null {
   if (!raw || !raw.trim()) return null;
-  const text = stripHtml(stripScriptAndStyleBlocks(raw));
+  const text = dropLoneSurrogates(stripHtml(stripScriptAndStyleBlocks(raw)));
   if (!text) return null;
-  if (text.length <= maxChars) return text;
-  let cut = Math.max(0, maxChars - 3);
-  // Same rule as cleanAndTruncateDescription: never cut between the halves of a surrogate pair, or Postgres
-  // refuses the whole batch with "invalid input syntax for type json".
-  while (cut > 0 && isHighSurrogate(text.charCodeAt(cut - 1))) cut -= 1;
-  return text.slice(0, cut).trimEnd() + '...';
+  return text.length <= maxChars ? text : truncateWithMarker(text, maxChars);
 }
 
 /**

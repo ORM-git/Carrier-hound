@@ -11,9 +11,8 @@
  * invented words, and the short bodies are runs of letters: nothing comes from a real posting, a board export or an
  * existing test file.
  *
- * Every assertion below was taken by running the function. The last block records three residual defects as skipped
- * tests, each with the defect and its candidate fix. Nothing there is asserted: asserting today's result would record
- * the defect as the expected behaviour, and the reviewer asked for exactly that distinction.
+ * Every assertion below was taken by running the function. The last block held three residual defects as skipped tests
+ * until 31 Dec 2026, when they were fixed and asserted.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -171,29 +170,37 @@ describe('cleanDescriptionForExtraction', () => {
   });
 });
 
-describe('residual cases, skipped until fixed', () => {
-  it.skip('lone low surrogate at the cut survives, in cleanAndTruncateDescription and cleanDescriptionForExtraction', () => {
-    // Defect: the guard checks for a high surrogate immediately before the cut, and the belt-and-braces step drops a
-    // trailing high surrogate, so half a pair broken the other way reaches the row. JSON.stringify escapes it as
-    // \ude00 and the database refuses the body the same way it refused \ud83c.
-    // Candidate fix: reject or replace any lone surrogate, not only a high one before the cut.
-    // Not asserted on purpose: today's result is the defect, not the expectation.
+describe('residual cases, fixed 31 Dec 2026', () => {
+  const both = [cleanAndTruncateDescription, cleanDescriptionForExtraction];
+
+  it('drops a lone low surrogate at the cut, in cleanAndTruncateDescription and cleanDescriptionForExtraction', () => {
+    for (const clean of both) {
+      for (let offset = 90; offset <= 102; offset++) {
+        const out = clean('a'.repeat(offset) + '\uDE00' + 'b'.repeat(50), 100) as string;
+        expect(LONE_SURROGATE.test(out), `half at ${offset}`).toBe(false);
+        expect(out.length, `length at ${offset}`).toBeLessThanOrEqual(100);
+      }
+    }
   });
 
-  it.skip('a lone surrogate in a body short enough to skip truncation passes through untouched', () => {
-    // Defect: the guard lives on the truncation path only, so a source that hands over half a pair in a short body
-    // stores it as-is.
-    // Candidate fix: apply the lone-surrogate check on the return path, not only on the truncation path.
-    // Not asserted on purpose: today's result is the defect, not the expectation.
+  it('drops half a pair from a body short enough to skip truncation, and keeps whole pairs', () => {
+    for (const clean of both) {
+      expect(clean('short \uDF0A body')).toBe('short  body');
+      expect(clean('short \uD83C body')).toBe('short  body');
+      expect(clean('\uD83C')).toBeNull();
+      expect(clean(`aim ${TARGET}${TARGET} true`)).toBe(`aim ${TARGET}${TARGET} true`);
+    }
   });
 
-  it.skip('the "..." marker is returned for maxChars 0, 1, 2 and negative values, where it is longer than the cap', () => {
-    // Defect: maxChars 0, 1 and 2, and any negative value, return "..." - three characters, longer than the cap that was
-    // asked for. At maxChars 3 the marker fits exactly and fills the cap, which is a separate fault: the body is replaced
-    // by the marker. cleanText was fixed for the sub-3 case; this function was not. NaN means no limit and is left as it
-    // is unless a fix changes it deliberately.
-    // Candidate fix: mirror the cleanText rule, clamping to the cap or returning an empty string rather than a marker
-    // longer than the cap.
-    // Not asserted on purpose: today's result is the defect, not the expectation.
+  it('never returns more than the cap, however small, and keeps the body rather than the marker', () => {
+    for (const clean of both) {
+      expect(clean('hello world', 0)).toBe('');
+      expect(clean('hello world', -1)).toBe('');
+      expect(clean('hello world', 1)).toBe('h');
+      expect(clean('hello world', 2)).toBe('he');
+      expect(clean('hello world', 3)).toBe('hel');
+      expect(clean('hello world', 4)).toBe('h...');
+      expect(clean(TARGET + 'hello', 1)).toBe('');
+    }
   });
 });
