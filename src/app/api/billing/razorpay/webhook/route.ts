@@ -6,6 +6,7 @@ import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { recordFailedEvent } from "@/lib/events/failedEvents";
 import { recordWebhookRejection } from "@/lib/billing/webhookRejection";
 import { recordProviderPayment } from "@/lib/billing/paymentOrderPaymentId";
+import { providerPaidAt, recordProviderPaidAt } from "@/lib/billing/providerPaidAt";
 import { reopenExpiredOrderForCapture } from "@/lib/billing/expiredOrderRecovery";
 import { retireUnentitledMandate } from "@/lib/billing/retireMandate";
 import { readGatewayPeriod } from "@/lib/billing/gatewayPeriod";
@@ -856,6 +857,25 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
           }
         }
       }
+
+      /* The payment that settled this mandate goes onto the order row (31 Dec). A subscription order is keyed by the
+         mandate id in provider_order_id - that is the schema's design and every lookup depends on it, so Razorpay's
+         order id has no column of its own here. What was missing is the payment itself: with provider_payment_id null,
+         a reconciliation keyed on it found nothing, and paid_at was our webhook write time instead of the provider's.
+         recordProviderPayment only fills a paid row that carries no payment id, so a replay can never replace the
+         payment that settled the order; recordProviderPaidAt only ever moves the time earlier, to the provider's own.
+         Neither throws: bookkeeping must not turn a captured payment into a retry storm. */
+      const mandatePayment = payload.payload?.payment?.entity;
+      await recordProviderPayment(supabaseAdmin, {
+        providerOrderId: cleanSubId,
+        paymentId: cleanPaymentId,
+        method: typeof mandatePayment?.method === "string" ? mandatePayment.method : null,
+        amountPaise: typeof mandatePayment?.amount === "number" ? mandatePayment.amount : null,
+      });
+      await recordProviderPaidAt(supabaseAdmin, {
+        orderId: dbOrder?.id ?? null,
+        paidAt: providerPaidAt(mandatePayment, payload.created_at),
+      });
 
       // The grant has landed, so the feed's cached entitlement must not outlive it (23 Dec). The reader is looked up
       // here rather than carried from the pre-grant check, which sits in a narrower scope. Fire and forget: a cache

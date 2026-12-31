@@ -31,7 +31,8 @@ describe("our payment records against Razorpay's", () => {
     ["a refunded payment still proves its order was paid", [payment({ status: "refunded" })], [order()], []],
     ["a free code took no money", [], [order({ amount_paise: 0 })], []],
     ["an order from before the period", [], [order({ paid_at: new Date(NOW - 60 * HOUR).toISOString() })], []],
-    ["a mandate's first payment, kept in metadata", [payment({ order_id: "order_rzp", invoice_id: "inv_1" })], [order({ provider_order_id: "sub_1", provider_payment_id: null, payment_id: "pay_1" })], []],
+    ["a mandate's first payment, recorded on the order itself", [payment({ order_id: "order_rzp", invoice_id: "inv_1" })], [order({ provider_order_id: "sub_1", provider_payment_id: "pay_1", payment_id: null })], []],
+    ["a mandate payment the order does not carry is a finding", [payment({ order_id: "order_rzp", invoice_id: "inv_1" })], [order({ provider_order_id: "sub_1", provider_payment_id: null, payment_id: null })], ["PAID_NOT_RECORDED", "RECORDED_NOT_PAID"]],
   ] as Array<[string, ProviderPayment[], RecordedOrder[], string[]]>)("%s", (_label, payments, orders, want) => {
     expect(kinds(payments, orders)).toEqual(want);
   });
