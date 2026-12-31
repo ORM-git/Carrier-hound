@@ -131,14 +131,35 @@ describe("pending mandate reuse matches the terms the customer was shown", () =>
     expect(writes.map((w) => w.fn)).toEqual(["fulfil_subscription_renewal"]);
   });
 
-  it("still answers OTHER_PLAN when the plan itself differs", async () => {
-    const d = await resolve(pendingRow({ razorpay_plan_id: "plan_discount" }), {
+  it("a different plan is not a wait: the unpaid mandate is retired and the new plan starts", async () => {
+    // Measured on 31 Dec: a reader opened the quarterly sheet, walked away, and was then refused monthly with a
+    // 409 and a 30-minute countdown. An un-authorised mandate can never charge, so switching plan retires it.
+    const row = pendingRow({ razorpay_plan_id: "plan_discount" });
+    const writes: any[] = [];
+    const rzp = provider([{ status: "created", paid_count: 0 }, { status: "cancelled", paid_count: 0 }]);
+    const d = await resolve(row, {
       planCode: "quarterly",
       razorpayPlanId: "plan_discount",
+      supabaseAdmin: admin(row, writes),
+      gateway: rzp.gateway,
     });
-    expect(d.kind).toBe("conflict");
-    if (d.kind !== "conflict") return;
-    expect(d.code).toBe("PENDING_SUBSCRIPTION_OTHER_PLAN");
+    expect(d.kind).toBe("create");
+    expect(rzp.calls).toContain("/subscriptions/sub_pending/cancel");
+    expect(writes.map((w) => w.status)).toEqual(["expired"]);
+  });
+
+  it("a different plan still refuses when Razorpay will not confirm the old mandate ended", async () => {
+    const row = pendingRow({ razorpay_plan_id: "plan_discount" });
+    const writes: any[] = [];
+    const rzp = provider([{ status: "created", paid_count: 0 }], { cancelOk: false });
+    const d = await resolve(row, {
+      planCode: "quarterly",
+      razorpayPlanId: "plan_discount",
+      supabaseAdmin: admin(row, writes),
+      gateway: rzp.gateway,
+    });
+    expect(d).toMatchObject({ kind: "conflict", status: 503, code: "PENDING_MANDATE_UNVERIFIED" });
+    expect(writes).toEqual([]);
   });
 
   it("the recovery path refuses a different-terms row and reuses a matching one", async () => {
