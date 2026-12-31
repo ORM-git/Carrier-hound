@@ -20,6 +20,13 @@ for (const loc of ['Remote - Anywhere', 'Worldwide', 'Remote (Global)', 'All reg
   check(`remote + "${loc}" -> worldwide`, detectRemoteEligibility(loc, true), 'worldwide');
 }
 check('remote + country -> country_restricted', detectRemoteEligibility('Remote, Germany', true), 'country_restricted');
+// A named country beats the worldwide words (31 Dec 2026): each of these was stored "worldwide" and shown to every country.
+for (const loc of ['Remote (Anywhere in the United States)', 'US - Anywhere', 'Anywhere in India']) {
+  check(`remote + "${loc}" -> country_restricted`, detectRemoteEligibility(loc, true), 'country_restricted');
+}
+for (const loc of ['Remote, Global', 'Anywhere in the world']) {
+  check(`remote + "${loc}" stays worldwide`, detectRemoteEligibility(loc, true), 'worldwide');
+}
 check('remote + no location signal ("Remote") -> unknown', detectRemoteEligibility('Remote', true), 'unknown');
 check('remote + empty location -> unknown', detectRemoteEligibility('', true), 'unknown');
 
@@ -35,6 +42,12 @@ check('US-coded remote job, new stored value: not shown to an India-only user (r
   isJobEligible({ ...usCoded, remote_eligibility: detectRemoteEligibility('Remote', true) }, india), false);
 check('US-coded remote job, new stored value: still shown to a US user',
   isJobEligible({ ...usCoded, remote_eligibility: detectRemoteEligibility('Remote', true) }, ['US']), true);
+
+const usAnywhere = { remote: true, remote_scope: 'remote', location: 'Remote (Anywhere in the United States)', country_code: 'US' };
+check('"Anywhere in the United States": not shown to an India-only user',
+  isJobEligible({ ...usAnywhere, remote_eligibility: detectRemoteEligibility(usAnywhere.location, true) }, india), false);
+check('"Anywhere in the United States": still shown to a US user',
+  isJobEligible({ ...usAnywhere, remote_eligibility: detectRemoteEligibility(usAnywhere.location, true) }, ['US']), true);
 
 console.log(`${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
