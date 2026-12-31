@@ -396,6 +396,27 @@ export const COUNTRY_CENTROIDS: Record<string, { name: string; coordinates: [num
   KR: { name: 'South Korea', coordinates: [127.7669, 35.9078], region: 'asia_pac' },
 };
 
+/** The country a location names in words, or ''. */
+function countryNamedIn(loc: string): string {
+  if (/\b(united states|usa|us|u\.s(\.a)?)\b/i.test(loc)) return 'US';
+  if (/\b(india|bharat)\b/i.test(loc)) return 'IN';
+  if (/\b(united kingdom|uk|u\.k|great britain|(?<!\bnew )england|scotland)\b/i.test(loc)) return 'GB';
+  if (/\b(germany|deutschland)\b/i.test(loc)) return 'DE';
+  if (/\b(france)\b/i.test(loc)) return 'FR';
+  if (/\b(canada)\b/i.test(loc)) return 'CA';
+  if (/\b(australia)\b/i.test(loc)) return 'AU';
+  if (/\b(netherlands|holland)\b/i.test(loc)) return 'NL';
+  if (/\b(sweden)\b/i.test(loc)) return 'SE';
+  if (/\b(switzerland)\b/i.test(loc)) return 'CH';
+  if (/\b(spain|españa)\b/i.test(loc)) return 'ES';
+  if (/\b(ireland)\b/i.test(loc)) return 'IE';
+  if (/\b(singapore)\b/i.test(loc)) return 'SG';
+  if (/\b(japan)\b/i.test(loc)) return 'JP';
+  if (/\b(brazil|brasil)\b/i.test(loc)) return 'BR';
+  if (/\b(poland|polska)\b/i.test(loc)) return 'PL';
+  return '';
+}
+
 /**
  * Normalizes raw location string and country_code into a resolved Geo target.
  */
@@ -425,9 +446,14 @@ export function resolveLocation(
     };
   }
 
+  // The job's country: its code, else a country the text names. A city counts only when it is in that country (31 Dec
+  // 2026): "London, Ontario" with code CA was a London pin, and "Cambridge, UK" was a Boston one.
+  const effectiveCc = cc || countryNamedIn(loc);
+
   // 2. Match trusted tech hub cities by alias or name
   if (loc) {
     for (const city of TRUSTED_CITIES) {
+      if (effectiveCc && city.countryCode !== effectiveCc) continue;
       if (loc.includes(city.name.toLowerCase())) {
         return {
           type: 'city',
@@ -458,27 +484,7 @@ export function resolveLocation(
     }
   }
 
-  // 3. Fallback: If country code is known or can be inferred
-  let effectiveCc = cc;
-  if (!effectiveCc && loc) {
-    if (/\b(united states|usa|u\.s\.a|u\.s\.|us)\b/i.test(loc)) effectiveCc = 'US';
-    else if (/\b(india|bharat)\b/i.test(loc)) effectiveCc = 'IN';
-    else if (/\b(united kingdom|uk|u\.k\.|great britain|england|scotland)\b/i.test(loc)) effectiveCc = 'GB';
-    else if (/\b(germany|deutschland)\b/i.test(loc)) effectiveCc = 'DE';
-    else if (/\b(france)\b/i.test(loc)) effectiveCc = 'FR';
-    else if (/\b(canada)\b/i.test(loc)) effectiveCc = 'CA';
-    else if (/\b(australia)\b/i.test(loc)) effectiveCc = 'AU';
-    else if (/\b(netherlands|holland)\b/i.test(loc)) effectiveCc = 'NL';
-    else if (/\b(sweden)\b/i.test(loc)) effectiveCc = 'SE';
-    else if (/\b(switzerland)\b/i.test(loc)) effectiveCc = 'CH';
-    else if (/\b(spain|españa)\b/i.test(loc)) effectiveCc = 'ES';
-    else if (/\b(ireland)\b/i.test(loc)) effectiveCc = 'IE';
-    else if (/\b(singapore)\b/i.test(loc)) effectiveCc = 'SG';
-    else if (/\b(japan)\b/i.test(loc)) effectiveCc = 'JP';
-    else if (/\b(brazil|brasil)\b/i.test(loc)) effectiveCc = 'BR';
-    else if (/\b(poland|polska)\b/i.test(loc)) effectiveCc = 'PL';
-  }
-
+  // 3. Fallback: the country itself, when it is known or named.
   if (effectiveCc && COUNTRY_CENTROIDS[effectiveCc]) {
     const cData = COUNTRY_CENTROIDS[effectiveCc];
     return {

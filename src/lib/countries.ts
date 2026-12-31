@@ -562,6 +562,12 @@ export function getCountryCodeClause(countryCode: string): string | null {
   return code ? `country_code.eq.${code}` : null;
 }
 
+/** The code, or no code at all: for a place whose own country rules out a job coded to another one (the radar's cities). */
+export function countryCodeOrNoneClause(countryCode: string): string | null {
+  const clause = getCountryCodeClause(countryCode);
+  return clause ? `country_code.is.null,${clause}` : null;
+}
+
 export function getCountryFilterClause(countryCode: string): string | null {
   const code = countryCode.trim().toUpperCase();
   const countryName = COUNTRY_CODE_TO_NAME[code];

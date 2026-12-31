@@ -1,3 +1,4 @@
+import { countryCodeOrNoneClause } from "@/lib/countries";
 import { TRUSTED_CITIES, type GeoLocation } from "@/lib/geo/cities";
 
 /**
@@ -9,6 +10,11 @@ export interface RadarCityBucket {
   id: string;
   name: string;
   orFilter: string;
+  /**
+   * The same country rule `resolveLocation` applies to the pin: a job coded to another country is not this city's
+   * ("Vancouver, WA"). A job with no country code stays in, because the pin counts it too.
+   */
+  countryFilter: string | null;
 }
 
 /** What a city token in a URL actually means. */
@@ -23,7 +29,12 @@ function bucketFor(city: GeoLocation): RadarCityBucket {
     if (alias.toLowerCase() === city.name.toLowerCase()) continue;
     parts.push(`location.imatch.\\y${alias}\\y`);
   }
-  return { id: city.id, name: city.name, orFilter: parts.join(",") };
+  return {
+    id: city.id,
+    name: city.name,
+    orFilter: parts.join(","),
+    countryFilter: countryCodeOrNoneClause(city.countryCode),
+  };
 }
 
 /**

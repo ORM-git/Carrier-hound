@@ -150,6 +150,7 @@ export async function GET(req: Request) {
         query = query.or(REMOTE_OR);
       } else {
         query = query.or(bucket!.orFilter);
+        if (bucket!.countryFilter) query = query.or(bucket!.countryFilter);
       }
 
       const country = twoLetterCountry(searchParams.get("country"));
