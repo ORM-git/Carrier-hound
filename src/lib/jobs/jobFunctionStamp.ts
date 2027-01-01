@@ -40,8 +40,11 @@
  *
  * What it will not do
  * -------------------
- * - It never overwrites a category that is already set. A stored value, from the board or from an
- *   earlier rule set, is not this pass's to replace; the function returns nothing in that case.
+ * - It never overwrites a category or a section that is already set. A stored value, from the board or
+ *   from an earlier rule set, is not this pass's to replace. What it will do for a row that arrives with
+ *   a category is fill the section when the map agrees with that category (sectionVerdict = "fill"),
+ *   which the shipped guard did not: until 1 Jan 2027 it returned early on any row with a category, so
+ *   a row the map could complete was written without its section.
  * - A title that is not in the map gets nothing, not a guess. Coverage is therefore the map's
  *   coverage (about 72% of active rows at the 18 Dec build) and the rest stays null and countable.
  */
@@ -69,14 +72,23 @@ export function jobFunctionColumnsFor(
   existing?: { category?: string | null; section?: string | null } | null,
 ): Record<string, unknown> {
   if (!map) return {};
-  if (existing && (existing.category ?? null) !== null) return {};
+  // A row that already carries a section is complete: never overwrite it.
+  if (existing && (existing.section ?? null) !== null) return {};
   const hit = map.get(titleKeyForJobFunction(title));
   if (!hit) return {};
-  return {
-    job_function_category: hit.category,
-    job_function_section: hit.section,
-    job_function_source: JOB_FUNCTION_RULE_SOURCE,
-  };
+  const category = existing?.category ?? null;
+  if (category === null) {
+    return {
+      job_function_category: hit.category,
+      job_function_section: hit.section,
+      job_function_source: JOB_FUNCTION_RULE_SOURCE,
+    };
+  }
+  // Category already set: fill the section only when the map agrees with that category, and leave the
+  // category and its source alone - the category came from somewhere else and relabelling it would be a
+  // lie in a column other counts read. Same rule as the section backfill (sectionVerdict).
+  if (sectionVerdict(category, hit) !== "fill") return {};
+  return { job_function_section: hit.section };
 }
 
 /** What the title map can do for a live row that has no section. Only "fill" is a write. */
