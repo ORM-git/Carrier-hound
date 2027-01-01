@@ -57,7 +57,8 @@ async function main() {
   }
 
   const started = Date.now();
-  const payload = await buildRadarPayload(supabase);
+  // The one caller that may page the corpus when the grouped read fails (row 424).
+  const payload = await buildRadarPayload(supabase, { allowPagedRead: true });
   const ok = await writeRadarCacheRow(supabase, payload);
   console.log(`radar aggregate: totalActive=${payload?.header?.totalActive} cities=${payload?.cities?.length} built in ${Math.round((Date.now() - started) / 1000)}s, row written=${ok}`);
   if (!ok) throw new Error("radar aggregate: the cache row was not written");

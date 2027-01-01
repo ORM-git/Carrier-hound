@@ -183,9 +183,11 @@ async function fetchLocationGroups(supabase: any): Promise<LocationGroupsOutcome
  *   - no completed ingest at all: rebuild, because nothing shows the row is current;
  *   - the stored `dataAsOf` is at or after the newest finish: skip.
  *
- * A wrong "skip" serves counts that are stale by one ingest, and the row's own `computedAt` still moves on the next
- * fire, so the cost of being conservative here is one aggregate; the cost of being wrong the other way is a radar
- * that quietly stops advancing.
+ * A wrong "skip" serves counts that are stale by one ingest, so the cost of being conservative here is one aggregate;
+ * the cost of being wrong the other way is a radar that quietly stops advancing.
+ *
+ * A skip writes nothing, so the row's `computed_at` stands still between ingests. An old `computed_at` is therefore not
+ * evidence of old counts: /api/radar asks this same question before it rebuilds (row 424).
  */
 export function radarRefreshNeeded(args: {
   hasRow: boolean;
@@ -199,7 +201,20 @@ export function radarRefreshNeeded(args: {
   return ingestAt > cachedAt;
 }
 
-export async function buildRadarPayload(supabase: any): Promise<any> {
+/** The grouped read gave no groups, and this caller is not allowed to page the corpus instead. */
+export class RadarGroupsUnavailableError extends Error {
+  constructor(readonly reason: string) {
+    super(`radar aggregate: the grouped read is unavailable (reason=${reason}) and this caller may not page the corpus`);
+    this.name = "RadarGroupsUnavailableError";
+  }
+}
+
+/**
+ * `allowPagedRead` is for scripts/refresh-radar-cache.ts and nobody else (row 424). The paged read is one request per
+ * 1,000 active jobs, 15 to 18 minutes when it was measured, and a reader's request cannot finish it: every attempt is
+ * load with no row written. It is off unless asked for, so a new caller gets RadarGroupsUnavailableError, not the corpus.
+ */
+export async function buildRadarPayload(supabase: any, { allowPagedRead = false }: { allowPagedRead?: boolean } = {}): Promise<any> {
     // 1. Latest ingest_run metadata (for the as-of time) and the corpus, grouped in the database when the
     // grouping function is deployed and read in keyed pages otherwise.
     const [latestRun, locationGroups] = await Promise.all([
@@ -207,6 +222,7 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
       fetchLocationGroups(supabase),
     ]);
     const groups = locationGroups.groups;
+    if (!groups && !allowPagedRead) throw new RadarGroupsUnavailableError(locationGroups.reason);
 
     // 2. One unit per group when the database grouped for us, one unit per job on the paged fallback.
     type RadarUnit = {
@@ -367,7 +383,7 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
     );
     // Two stamps, two different questions. `dataAsOf` is how fresh the DATA is: the finish of the newest
     // completed ingest, which cannot move until an ingest finishes. `computedAt` is how fresh this BUILD is:
-    // the stored row is rebuilt on read once it ages past fifteen minutes, and without this field a working
+    // the stored row is rebuilt when a newer ingest has finished, and without this field a working
     // rebuild and a frozen row look identical on the wire. Reading one as the other declared the radar broken
     // twice in one night (13 Dec 2026) while it was rebuilding correctly and serving counts newer than its
     // own `dataAsOf`.

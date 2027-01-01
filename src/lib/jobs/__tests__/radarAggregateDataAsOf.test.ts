@@ -91,7 +91,7 @@ describe("radar payload dataAsOf", () => {
     const short = row(5, 10);
     const { client, orderCalls } = makeClient([long, short]);
 
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
 
     expect(orderCalls.some((c) => c.col === "finished_at")).toBe(true);
     expect(payload.header.dataAsOf).toBe(iso(20));
@@ -102,7 +102,7 @@ describe("radar payload dataAsOf", () => {
     const inFlight = row(30, null); // the newest start, and it has not completed
     const { client } = makeClient([finished, inFlight]);
 
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
 
     expect(payload.header.dataAsOf).toBe(iso(20));
   });
@@ -119,7 +119,7 @@ describe("radar payload dataAsOf", () => {
     const reaped = row(120, 300, "interrupted"); // stamped by the reaper, hours later, no data behind it
     const { client } = makeClient([completed, reaped]);
 
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
 
     expect(payload.header.dataAsOf).toBe(iso(20));
   });
@@ -129,7 +129,7 @@ describe("radar payload dataAsOf", () => {
     const failed = row(60, 90, "failed");
     const { client } = makeClient([completed, failed]);
 
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
 
     expect(payload.header.dataAsOf).toBe(iso(20));
   });
@@ -142,7 +142,7 @@ describe("radar payload dataAsOf", () => {
   it("reports null, not the wall clock, when the table is empty", async () => {
     const { client } = makeClient([]);
 
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
 
     expect(payload.header.dataAsOf).toBeNull();
     expect(typeof payload.header.computedAt).toBe("string");
@@ -151,7 +151,7 @@ describe("radar payload dataAsOf", () => {
   it("reports null when every row is still in flight", async () => {
     const { client } = makeClient([row(0, null), row(10, null)]);
 
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
 
     expect(payload.header.dataAsOf).toBeNull();
   });
@@ -187,7 +187,7 @@ describe("radar payload dataAsOf", () => {
       rpc: async () => ({ data: null, error: { code: "42883", message: "function does not exist" } }),
     };
 
-    const payload = await buildRadarPayload(failing as any);
+    const payload = await buildRadarPayload(failing as any, { allowPagedRead: true });
 
     expect(payload.header.dataAsOf).toBeNull();
   });

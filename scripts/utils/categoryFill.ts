@@ -17,7 +17,7 @@
  *  - nothing is replaced. The read and the write both require `category` to be NULL.
  *  - a bounded run. `limit` caps the rows examined per call, and the count of what was filled is returned.
  */
-import { detectCategory } from "./sanitizer";
+import { CATEGORY_MODEL_VERSION, detectCategory } from "./sanitizer";
 import { jobsWrite } from "./jobsWriteGate";
 
 /** Rows examined per ingest run. Small on purpose: this is a repair, not a sweep. */
@@ -98,12 +98,23 @@ export interface CategoryFillResult extends CategoryFillPlan {
  *
  * Newest first is still the order, but no longer one unbounded walk (31 Dec 2026): a fire read the newest rows and a
  * rotating share of the rest, each with its own part of the budget, so new arrivals could not starve the rest however
- * many there were. That split was a workaround for the missing index, and it cost a row up to 64 hours.
+ * many there were. That split was a workaround for a predicate no index answered, and it cost a row up to 64 hours.
  *
- * Now the queue is read as a queue (1 Jan 2027). `idx_jobs_category_fill_queue` covers the predicate, so a fire is one
- * keyset walk down `created_at` over the rows that need a category - no head, no slices, no rotation - and a row's wait
- * is the queue divided by the limit. The split's constants and helpers below stay exported and tested; they have no
- * production caller, and removing them is a separate change.
+ * Now the queue is read as a queue (1 Jan 2027): one keyset walk down `created_at` over the rows that need a category -
+ * no head, no slices, no rotation - so a row's wait is the queue divided by the limit.
+ *
+ * What makes that fast is the SIZE OF THE QUEUE, not an index, and that is a condition rather than a conclusion.
+ * Measured 1 Jan 2027 against production data with 518 rows waiting: a 100-row page took 4,157 ms and read 104 index
+ * rows, the pages after it took 22.6 ms and 19.2 ms, so the first page's cost is cold heap access rather than the order;
+ * a full fill is about 4.5 s against 119 s and 141 s for the slice walk this replaced. At that size the planner refuses
+ * both partial indexes on this predicate and falls back to an incremental sort, and the sort costs nothing because there
+ * are hundreds of rows to sort. **If the queue ever reaches tens of thousands of rows, that incremental sort becomes the
+ * cost and a partial index on this predicate becomes the fix** - so the absence of one is a fact about today's queue
+ * size, not a rule to keep when the queue grows. The timing is of the query shape against production data, not of a live
+ * run: the ingest run at head 30270d247 on 1 Jan 2027 did not carry this read.
+ *
+ * The split's constants and helpers below stay exported and tested; they have no production caller, and removing them is
+ * a separate change.
  *
  * The write is guarded by `category is null`, the same predicate as the read, so a row that gets a category between the
  * read and the write is never overwritten, whoever wrote it and whether or not they stamped it.
@@ -134,9 +145,9 @@ export const CATEGORY_FILL_PAGE = 1000;
  *    cursor. At one fire per two-hour slot these eight alone cover the whole table every 64 hours. While the queue is
  *    short a fire reads further, see CATEGORY_FILL_MAX_SLICES_PER_FIRE.
  *
- * The partial index on the queue predicate was still the better answer, and it is now the read (1 Jan 2027): the head
- * and the tail above are what `readRepairQueue` did before the index existed. The constant is kept for the cells that
- * describe the shape it belonged to; no production path reads it.
+ * The split above is history: `readRepairQueue` reads neither a head nor a tail since 1 Jan 2027, and no index carries
+ * the walk it makes now. The constant is kept for the cells that describe the shape it belonged to; no production path
+ * reads it.
  */
 export const CATEGORY_FILL_HEAD_ROWS = 5000;
 export const CATEGORY_FILL_SLICES = 256;
@@ -152,7 +163,7 @@ export const CATEGORY_FILL_SLOT_MS = 2 * 60 * 60 * 1000;
  * while a tail row that is passed over waits a whole rotation. Neither side wastes the other's part: what the head
  * leaves goes to the tail, and what the tail leaves goes back to the head.
  *
- * With the queue indexed there is no head and no tail to split (1 Jan 2027), so this share and the two slice constants
+ * Since the queue is read in one walk there is no head and no tail to split (1 Jan 2027), so this share and the two slice constants
  * below describe the shape that was replaced. They stay exported and tested; no production path reads them.
  */
 export const CATEGORY_FILL_TAIL_SHARE = 0.5;
@@ -259,13 +270,12 @@ async function readUnclassified(
  * The repair pass's read: the queue itself, newest first (1 Jan 2027).
  *
  * This used to be the newest CATEGORY_FILL_HEAD_ROWS rows and this fire's slices of the rest. Both shapes, the head and
- * the sliced tail, existed only because the predicate had no index: an unbounded walk over it timed out, so the pass
- * named a range an index could cut and filtered inside it. With `idx_jobs_category_fill_queue` in place the predicate is
- * an index-only scan, so there is nothing to cut and nothing to share out: one keyset walk down `created_at` returns the
- * newest `limit` rows that need a category, and a row's wait is the queue divided by the limit rather than a rotation.
- *
- * ORDER MATTERS: this must not land before the index. Without it the walk is the table scan the header describes - reads
- * at 119 s and 141 s, one abandoned at about 175 s having filled nothing.
+ * the sliced tail, existed because the predicate then answered to no index: an unbounded walk over
+ * `category IS NULL OR category_source IS NULL` timed out, so the pass named a range an index could cut and filtered
+ * inside it. The queue this walk reads is a different population and a small one - 518 rows on 1 Jan 2027 - so it stops
+ * as soon as the limit is full, and its cost is the heap pages of the rows it returns, not a scan of the table. That
+ * stops being true as the queue grows: see the module header for the size at which a partial index on this predicate
+ * becomes the fix again.
  *
  * A read that fails is still an error: nothing is written when the only read fails, and the caller reports it.
  */
@@ -278,11 +288,9 @@ async function readRepairQueue(
   // Before this, a fire read the newest CATEGORY_FILL_HEAD_ROWS rows and then eight of the 256 primary-key slices of
   // everything older, so a row could wait 64 hours for its turn and each slice walked about 2,900 rows to find the
   // three that matched. That shape existed only because the predicate had no index and an unbounded walk timed out.
-  // With `idx_jobs_category_fill_queue` in place the predicate is an index-only scan, so there is nothing to slice:
-  // one keyset walk down `created_at` returns the newest `limit` rows that need a category.
-  //
-  // ORDER MATTERS: this must not land before the index. Without it, the walk is the table scan the header describes -
-  // reads at 119 s and 141 s, one abandoned at about 175 s having filled nothing.
+  // One keyset walk down `created_at` returns the newest `limit` rows that need a category, and nothing needs to be
+  // sliced: measured against production data on 1 Jan 2027, the first 100-row page took 4,157 ms and the next two
+  // 22.6 ms and 19.2 ms, on a queue of 518 rows.
   const { rows } = await readUnclassified(supabase, { limit: opts.limit, ascending: false });
   return { rows, tailError: null };
 }
@@ -399,7 +407,12 @@ async function applyCategoryPlan(
         () =>
           supabase
             .from("jobs")
-            .update({ category, category_source: "rules" })
+            // The version travels with the category (1 Jan 2027). This was the one writer that recorded a category and
+            // its source and not the rules version that chose it, so every row it classified - which is every row the
+            // Python lane inserts, because that lane classifies through fillCategoriesForRun - landed with a category,
+            // `category_source: "rules"`, and a null `category_model_version`. A null there says "unknown provenance",
+            // and 53,120 active rows carry it while the rewrite that looks for an OLD version cannot see any of them.
+            .update({ category, category_source: "rules", category_model_version: CATEGORY_MODEL_VERSION })
             .in("id", chunk)
             .is("category", null)
             .select("id"),

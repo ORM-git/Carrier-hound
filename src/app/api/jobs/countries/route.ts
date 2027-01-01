@@ -11,7 +11,7 @@ import { appendServerTiming, serverTimingHeaders, startTiming } from "@/lib/obse
  *
  * On 14 Dec the picker offered ~45 countries while the corpus carried 192 distinct country codes, so a reader
  * could not filter for most of the countries we actually hold jobs in. The list comes from the cached radar
- * aggregate (public.radar_aggregate_cache, rebuilt every 15 minutes), which already counts active jobs per
+ * aggregate (public.radar_aggregate_cache, rebuilt when an ingest finishes), which already counts active jobs per
  * country: one cheap read, no scan of jobs.
  *
  * "XX" is the remote-anywhere sentinel (owner rule, 9 Dec; countries.ts COUNTRY_REMOTE_ANYWHERE_CODE), not "no country"

@@ -144,5 +144,34 @@ check(
   "buildRadarPayload must go through newestCompletedIngest, or the gate and the builder can read different rows"
 );
 
+// ---------------------------------------------------------------------------------------------------------------
+// The reader's side (row 424). The scheduled refresh skipping is half a gate: a skip leaves `computed_at` where it was,
+// so every reader then finds an old row, and the route used to answer that with the aggregate the refresh had skipped.
+// ---------------------------------------------------------------------------------------------------------------
+
+const routeSource = fs.readFileSync(path.join(here, "..", "src", "app", "api", "radar", "route.ts"), "utf8");
+check(
+  "a reader who finds an old row asks the same question before rebuilding it",
+  /deferRebuild\(rebuildIfIngestFinished\(/.test(routeSource) && /!radarRefreshNeeded\(/.test(routeSource),
+  "src/app/api/radar/route.ts rebuilds an old row without asking whether an ingest has finished"
+);
+
+const pagers: string[] = [];
+(function walk(dir: string) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== "node_modules" && entry.name !== "__tests__") walk(full);
+    } else if (/\.(ts|tsx|mts|mjs)$/.test(entry.name) && !/^test-/.test(entry.name)) {
+      if (/allowPagedRead:\s*true/.test(fs.readFileSync(full, "utf8"))) pagers.push(path.relative(path.join(here, ".."), full));
+    }
+  }
+})(path.join(here, "..", "src"));
+for (const name of fs.readdirSync(here)) {
+  if (/^test-/.test(name) || !/\.(ts|mjs)$/.test(name)) continue;
+  if (/allowPagedRead:\s*true/.test(fs.readFileSync(path.join(here, name), "utf8"))) pagers.push(`scripts/${name}`);
+}
+check("only the scheduled refresh may page the corpus", pagers.length === 1 && pagers[0] === "scripts/refresh-radar-cache.ts", pagers);
+
 console.log(`${checks - failures}/${checks} checks passed`);
 if (failures > 0) process.exit(1);

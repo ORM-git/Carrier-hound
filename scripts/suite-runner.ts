@@ -76,6 +76,10 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-backfill-exit-gate.ts", command: "npx tsx scripts/test-backfill-exit-gate.ts", classification: "offline" },
   { name: "scripts/test-expires-at-extension.ts", command: "npx tsx scripts/test-expires-at-extension.ts", classification: "offline" },
   { name: "scripts/test-dead-link-policy.ts", command: "npx tsx scripts/test-dead-link-policy.ts", classification: "offline" },
+  // Registered 1 Jan 2027 by the keeper lane: the patch that added this test (company resolve for employer boards)
+  // did not add a suite entry, so test-suite-registration failed and the test would have run in no shard. Offline: it
+  // reads its own source and asserts on the predicate, no database and no network.
+  { name: "scripts/test-company-resolve-employer-boards.ts", command: "npx tsx scripts/test-company-resolve-employer-boards.ts", classification: "offline" },
   { name: "scripts/test-eightfold-adapter.ts", command: "npx tsx scripts/test-eightfold-adapter.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
   { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
