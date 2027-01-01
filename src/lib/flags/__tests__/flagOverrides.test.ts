@@ -8,6 +8,7 @@ import {
   isRuntimeFlag,
   loadFlagOverrides,
   resolveFlag,
+  runtimeFlagKnown,
   runtimeFlagOn,
   validateOverride,
 } from "../flagOverrides";
@@ -183,5 +184,29 @@ describe("the read that gates every job request", () => {
   it("concurrent cold callers in one isolate share a single read", async () => {
     const [a, b] = await Promise.all([loadFlagOverrides(), loadFlagOverrides()]);
     expect(a).toBe(b);
+  });
+});
+
+describe("what an isolate knows without a read", () => {
+  const FLAG = "PLATFORM_JOBS_API_PAUSED";
+
+  it("is nothing before the first read, the row's value for 30s after it, and nothing again once that is stale", async () => {
+    expect(runtimeFlagKnown(FLAG, 1_000)).toBeNull();
+    rows.data = [{ flag: FLAG, enabled: true }];
+    await loadFlagOverrides(client, 1_000);
+    expect(runtimeFlagKnown(FLAG, 1_001)).toBe(true);
+    expect(runtimeFlagKnown(FLAG, 30_999)).toBe(true);
+    expect(runtimeFlagKnown(FLAG, 31_000)).toBeNull();
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+
+  it("is on straight away when the environment says so", () => {
+    vi.stubEnv(FLAG, "true");
+    try {
+      expect(runtimeFlagKnown(FLAG)).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(select).not.toHaveBeenCalled();
   });
 });

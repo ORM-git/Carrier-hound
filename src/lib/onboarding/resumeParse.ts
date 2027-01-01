@@ -395,9 +395,12 @@ export async function loadResumeProfileForRanking(
   supabaseAdmin: any,
   userId: string,
   /** Per-door durations, so a caller can tell what each door cost (owner, 16 Dec). Durations only, nothing about the user. */
-  onDoor?: (door: "onboarding" | "candidate", ms: number) => void
+  onDoor?: (door: "onboarding" | "candidate", ms: number) => void,
+  /** Called once, before the answer: true when a null profile means a read failed, false when the doors answered. */
+  onOutcome?: (failed: boolean) => void
 ): Promise<OnboardingResumeProfile | null> {
-  const { profile } = await loadResumeProfileForRankingWithOutcome(supabaseAdmin, userId, onDoor);
+  const { profile, failed } = await loadResumeProfileForRankingWithOutcome(supabaseAdmin, userId, onDoor);
+  onOutcome?.(failed);
   return profile;
 }
 

@@ -10,8 +10,10 @@
 // 1. one read on the happy path, not two;
 // 2. the widened select carries every column the builder would otherwise have read, by name - a missing column would
 //    leave the builder scoring a row without that input, silently changing a score;
-// 3. when that read fails, or finds no row, the builder reads for itself instead of being handed an empty row. The
-//    executor broke exactly that guard and the first two cases stayed green, which is why it is pinned separately here.
+// 3. when that read fails, the builder reads for itself instead of being handed an empty row. The executor broke exactly
+//    that guard and the first two cases stayed green, which is why it is pinned separately here.
+// Until 1 Jan 2027 case 3 also covered a read that answered "no row". The builder's second read of the same table gives
+// the same answer, so it bought nothing and cost every such reader a wait (noPreferencesRowReadOnce.test.ts).
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -139,10 +141,10 @@ describe("one preferences read feeds both the filter and the score", () => {
     expect(state.prefsReads.length).toBe(2);
   });
 
-  // Same rule for a read that succeeds and finds nothing: "no row" is not a row.
-  it("lets the builder read for itself when the preferences read finds no row", async () => {
+  // A read that succeeds and finds nothing is an answer, not a failure: asking again cannot find more.
+  it("does not read again when the preferences read answers that there is no row", async () => {
     state.prefsEmpty = true;
     await search(feed());
-    expect(state.prefsReads.length).toBe(2);
+    expect(state.prefsReads.length).toBe(1);
   });
 });
