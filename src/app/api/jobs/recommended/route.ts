@@ -1483,6 +1483,10 @@ async function getHandler(
     let handedNullHead = false;
     // A cursor was handed on that carries the next rung: the promise and the cursor are one decision (owner, 15 Dec).
     let cursorCarriesRung = false;
+    // Which rung that cursor carries, so page one can state the rung it is about to walk (row 546, 1 Jan 2027).
+    // `cursorCarriesRung` says a rung was promised; this says which one, because a header that only says "something
+    // gave way later" is the same silence the row was filed against.
+    let continuationRung: Relaxation | null = null;
     // A rung read that did not answer: the page is degraded, and the walk stays on that rung rather than stepping past
     // rows nobody has seen.
     let rungReadFailed = false;
@@ -5861,7 +5865,7 @@ async function getHandler(
               }
               // A strict walk that continues is not a rung-less cursor: it is the reader's own filters, one page on.
               if (mintedRung === null && !strictWalkContinues && !(fullPage && rungWalkNext === undefined)) return {};
-              if (mintedRung) cursorCarriesRung = true;
+              if (mintedRung) { cursorCarriesRung = true; continuationRung = mintedRung; }
               // A rung page keeps the reader's own anchor: the strict walk is exactly where it was, and the rung's
               // position rides in the rung segment instead. Every cursor this route mints is signed over all four fields,
               // the rung's anchor included.
@@ -6139,6 +6143,10 @@ async function getHandler(
     // served on purpose (82.5% of active jobs carry none, and excluding them emptied the owner's own screen), so the
     // floor is not "applied" to them - and until now nothing on the wire said so: measured on build f6d195232171,
     // `?salaryMin=100000000` answered 25 rows, 0 of 25 with any salary, and `x-cm-relaxed: none`.
+    // Built as its own typed record rather than inline: an optional property inlined in the header literal widens to
+    // `undefined`, and the object then stops being assignable to HeadersInit (CI, 1 Jan: "x-cm-next-relaxed"?: undefined).
+    const nextRelaxedHeader: Record<string, string> =
+      continuationRung && !servedRelaxations.length && !ladderExhausted ? { "x-cm-next-relaxed": String(continuationRung) } : {};
     const salaryFloorUnappliedRows = salaryFloorActive && !belowFloor
       ? (paginatedJobs as any[]).filter((j) => salaryFloorUnapplied(j, salaryMinToUsdYearly(parseInt(salaryMinParam, 10), floorCurrencyOf()))).length
       : 0;
@@ -6152,6 +6160,12 @@ async function getHandler(
       // it is named when the reader had one. Skill exclusions are not a rung and are not named; the x-cm-degraded
       // marker is what says this answer is a slow one either way.
       // The filters that the cheap read dropped are named beside it.
+      // Row 546 (1 Jan 2027): page one answered `x-cm-relaxed: none` while the t1|| continuation it handed out
+      // relaxed job_type, so the reader learned what the feed gave up only after asking for page two - and the head
+      // had already decided it. The rung the continuation will walk is named here, on the page that mints it, and it
+      // is a separate header on purpose: this page's own rows did not relax, so `x-cm-relaxed` must keep telling the
+      // truth about what the reader is looking at.
+      ...nextRelaxedHeader,
       "x-cm-relaxed": lastResortWidened
         ? [locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "", ...(servedRelaxations.length > 1 ? servedRelaxations : [])].filter(Boolean).join(",") || "none"
         : servedRelaxations.length > 0 ? servedRelaxations.join(",") : ladderExhausted ? "exhausted" : "none",
