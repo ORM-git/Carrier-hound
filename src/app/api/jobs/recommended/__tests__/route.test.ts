@@ -8633,8 +8633,8 @@ describe("a job-function section narrows the feed", () => {
     );
     expect(discovering.length, "at least one read can discover rows").toBeGreaterThan(0);
     for (const r of discovering) {
-      expect(r.calls, "the category predicate rides every discovering read").toContain("in:job_function_category=Healthcare");
-      expect(r.calls, "and the section predicate does too").toContain("in:job_function_section=Clinical & Regulatory");
+      expect(r.calls, "the category predicate rides every discovering read").toContain("eq:job_function_category=Healthcare");
+      expect(r.calls, "and the section predicate does too").toContain("eq:job_function_section=Clinical & Regulatory");
     }
   });
 });
@@ -8804,8 +8804,8 @@ describe("a pill and an industry filter cannot both be served", () => {
   // 31 Dec 2026: the refusal above was given to every job-function pick, but only a pill needs the relation the industry
   // RPC replaces. A category or section is a column predicate and rides on that RPC, as it does on /api/jobs/search.
   it.each([
-    ["category", "jobFunctionCategory=Healthcare", "in:job_function_category=Healthcare"],
-    ["section", "jobFunctionSection=Clinical%20%26%20Regulatory", "in:job_function_section=Clinical & Regulatory"],
+    ["category", "jobFunctionCategory=Healthcare", "eq:job_function_category=Healthcare"],
+    ["section", "jobFunctionSection=Clinical%20%26%20Regulatory", "eq:job_function_section=Clinical & Regulatory"],
   ])("serves a %s pick with an industry filter, both applied", async (_level, param, predicate) => {
     const base = state.tables.jobs[0];
     state.tables["jobs_rpc_jobs_matching_industry_filter"] = [

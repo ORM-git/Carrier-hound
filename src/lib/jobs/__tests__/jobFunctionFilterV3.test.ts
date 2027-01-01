@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyJobFunctionColumns,
   jobFunctionArgsForReader,
   jobFunctionFilterArgs,
   jobFunctionFilterServable,
@@ -170,5 +171,26 @@ describe("pillBackupArgs", () => {
     expect(backup("", { section: "Testing" })).toBeNull();
     expect(backup("Data Analyst|Dragon Tamer")).toBeNull();
     expect(pillBackupArgs(null)).toBeNull();
+  });
+});
+
+describe("applyJobFunctionColumns", () => {
+  const clauses = (pick: Parameters<typeof applyJobFunctionColumns>[1]) => {
+    const calls: unknown[][] = [];
+    const query: any = { eq: (...args: unknown[]) => (calls.push(["eq", ...args]), query), in: (...args: unknown[]) => (calls.push(["in", ...args]), query) };
+    expect(applyJobFunctionColumns(query, pick)).toBe(query);
+    return calls;
+  };
+  it("asks for one name with an equality, so the section index can give its date order (row 352)", () => {
+    expect(clauses({ p_section: ["Clinical & Regulatory"], p_category: ["Healthcare"] })).toEqual([
+      ["eq", "job_function_section", "Clinical & Regulatory"], ["eq", "job_function_category", "Healthcare"],
+    ]);
+  });
+  it("keeps a list for several names", () => {
+    expect(clauses({ p_section: ["Banking", "Insurance"], p_category: null })).toEqual([["in", "job_function_section", ["Banking", "Insurance"]]]);
+  });
+  it("adds nothing when nothing is picked", () => {
+    expect(clauses(null)).toEqual([]);
+    expect(clauses({ p_section: [], p_category: null })).toEqual([]);
   });
 });

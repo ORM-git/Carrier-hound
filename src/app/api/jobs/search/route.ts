@@ -46,7 +46,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { limiterMarkMs } from "@/lib/jobs/limiterMark";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled, unknownJobFunctionPick, unknownJobFunctionRefusal } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, applyJobFunctionColumns, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled, unknownJobFunctionPick, unknownJobFunctionRefusal } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, splitYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -793,8 +793,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         .select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any;
       // The same two predicates, in the same order, as the list path (:1147-1148): a row the filter would exclude from
       // the list is not served by an id lookup either, so the two paths cannot disagree about the same row.
-      if (idJobFunctionColumnArgs?.p_section?.length) singleQuery = singleQuery.in("job_function_section", idJobFunctionColumnArgs.p_section);
-      if (idJobFunctionColumnArgs?.p_category?.length) singleQuery = singleQuery.in("job_function_category", idJobFunctionColumnArgs.p_category);
+      singleQuery = applyJobFunctionColumns(singleQuery, idJobFunctionColumnArgs);
       const { data: rawRows, error: singleError } = await singleQuery.in("id", cleanIds);
 
       if (singleError) {
@@ -1556,13 +1555,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         query = query.or("and(experience_years_min.is.null,experience_years_max.is.null)");
       }
 
-      // The section and category predicates on the table itself, for the picks that do not need the title join. `.in()`
-      // rather than an `or=` expression: it is the form the partial index can serve, and the key order of that index is the
-      // order applied at the end of this builder, so the page is 26 rows read rather than the whole matching set carried.
-      if (jobFunctionDirect && !rungDropsJobFunction) {
-        if (jobFunctionDirect.p_section?.length) query = query.in("job_function_section", jobFunctionDirect.p_section);
-        if (jobFunctionDirect.p_category?.length) query = query.in("job_function_category", jobFunctionDirect.p_category);
-      }
+      // The section and category predicates on the table itself, for the picks that do not need the title join. The key
+      // order of their indexes is the date order applied at the end of this builder, so a single pick reads a page of rows
+      // rather than the whole matching set. That holds only for an equality (row 352): see applyJobFunctionColumns.
+      if (!rungDropsJobFunction) query = applyJobFunctionColumns(query, jobFunctionDirect);
 
       // Category filter matching getLiveJobs logic. Read from filterBar so a relaxed rung can clear it; the rung's
       // own resolution is computed here rather than reused from the strict request.

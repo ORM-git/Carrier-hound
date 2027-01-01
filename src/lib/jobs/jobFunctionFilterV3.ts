@@ -202,6 +202,23 @@ export function jobFunctionFilterArgs(input: {
 }
 
 /**
+ * The section and category picks as conditions on the jobs row, in the form that the section and category indexes can
+ * serve in date order (row 352).
+ *
+ * One name is an equality, not a list of one. PostgREST sends `in` as `= ANY`, and Postgres does not know that a list
+ * holds one value: it will not read `jobs_active_section_feed_idx` in its date order, so it reads the whole section and
+ * sorts it, or walks the newest jobs until enough of them match. Several names have no single order in the index, so
+ * they stay a list.
+ */
+export function applyJobFunctionColumns<Q>(query: Q, pick: { p_category?: string[] | null; p_section?: string[] | null } | null | undefined): Q {
+  let out: any = query;
+  for (const [column, names] of [["job_function_section", pick?.p_section], ["job_function_category", pick?.p_category]] as const) {
+    if (names?.length) out = names.length === 1 ? out.eq(column, names[0]) : out.in(column, names);
+  }
+  return out;
+}
+
+/**
  * Whether the feed can serve this filter at all. The relation function needs a service key because it reads
  * public.jobs, and it cannot be combined with the industry relation function, which replaces the relation with its
  * own - the same reason the route already answers a degraded page for industry plus excluded skills rather than

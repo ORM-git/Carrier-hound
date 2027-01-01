@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   users: {} as Record<string, any>,
   /** Every table read, with the predicates it carried, so a cell can assert the shape of the query. */
-  reads: [] as Array<{ table: string; cols: string; ins: Array<{ col: string; values: unknown[] }>; limit: number | null }>,
+  reads: [] as Array<{ table: string; cols: string; ins: Array<{ col: string; op: "eq" | "in"; values: unknown[] }>; limit: number | null }>,
   /** Every write the route issued. A GET must issue none (28 Dec 2026). */
   writes: [] as Array<{ table: string; values: any }>,
   /** Every relation function call. The direct path must issue none. */
@@ -32,7 +32,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const preds: Array<(r: any) => boolean> = [];
-    const ins: Array<{ col: string; values: unknown[] }> = [];
+    const ins: Array<{ col: string; op: "eq" | "in"; values: unknown[] }> = [];
     let limit: number | null = null;
     let range: [number, number] | null = null;
     const orders: Array<{ col: string; asc: boolean }> = [];
@@ -61,8 +61,8 @@ vi.mock("@supabase/supabase-js", () => {
           return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         }
         if (prop === "select") return (cols: string) => { (b as any).__cols = cols; return b; };
-        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
-        if (prop === "in") return (c: string, v: unknown[]) => (ins.push({ col: c, values: v }), preds.push((r) => v.includes(r[c])), b);
+        if (prop === "eq") return (c: string, v: unknown) => (ins.push({ col: c, op: "eq", values: [v] }), preds.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (ins.push({ col: c, op: "in", values: v }), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "gte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] >= v), b);
         if (prop === "lte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] <= v), b);
@@ -205,12 +205,12 @@ describe("a section pick is served by the table, not by the relation function", 
     expect(state.rpcCalls, "the section pick must not call the relation").toEqual([]);
   });
 
-  it("asks the table for the section with .in() and no more rows than the page needs", async () => {
+  it("asks the table for one section with an equality, which the index can order (row 352), and no more rows than the page needs", async () => {
     const res = await get("pageSize=25&page=1&jobFunctionSection=Clinical%20%26%20Regulatory");
     expect(res.status).toBe(200);
     const read = state.reads.find((r) => r.table === "jobs" && r.ins.some((i) => i.col === "job_function_section"));
     expect(read, "the section predicate has to be on the table read").toBeTruthy();
-    expect(read!.ins.find((i) => i.col === "job_function_section")!.values).toEqual(["Clinical & Regulatory"]);
+    expect(read!.ins.find((i) => i.col === "job_function_section")).toEqual({ col: "job_function_section", op: "eq", values: ["Clinical & Regulatory"] });
     // pageSize + 1, the route's own fetch shape: the extra row is what proves hasNextPage.
     expect(read!.limit).toBe(26);
   });
