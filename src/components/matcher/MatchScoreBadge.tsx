@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
-import { Sparkles, Target, Zap } from "lucide-react";
+import { Sparkles, Target } from "lucide-react";
 import dynamic from "next/dynamic";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, StandardJobScoringInput } from "@/lib/matcher/scoring";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
