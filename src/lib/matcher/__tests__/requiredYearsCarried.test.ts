@@ -5,8 +5,16 @@
 //
 // The control is the point of this file: dropping the description WITHOUT the carried figure has to move the score,
 // or the equivalence below proves nothing.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { computeFitDiagnostics, toFitInput } from "@/lib/matcher/scoring";
+
+// The clock is frozen for this file (1 Jan 2027). `scoring.ts` reads `new Date().getFullYear()` for the
+// years-of-experience component, so on the wall clock these scores change when the calendar year rolls and the two
+// assertions that expect them to differ collapse into each other - which is what went red at 00:00Z on 2027-01-01 on
+// every branch. A frozen clock makes the equivalence a property of the code rather than of the day it runs.
+// Installed at module scope, not in a hook: `fromText` below is computed when this file is imported, so a clock
+// frozen inside beforeEach would leave that constant on the real date and every comparison against it wrong.
+vi.useFakeTimers({ now: new Date("2026-12-15T12:00:00.000Z") });
 
 const candidate: any = {
   name: "T",
