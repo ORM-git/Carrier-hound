@@ -100,6 +100,7 @@ import {
   JOB_FUNCTION_PILL_FILTER_FLAG,
   JOB_FUNCTION_PILL_PARAM,
   JOB_FUNCTION_SECTION_PARAM,
+  applyJobFunctionColumns,
   jobFunctionArgsForReader,
   jobFunctionFilterArgs,
   jobFunctionFilterServable,
@@ -593,18 +594,11 @@ async function getHandler(
     /**
      * The section and category picks, applied as plain column predicates on whatever relation this read is using.
      *
-     * Same rule as the search route (search/route.ts:1094-1096): `.in()` rather than an `or=` expression, because that
-     * is the form the partial index serves. Called at every read site so a filtered page 1 cannot be followed by an
-     * unfiltered continuation - the reason the filter went through one relation in the first place.
+     * The same function as the search route, in the form the partial index serves (row 352). Called at every read site so
+     * a filtered page 1 cannot be followed by an unfiltered continuation - the reason the filter went through one relation
+     * in the first place.
      */
-    const applyJobFunctionDirect = (q: any) => {
-      const pick = backupPick ?? jobFunctionDirect;
-      if (!pick) return q;
-      let out = q;
-      if (pick.p_section?.length) out = out.in("job_function_section", pick.p_section);
-      if (pick.p_category?.length) out = out.in("job_function_category", pick.p_category);
-      return out;
-    };
+    const applyJobFunctionDirect = (q: any) => applyJobFunctionColumns(q, backupPick ?? jobFunctionDirect);
     // A location filter cannot run against the view (21 Dec): jobs_public.location is a CASE that returns nothing for
     // an unpaid viewer - 0 of 754,399 rows carry it - so the filter could only match nothing and the reader would get
     // an empty page that reads as "no jobs there" instead of a refusal. Only reachable without the service key, which

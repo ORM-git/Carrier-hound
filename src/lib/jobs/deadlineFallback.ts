@@ -116,7 +116,7 @@ async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | nu
   }
 }
 
-import { jobFunctionFilterArgs, pillBackupArgs } from "@/lib/jobs/jobFunctionFilterV3";
+import { applyJobFunctionColumns, jobFunctionFilterArgs, pillBackupArgs } from "@/lib/jobs/jobFunctionFilterV3";
 import { SEARCH_DEADLINE_REASON, SEARCH_DEADLINE_SENTENCE } from "@/lib/jobs/feedFailureReason";
 
 /**
@@ -581,8 +581,7 @@ export async function cheapDegradedResponse(
       // (search/route.ts:1110), and if it makes the cheap read too slow the read answers null and the 503 says so.
       // Both levels: a reader who picks a SECTION with no category is the common case, and filtering on the category
       // alone leaves that reader completely unfiltered. A pill arrives here as the sections that hold it (see above).
-      if (jobFunctionPick?.p_category?.length) withPlan = withPlan.in("job_function_category", jobFunctionPick.p_category);
-      if (jobFunctionPick?.p_section?.length) withPlan = withPlan.in("job_function_section", jobFunctionPick.p_section);
+      withPlan = applyJobFunctionColumns(withPlan, jobFunctionPick);
       for (const step of plan.steps) {
         if (step.filter === "job_type" || step.filter === "seniority") applied.push(step.filter as Relaxation);
       }

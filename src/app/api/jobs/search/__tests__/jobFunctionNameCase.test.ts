@@ -16,13 +16,13 @@ import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   users: {} as Record<string, any>,
-  reads: [] as Array<{ table: string; cols: string; ins: Array<{ col: string; values: unknown[] }>; limit: number | null }>,
+  reads: [] as Array<{ table: string; cols: string; ins: Array<{ col: string; op: "eq" | "in"; values: unknown[] }>; limit: number | null }>,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const preds: Array<(r: any) => boolean> = [];
-    const ins: Array<{ col: string; values: unknown[] }> = [];
+    const ins: Array<{ col: string; op: "eq" | "in"; values: unknown[] }> = [];
     let limit: number | null = null;
     let range: [number, number] | null = null;
     const orders: Array<{ col: string; asc: boolean }> = [];
@@ -51,8 +51,8 @@ vi.mock("@supabase/supabase-js", () => {
           return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         }
         if (prop === "select") return (cols: string) => { (b as any).__cols = cols; return b; };
-        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
-        if (prop === "in") return (c: string, v: unknown[]) => (ins.push({ col: c, values: v }), preds.push((r) => v.includes(r[c])), b);
+        if (prop === "eq") return (c: string, v: unknown) => (ins.push({ col: c, op: "eq", values: [v] }), preds.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (ins.push({ col: c, op: "in", values: v }), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "gte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] >= v), b);
         if (prop === "lte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] <= v), b);
