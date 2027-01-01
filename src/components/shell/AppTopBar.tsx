@@ -360,12 +360,12 @@ export default function AppTopBar({
                     <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs" data-ph-mask="">
                       {userInitial}
                     </div>
-                    {pathname !== "/jobs" && (
-                      // The display name falls back to the email's local part: masked in replays (data-ph-mask).
-                      <span className="font-bold text-[13px] text-[#0F172A] hidden lg:inline truncate max-w-[120px]" data-ph-mask="">
-                        {displayName}
-                      </span>
-                    )}
+                    {/* On every page, /jobs included (owner, 1 Jan 2027: at 1280 the feed alone dropped the name). Desktop
+                        only: the phone draws its own row above, without a name. The display name falls back to the
+                        email's local part: masked in replays (data-ph-mask). */}
+                    <span className="font-bold text-[13px] text-[#0F172A] hidden lg:inline truncate max-w-[120px]" data-ph-mask="">
+                      {displayName}
+                    </span>
                     <ChevronDown className={`w-3 h-3 text-[#475569] hidden sm:inline transition-transform ${open ? "rotate-180" : ""}`} />
                   </button>
                 )}

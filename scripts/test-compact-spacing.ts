@@ -20,7 +20,7 @@ function runAudit(corruptions: {
   revertNavGap?: boolean;
   breakMobileBaseNavGap?: boolean;
   removeIsProDefinitiveGating?: boolean;
-  duplicateHeaderName?: boolean;
+  dropHeaderNameOnJobs?: boolean;
   removeSidebarUserCard?: boolean;
   breakMobileProfileBase?: boolean;
   revertSidebarGap?: boolean;
@@ -62,8 +62,8 @@ function runAudit(corruptions: {
   if (corruptions.removeIsProDefinitiveGating) {
     jobsCode = jobsCode.replace(/\{isProDefinitive \?/g, "{true ?");
   }
-  if (corruptions.duplicateHeaderName) {
-    topBarCode = topBarCode.replace(/pathname !== "\/jobs"/g, "true");
+  if (corruptions.dropHeaderNameOnJobs) {
+    topBarCode = topBarCode.replace(/\{displayName\}/g, '{pathname !== "/jobs" && displayName}');
   }
   if (corruptions.removeSidebarUserCard) {
     jobsCode = jobsCode.replace(/data-testid="sidebar-user-card"/g, 'data-testid="removed-user-card"');
@@ -125,10 +125,11 @@ function runAudit(corruptions: {
     failures.push("SIDEBAR USER CARD FAIL: Signed-in /jobs must display user's avatar, name, and plan pill gated strictly by isProDefinitive (neutral skeleton while loading/error).");
   }
 
-  // Check 7: Desktop top bar does not duplicate user name when on /jobs
-  const hasHeaderDeduplication = topBarCode.includes('pathname !== "/jobs"') && topBarCode.includes("displayName");
-  if (!hasHeaderDeduplication) {
-    failures.push("HEADER DEDUPLICATION FAIL: Desktop top bar must not duplicate user name when on /jobs.");
+  // Check 7: Desktop top bar shows the reader's name on /jobs as on every other page. This check used to require the
+  // opposite (Oct 2026, because the sidebar card also names the reader); the owner reversed it on 1 Jan 2027.
+  const hasHeaderNameOnJobs = topBarCode.includes("{displayName}") && !topBarCode.includes('pathname !== "/jobs"');
+  if (!hasHeaderNameOnJobs) {
+    failures.push("HEADER NAME FAIL: Desktop top bar must show the reader's name on /jobs, as on every other page.");
   }
 
   // Check 8: Compact scale applied on desktop behind sm:, mobile base classes unchanged across all signed-in pages
@@ -185,7 +186,7 @@ if (!isNegativeControl) {
   console.log("  [PASS] Target 4: Gap between cards verified at 12px (space-y-3)");
   console.log("  [PASS] Target 5: Right sidebar widget gap 12px (space-y-3) and card padding 16px (p-4) verified");
   console.log("  [PASS] Add-on 1: Sidebar user card with avatar, name, divider, and isProDefinitive-gated plan pill");
-  console.log("  [PASS] Add-on 2: Header user name deduplicated on desktop for /jobs, mobile header preserved");
+  console.log("  [PASS] Add-on 2: Header user name shown on desktop for /jobs as on every other page");
   console.log("  [PASS] Mobile Base & Compact Scale: All signed-in pages preserve main's base mobile spacing and apply compact scale on desktop");
   console.log("\n----------------------------------------------------------------------------------");
   console.log("SIGNED-IN COMPACT DENSITY & SIDEBAR USER CARD [PASS-LOCAL]");
@@ -197,7 +198,7 @@ if (!isNegativeControl) {
     { name: "Reverting desktop nav gap to ~48px", opts: { revertNavGap: true } },
     { name: "Breaking mobile base nav gap below 640px", opts: { breakMobileBaseNavGap: true } },
     { name: "Bypassing isProDefinitive gating on sidebar plan badge", opts: { removeIsProDefinitiveGating: true } },
-    { name: "Duplicating header name on desktop /jobs", opts: { duplicateHeaderName: true } },
+    { name: "Dropping header name on desktop /jobs", opts: { dropHeaderNameOnJobs: true } },
     { name: "Removing right sidebar user card", opts: { removeSidebarUserCard: true } },
     { name: "Breaking mobile base spacing on profile", opts: { breakMobileProfileBase: true } },
     { name: "Reverting sidebar widget gap to 32px", opts: { revertSidebarGap: true } },
