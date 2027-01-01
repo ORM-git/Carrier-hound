@@ -80,6 +80,11 @@ export interface FeedPoolNameInput {
   isEligibilityActive: boolean;
   needsSkillsForExclusion: boolean;
   isPro: boolean;
+  /**
+   * The country a signed-out request runs under when it names none, "" otherwise. It shapes the pool and is in no other
+   * part of the name: a signed-in Free reader with nothing saved sends the same params and the same empty answers.
+   */
+  guestCountry?: string;
 }
 
 /** Deterministic pool cache name. Part order is load-bearing: it is what invalidates old entries. */
@@ -87,5 +92,6 @@ export function feedPoolCacheName(i: FeedPoolNameInput): string {
   return `feedpool:v1:${i.targetTable}:${i.poolRowCount}:${i.paramsSignature}:${i.answersHash}`
     + `:${i.countryEqualityFlag}:${i.tierContinuationOn ? 1 : 0}:${i.isEligibilityActive ? 1 : 0}`
     + `:${i.isPro ? "pro" : "free"}`
-    + `:${i.needsSkillsForExclusion ? "skills" : "plain"}`;
+    + `:${i.needsSkillsForExclusion ? "skills" : "plain"}`
+    + (i.guestCountry ? `:guest-${i.guestCountry}` : "");
 }

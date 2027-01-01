@@ -205,6 +205,9 @@ afterEach(() => {
   delete (globalThis as any).__mockSupabaseClient;
 });
 
+// Every row here is in the US, and a signed-out request that names no place is read under the feed's default country. So
+// the signed-out half of these cells asks for every country, which leaves the filter under test as the only filter.
+const anywhere = (token?: string) => (token ? "" : "&country_code=all");
 const auth = (token?: string): RequestInit => ({ headers: token ? { Authorization: `Bearer ${token}` } : ({} as Record<string, string>) });
 async function viaNext(qs: string, token?: string) {
   const res = await nextSearch(new Request(`http://localhost/api/jobs/search?${qs}&pageSize=50`, auth(token)));
@@ -212,7 +215,7 @@ async function viaNext(qs: string, token?: string) {
   return res.json();
 }
 async function viaRecommended(qs: string, token?: string) {
-  const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?${qs}&pageSize=50`, auth(token)));
+  const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?${qs}&pageSize=50${qs.includes("country") ? "" : anywhere(token)}`, auth(token)));
   expect(res.status).toBe(200);
   return res.json();
 }
@@ -374,7 +377,7 @@ describe("getLiveJobs: real request serialization and direct queries", () => {
     const opts = { jobType: "full-time, contract", workModel: "remote, hybrid", pageSize: 50, baseUrl: "http://localhost" };
     const want = titlesWhere(oracleType(opts.jobType), oracleWork(opts.workModel));
     const viaSearch = await getLiveJobs({ ...opts, sortBy: "newest" });
-    const viaRec = await getLiveJobs({ ...opts, sortBy: "match" });
+    const viaRec = await getLiveJobs({ ...opts, sortBy: "match", countryCode: "all" });
     const [searchUrl, recUrl] = fetched.map((u) => new URL(u));
     expect(searchUrl.pathname).toBe("/api/jobs/search");
     expect(recUrl.pathname).toBe("/api/jobs/recommended");
@@ -416,7 +419,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
   const want = titlesWhere(oracleType("full-time"), oracleWork("hybrid"));
   afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
   async function page(p: number, size: number, token?: string, extra = "") {
-    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?${FT_HYBRID}${extra}&page=${p}&pageSize=${size}`, auth(token)));
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?${FT_HYBRID}${extra}&page=${p}&pageSize=${size}${anywhere(token)}`, auth(token)));
     expect(res.status).toBe(200);
     return res.json();
   }
@@ -519,7 +522,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     state.tables.jobs_public = rows.map((r) => ({ ...r }));
   };
   const getPage = async (p: number) => {
-    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?page=${p}&pageSize=50`));
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?page=${p}&pageSize=50${anywhere()}`));
     expect(res.status).toBe(200);
     return res.json();
   };
@@ -595,7 +598,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(cursor, "the last pool page hands back a cursor").toBeTruthy();
     const byCursor: string[] = [];
     for (let guard = 0; cursor && guard < 10; guard++) {
-      const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?pageSize=50&cursor=${encodeURIComponent(cursor)}`));
+      const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?pageSize=50&cursor=${encodeURIComponent(cursor)}${anywhere()}`));
       expect(res.status).toBe(200);
       body = await res.json();
       byCursor.push(...body.jobs.map((j: any) => j.id));
@@ -646,12 +649,12 @@ describe("the paging fields are always present on /api/jobs/recommended", () => 
   };
   it("a full page says there may be more, a short page says there is not", async () => {
     seed(30);
-    const full = await (await nextRecommended(new Request("http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25"))).json();
+    const full = await (await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25${anywhere()}`))).json();
     expect(full.jobs).toHaveLength(25);
     expect(full.hasNextPage).toBe(true); // a boolean, not an absent field
 
     seed(2);
-    const short = await nextRecommended(new Request("http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25"));
+    const short = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25${anywhere()}`));
     const sb = await short.json();
     expect(sb.jobs).toHaveLength(2);
     expect(sb.hasNextPage).toBe(false); // present and false, so the client stops on evidence, not on undefined
@@ -704,7 +707,7 @@ describe("Filter combination matrix: job type x work model / country / category 
   ];
   const run = async (path: "search" | "rec", qs: string, token?: string) => {
     const route = path === "search" ? nextSearch : nextRecommended;
-    const res = await route(new Request(`http://localhost/api/jobs/${path === "search" ? "search" : "recommended"}?${qs}&pageSize=50`, auth(token)));
+    const res = await route(new Request(`http://localhost/api/jobs/${path === "search" ? "search" : "recommended"}?${qs}&pageSize=50${path === "search" || qs.includes("country") ? "" : anywhere(token)}`, auth(token)));
     expect(res.status, qs).toBe(200);
     return res.json();
   };
@@ -731,7 +734,7 @@ describe("Filter combination matrix: job type x work model / country / category 
 
 describe("For You free-text search: Pro matches title+company first, description only to fill a page", () => {
   const get = async (q: string, token?: string) => {
-    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?search=${encodeURIComponent(q)}&pageSize=50`, auth(token)));
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?search=${encodeURIComponent(q)}&pageSize=50${anywhere(token)}`, auth(token)));
     expect(res.status).toBe(200);
     return res.json();
   };

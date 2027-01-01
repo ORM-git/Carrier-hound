@@ -119,6 +119,7 @@ import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from 
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
+import { guestFeedCountry } from "@/lib/jobs/feedCountry";
 import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
 import { feedPoolCacheName, poolParamsSignature } from "@/lib/jobs/poolCacheKey";
 import { orderRunsByPrintedNumber } from "@/lib/jobs/printedOrder";
@@ -1191,6 +1192,11 @@ async function getHandler(
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
+    // A signed-out request that names no place runs under the feed's own default country, as the page does (owner,
+    // 19 Dec). It is a scope, never an answer: it stays out of `answers`, so the page is not personalized and no score
+    // or eligibility report claims it. "" for every signed-in reader.
+    const guestCountry = isSignedIn ? "" : guestFeedCountry(searchParams);
+
     // An explicit clear ("all"/"any", what the filter bar sends when a saved chip is removed) beats the saved
     // row: without this the saved country or job type came straight back and the chip could not be dismissed.
     const countryCleared = isExplicitClear(queryCountryCode);
@@ -1224,7 +1230,7 @@ async function getHandler(
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };
     // The reader's location eligibility, computed once and used by both the query predicate and the JS authority.
-    const eligibilityCountries = [answers.country, answers.countryCode, ...(answers.locations || [])].filter(Boolean) as string[];
+    const eligibilityCountries = [answers.country, answers.countryCode, ...(answers.locations || []), guestCountry].filter(Boolean) as string[];
     // Same precedence as search: an explicit eligibility=on|off on the request beats the saved preference, and the
     // saved preference beats the default. Off means the rule does not run at all, so nothing is filtered and the
     // response does not claim an eligibility report.
@@ -1323,7 +1329,7 @@ async function getHandler(
     }
 
     const remoteOnly = searchParams.get("remoteOnly") === "true";
-    const countryCodeParam = searchParams.get("country_code") || "";
+    const countryCodeParam = searchParams.get("country_code") || guestCountry;
     const locationParam = searchParams.get("location") || "";
     const jobTypeParam = searchParams.get("jobType") || "";
     const levelParam = searchParams.get("level") || "";
@@ -2497,8 +2503,9 @@ async function getHandler(
       // keying on it made this clause correct for a form no client sends and dead for the one they do. `queryCountryCode`
       // (:1082) is the request's own value; `answers.countryCode` would also carry the reader's SAVED country, and
       // bounding a fallback read by a saved preference is a different change from honouring a filter they set.
-      if (queryCountryCode && queryCountryCode.trim() && queryCountryCode.toLowerCase() !== "all" && !isExplicitClear(queryCountryCode)) {
-        const rawCountry = sanitizeSearchQuery(queryCountryCode).trim();
+      const cheapCountry = queryCountryCode || guestCountry;
+      if (cheapCountry && cheapCountry.trim() && cheapCountry.toLowerCase() !== "all" && !isExplicitClear(cheapCountry)) {
+        const rawCountry = sanitizeSearchQuery(cheapCountry).trim();
         if (rawCountry) {
           const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
           const picked = explicitCountryConstraint(
@@ -3075,6 +3082,7 @@ async function getHandler(
         isEligibilityActive,
         needsSkillsForExclusion,
         isPro,
+        guestCountry,
       });
     })();
     // The hedge is the same plain read the fallback below would issue, so what gates it is where that fallback
@@ -3660,7 +3668,8 @@ async function getHandler(
         });
       }
     }
-    const appliedEligibility = eligibility.appliedEligibility;
+    // The guest default is not the visitor's eligibility, so it is not reported as theirs.
+    const appliedEligibility = guestCountry ? null : eligibility.appliedEligibility;
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
     // two rows and the refill filled the page with twenty-five the reader could not take (the 50% cards).

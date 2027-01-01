@@ -277,18 +277,21 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
 describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reader with no answers", () => {
   const PUBLIC = ["title", "location", "postedAt", "firstSeenAt", "country", "type", "remote", "remoteScope", "category"];
   it.each(ROUTE_NAMES)("%s: same ids; guest vs Free differ only in salary, score and an open row's apply destination; Pro shares every public field", async (route) => {
-    const [g, f, p] = await Promise.all(TIERS.map(async (t) => byId((await ROUTES[route](t)).body)));
+    // A guest who names no place is read under the feed's default country (1 Jan 2027), so the guest here asks for every
+    // country: the list a signed-in reader with nothing saved gets.
+    const guestQs: Record<string, string> = route === "recommended" ? { country_code: "all" } : {};
+    const [g, f, p] = await Promise.all(TIERS.map(async (t) => byId((await ROUTES[route](t, t === "guest" ? guestQs : {})).body)));
     expect(Object.keys(g).sort()).toEqual(ALL);
     expect(Object.keys(f).sort()).toEqual(ALL);
     expect(Object.keys(p).sort()).toEqual(ALL);
     // The entitlement promise: Free and Pro see the same jobs. Not the same fields - the fields are the product - but
     // the same ids, always.
     expect(ids((await ROUTES[route]("free")).body)).toEqual(ids((await ROUTES[route]("pro")).body));
-    // And a signed-in reader with no answers sees exactly the guest list, because there is nothing to gate on.
+    // And a signed-in reader with no answers sees exactly that guest list, because there is nothing to gate on.
     const { GET: getRoute } = await import(route === "search" ? "@/app/api/jobs/search/route" : "@/app/api/jobs/recommended/route");
     const qs = route === "search" ? "limit=10" : "pageSize=10";
     const noAnswersRes = await getRoute(req(`/api/jobs/${route}?${qs}`, "tok-free-noanswers"));
-    expect(ids(await noAnswersRes.json())).toEqual(ids((await ROUTES[route]("guest")).body));
+    expect(ids(await noAnswersRes.json())).toEqual(ids((await ROUTES[route]("guest", guestQs)).body));
     const drop = (j: any, keys: string[]) => Object.fromEntries(Object.entries(j).filter(([k]) => !keys.includes(k)));
     // The allowance is every field that carries the score, not just its number: the revision now covers the answers the
     // score was computed over (13 Dec), and the breakdown is the same score's parts, so a signed-in reader's revision and

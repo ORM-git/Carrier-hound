@@ -34,6 +34,7 @@ import { cardKey } from "@/lib/jobs/openingsByCard";
 import { getSupabaseAdminClient, getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { EXPERIENCE_BANDS_FLAG, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
 import { displayCountry } from "@/lib/countries";
+import { guestFeedCountry } from "@/lib/jobs/feedCountry";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyReaderClauses, readerClausePlan, type Carry, type ReaderFilter } from "@/lib/jobs/readerClauses";
 import { type Relaxation } from "@/lib/checklist/tierContinuation";
@@ -457,7 +458,8 @@ export async function cheapDegradedResponse(
     // It used to read pageSize and category only: a Pro session with Location = San Francisco was answered with a
     // Front Desk Coordinator in New York and an SDR in New York, on roughly one load in three.
     const locationParam = (params.get("location") || "").trim();
-    const countryCodeParam = (params.get("country_code") || params.get("countryCode") || "").trim();
+    // A signed-out request that names no place keeps the feed's default country here too, as in the handler.
+    const countryCodeParam = (params.get("country_code") || params.get("countryCode") || (signedIn ? "" : guestFeedCountry(params))).trim();
     const countryParam = (params.get("country") || "").trim();
     const jobTypeParam = (params.get("jobType") || "").trim();
     const levelParam = (params.get("level") || "").trim();

@@ -35,5 +35,5 @@ export const MATRIX_CASES: Array<[string, string, string | null]> = [
   ["u1 last 7 days", "pageSize=50&datePosted=7d", "tok-u1"],
   ["u1 explicit country IN", "pageSize=50&country_code=IN", "tok-u1"],
   ["u2 all", "pageSize=50", "tok-u2"],
-  ["guest all", "pageSize=50", null],
+  ["guest all", "pageSize=50&country_code=all", null],
 ];

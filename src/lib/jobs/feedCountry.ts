@@ -1,3 +1,5 @@
+import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
+
 /**
  * The country a feed request runs under when the reader has not chosen one.
  *
@@ -25,4 +27,22 @@ export function resolveFeedCountry(
   const identity = (identityCountry || "").trim();
   if (identity) return identity;
   return fallback;
+}
+
+/**
+ * The same default, for a signed-out request that reaches /api/jobs/recommended without naming a place (1 Jan 2027).
+ *
+ * The page has sent `resolveFeedCountry`'s answer since 19 Dec, so the default held for anyone who came through it and
+ * for nobody else: a request with no country was answered with the newest rows of the whole corpus, and those can all be
+ * in one country (read live, 1 Jan: the first eight were all US).
+ *
+ * This is the product's home market, not a guess about the visitor: nothing about the request (its IP, its language)
+ * is read, and the answer does not report a country it applied. "" means the request said where, so the default stands
+ * aside. A country of "all" or "any" is saying where: every country.
+ */
+export function guestFeedCountry(params: { get(name: string): string | null }): string {
+  const sent = (name: string) => (params.get(name) || "").trim();
+  if (["countryCode", "country_code", "country"].some((name) => sent(name))) return "";
+  if (["location", "locations"].some((name) => sent(name) && !isExplicitClear(sent(name)))) return "";
+  return resolveFeedCountry("", "");
 }
