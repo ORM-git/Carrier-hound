@@ -19,15 +19,16 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { JOB_FUNCTION_RULE_SOURCE, titleKeyForJobFunction } from "../src/lib/jobs/jobFunctionStamp";
-import { confidentMove, namesNoFunction } from "./job-function-title-rules.mjs";
-import { decideJobFunction, isRoleWordOnly } from "./job-function-word-categories.mjs";
+import { confidentMove, namesNoFunction, TITLE_RULE_VERSION } from "./job-function-title-rules.mjs";
+import { decideJobFunction, isRoleWordOnly, JOB_FUNCTION_RULES_VERSION } from "./job-function-word-categories.mjs";
+import { titleMapHasRuleVersion } from "./utils/jobFunctionTitleMap";
 
 const PAGE = 1000;
 const IDS = 100;
 const sourceOf = (rule: string) => `${JOB_FUNCTION_RULE_SOURCE}+${rule.split(":")[0]}`;
 
 type Client = { from: (table: string) => any };
-type Entry = { category: string | null; section: string | null; rule: string | null };
+type Entry = { category: string | null; section: string | null; rule: string | null; rule_version?: string | null };
 type Job = { id: string; title: string | null; job_function_category: string | null; job_function_section: string | null; job_function_source: string | null };
 type Values = Omit<Job, "id" | "title">;
 type Change = { table: "map"; key: string; was: Entry | null; now: Entry } | { table: "jobs"; id: string; was: Values; now: Values };
@@ -60,6 +61,8 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
   const roleWordOnly = new Set<string>();
   const nameless: Record<string, { jobs: number; examples: string[] }> = {};
   let written = 0;
+  const hasVersion = await titleMapHasRuleVersion(client);
+  const versioned = (entry: Entry): Entry => (hasVersion ? { ...entry, rule_version: entry.rule!.startsWith("shape:") ? TITLE_RULE_VERSION : JOB_FUNCTION_RULES_VERSION } : entry);
 
   const writeMap = async (changes: Array<Extract<Change, { table: "map" }>>) => {
     for (const { now } of changes) seen(now.rule!).titles += 1;
@@ -71,14 +74,14 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
   const map = new Map<string, Entry>();
   for (let after = ""; ; ) {
     const page = await rowsOf<Entry & { title_key: string }>(
-      client.from("job_function_title_map").select("title_key, category, section, rule").gt("title_key", after).order("title_key").limit(PAGE));
+      client.from("job_function_title_map").select(`title_key, category, section, rule${hasVersion ? ", rule_version" : ""}`).gt("title_key", after).order("title_key").limit(PAGE));
     if (!page.length) break;
     after = page[page.length - 1].title_key;
     const changes: Array<Extract<Change, { table: "map" }>> = [];
-    for (const { title_key: key, category, section, rule } of page) {
-      const now = correction(key, category);
-      if (now) changes.push({ table: "map", key, was: { category, section, rule }, now });
-      map.set(key, now ?? { category, section, rule });
+    for (const { title_key: key, ...was } of page) {
+      const now = correction(key, was.category);
+      if (now) changes.push({ table: "map", key, was, now: versioned(now) });
+      map.set(key, now ?? was);
     }
     await writeMap(changes);
   }
@@ -98,7 +101,7 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
       if (!key) continue;
       if (!map.has(key)) {
         const now = subjectEntry(key, null);
-        if (now) newTitles.push({ table: "map", key, was: null, now });
+        if (now) newTitles.push({ table: "map", key, was: null, now: versioned(now) });
         if (now) map.set(key, now);
       }
       // A blank job follows the map, so a title that the map puts in another category is not decided twice.
