@@ -574,7 +574,9 @@ describe("Ingest Watchdog Worker", () => {
           dispatchPosts++;
           return new Response(null, { status: 204 });
         }
-        if (url.includes("alerts.example.com")) {
+        // Matched on the parsed host, not a substring: a mock that matched the wrong host would pass a test about
+        // alerts going to the wrong place, which is the one thing this branch exists to catch.
+        if (new URL(url).hostname === "alerts.example.com") {
           return new Response("ok", { status: 200 });
         }
         return new Response("not found", { status: 404 });
