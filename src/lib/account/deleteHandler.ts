@@ -9,6 +9,7 @@ import {
 } from "@/lib/api/sharedRateLimit";
 import { checkRateLimit } from "@/lib/ai/serviceHandler";
 
+import { endAccountMandates } from "@/lib/account/endMandates";
 import { createLogger } from "@/lib/observability/logger";
 import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
@@ -16,6 +17,8 @@ const log = createLogger({ context: { module: "account/deleteHandler" } });
 
 export interface AccountDeleteRouteDeps {
   getSupabaseAdmin?: () => any;
+  /** Razorpay, for tests. */
+  fetchFn?: typeof fetch;
 }
 
 export const ACCOUNT_DELETE_USER_ID_TABLES = [
@@ -169,6 +172,7 @@ function getSupabaseAdmin() {
  * Server-owned, authenticated account deletion workflow:
  * 1. Authenticates caller via Bearer access token.
  * 2. Refuses deletion if user is banned in `blocked_users` (fail-closed on DB error).
+ *    Then ends every Razorpay mandate the account has, and stops with nothing deleted if Razorpay does not confirm.
  * 3. Reconciles `active`, `trialing`, and `in_grace_period` subscriptions to `canceled`
  *    and preserves the `subscriptions` rows (FK `ON DELETE SET NULL` on `auth.users`).
  * 4. Hard-deletes `profiles` (no deleted_at), then soft-deletes (deleted_at, 30-day undo window) or anonymizes user-owned rows;
@@ -409,6 +413,22 @@ export async function handleAccountDeleteRequest(
           error: "Service temporarily unavailable. Please try again later.",
         },
         { status: 503 }
+      );
+    }
+
+    // 2b. End the reader's Razorpay mandates first. Nothing has been deleted yet, so if Razorpay does not confirm, the
+    // account stays whole and the reader can try again. Going on would leave a mandate that charges a deleted reader.
+    const mandates = await endAccountMandates(supabaseAdmin, userId, deps.fetchFn);
+    if (!mandates.ok) {
+      log.error("account delete: a Razorpay mandate was not confirmed as ended, so nothing was deleted", { userId, reason: mandates.reason, ended: mandates.ended });
+      return NextResponse.json(
+        {
+          success: false,
+          error: "We couldn't confirm that your auto-renewal is cancelled, so your account was not deleted. Please try again in a few minutes.",
+          code: "MANDATE_NOT_ENDED",
+        },
+        // 500 when our own tables could not be read, as the billing step below answers. 503 when it is Razorpay.
+        { status: mandates.reason === "read-failed" ? 500 : 503 }
       );
     }
 

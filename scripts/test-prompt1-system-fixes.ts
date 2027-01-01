@@ -496,6 +496,9 @@ async function run() {
         from: (table: string) => ({
           select: () => ({
             eq: () => ({
+              // The mandate read, which awaits the list itself: this account has none at Razorpay.
+              then: (resolve: (r: unknown) => unknown) => resolve({ data: [], error: null }),
+              eq: async () => ({ data: [], error: null }),
               maybeSingle: async () => ({ data: null, error: null }),
               order: () => ({
                 limit: () => ({
