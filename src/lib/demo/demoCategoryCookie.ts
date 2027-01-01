@@ -162,6 +162,19 @@ export function writeDemoCategoryCookie(category: string, userId?: string | null
 }
 
 /**
+ * Sign-out drops the reader's demo picks from the device (row 578, 1 Jan 2027). The category and its owner stamp are
+ * bound to the reader who made them, so a second person never inherited the pick - but they stayed on a shared browser
+ * after sign-out, and the next reader's arrival then met a device still carrying someone else's category. The arrival
+ * marker goes with them: it speaks for one arrival and that arrival is over.
+ */
+export function clearDemoCategoryCookies(): void {
+  if (typeof document === "undefined") return;
+  for (const name of [DEMO_CATEGORY_COOKIE, DEMO_CATEGORY_OWNER_COOKIE, DEMO_WINDOW_COOKIE]) {
+    document.cookie = `${name}=; path=/; max-age=0; samesite=lax; secure`;
+  }
+}
+
+/**
  * Drop the arrival marker once the page has read it. The marker is one arrival, not a mode: leaving it set would keep
  * painting the window for a reader who has since paid or finished onboarding.
  */
