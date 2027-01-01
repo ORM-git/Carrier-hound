@@ -71,6 +71,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/db-health-probe.yml` | Read-only DB Health Probe |
 | `.github/workflows/db-reconciliation.yml` | Weekly Database Reconciliation Audit |
 | `.github/workflows/deploy-ingest-ts-trigger.yml` | Deploy ingest-ts-trigger worker |
+| `.github/workflows/deploy-ingest-watchdog.yml` | Deploys the ingest watchdog worker from main and reports what is live |
 | `.github/workflows/description-backfill.yml` | Job description backfill |
 | `.github/workflows/dunning-dispatch-cron.yml` | Dunning Outbox Dispatch Cron |
 | `.github/workflows/enrich-jobs.yml` | AI job enrichment (manual, dry-run by default) |
