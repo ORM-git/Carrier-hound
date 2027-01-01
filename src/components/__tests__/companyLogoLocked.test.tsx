@@ -151,7 +151,7 @@ describe("the demo flag is the only other way out of the lock", () => {
     const html = renderToStaticMarkup(<JobCardContent job={job} demoUnlocked {...props} />);
     expect(html).not.toContain('data-testid="company-logo-locked"');
     expect(html).toContain("Acme Rockets");
-    expect(html).not.toContain("Company hidden");
+    expect(html).not.toContain("Verified Employer");
     expect(html).not.toContain("Company hidden");
     expect(html).not.toContain("Location locked");
     expect(html).not.toContain("Salary locked");

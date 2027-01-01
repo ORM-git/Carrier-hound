@@ -314,9 +314,11 @@ describe("the ported globe builds and draws real cities", () => {
     expect(bucket, `route would answer 400 for city=${sent}`).not.toBeNull();
     expect(bucket!.id).toBe("sf-bay");
     await waitFor(() => expect(container.textContent).toContain("Senior Backend Engineer"), { timeout: 4000 });
-    // Row 191: the route's mask word is not shown to a reader, and neither is it in the link's own name.
+    // Row 191: a masked row says the company is hidden - the label a reader sees - and the word the product used
+    // before 1 Jan 2027 never reaches them, in the body or in the link's own name. The negative stays on that old
+    // word: widening it to the new label would assert the correct text is absent.
     expect(container.textContent).toContain("Company hidden");
-    expect(container.outerHTML).not.toMatch(/verified employer|company hidden/i);
+    expect(container.outerHTML).not.toMatch(/verified employer/i);
   }, 30000);
 
   it("sends a value the route accepts for every pin, multi-word cities included", async () => {

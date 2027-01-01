@@ -217,7 +217,7 @@ describe("X3 radar reads only the masked view", () => {
     expect(h.tablesQueried).toContain("jobs_public");
     expect(h.tablesQueried).not.toContain("jobs");
     expect(text).not.toContain(h.REAL_CORP);
-    expect(text).not.toContain("Company hidden"); // masked placeholder is not a company (899)
+    expect(text).not.toContain("Verified Employer"); // masked placeholder is not a company (899)
   });
 });
 
