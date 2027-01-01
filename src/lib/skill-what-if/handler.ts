@@ -1,3 +1,4 @@
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
@@ -25,12 +26,12 @@ function isRealSkillWhatIfResult(
 
 function getSupabaseAdmin() {
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+    readRuntimeEnv("SUPABASE_URL") ||
     "https://szakevhxhwpeskidvtfs.supabase.co";
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY ||
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    readRuntimeEnv("SUPABASE_SERVICE_KEY") ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   const missing = checkRequiredEnv(

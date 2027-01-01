@@ -1,6 +1,7 @@
 
 
 import { createLogger } from "@/lib/observability/logger";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 const log = createLogger({ context: { module: "admin/auditLog" } });
 /**
@@ -160,12 +161,12 @@ export async function logAdminAction(options: LogAdminActionOptions): Promise<bo
     };
 
     const supabaseUrl =
-      process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      process.env.SUPABASE_URL ||
+      readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+      readRuntimeEnv("SUPABASE_URL") ||
       "https://szakevhxhwpeskidvtfs.supabase.co";
 
     const serviceKey =
-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+      readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") || readRuntimeEnv("SUPABASE_SERVICE_KEY");
 
     if (!serviceKey) {
       log.warn("[AdminAuditLog] Service role key missing; audit action skipped safely");

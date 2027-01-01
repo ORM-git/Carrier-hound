@@ -15,6 +15,7 @@ import {
 } from "./allowList.server";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 const log = createLogger({ context: { module: "admin/auth" } });
 
@@ -32,9 +33,9 @@ export {
  */
 export function getSupabaseAdmin() {
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL || "https://szakevhxhwpeskidvtfs.supabase.co";
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") || "https://szakevhxhwpeskidvtfs.supabase.co";
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") || readRuntimeEnv("SUPABASE_SERVICE_KEY");
 
   if (!serviceKey) {
     throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "admin/auth")?.error ?? "SUPABASE_SERVICE_ROLE_KEY is required for admin operations");

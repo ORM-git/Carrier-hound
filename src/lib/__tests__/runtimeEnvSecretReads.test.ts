@@ -26,20 +26,6 @@ const RUNTIME_READERS = [
 ];
 
 const KNOWN_READS = new Set<string>([
-  "lib/account/deleteHandler.ts",
-  "lib/account/exportHandler.ts",
-  "lib/account/signoutAllHandler.ts",
-  "lib/admin/auditLog.ts",
-  "lib/admin/auth.ts",
-  "lib/api/jobs.ts",
-  "lib/api/sharedRateLimit.ts",
-  "lib/billing/dunning.ts",
-  "lib/billing/quota.ts",
-  "lib/flags/flagOverrides.ts",
-  "lib/interview-pack/handler.ts",
-  "lib/monitoring/errorEvents.ts",
-  "lib/skill-what-if/handler.ts",
-  "lib/supabase/server.ts",
 ]);
 
 const ROOT = path.resolve(__dirname, "../..");

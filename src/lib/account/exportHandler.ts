@@ -9,6 +9,7 @@ import {
 import { checkRateLimit } from "@/lib/ai/serviceHandler";
 import { logAdminAction } from "@/lib/admin/auditLog";
 import {
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
   ACCOUNT_DELETE_USER_ID_TABLES,
   ACCOUNT_DELETE_EMAIL_TABLES,
   listBucketFilesRecursively,
@@ -44,11 +45,11 @@ function getSupabaseAdmin() {
   }
 
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+    readRuntimeEnv("SUPABASE_URL") ||
     "https://szakevhxhwpeskidvtfs.supabase.co";
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") || readRuntimeEnv("SUPABASE_SERVICE_KEY");
 
   const missing = checkRequiredEnv(
     {
