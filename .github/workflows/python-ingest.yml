@@ -19,6 +19,14 @@ name: Python Job Ingestion (every 6 hours)
 # every board was deferred (nothing written) exits 3, so the job is not green and does not count as fresh.
 on:
   schedule:
+    # FALLBACK TRIGGER, NOT THE TRIGGER OF RECORD (1 Jan 2027). The four slots below are dispatched by
+    # workers/ingest-dispatcher, which declares the same four fires and dispatches them with watchdog=true.
+    # This entry stays for two reasons: the dispatcher is hand-deployed and has been stale before, and the
+    # drift test in workers/ingest-dispatcher/test/index.test.ts asserts this file and the worker agree.
+    # Measured 28 Dec - 1 Jan, GitHub delivered only two of these four slots - 06:20 on time and 18:20 about
+    # 1.2-1.6 h late - and never delivered 00:20 or 12:20 at all. A scheduled fire now passes the same
+    # per-slot admission gate as a dispatch, so a delivery that lands after the dispatcher already ran the
+    # slot skips instead of running a second full write+expire.
     # 00:20, 06:20, 12:20, 18:20 UTC: both cohorts, write + production + expire (unchanged authority).
     # Owner 11 Dec 2026: was every 4 hours at :47 (02:47, 06:47, 10:47, 14:47, 18:47, 22:47 UTC). Cut to every 6 hours
     # and moved off the :47 slot so it stops landing near the TypeScript ingest's :17 light fires, because the box that
@@ -120,7 +128,7 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Watchdog admission gate
+      - name: Admission gate (per slot)
         id: gate
         env:
           EVENT: ${{ github.event_name }}
@@ -129,8 +137,11 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_API_URL: ${{ github.api_url }}
           TARGET_COHORT: ${{ inputs.cohort }}
-          CADENCE_MINUTES: "240"
-          OVERDUE_GRACE_MINUTES: "45"
+          # Per-slot admission (1 Jan 2027). A cohort is fresh only when it ran successfully since the current
+          # slot began, so a run from the previous slot cannot make this one skip. Slots are anchored on this
+          # workflow's declared fires: :20 on the 6-hour marks, i.e. 00:20, 06:20, 12:20, 18:20 UTC.
+          SLOT_HOURS: "6"
+          SLOT_ANCHOR_MINUTE: "20"
           ATTEMPT_COOLDOWN_MINUTES: "45"
         run: python -m scripts.scraper.watchdog_gate
 
