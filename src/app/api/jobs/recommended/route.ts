@@ -6143,6 +6143,10 @@ async function getHandler(
     // served on purpose (82.5% of active jobs carry none, and excluding them emptied the owner's own screen), so the
     // floor is not "applied" to them - and until now nothing on the wire said so: measured on build f6d195232171,
     // `?salaryMin=100000000` answered 25 rows, 0 of 25 with any salary, and `x-cm-relaxed: none`.
+    // Built as its own typed record rather than inline: an optional property inlined in the header literal widens to
+    // `undefined`, and the object then stops being assignable to HeadersInit (CI, 1 Jan: "x-cm-next-relaxed"?: undefined).
+    const nextRelaxedHeader: Record<string, string> =
+      continuationRung && !servedRelaxations.length && !ladderExhausted ? { "x-cm-next-relaxed": String(continuationRung) } : {};
     const salaryFloorUnappliedRows = salaryFloorActive && !belowFloor
       ? (paginatedJobs as any[]).filter((j) => salaryFloorUnapplied(j, salaryMinToUsdYearly(parseInt(salaryMinParam, 10), floorCurrencyOf()))).length
       : 0;
@@ -6161,7 +6165,7 @@ async function getHandler(
       // had already decided it. The rung the continuation will walk is named here, on the page that mints it, and it
       // is a separate header on purpose: this page's own rows did not relax, so `x-cm-relaxed` must keep telling the
       // truth about what the reader is looking at.
-      ...(!servedRelaxations.length && !ladderExhausted && continuationRung ? { "x-cm-next-relaxed": continuationRung } : {}),
+      ...nextRelaxedHeader,
       "x-cm-relaxed": lastResortWidened
         ? [locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "", ...(servedRelaxations.length > 1 ? servedRelaxations : [])].filter(Boolean).join(",") || "none"
         : servedRelaxations.length > 0 ? servedRelaxations.join(",") : ladderExhausted ? "exhausted" : "none",
