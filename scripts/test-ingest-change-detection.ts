@@ -10,6 +10,7 @@
  */
 import {
   planExistingWrites,
+  touchHeldDeadLinks,
   touchUnchangedLastSeen,
   updateExistingJobs,
   buildJobUpdatePayload,
@@ -681,6 +682,31 @@ async function main() {
     nothingWritten.dropped === 2 && nothingWritten.landed === 0, nothingWritten);
   check('no detail bodies means no accounting to report', 
     JSON.stringify(countDetailBodies([], new Set())) === JSON.stringify({ fetched: 0, landed: 0, dropped: 0 }));
+
+  // ---- A dead link stays closed while the source still lists it (row 173, 1 Jan 2027) -----------
+  {
+    const closed = (over: Record<string, unknown> = {}) => storedRow({ status: 'expired', is_active: false, expiry_reason: 'dead-link', ...over });
+    const planFor = (row: Record<string, unknown>, item: Record<string, unknown> = payloadRow()) =>
+      planExistingWrites([item], [{} as any], [{ id: 'job-1', source: 'greenhouse', row }], compareColumns);
+
+    const held = planFor(closed());
+    check('a listed job whose page is confirmed gone is not reopened', held.toUpdate.length === 0 && held.toInsert.length === 0 && held.unchanged.length === 0, held);
+    check('and it is reported as held', held.heldDeadLinks.join() === 'job-1', held.heldDeadLinks);
+
+    for (const reason of ['unseen', 'max-age', 'expires_at', null]) {
+      const plan = planFor(closed({ expiry_reason: reason }));
+      check(`a listed job closed for ${reason ?? 'no recorded reason'} is reopened as before`, plan.toUpdate.length === 1 && plan.heldDeadLinks.length === 0, plan);
+    }
+    const newLink = planFor(closed(), payloadRow({ apply_url: 'https://acme.test/2' }));
+    check('a new link reopens the job', newLink.toUpdate.length === 1 && newLink.heldDeadLinks.length === 0, newLink);
+    const live = planFor(storedRow({ expiry_reason: 'dead-link' }));
+    check('a live row with a leftover reason is treated as live', live.unchanged.length === 1 && live.heldDeadLinks.length === 0, live);
+
+    const { client, log } = fakeClient([]);
+    const error = await touchHeldDeadLinks(client, ['job-1'], '2027-01-02T00:00:00.000Z');
+    check('a held row gets last_seen_at and nothing that says it is live',
+      error === null && JSON.stringify(log.batchedTouches) === JSON.stringify([{ ids: ['job-1'], payload: { last_seen_at: '2027-01-02T00:00:00.000Z' } }]), log.batchedTouches);
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

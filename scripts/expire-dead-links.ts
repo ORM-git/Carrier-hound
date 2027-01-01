@@ -5,8 +5,13 @@
  *   npx tsx scripts/expire-dead-links.ts --fixture <file.json>                                     (offline)
  *   npx tsx scripts/expire-dead-links.ts --db --apply [--allow-over-5pct]                          (WRITES)
  *
- * Rows are read oldest-last_seen_at first, so each pass works on the postings a board has most likely dropped
- * rather than re-checking the same fresh rows: newest-first advanced by only the handful it expired per pass.
+ * Rows are read in the order they were last checked, never-checked first, and oldest last_seen_at first among those
+ * (row 173, 1 Jan 2027). last_seen_at alone re-read the same rows every day: a page that answers, or a site that refuses
+ * us, keeps its place at the front because nothing recorded that it had been looked at.
+ *
+ * A row it expires carries the reason 'dead-link', which the ingest leaves closed even while the employer's list page
+ * still links it. A small recheck arm asks for those pages again and clears the reason when one answers; the next ingest
+ * that sees the job then reopens it. This pass never makes a row active itself.
  *
  * A dry run is the default and the only mode that has been run against anything. It prints, for the rows it
  * read: how many it would expire, how many it would keep because the site blocked us, how many it could not
@@ -24,6 +29,8 @@ import * as fs from "fs";
 import { checkJobs, type ApplyJob, type CheckResult, type CheckerDeps, type FetchFn } from "./lib/apply-link-checker";
 import { CONTROL_SHARE, STALE_SHARE_CAP, planExpiries, passVerdict, type ExpiryPlan } from "./lib/deadLinkPolicy";
 import { BOARD_SEEN_WINDOW_DAYS } from "../src/lib/ingestion/boardSeenWindow";
+import { DEAD_LINK_BUCKET } from "../src/lib/jobs/expiryReason";
+import { probeJobsColumn } from "./utils/canonicalJobWrite";
 
 /** The direct-page families the row names as carrying the same rot. */
 export const DEFAULT_SOURCES = ["htmllist", "careerspage", "jsonld", "jsonapi", "embeddedjson", "wpjobs"];
@@ -41,6 +48,12 @@ const SAMPLE_SIZE = 10;
  */
 const CONTROL_SIZE = 50;
 const CONTROL_POOL = 500;
+/**
+ * The recheck arm: how many closed dead-link rows are asked for again per pass, and how recently the employer's own page
+ * must have listed one. A row nobody lists any more has nothing to reopen it, so its link is not worth a request.
+ */
+const RECHECK_SIZE = 50;
+const RECHECK_LISTED_DAYS = 7;
 
 class NotRun extends Error {}
 function notRun(reason: string): never {
@@ -115,7 +128,25 @@ async function loadFreshBoards(client: any, nowIso: string): Promise<Set<string>
   return fresh;
 }
 
-async function loadDb(sources: string[], limit: number): Promise<{ rows: UniverseRow[]; client: any }> {
+/**
+ * One page of the stale arm. With link_checked_at the queue moves: a row that was read goes to the back whatever its page
+ * answered. Without the column (migration 20270101c not applied) the order is the one it always was.
+ */
+export function stalePage(client: any, sources: string[], from: number, hasLinkChecked: boolean) {
+  let query = client
+    .from("jobs")
+    .select(DB_COLUMNS)
+    .eq("is_active", true)
+    .in("source", sources)
+    .not("apply_url", "is", null);
+  if (hasLinkChecked) query = query.order("link_checked_at", { ascending: true, nullsFirst: true });
+  return query
+    .order("last_seen_at", { ascending: true, nullsFirst: true })
+    .order("id", { ascending: true })
+    .range(from, from + SCAN_PAGE - 1);
+}
+
+async function loadDb(sources: string[], limit: number): Promise<{ rows: UniverseRow[]; client: any; hasLinkChecked: boolean }> {
   const dotenv = await import("dotenv");
   dotenv.config({ path: ".env.local" });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -123,8 +154,12 @@ async function loadDb(sources: string[], limit: number): Promise<{ rows: Univers
   if (!url || !key) notRun("Supabase URL or service key not configured (.env.local); this pass needs the service role to read and write jobs.");
   const { createClient } = await import("@supabase/supabase-js");
   const client = createClient(url, key);
-  // Oldest first, nulls first: the rows a board stopped listing are the ones whose last_seen_at is oldest, and a
-  // row that was never stamped at all is the stalest of the lot. Newest-first re-read the same recent rows every
+  const hasLinkChecked = await probeJobsColumn(client, "link_checked_at");
+  if (!hasLinkChecked) {
+    console.log("Link checks:      jobs.link_checked_at is missing (migration 20270101c), so this pass cannot record what it read.");
+  }
+  // Inside one link_checked_at, oldest last_seen_at first, nulls first: the rows a board stopped listing are the ones
+  // whose last_seen_at is oldest, and a row that was never stamped at all is the stalest of the lot. Newest-first re-read the same recent rows every
   // pass and advanced only by the handful it expired - 22 rows a day out of a corpus that needs a sweep, which is
   // spinning rather than cleaning.
   //
@@ -133,22 +168,11 @@ async function loadDb(sources: string[], limit: number): Promise<{ rows: Univers
   // `limit` rows that are worth checking - reporting how far it looked, because a sweep that has to walk the whole
   // corpus to find one eligible row is a number the reader needs to see, not a detail.
   const fresh = boardSeenOn() ? await loadFreshBoards(client, new Date().toISOString()) : new Set<string>();
-  const page = (from: number) =>
-    client
-      .from("jobs")
-      .select(DB_COLUMNS)
-      .eq("is_active", true)
-      .in("source", sources)
-      .not("apply_url", "is", null)
-      .order("last_seen_at", { ascending: true, nullsFirst: true })
-      .order("id", { ascending: true })
-      .range(from, from + SCAN_PAGE - 1);
-
   const rows: UniverseRow[] = [];
   let scanned = 0;
   let skippedFrozen = 0;
   for (let from = 0; rows.length < limit && scanned < MAX_SCAN; from += SCAN_PAGE) {
-    const { data, error } = await page(from);
+    const { data, error } = await stalePage(client, sources, from, hasLinkChecked);
     if (error) notRun(`database query failed: ${error.message}`);
     const batch = (data ?? []) as Array<UniverseRow & { source_id?: string | null }>;
     if (batch.length === 0) break;
@@ -172,7 +196,25 @@ async function loadDb(sources: string[], limit: number): Promise<{ rows: Univers
       );
     }
   }
-  return { rows, client };
+  return { rows, client, hasLinkChecked };
+}
+
+/** Closed dead-link rows that the employer's page still lists, longest-unchecked first. */
+export async function loadRecheckRows(client: any, sources: string[], nowIso: string, size = RECHECK_SIZE): Promise<UniverseRow[]> {
+  const listedSince = new Date(Date.parse(nowIso) - RECHECK_LISTED_DAYS * 86400e3).toISOString();
+  const { data, error } = await client
+    .from("jobs")
+    .select(DB_COLUMNS)
+    .eq("is_active", false)
+    .eq("expiry_reason", DEAD_LINK_BUCKET)
+    .in("source", sources)
+    .not("apply_url", "is", null)
+    .gte("last_seen_at", listedSince)
+    .order("link_checked_at", { ascending: true, nullsFirst: true })
+    .order("id", { ascending: true })
+    .limit(size);
+  if (error) notRun(`recheck query failed: ${error.message}`);
+  return (data ?? []) as UniverseRow[];
 }
 
 /** A small deterministic shuffle: the same day picks the same rows, so a rerun reproduces a report. */
@@ -291,6 +333,13 @@ function printPlan(plan: ExpiryPlan, read: number, apply: boolean) {
 }
 
 /**
+ * Postgres' code for a refused CHECK. jobs_expiry_reason_check must be widened to allow 'dead-link' BEFORE anything writes
+ * it, and the SQL lane does that, not a migration here. Should the column arrive first, the reason is refused and the row
+ * is closed without one, as it always was: the wrong order costs the label, never the expiry.
+ */
+const CHECK_REFUSED = "23514";
+
+/**
  * Write the expiry for the planned rows. Only ever called with plan.expire, and only under --apply.
  * Chunked so one statement cannot carry the whole set, and idempotent: a row already inactive matches nothing.
  */
@@ -298,28 +347,81 @@ export async function applyExpiries(
   client: { from: (t: string) => any },
   ids: string[],
   now: string = new Date().toISOString(),
-  chunkSize = 50
-): Promise<{ expired: number; failed: number }> {
+  chunkSize = 50,
+  /** True only where jobs.link_checked_at exists (migration 20270101c). See CHECK_REFUSED for the constraint. */
+  stampReason = false
+): Promise<{ expired: number; failed: number; unlabelled: number }> {
   let expired = 0;
+  let failed = 0;
+  let unlabelled = 0;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const close = (label: Record<string, unknown>) =>
+      client
+        .from("jobs")
+        .update({ is_active: false, status: "expired", expires_at: now, ...label })
+        .in("id", chunk)
+        .eq("is_active", true);
+    let { error } = await close(stampReason ? { expired_at: now, expiry_reason: DEAD_LINK_BUCKET, link_checked_at: now } : {});
+    if (stampReason && error?.code === CHECK_REFUSED) {
+      ({ error } = await close({ link_checked_at: now }));
+      if (!error) unlabelled += chunk.length;
+    }
+    if (error) failed += chunk.length;
+    else expired += chunk.length;
+  }
+  return { expired, failed, unlabelled };
+}
+
+/** Record that these rows' pages were asked for, whatever they answered, so the next pass reads different rows. */
+export async function stampChecked(
+  client: { from: (t: string) => any },
+  ids: string[],
+  now: string = new Date().toISOString(),
+  chunkSize = 50
+): Promise<{ stamped: number; failed: number }> {
+  let stamped = 0;
+  let failed = 0;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const { error } = await client.from("jobs").update({ link_checked_at: now }).in("id", chunk);
+    if (error) failed += chunk.length;
+    else stamped += chunk.length;
+  }
+  return { stamped, failed };
+}
+
+/**
+ * Clear the dead-link reason on rows whose page answers again. The row stays closed: the next ingest that sees the job
+ * listed reopens it, so "is this job live" keeps one owner.
+ */
+export async function clearDeadLinks(
+  client: { from: (t: string) => any },
+  ids: string[],
+  now: string = new Date().toISOString(),
+  chunkSize = 50
+): Promise<{ cleared: number; failed: number }> {
+  let cleared = 0;
   let failed = 0;
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize);
     const { error } = await client
       .from("jobs")
-      .update({ is_active: false, status: "expired", expires_at: now })
+      .update({ expired_at: null, expiry_reason: null, link_checked_at: now })
       .in("id", chunk)
-      .eq("is_active", true);
+      .eq("is_active", false)
+      .eq("expiry_reason", DEAD_LINK_BUCKET);
     if (error) failed += chunk.length;
-    else expired += chunk.length;
+    else cleared += chunk.length;
   }
-  return { expired, failed };
+  return { cleared, failed };
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.fixture && args.db) notRun("choose one of --fixture or --db, not both.");
   if (!args.fixture && !args.db) notRun("no input mode. Pass --fixture <file.json> (offline) or --db (needs .env.local).");
-  const loaded = args.fixture ? { rows: loadFixture(args.fixture), client: null as any } : await loadDb(args.sources, args.limit);
+  const loaded = args.fixture ? { rows: loadFixture(args.fixture), client: null as any, hasLinkChecked: false } : await loadDb(args.sources, args.limit);
   const rows = loaded.rows;
   const dbClient = loaded.client;
   if (rows.length === 0) notRun("selection universe is empty.");
@@ -357,6 +459,14 @@ async function main() {
     controlResults.map((r, i) => ({ ...r, apply_url: controlRows[i]?.apply_url, last_seen_at: controlRows[i]?.last_seen_at, posted_at: controlRows[i]?.posted_at } as any))
   );
 
+  // The recheck arm: closed rows whose reason is ours, asked for again. Counted apart from both other arms, because a
+  // dead answer here is expected and says nothing about the checker.
+  const recheckRows = dbClient && loaded.hasLinkChecked
+    ? await loadRecheckRows(dbClient, args.sources, new Date().toISOString())
+    : [];
+  const recheckResults: CheckResult[] = recheckRows.length > 0 ? await checkJobs(recheckRows, deps) : [];
+  const answeringAgain = recheckResults.filter((r) => r.category === "reachable").map((r) => r.id);
+
   // The verdict is reached before anything is printed as applied and before anything is written: a run that stops
   // must never have written first and reported after.
   const verdict = passVerdict({
@@ -384,6 +494,9 @@ async function main() {
     `Control sample:   ${controlRows.length} recently-seen row(s) probed, ${controlPlan.expire.length} confirmed gone ` +
       `(${controlRows.length > 0 ? ((controlPlan.expire.length / controlRows.length) * 100).toFixed(1) : "0.0"}%; the share is ${(CONTROL_SHARE * 100).toFixed(0)}%)`
   );
+  if (loaded.hasLinkChecked) {
+    console.log(`Recheck:          ${recheckRows.length} closed dead-link row(s) still listed, ${answeringAgain.length} answering again`);
+  }
   console.log(`Safety:           ${verdict.allowed ? "ALLOWED" : "STOPPED"} - ${verdict.reason}`);
   if (args.allowOver) {
     console.log("                  note: --allow-over-5pct no longer lifts anything; the control share and the stale ceiling are what a run reports, not what it overrides.");
@@ -402,9 +515,26 @@ async function main() {
   const { createClient } = await import("@supabase/supabase-js");
   const client =
     dbClient ?? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-  const { expired, failed } = await applyExpiries(client, plan.expire.map((r) => r.id));
+  const { expired, failed, unlabelled } = await applyExpiries(client, plan.expire.map((r) => r.id), undefined, undefined, loaded.hasLinkChecked);
   console.log(`\nExpired ${expired} row(s); ${failed} failed.`);
-  if (failed > 0) process.exitCode = 1;
+  if (unlabelled > 0) {
+    console.warn(`${unlabelled} of them carry no reason: jobs_expiry_reason_check does not allow '${DEAD_LINK_BUCKET}' yet. Widen it, or the next ingest can reopen them.`);
+  }
+  let recordFailed = 0;
+  if (loaded.hasLinkChecked) {
+    // Only after an allowed verdict: a run stopped for a broken checker has not learned anything about these rows.
+    // Expired rows took their stamp in the expiry itself, so a row whose expiry failed is read again next time.
+    const expiring = new Set(plan.expire.map((r) => r.id));
+    const clearing = new Set(answeringAgain);
+    const cleared = await clearDeadLinks(client, answeringAgain);
+    const stamped = await stampChecked(client, [
+      ...rows.map((r) => r.id).filter((id) => !expiring.has(id)),
+      ...recheckRows.map((r) => r.id).filter((id) => !clearing.has(id)),
+    ]);
+    recordFailed = cleared.failed + stamped.failed;
+    console.log(`Recorded as checked: ${stamped.stamped} row(s). Dead-link reason cleared: ${cleared.cleared}. ${recordFailed} failed.`);
+  }
+  if (failed > 0 || recordFailed > 0) process.exitCode = 1;
 }
 
 const isCli = process.argv[1] && /expire-dead-links\.(ts|js)$/.test(process.argv[1]);
