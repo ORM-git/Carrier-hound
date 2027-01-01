@@ -7,11 +7,12 @@
  * disappearance tracking (see scripts/ingest.ts).
  *
  * Aggregator feeds (Remotive, Arbeitnow, RemoteOK, We Work Remotely) and the generic site
- * scrapers (jsonld, htmllist, embeddedjson, jsonapi, wpjobs, custom_rss) are deliberately not in
- * this list. The 605 generic-scraper boards are single-employer careers pages and belong to the
- * same defect class; they are out of scope here because their targets are page URLs rather than a
- * board token, so their health, robots and expiry semantics are different. That is the next step,
- * not a judgement that they are not employer pages.
+ * scrapers (jsonld, htmllist, embeddedjson, jsonapi, wpjobs) are deliberately not in this list.
+ * The generic-scraper boards are single-employer careers pages; they are out of scope HERE because
+ * their targets are page URLs rather than a board token, so their health, robots and expiry
+ * semantics are different. That was never a judgement that they are not employer pages, and the
+ * company resolve now asks the other question directly: see EMPLOYER_CAREERS_PAGE_SOURCE_TYPES and
+ * isEmployerBoardSourceType below.
  *
  * Keep this list as the single source of truth. Ingest, source priority and the board health path
  * all read it, so a newly registered adapter cannot end up treated as an aggregator by one of them
@@ -58,6 +59,55 @@ const EMPLOYER_ATS_SOURCE_TYPE_SET: ReadonlySet<string> = new Set(EMPLOYER_ATS_S
 export function isEmployerAtsSourceType(type?: string | null): boolean {
   if (!type) return false;
   return EMPLOYER_ATS_SOURCE_TYPE_SET.has(type.toLowerCase().trim());
+}
+
+/**
+ * Employer careers pages read by the generic site scrapers (1 Jan 2027).
+ *
+ * These are not ATS tenants: a board's target is a page URL rather than a board token, which is why they stay out of
+ * EMPLOYER_ATS_SOURCE_TYPES. They are still one employer's own careers page, and the name on that page is the
+ * employer's name, so a company row derived from it is a company row and not a guess. This list is that second half of
+ * the population, and it exists for one question: may the company resolve create a company row from this source's
+ * name?
+ *
+ * The aggregator feeds (remotive, arbeitnow, remoteok, weworkremotely) and jobspy are deliberately absent. Their
+ * `company` field is a per-job employer name harvested from a feed, not the employer whose board this is, so creating
+ * a companies row from it is how the companies table fills with rows that are not employers here. Those feeds resolve
+ * on the python lane instead (scripts/scraper/engine.py sync_companies), which is not type-gated.
+ *
+ * This is the wired set as of 1 Jan 2027 (htmllist 371 boards, wpjobs 201, jsonld 78, careerspage 28, embeddedjson 10,
+ * jsonapi 7). A newly registered generic adapter must be added here, exactly as a new ATS adapter must be added above,
+ * or it resolves no company.
+ */
+export const EMPLOYER_CAREERS_PAGE_SOURCE_TYPES = [
+  'jsonld',
+  'htmllist',
+  'careerspage',
+  'embeddedjson',
+  'jsonapi',
+  'wpjobs',
+] as const;
+
+export type EmployerCareersPageSourceType = (typeof EMPLOYER_CAREERS_PAGE_SOURCE_TYPES)[number];
+
+const EMPLOYER_CAREERS_PAGE_SOURCE_TYPE_SET: ReadonlySet<string> = new Set(EMPLOYER_CAREERS_PAGE_SOURCE_TYPES);
+
+/** True when the source type is one employer's own careers page read by a generic scraper. Case and padding insensitive. */
+export function isEmployerCareersPageSourceType(type?: string | null): boolean {
+  if (!type) return false;
+  return EMPLOYER_CAREERS_PAGE_SOURCE_TYPE_SET.has(type.toLowerCase().trim());
+}
+
+/**
+ * True when a source is one employer's own board or careers page - the population whose `name` is the employer's name,
+ * so the only population the company resolve may create a company row from.
+ *
+ * This is deliberately NOT isEmployerAtsSourceType widened in place. Three other decisions read the ATS predicate and
+ * must keep reading it: source priority (scripts/ingest.ts:4977), the cross-source dedupe that drops feed jobs already
+ * covered by an ATS row (:5518), and board-failure counting (:6026). Only the company resolve asks this question.
+ */
+export function isEmployerBoardSourceType(type?: string | null): boolean {
+  return isEmployerAtsSourceType(type) || isEmployerCareersPageSourceType(type);
 }
 
 /**
