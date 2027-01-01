@@ -1,7 +1,10 @@
 /**
- * Apply the subject rules (scripts/job-function-word-categories.mjs, row 377) to public.job_function_title_map and to the
- * live jobs. The rule file decides, and this script only carries the decision. It touches a title or a job only when a
- * `subject:` rule fires.
+ * Apply two rule files to public.job_function_title_map and to the live jobs. They decide, and this script only carries the
+ * decision.
+ *   subject:  scripts/job-function-word-categories.mjs, row 377. Moves a job, and fills one that has no category.
+ *   shape:    `confidentMove` in scripts/job-function-title-rules.mjs, row 367. Only moves a job that is in the wrong category.
+ * Nothing here empties a category. A title that names no function at all stays where it is, and the run counts it under
+ * "names no function".
  *
  *   npx tsx scripts/apply-job-function-subject-rules.ts                                     # dry run: counts and examples
  *   npx tsx scripts/apply-job-function-subject-rules.ts --apply --limit 1000 --log f.jsonl  # stops after 1,000 jobs
@@ -16,11 +19,12 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { JOB_FUNCTION_RULE_SOURCE, titleKeyForJobFunction } from "../src/lib/jobs/jobFunctionStamp";
+import { confidentMove, namesNoFunction } from "./job-function-title-rules.mjs";
 import { decideJobFunction, isRoleWordOnly } from "./job-function-word-categories.mjs";
 
 const PAGE = 1000;
 const IDS = 100;
-const SOURCE = `${JOB_FUNCTION_RULE_SOURCE}+subject`;
+const sourceOf = (rule: string) => `${JOB_FUNCTION_RULE_SOURCE}+${rule.split(":")[0]}`;
 
 type Client = { from: (table: string) => any };
 type Entry = { category: string | null; section: string | null; rule: string | null };
@@ -42,6 +46,11 @@ function subjectEntry(key: string, category: string | null): Entry | null {
   return decided.rule.startsWith("subject:") ? decided : null;
 }
 
+/** What a title that has this category should say instead, or null to leave it. */
+function correction(key: string, category: string | null): Entry | null {
+  return subjectEntry(key, category) ?? (category ? (confidentMove(key, category) as Entry | null) : null);
+}
+
 export async function run(client: Client, { apply = false, limit = Infinity, log }: Options = {}) {
   if (apply && !log) throw new Error("--apply needs --log <file>: it is the way back");
   const record = (changes: Change[]) => fs.appendFileSync(log!, changes.map((c) => `${JSON.stringify(c)}\n`).join(""));
@@ -49,6 +58,7 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
   const seen = (rule: string) => (rules[rule] ??= { titles: 0, jobs: 0, examples: [] });
   const live = { jobs: 0, "no category": 0, "category, no section": 0, "role word only": 0 };
   const roleWordOnly = new Set<string>();
+  const nameless: Record<string, { jobs: number; examples: string[] }> = {};
   let written = 0;
 
   const writeMap = async (changes: Array<Extract<Change, { table: "map" }>>) => {
@@ -66,7 +76,7 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
     after = page[page.length - 1].title_key;
     const changes: Array<Extract<Change, { table: "map" }>> = [];
     for (const { title_key: key, category, section, rule } of page) {
-      const now = subjectEntry(key, category);
+      const now = correction(key, category);
       if (now) changes.push({ table: "map", key, was: { category, section, rule }, now });
       map.set(key, now ?? { category, section, rule });
     }
@@ -93,8 +103,15 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
       }
       // A blank job follows the map, so a title that the map puts in another category is not decided twice.
       const mapped = map.get(key);
-      const now = was.job_function_category ? subjectEntry(key, was.job_function_category) : mapped?.rule?.startsWith("subject:") ? mapped : null;
+      const now = was.job_function_category ? correction(key, was.job_function_category) : mapped?.rule?.startsWith("subject:") ? mapped : null;
       if (!now) {
+        const shape = was.job_function_category && namesNoFunction(key);
+        if (shape) {
+          const count = (nameless[shape] ??= { jobs: 0, examples: [] });
+          count.jobs += 1;
+          const example = `${key}: ${was.job_function_category}`;
+          if (count.examples.length < 10 && !count.examples.includes(example)) count.examples.push(example);
+        }
         if (isRoleWordOnly(key, was.job_function_category)) {
           live["role word only"] += 1;
           if (roleWordOnly.size < 50) roleWordOnly.add(key);
@@ -106,7 +123,7 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
       rule.jobs += 1;
       const example = `${key}: ${was.job_function_category} / ${was.job_function_section} -> ${now.category} / ${now.section}`;
       if (rule.examples.length < 10 && !rule.examples.includes(example)) rule.examples.push(example);
-      changes.push({ table: "jobs", id, was, now: { job_function_category: now.category, job_function_section: now.section, job_function_source: SOURCE } });
+      changes.push({ table: "jobs", id, was, now: { job_function_category: now.category, job_function_section: now.section, job_function_source: sourceOf(now.rule!) } });
     }
     await writeMap(newTitles);
     if (!apply || !changes.length) continue;
@@ -125,7 +142,7 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
     }
     console.log(`  written ${written}`);
   }
-  return { written, rules, live, "role word only, first 50 titles": [...roleWordOnly] };
+  return { written, rules, live, "names no function": nameless, "role word only, first 50 titles": [...roleWordOnly] };
 }
 
 export async function undo(client: Client, log: string) {
@@ -136,7 +153,7 @@ export async function undo(client: Client, log: string) {
       const table = client.from("job_function_title_map");
       await rowsOf((c.was ? table.update(c.was) : table.delete()).eq("title_key", c.key).eq("rule", c.now.rule).select("title_key"));
     } else {
-      written += (await rowsOf(client.from("jobs").update(c.was).eq("id", c.id).eq("job_function_source", SOURCE).select("id"))).length;
+      written += (await rowsOf(client.from("jobs").update(c.was).eq("id", c.id).eq("job_function_source", c.now.job_function_source).select("id"))).length;
     }
   }
   return { written };

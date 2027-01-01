@@ -5,7 +5,10 @@
  * Three title rules that stop a single role word from deciding a job function. They operate on
  * `public.job_function_title_map` rows (title_key -> category, section) and are pure: the caller
  * passes the row it has and gets the pair the rule would leave. Nothing here reads or writes a
- * database.
+ * database: scripts/apply-job-function-subject-rules.ts does.
+ *
+ * No rule here blanks a category (1 Jan 2027, row 367). "Alone" titles name no function. Blanking them took the job out of
+ * every filter, so they now stay where they are and `fired` says what they are, for the count.
  *
  * Why these three
  * ---------------
@@ -16,19 +19,19 @@
  *                              "engineer" was stamped Software/Internet/AI ("engineer",
  *                              "senior engineer", "chief engineer"). The word names no function;
  *                              a hotel chief engineer and a staff software engineer land on the
- *                              same row. New value: null category, null section.
+ *                              same row. Counted, not moved.
  *
  *   R2 "director alone"        The same shape with "director" was stamped Human
  *                              Resource/Administrative/Legal by the pill "Human Resource
  *                              Manager/Director", which matches the word "director" on its own
  *                              ("managing director", "regional director", "deputy director").
- *                              New value: null category, null section.
+ *                              Counted, not moved.
  *
  *   R3 "architect collision"   "Architect" is a Real Estate/Architecture word in this taxonomy
  *                              (REA.ARCH, 2,857 titles), so every software architect who did not
  *                              say "solution" or "software" was filed under Architecture:
  *                              "cloud architect", "data architect", "enterprise architect".
- *                              R3a: architect with no other word -> null, null.
+ *                              R3a: architect with no other word. Counted, not moved.
  *                              R3b: architect + a technology word and no building word, while the
  *                                   row sits in Real Estate/Architecture -> Software/Internet/AI,
  *                                   section null. Section is left null on purpose: the technology
@@ -36,17 +39,17 @@
  *
  * What the rules deliberately do NOT do
  * -------------------------------------
- * They only fire on a shape that carries no function evidence. A title with a function word
- * ("director of sales", "field engineer", "cloud architect") is out of scope even where the map
- * has it wrong; those are the pill-precedence and catch-all defects, measured separately. Nulling
- * a title that names a function would trade a wrong value for a lost right one, which is not the
- * fix this pass is for.
+ * They only fire on a shape that carries no function evidence. A title with a function word is out of their scope even
+ * where the map has it wrong. `confidentMove` at the end of this file moves the two kinds of those it can prove:
+ * technology architects, and directors whose title names one function.
  *
  * Order of application: R3b, R3a, R2, R1. R3 runs first because "architect" is also a shape word
- * in the other two rules' sense and a technology architect must not be nulled by R1/R2.
+ * in the other two rules' sense and a technology architect must not be counted by R1/R2.
  */
 
-export const TITLE_RULE_VERSION = "title-rules-2026-12-23.v1";
+import { decideJobFunction, HR_WORDS, leadershipSectionFor, NON_FUNCTION_WORDS } from "./job-function-word-categories.mjs";
+
+export const TITLE_RULE_VERSION = "title-rules-2027-01-01.v1";
 
 /**
  * Words that say level, employment shape or filler, never a function. A title whose tokens are
@@ -125,18 +128,95 @@ export function applyTitleRules(row) {
 
   // R3a: "architect" with nothing else says nothing about which kind of architect.
   if (hasArchitect && allShape(toks, ROLE_FAMILY.architect)) {
-    return { category: null, section: null, fired: "architect-alone" };
+    return { category, section, fired: "architect-alone" };
   }
 
   // R2: "director" with nothing else names a level, not a function.
   if (hasDirector && allShape(toks, ROLE_FAMILY.director)) {
-    return { category: null, section: null, fired: "director-alone" };
+    return { category, section, fired: "director-alone" };
   }
 
   // R1: "engineer" with nothing else names a level, not a function.
   if (hasEngineer && allShape(toks, ROLE_FAMILY.engineer)) {
-    return { category: null, section: null, fired: "engineer-alone" };
+    return { category, section, fired: "engineer-alone" };
   }
 
   return { category, section, fired: null };
+}
+
+/** Which of the three shapes a title is when it names no function: "engineer", "director" or "architect". Else null. */
+export function namesNoFunction(titleKey) {
+  const fired = applyTitleRules({ titleKey, category: null, section: null }).fired;
+  return fired?.endsWith("-alone") ? fired.slice(0, -"-alone".length) : null;
+}
+
+const SOFTWARE = "Software/Internet/AI";
+const HR_ADMIN_LEGAL = "Human Resource/Administrative/Legal";
+const REAL_ESTATE = "Real Estate/Architecture";
+
+/**
+ * The words that settle a director's category on their own. WORD_CATEGORY has more. The ones left out read two ways in a
+ * real title: a security director may run guards, a center director a clinic or a school, a research director a lab or a
+ * survey, "social" is social work as often as social media, and "business", "digital" or "technical" name no field.
+ */
+export const DIRECTOR_WORDS = {
+  Sales: ["sales", "account", "partnership", "partnerships", "retail", "store", "franchise", "wholesale", "client", "commercial"],
+  [SOFTWARE]: ["software", "data", "engineering", "technology", "it", "ai", "ml", "cyber", "cybersecurity", "analytics", "cloud"],
+  Healthcare: ["medical", "clinical", "health", "healthcare", "patient", "pharmacy", "pharmaceutical", "nursing", "biomedical"],
+  Finance: ["finance", "financial", "treasury", "investment", "investments", "credit", "banking", "insurance", "actuarial", "lending"],
+  Accounting: ["tax", "audit", "accounting"],
+  "Legal Services": ["legal", "counsel", "compliance", "litigation", "patent", "contracts", "risk"],
+  Marketing: ["marketing", "brand", "communications", "seo", "advertising", "media"],
+  Product: ["product"],
+  "Creative & Design": ["design", "creative", "ux", "ui"],
+  Consulting: ["strategy", "consulting"],
+  "Education and Training": ["education", "academic", "school", "curriculum", "student", "campus", "childcare", "preschool"],
+  "Public Sector and Government": ["government", "policy"],
+  "Energy/Environmental": ["energy", "environmental", "sustainability"],
+  "Customer Service": ["customer"],
+  "Electrical Engineering": ["electrical"],
+  [REAL_ESTATE]: ["construction", "property"],
+  "Production/Manufacturing": ["manufacturing", "quality", "maintenance", "mechanical"],
+};
+const CATEGORY_OF = new Map(Object.entries(DIRECTOR_WORDS).flatMap(([category, words]) => words.map((word) => [word, category])));
+
+/** Somebody else's director: the job is the assistant's, and the category they are in is right. */
+const SUPPORTS_A_DIRECTOR = /(assistant to|executive assistant|personal assistant|administrative assistant|secretary|receptionist|coordinator|chief of staff|\b(pa|ea) to\b)/;
+/** Phrases whose words point the wrong way. */
+const MISLEADING = /(data cent(er|re)|health (and|&) safety|\behs\b|\bhse\b|revenue cycle|environmental services|nutrition|food|dining)/;
+
+function directorMove(tk) {
+  if (!/\bdirectors?\b/.test(tk) || HR_WORDS.test(tk) || SUPPORTS_A_DIRECTOR.test(tk) || MISLEADING.test(tk)) return null;
+  const named = new Set(tokens(tk).filter((t) => !NON_FUNCTION_WORDS.has(t) && CATEGORY_OF.has(t)).map((t) => CATEGORY_OF.get(t)));
+  // "Engineering" says what kind of work, not which field: beside "manufacturing" or "electrical" it does not disagree.
+  if (named.size > 1 && /\bengineering\b/.test(tk) && !tokens(tk).some((t) => t !== "engineering" && CATEGORY_OF.get(t) === SOFTWARE)) named.delete(SOFTWARE);
+  if (named.size !== 1) return null;
+  const [category] = named;
+  // Two judgements, made apart: every function word in the title says this category, and so does the rule set.
+  if (category === HR_ADMIN_LEGAL || decideJobFunction(tk, HR_ADMIN_LEGAL).category !== category) return null;
+  return { category, section: leadershipSectionFor(tk, category)?.section ?? null, rule: "shape:director" };
+}
+
+/** "Data" in "data center" is a building, and "learning" alone is a school. */
+const WEAK_TECH_WORDS = new Set(["technical", "system", "systems", "learning"]);
+/** A building firm has technical architects and healthcare systems too, so these words count only right before "architect". */
+const WEAK_BUT_ADJACENT = /\b(technical|systems?|machine learning) architects?\b/;
+const technologyWord = (toks, tk) => !MISLEADING.test(tk) && (TECH_WORDS.some((w) => !WEAK_TECH_WORDS.has(w) && hasTerm(toks, w)) || WEAK_BUT_ADJACENT.test(tk));
+
+/**
+ * The move a title earns with certainty, or null to leave the job where it is (row 367).
+ *
+ * Only two of the three measured shapes can move: an architect of technology filed under buildings, and a director filed
+ * under HR whose title names one other function. The third, "engineer" alone, names nothing and has nowhere to go.
+ * It never returns an empty category.
+ *
+ * @returns {{category: string, section: string|null, rule: string}|null}
+ */
+export function confidentMove(titleKey, category) {
+  const tk = String(titleKey ?? "").toLowerCase().trim();
+  if (category === HR_ADMIN_LEGAL) return directorMove(tk);
+  if (category === REAL_ESTATE && applyTitleRules({ titleKey: tk, category, section: null }).fired === "architect-collision" && technologyWord(tokens(tk), tk)) {
+    return { category: SOFTWARE, section: null, rule: "shape:technology-architect" };
+  }
+  return null;
 }
