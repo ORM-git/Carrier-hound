@@ -74,7 +74,7 @@ function makeClient(total: number, opts: { timeoutOnCall?: number; timeoutOnEver
 describe("radar aggregate paging", () => {
   it("walks the corpus by id cursor, never by offset, and never asks for a count", async () => {
     const { client, calls, ids } = makeClient(2500);
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
 
     // no offset paging and no count anywhere in the loop
     expect(calls.every((c) => c.ranged === null)).toBe(true);
@@ -95,7 +95,7 @@ describe("radar aggregate paging", () => {
 
   it("halves the page and retries from the same cursor after a statement timeout", async () => {
     const { client, calls } = makeClient(1200, { timeoutOnCall: 1 });
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
 
     expect(calls[0].limit).toBe(1000);
     expect(calls[1].limit).toBe(500);
@@ -107,7 +107,7 @@ describe("radar aggregate paging", () => {
     // The floor is the end of the retry ladder: below it there is nothing left to give, so the refresh must
     // fail loudly rather than page the corpus in 100-row reads until the run is killed.
     const { client, calls } = makeClient(0, { timeoutOnEveryCall: true });
-    await expect(buildRadarPayload(client)).rejects.toThrow(/statement timeout/);
+    await expect(buildRadarPayload(client, { allowPagedRead: true })).rejects.toThrow(/statement timeout/);
     expect(calls.map((c) => c.limit)).toEqual([1000, 500, 250, 125, 100]);
     // every retry stays on the same cursor, so a halved page never skips the rows it was reading
     expect(calls.every((c) => c.after === null)).toBe(true);
@@ -115,7 +115,7 @@ describe("radar aggregate paging", () => {
 
   it("raises a non-timeout error at once instead of retrying", async () => {
     const { client, calls } = makeClient(10, { failOnCall: 1, failWith: { code: "42501", message: "permission denied for view jobs_public" } });
-    await expect(buildRadarPayload(client)).rejects.toThrow(/permission denied/);
+    await expect(buildRadarPayload(client, { allowPagedRead: true })).rejects.toThrow(/permission denied/);
     expect(calls.length).toBe(1);
   });
 
@@ -143,7 +143,7 @@ describe("radar aggregate paging", () => {
       rpc: async () => { rpcCalls += 1; return { data: groups, error: null }; },
     } as any;
 
-    const payload = await buildRadarPayload(client);
+    const payload = await buildRadarPayload(client, { allowPagedRead: true });
     expect(rpcCalls).toBe(1);
     // only the ingest_runs read, never a jobs page
     expect(pageReads).toBe(1);

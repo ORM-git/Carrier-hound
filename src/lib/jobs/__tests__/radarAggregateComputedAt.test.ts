@@ -50,7 +50,7 @@ describe("radar payload computedAt", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW));
 
-    const payload = await buildRadarPayload(makeClient(INGEST_FINISHED) as any);
+    const payload = await buildRadarPayload(makeClient(INGEST_FINISHED) as any, { allowPagedRead: true });
 
     // Two fields, two questions: the ingest stamp must stay the ingest's, and the build time must be this build's.
     expect(payload.header.dataAsOf).toBe(INGEST_FINISHED);
@@ -61,7 +61,7 @@ describe("radar payload computedAt", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW));
 
-    const payload = await buildRadarPayload(makeClient(null) as any);
+    const payload = await buildRadarPayload(makeClient(null) as any, { allowPagedRead: true });
 
     // The build time is still known and still reported. The data time is not known, so it says so: this test used
     // to assert `dataAsOf === NOW`, which is the wall clock standing in for evidence that did not exist.
