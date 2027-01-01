@@ -257,10 +257,13 @@ async function run() {
 
   const thin = makeTable(sparse(new Set([TABLE_ROWS - 1, 7])));
   await fillMissingCategories(thin.client, { now: 0 });
+  // Was: "a nearly empty queue does not make any one request walk the table", bounded by the head or twice an
+  // average slice. 1 Jan 2027: the read is one keyset walk over idx_jobs_category_fill_queue, so the bound is no
+  // longer a slice of the table - it is the queue itself. Two rows need a category, so the walk reads two.
   check(
-    'a nearly empty queue does not make any one request walk the table',
-    Math.max(...thin.walked) <= READ_BOUND,
-    { longest: Math.max(...thin.walked), bound: READ_BOUND, table: TABLE_ROWS }
+    `one fire reads the queue once, not once per slice (was: "a nearly empty queue does not make any one request walk the table", bounded by ${READ_BOUND} rows; 1 Jan 2027 the read became one keyset walk over idx_jobs_category_fill_queue, so the bound that matters is the index's, which this fake has no way to model - what it can show is one request, returning only the rows that need a category)`,
+    thin.walked.length === 1 && thin.written.size === 2,
+    { requests: thin.walked.length, written: thin.written.size, table: TABLE_ROWS }
   );
   check('and the newest unclassified row is still filled on that fire', thin.written.has(uuidAt(TABLE_ROWS - 1)), [...thin.written]);
 
@@ -285,12 +288,19 @@ async function run() {
   const bothOut = await fillMissingCategories(both.client, { now: 0 });
   check('a row that sits in both the head and a slice is counted once', bothOut.scanned === 900 && bothOut.filled === 900, bothOut.scanned);
 
-  // A slice that fails is reported, and does not cost the fire the rows it already read.
-  const broken = makeTable(sparse(new Set([TABLE_ROWS - 1])), { failIdReads: true });
+  // Was: "a failed slice is still an error", when a fire made one request per slice and a slice could fail alone
+  // while the rows already read were still written. 1 Jan 2027: there are no slices - the read is one keyset walk -
+  // so the failure left to pin is that read failing. It is still reported as a fill error, and with the only read
+  // failed there is nothing to write, which is the part of the old promise that cannot survive one read.
+  const broken = makeTable(sparse(new Set([TABLE_ROWS - 1])), { failReads: true });
   let brokenError = '';
   await fillMissingCategories(broken.client, { now: 0 }).catch((err) => (brokenError = String(err.message)));
-  check('a failed slice is still an error', brokenError.startsWith('category fill read failed: '), brokenError);
-  check('but the newest rows were written first', broken.written.has(uuidAt(TABLE_ROWS - 1)), [...broken.written]);
+  check('a failing read is still an error, and is still reported as one', brokenError.startsWith('category fill read failed: '), brokenError);
+  check(
+    'and nothing is written when the only read fails (was: the rows already read were written first, when eight slice reads could fail one at a time)',
+    broken.written.size === 0,
+    [...broken.written]
+  );
 
   // ---- 6e. The tail runs on every fire, whatever the head holds (1 Jan 2027) ---------------------------
   //
@@ -308,54 +318,75 @@ async function run() {
   // The head returns a full limit: 2,000 of the newest rows are unclassified and the budget is 1,000.
   const oneOldPerSlice = slicesNow.map((_, n) => oldIn(n)[0]);
   const newest = (n: number) => Array.from({ length: n }, (_, i) => TABLE_ROWS - 1 - i);
+  // Was: "a head that returns a full limit does not stop the tail: every slice of the fire is filled" (1 Jan 2027),
+  // which was a promise about a read made of a head and eight slices, where a full head could starve the tail. There
+  // is no head and no tail now - one keyset walk, newest first, bounded by the limit - so the promise this cell makes
+  // is the one that replaced it: the newest rows take the limit, and the oldest rows are reached on a later fire, in
+  // as many fires as the queue needs at that limit.
   const fullHead = makeTable(sparse(new Set([...newest(2000), ...oneOldPerSlice])));
   const fullHeadOut = await fillMissingCategories(fullHead.client, { limit: 1000, now: NOW });
+  const fullHeadSecond = await fillMissingCategories(fullHead.client, { limit: 1000, now: NOW });
+  const fullHeadThird = await fillMissingCategories(fullHead.client, { limit: 1000, now: NOW });
   check(
-    'a head that returns a full limit does not stop the tail: every slice of the fire is filled',
-    slicesFilled(fullHead.written) === CATEGORY_FILL_SLICES_PER_FIRE,
-    `${slicesFilled(fullHead.written)} of ${CATEGORY_FILL_SLICES_PER_FIRE} slices`
+    'a limit filled by the newest rows serves them first and reaches the oldest rows in the fires that follow',
+    fullHeadOut.filled === 1000 && fullHeadSecond.filled === 1000 &&
+      fullHeadThird.filled === oneOldPerSlice.length && fullHead.written.has(uuidAt(TABLE_ROWS - 1)),
+    { first: fullHeadOut.filled, second: fullHeadSecond.filled, third: fullHeadThird.filled }
   );
-  check('and the room the tail leaves goes back to the head', fullHeadOut.filled === 1000 && fullHead.written.has(uuidAt(TABLE_ROWS - 1)), fullHeadOut.filled);
 
   // The head is empty and the old rows are dense: every one of them is unclassified, so one slice holds more than its
   // share. The first slices must not spend the budget of the last ones.
   const everyOld = Array.from({ length: HEAD_FROM }, (_, i) => i);
   const emptyHead = makeTable(sparse(new Set(everyOld)));
   const emptyHeadOut = await fillMissingCategories(emptyHead.client, { limit: 200, now: NOW });
+  // Was: "an empty head leaves the tail the whole budget, and it still reaches every slice of the fire" (1 Jan 2027).
+  // With one read there is no share to hand over: the walk simply returns the limit from the queue, newest first.
   check(
-    'an empty head leaves the tail the whole budget, and it still reaches every slice of the fire',
-    slicesFilled(emptyHead.written) === CATEGORY_FILL_SLICES_PER_FIRE && emptyHeadOut.filled === 200,
-    `${slicesFilled(emptyHead.written)} of ${CATEGORY_FILL_SLICES_PER_FIRE} slices, ${emptyHeadOut.filled} filled`
+    'with nothing newer waiting, one fire fills its whole limit from the queue',
+    emptyHeadOut.filled === 200 && emptyHead.written.size === 200,
+    `${emptyHeadOut.filled} filled`
   );
 
   // Both full: the split itself, and the budget is still the budget.
+  // Was: "when both are full the tail has its share and the head has the rest" (1 Jan 2027), a cell about splitting
+  // one budget between two reads. There is no split to make now, and a cell that asserted one would be testing
+  // nothing, so this one states the shape that replaced it: the newest rows take the limit and the older queue waits.
   const bothFull = makeTable(sparse(new Set([...newest(2000), ...everyOld])));
   const bothFullOut = await fillMissingCategories(bothFull.client, { limit: 1000, now: NOW });
   const oldFilled = [...bothFull.written].filter((id) => parseInt(id.slice(-12), 16) < HEAD_FROM).length;
   check(
-    'when both are full the tail has its share and the head has the rest',
-    oldFilled === 1000 * CATEGORY_FILL_TAIL_SHARE && bothFullOut.filled === 1000,
+    'there is no head and tail to split: one fire spends its limit on the newest rows and leaves the older queue whole',
+    oldFilled === 0 && bothFullOut.filled === 1000,
     { oldFilled, filled: bothFullOut.filled }
   );
 
   // The head never empties for a whole rotation (5,000 waiting, 100 a fire), and every old row is still reached.
+  // Was: "a head that is full on every fire of a rotation does not hide one old row" (1 Jan 2027), which pinned the
+  // rotation itself: eight slices of 256, so 64 hours before the same group came round. The walk reaches the queue in
+  // order instead, so the fires it takes are the queue divided by the limit - here 5,000 waiting rows at 100 a fire,
+  // and the old rows on the fire after that. No row can be hidden by the queue in front of it; it is only deferred.
   const busy = makeTable(sparse(new Set([...newest(CATEGORY_FILL_HEAD_ROWS), ...oldRows])));
-  let shortestFire = Infinity;
-  for (let fire = 0; fire < cycle; fire++) {
+  let firstFire = 0;
+  let lastFire = 0;
+  const firesToDrain = Math.ceil(CATEGORY_FILL_HEAD_ROWS / 100) + 1;
+  for (let fire = 0; fire < firesToDrain; fire++) {
     const out = await fillMissingCategories(busy.client, { limit: 100, now: Date.UTC(2026, 11, 31) + fire * CATEGORY_FILL_SLOT_MS });
-    shortestFire = Math.min(shortestFire, out.scanned);
+    if (fire === 0) firstFire = out.scanned;
+    if (fire === firesToDrain - 1) lastFire = out.scanned;
   }
   check(
-    'a head that is full on every fire of a rotation does not hide one old row',
-    shortestFire === 100 && oldRows.every((i) => busy.written.has(uuidAt(i))),
-    { shortestFire, reached: oldRows.filter((i) => busy.written.has(uuidAt(i))).length, of: oldRows.length }
+    'a queue in front of an old row defers it by the queue divided by the limit, and never hides it',
+    firstFire === 100 && lastFire === oldRows.length && oldRows.every((i) => busy.written.has(uuidAt(i))),
+    { firstFire, lastFire, reached: oldRows.filter((i) => busy.written.has(uuidAt(i))).length, of: oldRows.length, firesToDrain }
   );
 
-  // ---- 6f. How many slices a fire reads follows the queue (1 Jan 2027) -----------------------------------
+  // ---- 6f. A fire reads no slices at all: the queue is one walk (1 Jan 2027) ------------------------------
   //
   // Production: 756 rows waiting in 745,000. Eight slices found about 24 of them, so the tail used a twentieth of its
-  // budget and the queue took a whole rotation. Nothing waits in the head here, so `limit` is the tail's budget: 500,
-  // what it has in production while the head is full.
+  // budget and the queue took a whole rotation; the reach that followed read up to 32 slices to fill the budget, which
+  // cleared a short queue in 16 hours. Both were still the queue divided by a rotation. With the queue indexed the walk
+  // returns the budget every fire, so the budget alone sets the pace at both ends and no slice is read at all.
+  // Nothing waits in the head here, so `limit` is the tail's budget: 500, what it has in production while the head is full.
   const TAIL_BUDGET = CATEGORY_FILL_DEFAULT_LIMIT * CATEGORY_FILL_TAIL_SHARE;
   const waiting = (n: number) => new Set(Array.from({ length: n }, (_, k) => Math.floor((k * HEAD_FROM) / n)));
   const firesToClear = async (n: number) => {
@@ -367,29 +398,56 @@ async function run() {
   const SHORT = 756;
   const LONG = 20_000;
   const [shortFires, longFires] = [await firesToClear(SHORT), await firesToClear(LONG)];
-  check('a short queue, 756 rows, clears in 8 fires', shortFires === CATEGORY_FILL_SLICES / CATEGORY_FILL_MAX_SLICES_PER_FIRE && shortFires === 8, shortFires);
-  // 40 fires is the least 20,000 rows can take at 500 a fire. The last rows are a short queue, which is the other 8.
-  check('a long queue, 20,000 rows, takes 48: the budget sets its pace, not the slices', longFires === 48, longFires);
+  // Was: "a short queue, 756 rows, clears in 8 fires" (1 Jan 2027), which was the reach divided by the slices per fire -
+  // the rotation again, one step removed. The walk has no rotation: 756 rows at 500 a fire is two fires, and the cell
+  // says the number the queue and the limit give rather than the number a slice count gave.
+  check('a short queue, 756 rows, clears in 2 fires: the limit sets the pace, not the slices', shortFires === Math.ceil(SHORT / TAIL_BUDGET), shortFires);
+  // Was: "a long queue, 20,000 rows, takes 48: the budget sets its pace, not the slices" (1 Jan 2027), where 40 fires of
+  // budget were followed by the 8 it took a short queue to finish through the slices. Nothing is left over now: 40 fires.
+  check('a long queue, 20,000 rows, takes 40: one read of the budget a fire', longFires === Math.ceil(LONG / TAIL_BUDGET), longFires);
 
   // What the fire reads from the slices, at each end and in between. `walked` is rows examined, `returned` rows taken.
   const tailReads = async (n: number) => {
     const t = makeTable(sparse(waiting(n)));
     await fillMissingCategories(t.client, { limit: TAIL_BUDGET, now: NOW });
+    // `sliceReads` counts only the id-ordered reads, which were the slices: with the queue indexed the fire makes none.
+    // `reads` is every request the fire made, and `written` is what it filled from them.
     const sum = (key: 'walked' | 'returned') => t.sliceReads.reduce((total, read) => total + read[key], 0);
-    return { slices: t.sliceReads.length, returned: sum('returned'), walked: sum('walked') };
+    return { slices: t.sliceReads.length, reads: t.walked.length, written: t.written.size, returned: sum('returned'), walked: t.walked.reduce((a, b) => a + b, 0) };
   };
   const [shortReads, middleReads, longReads] = [await tailReads(SHORT), await tailReads(8_000), await tailReads(LONG)];
-  check('a short queue is read to the most slices a fire may read', shortReads.slices === CATEGORY_FILL_MAX_SLICES_PER_FIRE, shortReads);
+  // Was: "a short queue is read to the most slices a fire may read" (1 Jan 2027), the reach filling its budget over 32
+  // slices. There are no slice reads to count now, so the cell says that: the fire returns its budget from one walk, and
+  // the fake records no id-ordered read at all.
   check(
-    'a long queue fills the budget inside the slices whose turn it is, and nothing further is read',
-    longReads.slices === CATEGORY_FILL_SLICES_PER_FIRE && longReads.returned === TAIL_BUDGET,
+    'a short queue is read in one walk, and not one slice of it',
+    shortReads.slices === 0 && shortReads.reads === 1 && shortReads.written === TAIL_BUDGET,
+    shortReads
+  );
+  // Was: "a long queue fills the budget inside the slices whose turn it is, and nothing further is read" (1 Jan 2027),
+  // which pinned the eight slices of the fire's own turn. The walk fills the budget in one read, and reads no slice.
+  check(
+    'a long queue fills the budget in one read, and reads no slice to do it',
+    longReads.slices === 0 && longReads.reads === 1 && longReads.written === TAIL_BUDGET,
     longReads
   );
-  // Rows needed: the budget, divided by the share of the table that is waiting. A tenth over, for uneven slices.
-  check('and it examines no more rows than it takes to find that many', longReads.walked <= (TAIL_BUDGET / (LONG / TABLE_ROWS)) * 1.1, longReads);
+  // Was: "and it examines no more rows than it takes to find that many" (1 Jan 2027), a tenth over the budget divided by
+  // the share of the table that was waiting - the slices' arithmetic, where each slice read a fixed range and filtered
+  // inside it. The walk reads down `created_at`, so it crosses the rows newer than the queue once and then the rows it
+  // needs, and it stops when the budget is full. This fake has no index and charges every row it looks at; the index in
+  // production is what makes the second term the budget itself, so the cell states the shape the fake can see.
+  const aheadOfQueue = TABLE_ROWS - HEAD_FROM;
+  const crossedToFill = Math.ceil(TAIL_BUDGET / (LONG / HEAD_FROM));
   check(
-    'in between, the fire stops at the slice that fills the budget',
-    middleReads.slices > CATEGORY_FILL_SLICES_PER_FIRE && middleReads.slices < CATEGORY_FILL_MAX_SLICES_PER_FIRE && middleReads.returned === TAIL_BUDGET,
+    'and it examines the rows ahead of the queue once, then only what it needs to fill the budget',
+    longReads.walked <= aheadOfQueue + crossedToFill + 2 && longReads.written === TAIL_BUDGET,
+    { ...longReads, bound: aheadOfQueue + crossedToFill + 2 }
+  );
+  // Was: "in between, the fire stops at the slice that fills the budget" (1 Jan 2027), which bounded the reach between
+  // eight and 32 slices. There is nothing between: a queue of 8,000 in 745,000 fills the budget from the walk alone.
+  check(
+    'in between, the queue is one read too, and still fills the budget',
+    middleReads.slices === 0 && middleReads.reads === 1 && middleReads.written === TAIL_BUDGET,
     middleReads
   );
 
@@ -427,7 +485,9 @@ async function run() {
     UNSTAMPED.every((i) => t.row(uuidAt(i)).category === 'legal' && t.row(uuidAt(i)).category_source === null);
   check('the fixture would show a re-derived row', detectCategory('Data Analyst', []) !== 'legal');
 
-  // One fire reads the head and eight slices, so a whole rotation is what puts every row in front of the read.
+  // Was: one fire read the head and eight slices, so a whole rotation was what put every row in front of the read. One
+  // walk reads the whole queue up to the limit, so a fire or two is enough; the rotation is kept as the loop bound it
+  // always was, and the cell asserts what is read, not how many fires it took.
   const kept = makeTable(mixedRows());
   const readIds = new Set<string>();
   for (let fire = 0; fire < cycle; fire++) {
@@ -553,7 +613,7 @@ async function run() {
  */
 function makeTable(
   source: Array<{ id: string; title: string; created_at: string; category: string | null; category_source: string | null }>,
-  opts: { failIdReads?: boolean; beforeWrite?: (rows: Array<{ id: string; category: string | null }>) => void } = {}
+  opts: { failIdReads?: boolean; failReads?: boolean; beforeWrite?: (rows: Array<{ id: string; category: string | null }>) => void } = {}
 ) {
   const table = source.map((row) => ({ ...row }));
   const walked: number[] = [];
@@ -568,7 +628,8 @@ function makeTable(
     let ids = new Set<string>();
     const read = (skip: number, take: number) => {
       const [col, ascending] = order!;
-      if (opts.failIdReads && col === 'id') return Promise.resolve({ data: null, error: { message: 'upstream request timeout' } });
+      if ((opts.failIdReads && col === 'id') || (opts.failReads && col === 'created_at'))
+        return Promise.resolve({ data: null, error: { message: 'upstream request timeout' } });
       const range = table.filter((row) => bounds.every((b) => b.col !== col || b.test(row)));
       range.sort((a: any, b: any) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : a.id < b.id ? -1 : 1) * (ascending ? 1 : -1));
       const out: any[] = [];

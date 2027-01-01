@@ -96,11 +96,14 @@ export interface CategoryFillResult extends CategoryFillPlan {
  * walk was the failure: "category fill read failed: upstream request timeout" on three of five consecutive ingest runs
  * (#405, #407, #408) while #404 and #406 filled 1,000 rows each.
  *
- * Newest first is still the order, but no longer one unbounded walk (31 Dec 2026): see CATEGORY_FILL_HEAD_ROWS. A fire
- * reads the newest rows and a rotating share of the rest, and each has its own part of the budget
- * (CATEGORY_FILL_TAIL_SHARE), so new arrivals cannot starve the rest however many there are. If the two parts together
- * fall behind the queue, the fix is a partial index on the queue predicate (`created_at` WHERE `is_active AND
- * title IS NOT NULL AND category IS NULL`), not a larger timeout and not a bigger page.
+ * Newest first is still the order, but no longer one unbounded walk (31 Dec 2026): a fire read the newest rows and a
+ * rotating share of the rest, each with its own part of the budget, so new arrivals could not starve the rest however
+ * many there were. That split was a workaround for the missing index, and it cost a row up to 64 hours.
+ *
+ * Now the queue is read as a queue (1 Jan 2027). `idx_jobs_category_fill_queue` covers the predicate, so a fire is one
+ * keyset walk down `created_at` over the rows that need a category - no head, no slices, no rotation - and a row's wait
+ * is the queue divided by the limit. The split's constants and helpers below stay exported and tested; they have no
+ * production caller, and removing them is a separate change.
  *
  * The write is guarded by `category is null`, the same predicate as the read, so a row that gets a category between the
  * read and the write is never overwritten, whoever wrote it and whether or not they stamped it.
@@ -131,7 +134,9 @@ export const CATEGORY_FILL_PAGE = 1000;
  *    cursor. At one fire per two-hour slot these eight alone cover the whole table every 64 hours. While the queue is
  *    short a fire reads further, see CATEGORY_FILL_MAX_SLICES_PER_FIRE.
  *
- * The partial index on the queue predicate is still the better answer. It reads only the queue, on every fire.
+ * The partial index on the queue predicate was still the better answer, and it is now the read (1 Jan 2027): the head
+ * and the tail above are what `readRepairQueue` did before the index existed. The constant is kept for the cells that
+ * describe the shape it belonged to; no production path reads it.
  */
 export const CATEGORY_FILL_HEAD_ROWS = 5000;
 export const CATEGORY_FILL_SLICES = 256;
@@ -146,6 +151,9 @@ export const CATEGORY_FILL_SLOT_MS = 2 * 60 * 60 * 1000;
  * both are full: the head's window is re-read on the next fire, and a Python row is normally classified in its own run,
  * while a tail row that is passed over waits a whole rotation. Neither side wastes the other's part: what the head
  * leaves goes to the tail, and what the tail leaves goes back to the head.
+ *
+ * With the queue indexed there is no head and no tail to split (1 Jan 2027), so this share and the two slice constants
+ * below describe the shape that was replaced. They stay exported and tested; no production path reads them.
  */
 export const CATEGORY_FILL_TAIL_SHARE = 0.5;
 
@@ -182,6 +190,9 @@ export function categoryFillSlices(now: number): Array<{ from: string; to: strin
  * Spread, because the next fire's own turn is the one right after this one. Reading straight on would read 24 of the 32
  * slices again two hours later. Eight slots apart, eight fires in a row read all 256 slices once each. A fire's own turn
  * never depends on the queue, so a long queue cannot keep any slice waiting longer than the 64 hours it waits today.
+ *
+ * No production caller since 1 Jan 2027: the repair reads the queue in one walk, so nothing reaches further into the
+ * rotation. Kept with its cells, per the same rule as the constants above.
  */
 export function categoryFillReach(now: number): Array<{ from: string; to: string | null }> {
   const turns = CATEGORY_FILL_MAX_SLICES_PER_FIRE / CATEGORY_FILL_SLICES_PER_FIRE;
@@ -245,57 +256,35 @@ async function readUnclassified(
 }
 
 /**
- * The repair pass's read: the newest rows, and this fire's slices of the rest. Both run on every fire, and the instant
- * of the CATEGORY_FILL_HEAD_ROWS-th newest row divides them, so between them they see every row and share none.
+ * The repair pass's read: the queue itself, newest first (1 Jan 2027).
  *
- * The tail's budget is CATEGORY_FILL_TAIL_SHARE of the limit, plus whatever the head left. Over the slices whose turn it
- * is, it is dealt out slice by slice, so one dense slice cannot use up the turn of the slices after it: a slice may take
- * an even part of what is left, and what it does not use passes to the next. Slices beyond those have a turn of their own
- * coming, so each may take all the room there is, and the fire stops reading when there is none. Head rows beyond the
- * head's part fill any room the tail leaves.
+ * This used to be the newest CATEGORY_FILL_HEAD_ROWS rows and this fire's slices of the rest. Both shapes, the head and
+ * the sliced tail, existed only because the predicate had no index: an unbounded walk over it timed out, so the pass
+ * named a range an index could cut and filtered inside it. With `idx_jobs_category_fill_queue` in place the predicate is
+ * an index-only scan, so there is nothing to cut and nothing to share out: one keyset walk down `created_at` returns the
+ * newest `limit` rows that need a category, and a row's wait is the queue divided by the limit rather than a rotation.
  *
- * A slice that cannot be read does not cost the fire what it already has: the rows are returned with the error, and
- * the caller writes them before it reports the failure.
+ * ORDER MATTERS: this must not land before the index. Without it the walk is the table scan the header describes - reads
+ * at 119 s and 141 s, one abandoned at about 175 s having filled nothing.
+ *
+ * A read that fails is still an error: nothing is written when the only read fails, and the caller reports it.
  */
 async function readRepairQueue(
   supabase: any,
-  opts: { limit: number; now: number }
+  opts: { limit: number }
 ): Promise<{ rows: CategoryFillRow[]; tailError: string | null }> {
-  const { data: floorRows, error: floorError } = await supabase
-    .from("jobs")
-    .select("created_at")
-    .order("created_at", { ascending: false })
-    .range(CATEGORY_FILL_HEAD_ROWS - 1, CATEGORY_FILL_HEAD_ROWS - 1);
-  if (floorError) throw new Error(`category fill read failed: ${floorError.message}`);
-  // No such row means the table is smaller than the head, so the head is the whole table.
-  const since: string | undefined = floorRows?.[0]?.created_at;
-
-  const { rows: head } = await readUnclassified(supabase, { since, limit: opts.limit, ascending: false });
-  if (!since) return { rows: head, tailError: null };
-
-  const tail: CategoryFillRow[] = [];
-  const tailLimit = Math.max(Math.floor(opts.limit * CATEGORY_FILL_TAIL_SHARE), opts.limit - head.length);
-  const withHead = () => [...head.slice(0, opts.limit - tail.length), ...tail];
-  for (const [i, slice] of categoryFillReach(opts.now).entries()) {
-    const share = Math.ceil((tailLimit - tail.length) / Math.max(1, CATEGORY_FILL_SLICES_PER_FIRE - i));
-    if (share === 0) break;
-    let query = supabase
-      .from("jobs")
-      .select("id, title")
-      .is("category", null)
-      .eq("is_active", true)
-      .not("title", "is", null)
-      // The head's side of the table starts at `since`. Without this, new rows that share the slice use up its part.
-      .lt("created_at", since)
-      .gte("id", slice.from);
-    if (slice.to) query = query.lt("id", slice.to);
-    const { data, error } = await query
-      .order("id", { ascending: true })
-      .limit(Math.min(CATEGORY_FILL_PAGE, share));
-    if (error) return { rows: withHead(), tailError: `category fill read failed: ${error.message}` };
-    tail.push(...((data || []) as CategoryFillRow[]).map((row) => ({ id: row.id, title: row.title })));
-  }
-  return { rows: withHead(), tailError: null };
+  // The queue itself, newest first, once (1 Jan 2027).
+  //
+  // Before this, a fire read the newest CATEGORY_FILL_HEAD_ROWS rows and then eight of the 256 primary-key slices of
+  // everything older, so a row could wait 64 hours for its turn and each slice walked about 2,900 rows to find the
+  // three that matched. That shape existed only because the predicate had no index and an unbounded walk timed out.
+  // With `idx_jobs_category_fill_queue` in place the predicate is an index-only scan, so there is nothing to slice:
+  // one keyset walk down `created_at` returns the newest `limit` rows that need a category.
+  //
+  // ORDER MATTERS: this must not land before the index. Without it, the walk is the table scan the header describes -
+  // reads at 119 s and 141 s, one abandoned at about 175 s having filled nothing.
+  const { rows } = await readUnclassified(supabase, { limit: opts.limit, ascending: false });
+  return { rows, tailError: null };
 }
 
 export async function fillMissingCategories(
@@ -303,7 +292,7 @@ export async function fillMissingCategories(
   opts: { limit?: number; dryRun?: boolean; now?: number } = {}
 ): Promise<CategoryFillResult> {
   const limit = Math.max(1, Math.min(opts.limit ?? CATEGORY_FILL_DEFAULT_LIMIT, 2000));
-  const { rows, tailError } = await readRepairQueue(supabase, { limit, now: opts.now ?? Date.now() });
+  const { rows, tailError } = await readRepairQueue(supabase, { limit });
 
   const plan = planCategoryFill(rows);
   if (opts.dryRun) {
