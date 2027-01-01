@@ -18,7 +18,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { decideLinkAction, planExpiries, passVerdict, safetyVerdict } from './lib/deadLinkPolicy';
-import { applyExpiries } from './expire-dead-links';
+import { applyExpiries, clearDeadLinks, loadRecheckRows, stalePage, stampChecked } from './expire-dead-links';
 import type { Category } from './lib/apply-link-checker';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -186,6 +186,97 @@ const row = (id: string, category: Category) => ({ id, company: 'Co', title: 'En
     // A stale cohort over the ceiling: stop and say so, even with a clean control.
     const capped = run(build('stale45', { dead: 45, alive: 55 }, { dead: 0, alive: 50 }), true);
     check('a stale cohort over the ceiling stops the run', capped.status === 3 && /ceiling/.test(capped.out), { status: capped.status, tail: capped.out.slice(-300) });
+  }
+
+  // 9. The queue moves (row 173, 1 Jan 2027). Ordered by last_seen_at alone, a page that answers or a site that refuses us
+  //    stayed at the front for ever, so each pass read the same rows.
+  {
+    const NOW = '2027-01-02T09:52:00.000Z';
+    type Row = { id: string; last_seen_at: string | null; link_checked_at: string | null };
+    /** Records the query, and answers it with the real ordering, so the cells read which rows come first. */
+    const reader = (stored: Row[]) => {
+      const calls: string[] = [];
+      const orders: Array<[keyof Row, boolean]> = [];
+      const chain: any = {};
+      for (const m of ['select', 'eq', 'in', 'not', 'gte']) chain[m] = (...a: unknown[]) => { calls.push([m, ...a].join(' ')); return chain; };
+      chain.order = (col: keyof Row, o: { nullsFirst?: boolean }) => { orders.push([col, Boolean(o?.nullsFirst)]); return chain; };
+      const settle = (from: number, to: number) => {
+        const rank = (r: Row, [col, nullsFirst]: [keyof Row, boolean]) => (r[col] === null ? (nullsFirst ? '' : '~') : String(r[col]));
+        const data = [...stored].sort((a, b) => {
+          for (const o of orders) { const d = rank(a, o).localeCompare(rank(b, o)); if (d !== 0) return d; }
+          return 0;
+        }).slice(from, to);
+        return Promise.resolve({ data, error: null });
+      };
+      chain.range = (from: number, to: number) => settle(from, to + 1);
+      chain.limit = (n: number) => settle(0, n);
+      return { client: { from: () => chain }, calls, orders };
+    };
+    const rows: Row[] = [
+      { id: 'stuck', last_seen_at: '2026-11-01', link_checked_at: '2027-01-01' },
+      { id: 'never-old', last_seen_at: '2026-12-01', link_checked_at: null },
+      { id: 'never-new', last_seen_at: '2026-12-30', link_checked_at: null },
+      { id: 'checked-before', last_seen_at: '2026-12-31', link_checked_at: '2026-12-31' },
+    ];
+    const moved = (await stalePage(reader(rows).client, ['htmllist'], 0, true)).data.map((r: Row) => r.id).join();
+    check('a row already checked goes behind the rows that never were, and then by age of check', moved === 'never-old,never-new,checked-before,stuck', moved);
+    const old = reader(rows);
+    const before = (await stalePage(old.client, ['htmllist'], 0, false)).data.map((r: Row) => r.id).join();
+    check('without the column the order is the one it was', before === 'stuck,never-old,never-new,checked-before', before);
+    check('and the missing column is never named', !old.orders.some(([c]) => c === 'link_checked_at'), old.orders);
+
+    const { client, updates } = fakeClient();
+    const out = await stampChecked(client, ['a', 'b'], NOW);
+    check('the stamp touches nothing but link_checked_at', JSON.stringify(updates[0]?.patch) === JSON.stringify({ link_checked_at: NOW }), updates[0]?.patch);
+    check('and counts what it wrote', out.stamped === 2 && out.failed === 0, out);
+
+    const again = reader(rows);
+    await loadRecheckRows(again.client, ['htmllist'], NOW);
+    check('the recheck arm reads only closed dead-link rows that were listed this week',
+      again.calls.includes('eq is_active false') && again.calls.includes('eq expiry_reason dead-link') && again.calls.includes('gte last_seen_at 2026-12-26T09:52:00.000Z'), again.calls);
+  }
+
+  // 10. The reason, and the way back.
+  {
+    const NOW = '2027-01-02T09:52:00.000Z';
+    const stamped = fakeClient();
+    await applyExpiries(stamped.client, ['a'], NOW, 50, true);
+    const p = stamped.updates[0]?.patch ?? {};
+    check('an expiry carries the dead-link reason, its instant and the check', p.expiry_reason === 'dead-link' && p.expired_at === NOW && p.link_checked_at === NOW && p.is_active === false, p);
+    const plain = fakeClient();
+    await applyExpiries(plain.client, ['a'], NOW);
+    check('without the migration the expiry is the one it was, so the CHECK cannot refuse it',
+      Object.keys(plain.updates[0]?.patch ?? {}).sort().join() === 'expires_at,is_active,status', plain.updates[0]?.patch);
+
+    // The constraint is widened outside the migrations. If the column lands first, the reason is refused with 23514.
+    const patches: Array<Record<string, unknown>> = [];
+    const answering = (code: string) => ({
+      from: () => ({
+        update: (patch: Record<string, unknown>) => {
+          patches.push(patch);
+          const done: any = { in: () => done, eq: () => done, then: (ok: any) => ok({ error: 'expiry_reason' in patch ? { code, message: code } : null }) };
+          return done;
+        },
+      }),
+    });
+    const refused = await applyExpiries(answering('23514') as any, ['a', 'b'], NOW, 50, true);
+    check('a constraint that refuses the reason still gets the row closed, without the reason, and says how many',
+      refused.expired === 2 && refused.failed === 0 && refused.unlabelled === 2 && patches.length === 2 && patches[1].is_active === false && !('expiry_reason' in patches[1]), { refused, patches });
+    patches.length = 0;
+    const broke = await applyExpiries(answering('57014') as any, ['a'], NOW, 50, true);
+    check('any other error is a failed write and is not retried here', broke.failed === 1 && broke.unlabelled === 0 && patches.length === 1, { broke, patches });
+
+    const cleared = fakeClient();
+    await clearDeadLinks(cleared.client, ['a'], NOW);
+    const c = cleared.updates[0];
+    check('a page that answers again loses the reason and is not reopened here', c?.patch.expiry_reason === null && !('is_active' in (c?.patch ?? {})), c?.patch);
+    check('and only a closed dead-link row can be cleared',
+      c?.filters.some(([, col, v]) => col === 'is_active' && v === false) && c?.filters.some(([, col, v]) => col === 'expiry_reason' && v === 'dead-link'), c?.filters);
+
+    const src = fs.readFileSync(path.join(__dirname, 'expire-dead-links.ts'), 'utf8');
+    const refusedAt = src.indexOf('if (!verdict.allowed) {');
+    check('nothing is recorded as checked before the verdict allows the run',
+      refusedAt > 0 && src.indexOf('await stampChecked(') > refusedAt && src.indexOf('await clearDeadLinks(') > refusedAt);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

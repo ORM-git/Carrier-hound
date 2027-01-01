@@ -1,6 +1,6 @@
 import { LruCache } from "../src/lib/cache/lru";
 import { deadlockRetryDelayMs, isDeadlockError } from '../src/lib/jobs/deadlock';
-import { INGEST_SWEEP_BUCKET } from '../src/lib/jobs/expiryReason';
+import { DEAD_LINK_BUCKET, INGEST_SWEEP_BUCKET } from '../src/lib/jobs/expiryReason';
 import {
   BOARD_SELF_HEAL_FLAG,
   carryForward,
@@ -3047,6 +3047,44 @@ export interface PlannedWrites {
   toUpdate: PlannedUpdate[];
   /** Existing rows whose compared content already matches: heartbeat only, never a full-row write. */
   unchanged: Array<{ id: string; item: any; original: NormalizedJob }>;
+  /** Closed rows whose page is confirmed gone: listed, but not reopened (see isHeldDeadLink). Only last_seen_at moves. */
+  heldDeadLinks: string[];
+}
+
+/** The stored columns isHeldDeadLink reads. They ride on the identity lookup and are never compared as content. */
+export const DEAD_LINK_LOOKUP_COLUMNS = ['expiry_reason', 'apply_url'] as const;
+
+/**
+ * True for a closed row that must stay closed although the source still lists it (row 173, 1 Jan 2027).
+ *
+ * Being listed reopens a closed row, and that is right for every other reason. A dead link is the exception: an
+ * employer's list page can go on linking a job whose own page answers 404, so each visit undid the dead-link pass. A
+ * changed link is new evidence and reopens the row as before. The same link stays closed until the pass
+ * (scripts/expire-dead-links.ts) sees the page answer and clears the reason.
+ */
+export function isHeldDeadLink(stored: Record<string, unknown> | undefined, incomingApplyUrl: unknown): boolean {
+  return Boolean(
+    stored && !isRowLive(stored) && stored.expiry_reason === DEAD_LINK_BUCKET &&
+    stored.apply_url && stored.apply_url === incomingApplyUrl
+  );
+}
+
+/**
+ * The heartbeat for held rows. last_seen_at only, so the pass knows the job is still listed and worth asking for again;
+ * not touchUnchangedLastSeen, which also moves expires_at into the future - a claim that a closed row is live.
+ */
+export async function touchHeldDeadLinks(supabase: any, ids: string[], seenAt: string): Promise<string | null> {
+  for (let i = 0; i < ids.length; i += INGEST_DB_CHUNK) {
+    const chunk = ids.slice(i, i + INGEST_DB_CHUNK);
+    const write = await jobsWrite(
+      () => supabase.from('jobs').update({ last_seen_at: seenAt }).in('id', chunk).lt('last_seen_at', seenAt),
+      { rows: chunk.length }
+    );
+    // A deferred or failed stamp costs one visit's evidence that the job is listed, never the row, so it is not charged
+    // to the source's write budget.
+    if (write.status !== 'deferred' && write.value?.error) return write.value.error.message || String(write.value.error);
+  }
+  return null;
 }
 
 /** Written from a posting's title and body. The Python lane holds the same idea in scripts/scraper/engine.py. */
@@ -3119,13 +3157,17 @@ export function planExistingWrites(
   existing: Array<ExistingJobRef | undefined>,
   compareColumns: string[]
 ): PlannedWrites {
-  const plan: PlannedWrites = { toInsert: [], toUpdate: [], unchanged: [] };
+  const plan: PlannedWrites = { toInsert: [], toUpdate: [], unchanged: [], heldDeadLinks: [] };
   for (let i = 0; i < jobsPayload.length; i++) {
     const item = jobsPayload[i];
     const originalJob = batchChunk[i];
     const hit = existing[i];
     if (!hit) {
       plan.toInsert.push({ ...item, posted_at: postingDateNotAfter(item.posted_at, item.last_seen_at) });
+      continue;
+    }
+    if (isHeldDeadLink(hit.row, item.apply_url)) {
+      plan.heldDeadLinks.push(hit.id);
       continue;
     }
     // Keep the existing row's source so the legacy (source, source_job_id) key never collides.
@@ -5822,14 +5864,24 @@ async function main() {
               // The posting-date clamp reads the stored date and the row's first-seen moment; both ride
               // along with this same lookup (a wider select on the same query), so the clamp adds no read
               // of its own. See scripts/utils/postingDate.ts for why the date never moves forward.
-              const lookupColumns = Array.from(new Set([...compareColumns, ...POSTING_DATE_LOOKUP_COLUMNS]));
+              const lookupColumns = Array.from(new Set([
+                ...compareColumns,
+                ...POSTING_DATE_LOOKUP_COLUMNS,
+                // Only where the column exists: a missing one would drop the whole lookup to identity only.
+                ...(hasExpiryStampColumns ? DEAD_LINK_LOOKUP_COLUMNS : []),
+              ]));
               const existing = await findExistingJobs(supabase, identityPayload, {
                 canonical: hasSourceIdColumn,
                 compareColumns: lookupColumns,
               });
               if (markLookupMs === null) markLookupMs = Date.now() - sourceStartMs;
 
-              const { toInsert, toUpdate, unchanged } = planExistingWrites(identityPayload, identityChunk, existing, compareColumns);
+              const { toInsert, toUpdate, unchanged, heldDeadLinks } = planExistingWrites(identityPayload, identityChunk, existing, compareColumns);
+              if (heldDeadLinks.length > 0) {
+                console.log(`   [Dead Link] ${source.name}: ${heldDeadLinks.length} listed job(s) left closed, their page is confirmed gone.`);
+                const heldError = await touchHeldDeadLinks(supabase, heldDeadLinks, sourceFetchedAt);
+                if (heldError) console.warn(`   \u26a0\ufe0f [Dead Link] ${source.name}: last_seen_at stamp failed: ${heldError}`);
+              }
               // What was actually changing, per source. This is the measurement: without it "updated"
               // cannot be told apart from "rewritten because nothing compared the row".
               for (const row of toUpdate) {
