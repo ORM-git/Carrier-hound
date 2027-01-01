@@ -120,7 +120,7 @@ describe("/resume when the file is stored but no profile row was confirmed", () 
     render(<ResumePage />);
     await flush();
 
-    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume"));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume&from=resume"));
     expect(screen.queryByTestId("shell-plan")).toBeNull();
   });
 
