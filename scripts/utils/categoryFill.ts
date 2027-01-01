@@ -17,7 +17,7 @@
  *  - nothing is replaced. The read and the write both require `category` to be NULL.
  *  - a bounded run. `limit` caps the rows examined per call, and the count of what was filled is returned.
  */
-import { detectCategory } from "./sanitizer";
+import { CATEGORY_MODEL_VERSION, detectCategory } from "./sanitizer";
 import { jobsWrite } from "./jobsWriteGate";
 
 /** Rows examined per ingest run. Small on purpose: this is a repair, not a sweep. */
@@ -407,7 +407,12 @@ async function applyCategoryPlan(
         () =>
           supabase
             .from("jobs")
-            .update({ category, category_source: "rules" })
+            // The version travels with the category (1 Jan 2027). This was the one writer that recorded a category and
+            // its source and not the rules version that chose it, so every row it classified - which is every row the
+            // Python lane inserts, because that lane classifies through fillCategoriesForRun - landed with a category,
+            // `category_source: "rules"`, and a null `category_model_version`. A null there says "unknown provenance",
+            // and 53,120 active rows carry it while the rewrite that looks for an OLD version cannot see any of them.
+            .update({ category, category_source: "rules", category_model_version: CATEGORY_MODEL_VERSION })
             .in("id", chunk)
             .is("category", null)
             .select("id"),

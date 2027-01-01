@@ -33,7 +33,7 @@ import {
   fillMissingCategories,
   planCategoryFill,
 } from './utils/categoryFill';
-import { detectCategory } from './utils/sanitizer';
+import { CATEGORY_MODEL_VERSION, detectCategory } from './utils/sanitizer';
 
 let passed = 0;
 let failed = 0;
@@ -161,6 +161,16 @@ async function run() {
     runFill.log.updates[0]
   );
   check('the write carries provenance, so the row is attributable', runFill.log.updates[0]?.category_source === 'rules', runFill.log.updates[0]);
+  // The cell above passed for months while the row still had no rules version, which is the whole reason this one
+  // exists (1 Jan 2027): a category and a source without the version say nothing about WHICH rules chose the value,
+  // so a later rewrite cannot tell a row classified by the current rules from one classified by an older set. The
+  // Python lane classifies through this function, so this cell is the Python path's provenance, not a copy of the
+  // TypeScript one.
+  check(
+    'and the rules version travels with it, so the row can be audited later',
+    runFill.log.updates[0]?.category_model_version === CATEGORY_MODEL_VERSION,
+    { got: runFill.log.updates[0]?.category_model_version, want: CATEGORY_MODEL_VERSION }
+  );
   check(
     'the read is scoped to the run by created_at, not to the bottom of the table',
     runFill.log.gte?.[0] === 'created_at' && runFill.log.gte?.[1] === RUN_SINCE,
