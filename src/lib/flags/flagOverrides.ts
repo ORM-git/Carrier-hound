@@ -294,6 +294,16 @@ function envFlagValue(flag: string): boolean {
 }
 
 /**
+ * The flag's value when this isolate can answer without a read, otherwise null (1 Jan 2027). For a caller deciding
+ * whether to start other work beside the read; `runtimeFlagOn` is still the call that decides.
+ */
+export function runtimeFlagKnown(flag: string, now: number = Date.now()): boolean | null {
+  const envOn = envFlagValue(flag);
+  if (envOn || !isRuntimeFlag(flag)) return envOn;
+  return cache && now - cache.at < FLAG_OVERRIDES_CACHE_MS && now >= cache.at ? resolveFlag(flag, envOn, cache.value) : null;
+}
+
+/**
  * The one call a switch site needs: the flag's effective value (environment, then an admin override if there is one).
  * Never throws; a failure means the environment value, which is the pre-existing behavior.
  */

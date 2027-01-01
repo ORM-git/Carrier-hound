@@ -37,11 +37,11 @@ import { salaryForDisplay } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
-import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
+import { runtimeFlagKnown, runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 // The cookie-session helpers live in one place because two feed routes now depend on them answering the same way
 // about the same request (see the module header).
 import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSession";
-import { readReaderIdentity } from "@/lib/auth/readerIdentity";
+import { readReaderIdentity, type ReaderIdentity } from "@/lib/auth/readerIdentity";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { limiterMarkMs } from "@/lib/jobs/limiterMark";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
@@ -136,28 +136,131 @@ function sanitizeSearchQuery(input: string): string {
     .trim();
 }
 
+/** What a well-formed JWT says about itself, or null. Read, NOT verified: nothing in it is a fact about the reader. */
+function unverifiedTokenPayload(token: string): any | null {
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
+
+  try {
+    const payloadSegment = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    if (payloadSegment.length % 4 === 1) return null;
+    const paddedPayload = payloadSegment + "=".repeat((4 - (payloadSegment.length % 4)) % 4);
+    const binary = atob(paddedPayload);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Only skip auth when the JWT payload is well-formed and its numeric exp is at least 60 seconds behind our clock.
  * Any uncertainty stays on the existing getUser path; the allowance protects against clock skew with Supabase.
  */
 function isDefinitelyExpiredReaderToken(token: string): boolean {
-  const parts = token.split(".");
-  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return false;
+  const payload = unverifiedTokenPayload(token);
+  return typeof payload?.exp === "number"
+    && Number.isFinite(payload.exp)
+    && payload.exp <= Date.now() / 1000 - 60;
+}
 
-  try {
-    const payloadSegment = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    if (payloadSegment.length % 4 === 1) return false;
-    const paddedPayload = payloadSegment + "=".repeat((4 - (payloadSegment.length % 4)) % 4);
-    const binary = atob(paddedPayload);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    return typeof payload?.exp === "number"
-      && Number.isFinite(payload.exp)
-      && payload.exp <= Date.now() / 1000 - 60;
-  } catch {
-    return false;
-  }
+/** The token a request presents: the bearer's, or the one in the session cookie. */
+function readerTokenOf(req: Request): string | null {
+  const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
+  const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.replace("Bearer ", "").trim() : "";
+  return bearerToken || readSessionCookieToken(req);
+}
+
+function serviceKeyPresent(cfEnv?: Record<string, any>): boolean {
+  return Boolean(getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) || getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv));
+}
+
+/**
+ * The reads about one reader: entitlement, the preferences row and the resume profile. It reads and returns. It stores
+ * nothing and logs nothing about the reader, because it can run before the token that named them has been verified.
+ */
+async function loadReader(supabaseAdmin: any, readerId: string, cfEnv?: Record<string, any>) {
+  // Entitlement, the preferences row and the resume profile are three independent reads about the same reader,
+  // and they used to run one after another: entitlement, then preferences, then the resume inside the answers
+  // builder. Running them together is the whole of this change. The search query itself stays where it is,
+  // because its shape depends on the reader (eligibility, currency, salary floor, countries).
+  const prefsSelect = "locations, eligibility_filter, salary_currency, country_code, roles, experience_level, "
+    + "remote_preference, employment_types, categories, min_salary"
+    + (preferredSkillsRankingOn(cfEnv) ? ", preferred_skills" : "");
+  const step2On = isOnboardingStep2EnabledServer(cfEnv);
+  // True once both resume doors answered, with a profile or without one. A door that errored is not an answer.
+  let resumeAnswered = false;
+  // The resume read swallows its own failure, exactly as the answers builder did: it sits inside the builder's
+  // try/catch today, so a throwing resume read has never been able to drop the reader to the safe preview and
+  // must not start doing so now that it runs out here.
+  const resumePromise = step2On
+    ? loadResumeProfileForRanking(supabaseAdmin, readerId, undefined, (failed) => { resumeAnswered = !failed; }).catch(() => null)
+    : Promise.resolve(null);
+  // The preferences read is deliberately NOT settled on its own. Today a preferences read that rejects reaches
+  // the handler's catch and marks the entitlement unknown, while one that resolves with an error object is
+  // swallowed; running it inside this Promise.all keeps both of those behaviours exactly as they are.
+  // The OrNull reader (28 Dec 2026): `getServerEntitlement` is fail-closed, so a subscriptions read that ERRORED
+  // - or missing service credentials - came back as Free and a paying reader was served the masked rows with
+  // nothing said. `entitlementUnknown` is the state this route already has for exactly this ("the request
+  // carried a session, so 'not Pro' is a claim about the reader that this path cannot make"); a failed read now
+  // reaches it instead of quietly landing in the Free branch.
+  const stopPreEnt = startTiming();
+  // Read-through the prepool cache the recommended route already uses (30 Dec 2026). These three reads ran on
+  // every session-carrying request with nothing caching them, which is what the measured doubling was: db_p50
+  // on the feed went 202ms -> 503ms once the onboarding cookie stopped standing in for the profile. What each
+  // read returns does not change - only how often it runs.
+  const prepoolRedis = getRedis();
+  const [cachedEntitlement, cachedProfile] = await Promise.all([
+    readFeedPrepool<any>("entitlement", readerId, prepoolRedis).catch(() => null),
+    readFeedPrepool<any>("profile", readerId, prepoolRedis).catch(() => null),
+  ]);
+  const [entitlement, prefsResult, resumeProfile] = await Promise.all([
+    cachedEntitlement !== null ? Promise.resolve(cachedEntitlement) : getServerEntitlementOrNull(readerId),
+    cachedProfile && "prefs" in cachedProfile
+      ? Promise.resolve({ data: cachedProfile.prefs ?? null, error: null } as { data: any; error: any })
+      : supabaseAdmin
+          .from("user_preferences")
+          .select(prefsSelect)
+          .eq("user_id", readerId)
+          .maybeSingle(),
+    cachedProfile && "resumeProfile" in cachedProfile
+      ? Promise.resolve(cachedProfile.resumeProfile ?? null)
+      : resumePromise,
+  ]);
+  // Ends at: the slowest of the three reads about this reader, which is what running them together costs.
+  return { cachedEntitlement, cachedProfile, entitlement, prefsResult, resumeProfile, resumeAnswered, step2On, prepoolRedis, ms: stopPreEnt() };
+}
+
+/** The token check and the reads it can share its time with, both already started. */
+interface ReaderStart {
+  token: string;
+  expired: boolean;
+  identity: Promise<ReaderIdentity & { ms: number }>;
+  /** Who the token CLAIMS to be, and that reader's reads. Used only when `identity` names the same id. */
+  claimedId: string | null;
+  reads: ReturnType<typeof loadReader> | null;
+}
+
+/**
+ * Starts the token check and the reader's reads together (1 Jan 2027).
+ *
+ * They ran one after the other only because the reads need an id, and the token already names one. The claim decides
+ * nothing: `getUser` is still awaited before anything is used, and the reads are dropped unless it names the same id. A
+ * token that is clearly expired, or names no id, starts no read.
+ */
+function startReader(supabaseAdmin: any, token: string, cfEnv?: Record<string, any>): ReaderStart {
+  const expired = isDefinitelyExpiredReaderToken(token);
+  const claim = expired ? null : unverifiedTokenPayload(token)?.sub;
+  const claimedId = typeof claim === "string" && UUID_REGEX.test(claim) ? claim : null;
+  const stop = startTiming();
+  const identity = expired
+    ? Promise.resolve({ user: null, unread: false, ms: 0 })
+    : readReaderIdentity(supabaseAdmin, token).then((verdict) => ({ ...verdict, ms: stop() }));
+  const reads = claimedId ? loadReader(supabaseAdmin, claimedId, cfEnv) : null;
+  // Marks a rejection as handled for the case where the reads are dropped. Using them rethrows it, as before.
+  reads?.catch(() => undefined);
+  return { token, expired, identity, claimedId, reads };
 }
 
 /**
@@ -198,7 +301,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   return Promise.resolve({ ...local, source: "memory" as const });
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null; note?: string }> }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null } } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null; note?: string }> }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number; limiterCall?: { ms: number | null }; readerStart?: Promise<ReaderStart | null> } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -213,6 +316,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   // entitlement/preferences/resume trio, the display answers, the exclusions - were invisible: a request could make
   // three or four database round trips and report `db;dur=0`. Each hop gets its own mark, initialised here so a branch
   // that does not run reads as 0 with a state rather than as a missing mark. Diagnostic only; nothing branches on these.
+  // `preauth` and `preent` start before this handler does, beside the flag read (1 Jan 2027). Each mark is still its own
+  // duration, so they overlap `flags` and each other, and `precache` holds only what was left of them to wait for.
   if (dbTiming.preauthMs === undefined) { dbTiming.preauthMs = 0; dbTiming.preauthState = "none"; }
   if (dbTiming.preentMs === undefined) { dbTiming.preentMs = 0; dbTiming.preentState = "none"; }
   if (dbTiming.predispMs === undefined) dbTiming.predispMs = 0;
@@ -428,15 +533,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // One entry per PostgREST/GoTrue call, with the name of what it read (28 Dec 2026). The marks used to be bare
     // durations: `net1..net10` on a signed-in cache hit, ten calls and no way to say which was which. The label comes from
     // the URL the client built, so every call is named even when its call site knows nothing about this instrument.
-    const netDurations: Array<{ ms: number; label: string }> = [];
+    // The caller's array when it has one, because the reader's reads may already be writing to it.
+    const netDurations: Array<{ ms: number; label: string }> = dbTiming.net ?? [];
     dbTiming.net = netDurations;
     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number, label?: string) => netDurations.push({ ms, label: label ?? "other" }) });
     debugMark(opts.debug, "t_client_created", Date.now() - clientStartedAt);
 
-    const hasServiceKey = Boolean(
-      getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
-      getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
-    );
+    const hasServiceKey = serviceKeyPresent(cfEnv);
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
     const sponsorshipFilterOn = sponsorshipFilterActive(searchParams, process.env, targetTable);
 
@@ -465,8 +568,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     let userCountryCode: string | undefined;
     let userEligibilityPref = true;
 
-    const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
-    const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.replace("Bearer ", "").trim() : "";
     // The reader is the bearer's user OR the user of the session cookie the browser is holding. This route used to know
     // only the bearer, so a request that carried the cookie alone was answered as a guest: isPro false, userId null,
     // "Verified Employer" and an empty salary on every row. Main, 20 Dec 2026, found it on a Pro account reading masked
@@ -476,7 +577,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // One token, from whichever credential the request carries, verified by the one call the bearer path has always
     // used. The first version of this fix resolved the cookie through a second Supabase client and it resolved nothing
     // on the live build (22 Dec) - see src/lib/auth/cookieSession.ts.
-    const readerToken = bearerToken || readSessionCookieToken(req);
+    const readerToken = readerTokenOf(req);
     if (!hasServiceKey && readerToken) {
       // Nobody can be placed without the key, and a signed-in reader is not a guest (30 Dec 2026).
       entitlementUnknown = true;
@@ -484,66 +585,26 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
     if (hasServiceKey && (readerToken || hasSessionCookie(req))) {
       try {
-        const stopPreAuth = startTiming();
-        const expiredToken = readerToken ? isDefinitelyExpiredReaderToken(readerToken) : false;
+        // Already under way when the caller started it beside the flag read; started here for a caller that did not.
+        const early = opts.readerStart ? await opts.readerStart : null;
+        const start = !readerToken ? null : early?.token === readerToken ? early : startReader(supabaseAdmin, readerToken, cfEnv);
         // No verdict on the token is a plan not known, not a guest (30 Dec 2026).
-        const { user, unread } = readerToken && !expiredToken
-          ? await readReaderIdentity(supabaseAdmin, readerToken)
-          : { user: null as { id: string } | null, unread: false };
+        const { user, unread, ms: preauthMs } = start
+          ? await start.identity
+          : { user: null as { id: string } | null, unread: false, ms: 0 };
         if (unread) entitlementUnknown = true;
         // Ends at: the session check settling. A clearly expired JWT avoids only the auth hop; every unparseable or
         // near-expiry token still reaches getUser so this check cannot turn uncertainty into a guest verdict.
-        dbTiming.preauthMs = stopPreAuth();
-        dbTiming.preauthState = expiredToken ? "expired" : readerToken ? "token" : "none";
+        dbTiming.preauthMs = preauthMs;
+        dbTiming.preauthState = start?.expired ? "expired" : readerToken ? "token" : "none";
         if (user) {
           userId = user.id;
           if (opts.debug) opts.debug.signedIn = true;
 
-          // Entitlement, the preferences row and the resume profile are three independent reads about the same reader,
-          // and they used to run one after another: entitlement, then preferences, then the resume inside the answers
-          // builder. Running them together is the whole of this change. The search query itself stays where it is,
-          // because its shape depends on the reader (eligibility, currency, salary floor, countries).
-          const prefsSelect = "locations, eligibility_filter, salary_currency, country_code, roles, experience_level, "
-            + "remote_preference, employment_types, categories, min_salary"
-            + (preferredSkillsRankingOn(cfEnv) ? ", preferred_skills" : "");
-          const step2On = isOnboardingStep2EnabledServer(cfEnv);
-          // The resume read swallows its own failure, exactly as the answers builder did: it sits inside the builder's
-          // try/catch today, so a throwing resume read has never been able to drop the reader to the safe preview and
-          // must not start doing so now that it runs out here.
-          const resumePromise = step2On
-            ? loadResumeProfileForRanking(supabaseAdmin, user.id).catch(() => null)
-            : Promise.resolve(null);
-          // The preferences read is deliberately NOT settled on its own. Today a preferences read that rejects reaches
-          // the catch below and marks the entitlement unknown, while one that resolves with an error object is
-          // swallowed; running it inside this Promise.all keeps both of those behaviours exactly as they are.
-          // The OrNull reader (28 Dec 2026): `getServerEntitlement` is fail-closed, so a subscriptions read that ERRORED
-          // - or missing service credentials - came back as Free and a paying reader was served the masked rows with
-          // nothing said. `entitlementUnknown` is the state this route already has for exactly this ("the request
-          // carried a session, so 'not Pro' is a claim about the reader that this path cannot make"); a failed read now
-          // reaches it instead of quietly landing in the Free branch.
-          const stopPreEnt = startTiming();
-          // Read-through the prepool cache the recommended route already uses (30 Dec 2026). These three reads ran on
-          // every session-carrying request with nothing caching them, which is what the measured doubling was: db_p50
-          // on the feed went 202ms -> 503ms once the onboarding cookie stopped standing in for the profile. What each
-          // read returns does not change - only how often it runs.
-          const prepoolRedis = getRedis();
-          const [cachedEntitlement, cachedProfile] = await Promise.all([
-            readFeedPrepool<any>("entitlement", user.id, prepoolRedis).catch(() => null),
-            readFeedPrepool<any>("profile", user.id, prepoolRedis).catch(() => null),
-          ]);
-          const [entitlement, prefsResult, resumeProfile] = await Promise.all([
-            cachedEntitlement !== null ? Promise.resolve(cachedEntitlement) : getServerEntitlementOrNull(user.id),
-            cachedProfile && "prefs" in cachedProfile
-              ? Promise.resolve({ data: cachedProfile.prefs ?? null, error: null } as { data: any; error: any })
-              : supabaseAdmin
-                  .from("user_preferences")
-                  .select(prefsSelect)
-                  .eq("user_id", user.id)
-                  .maybeSingle(),
-            cachedProfile && "resumeProfile" in cachedProfile
-              ? Promise.resolve(cachedProfile.resumeProfile ?? null)
-              : resumePromise,
-          ]);
+          const reader = await (start?.reads && start.claimedId === user.id
+            ? start.reads
+            : loadReader(supabaseAdmin, user.id, cfEnv));
+          const { cachedEntitlement, cachedProfile, entitlement, prefsResult, resumeProfile, step2On, prepoolRedis } = reader;
           // Write back only real answers, and only on a miss. Awaited rather than fired and forgotten: on the Workers
           // runtime an unawaited promise can be terminated when the response ends, which is how the recommended route's
           // first version stored nothing on any request that did store it.
@@ -553,8 +614,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           if (cachedProfile === null && prefsResult && !(prefsResult as any).error) {
             await writeFeedPrepool("profile", user.id, { prefs: (prefsResult as any).data ?? null, resumeProfile }, prepoolRedis).catch(() => false);
           }
-          // Ends at: the slowest of the three reads about this reader, which is what running them together costs.
-          dbTiming.preentMs = stopPreEnt();
+          // The reads' own duration. They start with the token check, so `preauth` and `preent` no longer add up.
+          dbTiming.preentMs = reader.ms;
           dbTiming.preentState = cachedEntitlement !== null && cachedProfile !== null ? "cache-hit" : "3-reads";
           isPro = Boolean(entitlement?.isPro);
           if (entitlement === null) entitlementUnknown = true;
@@ -565,7 +626,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           prefsUsableForScore = !prefsErr && Boolean(prefs);
           // The resume travels with it, so the builder issues no read of its own. The key is present only when the
           // step-2 gate is on, which is the same condition the builder applies when it reads the profile itself.
-          preloadedAnswers = prefsUsableForScore
+          //
+          // "No row" is an answer too (1 Jan 2027). A reader with no saved preferences used to send the builder back for
+          // the same preferences and resume reads, started only after the first ones had finished: that was all of
+          // `precache` beyond `preauth` and `preent`. It is handed over when this request read it itself and both resume
+          // doors answered. An empty row that came from the cache is not: the browser saves preferences straight to the
+          // table, so nothing clears that entry, and the builder's own read is what shows a row saved since.
+          const readNoRow = !prefsErr && !prefs && cachedProfile === null && (!step2On || reader.resumeAnswered);
+          preloadedAnswers = prefsUsableForScore || readNoRow
             ? (step2On ? { row: prefsRow, resumeProfile: resumeProfile ?? null } : { row: prefsRow })
             : undefined;
 
@@ -3907,6 +3975,18 @@ function carriesReaderSession(req: Request) {
   return Boolean(auth && auth.startsWith("Bearer "));
 }
 
+/** The reader's half of a request, started before the handler. Null for a guest, or when it cannot be started here. */
+function startReaderEarly(req: Request, net: Array<{ ms: number; label: string }>): ReaderStart | null {
+  const token = readerTokenOf(req);
+  if (!token) return null;
+  let cfEnv: Record<string, any> | undefined;
+  try {
+    cfEnv = getRequestContext()?.env as Record<string, any> | undefined;
+  } catch {}
+  if (!serviceKeyPresent(cfEnv)) return null;
+  return startReader(getSupabaseAdminClient(cfEnv, true, { onNet: (ms: number, label?: string) => net.push({ ms, label: label ?? "other" }) }), token, cfEnv);
+}
+
 async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace | null = null) {
   // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves search serving.
   //
@@ -3939,6 +4019,15 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // rejection: the handler awaits it when it is used, and this only marks it as handled when it is not.
   limiterPromise?.catch(() => {});
   const stopApp = startTiming();
+  // The reader's token check and reads share their time with the flag read below (1 Jan 2027): none of the three needs
+  // another's answer. The handler still starts only after the flag says so, and every jobs query is inside the handler.
+  // A pause this isolate already knows about starts nothing, and a caller over the limit starts nothing either.
+  const readerNet: Array<{ ms: number; label: string }> = [];
+  const readerStart = runtimeFlagKnown("PLATFORM_JOBS_API_PAUSED") === true
+    ? undefined
+    : (limiterPromise ?? Promise.resolve({ allowed: true }))
+      .then((limit) => (limit.allowed ? startReaderEarly(req, readerNet) : null))
+      .catch(() => null);
   const stopFlagRead = startTiming();
   // Which of the three the read paid for, carried into the `flags` mark's desc below (17 Dec). Diagnostic only: the
   // mark keeps its name and its duration, and nothing branches on this.
@@ -3954,6 +4043,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
   const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number; skipVerifiedFirst?: "on" | "off"; net?: Array<{ ms: number; label: string }>; limiterBasis?: string; sessionMs?: number; mapMs?: number; precacheMs?: number; preauthMs?: number; preauthState?: string; preentMs?: number; preentState?: string; predispMs?: number; preexclMs?: number; dbStages?: Array<{ label: string; ms: number; rows: number | null; note?: string }> } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  timing.net = readerNet;
   // The handler's own wall time (28 Dec 2026). This span used to be called `serialized`, and it never measured
   // serialization: it starts here, before the handler is invoked, and stops when the handler's response exists - so it
   // brackets the whole handler and contains `db` and `rowscache` rather than sitting beside them. Measured live on
@@ -3978,7 +4068,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt, limiterCall }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt, limiterCall, readerStart }))
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
