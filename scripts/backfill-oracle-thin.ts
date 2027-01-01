@@ -24,6 +24,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
 import { getAdapter } from './adapters';
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
 import { THIN_MAX, boardPrefixFor, classifyReach, isThinRow, sameBoard, shouldReplace } from './backfill-oracle-thin-rules';
@@ -259,7 +260,7 @@ async function main() {
         const now = new Date().toISOString();
         const up = await supabase
           .from('job_descriptions')
-          .upsert([{ job_id: row.id, description_text: body, updated_at: now }], { onConflict: 'job_id' });
+          .upsert([{ job_id: row.id, description_text: body, ...descriptionCharsField(body), updated_at: now }], { onConflict: 'job_id' });
         if (up.error) {
           console.error(`   ${row.source_job_id}: write failed - ${up.error.message}`);
           stats.failed++;

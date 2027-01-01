@@ -67,6 +67,8 @@ publish. The product's job is to say so, not to chase it.
 
 - **#3302** - `embeddedjson` and `jsonapi` were parsing the posting body out of a payload they had already fetched and
   writing `description: ''`. That is the bleed, and it stops at the source.
+  **Correction, 1 Jan 2027:** this was written down as shipped and was not. The commit sat on an unmerged branch, and both
+  adapters went on writing `''` until row 276.
 - **#3303** - the card says "No description from the source" before the tap, from the body read the route already
   does for the page's ids. Nothing is hidden, the pool query is untouched, pagination is untouched, and no column was
   added.
@@ -78,6 +80,13 @@ publish. The product's job is to say so, not to chase it.
   a campaign - the check is a hand-fetch of one posting, not a backfill.
 - A bare row appearing on a first page at any scale: the reach table above is the thing to re-measure, because that
   is the number that decides urgency, not the corpus share.
+
+## Snippets, since 1 Jan 2027 (row 276)
+
+Text under 400 characters is a snippet, not a body, and the drain used to leave it alone for good. It now asks the source
+for that posting again, after every row with no text at all, and writes what comes back only when it is longer. The text
+must come from the posting itself: a list snippet never replaces a list snippet. Some of these postings really are that
+short. They stay on the list and cost one request a visit, out of whatever time the fire has left.
 
 Anything else - "we should backfill the 124,309 rows" - starts from a figure that was not reproducible. The measured
 number is ~61,000 eligible rows at 7.86%, and it is not a backlog.

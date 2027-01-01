@@ -16,8 +16,12 @@
  * Run: npx tsx scripts/test-backfill-drain.ts
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { backfillFromJobDescriptionsTable, STUB_DESCRIPTION_FILTER } from './backfill-job-descriptions';
-import { writeDescriptions, hasNoBodyAtAll, drainOutcome, drainExitCode, blockAfterBoard, EXIT, descriptionUpdatesFor } from './backfill-source-descriptions';
+import { writeDescriptions, hasNoBodyAtAll, isSnippet, mayWriteBody, firstBoardFor, FIRE_SLOT_MS, drainOutcome, drainExitCode, blockAfterBoard, EXIT, descriptionUpdatesFor } from './backfill-source-descriptions';
 
 const BATCH_SIZE = 100;
 const TOTAL = 250;
@@ -141,6 +145,10 @@ function seed() {
 function createDescriptionStore(initial: Array<{ job_id: string; description_text: string | null }>) {
   const rows = new Map<string, string | null>(initial.map((r) => [r.job_id, r.description_text]));
   const log = { inserts: 0, fills: 0, replaced: 0, skillsFor: [] as string[], scoringFor: [] as string[] };
+  /** description_chars as written, and the length of the text written beside it. */
+  const chars = new Map<string, { chars: unknown; text: number }>();
+  /** jobs.description updates, with the value each was guarded on. */
+  const columnWrites: Array<{ id: string; from: unknown; to: string }> = [];
   /**
    * Runs when a fill is issued, before its conditions are evaluated - the window in which another run can land a body
    * on the same row. Without this the fake cannot reproduce the race the compare-and-set exists for, which is why
@@ -168,7 +176,7 @@ function createDescriptionStore(initial: Array<{ job_id: string; description_tex
   const client = {
     from(table: string) {
       return {
-        upsert(payload: Array<{ job_id: string; description_text: string }>, opts?: { ignoreDuplicates?: boolean }) {
+        upsert(payload: Array<{ job_id: string; description_text: string; description_chars?: number }>, opts?: { ignoreDuplicates?: boolean }) {
           const inserted: Array<{ job_id: string }> = [];
           for (const r of payload) {
             if (rows.has(r.job_id)) {
@@ -180,12 +188,13 @@ function createDescriptionStore(initial: Array<{ job_id: string; description_tex
               continue;
             }
             rows.set(r.job_id, r.description_text);
+            chars.set(r.job_id, { chars: r.description_chars, text: r.description_text.length });
             log.inserts++;
             inserted.push({ job_id: r.job_id });
           }
           return { select: () => Promise.resolve({ data: inserted, error: null }) };
         },
-        update(payload: { description_text?: string; skills?: unknown; scoring_inputs?: unknown }) {
+        update(payload: { description?: string; description_text?: string; description_chars?: number; skills?: unknown; scoring_inputs?: unknown }) {
           // 'or' is here because the fake models the PostgREST or-expression the write path could use; without it the
           // predicate cannot be expressed at all and the suite aborts instead of failing.
           const conditions: Array<{ column: string; kind: 'eq' | 'is' | 'or'; value: unknown }> = [];
@@ -224,10 +233,18 @@ function createDescriptionStore(initial: Array<{ job_id: string; description_tex
               if (!matches) return Promise.resolve({ data: [], error: null });
               if (hasRealBody(current)) log.replaced++;
               rows.set(id, payload.description_text as string);
+              chars.set(id, { chars: payload.description_chars, text: (payload.description_text as string).length });
               log.fills++;
               return Promise.resolve({ data: [{ job_id: id }], error: null });
             },
             then(resolve: (v: { error: null }) => unknown) {
+              if (table === 'jobs' && payload.description !== undefined) {
+                columnWrites.push({
+                  id: conditions.find((c) => c.column === 'id')?.value as string,
+                  from: conditions.find((c) => c.column === 'description')?.value,
+                  to: payload.description,
+                });
+              }
               if (table === 'jobs' && payload.skills !== undefined) {
                 const id = conditions.find((c) => c.column === 'id')?.value as string;
                 if (id) log.skillsFor.push(id);
@@ -248,6 +265,8 @@ function createDescriptionStore(initial: Array<{ job_id: string; description_tex
     client,
     rows,
     log,
+    chars,
+    columnWrites,
     setBeforeFill(fn: ((id: string) => void) | null) {
       beforeFill = fn;
     },
@@ -324,7 +343,7 @@ async function run() {
   // The daily cron calls that script, so its promise - it never replaces a description that already
   // exists - has to be proven here rather than asserted in a comment.
   // ---------------------------------------------------------------------------------------------
-  console.log('\n=== fill-only guards: the source backfill never replaces a body ===');
+  console.log('\n=== write guards: the source backfill never replaces a body, and never shortens a snippet ===');
 
   const LONG_BODY = 'A full posting body that the adapter returned for this job. '.repeat(3);
   // A full body that STATES a requirement. The freeze rule refuses to store a derivation that says nothing, and
@@ -334,19 +353,28 @@ async function run() {
     'We are hiring a family support worker with at least 3 years of experience supporting families in a community ' +
     'setting. Fluency in Spanish and English is required, and the role includes home visits and intake work.';
 
-  // Candidacy. The shared 400-character floor from adapters/descriptionFetch would call the short
-  // body below a stub and overwrite it; this predicate must not.
+  // A stored body at the floor: short, real, and never to be touched whatever comes back.
+  const FLOOR_BODY = 'Body at the floor. '.repeat(22).slice(0, 400);
+
+  // Candidacy. A snippet under the floor is a candidate since row 276, and a separate class: rows with no text come first.
   check(hasNoBodyAtAll(null), 'null counts as no body');
   check(hasNoBodyAtAll('   '), 'whitespace-only counts as no body');
-  check(!hasNoBodyAtAll('Short but real body.'), 'a short but real body is NOT a candidate (the 400-char floor would replace it)');
+  check(!hasNoBodyAtAll('Short text.'), 'a snippet is not counted as a row with no body');
+  check(isSnippet('Short text.') && !isSnippet('   ') && !isSnippet(FLOOR_BODY), 'a snippet is text under the 400-character floor, and the floor itself is not');
+  check(mayWriteBody('Short text.', LONG_BODY), 'a snippet may be replaced by longer text');
+  check(!mayWriteBody(LONG_BODY, 'Short text.'), 'a snippet is never replaced by shorter text');
+  check(!mayWriteBody('Short text.', 'Other text.'), 'nor by different text of the same length');
+  check(!mayWriteBody('Short text.', 'Short text.      '), 'nor by the same text with padding');
+  check(!mayWriteBody('Short text.', '   ') && !mayWriteBody(null, null), 'nothing is never written');
+  check(!mayWriteBody(FLOOR_BODY, FLOOR_BODY + FLOOR_BODY), 'a body at the floor is never replaced, however long the other text is');
 
   const store = createDescriptionStore([
-    { job_id: 'job-short', description_text: 'Short but real body.' },
+    { job_id: 'job-body', description_text: FLOOR_BODY },
     { job_id: 'job-space', description_text: '   ' },
     { job_id: 'job-space-2', description_text: '\n\t ' },
   ]);
   const written = await writeDescriptions(store.client as any, [
-    { id: 'job-short', title: 'Short one', description: LONG_BODY, hasDescriptionRow: true, storedText: 'Short but real body.' },
+    { id: 'job-body', title: 'Has a body', description: FLOOR_BODY + FLOOR_BODY, hasDescriptionRow: true, storedText: FLOOR_BODY },
     { id: 'job-space', title: 'Whitespace one', description: LONG_BODY, hasDescriptionRow: true, storedText: '   ' },
     { id: 'job-space-2', title: 'Whitespace two', description: LONG_BODY, hasDescriptionRow: true, storedText: '\n\t ' },
     { id: 'job-absent', title: 'No row yet', description: LONG_BODY, hasDescriptionRow: false, storedText: null },
@@ -361,7 +389,11 @@ async function run() {
     { id: 'job-insert-raced', title: 'Insert raced', description: LONG_BODY, hasDescriptionRow: false, storedText: null },
   ]);
 
-  check(store.rows.get('job-short') === 'Short but real body.', 'an existing short description survives the run untouched');
+  check(store.rows.get('job-body') === FLOOR_BODY, 'an existing body of 400 characters survives the run untouched');
+  check(
+    store.chars.size === 5 && [...store.chars.values()].every((c) => c.chars === c.text),
+    `every body is stored with its own length (${[...store.chars].map(([id, c]) => `${id} ${c.chars}/${c.text}`).join(', ')})`
+  );
   check(store.rows.get('job-space') === LONG_BODY, 'a whitespace-only description gets filled');
   check(store.rows.get('job-space-2') === LONG_BODY, 'whitespace made of a newline and a tab is filled too');
   check(store.rows.get('job-absent') === LONG_BODY, 'a row with no description row at all gets inserted');
@@ -398,6 +430,81 @@ async function run() {
     );
     check(raced === 0, `a fill that lost the race is not counted as written (actual: ${raced})`);
     check(raceStore.log.replaced === 0, `nothing was replaced in the race (replacements seen: ${raceStore.log.replaced})`);
+  }
+
+  // Row 276: a snippet gives way to longer text, by the same compare-and-set, and only to longer text.
+  {
+    const SNIPPET = 'We are hiring. Apply on our careers site.';
+    const snips = createDescriptionStore([
+      { job_id: 'snip-long', description_text: SNIPPET },
+      { job_id: 'snip-short', description_text: LONG_BODY },
+      { job_id: 'snip-late', description_text: SNIPPET },
+      { job_id: 'snip-column', description_text: null },
+      { job_id: 'column-body', description_text: null },
+    ]);
+    snips.setBeforeFill((id) => {
+      if (id === 'snip-late') snips.rows.set('snip-late', REAL_BODY);
+    });
+    const n = await writeDescriptions(snips.client as any, [
+      { id: 'snip-long', title: 'A', description: REAL_BODY, hasDescriptionRow: true, storedText: SNIPPET },
+      { id: 'snip-short', title: 'B', description: SNIPPET, hasDescriptionRow: true, storedText: LONG_BODY },
+      { id: 'snip-late', title: 'C', description: LONG_BODY, hasDescriptionRow: true, storedText: SNIPPET },
+      { id: 'snip-column', title: 'D', description: REAL_BODY, hasDescriptionRow: true, storedText: null, columnText: SNIPPET },
+      { id: 'column-body', title: 'E', description: FLOOR_BODY + FLOOR_BODY, hasDescriptionRow: true, storedText: null, columnText: FLOOR_BODY },
+    ]);
+    check(snips.rows.get('snip-long') === REAL_BODY, 'a snippet is replaced by the longer body');
+    check(snips.rows.get('snip-short') === LONG_BODY, 'a shorter text never shrinks what is stored');
+    check(snips.rows.get('snip-late') === REAL_BODY, 'a body that landed after the read is not overwritten by a snippet upgrade');
+    check(snips.rows.get('snip-column') === REAL_BODY, 'a snippet in jobs.description is work too, and the body lands in the table');
+    check(
+      snips.columnWrites.length === 1 && snips.columnWrites[0].id === 'snip-column' && snips.columnWrites[0].from === SNIPPET && snips.columnWrites[0].to === REAL_BODY,
+      `and the column readers see first is moved off the snippet, guarded on its exact text (${JSON.stringify(snips.columnWrites.map((w) => w.id))})`
+    );
+    check(snips.rows.get('column-body') === null, 'a real body that lives only in jobs.description is left alone');
+    check(n === 2, `only the two that landed are counted (actual: ${n})`);
+    check(snips.chars.get('snip-long')?.chars === REAL_BODY.length, 'the new length is stored with the new text, so the row stops counting as a snippet');
+  }
+
+  // Only the posting's own page may replace a snippet. Oracle returns its list text when it did not open the posting, and
+  // says so with a null descriptionFull; a longer list text is still list text.
+  {
+    const row = { id: 'id', title: 'T', posted_at: null, description: 'Teaser.', tableText: 'Teaser.', columnText: null, hasDescriptionRow: true };
+    const built = (job: Record<string, unknown>) => descriptionUpdatesFor([{ source_job_id: 'j', ...job }], new Map<string, any>([['j', row]]));
+    check(built({ description: LONG_BODY, descriptionFull: null }).length === 0, 'list text never replaces a snippet, however much longer it is');
+    check(built({ description: LONG_BODY, descriptionFull: LONG_BODY }).length === 1, "text from the posting's own page does");
+    check(built({ description: LONG_BODY })[0]?.storedText === 'Teaser.', 'the guard carries the exact stored text');
+    const nullRow = { ...row, description: '', tableText: null };
+    check(
+      descriptionUpdatesFor([{ source_job_id: 'j', description: LONG_BODY }], new Map<string, any>([['j', nullRow]]))[0]?.storedText === null,
+      'a null body is carried as null: as an empty string its guard matched no row and the fill never landed'
+    );
+  }
+
+  // Every backfill that writes the text writes its length. Read from source: the two oracle scripts run on import.
+  {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const bare = fs
+      .readdirSync(dir)
+      .filter((f) => /^backfill-.*\.ts$/.test(f))
+      .flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').split('\n').map((line, i) => ({ at: `${f}:${i + 1}`, line })))
+      .filter(({ line }) => /\.(upsert|update)\(.*description_text:/.test(line) && !line.includes('descriptionCharsField('));
+    check(bare.length === 0, `no backfill writes description_text without description_chars (${bare.map((b) => b.at).join(', ') || 'none'})`);
+  }
+
+  // The starting board. 23 of 138 is oracle's measured reach in one fire (28 Dec 2026).
+  {
+    const reached = (fires: number[]) => {
+      const seen = new Set<number>();
+      for (const fire of fires) {
+        const first = firstBoardFor(1_798_761_600_000 + fire * FIRE_SLOT_MS, 138);
+        for (let i = 0; i < 23; i++) seen.add((first + i) % 138);
+      }
+      return seen.size;
+    };
+    const week = Array.from({ length: 56 }, (_, i) => i);
+    check(reached(week.slice(0, 16)) === 138, `two days of fires open every oracle board (actual: ${reached(week.slice(0, 16))} of 138)`);
+    check(reached(week.filter((i) => i % 3 === 0)) === 138, `so does a week in which two fires in three are dropped (actual: ${reached(week.filter((i) => i % 3 === 0))} of 138)`);
+    check(firstBoardFor(Date.now(), 0) === 0 && firstBoardFor(Date.now(), 1) === 0, 'a source with no board or one board starts at the top');
   }
 
   // A run that writes nothing must not report success. The failure this covers: an apply run that attempted writes and

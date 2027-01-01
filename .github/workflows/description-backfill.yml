@@ -12,9 +12,10 @@ name: Job description backfill
 # had never fetched a detail in CI, so its fires are sized small on purpose (see the case block below).
 #
 # Safety rules this workflow is built around:
-#   * It NEVER replaces a description that already exists. The script only selects rows with no body at
-#     all, inserts with ON CONFLICT DO NOTHING, and guards its only UPDATE on the stored text being
-#     null or empty. Overwriting a good body with a worse one is the one failure nobody would see.
+#   * It NEVER replaces a description of 400 characters or more, and never makes one shorter. The script selects
+#     rows with no body, and rows holding a snippet under 400 characters, which it replaces only with longer text
+#     from the same source's own posting. It inserts with ON CONFLICT DO NOTHING and guards every UPDATE on the
+#     exact text it read. Overwriting a good body with a worse one is the one failure nobody would see.
 #   * Every fire applies, and every fire is bounded. Each source writes at most LIMIT rows (default
 #     5,000) and the job stops at 120 minutes; whatever is left waits for the next day, because the run
 #     is resumable. The per-source report prints on every run, applied or not, so the numbers are visible
