@@ -9,6 +9,9 @@
 --   Recorded with: node scripts/record-migration.cjs 20261106q_analyze_after_ingest
 --   Evidence: pg_stat_statements, public.analyze_after_ingest(), 23 calls, 6,003ms mean, window from 24 Dec 00:40:38Z.
 --
+-- PRODUCTION DIFFERS (read 1 Jan 2027): the live function analyzes job_descriptions and companies, and not jobs. Its limit is
+-- 120s (20270101o). Running this file again would put ANALYZE public.jobs back.
+--
 -- Database row #73 (ANALYZE after bulk load).
 --
 -- Why: ingestion (scripts/ingest.ts, .github/workflows/ingest.yml) bulk

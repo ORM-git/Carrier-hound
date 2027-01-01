@@ -479,6 +479,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-client-schema-coverage.ts", command: "npx tsx scripts/test-client-schema-coverage.ts", classification: "offline" },
   { name: "scripts/test-cache-posture.ts", command: "npx tsx scripts/test-cache-posture.ts", classification: "offline" },
   { name: "scripts/test-statement-timeouts.ts", command: "npx tsx scripts/test-statement-timeouts.ts", classification: "offline" },
+  { name: "scripts/test-statement-timeouts-as-live.ts", command: "npx tsx scripts/test-statement-timeouts-as-live.ts", classification: "offline" },
   { name: "scripts/test-lifecycle-cleanup.ts", command: "npx tsx scripts/test-lifecycle-cleanup.ts", classification: "offline" },
   { name: "scripts/test-source-paths-not-ignored.ts", command: "npx tsx scripts/test-source-paths-not-ignored.ts", classification: "offline" },
   { name: "scripts/test-job-expiry-candidates-board-seen.ts", command: "npx tsx scripts/test-job-expiry-candidates-board-seen.ts", classification: "offline" },

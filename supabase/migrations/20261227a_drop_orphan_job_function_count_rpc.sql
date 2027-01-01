@@ -15,6 +15,9 @@
 --      and completed. A declaration that reads like protection and enforces nothing is worse than no declaration,
 --      because the next reader counts it as protection.
 --
+--      CORRECTED 1 Jan 2027 (row 457): that holds for a call from SQL, which is what was measured. PostgREST applies a
+--      function's own limit to the transaction before the call, so over REST the 900ms does hold. Reasons 1 and 3 stand.
+--
 --   3. Two comments in this repo already said it was gone - the count route's docblock ("The function has been
 --      dropped from the database") and 20261224h - while production still carried it. This migration makes the
 --      database agree with the comments. The comments are corrected in the same change, because a comment that
