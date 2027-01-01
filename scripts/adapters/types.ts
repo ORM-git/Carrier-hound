@@ -61,8 +61,21 @@ export interface KnownJob {
   salary_text: string | null;
 }
 
+/**
+ * How the last request for one posting's own page ended (row 335, `jobs.description_fetch_result`).
+ *
+ *   ok     - it answered and carried text
+ *   empty  - it answered and carried none
+ *   failed - no usable answer: an error, a refusal or a timeout
+ *
+ * A posting nobody asked for this run has no result, and that is not a fourth value: nothing is written for it.
+ */
+export type DescriptionFetchResult = 'ok' | 'empty' | 'failed';
+
 export interface FetchContext {
   report?: AdapterFetchReport;
+  /** Set by adapters that ask for postings one at a time, keyed by the source_job_id the row is written under. */
+  descriptionResults?: Map<string, DescriptionFetchResult>;
   /** The budget the pipeline races this fetch against, so an adapter can pace itself and still return rows. */
   timeoutMs?: number;
   /** Rows already stored for this source, keyed by source_job_id. Filled only for adapters that declare preloadsKnownJobs. */

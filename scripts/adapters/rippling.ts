@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { observedEmploymentType } from '../utils/sourceEmploymentType';
-import { detailPriority, orderDetailCandidates, DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass, reusableStoredBody } from './descriptionFetch';
+import { detailPriority, orderDetailCandidates, DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass, noteDescriptionResult, reusableStoredBody } from './descriptionFetch';
 import {
   DESCRIPTION_STORE_CHARS,
   cleanText,
@@ -270,11 +270,13 @@ export class RipplingAdapter implements SourceAdapter {
         const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), DESCRIPTION_STORE_CHARS);
         const descFull = cleanDescriptionForExtraction(parseRipplingDetail(detail));
         if (desc) descriptionById.set(item.id, desc);
+        noteDescriptionResult(ctx, `${slug}-${item.id}`, { text: desc });
         if (descFull) descriptionFullById.set(item.id, descFull);
         const postedAt = parseRipplingPostedAt(detail);
         if (postedAt) postedAtById.set(item.id, postedAt);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+        noteDescriptionResult(ctx, `${slug}-${item.id}`, 'failed');
       }
     }
     logDetailPass(source.name, stats);

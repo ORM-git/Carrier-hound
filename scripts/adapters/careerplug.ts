@@ -3,7 +3,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
 import { DESCRIPTION_STORE_CHARS, cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { detailBacklogTurn, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
+import { detailBacklogTurn, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, noteDescriptionResult, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 
 // CareerPlug career sites (https://{tenant}.careerplug.com/jobs) are server-rendered HTML lists.
 // target = "{tenant}" (the subdomain). Each row is <a aria-label="{title} in {place}" href="/jobs/{numeric id}"> with a
@@ -213,11 +213,13 @@ export class CareerPlugAdapter implements SourceAdapter {
         const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), DESCRIPTION_STORE_CHARS);
         const descFull = cleanDescriptionForExtraction(parseCareerPlugDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
+        noteDescriptionResult(ctx, `${slug}-${j.id}`, { text: desc });
         if (descFull) descriptionFullById.set(j.id, descFull);
         const postedAt = parseCareerPlugPostedAt(page || '');
         if (postedAt) postedAtById.set(j.id, postedAt);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+        noteDescriptionResult(ctx, `${slug}-${j.id}`, 'failed');
       }
     }
     logDetailPass(source.name, stats);

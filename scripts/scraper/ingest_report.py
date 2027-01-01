@@ -46,6 +46,16 @@ def workday_totals(boards: list[dict[str, Any]]) -> dict[str, Any] | None:
             "status_counts": dict(sorted(statuses.items())), "boards_by_error_class": dict(sorted(classes.items()))}
 
 
+def description_request_totals(sources: list[Any]) -> dict[str, Any] | None:
+    """How the requests for postings' own pages ended, and which sources had failures. None when none was made."""
+    asked = [(str(s.get("source")), s["description_requests"]) for s in sources
+             if isinstance(s, dict) and isinstance(s.get("description_requests"), dict)]
+    if not asked:
+        return None
+    return {**{name: sum(int(c.get(name) or 0) for _, c in asked) for name in ("ok", "empty", "failed")},
+            "failed_by_source": {src: int(c["failed"]) for src, c in asked if c.get("failed")}}
+
+
 def cohort_summary(report: dict[str, Any] | None, exit_code: str | int | None, cohort: str) -> dict[str, Any]:
     code = str(exit_code) if exit_code not in (None, "") else "n/a"
     if not isinstance(report, dict):
@@ -104,6 +114,7 @@ def cohort_summary(report: dict[str, Any] | None, exit_code: str | int | None, c
             {k: src.get(k) for k in PER_SOURCE_COLUMNS}
             for src in (report.get("sources") or []) if isinstance(src, dict)
         ],
+        "description_requests": description_request_totals(report.get("sources") or []),
         "projected": report.get("projected_counts") if dry_run else None,
         "confirmed_writes": None if dry_run or not isinstance(persisted, dict) else {
             "inserted": persisted.get("inserted"),
@@ -166,6 +177,12 @@ def render_cohort(s: dict[str, Any]) -> str:
         ("salary sanitized (non-finite -> null, job kept)", s.get("salary_sanitized", 0)),
         ("duplicate apply_url skipped (existing job kept; not a failure)", s.get("duplicate_skipped", 0)),
     ]
+    asked = s.get("description_requests")
+    if asked:
+        rows.append(("description requests: with text / with none / failed", f"{asked['ok']} / {asked['empty']} / {asked['failed']}"))
+        if asked["failed_by_source"]:
+            rows.append(("description requests failed, by source",
+                         ", ".join(f"{src} {n}" for src, n in sorted(asked["failed_by_source"].items(), key=lambda x: (-x[1], x[0])))))
     wd = s.get("workday")
     if isinstance(wd, dict):
         rows.append(("workday selected / attempted / completed / failed / truncated / deferred",

@@ -31,6 +31,8 @@ import { fileURLToPath } from 'url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
 import { SourceConfig } from './types';
+import type { FetchContext } from './adapters/types';
+import { countDescriptionResults, DESCRIPTION_FETCH_RESULT_COLUMN, writeDescriptionFetchResults } from './utils/descriptionFetchResult';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
@@ -609,6 +611,8 @@ type SourceSummary = {
   /** Board reads that threw. A fire where every fetch failed has candidates and no postings, which is why
    *  this is counted separately from a board that came back with nothing. */
   fetch_failed: number;
+  /** Requests for one posting's own page that got no usable answer. */
+  detail_failed: number;
   fetched: number;
   /** Rows needing a body: no text at all, plus the snippets counted on their own below. */
   candidates: number;
@@ -642,6 +646,7 @@ function summaryLine(type: string, stats: SourceSummary): string {
     `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
     `${stats.empty_at_source} came back with no body at the source` +
     (stats.fetch_failed ? `, ${stats.fetch_failed} board fetches failed` : '') +
+    (stats.detail_failed ? `, ${stats.detail_failed} posting requests failed` : '') +
     (stats.boards_refused ? `, ${stats.boards_refused} boards answered with no body` : '') +
     (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
     (POSTED_AT_FILL.has(type)
@@ -657,6 +662,8 @@ async function main() {
   // Rows that needed a body and had none to fetch: printed, never fatal.
   const nothingToFetch: string[] = [];
   const blockedSources: string[] = [];
+  // Migration 20270101m (row 335). Without the column the results are counted in the summary and not stored.
+  let hasResultColumn: boolean | null = null;
   const summary: Record<string, SourceSummary> = {};
 
   // 145, not 105. The job's own wall is 150 minutes, and a 105-minute budget left the last 45 unused while the
@@ -717,6 +724,7 @@ async function main() {
       boards: 0,
       boards_total: 0,
       fetch_failed: 0,
+      detail_failed: 0,
       fetched: 0,
       candidates: 0,
       snippets: 0,
@@ -737,6 +745,10 @@ async function main() {
     // A board whose only need is a better snippet waits until every other board has had its turn: a row with no text at
     // all comes first. Some snippets are the whole posting, so those boards keep asking, with what is left of the fire.
     const waiting = new Set<SourceConfig>();
+    if (hasResultColumn === null && boards.length > 0) {
+      const { error } = await supabase.from('jobs').select(DESCRIPTION_FETCH_RESULT_COLUMN).limit(1);
+      hasResultColumn = !error;
+    }
     for (const source of boards) {
       if (blocked) break;
       if (MAX_BOARDS && stats.boards >= MAX_BOARDS) break;
@@ -802,9 +814,21 @@ async function main() {
         });
       }
       let jobs;
+      // The adapter notes on this context how each posting's request ended, so a failed one is no longer invisible.
+      const fetchCtx: FetchContext = { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter };
+      const recordResults = async () => {
+        const results = fetchCtx.descriptionResults;
+        if (!results?.size) return;
+        stats.detail_failed += countDescriptionResults(results).failed;
+        if (!hasResultColumn || isDryRun) return;
+        const error = await writeDescriptionFetchResults(supabase, sourceId, results);
+        if (error) console.error(`   ${source.id}: description_fetch_result not recorded: ${error}`);
+      };
       try {
-        jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter });
+        jobs = await adapter.fetchJobs(source, fetchCtx);
+        await recordResults();
       } catch (err) {
+        await recordResults();
         const refusal = err as Error & { noBodyAtSource?: boolean };
         if (refusal.noBodyAtSource) {
           // The board was read and carries no body for any posting it still needs. That is the source having nothing

@@ -558,6 +558,7 @@ def build_normalized_job(
     # changed by this - fetch_greenhouse does, and scripts/scraper/test_greenhouse_canary.py asserts it.
     description_limit: int | None = 16000,
     description_fallback: bool = False,
+    description_fetch_result: str | None = None,
     remote_eligibility: str | None = None,
     source_layer: str = "layer1",
     source_priority: int = 1,
@@ -642,6 +643,8 @@ def build_normalized_job(
         job["top_keywords"] = top_keywords
     if remote_eligibility is not None:
         job["remote_eligibility"] = remote_eligibility
+    if description_fetch_result is not None:
+        job[DESCRIPTION_FETCH_RESULT] = description_fetch_result
     return job
 
 
@@ -922,12 +925,40 @@ SMARTRECRUITERS_DETAIL_CAP = 25   # per board per run; the list pass still write
 MICROSOFT_DETAIL_CAP = 40         # per run; Microsoft publishes ~500 active rows
 
 
+DETAIL_WINDOW_SLOT_SECONDS = 6 * 3600   # python-ingest.yml's cadence
+
+# How the request for one posting's own page ended (row 335, jobs.description_fetch_result). Carried on the job under a
+# private key: it is a fact about the fetch, so it is written in a pass of its own and never compared with the stored row.
+DESCRIPTION_FETCH_RESULT = "_description_fetch_result"
+
+
+def _answered(text: Any) -> tuple[str | None, str]:
+    """(body, result) for a page that answered: `ok` with text, `empty` without."""
+    if isinstance(text, str) and text.strip():
+        return text, "ok"
+    return None, "empty"
+
+
 def detail_window_start(total: int, cap: int | None = None) -> int:
     """Where this run's detail window starts. Rotates hourly so every posting is reached in turn."""
     cap = cap or SMARTRECRUITERS_DETAIL_CAP
     if total <= cap:
         return 0
     return (int(time.time()) // 3600) % total
+
+
+def smartrecruiters_window_start(total: int) -> int:
+    """Where this run's SmartRecruiters window starts.
+
+    The hourly step above moves by 6 in the six hours between two runs, so 19 of a window's 25 requests repeated the run
+    before. Here the start moves by the golden ratio of the board per run slot: on a board of 100 postings five runs reach
+    them all. A step of exactly one window would take four, but whenever every second run is dropped it would revisit the
+    same two windows forever.
+    """
+    if total <= SMARTRECRUITERS_DETAIL_CAP:
+        return 0
+    slot = int(time.time()) // DETAIL_WINDOW_SLOT_SECONDS
+    return int((slot * 0.6180339887498949) % 1 * total)
 
 
 def in_detail_window(idx: int, start: int, total: int, cap: int) -> bool:
@@ -942,28 +973,27 @@ async def _smartrecruiters_job_description(
     limiter: PerHostRateLimiter,
     token: str,
     posting_id: str,
-) -> str | None:
-    """GET /v1/companies/{token}/postings/{id} -> jobAd.sections. None when the detail has no text."""
+) -> tuple[str | None, str]:
+    """GET /v1/companies/{token}/postings/{id} -> jobAd.sections. No text when the detail has none."""
     url = f"https://api.smartrecruiters.com/v1/companies/{token}/postings/{posting_id}"
     try:
         resp = await request_with_backoff(client, limiter, "GET", url)
         payload = resp.json()
     except Exception:
-        return None
+        return None, "failed"
     sections = ((payload or {}).get("jobAd") or {}).get("sections") or {}
     parts = [
         (sections.get(key) or {}).get("text") or ""
         for key in ("companyDescription", "jobDescription", "qualifications", "additionalInformation")
     ]
-    text = " ".join(p for p in parts if p).strip()
-    return text or None
+    return _answered(" ".join(p for p in parts if p).strip())
 
 
 async def _amazon_job_description(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     apply_url: str,
-) -> str | None:
+) -> tuple[str | None, str]:
     """The posting page's own description block.
 
     The search payload only carries description_short plus the two qualification lists (1-3k chars), and
@@ -977,55 +1007,58 @@ async def _amazon_job_description(
         )
         html = resp.text
     except Exception:
-        return None
+        return None, "failed"
     # A transport that answers with something other than text (a mock, a JSON error body) is a page we
     # could not read, not a crash: the caller keeps the list text it already has.
+    # Same for a page without the block: that is our reading of it that broke, not a posting with no text.
     if not isinstance(html, str) or not html:
-        return None
+        return None, "failed"
     start = html.find("job-detail-body")
     if start < 0:
-        return None
+        return None, "failed"
     end = html.find("col-12 col-md-5 col-lg-4 col-xl-3", start)
     segment = html[start:end] if end > start else html[start:start + 20000]
-    return segment if segment.strip() else None
+    return _answered(segment)
 
 
 async def _workday_job_description(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     detail_url: str,
-) -> str | None:
+) -> tuple[str | None, str]:
     """GET the per-posting path -> jobPostingInfo.jobDescription.
 
     Verified 20 Dec 2026 on broadridge: the detail is a GET on the same cxs prefix plus the posting's
     externalPath. A POST to the same URL answers HTTP 400, which is what made this look unavailable.
-    Any failure returns None: one posting without a body must never fail its board.
+    Any failure returns no text and says `failed`: one posting without a body must never fail its board.
     """
     try:
         resp = await request_with_backoff(client, limiter, "GET", detail_url)
         payload = resp.json()
     except Exception:
-        return None
+        return None, "failed"
     text = ((payload or {}).get("jobPostingInfo") or {}).get("jobDescription")
-    return text if isinstance(text, str) and text.strip() else None
+    return _answered(text)
 
 
 async def _microsoft_job_description(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     position_id: Any,
-) -> str | None:
-    """GET /api/apply/v2/jobs/{id}?domain=microsoft.com -> job_description (HTML). Verified 20 Dec 2026."""
-    if not position_id:
-        return None
+) -> tuple[str | None, str]:
+    """GET /api/apply/v2/jobs/{id}?domain=microsoft.com -> job_description (HTML). Verified 20 Dec 2026.
+
+    The id is the list's own `id`, the Eightfold position id, and not the `atsJobId` readers see: the TypeScript Eightfold
+    adapter asks with `id` on the same platform.
+    """
     url = f"https://apply.careers.microsoft.com/api/apply/v2/jobs/{position_id}?domain=microsoft.com"
     try:
         resp = await request_with_backoff(client, limiter, "GET", url)
         payload = resp.json()
     except Exception:
-        return None
+        return None, "failed"
     text = (payload or {}).get("job_description")
-    return text if isinstance(text, str) and text.strip() else None
+    return _answered(text)
 
 
 async def fetch_smartrecruiters(
@@ -1044,7 +1077,7 @@ async def fetch_smartrecruiters(
     # Detail requests are capped per board and the window rotates with the clock, so a board with
     # more postings than the cap still drains over successive runs instead of refetching the same
     # first N forever. Postings outside the window still write every list field; only the body waits.
-    window = detail_window_start(len(content))
+    window = smartrecruiters_window_start(len(content))
 
     for idx, item in enumerate(content):
         job_id = item.get("id") or item.get("uuid")
@@ -1058,6 +1091,11 @@ async def fetch_smartrecruiters(
         loc_str = ", ".join(filter(None, [city, country_code])) or ("Remote" if is_remote else "Global")
         apply_url = f"https://jobs.smartrecruiters.com/{token}/{job_id}"
         dept = (item.get("department") or {}).get("label")
+        body, result = (
+            await _smartrecruiters_job_description(client, limiter, token, job_id)
+            if in_detail_window(idx, window, len(content), SMARTRECRUITERS_DETAIL_CAP)
+            else (None, None)
+        )
 
         results.append(
             build_normalized_job(
@@ -1069,11 +1107,8 @@ async def fetch_smartrecruiters(
                 title=title,
                 location=loc_str,
                 apply_url=apply_url,
-                description_raw=(
-                    await _smartrecruiters_job_description(client, limiter, token, job_id)
-                    if in_detail_window(idx, window, len(content), SMARTRECRUITERS_DETAIL_CAP)
-                    else None
-                ),
+                description_raw=body,
+                description_fetch_result=result,
                 description_fallback=False,
                 department=dept,
                 employment_type=(item.get("typeOfEmployment") or {}).get("label") if isinstance(item.get("typeOfEmployment"), dict) else None,
@@ -1350,11 +1385,11 @@ async def fetch_workday_cxs(
                 apply_url = f"{base_host}/en-US/{site}{external_path}" if external_path.startswith("/") else f"{base_host}/{site}"
                 loc = item.get("locationsText") or "Global"
                 desc = " ".join(str(b) for b in bullet_fields)
-                body = None
+                body = result = None
                 if external_path and in_detail_window(
                     offset + idx, detail_window, board_total, WORKDAY_DETAIL_CAP
                 ):
-                    body = await _workday_job_description(
+                    body, result = await _workday_job_description(
                         client, limiter, f"{base_host}/wday/cxs/{tenant}/{site}{external_path}"
                     )
 
@@ -1373,6 +1408,7 @@ async def fetch_workday_cxs(
                         # used to store is not a description and passed every 60-character body gate.
                         description_raw=body,
                         description_fallback=False,
+                        description_fetch_result=result,
                         # `postedOn` is a relative age, not a date: Today/Yesterday/N Days Ago convert exactly,
                         # and "Posted 30+ Days Ago" stays null because a floor is not a date (28 Dec 2026).
                         posted_at=_parse_workday_posted_on(item.get("postedOn")),
@@ -1447,8 +1483,9 @@ async def fetch_amazon_jobs(
             loc = item.get("normalized_location") or item.get("location") or item.get("city") or "Seattle, WA, USA"
             country_code = (item.get("country_code") or "").upper()
             desc = f"{item.get('description_short') or ''} {item.get('basic_qualifications') or ''} {item.get('preferred_qualifications') or ''}"
+            result = None
             if in_detail_window(idx, window, len(jobs_list), AMAZON_DETAIL_CAP):
-                full_body = await _amazon_job_description(client, limiter, apply_url)
+                full_body, result = await _amazon_job_description(client, limiter, apply_url)
                 if full_body:
                     desc = full_body
 
@@ -1463,6 +1500,7 @@ async def fetch_amazon_jobs(
                     location=loc,
                     apply_url=apply_url,
                     description_raw=desc,
+                    description_fetch_result=result,
                     department=item.get("job_category"),
                     posted_at=item.get("posted_date"),
                     country_code_hint=country_code if len(country_code) == 2 else None,
@@ -1517,7 +1555,7 @@ async def fetch_microsoft_jobs(
                 explicit_remote = True if "remote" in work_opt else (False if "onsite" in work_opt else None)
                 posted_ts = item.get("postedTs")
                 posted_at = datetime.fromtimestamp(posted_ts, tz=timezone.utc).isoformat() if posted_ts else None
-                desc = await _microsoft_job_description(client, limiter, job_id)
+                desc, result = await _microsoft_job_description(client, limiter, item.get("id") or job_id)
 
                 results.append(
                     build_normalized_job(
@@ -1530,6 +1568,7 @@ async def fetch_microsoft_jobs(
                         location=loc,
                         apply_url=apply_url,
                         description_raw=desc,
+                        description_fetch_result=result,
                         department=item.get("department"),
                         posted_at=posted_at,
                         explicit_remote=explicit_remote,

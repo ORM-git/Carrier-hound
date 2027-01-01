@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, noteDescriptionResult, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import {
   DESCRIPTION_STORE_CHARS,
   cleanText,
@@ -234,9 +234,11 @@ export class SuccessFactorsAdapter implements SourceAdapter {
         const desc = cleanAndTruncateDescription(parseSfDetail(page || ''), DESCRIPTION_STORE_CHARS);
         const descFull = cleanDescriptionForExtraction(parseSfDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
+        noteDescriptionResult(ctx, `${slug}-${j.id}`, { text: desc });
         if (descFull) descriptionFullById.set(j.id, descFull);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+        noteDescriptionResult(ctx, `${slug}-${j.id}`, 'failed');
       }
     }
     logDetailPass(source.name, stats);
