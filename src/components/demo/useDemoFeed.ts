@@ -27,8 +27,8 @@ import { createClient } from "@/lib/supabase/client";
 import { markPostOnboardingDemoSeen } from "@/lib/demo/postOnboardingDemo";
 
 /**
- * `unavailable` is the funnel being dark (the flag off: 404 not_found) - the one failure that sends a guest to the
- * sign-up path. The rest are named so a mismatch can never masquerade as "the demo is off": `empty` is a category with
+ * `unavailable` is the funnel being dark (the flag off: 404 not_found, and nothing else - see isDemoOff) - the one
+ * failure that sends a guest to the sign-up path. The rest are named so a mismatch can never masquerade as "the demo is off": `empty` is a category with
  * no active rows, `rate_limited` is the mint limit, `error` is anything else. The page returns a guest to the category
  * step for those, never to sign-up.
  */
@@ -102,6 +102,43 @@ function readRetryAfter(payload: unknown): number | null {
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * The one answer that means the demo is switched off: a 404 whose body says `not_found` (row 269, 1 Jan 2027).
+ *
+ * The page sends a guest to sign-up on this and on nothing else. A dropped connection, a 5xx, an expired token or a 404
+ * that some other layer wrote used to land here too, so a reader was asked to sign up because of a network blip.
+ */
+function isDemoOff(status: number, payload: unknown): boolean {
+  return status === 404 && asRecord(payload)?.error === "not_found";
+}
+
+/** How long the first load waits before its one automatic retry. Long enough for a dropped connection to come back. */
+export const DEMO_RETRY_DELAY_MS = 800;
+
+/**
+ * One demo request, asked a second time when the first answer was a 5xx or never arrived (row 269, 1 Jan 2027).
+ *
+ * The mint answers 503 `retryable` when it misses its own deadline, and pressing Try again then worked in 747ms - so
+ * the page presses it once itself. Once only: a 4xx is an answer, a 429 must never be retried into, and a second
+ * failure is shown to the reader with the button. Null means the effect was cancelled while it waited.
+ */
+async function fetchDemoWithOneRetry(
+  url: string,
+  init: () => Promise<RequestInit>,
+  cancelled: () => boolean
+): Promise<Response | null> {
+  try {
+    const first = await fetch(url, await init());
+    if (first.status < 500) return first;
+  } catch {
+    // The request never got an answer. The second attempt below decides what the reader sees.
+  }
+  if (cancelled()) return null;
+  await new Promise<void>((resolve) => setTimeout(resolve, DEMO_RETRY_DELAY_MS));
+  if (cancelled()) return null;
+  return fetch(url, await init());
 }
 
 /** The session answers with a token and the ids it names. Both are tolerated under the usual key spellings. */
@@ -292,7 +329,19 @@ export function useDemoFeed(input: {
       setRefused(false);
     };
 
-    const fail = () => setStatusSafe("unavailable");
+    /**
+     * A read that did not come back with rows. Only the demo being off sends a guest to sign-up; everything else stays
+     * on the demo with the line and its Try again.
+     */
+    const failRead = (status: number, payload: unknown) => {
+      if (cancelled) return;
+      // A refused token is refused every time, so Try again has to mint a new one rather than send it again.
+      if (status === 401) sessionRef.current = null;
+      if (isDemoOff(status, payload)) return setStatusSafe("unavailable");
+      if (status === 404 && asRecord(payload)?.error === "no_demo_jobs") return setStatusSafe("empty");
+      return setStatusSafe("error");
+    };
+    const wasCancelled = () => cancelled;
 
     (async () => {
       // The key is the category the session will actually tour, not the one this render happens to carry: an absent
@@ -306,13 +355,14 @@ export function useDemoFeed(input: {
         // takes it. Normalising it here ("engineering" -> "software") is what broke the first click on 14 Dec - the
         // route queried a category no row carries and answered 404. The score side resolves the same id to its sample
         // profile on its own, so nothing needs translating on the way out.
-        const res = await fetch("/api/jobs/demo/session", {
+        const res = await fetchDemoWithOneRetry("/api/jobs/demo/session", async () => ({
           method: "POST",
           headers: { ...(await demoAuthHeaders()), "content-type": "application/json", accept: "application/json" },
           // Owner, 15 Dec: there is no category to send any more. The route picks the ten itself and signs them into
           // the token, so an empty body is the normal request; a category is still sent when an older link names one.
           body: JSON.stringify(idsKey ? { ids: idsKey.split(",") } : category ? { category } : {}),
-        });
+        }), wasCancelled);
+        if (!res) return;
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
           const code = asRecord(payload)?.error;
@@ -328,21 +378,22 @@ export function useDemoFeed(input: {
           // saying "you have a session" is the one thing that can settle this without racing the client's own
           // session read.
           if (res.status === 401) return setStatusSafe("signed_in");
-          if (res.status === 404 && code !== "no_demo_jobs") return setStatusSafe("unavailable");
+          if (isDemoOff(res.status, payload)) return setStatusSafe("unavailable");
           if (code === "no_demo_jobs") return setStatusSafe("empty");
           return setStatusSafe("error");
         }
         const parsed = readDemoSession(await res.json().catch(() => null));
-        if (!parsed) return fail();
+        if (!parsed) return setStatusSafe("error");
         session = { key: sessionKey, ...parsed };
         sessionRef.current = session;
       }
       if (cancelled) return;
 
       if (phase === "tour") {
-        const res = await fetch(`/api/jobs/demo?token=${encodeURIComponent(session.token)}`, {
+        const res = await fetchDemoWithOneRetry(`/api/jobs/demo?token=${encodeURIComponent(session.token)}`, async () => ({
           headers: { ...(await demoAuthHeaders()), accept: "application/json" },
-        });
+        }), wasCancelled);
+        if (!res) return;
         if (res.status === 429) {
           // The budget is spent (see DEMO_USED_SESSION_* in the read route): the guest stays on the demo with the wait.
           const payload = await res.json().catch(() => null);
@@ -350,7 +401,7 @@ export function useDemoFeed(input: {
           setRetryAfterSeconds(readRetryAfter(payload));
           return;
         }
-        if (!res.ok) return fail();
+        if (!res.ok) return failRead(res.status, await res.json().catch(() => null));
         const payload = await res.json().catch(() => null);
         const list = readDemoRows(payload);
         // The first corpus page can be cut by the same read wall as any other: the rows it has are served, and the line
@@ -379,17 +430,19 @@ export function useDemoFeed(input: {
       // post_pricing: exactly one unmasked row, the top of the set the session named.
       const topId = session.ids[0];
       if (!topId) return setStatusSafe("error");
-      const res = await fetch(
+      const res = await fetchDemoWithOneRetry(
         `/api/jobs/demo?token=${encodeURIComponent(session.token)}&id=${encodeURIComponent(topId)}`,
-        { headers: { ...(await demoAuthHeaders()), accept: "application/json" } }
+        async () => ({ headers: { ...(await demoAuthHeaders()), accept: "application/json" } }),
+        wasCancelled
       );
+      if (!res) return;
       if (res.status === 429) {
         const payload = await res.json().catch(() => null);
         setStatusSafe("rate_limited");
         setRetryAfterSeconds(readRetryAfter(payload));
         return;
       }
-      if (!res.ok) return fail();
+      if (!res.ok) return failRead(res.status, await res.json().catch(() => null));
       const payload = await res.json().catch(() => null);
       const single = readDemoRows(payload)[0] ?? null;
       if (!single) return setStatusSafe("error");
@@ -397,7 +450,7 @@ export function useDemoFeed(input: {
       setTopRow(single);
       setRows([]);
       setStatus("ready");
-    })().catch(fail);
+    })().catch(() => setStatusSafe("error"));
 
     return () => {
       cancelled = true;
