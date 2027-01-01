@@ -1,5 +1,9 @@
 -- 20261229g_job_function_tags_many_per_job.sql
 --
+-- NOT APPLIED. Read in production on 1 Jan 2027: job_function_pill_phrases and job_function_words() do not exist there. Do
+-- not write a query that expects either. 20270101n does the part of this file that row 384 needed.
+-- Do not apply this file after it.
+--
 -- One job, several job functions (owner, 29 Dec 2026: "Han uska jese arha he kardo hamara pills").
 --
 -- WHAT IS ALREADY THERE, and is not created again here: public.job_function_tags (20261224f), keyed (job_id, rank),
