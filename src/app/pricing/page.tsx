@@ -16,6 +16,30 @@ import { autoRenewConsentSentence, renewalCopy } from "@/config/renewalCopy";
 import { type AutoRenewPlanCode } from "@/lib/billing/autorenewPlans";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { createClient } from "@/lib/supabase/client";
+
+/**
+ * One read, one retry.
+ *
+ * A 401 here is usually the token race right after signup: the session exists, but the access token this page captured
+ * is a moment too old. The read used to be final until the reader reloaded, and a paying reader was then shown the
+ * first-time-buyer gate - the spin wheel - because a failed check is not evidence that nothing is owned (11
+ * pricing_entitlement_unavailable in 48h, replay 01a2cb83: http_401 26 ms after signup_completed, then four Buy
+ * presses refused with discount_required). Refresh the session first on a 401, then ask once more.
+ */
+async function readOwnedPlanWithRetry(token: string | null): Promise<OwnedPlanState> {
+  const first = await getOwnedPlan(token);
+  if (first.status !== "error") return first;
+  let retryToken = token;
+  if (first.failure === "http_401") {
+    try {
+      const { data } = await createClient().auth.refreshSession();
+      retryToken = data.session?.access_token ?? token;
+    } catch {
+      // No refresh available: the second read still gets its chance with the token we already hold.
+    }
+  }
+  return getOwnedPlan(retryToken);
+}
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
@@ -216,7 +240,11 @@ export default function PricingPage() {
   // shows the list price struck, the marker and the price charged. A spin and a code both arrive as `offer`, and both
   // charge the plan price. The server applies the same gate.
   const gateDone = ownedPlanState?.status === "owned" || (ownedPlanState?.status === "none" && ownedPlanState.paidBefore === true) || (paidAccount !== null && paidAccount === user?.id);
-  const priceUnlocked = Boolean(offer) || gateDone;
+  // A failed plan check is not evidence that this reader is a first-time buyer, so it no longer re-gates them behind
+  // the wheel. While the state is "error" the click goes through and the server's OFFER_REQUIRED refusal opens the
+  // drawer through onGateRefusal, which is the same gate the server applies (main, 1 Jan 2027). The amber reload line
+  // stays: the reader still needs to know the check failed before they pay.
+  const priceUnlocked = Boolean(offer) || gateDone || ownedPlanState?.status === "error";
   const promoRef = useRef<string | null>(null);
   promoRef.current = promoCode;
   const [promoInput, setPromoInput] = useState("");
@@ -331,7 +359,7 @@ export default function PricingPage() {
     };
     let ownedPlanLive = true;
     if (authReady) {
-      void getOwnedPlan(accessToken).then((state) => {
+      void readOwnedPlanWithRetry(accessToken).then((state) => {
         if (!ownedPlanLive) return;
         setOwnedPlanState(state);
         // The failed read is reader-facing - it tells them to reload before they buy - and it was counted nowhere
