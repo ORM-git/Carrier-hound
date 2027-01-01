@@ -265,7 +265,15 @@ describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => 
         expect(text).not.toContain(removed);
       }
       expect(container?.querySelectorAll("[data-plan-card]").length).toBe(3);
-      expect(text.split("Hidden roles you won't find on job boards").length).toBe(4);
+      // The list, once on each of the three cards: only lines the product can back (31 Dec 2026).
+      for (const card of container!.querySelectorAll("[data-plan-card]")) {
+        expect([...card.querySelectorAll("li")].map((li) => li.textContent?.trim())).toEqual([
+          "Jobs from thousands of company careers pages",
+          "Open the original posting and apply there",
+          "Filters for role, location and job type",
+          "Salary data where available",
+        ]);
+      }
     });
 
     it("clicking Buy Monthly calls handleProCheckout with planCode 'monthly'", async () => {

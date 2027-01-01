@@ -43,8 +43,7 @@ export default class RadarErrorBoundary extends React.Component<
         <div className="max-w-xl p-8 rounded-2xl bg-slate-900/80 border border-cyan-500/30">
           <h2 className="text-2xl font-bold text-white mb-2">The 3D radar could not start</h2>
           <p className="text-slate-300 text-sm mb-6">
-            Something went wrong drawing the globe on this device. Every verified role is still in the job
-            feed.
+            Something went wrong drawing the globe on this device. Every role is still in the job feed.
           </p>
           <Link
             href="/jobs"
