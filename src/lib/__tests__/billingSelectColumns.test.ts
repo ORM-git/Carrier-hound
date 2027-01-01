@@ -169,8 +169,11 @@ const SELECTED_TO_FIELD: Record<string, string> = {
 describe("readUserSubscription reads exactly the columns it consumes", () => {
   it("every selected column reaches the returned subscription, and nothing it reads is missing", async () => {
     const { readUserSubscription } = await import("@/lib/billing/subscription");
-    const periodStart = "2026-12-01T00:00:00.000Z";
-    const periodEnd = "2027-01-01T00:00:00.000Z"; // future, so an active row stays active
+    // Relative to the run, not a literal (1 Jan 2027). The literal was a future instant until midnight UTC on
+    // 2027-01-01, at which point the row it describes stopped being active and this test went red on every branch.
+    // A test that asserts "future" against a fixed date is a test with an expiry date; this one computes it.
+    const periodStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(); // a month out, so the row stays active
     const row: Record<string, unknown> = {
       id: "sub-1",
       user_id: "u-1",
