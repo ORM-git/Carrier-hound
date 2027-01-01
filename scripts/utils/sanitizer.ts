@@ -18,23 +18,10 @@ function stripScriptAndStyleBlocks(html: string): string {
     .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
 }
 
-/**
- * Strips HTML tags and unescapes common HTML entities into clean plain text.
- */
-export function stripHtml(input: string | null | undefined): string {
-  if (!input) return '';
-  let text = stripScriptAndStyleBlocks(input);
-
-  // Replace block elements and <br> with newlines
-  text = text.replace(/<(?:br|\/p|\/div|\/li|h[1-6]|\/h[1-6])\s*\/?>/gi, '\n');
-
-  // Strip all other HTML tags
-  text = text.replace(/<[^>]+>/g, ' ');
-
-  // Decode common HTML entities
-  text = text
+/** The entities this module decodes, in one place because the order against the tag pass is the bug (row 351). */
+function decodeEntities(text: string): string {
+  return text
     .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
@@ -42,7 +29,31 @@ export function stripHtml(input: string | null | undefined): string {
     .replace(/&apos;/gi, "'")
     .replace(/&#x2F;/gi, '/')
     .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&amp;/gi, '&');
+}
+
+/**
+ * Strips HTML tags and unescapes common HTML entities into clean plain text.
+ *
+ * Decode first, then strip (row 351, 1 Jan 2027). Greenhouse's API double-escapes its HTML, so a body arrives as
+ * "&lt;p&gt;text&lt;/p&gt;": the tag pass saw no tags in it, and the decode that followed turned the escapes into
+ * literal markup, which was stored as text on six of 24 sampled rows. Decoding first means the tag pass sees the
+ * markup the entity stood for, which is the whole point of stripping it.
+ *
+ * The tag pass then has to be strict about what opens a tag: after the decode, a "&lt;" in prose ("values &lt; 10")
+ * is a real "<", and a loose `<[^>]+>` would eat everything up to the next ">". A tag starts with a letter, "/" or
+ * "!", which that case does not.
+ */
+export function stripHtml(input: string | null | undefined): string {
+  if (!input) return '';
+  let text = stripScriptAndStyleBlocks(decodeEntities(input));
+
+  // Replace block elements and <br> with newlines
+  text = text.replace(/<(?:br|\/p|\/div|\/li|h[1-6]|\/h[1-6])\s*\/?>/gi, '\n');
+
+  // Strip all other HTML tags
+  text = text.replace(/<\/?[a-z!][^>]*>/gi, ' ');
 
   // Normalize consecutive whitespace and carriage returns
   text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
