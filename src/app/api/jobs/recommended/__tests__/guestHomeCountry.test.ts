@@ -56,6 +56,8 @@ const INDIA = many(30, (i) => job(`in-${i}`, 50 + i, { location: "Bengaluru, Ind
 const REMOTE_US = job("remote-us", 2, { location: "Remote - US", country_code: "US", country: "US", remote: true, remote_scope: "remote", remote_eligibility: "country_restricted" });
 // Stored under the remote-anywhere sentinel, but restricted to one country.
 const REMOTE_LOCKED = job("remote-locked", 2, { location: "Remote", country_code: "XX", country: null, remote: true, remote_scope: "remote", remote_eligibility: "country_restricted" });
+// Passes the query, because no country is stored, and is dropped by the eligibility rule, because its text names one.
+const textNamesGermany = (n: number) => many(n, (i) => job(`de-${i}`, 1 + i / 100, { location: "Remote - Germany", country_code: "XX", country: null, remote: true, remote_scope: "remote" }));
 const REMOTE_OPEN = job("remote-open", 2, { location: "Remote", country_code: "XX", country: null, remote: true, remote_scope: "remote" });
 
 let GET: (r: Request) => Promise<Response>;
@@ -118,12 +120,13 @@ describe.each([["with the country rule on", "true"], ["with the country rule off
 });
 
 describe("what the default does not do", () => {
-  it("keeps the response shape: the same fields as a request for every country, and no country reported", async () => {
-    const plain = (await ask()).body;
+  it("adds one field to the answer, the eligibility report, and none when the guest asks for every country", async () => {
+    const { appliedEligibility, ...plain } = (await ask()).body;
     const everywhere = (await ask("&country_code=all")).body;
+    expect(appliedEligibility.countries).toEqual(["India"]);
+    expect(everywhere).not.toHaveProperty("appliedEligibility");
     expect(Object.keys(plain).sort()).toEqual(Object.keys(everywhere).sort());
     expect(Object.keys(plain.jobs[0]).sort()).toEqual(Object.keys(everywhere.jobs[0]).sort());
-    expect(plain).not.toHaveProperty("appliedEligibility");
   });
 
   it.each([
@@ -141,6 +144,45 @@ describe("what the default does not do", () => {
     const { ids } = await ask("", { Authorization: "Bearer t" });
     expect(ids).toHaveLength(20);
     expect(ids.filter((id) => id.startsWith("us-")).length).toBeGreaterThan(15);
+  });
+});
+
+describe("a signed-out request on the default says what the eligibility rule cost it", () => {
+  // No request here carries a token. The pool is 25 rows and a request with no place reads no spare ones.
+  beforeEach(() => {
+    vi.stubEnv("CM_COUNTRY_EQUALITY_ONLY", "true");
+    vi.stubEnv("RECOMMENDED_POOL_ROWS", "25");
+  });
+
+  it("declares the places lost beside filteredOut", async () => {
+    // 20 dropped rows are the newest, so the 25 rows read hold 5 India ones while 25 more India rows wait below.
+    state.jobs = [...textNamesGermany(20), ...INDIA];
+    const { res, body, ids } = await ask();
+    expect(res.status).toBe(200);
+    expect(body.personalized).toBe(false);
+    expect(body.degraded).toBeUndefined();
+    expect(body.appliedEligibility).toEqual({ countries: ["India"], filteredOut: 20, poolShortBy: 20 });
+    expect(ids.filter((id) => id.startsWith("de-"))).toEqual([]);
+  });
+
+  it("leaves poolShortBy out when the read saw every match", async () => {
+    // 20 dropped and 4 kept: 24 rows, under the limit of 25, so nothing is left below the window.
+    state.jobs = [...textNamesGermany(20), ...INDIA.slice(0, 4)];
+    expect((await ask()).body.appliedEligibility).toEqual({ countries: ["India"], filteredOut: 20 });
+  });
+
+  it("leaves poolShortBy out when the rule dropped nothing", async () => {
+    state.jobs = [...INDIA];
+    expect((await ask()).body.appliedEligibility).toEqual({ countries: ["India"], filteredOut: 0 });
+  });
+
+  it("gives the same report and the same jobs as a signed-out request that names India", async () => {
+    state.jobs = [...textNamesGermany(20), ...INDIA];
+    const plain = await ask();
+    const named = await ask("&country_code=IN");
+    expect(named.body.appliedEligibility.poolShortBy).toBe(20);
+    expect(plain.body.appliedEligibility).toEqual(named.body.appliedEligibility);
+    expect(plain.ids).toEqual(named.ids);
   });
 });
 

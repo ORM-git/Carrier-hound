@@ -37,8 +37,9 @@ export function resolveFeedCountry(
  * in one country (read live, 1 Jan: the first eight were all US).
  *
  * This is the product's home market, not a guess about the visitor: nothing about the request (its IP, its language)
- * is read, and the answer does not report a country it applied. "" means the request said where, so the default stands
- * aside. A country of "all" or "any" is saying where: every country.
+ * is read. The answer says it was applied, and what it cost, in `appliedEligibility`, as it does for a named country.
+ * "" means the request said where, so the default stands aside. A country of "all" or "any" is saying where: every
+ * country.
  */
 export function guestFeedCountry(params: { get(name: string): string | null }): string {
   const sent = (name: string) => (params.get(name) || "").trim();
