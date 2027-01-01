@@ -75,7 +75,7 @@ import { capJobsPerCompany, capJobsPerCompanyPage, capPageHolding, buildCompanyG
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesEligibilityArms, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
-import { mergePoolArms } from "@/lib/jobs/poolArms";
+import { mergePoolArms, poolPlacesLost } from "@/lib/jobs/poolArms";
 import { schedulePoolFallback } from "@/lib/jobs/schedulePoolFallback";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
@@ -1765,11 +1765,11 @@ async function getHandler(
     // location; this OR carries `remote_eligibility.eq.worldwide`, which no index serves, so the planner cannot use
     // that index for the whole predicate and walks the table instead.
     //
-    // Omitting it cannot change a single row the reader is served: the predicate never drops a row isJobEligible
-    // admits (proven row for row over 550 real rows in eligibilityPredicate.test.ts), and applyEligibilityFilter runs
-    // on the pool rows afterwards either way - it is the authority, this is only a prefilter. What the omission does
-    // cost is rows per read: the query now returns rows the JS filter will drop, so the caller asks for a wider
-    // window to keep the page full (overfetchRows). locationEligibilityOmission.test.ts pins both halves.
+    // Omitting it never serves an ineligible row: the predicate never drops a row isJobEligible admits (proven row for
+    // row over 550 real rows in eligibilityPredicate.test.ts), and applyEligibilityFilter runs on the pool rows
+    // afterwards either way - it is the authority, this is only a prefilter. It does cost places in the pool: the read
+    // stops at a row count, so each ineligible row it returns keeps an eligible one out. The caller asks for a wider
+    // window (overfetchRows), and when that is not enough the answer says so (appliedEligibility.poolShortBy).
     // The codes arm of the split country read carries no prefilter: on that subset the OR is a tautology (see the
     // country-arm branch above), so asking for it would only re-add the unindexable disjunction to a read that does
     // not need it.
@@ -2786,6 +2786,11 @@ async function getHandler(
       eligibilityCodeCount: eligibilityCodes.length,
     });
     const eligibilityOverfetch = eligibilityOmitted ? ELIGIBILITY_OVERFETCH_ROWS : 0;
+    // How many raw rows the strict pool read asks for. Every cut of those rows uses this one number: a cut at
+    // `poolRowCount` threw the overfetch away BEFORE the JS authority ran, so the rows it paid for never stood in for
+    // the ineligible ones (1 Jan 2027, live on ded65e382: location=Remote in India, 260 ineligible rows in a pool of at
+    // most 500).
+    const poolReadRows = poolRowCount + eligibilityOverfetch;
     const startStrictPool = (withDescription = false) => {
       if (!strictPoolArms) {
         const soloStart = Date.now();
@@ -2868,20 +2873,20 @@ async function getHandler(
       const bothArms = countryPromise.then(async (countryRes: any) => {
         const countryRows: any[] = countryRes?.data || [];
         if (countryRes?.error) return { data: null, error: countryRes.error };
-        if (countryRows.length >= poolRowCount) {
+        if (countryRows.length >= poolReadRows) {
           const oldest = countryRows[countryRows.length - 1];
           const boundedStart = Date.now();
           const boundedRes: any = await readArm("remote", oldest?.posted_at ?? undefined);
           serverTiming.push(`remoteArmBounded;dur=${Date.now() - strictStart};desc="after=${oldest?.posted_at ?? "null"}"`);
           if (boundedRes?.error) return { data: null, error: boundedRes.error };
           void boundedStart;
-          return { data: mergePoolArms([countryRows, boundedRes?.data || []], poolRowCount), error: null };
+          return { data: mergePoolArms([countryRows, boundedRes?.data || []], poolReadRows), error: null };
         }
         // A country arm that does not fill the pool is a thin market: the unbounded remote read is the only way to know
         // whether it has rows at all, and bounding it would silently truncate exactly where a reader notices missing rows.
         const remoteRes: any = await remotePromise;
         if (remoteRes?.error) return { data: null, error: remoteRes.error };
-        return { data: mergePoolArms([countryRows, remoteRes?.data || []], poolRowCount), error: null };
+        return { data: mergePoolArms([countryRows, remoteRes?.data || []], poolReadRows), error: null };
       });
 
       // 22 Dec, live: the response waited for the SLOWER arm, so a paying reader got a 503 with zero rows on New York and San
@@ -2899,7 +2904,7 @@ async function getHandler(
         // mergePoolArms takes ARMS (row[][]) and the hedge hands back one arm's flat rows, so it goes in as a single arm.
         // 22 Dec: passing the flat list made it iterate a row object and throw "(arm || []) is not iterable", which
         // rejected the race and turned the hedge - the fix for a slow pool - into a 500.
-        merge: (rows) => mergePoolArms([rows], poolRowCount),
+        merge: (rows) => mergePoolArms([rows], poolReadRows),
         delayMs: armHedgeMs,
         onHedge: (rows, arm) => serverTiming.push(`armshedge;dur=${Date.now() - strictStart};desc="arm=${arm === 0 ? "country" : "remote"},rows=${rows}"`),
       });
@@ -3074,7 +3079,9 @@ async function getHandler(
       // paid-only rule exists to keep masked, and the rows look ordinary.
       return feedPoolCacheName({
         targetTable,
-        poolRowCount,
+        // The rows this read asks for, overfetch included. The overfetch follows the page size and `pageSize` is not in
+        // the signature, so without it a one-card request could leave a smaller pool for a 25-card reader.
+        poolRowCount: poolReadRows,
         paramsSignature,
         answersHash: fnv1aHex(JSON.stringify(answers)),
         countryEqualityFlag: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? "",
@@ -3668,8 +3675,20 @@ async function getHandler(
         });
       }
     }
+    // The loss, said in the answer instead of left silent (1 Jan 2027). A full read whose ineligible rows left fewer than
+    // `poolRowCount` behind is a pool some eligible rows were pushed out of: they sit below the window, so they were not
+    // ranked with the rest. Not for a page-sized read or a cached id list, whose rows are a page and not a pool.
+    const poolShortBy = dbPaging || cachedIds ? 0 : poolPlacesLost({
+      rowsRead: rawPoolRows?.length ?? 0,
+      readLimit: poolReadRows,
+      kept: eligibility.eligibleJobs.length,
+      ineligible: eligibility.filteredOut,
+      poolSize: poolRowCount,
+    });
     // The guest default is not the visitor's eligibility, so it is not reported as theirs.
-    const appliedEligibility = guestCountry ? null : eligibility.appliedEligibility;
+    const appliedEligibility = guestCountry ? null : eligibility.appliedEligibility && poolShortBy > 0
+      ? { ...eligibility.appliedEligibility, poolShortBy }
+      : eligibility.appliedEligibility;
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
     // two rows and the refill filled the page with twenty-five the reader could not take (the 50% cards).

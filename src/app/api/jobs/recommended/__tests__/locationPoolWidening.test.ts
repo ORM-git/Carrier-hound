@@ -108,7 +108,7 @@ function makeClient(tables: Record<string, any[]>) {
   };
 }
 
-async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jobRow(i + 1)), opts: { fullTiming?: boolean } = {}) {
+async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jobRow(i + 1)), opts: { fullTiming?: boolean; pageSize?: number } = {}) {
   ranges = [];
   (globalThis as any).__mockSupabaseClient = makeClient({
     jobs,
@@ -120,7 +120,7 @@ async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jo
     subscriptions: [],
   });
   const { GET } = await import("@/app/api/jobs/recommended/route");
-  const res = await GET(new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=${PAGE_SIZE}&${query}`, {
+  const res = await GET(new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=${opts.pageSize ?? PAGE_SIZE}&${query}`, {
     headers: {
       Authorization: "Bearer test-token",
       // The per-phase marks are opt-in behind this header AND a confirmed identity (route.ts: `marks.requested`,
@@ -210,4 +210,71 @@ describe("the widened window under a location filter", () => {
   // query agree row for row here - but "the authority still decides" is not demonstrable at the route with a row this
   // shape can produce. Pinning it needs a shape where the two genuinely disagree (a reader whose saved set is wider
   // than their eligibility, or a worldwide row the country clause excludes).
+});
+
+describe("eligible rows that ineligible rows pushed out of the pool (1 Jan 2027)", () => {
+  // Two arms, a pool of 25 and the location overfetch of 100: the read asks for 125 raw rows. The ineligible rows are the
+  // shape the live read returns: remote, no country of their own, restricted to one. They are the newest, so they fill
+  // the window first.
+  const at = (i: number) => new Date(Date.UTC(2026, 11, 31) - i * 60_000).toISOString();
+  const remoteRow = (i: number, restricted: boolean) => jobRow(i, {
+    location: "Remote", remote: true, is_remote: true, remote_scope: "remote", country_code: "XX", country: null,
+    remote_eligibility: restricted ? "country_restricted" : "unknown", posted_at: at(i), created_at: at(i),
+  });
+  const corpus = (ineligible: number, eligible: number) =>
+    Array.from({ length: ineligible + eligible }, (_, i) => remoteRow(i + 1, i < ineligible));
+  const read = async (jobs: any[], pageSize = PAGE_SIZE) => {
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    process.env.RECOMMENDED_POOL_ROWS = "25";
+    try {
+      const { body, timing } = await run("country_code=US&location=Remote", jobs, { fullTiming: true, pageSize });
+      expect(timing).toContain("countryArmStart"); // the two-arm read, which is the one production takes
+      expect(body.degraded).toBeUndefined();
+      return body;
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+      delete process.env.RECOMMENDED_POOL_ROWS;
+    }
+  };
+
+  it("the overfetched rows reach the eligibility rule instead of being cut before it", { timeout: 20000 }, async () => {
+    // 80 ineligible, then 60 eligible. The 125 rows read hold 45 eligible ones, more than the pool of 25 needs.
+    const body = await read(corpus(80, 60));
+    expect(body.appliedEligibility.filteredOut).toBe(80);
+    expect(body.appliedEligibility).not.toHaveProperty("poolShortBy");
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect(body.jobs.every((j: any) => Number(String(j.id).replace("job-", "")) > 80)).toBe(true);
+  });
+
+  it("a loss the overfetch cannot cover is declared in the answer", { timeout: 20000 }, async () => {
+    // 120 ineligible, then 60 eligible: the 125 rows read hold 5 eligible ones, so the pool of 25 is 20 short.
+    const body = await read(corpus(120, 60));
+    expect(body.appliedEligibility).toMatchObject({ filteredOut: 120, poolShortBy: 20 });
+  });
+
+  it("a read that saw every match declares nothing, however many rows were ineligible", { timeout: 20000 }, async () => {
+    const body = await read(corpus(100, 10));
+    expect(body.appliedEligibility.filteredOut).toBe(100);
+    expect(body.appliedEligibility).not.toHaveProperty("poolShortBy");
+  });
+
+  it("a one-card request does not leave its smaller pool for a 25-card reader", { timeout: 20000 }, async () => {
+    // The overfetch is four pages, so a one-card request reads 29 rows here and a 25-card request reads 125.
+    const store = new Map<string, string>();
+    const before = (globalThis as any).caches;
+    (globalThis as any).caches = {
+      default: {
+        match: async (req: Request) => (store.has(req.url) ? new Response(store.get(req.url)) : undefined),
+        put: async (req: Request, res: Response) => { store.set(req.url, await res.text()); },
+      },
+    };
+    try {
+      await read(corpus(120, 60), 1);
+      expect([...store.keys()].some((url) => decodeURIComponent(url).includes("feedpool"))).toBe(true);
+      const body = await read(corpus(120, 60));
+      expect(body.appliedEligibility).toMatchObject({ filteredOut: 120, poolShortBy: 20 });
+    } finally {
+      (globalThis as any).caches = before;
+    }
+  });
 });
