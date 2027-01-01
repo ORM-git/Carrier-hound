@@ -35,7 +35,7 @@ const FREE: Plan = { isPro: false, isDefinitive: true };
 const NO_ANSWER: Plan = { isPro: false, isDefinitive: false };
 
 const guestAnswer = () => ({
-  ...page([1, 2].map((i) => fixtureJob(i, { company: "Verified Employer", comp_masked: true, matchScore: null, scoreBasis: "not-computed" } as any)), false, 2),
+  ...page([1, 2].map((i) => fixtureJob(i, { company: "Company hidden", comp_masked: true, matchScore: null, scoreBasis: "not-computed" } as any)), false, 2),
   isPro: false,
 });
 const proAnswer = () => ({

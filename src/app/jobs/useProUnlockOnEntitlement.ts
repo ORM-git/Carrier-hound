@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { unlockProJobDetails, type LiveJob } from "@/lib/jobs/service";
+import { isMaskedCompany } from "@/lib/jobs/radarCompanies";
 
 /**
  * Row 38: a cold signed-in load leaves before billing answers, and the feed's queryKey deliberately excludes isPro,
@@ -37,7 +38,7 @@ export function useProUnlockOnEntitlement(opts: {
     if (!isPro || !userId) return;
     if (doneRef.current || failedRef.current) return;
     if (!rows.length) return;
-    const masked = rows.some((j) => j.company === "Verified Employer" || (!j.logoUrl && !j.logo_url));
+    const masked = rows.some((j) => isMaskedCompany(j.company) || (!j.logoUrl && !j.logo_url));
     if (!masked) {
       doneRef.current = true;
       return;

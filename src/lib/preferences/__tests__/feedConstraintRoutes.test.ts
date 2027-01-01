@@ -279,8 +279,8 @@ describe.each([
     // to pin that gap on purpose; it is inverted here rather than worked around.
     const open = body.jobs.filter((j: any) => j.comp_masked === false);
     expect(open.length, "the first five open cards on page 1").toBe(Math.min(5, body.jobs.length));
-    for (const j of open) expect(j.company).not.toBe("Verified Employer");
-    for (const j of body.jobs.filter((j: any) => j.comp_masked !== false)) expect(j.company).toBe("Verified Employer");
+    for (const j of open) expect(j.company).not.toBe("Company hidden");
+    for (const j of body.jobs.filter((j: any) => j.comp_masked !== false)) expect(j.company).toBe("Company hidden");
   });
 });
 

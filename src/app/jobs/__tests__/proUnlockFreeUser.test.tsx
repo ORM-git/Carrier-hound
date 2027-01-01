@@ -12,7 +12,7 @@ function maskedRow(id = UUID) {
   return {
     id,
     title: "Backend Engineer",
-    company: "Verified Employer",
+    company: "Company hidden",
     logoUrl: null,
     logo_url: null,
     salary: "",
@@ -60,7 +60,7 @@ describe("the Pro unlock effect", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(onUnlocked).not.toHaveBeenCalled();
     expect(onFailure).not.toHaveBeenCalled();
-    expect(rows[0].company).toBe("Verified Employer");
+    expect(rows[0].company).toBe("Company hidden");
   });
 
   it("posts once when the entitlement lands, and not again on a re-render", async () => {
@@ -127,14 +127,14 @@ describe("the Pro unlock effect", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onFailure).toHaveBeenCalledTimes(1);
     expect(onUnlocked).not.toHaveBeenCalled();
-    expect(rows[0].company).toBe("Verified Employer");
+    expect(rows[0].company).toBe("Company hidden");
     // The row keeps proUnlockError: it is the lock signal the Similar rail reads, so a failed unlock must not make a
     // masked row disappear from the rail. The dead-end Retry is prevented by withdrawing the button, not by clearing this.
     expect(rows[0].proUnlockError?.status).toBe(500);
   });
 
   it("does not report an unlock when the POST changed nothing", async () => {
-    stubFetch(200, { jobs: [{ id: UUID, company: "Verified Employer" }] });
+    stubFetch(200, { jobs: [{ id: UUID, company: "Company hidden" }] });
     const rows = [maskedRow()];
     const onUnlocked = vi.fn();
 

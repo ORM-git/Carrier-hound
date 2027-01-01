@@ -696,7 +696,7 @@ describe("the filters step, when filters are locked", () => {
   });
 });
 
-// Live, 20 Dec 2026: a guest's demo screen showed 3 open cards and 30 masked ones reading "Verified Employer" with
+// Live, 20 Dec 2026: a guest's demo screen showed 3 open cards and 30 masked ones reading "Company hidden" with
 // dots, while steps 3 and 4 promised that every card names the company and carries location, work model, level,
 // experience and salary. The tour is the part that was wrong, because a guest's cards are masked by design.
 describe("steps 3 and 4, when the feed masks cards", () => {

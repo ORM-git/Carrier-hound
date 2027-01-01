@@ -56,7 +56,7 @@ describe("Pro page hydration", () => {
   });
 
   // Owner, 11 Dec review: tail rows are appended to the page but are not in the ranked pool, so they were neither kept
-  // nor merged - a tail row that survived would render "Untitled Position" over "Verified Employer".
+  // nor merged - a tail row that survived would render "Untitled Position" over "Company hidden".
   it("keeps tail rows on the page and merges their card columns", async () => {
     const pageRows = [...ranked.slice(0, 25).map((r) => ({ ...r, title: `Job ${r.id}`, company: "Co" }))];
     const tailRows = ["t1", "t2", "t3"].map((id) => ({ id, title: `Tail ${id}`, company: "Tail Co", leanBase: true }));

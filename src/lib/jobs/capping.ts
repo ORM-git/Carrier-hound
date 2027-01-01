@@ -1,4 +1,5 @@
 import { emptyEnv } from "@/lib/api/envCheck";
+import { isMaskedCompany } from "./radarCompanies";
 
 /**
  * Caps jobs per company (maxPerCompany in any visible topWindow).
@@ -38,7 +39,7 @@ export function capJobsPerCompany<
     if (
       !compKey &&
       rawCompanyName &&
-      rawCompanyName.toLowerCase() !== "verified employer" &&
+      !isMaskedCompany(rawCompanyName) &&
       rawCompanyName.toLowerCase() !== "confidential employer"
     ) {
       compKey = rawCompanyName.toLowerCase();
@@ -85,7 +86,7 @@ export function companyCapKey(job: {
   const rawCompanyName = (job.company || "").trim();
   if (
     rawCompanyName &&
-    rawCompanyName.toLowerCase() !== "verified employer" &&
+    !isMaskedCompany(rawCompanyName) &&
     rawCompanyName.toLowerCase() !== "confidential employer"
   ) {
     return rawCompanyName.toLowerCase();

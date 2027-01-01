@@ -34,7 +34,7 @@ const ROWS = Array.from({ length: 8 }, (_, i) =>
   fixtureJob(200 + i, {
     id: `wrap-${i}`,
     title: "Senior Principal Application Design and Integration Engineer, Platform Reliability",
-    company: "Verified Employer",
+    company: "Company hidden",
     category: "engineering",
   } as any)
 );

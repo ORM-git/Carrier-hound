@@ -21,7 +21,7 @@ The script only sends plain GETs to `https://careermonke.com` (8 requests, hard 
 
 | # | GET | Check | PASS when |
 |---|---|---|---|
-| A1 | `/api/jobs/search?page=1&pageSize=20` and `page=2` | row 47 identity | `company` = "Verified Employer"; `companyId`/`company_id` absent or null; `companyGroupId` absent, null or 12 lowercase hex characters |
+| A1 | `/api/jobs/search?page=1&pageSize=20` and `page=2` | row 47 identity | `company` is a mask label - "Company hidden", or the view's legacy "Verified Employer", and the check script accepts either; `companyId`/`company_id` absent or null; `companyGroupId` absent, null or 12 lowercase hex characters |
 | A2 | same | row 47 apply URL and paid text | `applyUrl`, `apply_url` and `description` blank; `skills` empty |
 | A3 | same | rows 9/11 guest salary | `salary` ""; `salary_display`, `salary_original`, `salary_min` and `salary_max` null or absent |
 | A4 | same | row 44 guest logo | `logoUrl`, `logo_url`, `companyLogoUrl` and `companyDomain` null or absent (guests get no logo source at all) |
@@ -32,7 +32,7 @@ The script only sends plain GETs to `https://careermonke.com` (8 requests, hard 
 | A9 | `/api/jobs/recommended?pageSize=10` | A1 to A6 on the guest feed | same. SKIPPED if the route returns no jobs. |
 | A10 | `/api/jobs/pro?id=<id>` | Pro gate | status 401 |
 | A11 | `/api/stats` | public stats | keys only from `jobsToday`, `updatedAt` and `newToday` (the last is #1148's count, present only with its flag on) |
-| A12 | `/api/radar` | row 47 radar | every `topCompanies` list is empty, or holds only "Verified Employer" |
+| A12 | `/api/radar` | row 47 radar | every `topCompanies` list is empty, or holds only a mask label ("Company hidden", or the view's legacy "Verified Employer") |
 | A13 | `/jobs` | page HTML | no `"applyUrl":"http…` and no non-empty `"companyDomain"` in the served HTML |
 
 Expected now, and on every deploy: 24 PASS, 0 FAIL, 5 SKIPPED.
@@ -45,7 +45,7 @@ Each manual step prints as `SKIPPED` in the script. Use your own Free and Pro ac
 
 | # | Account | Steps | Expected |
 |---|---|---|---|
-| M1 | Free | Open `/jobs`. In devtools, find the Network request `/api/jobs/search?...`, open its Response, and look at 20 jobs. | A job with a salary shows it in `salary`; a job without one has `salary: ""`. `company` is "Verified Employer"; `applyUrl` is "". |
+| M1 | Free | Open `/jobs`. In devtools, find the Network request `/api/jobs/search?...`, open its Response, and look at 20 jobs. | A job with a salary shows it in `salary`; a job without one has `salary: ""`. `company` is a mask label ("Company hidden"; the view's legacy "Verified Employer" is a mask too); `applyUrl` is "". |
 | M2 | Free | Open a job that has no salary. | The salary row reads **Not disclosed**. |
 | M3 | Pro | Repeat M1. | Real `company` and `companyId`; no `companyGroupId`; `applyUrl` filled. This is the positive control. |
 | M4 | Pro | On `/jobs` (main feed, not Saved, Liked, Applied or Hidden), scroll 3 pages, then open a job and look at its Similar rail. | Every listed card shows an employer logo. No card shows a blank or initials-only logo for an employer with no logo source. (`logoDisplayPolicy.ts`: no source, or an image that failed to load, means the job is not listed.) Saved, Liked, Applied and Hidden still list everything. |

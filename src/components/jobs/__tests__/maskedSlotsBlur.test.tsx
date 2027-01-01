@@ -14,6 +14,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, render, screen} from '@testing-library/react';
 import type {LiveJob} from '@/lib/jobs/service';
 import JobCardContent from '@/components/jobs/JobCardContent';
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
 vi.mock('@/components/CookieNotice', () => ({useCookieNoticeHeight: () => 0}));
 vi.mock('@/components/CompanyLogo', () => ({default: () => null}));
@@ -24,7 +25,7 @@ vi.mock('@/components/jobs/JobAiToolsPanel', () => ({default: () => null}));
 const poolRow = {
   id: 'cm1',
   title: 'Stellvertretende Filialeitung - gerne Quereinsteiger (m/w/d)',
-  company: 'Verified Employer',
+  company: MASKED_COMPANY_PLACEHOLDER,
   location: 'Remote (Worldwide)',
   remote: true,
   remoteScope: 'remote',

@@ -132,13 +132,10 @@ async function runPlanPickerSuite() {
   }
   assert.strictEqual((serverHtml.match(/data-plan-card=/g) || []).length, 3, "Exactly 3 plan cards");
 
-  // Job-listing bullets only (7 per card, from the owner's 5 Dec pricing HTML; SSR escapes ' as &#x27;)
+  // The four lines a reader can see happen on the site (row 191), once on each card.
   for (const bullet of [
-    "Hidden roles you won&#x27;t find on job boards",
-    "Fewer applicants per role, so you stand out",
-    "Better odds of hearing back for interviews",
-    "Send your application straight to the people hiring",
-    "Listings link to the employer&#x27;s own posting",
+    "Jobs from thousands of company careers pages",
+    "Open the original posting and apply there",
     "Filters for role, location and job type",
     "Salary data where available",
   ]) {

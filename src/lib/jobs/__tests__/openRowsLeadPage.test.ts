@@ -19,7 +19,7 @@ const { cardKey, listedCardRows } = await import("@/lib/jobs/openingsByCard");
 const row = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
   title: `Job ${id}`,
-  company: "Verified Employer",
+  company: "Company hidden",
   location: "",
   salary: "",
   description: "",
@@ -74,8 +74,8 @@ describe("the server's five lead the page", () => {
     // Keeper, 19 Dec: the synthetic card carried company/title/location/salary but no companyGroupId, so cardKey
     // bucketed it by the company NAME while the page's rows for the same employer bucket by the group id - the same
     // employer and role printed twice, the opened card at the head and a masked twin in place.
-    const pageRow = row("p1", { title: "Backend Engineer", company: "Verified Employer", companyGroupId: "grp-acme" });
-    const jobs = [pageRow, row("p2", { title: "Other Role", company: "Verified Employer", companyGroupId: "grp-other" })];
+    const pageRow = row("p1", { title: "Backend Engineer", company: "Company hidden", companyGroupId: "grp-acme" });
+    const jobs = [pageRow, row("p2", { title: "Other Role", company: "Company hidden", companyGroupId: "grp-other" })];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({

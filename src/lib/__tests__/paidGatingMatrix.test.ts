@@ -10,7 +10,7 @@
  * Method: every gated column carries a unique SENTINEL value (incl. the companies(name) join), and every
  * non-Pro response body is deep-scanned for those sentinels, so a leak under ANY field name fails.
  * Synthetic fixtures + in-memory Supabase fake only: no DB, no network, no production data.
- * The fake `jobs_public` table mirrors the real view (supabase/schema.generated.sql: gated columns are
+ * The fake `jobs_public` table mirrors the real view's SHAPE (supabase/schema.generated.sql: gated columns are
  * masked constants there), `jobs` holds full rows.
  *
  * SURFACE INVENTORY (add every new route that returns job or score data here and to SURFACES below):
@@ -146,7 +146,9 @@ const VIEW_COLUMNS = ["id", "title", "location", "remote", "remote_scope", "remo
   "status", "is_active", "role_category", "top_keywords", "is_remote"];
 const viewRow = (r: Record<string, any>) => ({
   ...Object.fromEntries(VIEW_COLUMNS.map((c) => [c, r[c]])),
-  company: "Verified Employer", salary_text: null, description: null, apply_url: null, skills: [],
+  // The view itself still substitutes its own literal for a masked company (main's call, 1 Jan 2027: the view is
+  // not part of this change). What a reader sees is the route's label, so the fake carries that.
+  company: "Company hidden", salary_text: null, description: null, apply_url: null, skills: [],
 });
 
 const sub = (user_id: string) => ({
@@ -224,7 +226,7 @@ const expectProUnlocked = (surface: string, body: unknown) => {
 const FORMATTED_FIXTURE_SALARY = /987,?654/;
 /** Masked-list field contract for guests (and any anonymous-equivalent response). */
 const expectMaskedJob = (job: any) => {
-  expect(job.company).toBe("Verified Employer");
+  expect(job.company).toBe("Company hidden");
   expect(job.salary || "").toBe("");
   expect(job.applyUrl || "").toBe("");
   expect(job.description || "").toBe("");
@@ -233,7 +235,7 @@ const expectMaskedJob = (job: any) => {
 };
 /** Signed-in Free contract (owner, 24 Nov): salary visible; company/applyUrl/description/skills stay masked. */
 const expectFreeJob = (job: any) => {
-  expect(job.company).toBe("Verified Employer");
+  expect(job.company).toBe("Company hidden");
   expect(job.applyUrl || "").toBe("");
   expect(job.description || "").toBe("");
   expect(job.skills || []).toEqual([]);
@@ -317,7 +319,7 @@ describe("S1 GET /api/jobs/search (list)", () => {
     // ships no company_id, so the body cannot say which role a row belongs to.
     expect(open.length, "one open row per role, five at most, on page 1").toBe(Math.min(5, SEEDED_ROLES.size));
     expect(body.jobs.filter((j: any) => j.id === ID3).every((j: any) => j.comp_masked !== false), "the duplicate role stays masked").toBe(true);
-    for (const j of open) expect(j.company).not.toBe("Verified Employer");
+    for (const j of open) expect(j.company).not.toBe("Company hidden");
     const masked = body.jobs.filter((j: any) => j.comp_masked !== false);
     masked.forEach(expectFreeJob);
     expectNoLeak("S1 free, every row but the open cards", { ...body, jobs: masked });
@@ -381,7 +383,7 @@ describe("S3 GET /api/jobs/recommended", () => {
     // Same rule on the recommended path: five open ROLES, and a duplicate of an open role is not opened again.
     expect(open.length, "one open card per role, five at most, on page 1").toBe(Math.min(5, SEEDED_ROLES.size));
     expect(body.jobs.filter((j: any) => j.id === ID3).every((j: any) => j.comp_masked !== false), "the duplicate role stays masked").toBe(true);
-    for (const j of open) expect(j.company).not.toBe("Verified Employer");
+    for (const j of open) expect(j.company).not.toBe("Company hidden");
     const masked = body.jobs.filter((j: any) => j.comp_masked !== false);
     expect(masked.length).toBe(body.jobs.length - open.length);
     masked.forEach(expectFreeJob);

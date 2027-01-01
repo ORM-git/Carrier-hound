@@ -1936,7 +1936,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const openRowsHere = body.jobs.filter((j: any) => j.comp_masked === false);
         expect(openRowsHere).toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
         for (const job of body.jobs.filter((j: any) => j.comp_masked !== false)) {
-          expect(job.company).toBe("Verified Employer");
+          expect(job.company).toBe("Company hidden");
           expect(job.applyUrl).toBe("");
         }
       } finally {
@@ -2703,7 +2703,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     }, 25000);
 
     it("a Pro request that hits the deadline is never served the masked shape", async () => {
-      // Owner, 14 Dec: measured live, a Pro reader whose request hit this deadline was served "Verified Employer"
+      // Owner, 14 Dec: measured live, a Pro reader whose request hit this deadline was served "Company hidden"
       // cards with no apply link, and the page then dropped the rows it could not prove matched. The deadline answer
       // knows what this request already resolved about the reader, so a resolved Pro reader gets the Pro columns.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
@@ -2719,7 +2719,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.entitlementUnknown).toBeUndefined();
         expect(body.jobs.length).toBeGreaterThan(0);
         for (const job of body.jobs) {
-          expect(job.company).not.toBe("Verified Employer");
+          expect(job.company).not.toBe("Company hidden");
         }
       } finally {
         restore();
@@ -3510,7 +3510,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
         for (const job of body.jobs) {
           if (job.comp_masked === false) continue;
-          expect(job.company).toBe("Verified Employer");
+          expect(job.company).toBe("Company hidden");
           expect(job.company_id).toBeUndefined();
           expect(job.companyId).toBeUndefined();
           expect(typeof job.companyGroupId).toBe("string");
@@ -3536,9 +3536,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       )).json();
       const openWithout = withoutMarker.jobs.filter((job: any) => job.comp_masked === false);
       expect(openWithout).toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, withoutMarker.jobs.length));
-      expect(openWithout[0].company).not.toBe("Verified Employer");
+      expect(openWithout[0].company).not.toBe("Company hidden");
       for (const job of withoutMarker.jobs.filter((j: any) => j.comp_masked !== false)) {
-        expect(job.company).toBe("Verified Employer");
+        expect(job.company).toBe("Company hidden");
       }
 
       // A parameter that claims the state changes nothing: still the same five open rows, and no more.
@@ -3563,7 +3563,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const page11 = await (await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=11&pageSize=25", "tok-free-with-answers")
         )).json();
-        for (const job of page11.jobs) expect(job.company).toBe("Verified Employer");
+        for (const job of page11.jobs) expect(job.company).toBe("Company hidden");
       } finally {
         delete testUser.user_metadata.post_onboarding_demo_at;
       }
@@ -3675,7 +3675,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const locked = body.jobs.filter((job: any) => job.comp_masked !== false);
         expect(locked.length).toBeGreaterThan(0);
         for (const job of locked) {
-          expect(job.company).toBe("Verified Employer");
+          expect(job.company).toBe("Company hidden");
           expect(job.companyId).toBeUndefined();
           expect(job.logoUrl).toBeNull();
           expect(job.companyLogoUrl).toBeUndefined();
@@ -3724,7 +3724,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.jobs.length).toBe(25);
 
         for (const job of body.jobs) {
-          expect(job.company).not.toBe("Verified Employer");
+          expect(job.company).not.toBe("Company hidden");
           expect(job.companyId).toBeTruthy();
           expect(typeof job.applyUrl).toBe("string");
           expect(job.applyUrl.length).toBeGreaterThan(0);
@@ -3795,8 +3795,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // withheld salary and apply URL.
       // Owner, 16 Dec: card one is the open card for a Free reader; the masked contract now starts at card two.
       expect(res.jobs[0].comp_masked).toBe(false);
-      expect(res.jobs[0].company).not.toBe("Verified Employer");
-      expect(res.jobs[1].company).toBe("Verified Employer");
+      expect(res.jobs[0].company).not.toBe("Company hidden");
+      expect(res.jobs[1].company).toBe("Company hidden");
       expect(res.jobs[1].applyUrl).toBe("");
 
       delete process.env.LOCK_LOCATION_SALARY_ENABLED;
@@ -3812,7 +3812,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       });
 
       expect(resPage11.jobs.length).toBe(25);
-      expect(resPage11.jobs[0].company).toBe("Verified Employer");
+      expect(resPage11.jobs[0].company).toBe("Company hidden");
       expect(resPage11.jobs[0].id).not.toBe(res.jobs[0].id);
     });
 
@@ -3847,7 +3847,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(res.jobs[0].title).toContain("Frontend");
 
       // Negative assertions: hard filters executed by mock strictly drop non-matching jobs
-      expect(res.jobs.every((j) => j.company === "Frontend Masters Inc" || j.company === "Verified Employer")).toBe(true);
+      expect(res.jobs.every((j) => j.company === "Frontend Masters Inc" || j.company === "Company hidden")).toBe(true);
       expect(res.jobs.some((j) => j.company === "Apex Sales Group")).toBe(false);
       expect(res.jobs.some((j) => j.category === "sales")).toBe(false);
       expect(res.jobs.every((j) => j.remote === true)).toBe(true);
@@ -4586,7 +4586,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
       if (j.comp_masked === false) continue;
       // Server-side masking for Free: no company, apply link, description or skills.
       // Salary stays visible to signed-in users (owner, 24 Nov); every fixture here is salary-bearing.
-      expect(j.company).toBe("Verified Employer");
+      expect(j.company).toBe("Company hidden");
       expect(j.applyUrl).toBe("");
       expect(j.salary, `row ${j.id} must carry its salary`).not.toBe("");
       expect(j.description).toBe("");
@@ -4663,7 +4663,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     for (const j of Object.values(EXCLUDED)) expect(got.has(j.id), `leaked ${j.id}`).toBe(false);
     expect(res.jobs.some((j: any) => String(j.id).startsWith("us-ae-"))).toBe(false);
     for (const j of res.jobs) {
-      expect(j.company).toBe("Verified Employer");
+      expect(j.company).toBe("Company hidden");
       expect(j.applyUrl).toBe("");
     }
   });
@@ -5538,7 +5538,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const openRows = body.jobs.filter((j: any) => j.comp_masked === false);
     expect(openRows).toHaveLength(OPEN_ROWS_PER_CATEGORY);
     for (const j of body.jobs.filter((j: any) => j.comp_masked !== false)) {
-      expect(j).toMatchObject({ company: "Verified Employer", applyUrl: "", description: "", skills: [], logoUrl: null });
+      expect(j).toMatchObject({ company: "Company hidden", applyUrl: "", description: "", skills: [], logoUrl: null });
       // Signed-in Free keeps salary (owner, 24 Nov); these fixtures are salary-bearing.
       expect(j.salary).not.toBe("");
       expect(j.salary_display).not.toBeNull();
@@ -5546,7 +5546,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       expect(j.companyGroupId).toMatch(/^[a-f0-9]{12}$/);
     }
     // The open card is the row the server chose to print. It names its employer and keeps every withheld field withheld.
-    expect(openRows[0].company).not.toBe("Verified Employer");
+    expect(openRows[0].company).not.toBe("Company hidden");
     // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts). The masked half is
     // asserted above, in the toMatchObject that still expects applyUrl ""; this cell is the open half, and it asserts a
     // destination exists rather than the fixture's exact URL.
@@ -5779,7 +5779,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(body.entitlementUnknown).toBe(true);
     expect(body.isPro).not.toBe(true);
     // The pin: no row at all, so nothing on this answer can carry the placeholder company.
-    expect(JSON.stringify(body)).not.toContain("Verified Employer");
+    expect(JSON.stringify(body)).not.toContain("Company hidden");
   }, 20000);
 
   it("a reader with no subscription row is untouched by that rule: one open card over the masked set, not a 503", async () => {
@@ -5793,8 +5793,8 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     // Owner, 19 Dec: the first five cards are open for a Free reader, so the masked contract is asserted on the rest.
     const open = body.jobs.filter((j: any) => j.comp_masked === false);
     expect(open, "five open cards on page 1").toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
-    for (const job of open) expect(job.company).not.toBe("Verified Employer");
-    expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => j.company === "Verified Employer")).toBe(true);
+    for (const job of open) expect(job.company).not.toBe("Company hidden");
+    expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => j.company === "Company hidden")).toBe(true);
     // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts); every masked row still
     // carries none. Two assertions rather than one page-wide "no applyUrl anywhere", so the open half cannot go missing
     // and the masked half cannot start leaking.
@@ -5984,7 +5984,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const ids = after.jobs.map((j: any) => j.id);
     for (const victim of victims) expect(ids).not.toContain(victim);
     expect(ids.length).toBe(before.jobs.length);
-    expect(after.jobs.every((j: any) => j.lean === true && j.description === "" && j.applyUrl && j.company !== "Verified Employer")).toBe(true);
+    expect(after.jobs.every((j: any) => j.lean === true && j.description === "" && j.applyUrl && j.company !== "Company hidden")).toBe(true);
     // The candidate query did see them: only hydration's recheck removed them.
     const candidate = state.queries.find((q: any) => !isHydrate(q))!;
     expect(victims.every((id) => candidate.ids.includes(id))).toBe(true);
@@ -6232,7 +6232,7 @@ describe("the five open cards belong to the category the reader asked for", () =
       // The five are the reader's category, and each carries full detail.
       for (const job of open) {
         expect(job.category).toBe("sales");
-        expect(job.company).not.toBe("Verified Employer");
+        expect(job.company).not.toBe("Company hidden");
         expect(job.location).not.toBe("");
         expect(job.salary_display ?? job.salary).toBeTruthy();
         // 21 Dec: open rows carry their own apply destination; the masked loop below still asserts applyUrl "".
@@ -6241,7 +6241,7 @@ describe("the five open cards belong to the category the reader asked for", () =
       // Everything after the fifth is masked, and the real values are not in the payload at all - not hidden by CSS,
       // absent. That is the rule from 5 Dec and this is where it is checked.
       for (const job of masked) {
-        expect(job.company).toBe("Verified Employer");
+        expect(job.company).toBe("Company hidden");
         expect(job.companyId).toBeUndefined();
         expect(job.companyDomain).toBeUndefined();
         expect(job.logoUrl).toBeNull();
@@ -6271,7 +6271,7 @@ describe("the five open cards belong to the category the reader asked for", () =
     const body = await res.json();
     expect(body.isPro).toBe(true);
     expect(body.jobs.filter((job: any) => job.comp_masked === true)).toHaveLength(0);
-    for (const job of body.jobs) expect(job.company).not.toBe("Verified Employer");
+    for (const job of body.jobs) expect(job.company).not.toBe("Company hidden");
   });
 });
 
@@ -6326,7 +6326,7 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
       expect(job.applyUrl.length).toBeGreaterThan(0);
       expect(typeof job.matchScore).toBe("number");
       expect(typeof job.scoreRevision).toBe("string");
-      expect(job.company).not.toBe("Verified Employer");
+      expect(job.company).not.toBe("Company hidden");
     }
   });
 
@@ -6382,8 +6382,8 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
         expect(job.description).toBe("");
         expect(job.skills).toEqual([]);
         // The open cards (Free only) carry the real employer; every other row is masked.
-        if (job.comp_masked === false) { expect(job.company).not.toBe("Verified Employer"); continue; }
-        expect(job.company).toBe("Verified Employer");
+        if (job.comp_masked === false) { expect(job.company).not.toBe("Company hidden"); continue; }
+        expect(job.company).toBe("Company hidden");
       }
     }
   });
@@ -6428,7 +6428,7 @@ describe("Company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
       expect(body.jobs.length).toBe(25);
     } else {
       // Filtered: the corpus has one row for this company. A non-Pro row's company name is still masked
-      // ("Verified Employer"), so the shape is asserted, not the name.
+      // ("Company hidden"), so the shape is asserted, not the name.
       expect(body.jobs.length).toBeGreaterThan(0);
       expect(body.jobs.length).toBeLessThan(25);
     }

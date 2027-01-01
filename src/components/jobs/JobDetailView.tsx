@@ -68,6 +68,7 @@ import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
 import ResumeGateLink from "@/components/billing/ResumeGateLink";
+import { MASKED_COMPANY_PLACEHOLDER, isMaskedCompany } from "@/lib/jobs/radarCompanies";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -138,7 +139,7 @@ type ScoreTile = { label: string; value: number | null; overall?: boolean };
  * carries the match label. Locked viewers see masked values only. */
 // Masked rows carry a server placeholder; never present masking as a verification claim.
 function displayCompany(unlocked: boolean, company?: string | null): string {
-  return unlocked && company && company !== "Verified Employer" ? company : "Company hidden";
+  return unlocked && company && !isMaskedCompany(company) ? company : MASKED_COMPANY_PLACEHOLDER;
 }
 
 function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = "", floored = false }: {

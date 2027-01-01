@@ -1,14 +1,14 @@
 // @vitest-environment node
 //
-// "Verified Employer" is the mask, not a company name. It is the value jobs_public substitutes when it withholds an
+// "Company hidden" is the mask, not a company name. It is the value jobs_public substitutes when it withholds an
 // employer (src/lib/jobs/radarCompanies.ts), and every card treats it as a sentinel rather than an identity.
 //
-// So a mapper that writes `company: row.company || "Verified Employer"` is doing something different from masking: it
+// So a mapper that writes `company: row.company || "Company hidden"` is doing something different from masking: it
 // takes a row we could not name and dresses the absence as a verification claim. Measured on the table before this
 // cell was written: 756,517 active jobs, zero with a null or blank company - so no row was actually mislabelled, and
 // the point of the cell is that none can be, and that the claim cannot come back with the next mapper.
 //
-// Owner, 21 Dec 2026: "Hata doo abhi" - remove it now. The mask itself is untouched: `company: "Verified Employer"`
+// Owner, 21 Dec 2026: "Hata doo abhi" - remove it now. The mask itself is untouched: `company: "Company hidden"`
 // with no fallback behind it is the mask working, and that is what the negative half below allows.
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
@@ -26,7 +26,7 @@ const MAPPERS = [
 ];
 
 /** A company field whose empty case falls back to the mask sentinel. */
-const FALLBACK = /company:\s*[^,\n]*\|\|\s*"Verified Employer"/;
+const FALLBACK = /company:\s*[^,\n]*\|\|\s*"Company hidden"/;
 
 describe("no mapper dresses a missing company as a verification claim", () => {
   for (const file of MAPPERS) {
@@ -42,7 +42,7 @@ describe("no mapper dresses a missing company as a verification claim", () => {
   }
 
   it("still allows the mask itself, which is a value and not a fallback", () => {
-    const masked = 'company: "Verified Employer",';
+    const masked = 'company: "Company hidden",';
     expect(FALLBACK.test(masked)).toBe(false);
   });
 });

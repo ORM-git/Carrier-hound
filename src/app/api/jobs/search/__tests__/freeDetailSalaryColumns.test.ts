@@ -74,7 +74,7 @@ beforeEach(() => {
   };
   state.tables = {
     jobs: [{ ...JOB }],
-    jobs_public: [{ ...JOB, company: "Verified Employer" }],
+    jobs_public: [{ ...JOB, company: "Company hidden" }],
     subscriptions: [{
       user_id: "u_pro", status: "active", plan_id: "monthly",
       current_period_end: new Date(Date.now() + 10 * 864e5).toISOString(), grace_period_end: null,

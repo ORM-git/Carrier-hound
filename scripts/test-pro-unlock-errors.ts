@@ -1,6 +1,7 @@
 import assert from "assert";
 import { spawnSync } from "child_process";
 import * as path from "path";
+import { MASKED_COMPANY_PLACEHOLDER, isMaskedCompany } from '../src/lib/jobs/radarCompanies';
 
 // Ensure NODE_ENV is set to "test" so the client test gate activates
 process.env.NODE_ENV = "test";
@@ -46,7 +47,7 @@ async function runProUnlockSuite() {
   const mockPublicJobRow = {
     id: "job-test-uuid-1",
     title: "Senior Cloud Infrastructure Engineer",
-    company: "Verified Employer",
+    company: MASKED_COMPANY_PLACEHOLDER,
     location: "Remote (US)",
     posted_at: new Date().toISOString(),
     created_at: new Date().toISOString(),
@@ -212,7 +213,7 @@ async function runProUnlockSuite() {
     assert.strictEqual(job401WithSession.proUnlockError?.status, 401, "proUnlockError status must be 401");
     assert.strictEqual(redirectedUrl, null, "401 with active session MUST NOT redirect (prevents redirect loop)");
     assert.strictEqual(job401WithSession.applyUrl, "", "applyUrl must remain empty (locked)");
-    assert.strictEqual(job401WithSession.company, "Verified Employer", "company must remain masked");
+    assert.ok(isMaskedCompany(job401WithSession.company), "company must remain masked");
     console.log("  -> [PASS-LOCAL] 401 (valid session): Redirect suppressed; locked state surfaced without loop.");
 
     // -------------------------------------------------------------------------

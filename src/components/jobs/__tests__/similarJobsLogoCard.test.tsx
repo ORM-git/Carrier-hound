@@ -90,7 +90,7 @@ describe("Similar jobs cards: logo fallback chain and unresolved reporting (row 
 
   it("locked (Free/guest): masked tile only, no employer logo request and no unresolved report", () => {
     const onSimilarLogoUnresolved = vi.fn();
-    const { container } = show([sim("f", { company: "Verified Employer", companyDomain: null, logoUrl: null, companyLogoUrl: null })], { isPro: false, onSimilarLogoUnresolved });
+    const { container } = show([sim("f", { company: "Company hidden", companyDomain: null, logoUrl: null, companyLogoUrl: null })], { isPro: false, onSimilarLogoUnresolved });
     const rail = container.querySelector('[data-testid="similar-jobs-inline"]')!;
     expect(rail.querySelector("img")).toBeNull();
     expect(rail.querySelector('[data-testid="company-logo-locked"]')).toBeTruthy();

@@ -236,7 +236,7 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
         if (route === "recommended") expect(j.applyUrl).toMatch(/^https:\/\/jobs\./);
         else expect(j.applyUrl).toBe("");
       } else {
-        expect(j.company).toBe("Verified Employer");
+        expect(j.company).toBe("Company hidden");
         expect(j.companyId ?? j.company_id ?? null).toBeNull();
         expect(j.companyGroupId).toMatch(/^[0-9a-f]{12}$/);
         expect(j.applyUrl).toBe("");

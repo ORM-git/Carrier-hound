@@ -17,7 +17,7 @@ import { SHARE_KEYS, SHARE_LABELS } from "@/lib/jobs/shareKeys";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { demoDummyScore } from "@/lib/demo/demoScore";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
-import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
+import { isMaskedCompany } from "@/lib/jobs/radarCompanies";
 
 
 export interface JobCardContentProps {
@@ -234,7 +234,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // The server's mask sentinel is not a company name: it is the value jobs_public substitutes when it withholds the
   // employer. Treating it as an identity is how a Free reader's card came to print "Verified Employer" as if it were a
   // check (row 191). Owner, 20 Dec 20:18, on the recommendation to drop the badge: remove it, reword the pricing line.
-  const companyIsMaskSentinel = job.company === MASKED_COMPANY_PLACEHOLDER;
+  const companyIsMaskSentinel = isMaskedCompany(job.company);
   const identityVisible = !maskedRow && !companyIsMaskSentinel && (isPro || demoUnlocked === true || serverOpenedRow);
   const canSeeSalary = !hidePlanSlots && (demoUnlocked === true || (salaryVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   const canSeeLocation = !hidePlanSlots && (demoUnlocked === true || (locationVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;

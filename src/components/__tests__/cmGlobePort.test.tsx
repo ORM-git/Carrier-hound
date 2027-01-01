@@ -38,7 +38,7 @@ const h = vi.hoisted(() => ({
   fetched: [] as string[],
   filterChanged: [] as any[][],
   drawerJobs: [
-    { id: "job-1", title: "Senior Backend Engineer", company: "Verified Employer", location: "San Francisco", salaryText: null, applyUrl: null, verified: true, countryCode: "US", remoteScope: "onsite", remoteEligibility: "unrestricted", jobType: "full_time", sourceType: "ats", postedAt: "2026-12-11T00:00:00Z", discoveredAt: null, lastSeenAt: null, seniority: null },
+    { id: "job-1", title: "Senior Backend Engineer", company: "Company hidden", location: "San Francisco", salaryText: null, applyUrl: null, verified: true, countryCode: "US", remoteScope: "onsite", remoteEligibility: "unrestricted", jobType: "full_time", sourceType: "ats", postedAt: "2026-12-11T00:00:00Z", discoveredAt: null, lastSeenAt: null, seniority: null },
   ],
 }));
 
@@ -247,7 +247,7 @@ function globeListeners() {
 
 
 // The drawer must send the reader's access token: the route masks company, location and salary for a
-// request that carries none, which is how every reader ended up seeing "Verified Employer".
+// request that carries none, which is how every reader ended up seeing "Company hidden".
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     auth: {
@@ -314,7 +314,11 @@ describe("the ported globe builds and draws real cities", () => {
     expect(bucket, `route would answer 400 for city=${sent}`).not.toBeNull();
     expect(bucket!.id).toBe("sf-bay");
     await waitFor(() => expect(container.textContent).toContain("Senior Backend Engineer"), { timeout: 4000 });
-    expect(container.textContent).toContain("Verified Employer");
+    // Row 191: a masked row says the company is hidden - the label a reader sees - and the word the product used
+    // before 1 Jan 2027 never reaches them, in the body or in the link's own name. The negative stays on that old
+    // word: widening it to the new label would assert the correct text is absent.
+    expect(container.textContent).toContain("Company hidden");
+    expect(container.outerHTML).not.toMatch(/verified employer/i);
   }, 30000);
 
   it("sends a value the route accepts for every pin, multi-word cities included", async () => {

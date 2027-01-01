@@ -4,6 +4,7 @@ dotenv.config({ path: '.env.local' });
 import { resolveLocation } from '../src/lib/geo/cities';
 import * as fs from 'fs';
 import * as path from 'path';
+import { isMaskedCompany } from '../src/lib/jobs/radarCompanies';
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://szakevhxhwpeskidvtfs.supabase.co';
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
@@ -62,7 +63,7 @@ async function run() {
   console.log(`Total worldwide remote jobs across corpus: ${totalWorldwideJobs}`);
 
   const sortedCompanies = Object.entries(companyCounts)
-    .filter(([name, count]) => count > 0 && name.toLowerCase() !== 'unknown' && name.toLowerCase() !== 'verified employer')
+    .filter(([name, count]) => count > 0 && name.toLowerCase() !== 'unknown' && !isMaskedCompany(name))
     .map(([name, count]) => ({
       id: `comp-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       name,

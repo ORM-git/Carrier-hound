@@ -58,8 +58,8 @@ function makeChain(table: string) {
       if (head) return { data: null, error: null, count: 2 };
       return {
         data: [
-          { id: "v1", company: "Verified Employer", title: "Engineer", location: "Bengaluru, Karnataka, India", country_code: "IN", remote_scope: null, remote_eligibility: null, verified: true },
-          { id: "v2", company: "Verified Employer", title: "Designer", location: null, country_code: null, remote_scope: "worldwide", remote_eligibility: "anyone", verified: false },
+          { id: "v1", company: "Company hidden", title: "Engineer", location: "Bengaluru, Karnataka, India", country_code: "IN", remote_scope: null, remote_eligibility: null, verified: true },
+          { id: "v2", company: "Company hidden", title: "Designer", location: null, country_code: null, remote_scope: "worldwide", remote_eligibility: "anyone", verified: false },
         ],
         error: null,
         count: 2,

@@ -76,7 +76,7 @@ beforeEach(() => {
   const rows = Array.from({ length: 12 }, (_, i) => JOB(i + 1));
   state.tables = {
     jobs: rows,
-    jobs_public: rows.map((r) => ({ ...r, company: "Verified Employer" })),
+    jobs_public: rows.map((r) => ({ ...r, company: "Company hidden" })),
     subscriptions: [{
       user_id: "u_pro", status: "active", plan_id: "monthly",
       current_period_end: new Date(Date.now() + 10 * 864e5).toISOString(), grace_period_end: null,
@@ -100,8 +100,8 @@ describe("open rows on the search route", () => {
     expect(open).toHaveLength(5);
     expect(masked).toHaveLength(jobs.length - 5);
     // The five carry the row's own employer, not the placeholder a masked card prints.
-    expect(open.every((j) => !String(j.company).includes("Verified Employer"))).toBe(true);
-    expect(masked.every((j) => j.company === "Verified Employer")).toBe(true);
+    expect(open.every((j) => !String(j.company).includes("Company hidden"))).toBe(true);
+    expect(masked.every((j) => j.company === "Company hidden")).toBe(true);
   });
 
   it("page two opens nothing", async () => {
@@ -114,7 +114,7 @@ describe("open rows on the search route", () => {
     const body = await list(undefined);
     const jobs = (body.jobs as any[]) || [];
     expect(jobs.filter((j) => j.comp_masked === false)).toHaveLength(0);
-    expect(jobs.every((j) => j.company === "Verified Employer")).toBe(true);
+    expect(jobs.every((j) => j.company === "Company hidden")).toBe(true);
   });
 
   it("the same reader asking twice gets the same five, not a shifting set", async () => {

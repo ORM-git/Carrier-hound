@@ -21,7 +21,7 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 import JobsPage from "@/app/jobs/page";
 
 const FEED = Array.from({ length: 20 }, (_, i) =>
-  fixtureJob(100 + i, { id: `feed-${i}`, title: `Masked Feed Role ${i}`, company: "Verified Employer", category: "engineering", comp_masked: true } as any)
+  fixtureJob(100 + i, { id: `feed-${i}`, title: `Masked Feed Role ${i}`, company: "Company hidden", category: "engineering", comp_masked: true } as any)
 );
 
 function jsonResponse(payload: unknown, ok = true, status = 200) {

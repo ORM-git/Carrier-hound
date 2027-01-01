@@ -392,7 +392,7 @@ describe("Deterministic Recommendation Scoring Engine", () => {
         { id: "1", company: "Acme" },
         { id: "2", company: "Acme" },
         { id: "3", company: "Acme" },
-        { id: "4", company: "Verified Employer" },
+        { id: "4", company: "Company hidden" },
         { id: "5", company: "" },
         { id: "6", company: "" },
       ];

@@ -44,7 +44,8 @@ async function runTests() {
     ["800+ applicants per listing", "Jobs matched to your resume"],
     // Row 2 left cell, owner 29 Dec 2026: no tailoring claim anywhere on the site.
     ["Hours spent rewriting every bullet", "A match score for every role"],
-    ["Resumes lost in the void", "Verified listings only"],
+    // Row 191: "Verified listings only" went, because nothing on the site shows a listing being verified.
+    ["Resumes lost in the void", "Jobs from company careers pages"],
     ["Ghost and expired reposts", "Filter by role, location, work mode"],
     ["Auto-rejected by the ATS", "Apply on the employer\u2019s careers page"],
   ];

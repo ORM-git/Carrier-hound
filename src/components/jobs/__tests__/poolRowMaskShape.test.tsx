@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import type { LiveJob } from '@/lib/jobs/service';
 import JobCardContent from '@/components/jobs/JobCardContent';
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
 vi.mock('@/components/CookieNotice', () => ({ useCookieNoticeHeight: () => 0 }));
 vi.mock('@/components/CompanyLogo', () => ({ default: () => null }));
@@ -21,7 +22,7 @@ vi.mock('@/components/jobs/JobAiToolsPanel', () => ({ default: () => null }));
 const poolRow = {
   id: 'cm-pool-1',
   title: 'Director, Customer Onboarding',
-  company: 'Verified Employer',
+  company: MASKED_COMPANY_PLACEHOLDER,
   location: 'Remote',
   remote: true,
   salary: '',

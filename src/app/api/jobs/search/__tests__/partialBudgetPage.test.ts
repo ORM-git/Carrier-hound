@@ -54,7 +54,7 @@ const previousDeadline = process.env[SEARCH_DEADLINE_ENV];
 const row = (id: string, location: string) => ({
   id,
   title: "Mechanical Engineer",
-  company: "Verified Employer",
+  company: "Company hidden",
   location,
   posted_at: "2026-12-16T10:00:00+00:00",
   created_at: "2026-12-16T10:00:00+00:00",

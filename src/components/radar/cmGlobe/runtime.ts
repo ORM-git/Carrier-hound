@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import { useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { logoCandidatesFor } from '@/components/CompanyLogo';
+import { companyLabel } from '@/lib/jobs/radarCompanies';
 import { startBootDeadline } from './bootDeadline';
 import { closestEventTarget } from '@/lib/dom/closestEventTarget';
 
@@ -302,7 +303,7 @@ const loadJobs = async (c) => {
   if (!res.ok) throw new Error(`jobs ${res.status}`);
   const payload = await res.json();
   const jobs = (payload.jobs || []).map((j) => ({
-    id: j.id, title: j.title, co: j.company, area: j.location, mode: j.remoteScope === 'remote' ? 'Remote' : (j.remoteScope === 'hybrid' ? 'Hybrid' : 'On-site'),
+    id: j.id, title: j.title, co: companyLabel(j.company), area: j.location, mode: j.remoteScope === 'remote' ? 'Remote' : (j.remoteScope === 'hybrid' ? 'Hybrid' : 'On-site'),
     type: j.jobType || '', pay: j.salaryText || '', posted: j.postedAt, domain: j.domain ?? null, logoUrl: j.logoUrl ?? null, companyLogoUrl: j.companyLogoUrl ?? null,
     hrs: j.postedAt ? Math.max(1, Math.round((Date.now() - Date.parse(j.postedAt)) / 36e5)) : null,
     verified: !!j.verified, lg: LOGO[hash(j.company || 'Career Monke') % LOGO.length],
@@ -361,7 +362,7 @@ const renderJobs = async (skeleton) => {
     li.append(logo, body);
     // The whole card opens the job. /job-detail?id=<id> is the route the dashboard already links to, so a
     // reader lands on that role rather than on a generic feed. Only the opaque id goes in the URL: a card
-    // showing "Verified Employer" must not carry the employer's name anywhere, including its link.
+    // showing "Company hidden" must not carry the employer's name anywhere, including its link.
     const link = document.createElement('a');
     link.className = 'joblink';
     link.href = `/job-detail?id=${encodeURIComponent(j.id)}`;

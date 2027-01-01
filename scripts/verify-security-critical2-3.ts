@@ -5,6 +5,7 @@ import { getServerEntitlement } from "../src/lib/billing/serverEntitlement";
 import { getProAccessStatus } from "../src/lib/billing/subscription";
 import { getLiveJobs, getLiveJobById } from "../src/lib/jobs/service";
 import { createClient } from "@supabase/supabase-js";
+import { isMaskedCompany } from '../src/lib/jobs/radarCompanies';
 
 async function runVerification() {
   console.log("================================================================================");
@@ -105,12 +106,12 @@ async function runVerification() {
   const guestJobDetail = await getLiveJobById(sampleJobId, false);
 
   if (guestJobDetail) {
-    const isMaskedCompany = guestJobDetail.company === "Verified Employer" || guestJobDetail.company === "";
+    const maskedCompany = isMaskedCompany(guestJobDetail.company) || guestJobDetail.company === "";
     const isSalaryEmpty = guestJobDetail.salary === "";
     const isApplyUrlEmpty = guestJobDetail.applyUrl === "";
     const isDescriptionEmpty = guestJobDetail.description === "";
 
-    if (isMaskedCompany && isSalaryEmpty && isApplyUrlEmpty && isDescriptionEmpty) {
+    if (maskedCompany && isSalaryEmpty && isApplyUrlEmpty && isDescriptionEmpty) {
       console.log(`✅ PASS: Job detail masked properly for ID "${sampleJobId}":`);
       console.log(`   - company: "${guestJobDetail.company}"`);
       console.log(`   - salary: "${guestJobDetail.salary}"`);

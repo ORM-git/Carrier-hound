@@ -2,7 +2,7 @@
  * The five rows the deadline fallback opens must be able to name their employer.
  *
  * Live, 20 Dec 2026, build 2475223960ae: a signed-in Free reader's deadline page carried five open rows and every one
- * of its 25 cards read "Verified Employer", so the page looked entirely masked - the open rows differed from the
+ * of its 25 cards read "Company hidden", so the page looked entirely masked - the open rows differed from the
  * masked ones only in their place and their empty pay slot. The picker had worked; the query never selected
  * `company`, so the open branch's `row.company` was undefined and it fell back to the same string the masked branch
  * hardcodes.
@@ -133,14 +133,14 @@ describe("the deadline fallback's open rows name their employer", () => {
     const masked = body.jobs.filter((j: any) => j.comp_masked === true);
     expect(masked).toHaveLength(ROW_COUNT - 5);
     // The safety argument, asserted rather than argued: the row may carry a company and the response still does not.
-    for (const row of masked) expect(row.company).toBe("Verified Employer");
+    for (const row of masked) expect(row.company).toBe("Company hidden");
   });
 
   it("keeps a guest's read as narrow as it was and names nobody", async () => {
     const { body, selects } = await fallback(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"), { isPro: null });
     expect(selects.some((cols) => cols.includes("company"))).toBe(false);
     expect(body.jobs.filter((j: any) => j.comp_masked === false)).toHaveLength(0);
-    for (const row of body.jobs) expect(row.company).toBe("Verified Employer");
+    for (const row of body.jobs) expect(row.company).toBe("Company hidden");
   });
 
   it("keeps the employer on a Pro page, which was never the broken one", async () => {

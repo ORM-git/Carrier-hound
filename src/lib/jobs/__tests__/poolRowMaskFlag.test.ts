@@ -90,7 +90,7 @@ describe("the pool mapper on a row shaped the way jobs_public serves it", () => 
   const viewRow = {
     id: "cm-1",
     title: "Director, Customer Onboarding",
-    company: "Verified Employer",
+    company: "Company hidden",
     location: "",
     remote: true,
     salary_text: null,

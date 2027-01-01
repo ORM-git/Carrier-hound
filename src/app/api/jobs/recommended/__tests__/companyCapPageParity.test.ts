@@ -95,7 +95,7 @@ const get = async (qs = "", token: string | null = null) => {
 };
 const cursorAt = async (i: number) => signFeedTailCursor({ at: at(i), id: UID(i + 1) }, CURSOR_SECRET);
 // Counted by the company_id the fixture gave each row: companyGroupId is a keyed hash, so a test cannot read a
-// company out of it, and the wire's `company` is "Verified Employer" for every masked row.
+// company out of it, and the wire's `company` is "Company hidden" for every masked row.
 const perCompany = (body: any, companyOf: Map<string, string>) => {
   const counts = new Map<string, number>();
   for (const j of body.jobs) {

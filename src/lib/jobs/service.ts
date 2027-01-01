@@ -59,6 +59,7 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
 import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { UNKNOWN_JOB_FUNCTION_CODE_SET } from "@/lib/jobs/jobFunctionRefusalCodes";
+import { MASKED_COMPANY_PLACEHOLDER, isMaskedCompany } from "@/lib/jobs/radarCompanies";
 
 export interface LiveJob {
   id: string;
@@ -2349,7 +2350,7 @@ export function poolRowToLiveJob(
   opts: { isPro: boolean; scoredAt: any; freeCardScore?: (row: any) => number | null }
 ): LiveJob {
   const isPro = opts.isPro;
-  const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
+  const resolvedLogo = (isPro && row.company && !isMaskedCompany(row.company))
     ? (row.logo_url || row.logoUrl || row.companies?.logo_url || null)
     : null;
   // Masked base rows (isPro here is only a client claim): title-only keywords; a server Pro unlock below restores the full set.
@@ -2357,9 +2358,9 @@ export function poolRowToLiveJob(
   return {
     id: row.id,
     title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
-    company: (isPro && row.company && row.company !== "Verified Employer")
+    company: (isPro && row.company && !isMaskedCompany(row.company))
       ? row.company
-      : "Verified Employer",
+      : MASKED_COMPANY_PLACEHOLDER,
     companyId: row.company_id || row.companyId || null,
     company_id: row.company_id || row.companyId || null,
     location: row.comp_masked === true ? "" : (row.location || (row.remote ? "Remote (Worldwide)" : "Remote")),
@@ -2925,7 +2926,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
               job: {
         id: row.id,
         title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
-        company: "Verified Employer",
+        company: MASKED_COMPANY_PLACEHOLDER,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatPostedDate(row.posted_at || row.created_at),
         salary: "",
@@ -2980,7 +2981,7 @@ function mapActiveJobRow(row: any): LiveJob {
   return {
     id: row.id,
     title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
-    company: "Verified Employer",
+    company: MASKED_COMPANY_PLACEHOLDER,
     location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
     date: formatPostedDate(row.posted_at || row.created_at),
     salary: "",

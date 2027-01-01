@@ -3,6 +3,7 @@ import { SKILLS_TAXONOMY } from "../resume/parser";
 import { recencyPoints } from "../jobs/recommendations";
 import { extractJobExperience } from "../jobs/jobExperience";
 import { skillKey, skillValuePart } from "../jobs/skillKey";
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
 export interface FitDiagnosticsResult {
   score: number; // 0 to 100
@@ -460,7 +461,7 @@ export function computeFitDiagnostics(
   const normalizedJob: StandardJobScoringInput = {
     id: job.id,
     title: job.title || "Untitled Position",
-    company: job.company || "Verified Employer",
+    company: job.company || MASKED_COMPANY_PLACEHOLDER,
     description: typeof job.description === "string" ? job.description : "",
     location: job.location || "",
     remote: Boolean(job.remote),

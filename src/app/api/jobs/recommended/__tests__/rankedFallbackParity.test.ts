@@ -134,7 +134,7 @@ beforeEach(() => {
 });
 afterEach(() => { delete (globalThis as any).__mockSupabaseClient; });
 
-const MASKED_EMPLOYER = "Verified Employer";
+const MASKED_EMPLOYER = "Company hidden";
 
 /** What a reader can observe about a page, whichever path produced it. */
 export interface ObservablePage {

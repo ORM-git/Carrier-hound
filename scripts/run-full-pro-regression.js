@@ -561,7 +561,7 @@ async function runRegression() {
     await new Promise(r => setTimeout(r, 2500));
     const freeJobsGated = await page.evaluate(() => {
       const text = document.body.innerText;
-      return text.includes('Verified Employer') || text.includes('Upgrade to Pro to unlock') || text.includes('Pro');
+      return text.includes('Company hidden') || text.includes('Verified Employer') || text.includes('Upgrade to Pro to unlock') || text.includes('Pro');
     });
 
     // /api/jobs/pro: Must return 403 Forbidden

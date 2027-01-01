@@ -67,7 +67,7 @@ const job = {
   description: `Build ${SENTINEL} services.`, skills: ["Node.js"], apply_url: "https://apply.example/1",
   companies: { name: "Zqxv Holdings", logo_url: null, domain: null, canonical_domain: null, category: null },
 };
-const viewRow = { ...job, company: "Verified Employer", description: null, skills: [], apply_url: null, companies: undefined, company_id: undefined };
+const viewRow = { ...job, company: "Company hidden", description: null, skills: [], apply_url: null, companies: undefined, company_id: undefined };
 const prefs = { roles: ["Backend Engineer"], experienceLevel: "mid", remotePreference: "any", locations: [], employmentTypes: [], categories: ["engineering"] } as any;
 
 const event = (token: string | undefined, query: Record<string, string>) => ({

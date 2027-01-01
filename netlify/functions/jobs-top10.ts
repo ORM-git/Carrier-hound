@@ -13,6 +13,7 @@ import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 import { hydrateScoreInputRow, readStoredDescriptions } from "../../src/lib/jobs/descriptionRead";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown } from "../../src/lib/jobs/displayScore";
 import { experienceFact } from "../../src/lib/jobs/jobFacts";
+import { MASKED_COMPANY_PLACEHOLDER } from "../../src/lib/jobs/radarCompanies";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -354,7 +355,7 @@ export async function handler(event: any) {
       const standardizedJob: StandardJobScoringInput = {
         id: row.id,
         title: row.title || "Untitled Position",
-        company: row.company || "Verified Employer",
+        company: row.company || MASKED_COMPANY_PLACEHOLDER,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         remote: Boolean(row.remote),
         remote_scope: row.remote_scope || (row.remote ? "worldwide" : undefined),
@@ -379,7 +380,7 @@ export async function handler(event: any) {
       const liveJob: LiveJob = {
         id: row.id,
         title: row.title || "Untitled Position",
-        company: row.company || "Verified Employer",
+        company: row.company || MASKED_COMPANY_PLACEHOLDER,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatDate(row.posted_at || row.first_seen_at),
         salary: displaySalary || originalSalary || "",

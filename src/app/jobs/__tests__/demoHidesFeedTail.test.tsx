@@ -21,10 +21,10 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 import JobsPage from "@/app/jobs/page";
 
 const DEMO_ROWS = [1, 2, 3].map((n) =>
-  fixtureJob(n, { id: `demo-${n}`, title: `Demo Role ${n}`, company: "Verified Employer", category: "sales" })
+  fixtureJob(n, { id: `demo-${n}`, title: `Demo Role ${n}`, company: "Company hidden", category: "sales" })
 );
 const FEED = Array.from({ length: 20 }, (_, i) =>
-  fixtureJob(100 + i, { id: `feed-${i}`, title: `Feed Role ${i}`, company: "Verified Employer", category: "sales", comp_masked: true } as any)
+  fixtureJob(100 + i, { id: `feed-${i}`, title: `Feed Role ${i}`, company: "Company hidden", category: "sales", comp_masked: true } as any)
 );
 
 function jsonResponse(payload: unknown, ok = true, status = 200) {

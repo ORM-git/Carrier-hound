@@ -2,6 +2,7 @@ import assert from "node:assert";
 import { formatRelativeTime } from "../src/components/jobs/JobDetailView";
 import { createHandler } from "../netlify/functions/jobs-search";
 import { getLiveJobs, getLiveJobById, LiveJob } from "../src/lib/jobs/service";
+import { isMaskedCompany } from '../src/lib/jobs/radarCompanies';
 
 /**
  * Test Suite: Jobs Detail Page & Filter Search Polish (PR #117)
@@ -170,7 +171,7 @@ async function runInactiveRowFixtureTest() {
   assert.strictEqual(job.category, "devops", "Category is returned correctly");
   assert.strictEqual(job.applyUrl, "", "Apply URL must be strictly empty (never exposed for expired/guest roles)");
   assert.strictEqual(job.salary, "", "Salary must be strictly empty for guest viewing expired role");
-  assert.strictEqual(job.company, "Verified Employer", "Company name must remain masked for guest");
+  assert.ok(isMaskedCompany(job.company), "Company name must remain masked for guest");
   console.log("  [PASS] API single lookup: inactive row correctly flags isExpired: true and masks applyUrl/salary");
 
   // 2. Test getLiveJobById client integration

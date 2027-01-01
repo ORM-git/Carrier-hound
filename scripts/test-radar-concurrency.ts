@@ -7,6 +7,7 @@
  * 3. Failing chunk -> throws error, does NOT return partial results.
  * 4. Negative control -> proves legacy all-at-once version fails maxInFlight <= 5 check (exits non-zero if run with --negative-control).
  */
+import { MASKED_COMPANY_PLACEHOLDER } from '../src/lib/jobs/radarCompanies';
 
 interface MockChunkResult {
   data: any[] | null;
@@ -56,7 +57,7 @@ class MockSupabaseClient {
               const data = Array.from({ length: count }, (_, idx) => ({
                 id: `job-${from + idx}`,
                 title: `Engineer ${from + idx}`,
-                company: 'Verified Employer',
+                company: MASKED_COMPANY_PLACEHOLDER,
                 location: 'Remote',
                 country_code: 'US',
                 remote_scope: 'worldwide',

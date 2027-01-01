@@ -71,12 +71,12 @@ async function verifyTask1_CompanySearch() {
     const guestPreview = data.map(j => ({
       id: j.id,
       title: j.title,
-      company: "Verified Employer",
+      company: "Company hidden",
       salary: "",
       applyUrl: ""
     }));
 
-    const leakedCompany = guestPreview.some(j => j.company !== "Verified Employer");
+    const leakedCompany = guestPreview.some(j => j.company !== "Company hidden");
     const leakedApplyUrl = guestPreview.some(j => j.applyUrl !== "");
     const leakedSalary = guestPreview.some(j => j.salary !== "");
 
@@ -84,7 +84,7 @@ async function verifyTask1_CompanySearch() {
       console.error(`❌ FAIL: Guest preview leaked paid attributes!`);
       return false;
     }
-    console.log(`   Guest preview verification: All ${guestPreview.length} sample results safely masked as "Verified Employer", salary/applyUrl empty.`);
+    console.log(`   Guest preview verification: All ${guestPreview.length} sample results safely masked as the mask label, salary/applyUrl empty.`);
   }
 
   // Test special characters and SQL injection resistance

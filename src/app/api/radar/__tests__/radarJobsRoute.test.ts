@@ -277,7 +277,7 @@ describe("GET /api/radar/jobs", () => {
   it("masks company, salary, apply link and location for a viewer who is not paying", async () => {
     const res = await call("city=sf-bay");
     const body = await res.json();
-    expect(body.jobs[0].company).toBe("Verified Employer");
+    expect(body.jobs[0].company).toBe("Company hidden");
     expect(body.jobs[0].salaryText).toBeNull();
     expect(body.jobs[0].applyUrl).toBeNull();
     // The pin the reader clicked, not a location the view would have hidden.

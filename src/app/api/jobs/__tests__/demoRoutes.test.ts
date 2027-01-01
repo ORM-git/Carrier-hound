@@ -668,7 +668,7 @@ describe("GET /api/jobs/demo", () => {
       expect(row.companyDomain).toBeNull();
     }
     // The first row past the window, wherever the window now sits, carries the feed's mask and not the employer.
-    expect(payload.jobs[DEMO_GUEST_OPEN_IDS].company).toBe("Verified Employer");
+    expect(payload.jobs[DEMO_GUEST_OPEN_IDS].company).toBe("Company hidden");
 
     // And the number is on every row, in tour order, on the rows the mask closed included.
     expect(payload.jobs.map((j: any) => j.score)).toEqual([...DEMO_DUMMY_SCORES].slice(0, IDS.length));
@@ -682,7 +682,7 @@ describe("GET /api/jobs/demo", () => {
     const masked = jobs.filter((row: any) => row.comp_masked);
     expect(masked.length).toBeGreaterThan(0);
     for (const row of masked) {
-      expect(row).toMatchObject({ company: "Verified Employer", company_id: null, companyId: null, applyUrl: "", applyDestination: null });
+      expect(row).toMatchObject({ company: "Company hidden", company_id: null, companyId: null, applyUrl: "", applyDestination: null });
       expect(JSON.stringify(row)).not.toMatch(/Monke Labs|boards\.example\.com|co-1/);
     }
     for (const row of jobs.filter((row: any) => !row.comp_masked)) {
