@@ -8,7 +8,7 @@
 // So the cases below are about parity, not about a formula: page 1 and a cursor page are the same rule, a bulk import
 // does not take a page, and hasNextPage follows the capped set rather than the rows the read happened to return.
 // Mocked Supabase only, same approach as route.test.ts; never a real database.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 import { isCompanyMarkRead } from "./jobsReadLabel";
@@ -132,18 +132,13 @@ beforeAll(async () => {
     COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true",
     __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
   });
-  // The numbered tail is off for this file: it needs a raw pool read of >= 1000 rows, which a reader with a profile
-  // never gets (the pool query narrows by role in SQL) and which for a guest leaves every tail row already-seen.
   // The cursor pages here are the keyset continuation, which is the shape the live walk measured.
-  delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
   GET = (await import("@/app/api/jobs/recommended/route")).GET;
 }, 30000);
 
 beforeEach(() => {
   state.jobQueries = 0;
-  delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
 });
-afterAll(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
 
 describe("the cap is the page's rule, not a branch's", () => {
   // Rows 0-29 are ordinary employers; rows 30-49 are one employer's bulk import (20 rows, all stamped within a day of
@@ -218,7 +213,6 @@ describe("the answer says what order it is in, and when it is past the ranked po
     // The contract the owner asked for (22 Dec): a client should never have to infer the order from our source or from a
     // re-sort it happens to apply. `order` describes THIS answer, `orderNext` the page after it, and `orderDepth` says
     // when the walk has left the ranked pool for the recency tail.
-    delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
     const rows = Array.from({ length: 60 }, (_, i) => row(i, `co_${i}`));
     load(rows);
     const pages = await walk(5);

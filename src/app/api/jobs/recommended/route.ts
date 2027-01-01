@@ -501,14 +501,11 @@ async function getHandler(
       cfCtx = ((ctx as any)?.ctx as { waitUntil?: (p: Promise<unknown>) => void }) ?? null;
     } catch {}
 
-    // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
-    // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
-    // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
-    const dbPaging = feedDbPaging(
-      getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1",
-      hasExplicitFilterParams(searchParams),
-      searchParams.get("sort"),
-    );
+    // `sort=newest` is filtered, ordered and paged IN THE DATABASE (newest first, no relevance gate, no bounded pool); the
+    // scorer only labels the returned page. Every other request keeps the ranked pool. A flag used to put filtered
+    // requests on this path as well, and a newest-first tail under the unfiltered feed; production never turned it on,
+    // so the flag and the tail were removed (row 494).
+    const dbPaging = feedDbPaging(searchParams.get("sort"));
     const cursorSecret = feedCursorSecret(cfEnv);
     // The same bound as /api/jobs/search (MAX_OFFSET_PAGE): a page past it that an offset would serve is refused before
     // any read. That is a page with no cursor this request can use: text that is not a signed cursor holds no position,
@@ -1419,27 +1416,15 @@ async function getHandler(
     const dbCursor = dbPaging ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
     // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
     // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
-    // Owner, 11 Dec: a signed-in reader keeps a tail past the ranked pool, filtered or not, because that is what the
-    // browser path served them before it is retired - the feed must not start ending early as a side effect of a
-    // latency fix. Guests are untouched: they already come through this route and a tail would change their results.
     // Owner, 11 Dec (answer B): when the strict matches run out the feed continues with rows that relaxed one filter -
-    // the ladder - and says nothing about it. So the corpus tail stays behind its flag: the continuation for a
-    // signed-in reader is the ladder, which is on by default, not a newest-first block of unrelated jobs.
-    const dbTail = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && !hasExplicitFilterParams(searchParams)
-      && excludedSkillKeys.length === 0;
-    const tailOn = dbTail;
-    // Two shapes, named rather than inferred: numbered (the client sends `page`; the tail is walked by OFFSET inside
-    // itself from the pool's last row) and cursor (the client sends the anchor the previous page handed back, so the
-    // cost stops growing with depth - measured on jobs_public: 40th page 1,274 ms by OFFSET, 45 ms by cursor,
-    // against 24 ms for the first page either way). A cursor request has no meaningful page, so from/to must not slice.
-    const tailCursor = tailOn ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
-    // A cursor from the feed page's own load-more, on the paths that are not db-paged or tail-paged. The client has
+    // the ladder - and says nothing about it. There is no newest-first block of unrelated jobs under it (row 494).
+    // A cursor from the feed page's own load-more, on the paths that are not db-paged. The client has
     // always sent it (src/app/jobs/page.tsx stores nextCursor and hands it back); this route ignored it on the ranked
     // path and answered by page number instead, which is how pages 3..7 of a personalized feed came back as the same
     // window: the composed list is rebuilt per request, and a page number is not an anchor in it. Measured live on
     // 2ed60974 with his saved roles: page 3, 4, 5, 6 and 7 were one window, hasNextPage true throughout.
     // `let`: a ranked walk whose pool is spent continues as this same walk, below the pool (see the ranked position below).
-    let feedCursor = !dbPaging && !tailOn ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
+    let feedCursor = !dbPaging ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
     // Owner, 15 Dec, via main, the rule that replaces the cascade: one relaxed rung per batch, in order, never skipping,
     // and a page that underfills ends short rather than borrowing the next rung. The rung lives server-side and ONLY in
     // the cursor: no cursor means the strict batch, and there is no rung a client can send back (a rung the
@@ -1491,7 +1476,6 @@ async function getHandler(
     // Set when this page came up short but the strict read was FULL, so the shortfall is rows filtered out after the
     // read rather than the end of the reader's filters. The walk then stays strict (owner, 16 Dec, via main).
     let strictWalkContinues = false;
-    const tailPageByCursor = Boolean(tailCursor);
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
@@ -2015,7 +1999,6 @@ async function getHandler(
     // with deterministic tie-breaks (score desc, posted_at desc, id).
     // Bounded candidate pool ensures zero duplicates and zero skips between adjacent pages.
     // dbPaging: one page plus one probe row (hasNextPage without a count), same deterministic order.
-    // dbTail: keyset continuation after the ranked pool (rows strictly older than the pool's last row, same order).
     if (tail && tail.keyset) {
       // The two-segment walk the paged read uses. A dated anchor still offers the null-posted segment, which sorts
       // last; a null anchor walks inside that segment by id. Without the second form the nulls would be offered from
@@ -2176,7 +2159,7 @@ async function getHandler(
     // What this PR does instead: it makes the stored value complete (per-id tier and relaxations) and the key honest
     // (cfg-{ladderConfigVersion}), so the bypass can be lifted later by a change that also replays the composition.
     // A bypassed cache is a slow feed; a cache that serves a different page is a lying one.
-    if (!dbPaging && !dbTail && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
+    if (!dbPaging && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
       && !tierContinuationOn
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const filters: Record<string, string | string[]> = {};
@@ -3941,7 +3924,7 @@ async function getHandler(
         orderNextWord = "recency";
         orderDepth = "past-ranked-pool";
         const below = lowestServedAnchor((rawPoolRows ?? []) as any[]);
-        if (!tailOn && below) feedCursor = { at: below.at, id: below.id, served: rankedNamesBefore };
+        if (below) feedCursor = { at: below.at, id: below.id, served: rankedNamesBefore };
       }
     }
     // The rungs this request could step down, and the terminal rows this page continued with (both empty when the
@@ -4425,7 +4408,7 @@ async function getHandler(
       if (
         !rungWalk &&
         from === 0 &&
-        !feedCursor && !rankedCursor && !dbCursor && !tailCursor &&
+        !feedCursor && !rankedCursor && !dbCursor &&
         degradedReason !== "pool-timeout" && degradedReason !== "pool-timeout-fallback" && !poolWindowServed &&
         cappedJobs.length === 0 &&
         declaredOrder.length > 0
@@ -4776,61 +4759,11 @@ async function getHandler(
     let continuationRows: any[] = [];
     const continuationFlagOn = getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) === "true";
     let underfillFilled = false;
-    // dbTail: append DB-paged rows after the ranked pool (cache hits and degraded pools never reach here).
-    let tailRows: any[] = [];
-    let tailHasNext = false;
-    let tailActive = false;
-    // Rows from the keyset tail: appended after Pro hydration, never hydrated themselves.
-    let tailPageRows: any[] = [];
-    const poolRaw: any[] = rawJobs || [];
-    const lastPoolRow = poolRaw[poolRaw.length - 1];
-    // A signed-in tail fires on a short page as well as a full pool: the client's version served the tail whenever the
-    // page came up short, and a reader whose filters match six jobs still had recent inventory under them.
-    const tailPoolReady = poolRaw.length >= poolRowCount;
     const composeStart = Date.now();
-    if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
-      tailActive = true;
-      const matched = cappedJobs.length;
-      // Fetch the tail whenever this page reaches the end of the pool, plus one probe row, so hasNextPage is exact
-      // (no empty trailing page): take = rows this page needs from the tail (0 when the page ends exactly at the pool end).
-      // Owner, 11 Dec: the tail is the browser's tail, served here instead - same 200-card budget, and a cursor that
-      // survives across pages so page 3 continues the walk instead of re-reading from the pool's last row.
-      // The tail advances by OFFSET within itself (tailFrom), anchored at the pool's last row. It deliberately does
-      // NOT take a cursor yet: advancing the anchor and the offset together would skip a page of rows. The keyset
-      // version is parked in /downloads/keyset-paging-state.md.
-      const tailAnchor = tailPageByCursor
-        ? { at: tailCursor!.at, id: tailCursor!.id }
-        : { at: lastPoolRow.posted_at as string, id: String(lastPoolRow.id) };
-      if (to + 1 >= matched || tailPageByCursor) {
-        const tailFrom = tailPageByCursor ? 0 : Math.max(0, from - matched);
-        // Rows this page needs from the tail. No session budget any more: the page itself is the bound.
-        const take = tailPageByCursor ? pageSize : Math.max(0, to + 1 - Math.max(from, matched));
-        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: tailAnchor.at, id: tailAnchor.id }, from: tailFrom, to: tailFrom + take, keyset: tailPageByCursor }));
-        if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
-          const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
-          const rawTail: any[] = tailOutcome.result?.data || [];
-          // The probe row is counted BEFORE any id filtering: a probe that happens to be a row this page already
-          // shows is still proof that the query had more rows, and filtering first reported the end of the list early
-          // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
-          tailHasNext = rawTail.length > take;
-          // `seenIds` is this page; `servedBelow` is every row the walk already showed on an earlier page, carried in
-          // the cursor (29 Dec 2026). The tail used to consult only the page in hand, so a row the ranked pages had
-          // already served came back here - measured live: 18 of 18 repeats were a ranked page first and a tail page
-          // again, never tail to tail, because the tail's anchor is a position in the POOL and a row served outside the
-          // pool is not excluded by where the pool ends.
-          const data: any[] = admitRows(rawTail).filter((j: any) => !seenIds.has(j.id) && !servedBelow.has(servedKey(j.id)));
-          tailRows = data.slice(0, take);
-
-        } else {
-          log.warn("Unfiltered tail query failed; serving the ranked pool only");
-          tailActive = false;
-        }
-      }
-    }
     // The underfill continuation pool relaxes the ROLE gate, not a filter, and its rows carry no provenance. With
     // the ladder on it is a second, silent widening on top of the ladder's own, so the ladder replaces it (owner,
     // 13 Dec: nothing widens without saying so).
-    if (!tierContinuationOn && !dbPaging && !tailActive && continuationPoolActive({
+    if (!tierContinuationOn && !dbPaging && continuationPoolActive({
       flagOn: continuationFlagOn,
       hasCachedIds: Boolean(cachedIds),
       explicitFilters: hasExplicitFilterParams(searchParams),
@@ -4863,11 +4796,11 @@ async function getHandler(
       // A ranked page is the best of the rows not shown yet, with the same per-company cap page 1 gets (22 Dec): slicing
       // exactly pageSize skipped the cap, so one bulk importer took 20 of 25 rows on page 2 while page 1 held it to 3. The
       // cap reads past the page to backfill, and a row it passes over stays unnamed, so a later page still offers it.
-      const rankedWindowRows: any[] | null = rankedOrder && !tailPageByCursor && !cursorPageServed && !dbPaging && !cachedIds && !poolWindowServed
+      const rankedWindowRows: any[] | null = rankedOrder && !cursorPageServed && !dbPaging && !cachedIds && !poolWindowServed
         ? capJobsPerCompanyPage(rankedOrder, COMPANY_CAP_PER_PAGE, pageSize).page
         : null;
-      // A cursor page is tail rows only: from/to describe a page number this request does not have.
-      paginatedJobs = tailPageByCursor || cursorPageServed
+      // A cursor page has no page number, so from/to say nothing about it.
+      paginatedJobs = cursorPageServed
         ? []
         : dbPaging
           // Row 1 (21 Dec): this branch served the database's order and scored the rows afterwards, so the page printed
@@ -4892,15 +4825,6 @@ async function getHandler(
         paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, strictContinuationRows)];
         totalCount = Math.max(totalCount, from + paginatedJobs.length + (strictContinuationHasNext ? 1 : 0));
       }
-      if (tailActive) {
-        // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
-        // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
-        // not see them at all. They are appended after hydration instead, untouched.
-        tailPageRows = rankContinuation(tailRows, answers, scoredAt, {
-          roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
-        });
-        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, tailPageRows)].slice(0, pageSize);
-      }
       // A page is a page (29 Dec 2026). The ranked window and the tail append were each bounded and their sum was
       // not, so a page that handed over to the tail answered with 50 rows for a pageSize of 25 - measured on a live
       // signed-in walk, page 9. The client renders what it is given, so the extra rows are not free: they are rows the
@@ -4908,10 +4832,8 @@ async function getHandler(
       // consulted for the rest. One invariant, applied once after both appends in this branch, so no later assembly
       // path can add rows back over the size.
       if (paginatedJobs.length > pageSize) paginatedJobs = paginatedJobs.slice(0, pageSize);
-      if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
-    // Order, per-company cap, slice and the tail append. When the tail runs this also contains its own DB read, so a
-    // page that reaches the end of the pool shows a larger compose than one that does not.
+    // Order, per-company cap and slice.
     serverTiming.push(`compose;dur=${Date.now() - composeStart}`);
     serverTiming.push(`rankcap;dur=${rankCapMs}`);
 
@@ -4956,8 +4878,7 @@ async function getHandler(
     }
 
     // Pro cards, details and the paid display score need the wide columns; fetch them for the returned rows only.
-    // Tail rows are excluded: they carry their own columns already (see tailPageRows above).
-    const pageRowsForHydration = tailPageRows.length > 0 ? paginatedJobs.slice(0, paginatedJobs.length - tailPageRows.length) : paginatedJobs;
+    const pageRowsForHydration = paginatedJobs;
     // The description map is started HERE, before hydration, and not after it (24 Dec). It used to wait for hydration
     // because hydration can REPLACE paginatedJobs with refilled rows - but the ids it waited for were almost always the
     // ids it already had, and the wait was serial. Measured live on a ranked Pro page: hydrate 808ms, then jobdesc
@@ -5075,7 +4996,7 @@ async function getHandler(
           hydrate,
           idOf: (row: any) => String(row.id),
         });
-        paginatedJobs = [...hydrated.rows, ...tailPageRows];
+        paginatedJobs = hydrated.rows;
         if (hydrated.refilled > 0 || hydrated.dropped > 0) {
           log.warn("Pro page refilled after hydration misses", { dropped: hydrated.dropped, refilled: hydrated.refilled, returned: paginatedJobs.length });
         }
@@ -5690,9 +5611,9 @@ async function getHandler(
      * describes THIS answer's rows, not the next one's, and where the walk changes order this answer says so up front
      * with `orderNext`, so a client is never surprised by the page it is about to be given.
      */
-    const cursorWalk = Boolean(rankedCursor || dbCursor || tailCursor || feedCursor);
+    const cursorWalk = Boolean(rankedCursor || dbCursor || feedCursor);
     // The cached-ids path serves the ranked list too: the cache stores the ids of a ranked answer, in rank order.
-    const servedFromRankedPool = rankedWalk || (!cursorWalk && !dbPaging && !tailActive && !poolWindowServed && !poolDegraded);
+    const servedFromRankedPool = rankedWalk || (!cursorWalk && !dbPaging && !poolWindowServed && !poolDegraded);
     // `rankedPageStart` used to sit here as the gate on the page-1 mint. The mint is now decided once, below, by
     // `rankedPageOrder` (which is where page 1 computes the order it was served in), so the variable had no reader left
     // and the lint gate caught it as unused (22 Dec). Removed rather than kept for symmetry.
@@ -5707,14 +5628,14 @@ async function getHandler(
     // actually served from the ranked pool (a filtered or degraded page is not, and must keep the ladder's handover).
     // The ladder only speaks for a page that was walking it: a strict cursor, a rung, or a tail. A filtered request
     // pages through the ladder, never through the ranked pool, so the ranked order is not even computed for it.
-    const ladderInvolved = Boolean(feedCursor) || Boolean(cursorRung) || rungWalk || strictWalkContinues || tailActive;
+    const ladderInvolved = Boolean(feedCursor) || Boolean(cursorRung) || rungWalk || strictWalkContinues;
     const rankedPageOrder = rankedOrder ?? (
       // The cached-ids path serves the ranked list in rank order, so it is a ranked walk too: its ids ARE the order, and
       // a page of them that has ids left must continue as ranked rather than hand a recency cursor to a reader who was
       // reading rank (22 Dec). Without this a cache-on answer minted a tail cursor and the next page silently re-sorted.
       cachedIds
       ? cachedIds
-      : !ladderInvolved && !cursorWalk && !dbPaging && !tailActive && !poolWindowServed && !poolDegraded && servedFromRankedPool
+      : !ladderInvolved && !cursorWalk && !dbPaging && !poolWindowServed && !poolDegraded && servedFromRankedPool
       // A filtered request pages through the ladder, never through the ranked pool: page 1 of it must hand the ladder on
       // rather than start a ranked walk the next page would then have to be walked as.
       && !hasExplicitFilterParams(searchParams)
@@ -5724,11 +5645,11 @@ async function getHandler(
     // Any rows left in the pool earns a cursor, not a full page's worth (22 Dec): a page that reports more must carry
     // something to ask with. Where the ladder hands on instead, the handover IS that something - the rung cursor below.
     // Every cursor this page mints carries the rows it served (30 Dec 2026). Six of the seven tail mints passed
-    // { at, id } and nothing else, so `tailCursor?.served` was always undefined: the guard that excludes already-served
-    // rows could not fire even after it learned to read the third cursor, because no tail cursor ever carried a name.
+    // { at, id } and nothing else, so no tail cursor ever carried a name and the guard that excludes already-served
+    // rows could not fire.
     // A mint that ends a page and omits the names is the same hole with a different line number, so every mint below
     // uses this one expression instead of spelling it per site.
-    const tailServedNow = servedNames(tailCursor?.served, paginatedJobs);
+    const tailServedNow = servedNames(undefined, paginatedJobs);
     const ladderContinuation = dbPaging
         ? await (async () => {
             const pageRows = dbPageRows.slice(0, pageSize);
@@ -5768,20 +5689,7 @@ async function getHandler(
             }
             return {};
           })()
-        : tailActive
-          ? await (async () => {
-              if (!tailHasNext) return {};
-              // The anchor is the OLDEST row served, taken from the rows in the list's own order. tailPageRows is
-              // rankContinuation output - its last element is the lowest-scored, not the oldest - so anchoring on it
-              // re-reads a window the reader has already seen. With no tail rows on this page the last row is a pool
-              // row, and the pool is in list order.
-              const oldest = tailRows.length ? tailRows[tailRows.length - 1] : paginatedJobs[paginatedJobs.length - 1];
-              if (!oldest) return {};
-              return oldest.posted_at
-                ? { nextCursor: await signFeedTailCursor({ at: oldest.posted_at, id: String(oldest.id), served: tailServedNow }, cursorSecret) }
-                : { nextCursor: await signFeedTailCursor({ at: null, id: String(oldest.id), served: tailServedNow }, cursorSecret) };
-            })()
-          : await (async () => {
+        : await (async () => {
               // Any answer that carries a full page can be continued, degraded or not: the rows in hand anchor the
               // next request and the client needs nothing else. Emitting the anchor only on the happy path is why
               // every degraded reason reintroduced the same false end-of-list - first deadline-fallback, then
@@ -6038,7 +5946,7 @@ async function getHandler(
       // it hands back a null anchor, so the next request reads the null-posted segment once instead of re-walking it.
       // A null-anchored page advances within that segment by id, so a full page of nulls cannot loop either.
       ...continuation,
-      ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      ...(dbPaging ? { hasNextPage: dbHasNext } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
       // branches set it, and the feed page reads it as `Boolean(res.hasNextPage)` (page.tsx:1357): an omitted field is
       // undefined, which is falsy, so a client that had a full page in hand concluded the list had ended. Derived from
@@ -6057,9 +5965,7 @@ async function getHandler(
         ? Boolean(searchParams.get("cursor")) && (tailFailed || cursorTerminalFailed || rungReadFailed)
         : dbPaging
           ? dbHasNext
-          : tailActive
-            ? tailHasNext || (to + 1 < cappedJobs.length)
-            : cachedIds
+          : cachedIds
               ? page * pageSize < cachedIds.length
               // Evidence, not arithmetic: a cursor page that came up short carries the terminal rows it continued with,
               // and strictContinuationHasNext is the probe row past them. Nothing here consults a cached list, because

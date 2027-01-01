@@ -6,7 +6,7 @@
 //
 // This walks the real route (mocked Supabase only) and asserts the whole set is reachable: the dated rows AND the
 // null-posted rows, by id set, with the count the server itself matched.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]> }));
@@ -81,7 +81,7 @@ async function walk(pageSize: number, stopOn: "cursor" | "hasNextPage" = "cursor
   const shapes: PageShape[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < 12; i += 1) {
-    const qs = `category=engineering&pageSize=${pageSize}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const qs = `sort=newest&category=engineering&pageSize=${pageSize}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
     const { status, body } = await call(qs);
     expect(status, `page ${i + 1} status`).toBe(200);
     const ids = (body.jobs || []).map((j: any) => j.id);
@@ -104,19 +104,16 @@ beforeAll(async () => {
   Object.assign(process.env, {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
     COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
-    RECOMMENDED_FILTERED_DB_PAGING: "1",
   });
   GET = (await import("@/app/api/jobs/recommended/route")).GET;
 }, 30000);
 
 beforeEach(() => {
-  process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
   process.env.TIER_CONTINUATION_ENABLED = "false";
   const jobs = [...DATED, ...NULLS];
   state.tables = { jobs, jobs_public: jobs, subscriptions: [], user_preferences: [] };
 });
 afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
-afterAll(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
 
 describe("the dated walk handing over to the null-posted segment", () => {
   it("reaches the null-posted rows when the dated rows end exactly on a page boundary", async () => {
