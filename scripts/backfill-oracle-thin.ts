@@ -28,6 +28,8 @@ import { getAdapter } from './adapters';
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
 import { THIN_MAX, boardPrefixFor, classifyReach, isThinRow, sameBoard, shouldReplace } from './backfill-oracle-thin-rules';
 import { SourceConfig } from './types';
+import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
+import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 
 function valueOf(flag: string): string | undefined {
   const hit = process.argv.find((a) => a.startsWith(`--${flag}=`));
@@ -74,6 +76,10 @@ interface StoredRow {
   stored: string;
   /** The value of jobs.description as read, so the column copy can be written against it and nothing else. */
   jobsDescription: string | null;
+  /** Read for the late-body fill: the fill derives the score's inputs from the body this pass writes (row 506). */
+  title: string;
+  category: string | null;
+  scoringInputs: unknown;
 }
 
 const textLength = (t: string | null | undefined) => (t || '').trim().length;
@@ -147,12 +153,12 @@ async function main() {
     // first thousand. On eofd-cx_1001 that made the pass see 1,000 of ~7,600 stored rows and report "522 class
     // rows" for a board whose class is 7,496 - a rate over a slice, presented as a rate over the board. The drain
     // pages its reads for the same reason.
-    const rows: Array<{ id: string; source_job_id: string; description: string | null }> = [];
+    const rows: Array<{ id: string; source_job_id: string; description: string | null; title: string; category: string | null; scoring_inputs: unknown }> = [];
     const PAGE = 1000;
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await supabase
         .from('jobs')
-        .select('id, source_job_id, description')
+        .select('id, source_job_id, description, title, category, scoring_inputs')
         .eq('is_active', true)
         .eq('source', SOURCE)
         // `like`, not `ilike`: the prefix is a case-preserving board name, the table is 750k rows, and an ilike here
@@ -162,7 +168,7 @@ async function main() {
         .order('id', { ascending: true })
         .range(from, from + PAGE - 1);
       if (error) throw new Error(`jobs read failed: ${error.message}`);
-      const page = (data || []) as Array<{ id: string; source_job_id: string; description: string | null }>;
+      const page = (data || []) as Array<{ id: string; source_job_id: string; description: string | null; title: string; category: string | null; scoring_inputs: unknown }>;
       rows.push(...page);
       if (page.length < PAGE) break;
     }
@@ -187,7 +193,15 @@ async function main() {
       const text = best(r);
       const len = textLength(text);
       if (isThinRow(text)) {
-        thin.push({ id: r.id, source_job_id: r.source_job_id, stored: text, jobsDescription: r.description });
+        thin.push({
+          id: r.id,
+          source_job_id: r.source_job_id,
+          stored: text,
+          jobsDescription: r.description,
+          title: r.title,
+          category: r.category,
+          scoringInputs: r.scoring_inputs,
+        });
         continue;
       }
       // Everything that is not thin is "known" to the adapter, so its detail is never requested: the budget is
@@ -250,6 +264,20 @@ async function main() {
           console.error(`   ${row.source_job_id}: write failed - ${up.error.message}`);
           stats.failed++;
           continue;
+        }
+        // The score's inputs are derived from the body too, and this pass is the case the freeze rule was written
+        // for: the row was stored from 1-59 characters, so it holds either no value or one derived from that snippet,
+        // and the scorer reads the stored value over the text. Same rule as the ingest's late-body fill, asked before
+        // any extraction so the ordinary path pays nothing (row 506).
+        const late = scoringInputsForLateBody(row.scoringInputs, {
+          title: row.title,
+          description: body,
+          skills: rowSkillsForIngest({ title: row.title, description: body }),
+          category: row.category ?? undefined,
+        });
+        if (late.scoring_inputs) {
+          const { error: siErr } = await supabase.from('jobs').update({ scoring_inputs: late.scoring_inputs }).eq('id', row.id);
+          if (siErr) console.error(`   ${row.source_job_id}: scoring_inputs fill failed - ${siErr.message}`);
         }
         // The column copy is guarded the way the drain guards its own update: the write only lands on the exact
         // value that was read, so a row someone else has since filled keeps their body rather than losing it to a
