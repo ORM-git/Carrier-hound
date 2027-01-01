@@ -37,6 +37,22 @@ export interface DunningDispatchSummary {
   skippedNoRecipient: number;
   cappedOut: number;
   missingMailEnv: boolean;
+  /** True when the send switch is off: nothing was sent, nothing was marked, rows stay queued. */
+  sendsDisabled: boolean;
+  /** How many notices were waiting while the switch was off. */
+  waiting: number;
+}
+
+/**
+ * The send switch. A dunning email is customer-facing copy, so the outbox drains only when someone has approved the
+ * words. Unset is the default and means OFF: queued rows are left untouched and the run reports how many are waiting.
+ * Turning it on is a deliberate change to the workflow that passes it (one env line), never a side effect of merging
+ * code - and it is the owner's copy decision, not ours.
+ */
+export const DUNNING_SEND_SWITCH = "DUNNING_EMAILS_ENABLED";
+
+export function dunningSendsEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env[DUNNING_SEND_SWITCH] ?? "").trim().toLowerCase() === "true";
 }
 
 export const DUNNING_DISPATCH_BATCH_SIZE = 25;
@@ -101,6 +117,8 @@ export async function dispatchQueuedDunningEmails(options?: {
   mailer?: MailerConfig | null;
   cfEnv?: Record<string, any>;
   now?: Date;
+  /** Overrides the switch for a test or a dry run; the default is DUNNING_SEND_SWITCH from the environment. */
+  sendsEnabled?: boolean;
 }): Promise<DunningDispatchSummary> {
   const summary: DunningDispatchSummary = {
     scanned: 0,
@@ -109,6 +127,8 @@ export async function dispatchQueuedDunningEmails(options?: {
     skippedNoRecipient: 0,
     cappedOut: 0,
     missingMailEnv: false,
+    sendsDisabled: false,
+    waiting: 0,
   };
 
   const batchSize = options?.batchSize ?? DUNNING_DISPATCH_BATCH_SIZE;
@@ -116,6 +136,27 @@ export async function dispatchQueuedDunningEmails(options?: {
   if (!supabase) {
     throw new Error("dispatchQueuedDunningEmails requires a supabase client");
   }
+  // The switch comes first: with it off there is no send to attempt, and a missing mail env is not the reason.
+  const sendsEnabled = options?.sendsEnabled ?? dunningSendsEnabled();
+  if (!sendsEnabled) {
+    summary.sendsDisabled = true;
+    try {
+      // Count what is waiting, so an off switch cannot quietly become a backlog nobody sees.
+      const counted = await (supabase
+        .from("dunning_logs")
+        .select("id", { count: "exact", head: true })
+        .eq("dunning_email_queued", true)
+        .is("dunning_email_sent_at", null) as any);
+      if (typeof counted?.count === "number") summary.waiting = counted.count;
+    } catch {
+      summary.waiting = 0;
+    }
+    log.warn(
+      `[DunningDispatch] Sends are OFF (${DUNNING_SEND_SWITCH} is not "true"): ${summary.waiting} notice(s) waiting, nothing sent and nothing marked.`
+    );
+    return summary;
+  }
+
   const mailer =
     options?.mailer !== undefined ? options.mailer : readAppsScriptConfig(options?.cfEnv);
   if (!mailer || !mailer.url || !mailer.secret) {

@@ -22,8 +22,16 @@ async function main() {
 
   const summary = await dispatchQueuedDunningEmails({ supabase });
   console.log(
-    `[DunningDispatch] scanned=${summary.scanned} sent=${summary.sent} failed=${summary.failed} skipped_no_recipient=${summary.skippedNoRecipient} capped_out=${summary.cappedOut} missing_mail_env=${summary.missingMailEnv}`
+    `[DunningDispatch] scanned=${summary.scanned} sent=${summary.sent} failed=${summary.failed} skipped_no_recipient=${summary.skippedNoRecipient} capped_out=${summary.cappedOut} missing_mail_env=${summary.missingMailEnv} sends_disabled=${summary.sendsDisabled} waiting=${summary.waiting}`
   );
+  if (summary.sendsDisabled) {
+    // Copy approval is the owner's. The switch is off, so the outbox is untouched and this run is a pass with a
+    // notice rather than a red - the same shape as the missing mail env step.
+    console.log(
+      `::notice::Dunning sends are OFF (DUNNING_EMAILS_ENABLED is not "true"); ${summary.waiting} notice(s) left queued.`
+    );
+    process.exit(0);
+  }
   if (summary.missingMailEnv) {
     // Owner step pending: pass with a notice instead of a daily red run.
     console.log("::notice::APPS_SCRIPT_MAIL_URL/APPS_SCRIPT_MAIL_SECRET not configured (owner step pending); dunning dispatch skipped.");
