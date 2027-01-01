@@ -29,7 +29,7 @@ import { salaryFloorLabel } from "@/lib/jobs/filterValueLabels";
 type SectionId = "basic" | "interests" | "company";
 const SECTIONS: Array<{ id: SectionId; title: string; sub: string }> = [
   { id: "basic", title: "Basic Job Criteria", sub: "Job Function / Job Type / Work Model..." },
-  { id: "interests", title: "Areas of Interests", sub: "Industry / Skill / Role(I/C/Manager)..." },
+  { id: "interests", title: "Areas of Interests", sub: "Skill / Role(I/C/Manager)..." },
   { id: "company", title: "Company Insights", sub: "Company Search / Job Source..." },
 ];
 // The drawer's salary chip formats the floor itself, so it had the same hardcoded dollar the chip and the Active row

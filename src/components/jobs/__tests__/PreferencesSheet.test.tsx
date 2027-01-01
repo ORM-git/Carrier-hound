@@ -367,7 +367,7 @@ describe("PreferencesSheet", () => {
 
   it("every section starts open (owner, 12 Dec) and shows its collapsed descriptor only once closed", () => {
     setup({});
-    for (const [id, title, sub] of [["basic", "Basic Job Criteria", "Job Function / Job Type / Work Model..."], ["compensation", "Salary and work authorization", "Minimum salary / work authorization"], ["interests", "Areas of Interests", "Industry / Skill / Role(IC/Manager)..."], ["company", "Company Insights", "Company Search / Exclude Staffing Agency..."]]) {
+    for (const [id, title, sub] of [["basic", "Basic Job Criteria", "Job Function / Job Type / Work Model..."], ["compensation", "Salary and work authorization", "Minimum salary / work authorization"], ["interests", "Areas of Interests", "Skill / Role(IC/Manager)..."], ["company", "Company Insights", "Company Search / Exclude Staffing Agency..."]]) {
       const heading = screen.getByRole("button", { name: new RegExp(`^${title.replace("&", "\\&")}`) });
       expect(heading.getAttribute("aria-expanded"), `${id} starts open`).toBe("true");
       // No descriptor while open: the summary is an affordance for a closed section, not a subtitle.
