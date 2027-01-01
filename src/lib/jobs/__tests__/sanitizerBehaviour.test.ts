@@ -56,10 +56,14 @@ describe('stripHtml', () => {
     expect(stripHtml('&#65;&#66;')).toBe('AB');
   });
 
-  it('decodes in a fixed order, so a double-encoded entity ends up as a live character', () => {
-    // Pinned as it is: &amp; is decoded before &lt;, so "&amp;lt;b&amp;gt;" becomes the literal text "<b>"
-    // rather than the escaped text. Anything that later treats this output as HTML gets markup back.
-    expect(stripHtml('&amp;lt;b&amp;gt;')).toBe('<b>');
+  it('decodes one level and no more, and never hands back markup as text (row 351)', () => {
+    // Changed deliberately on 1 Jan 2027. The old order decoded &amp; before &lt; and stripped tags before either,
+    // so "&amp;lt;b&amp;gt;" came back as the literal text "<b>" - markup handed to a caller as prose, which is the
+    // defect row 351 names. Now the decode runs first, one level only, and the tag pass after it removes whatever the
+    // decode turned into markup: a body the API escaped once (greenhouse) becomes prose, and a body escaped twice
+    // keeps its remaining escape rather than gaining a tag.
+    expect(stripHtml('&amp;lt;b&amp;gt;')).toBe('&lt;b&gt;');
+    expect(stripHtml('&amp;lt;b&amp;gt;')).not.toContain('<');
     expect(stripHtml('&amp;amp;')).toBe('&amp;');
   });
 
