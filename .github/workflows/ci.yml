@@ -127,7 +127,27 @@ jobs:
             files=$(git ls-files)
           fi
 
-          has() { printf '%s\n' "${files}" | grep -qE "$1"; }
+          # 31 Dec 2026: this was `printf ... | grep -qE`, and under `set -o pipefail` that turns a MATCH into a
+          # failure on a long list. `grep -q` exits at the first match, printf takes SIGPIPE (exit 141), and pipefail
+          # reports the pipeline as failed - so every flag came out false. On a pull request the list is short and
+          # printf finishes before grep exits, which is why it survived: a manual dispatch fell back to `git ls-files`,
+          # 6,598 lines, every flag false, both vitest shards skipped, and the run reported green having tested
+          # nothing. A here-string hands grep a file instead of a pipe, so there is no writer to kill.
+          has() { grep -qE "$1" <<< "${files}"; }
+          # The bug above is invisible on a short list, so test the helper itself on a long one before trusting it.
+          __long=$(seq 1 20000 | sed 's|^|src/probe-|')
+          __saved=${files}
+          files=${__long}
+          if ! has '^src/probe-19999$'; then
+            echo "::error::the change filter reported no match on a 20000-line list - the pipefail/SIGPIPE bug is back"
+            exit 1
+          fi
+          if has '^no-such-prefix/'; then
+            echo "::error::the change filter matched a prefix that is not in the list"
+            exit 1
+          fi
+          files=${__saved}
+          echo "change filter self-test passed on a 20000-line list"
           flag() {
             if has "$2"; then echo "$1=true" >> "${GITHUB_OUTPUT}"; else echo "$1=false" >> "${GITHUB_OUTPUT}"; fi
           }
