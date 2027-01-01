@@ -28,6 +28,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { checkSharedRateLimit } from "@/lib/api/sharedRateLimit";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 function getSupabaseAdmin() {
   if (process.env.NODE_ENV === "test" && (globalThis as any).__mockSupabaseClient) {
@@ -35,11 +36,11 @@ function getSupabaseAdmin() {
   }
 
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+    readRuntimeEnv("SUPABASE_URL") ||
     "https://szakevhxhwpeskidvtfs.supabase.co";
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") || readRuntimeEnv("SUPABASE_SERVICE_KEY");
 
   const missing = checkRequiredEnv(
     {

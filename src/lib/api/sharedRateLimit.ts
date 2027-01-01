@@ -3,6 +3,7 @@ import { emptyEnv } from "@/lib/api/envCheck";
 import { rpcWithRetry } from "../db/rpcRetry";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 const log = createLogger({ context: { module: "api/sharedRateLimit" } });
 
@@ -30,12 +31,12 @@ export function getRateLimitClient(clientOverride?: any, envOverrides?: Record<s
   if (rlClient) return rlClient;
   const url =
     (envOverrides && (envOverrides["NEXT_PUBLIC_SUPABASE_URL"] || envOverrides["SUPABASE_URL"])) ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL;
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+    readRuntimeEnv("SUPABASE_URL");
   const key =
     (envOverrides && (envOverrides["SUPABASE_SERVICE_ROLE_KEY"] || envOverrides["SUPABASE_SERVICE_KEY"])) ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    readRuntimeEnv("SUPABASE_SERVICE_KEY");
   if (!url || !key) return null;
   rlClient = createClient(url, key, { auth: { persistSession: false } });
   return rlClient;

@@ -14,6 +14,7 @@ import {
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_CODE_TO_NAME, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 const log = createLogger({ context: { module: "api/jobs" } });
 
@@ -72,13 +73,13 @@ export async function searchJobs(
   clientOverride?: any
 ): Promise<SearchJobsResult> {
   const isServerWithServiceKey =
-    typeof window === "undefined" && Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
+    typeof window === "undefined" && Boolean(readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY"));
   const supabase =
     clientOverride ||
     (isServerWithServiceKey
       ? createSupabaseClient(
-          process.env.NEXT_PUBLIC_SUPABASE_URL || "https://szakevhxhwpeskidvtfs.supabase.co",
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
+          readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") || "https://szakevhxhwpeskidvtfs.supabase.co",
+          readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY")!
         )
       : createClient());
   const targetTable = isServerWithServiceKey ? "jobs" : "jobs_public";

@@ -2,6 +2,7 @@ import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { createClient } from "@supabase/supabase-js";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 const log = createLogger({ context: { module: "billing/dunning" } });
 
@@ -27,8 +28,8 @@ export interface DunningEventPayload {
  * writes actually landed; anything else is logged as the failure it is, with the reason.
  */
 export async function processFailedRenewalDunning(payload: DunningEventPayload) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://szakevhxhwpeskidvtfs.supabase.co";
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const url = readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") || "https://szakevhxhwpeskidvtfs.supabase.co";
+  const key = readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY");
   if (!key) return;
 
   const supabase = createClient(url, key);

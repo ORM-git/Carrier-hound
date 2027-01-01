@@ -18,6 +18,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { getRedis } from "@/lib/cache/redis";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 export interface RuntimeFlagDefinition {
   flag: string;
@@ -128,8 +129,8 @@ function defaultClient(): any {
       sharedClient = null;
       return null;
     }
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const url = readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL");
+    const key = readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !key) {
       sharedClient = null;
       return null;

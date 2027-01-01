@@ -1,3 +1,4 @@
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 /**
  * In-product error log (public.error_events, migration 20261121a). Written
  * best-effort by reportRequestErrorToSentry; read by /api/admin/errors.
@@ -61,8 +62,8 @@ export async function buildErrorEventRow(
 export async function recordErrorEvent(request: Request, error: unknown): Promise<void> {
   try {
     if (typeof window !== "undefined") return;
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    const supabaseUrl = readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") || readRuntimeEnv("SUPABASE_URL");
+    const serviceKey = readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") || readRuntimeEnv("SUPABASE_SERVICE_KEY");
     if (!supabaseUrl || !serviceKey) return;
 
     const row = await buildErrorEventRow(request, error);
