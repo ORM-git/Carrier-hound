@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
-const mockProcess = vi.hoisted(() => vi.fn(async () => undefined));
+const mockProcess = vi.hoisted(() => vi.fn(async (_payload?: any) => undefined));
 
 vi.mock("@/lib/observability/logger", () => ({ createLogger: () => logger }));
-vi.mock("../dunning", () => ({ processFailedRenewalDunning: (...args: any[]) => mockProcess(...args) }));
+vi.mock("../dunning", () => ({ processFailedRenewalDunning: (payload?: any) => mockProcess(payload) }));
 
 import { queueFailedRenewalNotice } from "../failedRenewalNotice";
 
