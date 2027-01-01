@@ -127,6 +127,7 @@ import { claimSources, releaseSources, sourceClaimsEnabled, recordClaimsDegraded
 import {
   boardCompanySlug,
   isEmployerAtsSourceType,
+  isEmployerBoardSourceType,
   stripBoardTypeSuffix,
 } from '../src/lib/jobs/atsSourceTypes';
 import { writeJobLocations } from './utils/jobLocationsWrite';
@@ -1469,7 +1470,9 @@ export async function prefetchCompanyState(
   const boardSlugs = new Set<string>();
 
   for (const source of sources) {
-    if (!isEmployerAtsSourceType(source.type)) continue;
+    // Employer boards AND employer careers pages: the resolve below creates a company for both, so both have to be
+    // prefetched or a careers-page board pays one lookup per board for a row this query could have carried.
+    if (!isEmployerBoardSourceType(source.type)) continue;
     const target = (source.target || '').trim();
     if (!target) continue;
     boardSlugs.add(target);
@@ -5660,10 +5663,20 @@ async function main() {
           console.log(`     Apply URL: ${s.apply_url}`);
           if (s.salary_text) console.log(`     Salary: ${s.salary_text}`);
         } else {
-          // Resolve company_id if companies table exists
+          // Resolve company_id if companies table exists.
+          //
+          // The question here is "is this one employer's own board or careers page", not "is this an ATS tenant". A
+          // careers page's name is the employer's name, so its company row is a company row; a feed's `company` is a
+          // per-job name harvested from the feed, so feeds are excluded (see EMPLOYER_CAREERS_PAGE_SOURCE_TYPES).
+          // Before 1 Jan 2027 this read isAtsSource, which left every generic-scraper board's rows with a null
+          // company_id by construction while the crawl touched them: wpjobs had 1,911 such rows, 1,631 of them seen
+          // in the last two days.
           let companyId: string | null = null;
+          // Two questions, two variables: `isAts` below still decides board health, the board-seen path and the
+          // expiry arm for this board, and none of that changes here. Only the company resolve asks the wider one.
           const isAts = isAtsSource(source.type);
-          if (isAts && hasCompaniesTable) {
+          const isEmployerBoard = isEmployerBoardSourceType(source.type);
+          if (isEmployerBoard && hasCompaniesTable) {
             const companyName = stripBoardTypeSuffix(source.name);
             // source_url is declared `string | null`, so the fallback can be null and `||` propagates it;
             // the primary apply_url is non-nullable. getOrCreateCompany takes `string | undefined`, and a null
