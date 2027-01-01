@@ -24,3 +24,9 @@ export function consumeOnboardingReplaced(): boolean {
   document.cookie = `${ONBOARDING_REPLACED_COOKIE}=; path=/; max-age=0; samesite=lax; secure`;
   return true;
 }
+
+/** Sign-out drops the mark: it belongs to one reader's arrival, not to the device (row 578, 1 Jan 2027). */
+export function clearOnboardingReplaced(): void {
+  if (typeof document === "undefined") return;
+  document.cookie = `${ONBOARDING_REPLACED_COOKIE}=; path=/; max-age=0; samesite=lax; secure`;
+}

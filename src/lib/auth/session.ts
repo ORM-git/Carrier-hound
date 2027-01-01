@@ -17,6 +17,8 @@ import {
 export { getValidReturnUrl } from "./returnTo";
 import { markAccountOnboardingCompleted } from "./onboarding";
 import { markIntentionalSignOut } from "./sessionLoss";
+import { clearDemoCategoryCookies } from "@/lib/demo/demoCategoryCookie";
+import { clearOnboardingReplaced } from "./onboardingReplaced";
 import { clearCandidateProfileMemoryCache } from "../resume/storage";
 import { clearTrackerMemoryState } from "../tracker/storage";
 import type { User } from "@supabase/supabase-js";
@@ -1133,6 +1135,11 @@ export async function signOutUser(): Promise<void> {
     toRemove.forEach((k) => localStorage.removeItem(k));
 
     document.cookie = `${USER_EMAIL_KEY}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+    // Row 578: the demo category, its owner stamp, the arrival marker and the onboarding-replaced mark are the
+    // reader's own state, and sign-out is where they stop being that reader's device. Leaving them set meant the
+    // next person on a shared browser arrived at a device still carrying someone else's pick.
+    clearDemoCategoryCookies();
+    clearOnboardingReplaced();
     clearCandidateProfileMemoryCache();
     clearTrackerMemoryState();
     window.dispatchEvent(new Event("careermonke_auth_updated"));
