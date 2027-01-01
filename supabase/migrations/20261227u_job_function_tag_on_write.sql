@@ -1,5 +1,8 @@
 -- 20261227u_job_function_tag_on_write.sql
 --
+-- REPLACED by 20270101n_job_function_tags_follow_column.sql (1 Jan 2027), which also follows a title change. Do not apply
+-- this file after that one.
+--
 -- The tag row follows the column on the update path too, not only on INSERT.
 --
 -- The hole this closes, measured in production on 27 Dec 2026:
