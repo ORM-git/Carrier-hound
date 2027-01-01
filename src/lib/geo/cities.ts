@@ -421,9 +421,11 @@ function countryNamedIn(loc: string): string {
 /**
  * State codes that mean something else after a city in this country, so they are no evidence of the US: the country's
  * own code is always one, and these are its regions ("Amsterdam, NH" is Noord-Holland, "Chennai, TN" is Tamil Nadu,
- * "Dublin, Co" is County Dublin). "London, CA" is Canada as often as California and keeps the answer it had.
+ * "Dublin, Co" is County Dublin, "Sydney, WA" is a list with Western Australia). "London, CA" is Canada as often as
+ * California and keeps the answer it had.
  */
 const NOT_A_US_STATE_AFTER: Record<string, string[]> = {
+  AU: ['WA'],
   ES: ['CT', 'MD'],
   GB: ['CA'],
   IE: ['CO'],
@@ -432,46 +434,168 @@ const NOT_A_US_STATE_AFTER: Record<string, string[]> = {
   PL: ['MA'],
 };
 
+type Region = 'US' | 'CA' | 'AU' | 'GB';
+const REGIONS: Record<Region, Record<string, string>> = {
+  US: usStates,
+  CA: {
+    AB: 'Alberta', BC: 'British Columbia', MB: 'Manitoba', NB: 'New Brunswick', NL: 'Newfoundland and Labrador',
+    NS: 'Nova Scotia', NT: 'Northwest Territories', NU: 'Nunavut', ON: 'Ontario', PE: 'Prince Edward Island',
+    QC: 'Quebec', SK: 'Saskatchewan', YT: 'Yukon',
+  },
+  AU: {
+    ACT: 'Australian Capital Territory', NSW: 'New South Wales', NT: 'Northern Territory', QLD: 'Queensland',
+    SA: 'South Australia', TAS: 'Tasmania', VIC: 'Victoria', WA: 'Western Australia',
+  },
+  GB: {},
+};
+const COUNTRY_WORDS: Record<string, string> = {
+  US: 'United States|USA?|U[.]S[.]?(?:A[.]?)?',
+  GB: 'United Kingdom|Great Britain|UK|U[.]K[.]?|(?<!new )England|Scotland|(?<!south )Wales',
+};
+
 /**
- * A case-insensitive pattern for "this text names the city, and not as a US town", or null for a US city.
+ * Where else a registry name is a real place: the states, provinces or UK that hold a town of that name with more than
+ * 5,000 people (GeoNames, from the gazetteer on cm/city-extractor), plus the smaller Australian Richmonds and Waterloo.
+ * A code says nothing by itself - WA is Washington and Western Australia, CA is California and Canada - so away from
+ * the city's side it counts only for a pair listed here, and any other pair leaves the row where it was.
+ */
+const NAMESAKES: Record<string, Partial<Record<Region, string[]>>> = {
+  amsterdam: { US: ['NY'] },
+  belgrade: { US: ['MT'] },
+  berkeley: { AU: ['NSW'] },
+  berlin: { US: ['NH', 'NJ', 'WI', 'MD'] },
+  boston: { GB: [] },
+  cambridge: { CA: ['ON'], GB: [] },
+  delhi: { US: ['CA'], CA: ['ON'] },
+  dublin: { US: ['CA', 'OH', 'GA'] },
+  evanston: { CA: ['AB'] },
+  geneva: { US: ['IL', 'NY', 'OH'] },
+  irvine: { GB: [] },
+  kirkland: { CA: ['QC'] },
+  london: { US: ['OH', 'KY'], CA: ['ON'] },
+  madras: { US: ['OR'] },
+  markham: { US: ['IL'] },
+  melbourne: { US: ['FL'] },
+  'north sydney': { CA: ['NS'] },
+  oxford: { US: ['MS', 'OH', 'AL', 'CT', 'NC', 'MA', 'PA'] },
+  paris: { US: ['TX', 'TN', 'KY', 'IL', 'ME'], CA: ['ON'] },
+  potsdam: { US: ['NY'] },
+  reading: { US: ['PA', 'MA', 'OH'] },
+  richmond: { US: ['VA', 'CA', 'IN', 'KY', 'TX', 'MI', 'MO'], AU: ['VIC', 'NSW', 'QLD', 'SA', 'TAS'], GB: [] },
+  rotterdam: { US: ['NY'] },
+  somerville: { AU: ['VIC'] },
+  sydney: { CA: ['NS'] },
+  toronto: { AU: ['NSW'] },
+  vancouver: { US: ['WA'] },
+  waltham: { GB: [] },
+  warsaw: { US: ['IN'] },
+  washington: { GB: [] },
+  waterloo: { US: ['IA', 'IL', 'NY'], AU: ['NSW'] },
+};
+
+/** The states the US pins are in, so that the state after one of them is read as its own. */
+const PIN_STATES: Record<string, string[]> = {
+  'sf-bay': ['CA'],
+  nyc: ['NY'],
+  seattle: ['WA'],
+  austin: ['TX'],
+  boston: ['MA'],
+  'los-angeles': ['CA'],
+  chicago: ['IL'],
+  denver: ['CO'],
+  'washington-dc': ['DC', 'VA', 'MD'],
+};
+
+// "London, New York" and "London, Washington, DC" are two cities.
+const stateName = (name: string) => (name === 'Washington' ? 'Washington(?![ ,]+D[.]?C)' : name);
+const countryWords = (cc: string) => COUNTRY_WORDS[cc] ?? COUNTRY_CENTROIDS[cc]?.name ?? cc;
+// A region or a country has to end the place, so "London, or remote" is not Oregon and "Dublin, in-office" is not
+// Indiana.
+const ENDS = '(?= *(?:$|[,;/|()]|-?[0-9]{5}|-US)| +(?:-|&|or |and ))';
+// The rest of one place: a list is split at ; / | and at "or", "and", "&".
+const SAME_PLACE = '(?:(?! (?:or|and|&) )[^;/|])*';
+
+/**
+ * A case-insensitive pattern for "this text names the city in its own country", or null when no other country has one.
  *
- * "Vancouver, WA", "Vancouver, Washington, United States" and "WA-Vancouver-98665" do not match for Vancouver.
- * "Vancouver, BC; Seattle, WA" does: only the state written against the city's own name counts, the rule the Python
- * ingest applies (_US_NAMESAKE_RE in scripts/scraper/enrichment.py), so another place in the list never decides.
+ * It fails for a place that is somewhere else in every spot the city is named:
+ *  - a US state against the city's own name, either side: "Vancouver, WA", "WA-Vancouver-98665".
+ *  - a region further on in the same place, when NAMESAKES says the city is really there: "Vancouver, Clark County, WA",
+ *    "Richmond, VIC", "Cambridge, ON". The city decides what the code means, never the code alone.
+ *
+ * "Vancouver, BC; Seattle, WA" and "Toronto, Atlanta, GA" match: a code never decides for a city it does not hold, for
+ * another known city written right before it, or for a city whose own province or country is there too.
  *
  * The pin's count runs this as a RegExp and the pin's list sends the same string to Postgres, so the two cannot
  * disagree. It holds no backslash and no quote, which mean different things to JavaScript, PostgREST and Postgres.
  */
-export function cityOutsideUsPattern(city: GeoLocation): string | null {
-  if (city.countryCode === 'US') return null;
-  const notHere = [city.countryCode, ...(NOT_A_US_STATE_AFTER[city.countryCode] ?? [])];
-  const codes = Object.keys(usStates).filter((code) => !notHere.includes(code)).join('|');
-  // "London, New York" and "London, Washington, DC" are two cities.
-  const names = Object.values(usStates)
-    .filter((name) => name !== 'New York')
-    .map((name) => (name === 'Washington' ? 'Washington(?![ ,]+D[.]?C)' : name))
-    .join('|');
-  const us = 'United States|USA?|U[.]S[.]?(?:A[.]?)?';
-  const state = `(?:${codes}|${names})`;
-  // The state has to end the place, so "London, or remote" is not Oregon and "Dublin, in-office" is not Indiana.
-  const ends = '(?= *(?:$|[,;/|()]|-?[0-9]{5}|-US)| +(?:-|&|or |and ))';
-  // The other order: "WA-Vancouver-98665", "US-WA-Vancouver". It counts only where a place starts, so the WA in
-  // "Seattle, WA, Vancouver, BC" stays with Seattle.
-  const before = `(?<!(?:^|[;/|]) *(?:(?:${us}) *[-,] *(?:(?:${codes}) *[-,] *)?|(?:${codes})-))`;
-  const others = (city.aliases ?? []).join('|');
-  const named = `(?:${city.name}[a-z0-9]*${others ? `|(?<![a-z0-9])(?:${others})` : ''})(?![a-z0-9])`;
-  return `${before}${named}(?! *[ ,(-] *(?:${state}|${us})${ends})`;
+export function cityInOwnCountryPattern(city: GeoLocation, only?: Region): string | null {
+  const cc = city.countryCode;
+  const names = [...new Set([city.name.toLowerCase(), ...(city.aliases ?? [])])];
+  const abroad = (Object.keys(REGIONS) as Region[]).filter(
+    (r) => r !== cc && (!only || r === only) && (r === 'US' || names.some((n) => NAMESAKES[n]?.[r])),
+  );
+  if (abroad.length === 0) return null;
+
+  const us = COUNTRY_WORDS.US;
+  const notHere = [cc, ...(NOT_A_US_STATE_AFTER[cc] ?? [])];
+  let before = '';
+  let beside = '';
+  if (abroad.includes('US')) {
+    const codes = Object.keys(usStates).filter((code) => !notHere.includes(code)).join('|');
+    const states = Object.values(usStates).filter((name) => name !== 'New York').map(stateName).join('|');
+    // The other order: "WA-Vancouver-98665", "US-WA-Vancouver". It counts only where a place starts, so the WA in
+    // "Seattle, WA, Vancouver, BC" stays with Seattle.
+    before = `(?<!(?:^|[;/|]) *(?:(?:${us}) *[-,] *(?:(?:${codes}) *[-,] *)?|(?:${codes})-))`;
+    // "Richmond, CA" is Canada or California. "Richmond, CA, USA" is not.
+    const ownCodeInUs = cc in usStates ? `|${cc}(?: +[0-9]{5})?[ ,-]+(?:${us})` : '';
+    beside = `(?! *[ ,(-] *(?:${codes}|${states}|${us}${ownCodeInUs})${ENDS})`;
+  }
+
+  /** "No region of a country where this name is also a town": in front of it, or further on in the same place. */
+  const spelled = names.map((name) => {
+    const isName = name === city.name.toLowerCase();
+    const text = `${isName ? `${city.name}[a-z0-9]*` : `(?<![a-z0-9])${name}`}(?![a-z0-9])`;
+    let front = '';
+    const back: string[] = [];
+    for (const r of abroad) {
+      const held = NAMESAKES[name]?.[r]?.filter((code) => !notHere.includes(code));
+      if (!held) continue;
+      const where = [...held, ...held.map((code) => REGIONS[r][code]).filter((n) => n !== 'New York').map(stateName)];
+      if (held.length > 0) front += `(?<!(?:^|[;/|]) *(?:(?:${countryWords(r)}) *[-,] *)?(?:${where.join('|')}) *[-,] *(?:[^,;/|]*, *)?)`;
+      // "Dublin, Austin, TX" is two cities: the state belongs to the known city in front of it.
+      const theirs = TRUSTED_CITIES.filter(
+        (c) => c !== city && (held.includes(c.countryCode) || (r === 'US' ? PIN_STATES[c.id]?.some((st) => held.includes(st)) : c.countryCode === r)),
+      ).flatMap((c) => c.aliases ?? []);
+      const lastWords = [...new Set(theirs)].filter((n) => n !== name && !theirs.some((m) => n.endsWith(` ${m}`)));
+      const notTheirs = lastWords.length > 0 ? `(?<![ ,(-](?:${lastWords.join('|')})[ ,(-]+)` : '';
+      back.push(`${notTheirs}(?:${[...where, countryWords(r)].join('|')})`);
+    }
+    return { text, held: back.length > 0, clear: back.length > 0 ? `${front}${text}(?!${SAME_PLACE}[ ,(-](?:${back.join('|')})${ENDS})` : text };
+  });
+  // Its own province or country further on: the place is here, whatever else the text holds.
+  const own = [cc, countryWords(cc), ...Object.entries(REGIONS[cc as Region] ?? {}).flat()].join('|');
+  const ours = spelled.filter((n) => n.held).map((n) => n.text).join('|');
+  const inOwn = ours && `(?:${ours})(?=${SAME_PLACE}[ ,(-](?:${own})${ENDS})|`;
+  return `${before}(?:${inOwn}${spelled.map((n) => n.clear).join('|')})${beside}`;
 }
 
-const outsideUs = new Map<string, RegExp | null>();
-function namedOnlyAsUsTown(city: GeoLocation, loc: string): boolean {
-  let pattern = outsideUs.get(city.id);
+const patterns = new Map<string, RegExp | null>();
+function inOwnCountry(city: GeoLocation, loc: string, only?: Region): boolean {
+  const key = `${city.id} ${only ?? ''}`;
+  let pattern = patterns.get(key);
   if (pattern === undefined) {
-    const source = cityOutsideUsPattern(city);
+    const source = cityInOwnCountryPattern(city, only);
     pattern = source ? new RegExp(source, 'i') : null;
-    outsideUs.set(city.id, pattern);
+    patterns.set(key, pattern);
   }
-  return pattern !== null && !pattern.test(loc);
+  return pattern === null || pattern.test(loc);
+}
+
+/** The other country the text puts this city in, or '' when it is where the registry has it. */
+function namesakeCountry(city: GeoLocation, loc: string): string {
+  if (inOwnCountry(city, loc)) return '';
+  return (Object.keys(REGIONS) as Region[]).find((r) => !inOwnCountry(city, loc, r)) ?? 'US';
 }
 
 /**
@@ -506,7 +630,7 @@ export function resolveLocation(
   // The job's country: its code, else a country the text names. A city counts only when it is in that country (31 Dec
   // 2026): "London, Ontario" with code CA was a London pin, and "Cambridge, UK" was a Boston one.
   let effectiveCc = cc || countryNamedIn(loc);
-  let usTown = false;
+  let elsewhere = '';
 
   // 2. Match trusted tech hub cities by alias or name
   if (loc) {
@@ -519,9 +643,10 @@ export function resolveLocation(
           new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(loc)
         );
       if (!named) continue;
-      // With no code, a state written against the city says which one it is: "Richmond, VA" is not in Vancouver.
-      if (!cc && namedOnlyAsUsTown(city, loc)) {
-        usTown = true;
+      // With no code, the state or province says which one it is: "Richmond, VA" is not in Vancouver.
+      const abroad = cc ? '' : namesakeCountry(city, loc);
+      if (abroad) {
+        elsewhere ||= abroad;
         continue;
       }
       return {
@@ -534,7 +659,7 @@ export function resolveLocation(
       };
     }
   }
-  if (!effectiveCc && usTown) effectiveCc = 'US';
+  effectiveCc ||= elsewhere;
 
   // 3. Fallback: the country itself, when it is known or named.
   if (effectiveCc && COUNTRY_CENTROIDS[effectiveCc]) {

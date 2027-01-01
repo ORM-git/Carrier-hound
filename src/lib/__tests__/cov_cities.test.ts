@@ -164,15 +164,101 @@ describe("the pin's list, for jobs with no country code", () => {
     }
   });
 
-  it("asks nothing new of a US city, or of a job that has a country code", () => {
-    expect(radarCityBucket("boston")!.uncodedFilter).toBeNull();
+  it("asks nothing new of a US city with no namesake abroad, or of a job that has a country code", () => {
+    expect(radarCityBucket("austin")!.uncodedFilter).toBeNull();
     expect(radarCityBucket("vancouver")!.uncodedFilter).toMatch(/^country_code\.eq\.CA,and\(/);
   });
 
   it("sends a pattern that means the same to JavaScript, PostgREST and Postgres", () => {
     for (const city of TRUSTED_CITIES) {
       const quoted = /imatch\."(.*)"\)$/.exec(radarCityBucket(city.id)!.uncodedFilter ?? "");
-      if (city.countryCode !== "US") expect(quoted?.[1], city.id).toMatch(/^[^"\\]+$/);
+      if (city.countryCode !== "US" || quoted) expect(quoted?.[1], city.id).toMatch(/^[^"\\]+$/);
+    }
+  });
+});
+
+/** Card Q: a code decides the country only for a city that is really there. All with no country code. */
+describe("a region code is read against the city", () => {
+  const pin = (loc: string) => {
+    const at = resolveLocation(loc, null, null, null);
+    return at.type === "unlocated" ? "unlocated" : at.name;
+  };
+
+  // [location, the pin that used to take it, where it goes, the city whose list must not hold it]
+  const MOVED: Array<[string, string, string, string]> = [
+    ["Vancouver, Clark County, WA", "Vancouver", "United States", "vancouver"],
+    ["Vancouver, Clark County, WA 98661", "Vancouver", "United States", "vancouver"],
+    ["WA, Clark County, Vancouver", "Vancouver", "United States", "vancouver"],
+    ["Richmond, Henrico County, VA", "Vancouver", "United States", "vancouver"],
+    ["Richmond, Wayne County, IN", "Vancouver", "United States", "vancouver"],
+    ["Virginia, Richmond", "Vancouver", "United States", "vancouver"],
+    ["Richmond, VIC", "Vancouver", "Australia", "vancouver"],
+    ["Richmond, SA", "Vancouver", "Australia", "vancouver"],
+    ["Cambridge, ON", "Boston", "Canada", "boston"],
+    ["London, ON", "London", "Canada", "london"],
+    ["Sydney, NS", "Sydney", "Canada", "sydney"],
+  ];
+  it.each(MOVED)("%s leaves the %s pin for %s", (loc, before, after, cityId) => {
+    expect(before).not.toBe(after);
+    expect(pin(loc)).toBe(after);
+    expect(listed(cityId, loc)).toBe(false);
+  });
+
+  // #4414 already took the first off Vancouver, and #4411 the second off Boston's count.
+  it.each([
+    ["Richmond, VA", "United States", "vancouver"],
+    ["Cambridge, UK", "United Kingdom", "boston"],
+  ])("%s is %s, and not on the list of %s", (loc, after, cityId) => {
+    expect(pin(loc)).toBe(after);
+    expect(listed(cityId, loc)).toBe(false);
+  });
+
+  // WA, SA and SK are no evidence of the US. Perth, Adelaide, Brisbane and Regina have no pin, and get none. Only
+  // "Sydney, WA" moves: it read as Washington.
+  it.each([
+    ["Perth, WA", "unlocated"],
+    ["Adelaide, SA", "unlocated"],
+    ["Brisbane, QLD", "unlocated"],
+    ["Regina, SK", "unlocated"],
+    ["Sydney, NSW", "Sydney"],
+    ["Melbourne, VIC", "Melbourne"],
+    ["Sydney, WA", "Sydney"],
+    ["Sydney, Perth, WA", "Sydney"],
+    ["Vancouver, BC; Regina, SK", "Vancouver"],
+  ])("%s is %s", (loc, name) => expect(pin(loc)).toBe(name));
+
+  it("a code the city cannot settle leaves the job where it was", () => {
+    const stays: Array<[string, string]> = [
+      ["Vancouver, Metro Vancouver, BC", "vancouver"],
+      ["Vancouver, BC, Seattle, WA", "vancouver"],
+      ["Vancouver, Redmond, WA", "vancouver"],
+      ["Vancouver or Spokane, WA", "vancouver"],
+      ["Richmond, BC, Houston, TX", "vancouver"],
+      ["Richmond, CA", "vancouver"],
+      ["Toronto, Atlanta, GA", "toronto"],
+      ["Dublin, Ireland, Columbus, OH", "dublin"],
+      ["Dublin, Austin, TX", "dublin"],
+      ["Dublin, Bengaluru, IN", "dublin"],
+      ["Bengaluru, Karnataka, IN", "blr"],
+      ["Berlin, Brandenburg, DE", "berlin"],
+      ["London, Washington, DC", "london"],
+      ["Cambridge, MA", "boston"],
+      ["Cambridge, Middlesex County, MA", "boston"],
+      ["Cambridge, MA, Manchester, UK", "boston"],
+    ];
+    for (const [loc, cityId] of stays) expect(listed(cityId, loc), loc).toBe(true);
+  });
+
+  it("the pin never counts a job its list does not hold", () => {
+    const codes = ["", "WA", "VA", "CA", "IN", "DE", "ON", "BC", "SK", "NS", "VIC", "NSW", "SA", "UK", "USA", "Canada", "Ireland"];
+    const middles = ["", "Clark County, ", "Seattle, ", "Perth, "];
+    for (const city of TRUSTED_CITIES) {
+      for (const name of [city.name, ...(city.aliases ?? [])]) {
+        for (const loc of middles.flatMap((m) => codes.map((c) => `${name}, ${m}${c}`))) {
+          const at = resolveLocation(loc, null, null, null);
+          if (at.type === "city") expect(listed(at.id, loc), `${loc} -> ${at.name}`).toBe(true);
+        }
+      }
     }
   });
 });

@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   rows: [] as any[],
+  /** Off by default: the mock answers h.rows as they are. On: it applies the location and country filters, as Postgres would. */
+  applyFilters: false,
   error: null as any,
   table: "",
   selectCols: "",
@@ -13,6 +15,32 @@ const h = vi.hoisted(() => ({
   planUnknown: false,
   user: { id: "user-1" } as any,
 }));
+
+/** One PostgREST or=() list against one row: only the operators the city filters use. */
+function passes(expr: string, r: any): boolean {
+  const items: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let item = "";
+  for (const ch of expr) {
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === "(") depth++;
+    else if (!quoted && ch === ")") depth--;
+    if (ch === "," && !quoted && depth === 0) { items.push(item); item = ""; } else item += ch;
+  }
+  items.push(item);
+  return items.some((it) => {
+    const both = /^and\((or\(.*\)),(location\.imatch\.".*")\)$/.exec(it);
+    if (both) return passes(both[1], r) && passes(both[2], r);
+    if (it.startsWith("or(")) return passes(it.slice(3, -1), r);
+    const [, col, op, val] = /^(\w+)\.(\w+)\.(.*)$/.exec(it)!;
+    if (op === "is") return r[col] === null;
+    if (op === "eq") return r[col] === val;
+    if (op === "ilike") return String(r[col]).toLowerCase().includes(val.replaceAll("%", "").toLowerCase());
+    if (op === "imatch") return new RegExp(val.replace(/^"|"$/g, "").replaceAll("\\y", "\\b"), "i").test(r[col]);
+    throw new Error(`unread filter: ${it}`);
+  });
+}
 
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
@@ -38,8 +66,12 @@ vi.mock("@supabase/supabase-js", () => ({
         h.range = [a, b];
         return q;
       };
-      q.then = (resolve: any) =>
-        Promise.resolve(h.error ? { data: null, error: h.error } : { data: h.rows, error: null }).then(resolve);
+      q.then = (resolve: any) => {
+        const data = h.applyFilters
+          ? h.rows.filter((r) => h.ors.filter((o) => /location|country_code/.test(o)).every((o) => passes(o, r))).slice(h.range[0], h.range[1] + 1)
+          : h.rows;
+        return Promise.resolve(h.error ? { data: null, error: h.error } : { data, error: null }).then(resolve);
+      };
       return q;
     },
   }),
@@ -91,6 +123,7 @@ function call(qs: string, token?: string) {
 
 beforeEach(() => {
   h.rows = [row];
+  h.applyFilters = false;
   h.error = null;
   h.table = "";
   h.selectCols = "";
@@ -198,6 +231,24 @@ describe("radar city bucket", () => {
     expect(h.ors).toContain("country_code.is.null,country_code.eq.CA");
     // A job with no code has to pass this one too: "Vancouver, WA" does not (cov_cities.test.ts reads the pattern).
     expect(h.ors).toContain(radarCityBucket("vancouver")?.uncodedFilter);
+  });
+
+  // What the live read of row 621 found, kept: a page of 25 holds 25 jobs of the pin's own country.
+  it.each([
+    ["london", "GB", "London, United Kingdom", ["London, ON", "London, Madison County, OH", "London, KY"]],
+    ["vancouver", "CA", "Vancouver, BC", ["Vancouver, Clark County, WA", "Richmond, VA", "Richmond, VIC"]],
+  ])("a page of 25 for %s is 25 of 25 %s", async (city, code, home, abroad) => {
+    h.isPro = true;
+    h.applyFilters = true;
+    h.rows = Array.from({ length: 30 }, (_, i) => [
+      { ...row, id: `away-coded-${i}`, location: abroad[i % 3], country_code: "US" },
+      { ...row, id: `away-uncoded-${i}`, location: abroad[i % 3], country_code: null },
+      { ...row, id: `home-${i}`, location: home, country_code: code },
+    ]).flat();
+    const body = await (await call(`city=${city}&pageSize=25`, "token")).json();
+    expect(body.jobs).toHaveLength(25);
+    expect(body.jobs.filter((j: any) => j.countryCode === code)).toHaveLength(25);
+    expect(body.hasNextPage).toBe(true);
   });
 
   it("resolves by display name as well as by id, and rejects anything unknown", () => {
