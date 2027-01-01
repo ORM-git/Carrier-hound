@@ -10,9 +10,16 @@ on:
     # idempotent and cheap - a read, plus a mail only when it fails.
     - cron: '30 12 * * *' # Daily at 12:30 UTC
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Run even if this slot has already been checked (the slot guard is bypassed).'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  # The slot guard reads this workflow's own run history (1 Jan 2027).
+  actions: read
 
 concurrency:
   group: source-health-monitoring
@@ -24,19 +31,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # 1 Jan 2027. GitHub delivers every fire of this workflow 5 to 10 hours late - fourteen fires in the
+      # seven days to 1 Jan, all present, none on time - so the fix is the dispatcher firing at 04:30 and
+      # 12:30. This guard is the half that keeps the dispatched fire and GitHub's late delivery of the same
+      # fire from both running: a fire whose slot already has a completed run skips. It runs before the
+      # checkout, on the runner's own python, and it fails OPEN, because a health monitor must not be
+      # silenced by its guard failing. It is a NO-OP until the dispatcher is deployed: today each slot's
+      # first fire is admitted, and GitHub's late delivery is the next slot's first fire.
       - name: Checkout Code
         uses: actions/checkout@v7
 
+      - name: Slot guard
+        id: slot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          FORCE: ${{ inputs.force }}
+        run: python3 -m scripts.scraper.health_slot_guard
+
       - name: Setup Node.js
+        if: steps.slot.outputs.skip != 'true'
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: npm
 
       - name: Install Dependencies
+        if: steps.slot.outputs.skip != 'true'
         run: npm ci
 
       - name: Run Source Health Check
+        if: steps.slot.outputs.skip != 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
