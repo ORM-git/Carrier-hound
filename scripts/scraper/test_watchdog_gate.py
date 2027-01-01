@@ -14,6 +14,7 @@ from unittest.mock import patch, MagicMock
 from datetime import datetime, timezone, timedelta
 from scripts.scraper.watchdog_gate import (
     main,
+    compute_slot_start,
     evaluate_watchdog_admission,
     fetch_workflow_runs_and_jobs,
     parse_iso8601,
@@ -531,6 +532,166 @@ class TestWatchdogGate(unittest.TestCase):
                 content = f.read()
             self.assertIn("skip=true", content)
             self.assertIn("admitted_cohorts=[]", content)
+        finally:
+            if os.path.exists(tf_path):
+                os.remove(tf_path)
+
+
+class TestPerSlotAdmission(unittest.TestCase):
+    """1 Jan 2027: freshness is measured from the start of the current slot, not a rolling 240+45 window.
+
+    Measured over 28 Dec - 1 Jan, the lane produced no run at all for the 00:20 or the 12:20 slot. The cause
+    was this arithmetic: a catch-up run at 22:47 succeeded 93 minutes before the 00:20 fire, 93 < 285, so the
+    00:20 fire was skipped as "redundant" and the slot was lost with nothing failing.
+    """
+
+    def _run(self, run_id: int, updated_at: str) -> dict:
+        return {
+            "id": run_id,
+            "head_branch": "main",
+            "status": "completed",
+            "conclusion": "success",
+            "updated_at": updated_at,
+        }
+
+    def _jobs(self, run_id: int) -> dict:
+        return {
+            run_id: [
+                {"name": "Python ingestion [non-workday] (write-production-expire)", "conclusion": "success"},
+                {"name": "Python ingestion [workday] (write-production-expire)", "conclusion": "success"},
+            ]
+        }
+
+    def test_slot_start_anchors_on_the_declared_fires(self):
+        # 00:20, 06:20, 12:20, 18:20 are the slot boundaries for a 6-hour slot anchored at :20.
+        self.assertEqual(
+            compute_slot_start(datetime(2027, 1, 1, 1, 39, tzinfo=timezone.utc), 6, 20),
+            datetime(2027, 1, 1, 0, 20, tzinfo=timezone.utc),
+        )
+        self.assertEqual(
+            compute_slot_start(datetime(2027, 1, 1, 18, 50, tzinfo=timezone.utc), 6, 20),
+            datetime(2027, 1, 1, 18, 20, tzinfo=timezone.utc),
+        )
+        # Before the minute has come round, the slot that is running is the previous one.
+        self.assertEqual(
+            compute_slot_start(datetime(2027, 1, 1, 6, 10, tzinfo=timezone.utc), 6, 20),
+            datetime(2027, 1, 1, 0, 20, tzinfo=timezone.utc),
+        )
+        # Exactly on the boundary is the new slot, not the old one.
+        self.assertEqual(
+            compute_slot_start(datetime(2027, 1, 1, 6, 20, tzinfo=timezone.utc), 6, 20),
+            datetime(2027, 1, 1, 6, 20, tzinfo=timezone.utc),
+        )
+
+    def test_a_previous_slot_success_does_not_satisfy_this_slot(self):
+        # now = 01:39Z, so the 00:20 slot began 79 minutes ago. The 22:47 run is 172 minutes old: inside the
+        # old 285-minute window, outside this slot.
+        now = datetime(2027, 1, 1, 1, 39, tzinfo=timezone.utc)
+        runs = [self._run(279, "2026-12-31T22:47:53Z")]
+        skip, reason, cohorts = evaluate_watchdog_admission(
+            is_watchdog=True,
+            runs=runs,
+            jobs_by_run_id=self._jobs(279),
+            current_time=now,
+            success_cooldown_seconds=79 * 60,
+        )
+        self.assertFalse(skip, "a run from the previous slot must not make this slot skip")
+        self.assertEqual(cohorts, ["non-workday", "workday"])
+
+    def test_a_run_inside_this_slot_skips(self):
+        # Same instant, but the run landed at 00:31Z - inside the 00:20 slot.
+        now = datetime(2027, 1, 1, 1, 39, tzinfo=timezone.utc)
+        runs = [self._run(280, "2027-01-01T00:31:00Z")]
+        skip, reason, cohorts = evaluate_watchdog_admission(
+            is_watchdog=True,
+            runs=runs,
+            jobs_by_run_id=self._jobs(280),
+            current_time=now,
+            success_cooldown_seconds=79 * 60,
+        )
+        self.assertTrue(skip)
+        self.assertIn("Redundant watchdog dispatch", reason)
+        self.assertEqual(cohorts, [])
+
+    def test_scheduled_fire_passes_the_same_slot_test(self):
+        """A schedule delivery that duplicates a slot the dispatcher already ran must skip, not run again."""
+        with tempfile.NamedTemporaryFile(mode="r+", delete=False) as tf:
+            tf_path = tf.name
+        try:
+            slot_start = datetime.now(timezone.utc) - timedelta(minutes=30)
+            inside = slot_start + timedelta(minutes=5)
+            with patch("scripts.scraper.watchdog_gate.compute_slot_start", return_value=slot_start), \
+                 patch("scripts.scraper.watchdog_gate.fetch_workflow_runs_and_jobs",
+                       return_value=([self._run(281, inside.strftime("%Y-%m-%dT%H:%M:%SZ"))], self._jobs(281), False)), \
+                 patch.dict(os.environ, {
+                     "EVENT": "schedule",
+                     "IS_WATCHDOG": "false",
+                     "GITHUB_TOKEN": "fake-token",
+                     "GITHUB_REPOSITORY": "ORM-git/Carrier-hound",
+                     "GITHUB_OUTPUT": tf_path,
+                     "TARGET_COHORT": "both",
+                 }, clear=False):
+                code = main()
+            self.assertEqual(code, 0)
+            content = open(tf_path, encoding="utf-8").read()
+            self.assertIn("skip=true", content)
+            self.assertIn("Redundant scheduled dispatch", content)
+        finally:
+            if os.path.exists(tf_path):
+                os.remove(tf_path)
+
+    def test_watchdog_dispatch_for_a_missed_slot_is_admitted(self):
+        """The dispatcher wiring: main() must measure freshness from the slot, not from a fixed window.
+
+        A run at 22:47 and a fire at 00:20 is 93 minutes - inside the old 285-minute window and outside the
+        slot - so this is the case that lost the 00:20 slot four days running.
+        """
+        with tempfile.NamedTemporaryFile(mode="r+", delete=False) as tf:
+            tf_path = tf.name
+        try:
+            slot_start = datetime.now(timezone.utc) - timedelta(minutes=20)
+            previous = slot_start - timedelta(minutes=90)
+            with patch("scripts.scraper.watchdog_gate.compute_slot_start", return_value=slot_start), \
+                 patch("scripts.scraper.watchdog_gate.fetch_workflow_runs_and_jobs",
+                       return_value=([self._run(282, previous.strftime("%Y-%m-%dT%H:%M:%SZ"))], self._jobs(282), False)), \
+                 patch.dict(os.environ, {
+                     "EVENT": "workflow_dispatch",
+                     "IS_WATCHDOG": "true",
+                     "GITHUB_TOKEN": "fake-token",
+                     "GITHUB_REPOSITORY": "ORM-git/Carrier-hound",
+                     "GITHUB_OUTPUT": tf_path,
+                     "TARGET_COHORT": "both",
+                 }, clear=False):
+                code = main()
+            self.assertEqual(code, 0)
+            content = open(tf_path, encoding="utf-8").read()
+            self.assertIn("skip=false", content)
+            self.assertIn("Admission granted", content)
+        finally:
+            if os.path.exists(tf_path):
+                os.remove(tf_path)
+
+    def test_scheduled_fire_fails_open_when_the_history_cannot_be_read(self):
+        """The cron is the fallback trigger: an API blip must not silently disable it."""
+        with tempfile.NamedTemporaryFile(mode="r+", delete=False) as tf:
+            tf_path = tf.name
+        try:
+            with patch("scripts.scraper.watchdog_gate.fetch_workflow_runs_and_jobs",
+                       side_effect=GateVerificationError("GitHub API HTTP 403 fetching runs: rate limited")), \
+                 patch.dict(os.environ, {
+                     "EVENT": "schedule",
+                     "IS_WATCHDOG": "false",
+                     "GITHUB_TOKEN": "fake-token",
+                     "GITHUB_REPOSITORY": "ORM-git/Carrier-hound",
+                     "GITHUB_OUTPUT": tf_path,
+                     "TARGET_COHORT": "both",
+                 }, clear=False):
+                code = main()
+            self.assertEqual(code, 0)
+            content = open(tf_path, encoding="utf-8").read()
+            self.assertIn("skip=false", content)
+            self.assertIn("admitted without verification", content)
+            self.assertIn('admitted_cohorts=["non-workday", "workday"]', content)
         finally:
             if os.path.exists(tf_path):
                 os.remove(tf_path)

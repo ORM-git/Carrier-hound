@@ -60,3 +60,29 @@ which is exactly how the flag drifted in the first place. Do not redeploy to fin
 ## What this is not
 
 Not a fix. `wrangler.toml` in the tree is not the running worker: a change here reaches Cloudflare only on a redeploy, and nothing in this repository's automation deploys either of these two workers. Anything merged against them is a fix to the repository, not to the behaviour, and should say so in its own body.
+
+## The python lane's four slots (1 Jan 2027)
+
+`python-ingest.yml` declares four fires a day: 00:20, 06:20, 12:20 and 18:20 UTC. Between 28 Dec 2026 and
+1 Jan 2027 it ran two of them.
+
+- **GitHub's own schedule** delivered 06:20 close to time (06:22, 06:28, 07:08) and 18:20 between 73 and 98
+  minutes late (19:32, 19:51, 19:58). It delivered 00:20 and 12:20 not once in those four days, and no run of
+  any state - queued, cancelled or skipped - exists for either slot.
+- **The dispatcher in this tree** declares all four fires and ticks `:20`. **The deployed build does not:**
+  the dispatches in that window land at `:47`, the old 4-hourly cadence the workflow dropped on 11 Dec. That
+  is the open question above, measured again.
+- **The admission gate** (`scripts/scraper/watchdog_gate.py`) tested freshness as a rolling 285 minutes, and
+  a scheduled fire was admitted without any test at all. A catch-up at 22:47 is 93 minutes before the 00:20
+  fire, so 00:20 was skipped as "redundant" and the slot was lost with nothing failing.
+
+The gate is now per slot: a cohort is fresh only when it ran successfully since the current slot began
+(`SLOT_HOURS=6`, `SLOT_ANCHOR_MINUTE=20`), so a run from the previous slot cannot satisfy this one. The test
+also runs for a **scheduled** fire, so a GitHub delivery that lands after the dispatcher already ran the slot
+skips instead of running a second full write+expire. A scheduled fire fails **open** when the history cannot
+be read, because the cron is the fallback trigger; a dispatch still fails **closed**.
+
+What that leaves: the deployed dispatcher keeps firing `:47` until it is redeployed, which no agent here can
+do. With the gate fixed, those `:47` fires land the 00:20 and 12:20 slots about 2.5 hours late instead of
+dropping them entirely. The four-slot `:20` dispatcher in this tree becomes the trigger of record on the
+redeploy, and the cron stays as the fallback.

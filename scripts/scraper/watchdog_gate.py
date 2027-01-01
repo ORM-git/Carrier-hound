@@ -7,13 +7,19 @@ inside the 'plan' job AFTER the workflow acquires the 'python-ingest-pipeline' c
 Safe & Truthful Guarantees:
 1. Concurrency admission runs strictly AFTER acquiring the python-ingest-pipeline lock.
 2. Fails CLOSED when credentials, history, or cohort reports cannot be verified
-   (missing token/repo, 401/403/429/timeout, malformed history/jobs, empty jobs).
+   (missing token/repo, 401/403/429/timeout, malformed history/jobs, empty jobs) - for a watchdog
+   dispatch. A scheduled fire fails OPEN instead, because the cron is the fallback trigger (see 6).
 3. Distinguishes verified first-run bootstrap (API 200 with zero runs) from API failures.
 4. Derives freshness from verified production-write cohort jobs on main, not generic green status.
 5. Tracks both cohorts independently (non-workday and workday); dry-runs, skip-only,
    and other-branch runs are strictly excluded from production freshness.
-6. Enforces bounded attempt cooldown (45m) separate from success freshness (285m = 240m cadence + 45m grace).
-7. A 200-minute-old successful cohort is fresh (< 285m) and is NEVER rewritten - unless its most recent
+6. Enforces bounded attempt cooldown (45m) separate from slot freshness. Freshness is per SLOT, not per
+   rolling window: a cohort is fresh only when it ran successfully since the current slot began (:20 on the
+   6-hour marks), so a run from the previous slot can no longer satisfy this one.
+   It also runs for a SCHEDULED fire, not only a watchdog dispatch (1 Jan 2027): the cron is the fallback
+   trigger, and a delivery that lands after the dispatcher already ran the slot must skip rather than run a
+   second full ingest. A scheduled fire fails OPEN when the history cannot be read, a dispatch fails CLOSED.
+7. A cohort that succeeded inside the current slot is fresh and is NEVER rewritten - unless its most recent
    attempt failed. A failure resets the freshness clock: freshness measured only from the last success turns
    one failed run into a hole the length of the threshold, and the green run that follows it looks healthy
    while having done nothing.
@@ -35,6 +41,15 @@ DEFAULT_CADENCE_MINUTES = 240
 DEFAULT_OVERDUE_GRACE_MINUTES = 45
 DEFAULT_OVERDUE_THRESHOLD_SECONDS = (DEFAULT_CADENCE_MINUTES + DEFAULT_OVERDUE_GRACE_MINUTES) * 60  # 285 min = 17,100s
 DEFAULT_ATTEMPT_COOLDOWN_SECONDS = 45 * 60  # 45 minutes = 2,700s
+
+# The slot, 1 Jan 2027: freshness is measured from the start of the CURRENT slot, not from a rolling
+# 240+45 minute threshold. The lane declares four slots a day (:20 on the 6-hour marks), so a run that
+# landed in the previous slot - the 22:47 catch-up, say - must not satisfy the 00:20 slot. With the old
+# rolling threshold it did: 93 minutes is inside 285, so the 00:20 slot was skipped as "redundant" and the
+# lane lost a whole slot without anything failing. Measured over 28 Dec - 1 Jan: no run existed at 00:20
+# or 12:20 on any of those four days.
+DEFAULT_SLOT_HOURS = 6
+DEFAULT_SLOT_ANCHOR_MINUTE = 20
 
 # How far back a run can still change the admission decision (31 Dec 2026, run 52856097735).
 #
@@ -258,6 +273,22 @@ def fetch_workflow_runs_and_jobs(
     return runs, jobs_by_run_id, is_verified_bootstrap
 
 
+def compute_slot_start(now: datetime, slot_hours: int, anchor_minute: int) -> datetime:
+    """The most recent instant at or before ``now`` where the minute is ``anchor_minute`` and the hour is a
+    multiple of ``slot_hours``, in UTC.
+
+    Anchored on the workflow's declared fires (:20 on the 6-hour marks), so the slot boundaries are the
+    times the lane is supposed to run. Everything before that boundary belongs to an earlier slot and
+    cannot make this one fresh.
+    """
+    candidate = now.astimezone(timezone.utc).replace(minute=anchor_minute, second=0, microsecond=0)
+    while candidate > now:
+        candidate -= timedelta(hours=1)
+    while candidate.hour % slot_hours != 0:
+        candidate -= timedelta(hours=1)
+    return candidate
+
+
 def evaluate_watchdog_admission(
     is_watchdog: bool,
     runs: List[Dict[str, Any]],
@@ -267,6 +298,7 @@ def evaluate_watchdog_admission(
     success_cooldown_seconds: int = DEFAULT_OVERDUE_THRESHOLD_SECONDS,
     attempt_cooldown_seconds: int = DEFAULT_ATTEMPT_COOLDOWN_SECONDS,
     verified_bootstrap: bool = False,
+    fire_label: str = "watchdog",
 ) -> Tuple[bool, str, List[str]]:
     """
     Evaluates whether a watchdog catch-up run should be admitted or skipped.
@@ -378,7 +410,7 @@ def evaluate_watchdog_admission(
         summary_reason = " ".join(reasons)
         if attempt_cooldown_active:
             return True, f"Attempt cooldown active: {summary_reason} Skipping execution to prevent rapid retry loop.", []
-        return True, f"Redundant watchdog dispatch: {summary_reason} Skipping execution.", []
+        return True, f"Redundant {fire_label} dispatch: {summary_reason} Skipping execution.", []
 
     return False, f"Admission granted for cohort(s) {cohorts_to_run}. Overdue and outside attempt cooldown.", cohorts_to_run
 
@@ -406,17 +438,46 @@ def main() -> int:
             # annotation puts the reason on the run page where a person reads it.
             print(f"::warning title=Ingest skipped::{reason.replace(chr(10), ' ')[:900]}")
 
-    if not is_watchdog:
-        all_c = ["non-workday", "workday"] if target_cohort == "both" else [target_cohort]
-        write_output(False, "Not a watchdog catch-up run; admission granted.", all_c)
-        print("[Watchdog Admission Gate] Not a watchdog run. skip=false")
+    # 1 Jan 2027: the admission test now runs for a scheduled fire as well as a watchdog dispatch. The cron is
+    # the fallback trigger and the dispatcher is the trigger of record; without this, whichever of the two
+    # arrived second ran a second full write+expire for the same slot, because a schedule fire used to be
+    # admitted unconditionally. A manual dispatch (neither of these) is still admitted without a test: a person
+    # asked for it and its own inputs say what it may do.
+    event_name = os.environ.get("EVENT", "").strip().lower()
+    is_schedule = event_name == "schedule"
+
+    all_requested = ["non-workday", "workday"] if target_cohort == "both" else [target_cohort]
+
+    if not is_watchdog and not is_schedule:
+        write_output(False, "Not an automated fire; admission granted.", all_requested)
+        print("[Admission Gate] Neither a watchdog catch-up nor a scheduled fire. skip=false")
         return 0
 
+    def unverified(reason: str, title: str) -> int:
+        """What to do when the history cannot be read.
+
+        A watchdog dispatch fails CLOSED: a fire is not added on a guess. A scheduled fire fails OPEN: the
+        cron is the fallback, and an API blip must not be the thing that silently disables it. Either way the
+        reason is written to the run page, so a fail-open fire is visible rather than quiet.
+        """
+        if is_schedule:
+            print(f"::warning title={title}::{reason} Scheduled fire admitted without verification.", file=sys.stderr)
+            write_output(False, f"Scheduled fire admitted without verification: {reason}", all_requested)
+            return 0
+        print(f"::error title={title}::{reason}", file=sys.stderr)
+        write_output(True, reason, [])
+        return 1
+
     try:
-        cadence_min = parse_bounded_timing(os.environ.get("CADENCE_MINUTES"), DEFAULT_CADENCE_MINUTES, "CADENCE_MINUTES", 15, 1440)
-        grace_min = parse_bounded_timing(os.environ.get("OVERDUE_GRACE_MINUTES"), DEFAULT_OVERDUE_GRACE_MINUTES, "OVERDUE_GRACE_MINUTES", 0, 360)
+        slot_hours = parse_bounded_timing(os.environ.get("SLOT_HOURS"), DEFAULT_SLOT_HOURS, "SLOT_HOURS", 1, 24)
+        anchor_minute = parse_bounded_timing(os.environ.get("SLOT_ANCHOR_MINUTE"), DEFAULT_SLOT_ANCHOR_MINUTE, "SLOT_ANCHOR_MINUTE", 0, 59)
         attempt_cooldown_min = parse_bounded_timing(os.environ.get("ATTEMPT_COOLDOWN_MINUTES"), 45, "ATTEMPT_COOLDOWN_MINUTES", 5, 360)
-        overdue_threshold_seconds = (cadence_min + grace_min) * 60
+        now = datetime.now(timezone.utc)
+        slot_start = compute_slot_start(now, slot_hours, anchor_minute)
+        # Freshness is "has this cohort run since the current slot began", so the window is the part of the
+        # slot that has elapsed, not a fixed cadence. A cohort that succeeded before slot_start is stale no
+        # matter how recent it looks.
+        slot_elapsed_seconds = max(0, int((now - slot_start).total_seconds()))
         attempt_cooldown_seconds = attempt_cooldown_min * 60
     except GateVerificationError as e:
         err_msg = f"Fail-closed: {e}"
@@ -440,29 +501,25 @@ def main() -> int:
             token=github_token,
             branch="main",
             api_url=api_url,
-            decision_window_seconds=overdue_threshold_seconds + attempt_cooldown_seconds,
+            decision_window_seconds=slot_elapsed_seconds + attempt_cooldown_seconds,
         )
     except GateVerificationError as e:
-        err_msg = f"Fail-closed: {e}"
-        print(f"::error title=Admission Gate Verification Failure::{err_msg}", file=sys.stderr)
-        write_output(True, err_msg, [])
-        return 1
+        return unverified(f"Fail-closed: {e}", "Admission Gate Verification Failure")
     except Exception as e:
-        err_msg = f"Fail-closed: Unexpected verification error: {e}"
-        print(f"::error title=Admission Gate Error::{err_msg}", file=sys.stderr)
-        write_output(True, err_msg, [])
-        return 1
+        return unverified(f"Fail-closed: Unexpected verification error: {e}", "Admission Gate Error")
 
     should_skip, reason, cohorts_to_run = evaluate_watchdog_admission(
         is_watchdog=True,
         runs=runs,
         jobs_by_run_id=jobs_by_run_id,
         target_cohort=target_cohort,
-        success_cooldown_seconds=overdue_threshold_seconds,
+        success_cooldown_seconds=slot_elapsed_seconds,
         attempt_cooldown_seconds=attempt_cooldown_seconds,
         verified_bootstrap=is_bootstrap,
+        fire_label="scheduled" if is_schedule else "watchdog",
     )
 
+    print(f"[Admission Gate] slot_start={slot_start.isoformat()} slot_elapsed_s={slot_elapsed_seconds}")
     print(f"[Watchdog Admission Gate] skip={should_skip}")
     print(f"[Watchdog Admission Gate] reason={reason}")
     print(f"[Watchdog Admission Gate] cohorts_to_run={cohorts_to_run}")
