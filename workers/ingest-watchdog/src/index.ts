@@ -790,25 +790,41 @@ export async function checkAndReconcileIngestion(
   // WHY THIS NEEDS NO DEFERRAL, WHICH IS THE FIRST THING A READER SHOULD DOUBT. The cron is `*/15`, so the worker fires
   // at :00, :15, :30 and :45 and never at :20, and the obvious reading is that the next fire lands inside the same slot
   // and is refused again. It does not, because the wait is anchored to the SLOT BOUNDARY and not to the :20 minute: the
-  // condition below is "a skip at or after the instant the current slot opened", so the first fire after the boundary -
+  // condition below is "the slot is served - a skip OR a success at or after the instant the current slot opened" - so
+  // the first fire after the boundary
   // :30 or :45, at most 15 minutes after the slot opens - is already in a NEW slot, and a cohort with no success in that
   // new slot is admitted by the gate. A deferral to :20 exactly (a Durable Object alarm, or a re-entry that outlives the
   // request) would buy those ten minutes and cost a stateful object with its own binding and migrations; it is not what
   // makes recovery work, and adding it would hide that the slot boundary is the thing doing the work.
   if (inspection.staleCohorts.length > 0) {
     const slotOpenedAt = ingestSlotOpenedAtMs(nowMs);
-    const skippedInThisSlot = inspection.staleCohorts.some((c) => {
+    // A slot is served when the gate has already said yes to it, and the gate says yes to a cohort that has run
+    // successfully since the slot opened. So there are TWO ways a dispatch into this slot is refused, and only the
+    // first was here until 2 Jan 2027:
+    //   - a skip at or after the slot boundary, which is the refusal itself; or
+    //   - a SUCCESS at or after the slot boundary, which is the run the gate is protecting: it will refuse every
+    //     dispatch for the rest of the slot, and the refusal then lands in the dispatcher's idempotency window.
+    // Waiting on the skip alone missed the second. On 1 Jan at 18:00:42Z the worker dispatched into the 12:20Z slot,
+    // which rn287 had already served at 12:58Z; the gate refused it as it had to, and the dispatcher's 20-minute
+    // idempotency window read that refused run as "this fire already has one" and skipped the real 18:20Z fire. The
+    // corpus did not move again that evening. A success inside the slot is therefore the same signal as a skip, and
+    // the worker can see it without dispatching: it already reads lastSuccessMinutesAgo.
+    const slotServed = inspection.staleCohorts.some((c) => {
       const ch = inspection.cohorts[c as "non-workday" | "workday"];
-      return ch.lastAttemptOutcome === "skipped" && ch.lastAttemptMs !== undefined && ch.lastAttemptMs >= slotOpenedAt;
+      const inThisSlot = (t: number | undefined) => t !== undefined && t >= slotOpenedAt;
+      const skipped = ch.lastAttemptOutcome === "skipped" && inThisSlot(ch.lastAttemptMs);
+      const succeeded = inThisSlot(ch.lastSuccessMs);
+      return skipped || succeeded;
     });
-    if (skippedInThisSlot) {
+    if (slotServed) {
       const nextSlotAt = slotOpenedAt + INGEST_SLOT_HOURS * 60 * 60 * 1000;
       return {
         action: "slot_wait",
         reason:
-          `Ingestion overdue for [${inspection.staleCohorts.join(", ")}], and the last attempt in this slot was refused by ` +
-          `the admission gate (the slot opened ${new Date(slotOpenedAt).toISOString()}). Waiting for the next slot at ` +
-          `${new Date(nextSlotAt).toISOString()} rather than dispatching into another refusal. ${inspection.reason}`,
+          `Ingestion overdue for [${inspection.staleCohorts.join(", ")}], and this slot is already served - a run in it ` +
+          `succeeded or was refused by the admission gate (the slot opened ${new Date(slotOpenedAt).toISOString()}). ` +
+          `Waiting for the next slot at ${new Date(nextSlotAt).toISOString()} rather than dispatching into a refusal that ` +
+          `the dispatcher would then read as this fire's run. ${inspection.reason}`,
         cohortsFailed: inspection.failedCohorts.length > 0 ? inspection.failedCohorts : undefined,
       };
     }

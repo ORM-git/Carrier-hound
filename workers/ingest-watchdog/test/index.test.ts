@@ -668,6 +668,38 @@ describe("Ingest Watchdog Worker", () => {
       expect(posts()).toBe(1);
     });
 
+    it("waits when the slot already SUCCEEDED, which is the case that ate the 18:20Z fire on 1 Jan", async () => {
+      // The exact shape of 1 Jan 2027. rn287 succeeded at 12:58Z inside the 12:20Z slot; the worker's 240+45 overdue
+      // clock passed at 17:52Z and it dispatched at 18:00:42Z; the gate refused that dispatch, as it had to, because
+      // the slot was served. The dispatcher's 20-minute idempotency window then read the refused run as "this fire
+      // already has one" and skipped the real 18:20Z fire. Waiting on the success, not only on the skip, stops that:
+      // the worker can see the success without dispatching anything.
+      const { fn, posts } = makeFetch(
+        [{ id: 287, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2027-01-01T12:58:00Z" }],
+        { "287": [prodJob("non-workday", "success"), prodJob("workday", "success")] }
+      );
+
+      const result = await checkAndReconcileIngestion(baseEnv, fn as any, at("2027-01-01T18:00:42Z"));
+      expect(result.action).toBe("slot_wait");
+      expect(result.reason).toContain("2027-01-01T12:20:00.000Z");
+      expect(result.reason).toContain("2027-01-01T18:20:00.000Z");
+      expect(posts()).toBe(0);
+    });
+
+    it("dispatches when the last success is older than the current slot, which is a genuine stall", async () => {
+      // The control for the cell above: same overdue state, but the success is in a PREVIOUS slot, so the gate would
+      // admit a dispatch and the worker must make one.
+      clearIngestDispatchAttempts();
+      const { fn, posts } = makeFetch(
+        [{ id: 283, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2027-01-01T06:20:00Z" }],
+        { "283": [prodJob("non-workday", "success"), prodJob("workday", "success")] }
+      );
+
+      const result = await checkAndReconcileIngestion(baseEnv, fn as any, at("2027-01-01T12:35:00Z"));
+      expect(result.action).toBe("dispatched");
+      expect(posts()).toBe(1);
+    });
+
     it("the slot opens on the 6-hour marks the workflow declares", () => {
       expect(new Date(ingestSlotOpenedAtMs(at("2027-01-01T12:35:00Z"))).toISOString()).toBe("2027-01-01T12:20:00.000Z");
       expect(new Date(ingestSlotOpenedAtMs(at("2027-01-01T12:05:00Z"))).toISOString()).toBe("2027-01-01T06:20:00.000Z");
