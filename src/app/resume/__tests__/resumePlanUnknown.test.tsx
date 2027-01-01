@@ -63,7 +63,7 @@ describe("/resume with a billing read that never answers", () => {
     state.plan = async () => ({ isPro: false, isDefinitive: true });
     render(<ResumePage />);
 
-    await waitFor(() => expect(state.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume"));
+    await waitFor(() => expect(state.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume&from=resume"));
     expect(screen.queryByTestId("resume-shell-plan")).toBeNull();
   });
 });

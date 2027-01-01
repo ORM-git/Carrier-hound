@@ -319,7 +319,7 @@ export default function ResumePage() {
   // too. A Free reader is caught as soon as the answer lands, and a
   // Pro reader whose billing read blips keeps their resume instead of being sold what they own.
   if (user && isProDefinitive && !isPro) {
-    return <RedirectToPricing next="/resume" />;
+    return <RedirectToPricing next="/resume" from="resume" />;
   }
 
   const isConfirmed = Boolean(candidate && candidate.confirmedAt);

@@ -188,9 +188,14 @@ export default function PricingPage() {
   // Where a confirmed payment sends the reader (owner, 14 Dec: applying to a job leads here with
   // ?next=<job path>). Read from the query string once on mount and only ever a same-site path.
   const [returnTo, setReturnTo] = useState<string | null>(null);
+  // Why the reader was sent here, when a gate named itself: the resume gate sends `from=resume`. Closed set, and only
+  // ever used to choose copy - never to change where a payment goes.
+  const [arrivedFrom, setArrivedFrom] = useState<"resume" | null>(null);
   useEffect(() => {
     if (typeof window === "undefined") return;
-    setReturnTo(safeInternalPath(new URLSearchParams(window.location.search).get("next")));
+    const params = new URLSearchParams(window.location.search);
+    setReturnTo(safeInternalPath(params.get("next")));
+    if (params.get("from") === "resume") setArrivedFrom("resume");
   }, []);
   // A card Apply that was blocked lands on this page, and the card could not know which screen it would be: the
   // middleware sends a setup-incomplete reader to /onboarding first (main, 28 Dec 2026). So the arrival reports it,
@@ -749,7 +754,11 @@ export default function PricingPage() {
           data-testid="pricing-return-to-job"
           className="md:-mt-6 lg:mt-0 text-center lg:text-left text-sm text-slate-600 dark:text-slate-400"
         >
-          {isJobReturnPath(returnTo)
+          {arrivedFrom === "resume" && (returnTo === "/resume" || returnTo === "/resume/manual") ? (
+            /* The resume gate names itself. Without this line the reader was told "once the payment is confirmed you pick
+               up where you left off" and sent back to a page that bounces them here again. */
+            "Resume tools are part of Pro. Pick a plan below and the resume page opens with it."
+          ) : isJobReturnPath(returnTo)
             ? user
               ? "You came here from a job. Once the payment is confirmed you go straight back to it, unlocked."
               /* Live, 20 Dec 2026: a signed-out reader who tapped a job in the demo got the line above, which

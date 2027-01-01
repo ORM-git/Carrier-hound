@@ -25,10 +25,14 @@ import { useRouter } from "next/navigation";
  * (`unauthenticatedDefault`) answers a definitive Free when no id resolves, and a caller that omits the id would turn
  * this fail-open gate into a closed one for a paying reader.
  */
-export default function RedirectToPricing({ next }: { next: string }) {
+export default function RedirectToPricing({ next, from }: { next: string; from?: "resume" }) {
   const router = useRouter();
   useEffect(() => {
-    router.replace(`/pricing?next=${encodeURIComponent(next)}`);
-  }, [router, next]);
+    // `from` is the gate's own name, so /pricing can say why the reader is there instead of printing the generic
+    // return line. It is a closed value, never a free-form path: the page only ever prints copy for a reason it knows
+    // (1 Jan 2027: a Free reader bounced /resume -> /pricing -> /resume, four cycles in one session, because neither
+    // page said what the gate was for).
+    router.replace(`/pricing?next=${encodeURIComponent(next)}${from ? `&from=${from}` : ""}`);
+  }, [router, next, from]);
   return null;
 }

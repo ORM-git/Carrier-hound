@@ -66,7 +66,7 @@ afterEach(cleanup);
 describe("who reaches the resume page", () => {
   it("sends a Free reader to the pricing page and back to /resume", async () => {
     render(<ResumePage />);
-    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume"));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume&from=resume"));
   });
 
   it("keeps a Pro reader on the page", async () => {
@@ -90,7 +90,7 @@ describe("who reaches the resume page", () => {
   // that left this open would be a false lock, and a typed URL does not need an entry point (main, 29 Dec 2026).
   it("sends a Free reader off the manual entry route too, and back to it", async () => {
     render(<ManualResumePage />);
-    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume%2Fmanual"));
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Fresume%2Fmanual&from=resume"));
   });
 
   it("keeps a Pro reader on the manual entry route", async () => {
