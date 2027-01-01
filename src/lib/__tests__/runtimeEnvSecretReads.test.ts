@@ -26,13 +26,6 @@ const RUNTIME_READERS = [
 ];
 
 const KNOWN_READS = new Set<string>([
-  "app/api/auth/account-exists/route.ts",
-  "app/api/health/route.ts",
-  "app/api/jobs/top10/route.ts",
-  "app/api/me/quota/route.ts",
-  "app/api/radar/jobs/route.ts",
-  "app/api/resume/profile/route.ts",
-  "app/api/stats/route.ts",
   "lib/account/deleteHandler.ts",
   "lib/account/exportHandler.ts",
   "lib/account/signoutAllHandler.ts",
