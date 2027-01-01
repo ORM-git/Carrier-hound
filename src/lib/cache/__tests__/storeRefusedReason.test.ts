@@ -31,10 +31,12 @@ async function runStore(redis: any): Promise<string[]> {
 }
 
 describe("a refused store says which refusal it was", () => {
-  it("names a disabled adapter instead of the bare word", async () => {
+  it("names a disabled adapter instead of the bare word, and says which variable it is missing", async () => {
+    // "adapter-noop" covered no URL, no token, neither, and one-of-the-two. The signed-in rows cache went dead under that
+    // one word and narrowing it took an hour (main, 1 Jan 2027), so the desc now carries the variable's name.
     _resetRedisFailureForTests();
     const states = await runStore(getRedis({}));
-    expect(states[states.length - 1]).toContain("store-refused-adapter-noop");
+    expect(states[states.length - 1]).toContain("store-refused-missing-UPSTASH_REDIS_REST_URL");
   });
 
   it("carries the store's own answer when the adapter is configured but the write fails", async () => {

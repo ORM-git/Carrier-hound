@@ -6,7 +6,7 @@
  * user-independent rows (#1152), which the caller decorates per user after the read.
  */
 import { filterSignature, KEY_PREFIX } from "@/lib/checklist/sharedCacheContract";
-import { getRedis, peekRedisFailure, type RedisAdapter } from "@/lib/cache/redis";
+import { getRedis, peekRedisDisabledReason, peekRedisFailure, type RedisAdapter } from "@/lib/cache/redis";
 import { isFlagEnabled } from "@/lib/flags/flags";
 
 export const MAX_AGE_SECONDS = 120;
@@ -233,7 +233,7 @@ export async function signedInRowsCache(
             // Which refusal it was (28 Dec 2026). "store-refused" alone covered a disabled adapter, a bad token, a
             // non-200, a Redis error body and a value the store rejected - and the miss reason was being overwritten by
             // this line, so a read told the reader one of the two things it knew. Both now travel in one desc.
-            const why = redis.isEnabled() ? (peekRedisFailure() ?? "returned-not-ok") : "adapter-noop";
+            const why = redis.isEnabled() ? (peekRedisFailure() ?? "returned-not-ok") : (peekRedisDisabledReason() ?? "adapter-noop");
             // Hyphens, never `:` or `|`: every desc goes through `appendServerTiming`, which strips anything outside
             // [A-Za-z0-9 _.-]. The first version of this line used both and the wire would have carried
             // `missstore-refusedredis HTTP 500` - the cause still there, but glued to the word before it.

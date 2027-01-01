@@ -223,13 +223,56 @@ export function _resetRedisNoopWarningForTests(): void {
   warnedNoop = false;
 }
 
+/**
+ * A Pages secret is not in `process.env`: only variables declared in the build environment are, and a secret is not one
+ * of them. The token below is bound as a secret on Production, so a `process.env` read found nothing and the adapter
+ * reported itself disabled - one header desc, "adapter-noop", covering "no URL", "no token", "neither", and "the URL is
+ * there and the token is not". Naming the missing variable turns the next one of these into a single read instead of an
+ * hour (main, 1 Jan 2027).
+ */
+function readEnvForRuntime(key: string): string | undefined {
+  try {
+    const fromProcess = typeof process !== "undefined" ? process.env?.[key] : undefined;
+    if (typeof fromProcess === "string" && fromProcess.trim()) return fromProcess.trim();
+  } catch {}
+  try {
+    const ctx = (globalThis as any)[Symbol.for("__cloudflare-request-context__")];
+    if (typeof ctx?.env?.[key] === "string" && ctx.env[key].trim()) return ctx.env[key].trim();
+  } catch {}
+  try {
+    const env = (globalThis as any)[Symbol.for("__cloudflare-env__")];
+    if (typeof env?.[key] === "string" && env[key].trim()) return env[key].trim();
+  } catch {}
+  return undefined;
+}
+
+/** Which variable the disabled adapter was missing, for the cache header. Null when it is not missing anything. */
+let lastMissing: string | null = null;
+
+export function peekRedisDisabledReason(): string | null {
+  return lastMissing;
+}
+
+/** Test helper: forget the recorded reason. */
+export function _resetRedisDisabledReasonForTests(): void {
+  lastMissing = null;
+}
+
 export function getRedis(opts: RedisOptions = {}): RedisAdapter {
-  const url = opts.url ?? process.env.UPSTASH_REDIS_REST_URL;
-  const token = opts.token ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+  const url = opts.url ?? readEnvForRuntime("UPSTASH_REDIS_REST_URL");
+  const token = opts.token ?? readEnvForRuntime("UPSTASH_REDIS_REST_TOKEN");
   if (!url || !token) {
+    // Which one is missing, in the alphabet the header sanitiser keeps. This is the line that was missing when the
+    // signed-in rows cache went dead: "no URL and no token" was the only thing any surface said.
+    lastMissing = !url && !token
+      ? "missing-UPSTASH_REDIS_REST_URL-and-TOKEN"
+      : !url
+        ? "missing-UPSTASH_REDIS_REST_URL"
+        : "missing-UPSTASH_REDIS_REST_TOKEN";
     warnNoopOnce();
     return new NoopRedis();
   }
+  lastMissing = null;
   if (!opts.fetchImpl && !opts.onError && memo && memo.url === url && memo.token === token) {
     return memo.adapter;
   }

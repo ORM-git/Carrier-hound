@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { createClient } from "@supabase/supabase-js";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
-import { getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
+import { getClientIpFromRequest, checkRateLimit, getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import {
   checkSharedRateLimit,
   TICKER_RATE_LIMIT,
@@ -18,13 +18,31 @@ import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 
 export const runtime = "edge";
 
-function getSupabaseAdmin() {
+/**
+ * The Pages runtime env for this request, when there is one.
+ *
+ * A secret is not in `process.env` on Cloudflare Pages: only variables declared in the build environment are, and a
+ * secret is not. This route read `process.env` alone and reported "cannot read SUPABASE_SERVICE_ROLE_KEY" 111 times
+ * since 22 Dec (Sentry) while still answering 200 from its fallback, so nobody saw it. The billing routes already read
+ * it the other way round - the request's own runtime env first - and this is the same read.
+ */
+async function getRuntimeEnvForRequest(): Promise<Record<string, any> | undefined> {
+  try {
+    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
+    const ctx = (mod as any)?.getRequestContext?.();
+    if (ctx?.env) return ctx.env as Record<string, any>;
+  } catch {}
+  return undefined;
+}
+
+async function getSupabaseAdmin() {
+  const runtimeEnv = await getRuntimeEnvForRequest();
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL;
+    getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", runtimeEnv) ||
+    getRuntimeEnv("SUPABASE_URL", runtimeEnv);
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY;
+    getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", runtimeEnv) ||
+    getRuntimeEnv("SUPABASE_SERVICE_KEY", runtimeEnv);
 
   const missing = checkRequiredEnv(
     {
@@ -146,7 +164,7 @@ async function getHandler(req: Request) {
       return NextResponse.json(cachedTicker, { headers: { ...hitHeaders, ETag: hitEtag, "x-cm-edge-cache": "hit" } });
     }
 
-    const { supabase, supabaseUrl } = getSupabaseAdmin();
+    const { supabase, supabaseUrl } = await getSupabaseAdmin();
 
     const TARGET_ITEMS = 20;
     const MAX_PER_COMPANY = 2;
