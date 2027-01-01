@@ -88,6 +88,7 @@ import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/s
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { orderByExactCategory } from "@/lib/jobs/exactCategory";
@@ -907,7 +908,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // (service.ts:2713 -> page.tsx:3892-3901), so without it the title visibly changed from clean to raw as the
         // detail loaded. Measured 25 Dec 2026 from the owner's screenshot of "Head of Global Marketing_MPIN".
         title: jobRow.title ? cleanJobTitle(jobRow.title) : "Untitled Position",
-        company: isPro && !isInactive ? (jobRow.company || "") : "Verified Employer",
+        company: isPro && !isInactive ? (jobRow.company || "") : MASKED_COMPANY_PLACEHOLDER,
         ...(isPro
           ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
           : { companyGroupId: singleGroupId }),
@@ -3479,7 +3480,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const maskedRow = withLockedFields({
         id: row.id,
         title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
-        company: "Verified Employer",
+        company: MASKED_COMPANY_PLACEHOLDER,
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatPostedDate(row.posted_at),
@@ -3560,7 +3561,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       page,
       mask: (job: any) => ({
         ...job,
-        company: "Verified Employer",
+        company: MASKED_COMPANY_PLACEHOLDER,
         comp_masked: true,
         logoUrl: null,
         logo_url: null,

@@ -10,7 +10,7 @@ function maskedRow(id = UUID) {
   return {
     id,
     title: "Backend Engineer",
-    company: "Verified Employer",
+    company: "Company hidden",
     companyId: null,
     company_id: null,
     location: "",
@@ -73,7 +73,7 @@ describe("the Pro unlock the page runs when the entitlement lands", () => {
 
   it("changes nothing when the server answers the same masked rows, which is what a non-Pro session gets", async () => {
     const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ jobs: [{ id: UUID, company: "Verified Employer" }] }), { status: 200 })
+      new Response(JSON.stringify({ jobs: [{ id: UUID, company: "Company hidden" }] }), { status: 200 })
     );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -82,7 +82,7 @@ describe("the Pro unlock the page runs when the entitlement lands", () => {
     const res = await unlockProJobDetails(rows);
 
     expect(res.ok).toBe(true);
-    expect(rows[0].company).toBe("Verified Employer");
+    expect(rows[0].company).toBe("Company hidden");
     expect(rows[0].logoUrl).toBeNull();
   });
 
@@ -110,7 +110,7 @@ describe("the Pro unlock the page runs when the entitlement lands", () => {
     expect(res.ok).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(rows[0].proUnlockError?.status).toBe(500);
-    expect(rows[0].company).toBe("Verified Employer");
+    expect(rows[0].company).toBe("Company hidden");
   });
 
   it("posts nothing for an empty list", async () => {

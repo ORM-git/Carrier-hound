@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import CompanyLogo from "../CompanyLogo";
 import JobCardContent from "@/components/jobs/JobCardContent";
 import type { LiveJob } from "@/lib/jobs/service";
+import { LEGACY_MASKED_COMPANY_LABEL, MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
 // CM mobile item 14: locked (free/guest) jobs get a silhouette with no protected identity in the DOM.
 describe("CompanyLogo locked silhouette (item 14)", () => {
@@ -150,7 +151,7 @@ describe("the demo flag is the only other way out of the lock", () => {
     const html = renderToStaticMarkup(<JobCardContent job={job} demoUnlocked {...props} />);
     expect(html).not.toContain('data-testid="company-logo-locked"');
     expect(html).toContain("Acme Rockets");
-    expect(html).not.toContain("Verified Employer");
+    expect(html).not.toContain("Company hidden");
     expect(html).not.toContain("Company hidden");
     expect(html).not.toContain("Location locked");
     expect(html).not.toContain("Salary locked");
@@ -162,7 +163,7 @@ describe("the demo flag is the only other way out of the lock", () => {
     expect(html).toContain("Salary locked");
   });
 
-  // Owner, 19 Dec 2026: "Verified Employer" standing in for a company he cannot see is a text substitution he objected
+  // Owner, 19 Dec 2026: "Company hidden" standing in for a company he cannot see is a text substitution he objected
   // to. A comp_masked row is blurred instead, and the employer is not in the markup at all - not blurred over, absent.
   it("a comp_masked row renders the blurred treatment, and no employer identity is in its markup", () => {
     // demoUnlocked, so the row would otherwise be open: the blur here can only be the mask's doing.
@@ -178,10 +179,12 @@ describe("the demo flag is the only other way out of the lock", () => {
   // behind it.
   it("never prints the mask sentinel as a company, even for a Pro reader", () => {
     const html = renderToStaticMarkup(
-      <JobCardContent {...props} isPro job={{ ...job, company: "Verified Employer", comp_masked: undefined } as unknown as LiveJob} />
+      <JobCardContent {...props} isPro job={{ ...job, company: LEGACY_MASKED_COMPANY_LABEL, comp_masked: undefined } as unknown as LiveJob} />
     );
-    expect(html).not.toContain("Verified Employer");
-    expect(html).toContain("Company hidden");
+    // The fixture carries the view's spelling; the card must print neither that nor itself as a name, and says the
+    // label instead.
+    expect(html).not.toContain(LEGACY_MASKED_COMPANY_LABEL);
+    expect(html).toContain(MASKED_COMPANY_PLACEHOLDER);
   });
 
   // The other half: a row the server did not mask renders its identity normally, so the blur above is the mask's doing

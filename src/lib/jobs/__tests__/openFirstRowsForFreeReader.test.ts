@@ -15,7 +15,7 @@ const { openFirstRowsForFreeReader } = await import("@/lib/jobs/service");
 const row = (id: string) => ({
   id,
   title: `Job ${id}`,
-  company: "Verified Employer",
+  company: "Company hidden",
   location: "",
   salary: "",
   description: "",
@@ -122,7 +122,7 @@ describe("openFirstRowsForFreeReader", () => {
     // The row that stayed masked is untouched, and it keeps its place behind the opened ones.
     expect(jobs[2].id).toBe("b");
     expect(jobs[2].comp_masked).toBe(true);
-    expect(jobs[2].company).toBe("Verified Employer");
+    expect(jobs[2].company).toBe("Company hidden");
   });
 
   it("fails soft: a failed request leaves every row masked", async () => {
@@ -130,7 +130,7 @@ describe("openFirstRowsForFreeReader", () => {
     const jobs = [row("a")];
     await openFirstRowsForFreeReader(jobs, params(), { isPro: false, signedIn: true });
     expect(jobs[0].comp_masked).toBe(true);
-    expect(jobs[0].company).toBe("Verified Employer");
+    expect(jobs[0].company).toBe("Company hidden");
   });
 
   it("fails soft: a non-ok answer leaves every row masked", async () => {

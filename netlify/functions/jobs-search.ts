@@ -15,6 +15,7 @@ import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "../../
 import { jobTypeOrClause, workModelOrClause } from "../../src/lib/jobs/jobFilters";
 import { safeLog } from "./_logger";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "../../src/lib/jobs/lockedFields";
+import { MASKED_COMPANY_PLACEHOLDER } from "../../src/lib/jobs/radarCompanies";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -374,7 +375,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       const formatted = {
         id: jobRow.id,
         title: jobRow.title || "Untitled Position",
-        company: isPro && !isInactive ? (jobRow.company || "Verified Employer") : "Verified Employer",
+        company: isPro && !isInactive ? (jobRow.company || MASKED_COMPANY_PLACEHOLDER) : MASKED_COMPANY_PLACEHOLDER,
         ...(isPro
           ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
           : { companyGroupId: singleGroupId }),
@@ -922,7 +923,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
-          company: row.company || row.companies?.name || "Verified Employer",
+          company: row.company || row.companies?.name || MASKED_COMPANY_PLACEHOLDER,
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
@@ -958,7 +959,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       return withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
-        company: "Verified Employer",
+        company: MASKED_COMPANY_PLACEHOLDER,
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatDate(row.posted_at || row.created_at),

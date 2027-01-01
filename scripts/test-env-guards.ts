@@ -42,6 +42,7 @@ function assert(condition: boolean, testName: string, failureMsg: string) {
 
 import "./lib/search-deadline-env";
 import Module from "module";
+import { MASKED_COMPANY_PLACEHOLDER } from '../src/lib/jobs/radarCompanies';
 
 // Register Node test hook for @cloudflare/next-on-pages in unit test environment
 const originalResolve = (Module as any)._resolveFilename;
@@ -164,7 +165,7 @@ async function runSuite() {
             {
               id: "00000000-0000-0000-0000-000000000001",
               title: "Senior Software Engineer",
-              company: "Verified Employer",
+              company: MASKED_COMPANY_PLACEHOLDER,
               location: "Remote",
               category: "engineering",
               remote: true,

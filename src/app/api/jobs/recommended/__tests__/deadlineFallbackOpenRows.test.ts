@@ -227,7 +227,7 @@ describe("the deadline fallback opens exactly five rows for a signed-in Free rea
       `no read selected apply_url: ${selects.join(" | ")}`,
     ).toBe(true);
     // The masked rows carry none of it.
-    expect(masked[0].company).toBe("Verified Employer");
+    expect(masked[0].company).toBe("Company hidden");
     // Including the apply link, and including its destination: a masked card is not a card a reader can act on, so it
     // must carry no link AND no affordance - an affordance pointing nowhere is the same lie as a link to the detail
     // page that pretends to be the employer's site.

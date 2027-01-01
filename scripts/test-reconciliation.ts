@@ -17,6 +17,7 @@
 import * as assert from "assert";
 import * as fs from "fs";
 import * as path from "path";
+import { MASKED_COMPANY_PLACEHOLDER } from '../src/lib/jobs/radarCompanies';
 
 // ==============================================================================
 // 1. DATA FIXTURES & TYPES
@@ -107,7 +108,7 @@ function createBaselineFixtures(nowMs: number = Date.now()) {
       title: j.title,
       status: j.status,
       is_active: j.is_active,
-      company: "Verified Employer",
+      company: MASKED_COMPANY_PLACEHOLDER,
     }));
 
   // 2. Subscriptions & Addon Credits Fixtures

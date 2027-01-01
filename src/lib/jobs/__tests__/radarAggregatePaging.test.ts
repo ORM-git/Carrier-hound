@@ -6,7 +6,7 @@ function makeClient(total: number, opts: { timeoutOnCall?: number; timeoutOnEver
   const ids = Array.from({ length: total }, (_, i) => `id-${String(i).padStart(6, "0")}`);
   const corpus = ids.map((id) => ({
     id,
-    company: "Verified Employer",
+    company: "Company hidden",
     title: "Engineer",
     location: "Bengaluru, India",
     country_code: "IN",

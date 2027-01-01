@@ -156,21 +156,21 @@ describe("real listing + detail handlers: free vs Pro", () => {
     for (const job of jobs) {
       expect(job.salary).not.toBe("");
       expect(job.applyUrl).toBe("");
-      if (job.comp_masked === false) expect(job.company).not.toBe("Verified Employer");
-      else expect(job.company).toBe("Verified Employer");
+      if (job.comp_masked === false) expect(job.company).not.toBe("Company hidden");
+      else expect(job.company).toBe("Company hidden");
     }
   });
 
   it("anonymous visitor gets the same masked listing", async () => {
     const job = (await (await search(req("http://localhost/api/jobs/search"))).json()).jobs[0];
-    expect(job.company).toBe("Verified Employer");
+    expect(job.company).toBe("Company hidden");
     expect(job.salary).toBe("");
     expect(job.applyUrl).toBe("");
   });
 
   it("free user: search detail is masked and Pro detail endpoint is 403", async () => {
     const detail = (await (await search(req("http://localhost/api/jobs/search?id=11111111-1111-4111-8111-111111111111", "tok-free"))).json()).jobs[0];
-    expect(detail.company).toBe("Verified Employer");
+    expect(detail.company).toBe("Company hidden");
     expect(detail.salary).not.toBe("");
     expect(detail.applyUrl).toBe("");
     const pro = await proDetail(req("http://localhost/api/jobs/pro?id=11111111-1111-4111-8111-111111111111", "tok-free"));
@@ -179,7 +179,7 @@ describe("real listing + detail handlers: free vs Pro", () => {
 
   it("user_metadata claiming Pro does not unlock anything", async () => {
     const job = (await (await search(req("http://localhost/api/jobs/search?id=11111111-1111-4111-8111-111111111111", "tok-new"))).json()).jobs[0];
-    expect(job.company).toBe("Verified Employer");
+    expect(job.company).toBe("Company hidden");
     expect((await proDetail(req("http://localhost/api/jobs/pro?id=11111111-1111-4111-8111-111111111111", "tok-new"))).status).toBe(403);
   });
 
@@ -200,7 +200,7 @@ describe("real listing + detail handlers: free vs Pro", () => {
     state.tables.subscriptions[0].status = "expired";
     state.tables.subscriptions[0].current_period_end = new Date(Date.now() - 864e5).toISOString();
     const job = (await (await search(req("http://localhost/api/jobs/search?id=11111111-1111-4111-8111-111111111111", "tok-pro"))).json()).jobs[0];
-    expect(job.company).toBe("Verified Employer");
+    expect(job.company).toBe("Company hidden");
   });
 });
 
@@ -239,7 +239,7 @@ describe("payment verify -> refresh unlocks Pro (real verify route)", () => {
   const asFree = async () => (await (await search(req("http://localhost/api/jobs/search?id=11111111-1111-4111-8111-111111111111", "tok-free"))).json()).jobs[0];
 
   it("captured payment fulfils once, refresh unlocks Pro, retry is idempotent", async () => {
-    expect((await asFree()).company).toBe("Verified Employer");
+    expect((await asFree()).company).toBe("Company hidden");
 
     const first = await verify(verifyReq(captured));
     expect(first.status).toBe(200);
@@ -267,6 +267,6 @@ describe("payment verify -> refresh unlocks Pro (real verify route)", () => {
     const res = await verify(verifyReq(providerPayment));
     expect(res.status).toBe(400);
     expect(state.fulfilCalls).toBe(0);
-    expect((await asFree()).company).toBe("Verified Employer");
+    expect((await asFree()).company).toBe("Company hidden");
   });
 });

@@ -88,6 +88,7 @@ import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
 import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, DEGRADED_RELAXATION, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { negateClause } from "@/lib/jobs/clauseNegation";
 import { clausesOf, droppedFilters, markDegradedRows } from "@/lib/jobs/degradedRowMarking";
@@ -5373,7 +5374,7 @@ async function getHandler(
       const maskedRow = withLockedFields({
         id: row.id,
         title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
-        company: "Verified Employer",
+        company: MASKED_COMPANY_PLACEHOLDER,
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatPostedDate(row.posted_at),
@@ -5461,7 +5462,7 @@ async function getHandler(
       page,
       mask: (job: any) => ({
         ...job,
-        company: "Verified Employer",
+        company: MASKED_COMPANY_PLACEHOLDER,
         companyGroupId: job.companyGroupId ?? null,
         location: "",
         salary: "",

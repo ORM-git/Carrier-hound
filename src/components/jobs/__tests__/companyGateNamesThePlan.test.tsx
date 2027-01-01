@@ -18,7 +18,7 @@ import JobDetailView from "@/components/jobs/JobDetailView";
 
 // A masked row as the server sends it to a Free reader: no company profile, no company id, no identity.
 const masked: LiveJob = {
-  id: "job-masked-1", title: "Specialist Sales Engineer Cloud India", company: "Verified Employer",
+  id: "job-masked-1", title: "Specialist Sales Engineer Cloud India", company: "Company hidden",
   location: "India", date: "", postedAt: "", salary: "", category: "sales", remote: false, country: "IN",
   type: "Full-time", directSource: true, applyUrl: "https://example.com/j/1", skills: [], description: "",
   scoreRevision: "2026-12-01.f.3", matchScore: 35,

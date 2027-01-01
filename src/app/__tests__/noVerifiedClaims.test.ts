@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Row 191: a claim stays only if a reader can see it happen on the site. Nothing shows a listing or an employer being
-// verified: jobs.verified is set to true for every posting we read. "Verified Employer" itself is the server's word for a
+// verified: jobs.verified is set to true for every posting we read. "Company hidden" itself is the server's word for a
 // hidden company, compared in code and never printed.
 const CLAIM = /verified,? (?:active|unindexed|listings?|roles?|jobs?|openings?|direct source|compan(?:y|ies)|employers?)\b(?!")/i;
 
@@ -17,7 +17,7 @@ describe("no page tells a reader that a listing or an employer is verified", () 
     ["Verified listings only", true],
     ["We focus on verified, active openings", true],
     ["every verified unindexed remote job", true],
-    ['company !== "Verified Employer"', false],
+    ['company !== "Company hidden"', false],
     ["Jobs from company careers pages", false],
   ])("reads %s", (text, isClaim) => expect(CLAIM.test(text)).toBe(isClaim));
 

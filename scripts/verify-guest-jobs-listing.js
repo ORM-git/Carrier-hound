@@ -40,7 +40,7 @@ async function runTest() {
     console.log(`  - Remote: ${j.remote} (scope: ${j.remote_scope})`);
     console.log(`  - Category: ${j.category}`);
     console.log(`  - Verified: ${j.verified}`);
-    console.log(`  - Company in payload: Masked ("Verified Employer")`);
+    console.log(`  - Company in payload: Masked (mask label present)`);
     console.log(`  - Salary in payload: Masked (null / empty)`);
     console.log(`  - Apply URL in payload: Masked (null / empty)`);
   });

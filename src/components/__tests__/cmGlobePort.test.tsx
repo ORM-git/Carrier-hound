@@ -38,7 +38,7 @@ const h = vi.hoisted(() => ({
   fetched: [] as string[],
   filterChanged: [] as any[][],
   drawerJobs: [
-    { id: "job-1", title: "Senior Backend Engineer", company: "Verified Employer", location: "San Francisco", salaryText: null, applyUrl: null, verified: true, countryCode: "US", remoteScope: "onsite", remoteEligibility: "unrestricted", jobType: "full_time", sourceType: "ats", postedAt: "2026-12-11T00:00:00Z", discoveredAt: null, lastSeenAt: null, seniority: null },
+    { id: "job-1", title: "Senior Backend Engineer", company: "Company hidden", location: "San Francisco", salaryText: null, applyUrl: null, verified: true, countryCode: "US", remoteScope: "onsite", remoteEligibility: "unrestricted", jobType: "full_time", sourceType: "ats", postedAt: "2026-12-11T00:00:00Z", discoveredAt: null, lastSeenAt: null, seniority: null },
   ],
 }));
 
@@ -247,7 +247,7 @@ function globeListeners() {
 
 
 // The drawer must send the reader's access token: the route masks company, location and salary for a
-// request that carries none, which is how every reader ended up seeing "Verified Employer".
+// request that carries none, which is how every reader ended up seeing "Company hidden".
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     auth: {
@@ -316,7 +316,7 @@ describe("the ported globe builds and draws real cities", () => {
     await waitFor(() => expect(container.textContent).toContain("Senior Backend Engineer"), { timeout: 4000 });
     // Row 191: the route's mask word is not shown to a reader, and neither is it in the link's own name.
     expect(container.textContent).toContain("Company hidden");
-    expect(container.outerHTML).not.toMatch(/verified employer/i);
+    expect(container.outerHTML).not.toMatch(/verified employer|company hidden/i);
   }, 30000);
 
   it("sends a value the route accepts for every pin, multi-word cities included", async () => {

@@ -135,6 +135,9 @@ const VIEW_COLUMNS = ["id", "title", "location", "remote", "remote_scope", "remo
   "status", "is_active", "role_category", "top_keywords", "is_remote"];
 const viewRow = (r: Record<string, any>) => ({
   ...Object.fromEntries(VIEW_COLUMNS.map((c) => [c, r[c]])),
+  // The view has not changed: this fixture stands in for a jobs_public row, so it carries the view's own literal
+  // (issue 4493). With both spellings recognised as the mask, the matrix then tests the change instead of agreeing
+  // with it.
   company: "Verified Employer", salary_text: null, description: null, apply_url: null, skills: [],
 });
 
@@ -243,7 +246,7 @@ describe("I1 no company identity (name, id, slug, logo, domain) in non-Pro bodie
     const masked = body.jobs.filter((j: any) => !openRows.includes(j));
     expect(identityLeaks({ ...body, jobs: masked }), `${surface} ${tier} leaked company identity`).toEqual([]);
     for (const j of masked) {
-      expect(j.company).toBe("Verified Employer");
+      expect(j.company).toBe("Company hidden");
       expect(j.companyId ?? j.company_id ?? null).toBeNull();
     }
   });

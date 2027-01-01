@@ -95,10 +95,10 @@ describe("the Radar globe renders the Pro shape only for a definite Pro answer",
   });
 });
 
-// Row 191: "Verified Employer" is the word the server puts in place of a hidden employer. The drawer printed it, so a
+// Row 191: "Company hidden" is the word the server puts in place of a hidden employer. The drawer printed it, so a
 // masked row read as verified, and the label went away when the row became real on Pro.
 describe("a hidden employer is called hidden", () => {
-  const masked = { data: [{ ...FIXTURE_CARD, company: "Verified Employer", verified: false }] };
+  const masked = { data: [{ ...FIXTURE_CARD, company: "Company hidden", verified: false }] };
   const open = async (isPro: boolean) => {
     h.publicResult = async () => masked;
     const view = render(<Radar isPro={isPro} />);

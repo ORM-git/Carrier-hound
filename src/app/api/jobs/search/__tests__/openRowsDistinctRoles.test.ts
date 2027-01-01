@@ -82,7 +82,7 @@ beforeEach(() => {
     job(2, { title: "Engineer 1", company: "Company 1", company_id: "co-1", posted_at: new Date(Date.now() + 60000).toISOString(), created_at: new Date(Date.now() + 60000).toISOString() }),
     job(3), job(4), job(5), job(6), job(7), job(8),
   ];
-  state.tables = { jobs: rows, jobs_public: rows.map((r) => ({ ...r, company: "Verified Employer" })), subscriptions: [] };
+  state.tables = { jobs: rows, jobs_public: rows.map((r) => ({ ...r, company: "Company hidden" })), subscriptions: [] };
 });
 
 describe("the open rows are five distinct roles", () => {

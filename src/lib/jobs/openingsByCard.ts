@@ -10,6 +10,7 @@
  * it stands for, with the deduped list of their locations, and - on the card - nothing at all when the
  * count is 1. The requisitions themselves stay reachable and applyable by id; this module only counts.
  */
+import { isMaskedCompany } from "./radarCompanies";
 
 export interface ListableJob {
   id: string;
@@ -53,9 +54,6 @@ function splitLocations(job: ListableJob): string[] {
   return country ? [country] : [];
 }
 
-/** The label a masked payload carries instead of the employer's name. Two masked rows must never group. */
-const MASKED_COMPANY = "verified employer";
-
 /**
  * Company group when the payload has one, else the company name; never across two different employers.
  * A masked company name identifies nobody, so a row without a group id is its own card - otherwise every
@@ -65,7 +63,9 @@ export function cardKey(job: ListableJob): string {
   const group = norm(job.companyGroupId);
   if (group) return `${group}\u0000${norm(job.title)}`;
   const company = norm(job.company);
-  if (!company || company === MASKED_COMPANY) return `\u0000row\u0000${job.id}`;
+  // Ask the predicate, not a label: the mask has two spellings while the view still substitutes its own
+  // (issue 4493), and this file carried a third copy of one of them, in lowercase.
+  if (!company || isMaskedCompany(job.company)) return `\u0000row\u0000${job.id}`;
   return `${company}\u0000${norm(job.title)}`;
 }
 

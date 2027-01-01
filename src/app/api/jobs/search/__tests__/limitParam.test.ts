@@ -31,7 +31,7 @@ vi.mock("@supabase/supabase-js", () => {
 let GET: (r: Request) => Promise<Response>;
 
 const row = (id: string, postedAt: string) => ({
-  id, title: "Mechanical Engineer", company: "Verified Employer", location: "Nashik, Maharashtra, India",
+  id, title: "Mechanical Engineer", company: "Company hidden", location: "Nashik, Maharashtra, India",
   posted_at: postedAt, created_at: postedAt, first_seen_at: postedAt, is_active: true, status: "active",
   source: "greenhouse", source_type: "ats", country_code: "IN", category: "engineering",
   job_type: "full-time", remote: false, verified: true, description: "",

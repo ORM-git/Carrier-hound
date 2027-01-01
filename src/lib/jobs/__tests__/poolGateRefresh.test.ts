@@ -74,7 +74,7 @@ vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: async () => ({ isBlock
 const ID = "44444444-4444-4444-8444-444444444444";
 const iso = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
 const viewRow = {
-  id: ID, title: "Backend Engineer", company: "Verified Employer", company_id: undefined, location: "",
+  id: ID, title: "Backend Engineer", company: "Company hidden", company_id: undefined, location: "",
   remote: true, is_remote: true, remote_scope: "worldwide", job_type: "full-time", category: "engineering",
   country_code: "DE", verified: true, source_type: "arbeitnow", status: "active", is_active: true,
   role_category: "backend", top_keywords: ["backend"], posted_at: iso(1), created_at: iso(1), first_seen_at: iso(1),

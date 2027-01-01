@@ -74,7 +74,7 @@ describe("no employer logo never removes a job (owner call, 12 Dec)", () => {
     // the 12 Dec owner call this guarded - "no employer logo never removes a job" - is asserted on the surface they
     // do see. Three rows without a logo, all three still on the feed, none of them carrying an employer image.
     h.isPro = false;
-    const masked = (i: number) => fixtureJob(i, { company: "Verified Employer", logoUrl: null, companyLogoUrl: null, companyDomain: null, applyUrl: "" });
+    const masked = (i: number) => fixtureJob(i, { company: "Company hidden", logoUrl: null, companyLogoUrl: null, companyDomain: null, applyUrl: "" });
     h.transport = async () => page([masked(1), masked(2), masked(3)], false, 3);
     render(<JobsPage />);
     await flush();

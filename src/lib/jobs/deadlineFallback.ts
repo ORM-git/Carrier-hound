@@ -42,6 +42,7 @@ import { rungLabels } from "@/lib/jobs/relaxationLadder";
 import { signFeedTailCursor, readFeedTailCursor, readRankedFeedCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { expandCategoryFilter } from "@/lib/taxonomy";
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
 /**
  * Extra rows a paged read fetches while a skill exclusion is active. The exclusion drops rows after the fetch, so
@@ -809,7 +810,7 @@ export async function cheapDegradedResponse(
     } : {
       id: row.id,
       title: row.title || "Untitled Position",
-      company: isOpen ? (row.company || "") : "Verified Employer",
+      company: isOpen ? (row.company || "") : MASKED_COMPANY_PLACEHOLDER,
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),

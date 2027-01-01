@@ -116,7 +116,7 @@ describe("a reader without Pro never gets the job detail page", () => {
     // The masked row as the server actually answers it (measured on the live wire 19 Dec): the company is the masked
     // placeholder, and the description and salary are empty. The page must pass that through, not fill it in.
     h.byId = async (id: string) =>
-      id === target.id ? { ...target, company: "Verified Employer", description: "", salary: "" } as any : null;
+      id === target.id ? { ...target, company: "Company hidden", description: "", salary: "" } as any : null;
     window.history.replaceState(null, "", `/jobs?id=${encodeURIComponent(target.id)}`);
 
     render(<JobsPage />);
@@ -131,7 +131,7 @@ describe("a reader without Pro never gets the job detail page", () => {
     // props the page hands the component, because isPro=false is what makes it render masked.
     const props = detailProps.current;
     expect(props?.isPro).toBe(false);
-    expect(props?.job?.company).toBe("Verified Employer");
+    expect(props?.job?.company).toBe("Company hidden");
     expect(String(props?.job?.description ?? "")).toBe("");
     expect(String(props?.job?.salary ?? "")).toBe("");
   });

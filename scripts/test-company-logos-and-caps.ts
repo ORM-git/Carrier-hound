@@ -6,6 +6,7 @@ import { spawnSync } from "child_process";
 import Module from "module";
 import { capJobsPerCompany, getLiveJobs } from "../src/lib/jobs/service";
 import { extractDomainFromUrl } from "../src/components/CompanyLogo";
+import { MASKED_COMPANY_PLACEHOLDER, isMaskedCompany } from '../src/lib/jobs/radarCompanies';
 
 // Register Node test hook for @cloudflare/next-on-pages in unit test environment
 const originalResolve = (Module as any)._resolveFilename;
@@ -98,9 +99,9 @@ async function runSuite() {
 
   // 1c. Free user capping using company_id as cap key when company is "Verified Employer"
   const freeUserJobs = [
-    ...Array.from({ length: 20 }, (_, i) => ({ id: `fa-${i}`, company_id: "comp-free-a", company: "Verified Employer", title: `Free A${i}` })),
-    ...Array.from({ length: 15 }, (_, i) => ({ id: `fb-${i}`, company_id: `comp-free-b-${i}`, company: "Verified Employer", title: `Free B${i}` })),
-    ...Array.from({ length: 15 }, (_, i) => ({ id: `fc-${i}`, company_id: `comp-free-c-${i}`, company: "Verified Employer", title: `Free C${i}` })),
+    ...Array.from({ length: 20 }, (_, i) => ({ id: `fa-${i}`, company_id: "comp-free-a", company: MASKED_COMPANY_PLACEHOLDER, title: `Free A${i}` })),
+    ...Array.from({ length: 15 }, (_, i) => ({ id: `fb-${i}`, company_id: `comp-free-b-${i}`, company: MASKED_COMPANY_PLACEHOLDER, title: `Free B${i}` })),
+    ...Array.from({ length: 15 }, (_, i) => ({ id: `fc-${i}`, company_id: `comp-free-c-${i}`, company: MASKED_COMPANY_PLACEHOLDER, title: `Free C${i}` })),
   ];
   const cappedFree = capJobsPerCompany(freeUserJobs, 3, 30);
   assert.strictEqual(cappedFree.length, freeUserJobs.length, "Free user capped list must preserve exact input length");
@@ -108,7 +109,7 @@ async function runSuite() {
   if (freeAInTop > 3) {
     failures.push(`FREE USER CAP VIOLATION: comp-free-a has ${freeAInTop} jobs in visible top-30 (expected <= 3)`);
   } else {
-    console.log(`  [PASS] 1c. company_id cap key correctly caps free user jobs masked as "Verified Employer" (${freeAInTop}/3 in top-30)`);
+    console.log(`  [PASS] 1c. company_id cap key correctly caps free user jobs masked (${freeAInTop}/3 in top-30)`);
   }
 
   // ====================================================================================
@@ -204,7 +205,7 @@ async function runSuite() {
       if (job.logo_url !== null || job.logoUrl !== null) {
         leakedLogoCount++;
       }
-      if (job.company !== "Verified Employer") {
+      if (!isMaskedCompany(job.company)) {
         leakedCompanyNameCount++;
       }
       if (!job.companyGroupId || "company_id" in job || "companyId" in job) {
@@ -219,9 +220,9 @@ async function runSuite() {
     }
 
     if (leakedCompanyNameCount > 0) {
-      failures.push(`COMPANY NAME LEAKAGE: ${leakedCompanyNameCount} jobs leaked real company name instead of 'Verified Employer'`);
+      failures.push(`COMPANY NAME LEAKAGE: ${leakedCompanyNameCount} jobs leaked real company name instead of the mask`);
     } else {
-      console.log(`  [PASS] 2b. App Route /api/jobs/search masks all company names as 'Verified Employer' for free jobs`);
+      console.log(`  [PASS] 2b. App Route /api/jobs/search masks all company names for free jobs`);
     }
 
     if (missingCompanyIdCount > 0) {
@@ -248,7 +249,7 @@ async function runSuite() {
       if (job.logo_url !== null || job.logoUrl !== null) {
         netlifyLeakedLogos++;
       }
-      if (job.company !== "Verified Employer") {
+      if (!isMaskedCompany(job.company)) {
         netlifyLeakedNames++;
       }
     }
@@ -262,7 +263,7 @@ async function runSuite() {
     if (netlifyLeakedNames > 0) {
       failures.push(`NETLIFY NAME LEAK: ${netlifyLeakedNames} jobs leaked company name in Netlify function`);
     } else {
-      console.log(`  [PASS] 2e. Netlify functions/jobs-search masks company as 'Verified Employer' for all free jobs`);
+      console.log(`  [PASS] 2e. Netlify functions/jobs-search masks company for all free jobs`);
     }
   } finally {
     globalThis.fetch = origFetch;
@@ -411,14 +412,14 @@ async function runSuite() {
         check2f(Math.max(0, ...clientCounts.values()) <= 3 && clientCapped.length === 30, `2f-8 [${which}] client capJobsPerCompany caps guest jobs by companyGroupId (max 3 in top-30)`, `[${which}] client capping failed on guest payload`);
 
         // Masking of name / salary / applyUrl stays byte-identical to the previous guest format
-        const maskBroken = jobs.filter((j) => j.company !== "Verified Employer" || j.salary !== "" || j.applyUrl !== "" || j.description !== "" || j.logoUrl !== null).length;
+        const maskBroken = jobs.filter((j) => !isMaskedCompany(j.company) || j.salary !== "" || j.applyUrl !== "" || j.description !== "" || j.logoUrl !== null).length;
         check2f(maskBroken === 0, `2f-9 [${which}] company name, salary, applyUrl, description and logo stay masked`, `[${which}] ${maskBroken} guest jobs lost masking`);
 
         // Single-job path
         const single = await guestSingle(which, jobId(0));
         const sj = JSON.parse(single.text).jobs?.[0];
         check2f(single.status === 200 && !!sj && !("companyId" in sj) && !("company_id" in sj) && sj.companyGroupId === expectedX && !rawIds.some((id) => single.text.includes(id)), `2f-10 [${which}] single-job guest response has companyGroupId and no raw company id`, `[${which}] single-job guest response leaks or lacks companyGroupId`);
-        check2f(sj?.company === "Verified Employer" && sj?.applyUrl === "" && sj?.salary === "", `2f-11 [${which}] single-job masking unchanged`, `[${which}] single-job masking changed`);
+        check2f(isMaskedCompany(sj?.company) && sj?.applyUrl === "" && sj?.salary === "", `2f-11 [${which}] single-job masking unchanged`, `[${which}] single-job masking changed`);
       }
 
       // Pro responses are unchanged: raw company_id/companyId and no companyGroupId
@@ -489,7 +490,7 @@ async function runSuite() {
     ...Array.from({ length: 20 }, (_, i) => ({
       id: `default-mass-${i}`,
       title: `Platform Engineer ${i}`,
-      company: "Verified Employer", // jobs_public projection
+      company: MASKED_COMPANY_PLACEHOLDER, // jobs_public projection
       location: "Remote",
       remote: true,
       category: "engineering",
@@ -501,7 +502,7 @@ async function runSuite() {
     ...Array.from({ length: 30 }, (_, i) => ({
       id: `default-div-${i}`,
       title: `Software Developer ${i}`,
-      company: "Verified Employer", // jobs_public projection
+      company: MASKED_COMPANY_PLACEHOLDER, // jobs_public projection
       location: "Remote",
       remote: true,
       category: "engineering",
@@ -574,13 +575,13 @@ async function runSuite() {
   }
 
   // Check 3c: Free user default list has zero company name leakage & zero logo leakage
-  const freeNamesLeaked = returnedJobs.filter((j) => j.company !== "Verified Employer").length;
+  const freeNamesLeaked = returnedJobs.filter((j) => !isMaskedCompany(j.company)).length;
   const freeLogosLeaked = returnedJobs.filter((j) => j.logo_url !== null || j.logoUrl !== null).length;
 
   if (freeNamesLeaked > 0) {
     failures.push(`COMPANY NAME LEAK IN DEFAULT LIST: ${freeNamesLeaked} jobs leaked real company name`);
   } else {
-    console.log(`  [PASS] 3c. Default getLiveJobs masks company as 'Verified Employer' (zero company name leaked from client)`);
+    console.log(`  [PASS] 3c. Default getLiveJobs masks company (zero company name leaked from client)`);
   }
 
   if (freeLogosLeaked > 0) {
@@ -794,10 +795,10 @@ async function runSuite() {
     console.log("  [PASS] 7a. /api/jobs/search joins companies(name, logo_url) server-side");
   }
 
-  if (!searchCode.includes('company: "Verified Employer"')) {
+  if (!searchCode.includes('company: MASKED_COMPANY_PLACEHOLDER')) {
     failures.push("/api/jobs/search must keep paid-field lock for free users");
   } else {
-    console.log("  [PASS] 7b. /api/jobs/search keeps paid-field lock (company: 'Verified Employer')");
+    console.log("  [PASS] 7b. /api/jobs/search keeps paid-field lock (company masked)");
   }
 
   // ====================================================================================

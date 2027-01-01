@@ -23,6 +23,7 @@ import {
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
 import { createLogger } from "@/lib/observability/logger";
 import { withResponseDeadline } from "@/lib/api/responseDeadline";
+import { LEGACY_MASKED_COMPANY_LABEL, MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -166,8 +167,10 @@ const SIGNED_IN_POOL = 600;
  * "Verified Employer" is the guest feed's mask, and a demo built out of masks is the thing he is objecting to.
  */
 const PLACEHOLDER_COMPANIES = new Set([
-  "verified employer",
-  "company hidden",
+  // Both spellings come from the module that owns the mask, lowercased here because this set is matched in lowercase
+  // (issue 4493: the view still substitutes the legacy one).
+  MASKED_COMPANY_PLACEHOLDER.toLowerCase(),
+  LEGACY_MASKED_COMPANY_LABEL.toLowerCase(),
   "confidential",
   "confidential company",
   "undisclosed",

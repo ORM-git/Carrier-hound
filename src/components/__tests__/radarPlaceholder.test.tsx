@@ -244,7 +244,7 @@ it("independent empty topcompanies UI shows country without dangling separator",
  }));
  render(<Radar/>);fireEvent.click(screen.getByRole("button",{name:/List$/}));
  const b=await screen.findByRole("button",{name:/Bangalore.*IN/});
- expect(b.textContent).not.toContain("·");expect(b.textContent).not.toContain("Verified Employer");
+ expect(b.textContent).not.toContain("·");expect(b.textContent).not.toContain("Company hidden");
 });
 
 describe("Radar telemetry timeout", () => {

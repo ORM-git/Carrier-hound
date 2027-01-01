@@ -200,7 +200,7 @@ describe("the widened rows take the row path unchanged", () => {
     // so naming an id here would make this cell depend on what another file in the same worker did first.
     expect(open.every((j: any) => j.company.startsWith("Company "))).toBe(true);
     expect(open.every((j: any) => j.applyUrl !== "")).toBe(true);
-    expect(masked[0].company).toBe("Verified Employer");
+    expect(masked[0].company).toBe("Company hidden");
     expect(masked.every((j: any) => j.applyUrl === "")).toBe(true);
     // A guest-shaped Free reader still has the place withheld from a masked card, even though the place is exactly
     // what this answer widened. The widening is reported in the header, not leaked onto a card.

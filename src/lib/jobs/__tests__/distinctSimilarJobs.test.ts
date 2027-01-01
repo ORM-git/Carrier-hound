@@ -10,7 +10,7 @@ const row = (id: string, title: string, company: string, companyGroupId?: string
 
 describe("the Similar jobs rail shows distinct postings or nothing", () => {
   it("collapses five cards that read identically, and hides the rail when that leaves one", () => {
-    const same = Array.from({ length: 5 }, (_, i) => row(`j${i}`, "Founding Lead, Client Onboarding & Implementation", "Verified Employer", `g${i}`));
+    const same = Array.from({ length: 5 }, (_, i) => row(`j${i}`, "Founding Lead, Client Onboarding & Implementation", "Company hidden", `g${i}`));
     // Five ids, five companies, one title: indistinguishable to the reader, so it is one card, and one card is no rail.
     expect(distinctSimilarJobs(same, null)).toEqual([]);
   });
@@ -36,7 +36,7 @@ describe("the Similar jobs rail shows distinct postings or nothing", () => {
   it("groups by the employer name the reader can see, not the hidden group id", () => {
     // Same masked name and title, two different hidden groups: indistinguishable to a Free reader, so one card, so no
     // rail. The group id must not rescue a card the reader cannot tell apart.
-    expect(distinctSimilarJobs([row("a", "Writer", "Verified Employer", "grp-1"), row("b", "Writer", "Verified Employer", "grp-2")], null)).toEqual([]);
+    expect(distinctSimilarJobs([row("a", "Writer", "Company hidden", "grp-1"), row("b", "Writer", "Company hidden", "grp-2")], null)).toEqual([]);
     // Two different visible employer names are two cards even when the group id says nothing.
     expect(distinctSimilarJobs([row("a", "Writer", "Acme"), row("b", "Writer", "Beta")], null).map((r) => r.id)).toEqual(["a", "b"]);
   });

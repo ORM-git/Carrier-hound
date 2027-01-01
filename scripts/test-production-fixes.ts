@@ -51,6 +51,7 @@ import puppeteer from "puppeteer-core";
 import { getRuntimeEnv, handleAiRequest, executeAiCore, getSupabaseAdminClient } from "../src/lib/ai/serviceHandler";
 
 import { getLiveJobs, GetJobsOptions } from "../src/lib/jobs/service";
+import { MASKED_COMPANY_PLACEHOLDER, isMaskedCompany } from '../src/lib/jobs/radarCompanies';
 
 const IS_NEGATIVE_CONTROL = process.argv.includes("--negative-control");
 
@@ -255,7 +256,7 @@ async function runSuite() {
             {
               id: "00000000-0000-0000-0000-000000000001",
               title: "Senior Platform Engineer",
-              company: "Verified Employer",
+              company: MASKED_COMPANY_PLACEHOLDER,
               location: "Remote",
               category: "engineering",
               remote: true,
@@ -292,7 +293,7 @@ async function runSuite() {
         `Expected outbound query to contain /rest/v1/jobs_public, got: ${capturedUrlAnon}`
       );
       assert(
-        anonData.jobs[0].company === "Verified Employer" && anonData.jobs[0].salary === "" && anonData.jobs[0].applyUrl === "",
+        isMaskedCompany(anonData.jobs[0].company) && anonData.jobs[0].salary === "" && anonData.jobs[0].applyUrl === "",
         "1.5g Search route does not return paid fields to guests",
         `Expected masked fields, got: ${JSON.stringify(anonData.jobs[0])}`
       );

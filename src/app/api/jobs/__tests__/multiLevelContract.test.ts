@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { matchesExperienceLevelFilter } from "@/lib/jobs/experienceLevels";
+import { isMaskedCompany } from "@/lib/jobs/radarCompanies";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -193,10 +194,16 @@ describe("Level facet OR through the real search handlers", () => {
     const pro = await viaNext("level=entry,senior&pageSize=50", "tok-pro");
     expect(titles(free)).toEqual(titles(guest));
     expect(titles(pro)).toEqual(titles(guest));
-    const leaks = (b: any) => (b.jobs as any[]).some((j) => String(j.company || "").startsWith("Company "));
+    // A mask value is not a leak: the label the routes emit starts with "Company ", so a prefix test alone read the
+    // correct site as leaking. Ask the predicate instead (issue 4493).
+    const leakValue = (j: any) => {
+      const c = String(j.company || "");
+      return c.length > 0 && !isMaskedCompany(c) && c.startsWith("Company ");
+    };
+    const leaks = (b: any) => (b.jobs as any[]).some(leakValue);
     // The detector, kept as it was, but run only over rows that are not open: that is where a leak would hide.
     const leaksOutsideOpen = (b: any) =>
-      (b.jobs as any[]).filter((j) => j.comp_masked !== false).some((j) => String(j.company || "").startsWith("Company "));
+      (b.jobs as any[]).filter((j) => j.comp_masked !== false).some(leakValue);
     expect(leaks(guest)).toBe(false);
     // Owner, 19 Dec: five open rows on page one is the rule everywhere a Free reader sees the feed, so a Free body is
     // allowed identity on its open rows and nowhere else. The open rows are pinned, and the detector still runs over

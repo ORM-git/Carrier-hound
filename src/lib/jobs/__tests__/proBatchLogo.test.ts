@@ -119,7 +119,7 @@ describe("For You direct + Pro batch unlock keeps the employer logo metadata", (
   it("an unmatched batch id gets nothing from another job", async () => {
     proResponder = async () => new Response(JSON.stringify({ jobs: [{ id: "someone-else", company: "Other", logo_url: "https://x.invalid/o.png", companies: QONTO }], isPro: true }), { status: 200 });
     for (const j of (await forYou()).jobs) {
-      expect(j.company).toBe("Verified Employer");
+      expect(j.company).toBe("Company hidden");
       expect(logo(j)).toEqual({ logoUrl: null, companyLogoUrl: null, companyDomain: null });
     }
   });
@@ -128,7 +128,7 @@ describe("For You direct + Pro batch unlock keeps the employer logo metadata", (
     db.entitlement = { isPro: false };
     for (const j of (await forYou()).jobs) {
       expect(j.proUnlockError?.status).toBe(403);
-      expect([j.company, ...Object.values(logo(j)!)]).toEqual(["Verified Employer", null, null, null]);
+      expect([j.company, ...Object.values(logo(j)!)]).toEqual(["Company hidden", null, null, null]);
     }
     proResponder = async () => new Response("{}", { status: 500 });
     for (const j of (await forYou()).jobs) expect(Object.values(logo(j)!)).toEqual([null, null, null]);

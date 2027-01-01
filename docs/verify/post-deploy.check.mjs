@@ -7,7 +7,12 @@
 
 export const PRODUCTION = "https://careermonke.com";
 export const MAX_REQUESTS = 20;
-const MASKED_COMPANY = "Verified Employer";
+// The mask has two spellings: the label the routes emit and the literal the jobs_public view still substitutes
+// (issue 4493). src/lib/jobs/radarCompanies.ts owns both; this kit is plain node with no build step, so it cannot
+// import that module and repeats the pair here. Keep them in step: a stale literal makes the next deploy report
+// FAIL on a correct site.
+const MASKED_COMPANY_LABELS = ["Company hidden", "Verified Employer"];
+const isMaskedCompany = (value) => MASKED_COMPANY_LABELS.includes(String(value ?? "").trim());
 const STATS_PUBLIC_KEYS = ["jobsToday", "updatedAt", "newToday"]; // newToday: #1148, flag-gated count only
 const APPLICANT_KEYS = ["applicantCount", "applicant_count", "applicantsCount", "applicants_count", "applicants"];
 
@@ -27,7 +32,7 @@ const ids = (jobs) => jobs.slice(0, 5).map((j) => j?.id ?? "?").join(", ") + (jo
 
 /** Per-job policy checks for a guest payload. Each returns the offending jobs (never their values). */
 export const GUEST_JOB_RULES = {
-  "row 47 identity masked": (j) => !((j.company === undefined || j.company === MASKED_COMPANY) && empty(j.companyId) && empty(j.company_id)
+  "row 47 identity masked": (j) => !((j.company === undefined || isMaskedCompany(j.company)) && empty(j.companyId) && empty(j.company_id)
     && (empty(j.companyGroupId) || /^[0-9a-f]{12}$/.test(j.companyGroupId))),
   "row 47 apply URL and paid text masked": (j) => !(blank(j.applyUrl) && blank(j.apply_url) && blank(j.description) && (j.skills === undefined || (Array.isArray(j.skills) && j.skills.length === 0))),
   "rows 9/11 guest salary masked": (j) => !(blank(j.salary) && empty(j.salary_display) && empty(j.salary_original) && empty(j.salary_min) && empty(j.salary_max)),
@@ -115,7 +120,7 @@ export async function runPostDeployChecks({ base = PRODUCTION, fetchImpl = fetch
   const rd = await get("/api/radar");
   if (rd.status === 200 && rd.json) {
     const lists = [...(Array.isArray(rd.json.cities) ? rd.json.cities : []).map((c) => c?.topCompanies), rd.json.worldwideRemote?.topCompanies].filter(Array.isArray);
-    const names = lists.flat().filter((n) => n !== MASKED_COMPANY);
+    const names = lists.flat().filter((n) => !isMaskedCompany(n));
     record(names.length ? "FAIL" : "PASS", "row 47 radar shows no real employers", rd.url, names.length ? `${names.length} employer names present` : `${lists.length} lists checked`);
   } else {
     record("SKIPPED", "row 47 radar shows no real employers", rd.url, `status ${rd.status}`);

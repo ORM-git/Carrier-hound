@@ -6,7 +6,7 @@ import { allowedBase, format, GUEST_JOB_RULES, runPostDeployChecks } from "../..
 
 // Post-deploy kit against a local mock of the public API: a clean site passes, a leaky site FAILs (exit 1).
 const guestJob = (id: string, extra: Record<string, unknown> = {}) => ({
-  id, title: "Engineer", company: "Verified Employer", companyGroupId: "0123456789ab", salary: "", salary_display: null, salary_original: null,
+  id, title: "Engineer", company: "Company hidden", companyGroupId: "0123456789ab", salary: "", salary_display: null, salary_original: null,
   applyUrl: "", description: "", skills: [], matchScore: null, logoUrl: null, logo_url: null, ...extra,
 });
 type Site = Record<string, { status: number; body: unknown }>;

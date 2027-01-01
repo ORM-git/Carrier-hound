@@ -84,7 +84,7 @@ beforeEach(() => {
   state.tables = {
     jobs: [{ ...JOB }],
     // The live view still exposes stored top_keywords; the route must not rely on a migration.
-    jobs_public: [{ ...JOB, company: "Verified Employer", description: null, skills: [], apply_url: null }],
+    jobs_public: [{ ...JOB, company: "Company hidden", description: null, skills: [], apply_url: null }],
     subscriptions: [{
       user_id: "u_pro", status: "active", plan_id: "monthly",
       current_period_end: new Date(Date.now() + 10 * 864e5).toISOString(), grace_period_end: null,

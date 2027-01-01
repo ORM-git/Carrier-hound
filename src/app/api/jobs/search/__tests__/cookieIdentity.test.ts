@@ -1,6 +1,6 @@
 // A cookie-only request is still the reader's own session (main, 20 Dec 2026). This route used to know only the
 // Authorization bearer, so a browser request that carried the session cookie alone was answered as a guest: isPro
-// false, userId null, "Verified Employer" and an empty salary on every row, while the page in that same session
+// false, userId null, "Company hidden" and an empty salary on every row, while the page in that same session
 // rendered real company names. These cells pin the three things that must be true of the cookie path: it identifies the
 // reader, it does not widen the guest payload, and its answer is never servable out of a shared cache.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -160,7 +160,7 @@ describe("a request identified by its session cookie", () => {
     expect(state.verifiedTokens).toEqual([noExpToken]);
     expect(staleBody).toEqual(slowPathBody);
     expect(staleBody.isPro).toBe(false);
-    expect(staleBody.jobs[0].company).toBe("Verified Employer");
+    expect(staleBody.jobs[0].company).toBe("Company hidden");
   });
 
   it("calls getUser when the JWT has no exp", async () => {
@@ -205,7 +205,7 @@ describe("a request identified by its session cookie", () => {
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.isPro).toBe(false);
-    expect(body.jobs[0].company).toBe("Verified Employer");
+    expect(body.jobs[0].company).toBe("Company hidden");
     // The fields that separate a guest from a signed-in Free reader: the pay is withheld only when there is no user.
     // All three are asserted separately, so a red names the one that stopped withholding.
     expect(body.jobs[0].salary, "salary").toBe("");
@@ -231,6 +231,6 @@ describe("a request identified by its session cookie", () => {
     const res = await search(withCookie());
     const body = await res.json();
     expect(body.isPro).toBe(false);
-    expect(body.jobs[0].company).toBe("Verified Employer");
+    expect(body.jobs[0].company).toBe("Company hidden");
   });
 });

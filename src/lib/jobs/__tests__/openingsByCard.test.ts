@@ -67,8 +67,8 @@ describe("a card's openings count", () => {
 describe("a masked payload never groups two employers together", () => {
   it("keeps a row with no company group and a masked name on its own card", () => {
     const rows: ListableJob[] = [
-      { id: "a", company: "Verified Employer", title: "Senior Backend Engineer", location: "Bengaluru, IN" },
-      { id: "b", company: "Verified Employer", title: "Senior Backend Engineer", location: "Hyderabad, IN" },
+      { id: "a", company: "Company hidden", title: "Senior Backend Engineer", location: "Bengaluru, IN" },
+      { id: "b", company: "Company hidden", title: "Senior Backend Engineer", location: "Hyderabad, IN" },
     ];
     const out = openingsByCard(rows);
     expect(out.get("a")?.count).toBe(1);
@@ -77,8 +77,8 @@ describe("a masked payload never groups two employers together", () => {
 
   it("still groups by company group id when the name is masked", () => {
     const rows: ListableJob[] = [
-      { id: "a", company: "Verified Employer", companyGroupId: "grp-bosch", title: "Senior Backend Engineer" },
-      { id: "b", company: "Verified Employer", companyGroupId: "grp-bosch", title: "Senior Backend Engineer" },
+      { id: "a", company: "Company hidden", companyGroupId: "grp-bosch", title: "Senior Backend Engineer" },
+      { id: "b", company: "Company hidden", companyGroupId: "grp-bosch", title: "Senior Backend Engineer" },
     ];
     expect(openingsByCard(rows).get("a")?.count).toBe(2);
   });

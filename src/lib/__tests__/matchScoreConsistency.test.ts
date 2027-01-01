@@ -24,7 +24,7 @@ describe("Match Score Consistency & Unified Label", () => {
     const cardJob: LiveJob = {
       id: "job-123",
       title: "Frontend Engineer",
-      company: "Verified Employer",
+      company: "Company hidden",
       location: "Remote (Worldwide)",
       category: "engineering",
       remote: true,

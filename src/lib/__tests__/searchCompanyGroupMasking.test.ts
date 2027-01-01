@@ -120,7 +120,7 @@ const viewRow = (r: Record<string, any>) => ({
   first_seen_at: r.first_seen_at, last_seen_at: r.last_seen_at, discovered_at: r.discovered_at,
   posted_at: r.posted_at, created_at: r.created_at, status: r.status, is_active: r.is_active,
   role_category: r.role_category, top_keywords: r.top_keywords, is_remote: r.is_remote,
-  company: "Verified Employer", salary_text: null, description: null, apply_url: null, skills: [],
+  company: "Company hidden", salary_text: null, description: null, apply_url: null, skills: [],
 });
 
 function seed() {
@@ -246,7 +246,7 @@ describe("G3 detail: substitution and inactive masking", () => {
     const body = await res.json();
     expect(body.jobs.length).toBe(1);
     const job = body.jobs[0];
-    expect(job.company).toBe("Verified Employer");
+    expect(job.company).toBe("Company hidden");
     expect(job.applyUrl).toBe("");
     expect(job.salary).toBe("");
     expect(job.salary_display).toBeNull();
