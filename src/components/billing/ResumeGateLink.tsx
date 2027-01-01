@@ -36,8 +36,11 @@ export default function ResumeGateLink({
   onClick,
   onPointerEnter,
   onFocus,
+  // The rail hands every item its prefetch mode. This link keeps next/link's own behaviour, so the mode is accepted
+  // and dropped rather than forwarded to the DOM, where React would warn about an unknown attribute.
+  mode: _mode,
   ...rest
-}: Omit<ComponentProps<typeof Link>, "href"> & { href?: string }) {
+}: Omit<ComponentProps<typeof Link>, "href"> & { href?: string; mode?: unknown }) {
   const access = useRef<Access>("unknown");
   const asked = useRef(false);
 

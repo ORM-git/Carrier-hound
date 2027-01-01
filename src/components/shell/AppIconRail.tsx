@@ -320,12 +320,11 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager", isPr
               // from wherever they clicked, instead of being bounced by the route and offered the link again
               // (1 Jan 2027). The other items keep NavPrefetchLink's prefetch modes.
               const ItemLink = item.id === "resume" ? ResumeGateLink : NavPrefetchLink;
-              const itemLinkProps = item.id === "resume" ? {} : { mode: prefetchMode };
 
               if (isExpanded) {
                 /* Expanded Mode: Full-width row, 20px icon + 14px label, hover highlight */
                 return (
-                  <ItemLink {...(itemLinkProps as { mode?: "hover" | "viewport" | "none" })}
+                  <ItemLink mode={prefetchMode}
                     key={item.id}
                     href={item.href}
                     prefetch={prefetchFor(item.href, pathname)}
@@ -352,7 +351,7 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager", isPr
 
               /* Narrow Mode: 56x56px icon-over-label, 8px side inset (px-2), 64px pitch (gap-2) */
               return (
-                <ItemLink {...(itemLinkProps as { mode?: "hover" | "viewport" | "none" })}
+                <ItemLink mode={prefetchMode}
                   key={item.id}
                   href={item.href}
                   prefetch={prefetchFor(item.href, pathname)}
