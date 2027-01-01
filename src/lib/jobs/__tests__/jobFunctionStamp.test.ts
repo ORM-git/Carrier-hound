@@ -38,8 +38,32 @@ describe("jobFunctionColumnsFor", () => {
     expect(jobFunctionColumnsFor("Chief Vibes Officer", MAP)).toEqual({});
   });
 
-  it("writes nothing when the row already has a category", () => {
+  it("writes nothing when the row's category disagrees with the map", () => {
     expect(jobFunctionColumnsFor("Software Engineer", MAP, { category: "Sales" })).toEqual({});
+  });
+
+  // The negative control for 20270101a. Until 1 Jan 2027 the shipped guard returned early on ANY row that
+  // carried a category, so this row - map has the section, category agrees - was written sectionless.
+  it("fills the section for a row that arrives with a category the map agrees with", () => {
+    expect(jobFunctionColumnsFor("Software Engineer", MAP, { category: "Software/Internet/AI" })).toEqual({
+      job_function_section: "Backend Engineering",
+    });
+  });
+
+  it("writes nothing when the row already has a section", () => {
+    expect(
+      jobFunctionColumnsFor("Software Engineer", MAP, { category: "Software/Internet/AI", section: "Platform" }),
+    ).toEqual({});
+  });
+
+  it("writes nothing for a map row that carries no section, and still writes the category when there is none", () => {
+    const map = new Map([["mystery role", { category: "Sales", section: null }]]);
+    expect(jobFunctionColumnsFor("Mystery Role", map, { category: "Sales" })).toEqual({});
+    expect(jobFunctionColumnsFor("Mystery Role", map)).toEqual({
+      job_function_category: "Sales",
+      job_function_section: null,
+      job_function_source: JOB_FUNCTION_RULE_SOURCE,
+    });
   });
 
   it("writes nothing when there is no map loaded", () => {
