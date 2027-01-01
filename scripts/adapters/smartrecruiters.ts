@@ -18,6 +18,7 @@ import {
   formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
 import { placePart } from '../utils/placePart';
+import { noteDescriptionResult } from './descriptionFetch';
 
 export interface SmartRecruitersJob {
   id: string;
@@ -114,6 +115,17 @@ function setCachedDetail(cacheKey: string, detail: SmartRecruitersPostingDetail)
     if (firstKey) DETAIL_CACHE.delete(firstKey);
   }
   DETAIL_CACHE.set(cacheKey, detail);
+}
+
+/** The posting's text: every jobAd section that has some. Empty when the posting has none. */
+function sectionsText(detail: SmartRecruitersPostingDetail): string {
+  const sec = detail.jobAd?.sections;
+  return [
+    sec?.companyDescription?.text,
+    sec?.jobDescription?.text,
+    sec?.qualifications?.text,
+    sec?.additionalInformation?.text,
+  ].filter(Boolean).join('\n\n');
 }
 
 export class SmartRecruitersAdapter implements SourceAdapter {
@@ -264,9 +276,13 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         if (detail && detail.id) {
           setCachedDetail(cacheKey, detail);
           detailMap.set(j.id, detail);
+          noteDescriptionResult(ctx, `${slug}-${j.id}`, { text: sectionsText(detail) });
+        } else {
+          noteDescriptionResult(ctx, `${slug}-${j.id}`, 'failed');
         }
       } catch {
         // Graceful fallback: detail fetch failure leaves detailMap empty for this job
+        noteDescriptionResult(ctx, `${slug}-${j.id}`, 'failed');
       }
     }
 
@@ -326,18 +342,12 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       // The extraction-length body: declared in the same scope as `description` so the returned job can carry it.
       let descriptionFull: string | null = null;
       if (detail?.jobAd?.sections) {
-        const sec = detail.jobAd.sections;
-        const sectionsText = [
-          sec.companyDescription?.text,
-          sec.jobDescription?.text,
-          sec.qualifications?.text,
-          sec.additionalInformation?.text,
-        ].filter(Boolean).join('\n\n');
+        const text = sectionsText(detail);
         // No sections means no body: store none. "Title at Company" is not a description - it passed
         // every 60-character body gate downstream, so 30,289 active rows looked described (measured
         // 20 Dec 2026) and the scorer refused them for a requirement they never carried.
-        description = sectionsText ? cleanAndTruncateDescription(sectionsText, DESCRIPTION_STORE_CHARS) : null;
-        descriptionFull = sectionsText ? cleanDescriptionForExtraction(sectionsText) : null;
+        description = text ? cleanAndTruncateDescription(text, DESCRIPTION_STORE_CHARS) : null;
+        descriptionFull = text ? cleanDescriptionForExtraction(text) : null;
       } else {
         description = null;
       }

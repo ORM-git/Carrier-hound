@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, noteDescriptionResult, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   DESCRIPTION_STORE_CHARS,
@@ -152,10 +152,12 @@ export class OracleCloudAdapter implements SourceAdapter {
           .join('\n\n');
         const desc = cleanAndTruncateDescription(body, DESCRIPTION_STORE_CHARS);
         if (desc) fullDescriptionById.set(id, desc);
+        noteDescriptionResult(ctx, `${slug}-${id}`, { text: desc });
         const descFull = cleanDescriptionForExtraction(body);
         if (descFull) extractionBodyById.set(id, descFull);
       } catch {
         // A failed detail leaves the row with its list snippet; the backfill picks it up later.
+        noteDescriptionResult(ctx, `${slug}-${id}`, 'failed');
       }
     }
     logDetailPass(source.name, stats);

@@ -53,6 +53,7 @@ from .fetch_aggregators_and_india import (
 from . import fetchers as fetchers_mod, workday_schedule
 from .ingest_report import WORKDAY_MEASURES
 from .fetchers import (
+    DESCRIPTION_FETCH_RESULT,
     WorkdayRateLimited,
     fetch_amazon_jobs,
     fetch_microsoft_jobs,
@@ -389,6 +390,12 @@ async def jobs_expiry_column_supported(client: httpx.AsyncClient, writer: Any, c
         return False
 
 
+def description_fetch_counts(jobs: list[dict[str, Any]]) -> dict[str, int] | None:
+    """How a source's requests for postings' own pages ended; None when it made none (not asked is not zero failures)."""
+    results = [job[DESCRIPTION_FETCH_RESULT] for job in jobs if job.get(DESCRIPTION_FETCH_RESULT)]
+    return {name: results.count(name) for name in ("ok", "empty", "failed")} if results else None
+
+
 async def jobs_expiry_reason_supported(client: httpx.AsyncClient, writer: Any) -> bool:
     """Whether the jobs table has `expiry_reason`."""
     return await jobs_expiry_column_supported(client, writer, "expiry_reason")
@@ -703,6 +710,7 @@ async def run_master_ingestion(
                     "error": rep["error"],
                     "unchanged": rep.get("unchanged", False),
                     "truncated": bool(rep.get("truncated")),
+                    "description_requests": description_fetch_counts(rep["jobs"]),
                 }
             )
             if not rep["completed"] or rep["status"] == "failed":
@@ -807,6 +815,19 @@ async def run_master_ingestion(
             else:
                 sync_res = await writer.sync_jobs_set_diff(client, all_jobs, company_map)
                 db_stats.update(sync_res)
+                description_results = {
+                    (str(job["source_id"]), str(job["source_job_id"])): job[DESCRIPTION_FETCH_RESULT]
+                    for job in all_jobs if job.get(DESCRIPTION_FETCH_RESULT)
+                }
+                # Migration 20270101m (row 335). Without the column the results are in the run report and nowhere else.
+                # Best-effort, like the evidence below: a record of the fetch must never break the ingestion.
+                try:
+                    if description_results and await jobs_expiry_column_supported(client, writer, "description_fetch_result"):
+                        result_error = await writer.record_description_fetch_results(client, description_results)
+                        if result_error:
+                            print(f"   description_fetch_result not recorded for every row: {result_error}")
+                except Exception as exc:
+                    print(f"   description_fetch_result not recorded: {type(exc).__name__}")
                 # Row 78: evidence follows successful persistence; a failed write emits nothing.
                 if not db_stats.get("persistence_failed"):
                     evidence_finished = datetime.now(timezone.utc)

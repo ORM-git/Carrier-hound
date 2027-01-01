@@ -18,7 +18,8 @@
  *   unavailable - the read itself failed: a query error, or the time budget ran out
  *
  * `empty` says nothing about the source. It means "nothing in what we store", never "the posting has none": the
- * stronger sentence needs a stored per-row fetch result, which the schema does not have yet (row 335 and after).
+ * stronger sentence needs a stored per-row fetch result. `jobs.description_fetch_result` is that column (row 335, migration
+ * 20270101m): written by the ingest lanes once it is applied, and not read here yet.
  */
 
 /**

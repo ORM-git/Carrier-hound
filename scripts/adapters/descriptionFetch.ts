@@ -34,7 +34,7 @@
  * run now fetches them AFTER every new job it has, so they only cost requests when the board's budget has
  * room left, and the dedicated backfill still owns the rest.
  */
-import { FetchContext } from './types';
+import { DescriptionFetchResult, FetchContext } from './types';
 
 export const DESCRIPTION_STUB_FLOOR = 400;
 
@@ -144,6 +144,13 @@ export function detailBacklogTurn(
   if (!Number.isFinite(startedAtMs) || everyNth < 1) return false;
   const slot = Math.floor(startedAtMs / (2 * 60 * 60 * 1000));
   return slot % everyNth === 0;
+}
+
+/** Record how the request for one posting's own page ended. `text` is what the page said, before any length rule. */
+export function noteDescriptionResult(ctx: FetchContext | undefined, sourceJobId: string, answer: { text: string | null | undefined } | 'failed'): void {
+  if (!ctx) return;
+  const result: DescriptionFetchResult = answer === 'failed' ? 'failed' : answer.text?.trim() ? 'ok' : 'empty';
+  (ctx.descriptionResults ??= new Map()).set(sourceJobId, result);
 }
 
 /** What one board's detail pass did, for the run log. */

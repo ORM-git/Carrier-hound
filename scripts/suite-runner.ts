@@ -231,6 +231,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-known-jobs-preload.ts", command: "npx tsx scripts/test-known-jobs-preload.ts", classification: "offline" },
   { name: "scripts/test-ingest-windows.ts", command: "npx tsx scripts/test-ingest-windows.ts", classification: "offline" },
   { name: "scripts/test-detail-fetch-order.ts", command: "npx tsx scripts/test-detail-fetch-order.ts", classification: "offline" },
+  { name: "scripts/test-description-fetch-result.ts", command: "npx tsx scripts/test-description-fetch-result.ts", classification: "offline" },
   { name: "scripts/test-bamboohr-adapter.ts", command: "npx tsx scripts/test-bamboohr-adapter.ts", classification: "offline" },
   { name: "scripts/test-ingest-board-round-trips.ts", command: "npx tsx scripts/test-ingest-board-round-trips.ts", classification: "offline" },
   { name: "scripts/test-smartrecruiters-detail-budget.ts", command: "npx tsx scripts/test-smartrecruiters-detail-budget.ts", classification: "offline" },

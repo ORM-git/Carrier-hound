@@ -999,6 +999,37 @@ class SupabaseSetDiffWriter:
         else:
             self.tolerated_write_errors.append(f"{source_id or '(none)'}: {message}")
 
+    async def record_description_fetch_results(self, client: httpx.AsyncClient, results: dict[tuple[str, str], str]) -> str | None:
+        """Store how the request for each posting's own page ended (row 335). `results` maps (source_id, source_job_id)
+        to ok, empty or failed. Returns the first error, or None.
+
+        A pass of its own after the jobs are written: on the job row it would make an unchanged posting look changed, and
+        a failure to record it must never count against a source's write budget. Only rows whose value differs are touched.
+        """
+        groups: dict[tuple[str, str], list[str]] = {}
+        for (source_id, source_job_id), result in results.items():
+            groups.setdefault((source_id, result), []).append(source_job_id)
+        first_error: str | None = None
+        for (source_id, result), ids in sorted(groups.items()):
+            for i in range(0, len(ids), 50):
+                quoted = ",".join('"' + sid.replace("\\", "\\\\").replace('"', '\\"') + '"' for sid in ids[i : i + 50])
+                try:
+                    resp = await client.patch(
+                        f"{self.base_url}/jobs",
+                        params={
+                            "source_id": f"eq.{source_id}",
+                            "source_job_id": f"in.({quoted})",
+                            "or": f"(description_fetch_result.is.null,description_fetch_result.neq.{result})",
+                        },
+                        headers={**self.headers, "Prefer": "return=minimal"},
+                        json={"description_fetch_result": result},
+                    )
+                    if resp.status_code >= 300 and first_error is None:
+                        first_error = db_error_diagnostic(resp.status_code, resp.text)[1]
+                except Exception as exc:
+                    first_error = first_error or type(exc).__name__
+        return first_error
+
     async def sync_jobs_set_diff(
         self,
         client: httpx.AsyncClient,

@@ -4,7 +4,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import { tenantAllows } from '../utils/tenant-robots';
 import { cleanText, stripHtml, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { DESCRIPTION_STUB_FLOOR, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
+import { DESCRIPTION_STUB_FLOOR, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, noteDescriptionResult, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 
 // Softgarden career sites (https://{tenant}.softgarden.io/) are server-rendered Wicket pages. The root redirects to
 // /{lang}/vacancies, which lists every vacancy on one page (the pager is client-side, so one GET per board):
@@ -179,6 +179,7 @@ export class SoftgardenAdapter implements SourceAdapter {
         try {
           const page = await politeFetchText(`https://${host}/job/${r.id}${r.slug ? `/${r.slug}` : ''}`, { rateLimitMs: SOFTGARDEN_INTERVAL_MS });
           const body = parseSoftgardenDetail(page);
+          noteDescriptionResult(ctx, `${slug}-${r.id}`, { text: body });
           // A body under the floor is not written (the drain would take it) and is not "empty at the source" either:
           // it is the floor's call, and it gets its own number. Contract rules 1 and 3 in scripts/adapters/types.ts.
           if (body && body.length >= DESCRIPTION_STUB_FLOOR) {
@@ -190,6 +191,7 @@ export class SoftgardenAdapter implements SourceAdapter {
         } catch {
           // A vacancy page that will not load is not a board failure: the row is returned without a body and the
           // backfill retries it later, exactly like a detail the cap deferred.
+          noteDescriptionResult(ctx, `${slug}-${r.id}`, 'failed');
         }
       }
       logDetailPass(source.name, detailStats);

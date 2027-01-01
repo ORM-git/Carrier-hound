@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, noteDescriptionResult, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import {
   DESCRIPTION_STORE_CHARS,
   normalizeDate,
@@ -125,12 +125,14 @@ export class BambooHRAdapter implements SourceAdapter {
         const opening = detail?.result?.jobOpening;
         const desc = cleanAndTruncateDescription(opening?.description, DESCRIPTION_STORE_CHARS);
         if (desc) descriptionById.set(jobId, desc);
+        noteDescriptionResult(ctx, `${slug}-${jobId}`, { text: desc });
         const descFull = cleanDescriptionForExtraction(opening?.description);
         if (descFull) descriptionFullById.set(jobId, descFull);
         const postedAt = normalizeDate(opening?.datePosted);
         if (postedAt) postedAtById.set(jobId, postedAt);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+        noteDescriptionResult(ctx, `${slug}-${jobId}`, 'failed');
       }
     }
     // The ids whose body cost a request of its own, so the pipeline can count the ones that never landed.

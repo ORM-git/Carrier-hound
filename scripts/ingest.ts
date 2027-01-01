@@ -81,6 +81,7 @@ import { deriveJobCity, JOB_CITY_COLUMNS, JOB_CITY_FLAG } from '@/lib/jobs/jobCi
 import { expiresAtForFetch } from '@/lib/ingest/jobExpiry';
 import { deriveScoringInputs, needsScoringInputsDerivation, readScoringInputs, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
 import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
+import { countDescriptionResults, DESCRIPTION_FETCH_RESULT_COLUMN, writeDescriptionFetchResults } from './utils/descriptionFetchResult';
 import { shouldReplaceStoredBody, chunkStoredBodyIds } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, classifyFetchError, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
@@ -1098,6 +1099,7 @@ let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed onl
 let hasApplicantCountColumns = false; // 20261206o (row 86), applied in prod 6 Dec; probed so older DBs still write everything else
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
 let hasJobCityColumns = false; // 20261216b (row 296), probed only when INGEST_JOB_CITY is on
+let hasDescriptionFetchResult = false; // 20270101m (row 335), NOT APPLIED until the owner applies it; probed
 /** public.job_board_seen (22 Dec 2026 SQL). Probed, not assumed: a database without it stamps jobs as it always has. */
 let hasBoardSeenTable = false;
 /** public.jobs_apply_updates(jsonb) (22 Dec 2026 SQL). Probed with an empty call, which writes nothing. */
@@ -1144,6 +1146,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // run's reason and report a degradation this run does not have.
   schemaDetectionError = null;
   hasJobCityColumns = false;
+  hasDescriptionFetchResult = false;
   degradedFeatures.clear();
   try {
     const { error: compErr } = await supabase.from('companies').select('id').limit(1);
@@ -1271,12 +1274,20 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     console.warn('   ⚠️ Schema capabilities are UNKNOWN for this run: ingest_runs recording, source_id keys, employer identity and every optional column fall back to off.');
   }
 
+  // On its own, so a client that cannot answer it leaves every other capability as it was.
+  try {
+    const { error: resultErr } = await supabase.from('jobs').select(DESCRIPTION_FETCH_RESULT_COLUMN).limit(1);
+    hasDescriptionFetchResult = !resultErr;
+  } catch {
+    hasDescriptionFetchResult = false;
+  }
+
   // 20261116d adds jobs.source_id; once present every write must carry it (see assertCanonicalSourceIds).
   // Outside the best-effort try above: false only when the column is truly missing; a transient probe
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}, board_seen_table=${hasBoardSeenTable}, bulk_update_fn=${hasBulkUpdateFunction}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}, description_fetch_result_col=${hasDescriptionFetchResult}, board_seen_table=${hasBoardSeenTable}, bulk_update_fn=${hasBulkUpdateFunction}`);
 }
 
 /**
@@ -6010,6 +6021,22 @@ async function main() {
             console.log(
               `   ⏱ [Detail Persist] ${source.name}: ${bodies.fetched} body request(s), ${bodies.landed} landed, ${bodies.dropped} dropped (refetched next visit).`
             );
+          }
+
+          // Row 335: how the request for each posting's own page ended. A failed request used to leave the same trace as a
+          // posting with no text, which is none.
+          const descriptionResults = fetchCtx?.descriptionResults;
+          if (descriptionResults?.size) {
+            const results = countDescriptionResults(descriptionResults);
+            console.log(`   📄 [Description Requests] ${source.name}: ${results.ok} with text, ${results.empty} with none, ${results.failed} failed.`);
+            if (hasDescriptionFetchResult && hasSourceIdColumn && supabase && !isDryRun) {
+              try {
+                const resultErr = await writeDescriptionFetchResults(supabase, buildSourceId(source.type, source.target), descriptionResults);
+                if (resultErr) recordDegradation('description fetch result', resultErr);
+              } catch (resultWriteErr) {
+                recordDegradation('description fetch result', resultWriteErr);
+              }
+            }
           }
 
           // Board success tracking & Job Disappearance Detection for ATS boards are queued here and

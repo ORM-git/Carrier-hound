@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, noteDescriptionResult, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import { DESCRIPTION_STORE_CHARS, cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
@@ -122,9 +122,11 @@ export class PaylocityAdapter implements SourceAdapter {
         const desc = cleanAndTruncateDescription(parsePaylocityDetail(page || ''), DESCRIPTION_STORE_CHARS);
         const descFull = cleanDescriptionForExtraction(parsePaylocityDetail(page || ''));
         if (desc) descriptionById.set(jobId, desc);
+        noteDescriptionResult(ctx, `${guid}-${jobId}`, { text: desc });
         if (descFull) descriptionFullById.set(jobId, descFull);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+        noteDescriptionResult(ctx, `${guid}-${jobId}`, 'failed');
       }
     }
     // The ids whose body cost a request of its own, so the pipeline can count the ones that never landed.

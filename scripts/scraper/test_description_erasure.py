@@ -240,7 +240,7 @@ class SmartRecruitersPath(unittest.TestCase):
             raise RuntimeError("detail fetch failed")
 
         with patch("scripts.scraper.fetchers.request_with_backoff", AsyncMock(side_effect=fake_request)), \
-             patch("scripts.scraper.fetchers.detail_window_start", lambda total, cap=None: 0):
+             patch("scripts.scraper.fetchers.smartrecruiters_window_start", lambda total: 0):
             jobs = asyncio.run(fetch_smartrecruiters(MagicMock(), MagicMock(), SEED))
 
         self.assertEqual(len(jobs), 30)
