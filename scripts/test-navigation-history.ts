@@ -230,7 +230,9 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   {
     file: "src/components/billing/RedirectToPricing.tsx",
     expectedCount: 1,
-    requiredSnippets: [{ snippet: "router.replace(`/pricing?next=${encodeURIComponent(next)}`)", count: 1 }],
+    // The gate now names itself: `from=resume` is a closed value, so the argument is still one same-site path and
+    // one query flag, and /pricing prints one line for it instead of the generic return line (1 Jan 2027).
+    requiredSnippets: [{ snippet: "router.replace(`/pricing?next=${encodeURIComponent(next)}${from ? `&from=${from}` : \"\"}`)", count: 1 }],
   },
   // Cross-tab sign-out `storage` listener replaces stale authenticated view with `/login`
   {
