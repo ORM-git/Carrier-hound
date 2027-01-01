@@ -46,7 +46,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { limiterMarkMs } from "@/lib/jobs/limiterMark";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled, unknownJobFunctionPick, unknownJobFunctionRefusal } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_RELATION_MAX_ROWS, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionConflictDetail, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPickResolves, jobFunctionPillFilterEnabled, unknownJobFunctionPick, unknownJobFunctionRefusal } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, splitYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -1349,7 +1349,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // mean different things to a reader and to whoever reads the header: the budget ran out inside the scan, the
     // deadline ran out around the whole request.
     let deadlineCutPage = false;
-    const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
+    const matchLeadsWithVerified = () => sortByParam === "match" && !isMultiWord && !verifiedOrderDropped; // a search of two or more words is read in date order
     // The cursor says which order minted it, not only where it stops (22 Dec). `verified: null` used to stand for two
     // different things - "this row's verified is NULL" and "this page was in date order" - and a rung cursor, which
     // always carries a third element, was read as the first. A date-ordered page then handed the next hop a null-verified
@@ -1364,9 +1364,42 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const cursorTs = (v: string | null | undefined) => cursorPostedAt(v, stableOn) as string | null | undefined;
     const sessionKey = isMultiWord ? null : sessionSecret(stableEnv, FEED_SESSION_SECRET_ENV);
     const binding = sessionKey ? searchBinding(searchParams, userId, isPro ? "pro" : userId ? "free" : "guest", pageSize) : null;
+    /**
+     * The order this request reads in, decided once and before any query is built (1 Jan 2027).
+     *
+     * A cursor names a row in ONE order, so a walk stays in the order its cursor was minted in, whatever the filters or
+     * the flags say on the build that reads it. Deciding per query is what lost the anchor: a pill pick dropped the
+     * verified order over a verified-first cursor, and every other shape outside the skip read a date-order cursor
+     * verified first. Either way the cursor no longer named the same row, and the walk skipped or repeated jobs.
+     *
+     * With no cursor, a pill pick is in date order by construction and not by flag (26 Dec 2026): bounding its read and
+     * keeping the verified order are the same decision, and a pill-only pick in that order answered 503. The lift is not
+     * dropped with the order: the returned rows are still sorted verified first inside the page.
+     */
+    const skipVerifiedFirstOn = searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv));
+    const cursorHoldsVerifiedOrder = Boolean(cursor) && !isMultiWord && cursor?.verified !== undefined;
+    if (jobFunctionRelation && !cursorHoldsVerifiedOrder && sortByParam === "match") verifiedOrderDropped = true;
+    if (shouldSkipVerifiedFirst({
+      flagOn: skipVerifiedFirstOn,
+      sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
+      industryActive, stableSessionActive: Boolean(sessionKey), cursor, hasCursorParam: Boolean(cursorParam),
+    })) {
+      verifiedOrderDropped = true; // date-order query; verified rows go first inside the window below
+    }
+    /**
+     * Whether the job-function relation IS the page: its own ORDER BY, keyset and LIMIT stand for the route's.
+     *
+     * Only when nothing filters its rows afterwards. The limit is inside the function and every other filter is outside
+     * it, so a page-sized limit under a filter keeps the newest rows of the pill and then drops the ones that do not
+     * match: the walk ends with matches left. With a filter outside, the function is asked for its ceiling instead.
+     */
+    const relationIsThePage = Boolean(jobFunctionRelation) && !hasActiveFilter && !sessionKey
+      && !sponsorshipFilterOn && !preferenceExclusionsActive(prefExclusions) && !matchLeadsWithVerified();
 
     let ftsDisabled = false;
     let relatedAppended = false;
+    // The matches of a search of two or more words: every one the route ranked, not only this page's.
+    const multiWordSetIds = new Set<string>();
     /**
      * Whether the read being built is the experience rung giving the years band away (25 Dec 2026).
      *
@@ -1423,34 +1456,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
        * carrying a cursor has already moved the position, so offsetting it again would skip a page.
        */
       const barePageOffset = page > 1 && !cursorParam && winFrom > 0 ? winFrom : anchorOffset;
-      /**
-       * Whether the job-function relation carries its own ORDER BY and LIMIT (26 Dec 2026).
-       *
-       * It only can when the order is the date order. The verified-first order's keyset is a three-branch rule that
-       * lives in cursor.ts and is applied by the route; reproducing it inside SQL would be a second implementation of
-       * the one rule that has already cost a page-repeat bug, so a verified-ordered pill pick keeps the unbounded call
-       * and pays for it. Measured live 26 Dec: a pill-only pick is date-ordered (`page-1-keyset`, cursor 2-part plus
-       * the dateOrder flag), so this covers the shape that costs 2.5s.
-       */
-      /**
-       * The skip decision, asked BEFORE the relation decides whether it can carry the page (26 Dec 2026).
-       *
-       * `boundedRelation` was computed from `matchLeadsWithVerified()`, which is false only once `verifiedOrderDropped`
-       * is set - and that is set further down this same builder, after the RPC arguments have already been built. So on
-       * the first call the relation always looked unbounded and a pill-only pick took the three-argument call: measured
-       * on builds ff464b487a6b and 7e172d2dd90f, six reads, every one `reads 1 page-1-keyset`, while a pick that made a
-       * second call (an extra filter, an extra read) came back `relation-bounded` because the flag had been set by then.
-       * The decision is pure, so asking it here costs nothing and the later block still sets the flag where it belongs.
-       */
-      const skipVerifiedOrder = shouldSkipVerifiedFirst({
-        flagOn: searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv)),
-        sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
-        industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
-      });
-      // Set before the arguments are built, so a pill with no other filter is bounded with the flag off too (row 419). The
-      // other picks keep the drop further down: their filters, or a session's ids, apply outside the function, after its limit.
-      if (jobFunctionRelation && !hasActiveFilter && !sessionKey && matchLeadsWithVerified()) verifiedOrderDropped = true;
-      const boundedRelation = Boolean(jobFunctionRelation) && (!matchLeadsWithVerified() || skipVerifiedOrder);
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
             INDUSTRY_FILTER_RPC,
@@ -1460,7 +1465,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         : jobFunctionRelation
           ? (supabaseAdmin as any).rpc(
               JOB_FUNCTION_FILTER_RPC,
-              boundedRelation
+              relationIsThePage
                 ? {
                     ...jobFunctionRelation,
                     p_limit: winLimit,
@@ -1469,11 +1474,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
                     p_after_posted_at: winCursor?.posted_at ?? null,
                     p_after_id: winCursor ? String(winCursor.id) : null,
                   }
-                : jobFunctionRelation,
+                // Without p_limit the function answers its newest 101 rows (20261226d), and a walk ended there.
+                : { ...jobFunctionRelation, p_limit: JOB_FUNCTION_RELATION_MAX_ROWS },
               // No count on the bounded call itself: PostgREST counts the function's OUTPUT, which is now the page, so
               // a count here would answer 26. The exact total is read separately, below, from a function that returns
               // one number instead of 25,544 rows. Every other read keeps its count exactly as before.
-              countMode && !boundedRelation ? { count: countMode } : undefined
+              countMode && !relationIsThePage ? { count: countMode } : undefined
             )
           : supabaseAdmin.from(targetTable))
         .select(selectOverride ?? selectColumnsWithSkills(), countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
@@ -1761,34 +1767,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       return query;
     }
 
-    // Read once, and recorded on the timing object so the response can say what this request actually acted on (26 Dec
-    // 2026): the flag's state was only inferable from the shape string, and a mark beside `db` ends that.
-    const skipVerifiedFirstOn = searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv));
+    // Recorded on the timing object so the response can say what this request actually acted on (26 Dec 2026): the flag's
+    // state was only inferable from the shape string, and a mark beside `db` ends that.
     dbTiming.skipVerifiedFirst = skipVerifiedFirstOn ? "on" : "off";
-    if (shouldSkipVerifiedFirst({
-      flagOn: skipVerifiedFirstOn,
-      sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
-      industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
-    })) {
-      verifiedOrderDropped = true; // date-order query now; verified rows go first inside the window below (same as the timeout fallback)
-    }
-    // A job-function relation drops the verified order by CONSTRUCTION, not by flag (26 Dec 2026).
-    //
-    // The verified-first keyset is a three-branch rule in cursor.ts with no SQL form, so a pick that keeps that order has
-    // to materialise the whole matching set before the route can order and limit it. Bounding the read and keeping the
-    // order are therefore the same decision, and a bound that depends on SEARCH_SKIP_VERIFIED_FIRST_ENABLED silently
-    // stops working the day that flag is turned off - the reader gets the unbounded call and the 503 back, and nothing
-    // says so. Measured on build 7b62d9dbf38e: a pill-only pick at the default sort answered 503 with
-    // db;dur=0;desc="reads 1 page-1-keyset" on three attempts of three, while the same pick with sortBy=date came back
-    // relation-bounded in db 1,134ms.
-    //
-    // What the reader keeps: the lift is not dropped with the order. `verifiedOrderDropped` re-sorts the returned rows
-    // verified first, stably, keeping date order inside each group (see the sort below), and the cursor is already taken
-    // from the date-last row - the same treatment the timeout fallback has always given a verified-ordered request.
-    // What changes: a verified row older than the returned window no longer leads page 1, which is the trade this route
-    // already makes for every other unindexed filter.
-    if (jobFunctionRelation && matchLeadsWithVerified()) verifiedOrderDropped = true;
-    if (boundedRelation) {
+    if (relationIsThePage) {
       // The function ordered and limited already; a second ORDER BY over its page would be work whose result nothing
       // reads, and an outer LIMIT would be the same limit applied twice.
       queryShape = "relation-bounded";
@@ -1796,7 +1778,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     } else if (isMultiWord) {
       queryShape = "multi-word-limit-200";
       dbTiming.shape = queryShape;
-      query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
+      // A rung's cursor is a position in the rung's own date order, so the next batch reads below it. Without this every
+      // hop read the rung from its top and served the same rows again. The strict page is paged by number, not by cursor.
+      if (winCursor && ((winCursor as { rung?: number }).rung ?? 0) > 0) {
+        query = query.or(keysetAfterFilter({ posted_at: winCursor.posted_at, id: String(winCursor.id) }));
+      }
+      query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(200);
     } else if (winCursor) {
       queryShape = "keyset-cursor";
       dbTiming.shape = queryShape;
@@ -2636,6 +2623,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           totalCountScope = "unfiltered_estimate";
         }
 
+        // This search is paged by number, so the page says when the ranked set goes on: it used to end every walk at
+        // page one. The whole set's ids are kept, so that a rung under its last page repeats none of them.
+        for (const r of rows as any[]) multiWordSetIds.add(String(r.id));
+        hasNextPage = rows.length > to + 1;
         rows = rows.slice(from, to + 1);
       }
 
@@ -2761,7 +2752,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // to name it: an on-site row under a "Remote" chip that says nothing is the same silent widening in a different
     // coat. It became a rung again on 24 Dec, so it now appears in `plannedRungs` as well as here.
     const workModelActive = Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly);
-    const servedIds = new Set<string>((rows as any[]).map((r: any) => String(r.id)));
+    const servedIds = new Set<string>([...multiWordSetIds, ...(rows as any[]).map((r: any) => String(r.id))]);
     // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
     // cursor continues the strict page instead of erroring or restarting the list.
     const startRung = cursor?.rung ?? 0;
@@ -2778,7 +2769,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // writing: pages 8, 9 and 10 identical id for id, while the relaxed set still had rows left. The cursor path's
     // anchor is the row its walk stopped on; here it is the strict set's last row, and the rung read starts below it,
     // offset by the rows the pages before this one already served. A cursor request needs none of this.
-    let pageNumberAnchor: { posted_at: string | null; id: string } | null = null;
+    let pageNumberAnchor: { posted_at: string | null; id: string; verified: boolean | null } | null = null;
     let rungFrom = 0;
     let pageNumberRefused = false;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
@@ -2786,7 +2777,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       if (rows.length > 0) {
         // The strict set ended inside this page, so its last row is the anchor and nothing has to be skipped.
         const lastServed: any = rows[rows.length - 1];
-        pageNumberAnchor = { posted_at: cursorTs(lastServed.posted_at) ?? null, id: String(lastServed.id) };
+        pageNumberAnchor = { posted_at: cursorTs(lastServed.posted_at) ?? null, id: String(lastServed.id), verified: lastServed.verified ?? null };
       } else {
         // The page came back empty, so the strict set ended on an earlier page and this request has to find it: the
         // set's size says how far into the relaxed rows the page starts, its last row is where the rung read starts.
@@ -2804,7 +2795,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           const anchorRow: any = anchorOutcome.ok ? ((anchorOutcome.value as any)?.data || [])[0] : null;
           if (!anchorRow) pageNumberRefused = true;
           else {
-            pageNumberAnchor = { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: String(anchorRow.id) };
+            pageNumberAnchor = { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: String(anchorRow.id), verified: anchorRow.verified ?? null };
             rungFrom = Math.max(0, from - strictTotal);
           }
         }
