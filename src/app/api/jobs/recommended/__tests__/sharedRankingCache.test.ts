@@ -137,7 +137,7 @@ afterAll(() => { for (const f of FLAGS) delete process.env[f]; });
 
 // Fixed requests whose flag-off bodies are pinned by the golden file.
 const GOLDEN_CASES: Array<[string, string, string | null]> = [
-  ["free page 1", "pageSize=3", "tok-free"], ["free page 2", "pageSize=3&page=2", "tok-free"], ["guest", "pageSize=10", null],
+  ["free page 1", "pageSize=3", "tok-free"], ["free page 2", "pageSize=3&page=2", "tok-free"], ["guest", "pageSize=10&country_code=all", null],
   ["free filtered", "pageSize=10&country_code=IN&datePosted=7d", "tok-free"], ["free remote only", "pageSize=10&remoteOnly=true", "tok-free"],
 ];
 

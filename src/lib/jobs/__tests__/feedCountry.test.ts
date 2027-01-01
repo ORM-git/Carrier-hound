@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
+import { guestFeedCountry, resolveFeedCountry } from "@/lib/jobs/feedCountry";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 
 // Owner, 19 Dec 2026: "Kardoo india". A reader who picks no country sees India jobs. Before this the feed ran
@@ -52,5 +52,21 @@ describe("the country a feed request runs under", () => {
     // "all" passes through untouched, exactly as it does in the feed, and the floor falls to its own default for it -
     // today's behaviour for a worldwide reader. Nothing changes here, and this cell is what stops it being forgotten.
     expect(resolveFeedCountry("all", "")).toBe("all");
+  });
+});
+
+describe("the country a signed-out request to the API runs under", () => {
+  const of = (qs: string) => guestFeedCountry(new URLSearchParams(qs));
+
+  it("names no place: the same default as the page", () => {
+    for (const qs of ["", "limit=20", "category=engineering&jobType=full-time", "country_code=&location=", "location=all"]) {
+      expect(of(qs), qs).toBe(resolveFeedCountry("", ""));
+    }
+  });
+
+  it("names a place, or every country: no default", () => {
+    for (const qs of ["country_code=US", "countryCode=GB", "country=India", "country_code=all", "countryCode=any", "location=Austin", "locations=India,Canada"]) {
+      expect(of(qs), qs).toBe("");
+    }
   });
 });

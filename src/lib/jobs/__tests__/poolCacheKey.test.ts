@@ -97,4 +97,12 @@ describe("the reader's plan shapes the pool cache name (30 Dec 2026)", () => {
   it("everything else unchanged still yields the same name", () => {
     expect(feedPoolCacheName({ ...base, isPro: true })).toBe(feedPoolCacheName({ ...base, isPro: true }));
   });
+
+  // A signed-out request and a signed-in Free reader with nothing saved send the same params and the same empty answers,
+  // and since 1 Jan 2027 only the first is read under a default country. One name would serve either one the other's pool.
+  it("the signed-out default country is its own name, and every other name is what it was", () => {
+    const free = { ...base, isPro: false };
+    expect(feedPoolCacheName({ ...free, guestCountry: "IN" })).not.toBe(feedPoolCacheName(free));
+    expect(feedPoolCacheName({ ...free, guestCountry: "" })).toBe(feedPoolCacheName(free));
+  });
 });

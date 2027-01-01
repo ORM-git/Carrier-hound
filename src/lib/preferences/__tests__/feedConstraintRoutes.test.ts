@@ -468,7 +468,7 @@ describe.each([
     // Without a service key the skills column cannot be read, so the param is ignored. "The feed is never refused" holds
     // for a caller with no token: a guest has no plan to read, so the plain page is the right answer.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    const guest = await call(`pageSize=50&${ex("react")}`, "");
+    const guest = await call(`pageSize=50&country_code=all&${ex("react")}`, "");
     expect(guest.status).toBe(200);
     expect(titles(guest.body)).toEqual(ALL);
     // It does not hold for a signed-in reader (30 Dec 2026). Without the key the server cannot say who the token is, and

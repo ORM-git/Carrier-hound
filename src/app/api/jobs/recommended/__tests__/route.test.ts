@@ -6151,7 +6151,7 @@ describe("firstSeenAt: search + recommended routes → service → card", () => 
       return html.match(/data-testid="cm-arrival-age"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/)?.[1] ?? null;
     };
     for (const [label, opts] of [
-      ["recommended", { baseUrl: "http://localhost", sortBy: "match" as const, pageSize: 50 }],
+      ["recommended", { baseUrl: "http://localhost", sortBy: "match" as const, pageSize: 50, countryCode: "all" }],
       ["search", { baseUrl: "http://localhost", sortBy: "newest" as const, search: "Frontend", pageSize: 25 }],
     ] as const) {
       const res = await getLiveJobs(opts as any);
@@ -7852,7 +7852,7 @@ describe("a degraded pool is never cached and never served back", () => {
   it("ignores a degraded entry left in the cache and asks the pool again", async () => {
     // The entry is seeded exactly as the removed write would have left it, so this is the shape that used to be
     // served: if the read branch comes back, this answer arrives degraded, from the cache, and both assertions fail.
-    const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+    const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=all";
     await seedCachedDegradedEntry(url);
 
     const res = await recommendedRoute(new Request(url));
@@ -7870,7 +7870,7 @@ describe("a degraded pool is never cached and never served back", () => {
     // The other half: a request that really degrades must leave nothing behind for the next reader.
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
     try {
-      const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+      const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=all";
       let seen = 0;
       state.hangWhen = (table) => table.startsWith("jobs") && seen++ === 0;
       const res = await recommendedRoute(new Request(url));
@@ -7915,7 +7915,7 @@ describe("a degraded pool is never cached and never served back", () => {
     // the cached serve and not a report that never fires.
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
     try {
-      const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+      const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=all";
       let seen = 0;
       state.hangWhen = (table) => table.startsWith("jobs") && seen++ === 0;
       const res = await recommendedRoute(new Request(url));
@@ -8391,7 +8391,7 @@ describe("the pool's row count is one value, and the env can only shrink it", ()
     process.env.RECOMMENDED_POOL_ROWS = "240";
     try {
       state.queries.length = 0;
-      await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=poolrows-240", "tok-pro"));
+      await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=all&_cb=poolrows-240", "tok-pro"));
       const jobQueries = state.queries.filter((q) => q.table.startsWith("jobs"));
       expect(jobQueries.length).toBeGreaterThan(0);
       expect(Math.max(...jobQueries.map((q) => q.rows))).toBeLessThanOrEqual(240);
@@ -8405,7 +8405,7 @@ describe("the pool's row count is one value, and the env can only shrink it", ()
     state.tables.jobs = corpus;
     state.tables.jobs_public = corpus;
     state.queries.length = 0;
-    await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=poolrows-default", "tok-pro"));
+    await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=all&_cb=poolrows-default", "tok-pro"));
     const jobQueries = state.queries.filter((q) => q.table.startsWith("jobs"));
     expect(jobQueries.length).toBeGreaterThan(0);
     // 320 seeded rows, so a 500-row pool returns all of them - the assertion is that the default did not shrink.
@@ -8534,7 +8534,7 @@ describe("the assembled reader query is pinned, in order", () => {
 describe("the forced deadline is unreachable without both keys (22 Dec)", () => {
   const FORCE_ENV = "SEARCH_DEADLINE_FORCE_DEBUG";
   const FORCE_HEADER = "x-cm-force-deadline";
-  const URL_PLAIN = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+  const URL_PLAIN = "http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=all";
   const prev = process.env[FORCE_ENV];
 
   afterEach(() => {
