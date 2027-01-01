@@ -8,7 +8,8 @@ import { createLogger } from "@/lib/observability/logger";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { radarJsonResponse } from "@/lib/api/radarResponse";
-import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
+import { buildRadarPayload, RadarGroupsUnavailableError, radarRefreshNeeded } from "@/lib/jobs/radarAggregate";
+import { newestCompletedIngest } from "@/lib/jobs/ingestFreshness";
 import { readRadarCacheRow, writeRadarCacheRow, RADAR_ROW_FRESH_MS } from "@/lib/cache/radarAggregateRow";
 
 const baseLog = createLogger({ context: { route: "/api/radar" } });
@@ -31,6 +32,9 @@ let lastStaleRebuildAt = 0;
 // a minute; the other requests get the same 503 warming answer at once instead of piling on the database.
 const MISS_BUILD_COOLDOWN_MS = 60_000;
 let lastMissBuildAt = 0;
+
+const warmingUp = () =>
+  NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
 
 /** Let a rebuild finish after the response (Cloudflare waitUntil). Never throws and never reaches the client. */
 async function deferRebuild(task: Promise<unknown>, req: Request): Promise<void> {
@@ -104,16 +108,32 @@ export async function GET(req: Request) {
       return fresh;
     });
 
+  // An old row is not a wrong row (row 424). The scheduled refresh skips when no ingest has finished since the row was
+  // built, and a skip leaves `computed_at` where it was, so between ingests every row passes RADAR_ROW_FRESH_MS and each
+  // isolate used to start a full aggregate to produce the counts it had just served. This is the refresh's own question,
+  // and one rule more: with no completed ingest to read, a reader rebuilds nothing. The row is there to serve, and the
+  // scheduled refresh is the one that rebuilds when it cannot tell.
+  const rebuildIfIngestFinished = async (cachedDataAsOf: string | null | undefined) => {
+    const newestIngestFinishedAt = (await newestCompletedIngest(supabase))?.finished_at;
+    if (!newestIngestFinishedAt || !radarRefreshNeeded({ hasRow: true, cachedDataAsOf, newestIngestFinishedAt })) return;
+    try {
+      await rebuild();
+    } catch (err) {
+      // The grouped read already logged why. The stored row stays, and the scheduled refresh is due.
+      if (!(err instanceof RadarGroupsUnavailableError)) throw err;
+    }
+  };
+
   try {
-    // Stored aggregate (one small row). Fresh: serve it. Stale: serve it now and rebuild after the response.
+    // Stored aggregate (one small row). Fresh: serve it. Old: serve it now, and look for a newer ingest after the response.
     const row = hasServiceRole ? await readRadarCacheRow(supabase) : null;
     if (row) {
       memoryCache = { payload: row.payload, cachedAt: row.computedAt };
       const stale = now - row.computedAt >= RADAR_ROW_FRESH_MS;
       if (edgeKey) await writeEdgePayload(edgeKey, row.payload, stale ? 60 : CACHE_TTL_MS / 1000);
       if (stale && now - lastStaleRebuildAt > STALE_REBUILD_COOLDOWN_MS) {
-        lastStaleRebuildAt = now; // at most one background rebuild per isolate per minute
-        await deferRebuild(rebuild(), req);
+        lastStaleRebuildAt = now; // at most one background check per isolate per minute
+        await deferRebuild(rebuildIfIngestFinished(row.payload.header.dataAsOf), req);
       }
       return radarJsonResponse(req, row.payload, {
         'Cache-Control': stale ? 'public, s-maxage=60, stale-while-revalidate=120' : publicHeaders['Cache-Control'],
@@ -124,7 +144,7 @@ export async function GET(req: Request) {
     // No usable row (first request after deploy, or the table is empty): build it, but never hold the request
     // past the budget. Past it, the build keeps running after the response and the client is told to retry.
     if (process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED === "true" && !memoryCache && now - lastMissBuildAt < MISS_BUILD_COOLDOWN_MS) {
-      return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
+      return warmingUp();
     }
     lastMissBuildAt = now;
     const building = rebuild();
@@ -136,7 +156,7 @@ export async function GET(req: Request) {
       if (memoryCache) {
         return radarJsonResponse(req, memoryCache.payload, { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120', 'X-Cache': 'STALE' });
       }
-      return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
+      return warmingUp();
     }
 
     if (edgeKey) await writeEdgePayload(edgeKey, payload, CACHE_TTL_MS / 1000);
@@ -155,6 +175,8 @@ export async function GET(req: Request) {
         'X-Cache': 'STALE',
       });
     }
+    // No stored row and no grouped read: the scheduled refresh writes the row, so the client is told to come back.
+    if (err instanceof RadarGroupsUnavailableError) return warmingUp();
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

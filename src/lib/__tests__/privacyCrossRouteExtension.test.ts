@@ -11,9 +11,11 @@
  *                                 keeps the response no-store (no shared-cache poisoning).
  *                                 Authenticated caller gets aggregates (positive control).
  *   X2  netlify/functions/stats   mirror of X1: anonymous body is exactly {jobsToday, updatedAt}.
- *   X3  GET /api/radar            reads job data ONLY through the jobs_public masked view:
- *                                 the raw jobs table is never queried, and a sentinel real
- *                                 company planted in raw jobs never appears in the response.
+ *   X3  GET /api/radar            reads grouped counts, which carry no company, and queries no
+ *                                 jobs table at all. The paged read behind the scheduled refresh
+ *                                 goes ONLY through the jobs_public masked view: the raw jobs
+ *                                 table is never queried, and a sentinel real company planted in
+ *                                 raw jobs never appears in either payload.
  *                                 (Source-level view qualification, not a live security proof.)
  *   X4  GET /api/jobs/capabilities response values are strictly booleans: no env values,
  *                                 account data or strings leak through the flags surface.
@@ -96,6 +98,16 @@ vi.mock("@supabase/supabase-js", () => ({
       h.tablesQueried.push(table);
       return makeChain(table);
     },
+    rpc: async (fn: string) =>
+      fn === "radar_location_groups"
+        ? {
+            data: [
+              { location: "Bengaluru, Karnataka, India", country_code: "IN", remote_scope: null, remote_eligibility: null, total_count: 1, verified_count: 1 },
+              { location: null, country_code: null, remote_scope: "worldwide", remote_eligibility: "anyone", total_count: 1, verified_count: 0 },
+            ],
+            error: null,
+          }
+        : { data: null, error: { message: `${fn} is not in this fixture` } },
   }),
 }));
 
@@ -125,6 +137,7 @@ vi.mock("@cloudflare/next-on-pages", () => ({
 // ---------- imports under test ----------
 import { GET as statsGET } from "@/app/api/stats/route";
 import { GET as radarGET } from "@/app/api/radar/route";
+import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
 import { GET as capabilitiesGET } from "@/app/api/jobs/capabilities/route";
 import { handler as netlifyStatsHandler } from "../../../netlify/functions/stats";
 
@@ -184,10 +197,20 @@ describe("X1/X2 stats aggregate gating", () => {
 });
 
 describe("X3 radar reads only the masked view", () => {
-  it("never queries the raw jobs table and never leaks its sentinel company", async () => {
+  it("the route answers from grouped counts and queries no jobs table", async () => {
     const res = await radarGET(new Request("https://careermonke.com/api/radar"));
     expect(res.status).toBe(200);
     const body = await res.json();
+    expect(body.header.totalActive).toBe(2);
+    expect(body.header.totalVerified).toBe(1);
+    expect(h.tablesQueried).not.toContain("jobs");
+    expect(h.tablesQueried).not.toContain("jobs_public");
+    expect(JSON.stringify(body)).not.toContain(h.REAL_CORP);
+  });
+
+  it("the scheduled refresh's paged read never queries the raw jobs table and never leaks its sentinel company", async () => {
+    const client = { from: (table: string) => { h.tablesQueried.push(table); return makeChain(table); }, rpc: async () => ({ data: null, error: { message: "not deployed" } }) };
+    const body = await buildRadarPayload(client, { allowPagedRead: true });
     const text = JSON.stringify(body);
     expect(body.header.totalActive).toBe(2);
     expect(body.header.totalVerified).toBe(1);
