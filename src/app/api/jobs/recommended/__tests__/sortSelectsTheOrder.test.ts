@@ -14,22 +14,16 @@ import { feedDbPaging } from "@/lib/jobs/feedSort";
  * `match` keeps the ranked pool, whose order is verified correct and stable and is not touched by this change.
  */
 describe("sort picks the order the feed is built in", () => {
-  it("sends sort=newest to the DB-ordered path even with no filters and the flag off", () => {
-    // The promise is the corpus order, so it cannot depend on a filter being set or on the paging flag being on:
-    // a reader with no filters who asks for newest gets the newest rows in the corpus, not the newest of a pool.
-    expect(feedDbPaging(false, false, "newest")).toBe(true);
-    expect(feedDbPaging(true, false, "newest")).toBe(true);
+  it("sends sort=newest to the DB-ordered path", () => {
+    // The promise is the corpus order, so it cannot depend on a filter being set: a reader with no filters who asks
+    // for newest gets the newest rows in the corpus, not the newest of a pool.
+    expect(feedDbPaging("newest")).toBe(true);
   });
 
-  it("leaves sort=match and no sort on the ranked pool when nothing else puts it on the DB path", () => {
-    expect(feedDbPaging(false, false, "match")).toBe(false);
-    expect(feedDbPaging(false, false, null)).toBe(false);
+  it("leaves sort=match and no sort on the ranked pool", () => {
+    expect(feedDbPaging("match")).toBe(false);
+    expect(feedDbPaging(null)).toBe(false);
     // An unrecognised value is not a sort request; it must not silently move the reader to another order.
-    expect(feedDbPaging(false, false, "newest-ish")).toBe(false);
-  });
-
-  it("keeps the existing rule for explicit filters, unchanged", () => {
-    expect(feedDbPaging(true, true, null)).toBe(true);
-    expect(feedDbPaging(false, true, null)).toBe(false);
+    expect(feedDbPaging("newest-ish")).toBe(false);
   });
 });

@@ -126,20 +126,17 @@ beforeAll(async () => {
 
 beforeEach(() => {
   state.exhaustBudgetOnPoolRead = false;
-  delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
   process.env.TIER_CONTINUATION_ENABLED = "true";
   process.env.CM_EXCLUDED_SKILLS_KEYS = "1";
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
-  delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
   delete process.env.TIER_CONTINUATION_ENABLED;
   delete process.env.CM_EXCLUDED_SKILLS_KEYS;
 });
 
 afterAll(() => {
-  delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
   delete process.env.TIER_CONTINUATION_ENABLED;
   delete process.env.CM_EXCLUDED_SKILLS_KEYS;
 });
@@ -172,13 +169,12 @@ describe("t1|| continuation cursor agrees with its next page", () => {
   });
 
   it("dbPaging null-segment head (t1||ffffffff-...) does not promise a next page when the only null-posted row is excluded by admitRows", async () => {
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     const dated = Array.from({ length: 8 }, (_, i) => makeJob(200 + i));
     // Only null-posted row in India carries an excluded skill, so raw query finds it but admitRows drops it.
     const excludedNull = makeJob(999, { posted_at: null, skills: ["python"] });
     state.tables = { jobs: [...dated, excludedNull], jobs_public: [...dated, excludedNull], subscriptions: [], user_preferences: [] };
 
-    const qs = `roles=Sitecore%20Developer&country_code=IN&pageSize=25&excludedSkills=${encodeURIComponent(JSON.stringify(["python"]))}`;
+    const qs = `sort=newest&roles=Sitecore%20Developer&country_code=IN&pageSize=25&excludedSkills=${encodeURIComponent(JSON.stringify(["python"]))}`;
     const p1 = await get(qs);
     expect(p1.status).toBe(200);
     expect(p1.body.jobs).toHaveLength(8);

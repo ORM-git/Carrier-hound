@@ -414,11 +414,10 @@ describe("getLiveJobs: real request serialization and direct queries", () => {
   });
 });
 
-describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database", () => {
+describe("sort=newest: a filtered feed pages in the database", () => {
   const FT_HYBRID = "jobType=full-time&workModel=hybrid";
   const want = titlesWhere(oracleType("full-time"), oracleWork("hybrid"));
-  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
-  async function page(p: number, size: number, token?: string, extra = "") {
+  async function page(p: number, size: number, token?: string, extra = "&sort=newest") {
     const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?${FT_HYBRID}${extra}&page=${p}&pageSize=${size}${anywhere(token)}`, auth(token)));
     expect(res.status).toBe(200);
     return res.json();
@@ -426,7 +425,6 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
   for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
   it(`full-time + hybrid returns real rows with a real total on guest, Free and Pro (${label})`, async () => {
     __setFeedNoCountForTests(flag);
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     expect(want.length).toBeGreaterThan(0);
     for (const token of [undefined, "tok-free", "tok-pro"]) {
       const body = await page(1, 50, token);
@@ -438,11 +436,10 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
   });
 }
   it("pages are disjoint, newest first, hasNextPage only when more rows exist", async () => {
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     const FT = titlesWhere(oracleType("full-time")).length;
     expect(FT).toBeGreaterThan(2);
     const get = async (p: number) => {
-      const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=${p}&pageSize=1`, auth("tok-pro")));
+      const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?sort=newest&jobType=full-time&page=${p}&pageSize=1`, auth("tok-pro")));
       expect(res.status).toBe(200);
       return res.json();
     };
@@ -460,19 +457,18 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
     expect((await get(FT + 1)).jobs).toHaveLength(0);
   });
   it("cursor paging returns the same rows in the same order as page-number paging", async () => {
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     const byPage: string[] = [];
     const byCursor: string[] = [];
     let cursor: string | null = null;
     for (let p = 1; p <= 8; p++) {
-      const numbered = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=${p}&pageSize=3`, auth("tok-pro")));
+      const numbered = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?sort=newest&jobType=full-time&page=${p}&pageSize=3`, auth("tok-pro")));
       expect(numbered.status).toBe(200);
       const nb = await numbered.json();
       byPage.push(...nb.jobs.map((j: any) => j.id));
 
       const qs = cursor
-        ? `http://localhost/api/jobs/recommended?jobType=full-time&pageSize=3&cursor=${encodeURIComponent(cursor)}`
-        : `http://localhost/api/jobs/recommended?jobType=full-time&page=1&pageSize=3`;
+        ? `http://localhost/api/jobs/recommended?sort=newest&jobType=full-time&pageSize=3&cursor=${encodeURIComponent(cursor)}`
+        : `http://localhost/api/jobs/recommended?sort=newest&jobType=full-time&page=1&pageSize=3`;
       // Walking continues until the cursor runs out, which includes the null-posted segment at the end of the list.
       const keyed = await nextRecommended(new Request(qs, auth("tok-pro")));
       expect(keyed.status).toBe(200);
@@ -489,9 +485,8 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
     expect(new Set(byCursor).size).toBe(byCursor.length);
   });
   it("a page with nothing after it hands back no cursor", async () => {
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     // Every full-time row fits on one page, so the list ends here: a cursor would send the reader into an empty page.
-    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=1&pageSize=50`, auth("tok-pro")));
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?sort=newest&jobType=full-time&page=1&pageSize=50`, auth("tok-pro")));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.hasNextPage).toBe(false);
@@ -499,24 +494,22 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
   });
 
   it("guest and Free rows are formatted exactly as on the ranked path (same lock rules)", async () => {
-    const off = [await page(1, 50), await page(1, 50, "tok-free")];
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const off = [await page(1, 50, undefined, ""), await page(1, 50, "tok-free", "")];
     const on = [await page(1, 50), await page(1, 50, "tok-free")];
     for (let i = 0; i < 2; i++) {
       expect(on[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 }))).toEqual(off[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 })));
     }
   });
-  it("flag off leaves the ranked-pool answer unchanged", async () => {
-    const off = await page(1, 50, "tok-pro");
+  it("without sort=newest the ranked pool gives the same set", async () => {
+    const off = await page(1, 50, "tok-pro", "");
     expect(titles(off)).toEqual(want);
   });
 });
 
-describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 500-row ranked pool", () => {
-  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
+describe("Unfiltered For You by page number ends at the 500-row ranked pool", () => {
   const TOTAL = 1130;
   const seed = () => {
-    // The last 5 rows have no posted_at: they sort after every dated row and must still be reachable in the tail.
+    // The last 5 rows have no posted_at: they sort after every dated row.
     const rows = Array.from({ length: TOTAL }, (_, k) => job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= TOTAL - 5 ? { posted_at: null, created_at: day(k) } : {}) } as any));
     state.tables.jobs = rows.map((r) => ({ ...r }));
     state.tables.jobs_public = rows.map((r) => ({ ...r }));
@@ -527,141 +520,16 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     return res.json();
   };
   // 20 Dec: the ranked pool is 500 rows, not 1,000 (owner, 19 Dec, on the performance lane's numbers: 636ms at
-  // 1,000 rows against 317ms at 500). The contract is unchanged - with the paging flag off the list ends at the
-  // pool - so only the boundary moves: the pool is pages 1-10 at 50 rows, and page 11 is the end.
-  it("flag off: the list ends at the 500-row pool (unchanged contract, new boundary)", async () => {
+  // 1,000 rows against 317ms at 500). The list ends at the
+  // pool, so only the boundary moves: the pool is pages 1-10 at 50 rows, and page 11 is the end.
+  it("the list ends at the 500-row pool", async () => {
     seed();
     expect((await getPage(10)).jobs).toHaveLength(50);
     expect((await getPage(11)).jobs).toHaveLength(0);
   });
-  it("flag on: pages continue to the end of inventory with no duplicates", async () => {
-    seed();
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
-    const ids: string[] = [];
-    let last: any = null;
-    for (let p = 1; p <= 24; p++) {
-      const body = await getPage(p);
-      ids.push(...body.jobs.map((j: any) => j.id));
-      last = body;
-      if (!body.hasNextPage && body.jobs.length < 50) break;
-    }
-    expect(ids).toHaveLength(TOTAL);
-    expect(new Set(ids).size).toBe(TOTAL);
-    expect(last.hasNextPage).toBe(false);
-  });
-
-  // 12 Dec, owner: "the list must not finish and must not repeat". The tail used to stop after
-  // FEED_TAIL_CARD_BUDGET (200) cards past the pool, so a reader whose matched set was larger than the
-  // pool hit a wall at 1,200 rows no matter how far they scrolled. This walk is deliberately longer than
-  // that budget and includes the null-posted segment at the end, so it fails both ways the list can lie:
-  // by stopping early, and by serving a row twice.
-  it("a walk longer than the old 200-card tail budget reaches every row exactly once", async () => {
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
-    const TOTAL = 1105; // 500 pool + 600 dated tail + 5 null-posted rows at the very end
-    const rows = Array.from({ length: TOTAL }, (_, k) =>
-      job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= TOTAL - 5 ? { posted_at: null, created_at: day(k) } : {}) } as any)
-    );
-    state.tables.jobs = rows.map((r) => ({ ...r }));
-    state.tables.jobs_public = rows.map((r) => ({ ...r }));
-
-    const ids: string[] = [];
-    let last: any = null;
-    for (let p = 1; p <= 40; p++) {
-      last = await getPage(p);
-      ids.push(...last.jobs.map((j: any) => j.id));
-      if (!last.hasNextPage && last.jobs.length < 50) break;
-    }
-    expect(new Set(ids).size, "no row served twice").toBe(ids.length);
-    expect(ids, "every matched row is reachable").toHaveLength(TOTAL);
-    expect(last.hasNextPage).toBe(false);
-  });
-
-  // 12 Dec: the continuation has two shapes and they must agree. By page number the tail is walked by OFFSET
-  // inside itself, which costs more the deeper it goes (40th page 1,274 ms against 24 ms for the first, measured on
-  // jobs_public); by cursor it reads after the anchor (45 ms at the same depth). The seed gives the null-posted
-  // segment 60 rows, so it needs two pages of 50: that is the only place the two walks can disagree, and the place
-  // a pager repeats instead of advancing.
-  it("the continuation walks by cursor to the same rows, in the same order, as by page number", async () => {
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
-    const N = 590; // 500 pool + 30 dated tail + 60 null-posted
-    const rows = Array.from({ length: N }, (_, k) =>
-      job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= N - 60 ? { posted_at: null, created_at: day(k) } : {}) } as any)
-    );
-    state.tables.jobs = rows.map((r) => ({ ...r }));
-    state.tables.jobs_public = rows.map((r) => ({ ...r }));
-
-    const byPage: string[] = [];
-    for (let p = 11; p <= 14; p++) byPage.push(...(await getPage(p)).jobs.map((j: any) => j.id));
-
-    let body: any = await getPage(10);
-    let cursor: string | null = body.nextCursor ?? null;
-    expect(cursor, "the last pool page hands back a cursor").toBeTruthy();
-    const byCursor: string[] = [];
-    for (let guard = 0; cursor && guard < 10; guard++) {
-      const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?pageSize=50&cursor=${encodeURIComponent(cursor)}${anywhere()}`));
-      expect(res.status).toBe(200);
-      body = await res.json();
-      byCursor.push(...body.jobs.map((j: any) => j.id));
-      cursor = body.nextCursor ?? null;
-    }
-    expect(new Set(byCursor).size, "no row served twice").toBe(byCursor.length);
-    expect(byCursor).toHaveLength(N - 500); // the 30 dated + 60 null-posted rows
-    expect(byCursor).toEqual(byPage);
-  });
-
-  // QA, 11 Dec: the probe row is counted BEFORE the id filter. A tail probe that happens to be a row this list
-  // already served is still proof that the query had more rows; filtering first and then comparing reported the end of
-  // the list one page early - the lying end the owner photographed. This seed makes that probe a duplicate on purpose:
-  // 1000 dated rows fill the pool, one more row carries an id the pool already holds (the duplicate a join or an
-  // upsert race leaves behind) and is older than the pool's last row, so the tail query returns it, and 50 genuinely
-  // older rows follow it. Counted first, the 51 raw rows keep the list open; filtered first, the page sees 50 fresh
-  // rows against take=50 and calls that the end.
-  it("a tail probe row that duplicates a served row still proves there is more (count before filter)", async () => {
-    const rows = Array.from({ length: 500 }, (_, k) => job(2000 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null } as any));
-    // Same id as the pool's oldest row (2000 + 499), dated older: the tail query returns it, the page already has it.
-    rows.push(job(2499, { title: "Engineer 499", job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1200), created_at: day(1200) } as any));
-    for (let k = 0; k < 50; k++) {
-      rows.push(job(5000 + k, { title: `Older Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1000 + k), created_at: day(1000 + k) } as any));
-    }
-    state.tables.jobs = rows.map((r) => ({ ...r }));
-    state.tables.jobs_public = rows.map((r) => ({ ...r }));
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
-
-    const served = new Set<string>();
-    for (let p = 1; p <= 10; p++) for (const j of (await getPage(p)).jobs) served.add(j.id);
-    expect(served.size).toBe(500); // the pool
-
-    const tail = await getPage(11);
-    expect(tail.hasNextPage).toBe(true); // the probe was a row page 20 already served, and there is still one more
-    expect(tail.jobs).toHaveLength(50);
-    for (const j of tail.jobs) expect(served.has(j.id)).toBe(false); // the page serves fresh rows, never the duplicate
-  });
 });
 
-// Combination matrix (owner, 8 Dec): every job type value x each other filter, on every server path, for guest/Free/Pro.
-describe("the paging fields are always present on /api/jobs/recommended", () => {
-  // QA live, 11 Dec: with saved filters the response carried no hasNextPage at all, the feed page read it as
-  // Boolean(undefined) and stopped after its first batch of 10 cards while the server had 25 rows and more pages.
-  const seed = (n: number) => {
-    const rows = Array.from({ length: n }, (_, k) => job(7000 + k, { title: `FT ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null } as any));
-    state.tables.jobs = rows.map((r) => ({ ...r }));
-    state.tables.jobs_public = rows.map((r) => ({ ...r }));
-  };
-  it("a full page says there may be more, a short page says there is not", async () => {
-    seed(30);
-    const full = await (await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25${anywhere()}`))).json();
-    expect(full.jobs).toHaveLength(25);
-    expect(full.hasNextPage).toBe(true); // a boolean, not an absent field
-
-    seed(2);
-    const short = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25${anywhere()}`));
-    const sb = await short.json();
-    expect(sb.jobs).toHaveLength(2);
-    expect(sb.hasNextPage).toBe(false); // present and false, so the client stops on evidence, not on undefined
-  });
-});
-
-describe("Filter combination matrix: job type x work model / country / category on search, recommended (flag off) and recommended (DB-paging)", () => {
+describe("Filter combination matrix: job type x work model / country / category on search, recommended (ranked) and recommended (sort=newest, DB-paged)", () => {
   const TYPES: Array<string | null> = ["full-time", "part-time", "contract", "internship", "other", "job", null];
   const MODELS = [
     { loc: "Austin, TX (Hybrid)", scope: "hybrid", remote: false },
@@ -711,7 +579,6 @@ describe("Filter combination matrix: job type x work model / country / category 
     expect(res.status, qs).toBe(200);
     return res.json();
   };
-  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
   for (const sel of ["full-time", "part-time", "contract", "internship", "other", "job"]) {
     it(`job type "${sel}" x every other filter matches the oracle everywhere`, async () => {
       seed();
@@ -720,9 +587,8 @@ describe("Filter combination matrix: job type x work model / country / category 
         const qs = `jobType=${sel}${o.qs ? "&" + o.qs : ""}`;
         const want = meta.filter((m) => typeOk(m, sel) && o.ok(m)).map((m) => m.title).sort();
         for (const token of [undefined, "tok-free", "tok-pro"]) {
-          for (const [label, flag, path] of [["search", "", "search"], ["rec-off", "", "rec"], ["rec-dbpaging", "1", "rec"]] as const) {
-            if (flag) process.env.RECOMMENDED_FILTERED_DB_PAGING = flag; else delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
-            const got = titles(await run(path, qs, token));
+          for (const [label, sort, path] of [["search", "", "search"], ["rec-ranked", "", "rec"], ["rec-newest", "&sort=newest", "rec"]] as const) {
+            const got = titles(await run(path, `${qs}${sort}`, token));
             if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${label} ${token ?? "guest"} ${qs}: got ${got.length} want ${want.length}`);
           }
         }

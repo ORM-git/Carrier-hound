@@ -97,8 +97,8 @@ check("AI_GLOBAL_DISABLE rule matches the handler's own parser",
 // the tree was this file - so the rule was pinned against a knob nothing honoured (26 Dec 2026, when that entry was
 // removed and the real variable, CM_EXCLUDED_SKILLS_KEYS, took its place).
 check("strict_one: only exact 1 is on",
-  isFlagEnabled("RECOMMENDED_FILTERED_DB_PAGING", { RECOMMENDED_FILTERED_DB_PAGING: "1" }) === true
-  && ["true", " 1", "yes", "", undefined].every((v) => isFlagEnabled("RECOMMENDED_FILTERED_DB_PAGING", { RECOMMENDED_FILTERED_DB_PAGING: v }) === false));
+  isFlagEnabled("RECOMMENDED_PLAIN_POOL_HEDGE", { RECOMMENDED_PLAIN_POOL_HEDGE: "1" }) === true
+  && ["true", " 1", "yes", "", undefined].every((v) => isFlagEnabled("RECOMMENDED_PLAIN_POOL_HEDGE", { RECOMMENDED_PLAIN_POOL_HEDGE: v }) === false));
 check("one_or_true: exact 1 or true is on, nothing else",
   ["1", "true"].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === true)
   && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));

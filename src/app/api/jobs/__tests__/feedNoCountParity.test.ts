@@ -101,9 +101,7 @@ beforeAll(async () => {
 beforeEach(() => {
   state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
   state.tables = { jobs: JOBS.map((j) => ({ ...j })), jobs_public: JOBS.map((j) => ({ ...j })), subscriptions: [] };
-  delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
 });
-afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
 
 const get = async (route: (r: Request) => Promise<Response>, url: string, token?: string) => {
   const res = await route(new Request(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined));
@@ -121,14 +119,13 @@ const CASES: Array<[string, "search" | "recommended", string]> = [
   ["search filter, page 2", "search", "http://localhost/api/jobs/search?category=engineering&pageSize=3&page=2"],
   ["recommended pool, page 1", "recommended", "http://localhost/api/jobs/recommended?pageSize=3&page=1"],
   ["recommended pool, page 2", "recommended", "http://localhost/api/jobs/recommended?pageSize=3&page=2"],
-  ["recommended db-paging filter, page 1", "recommended", "http://localhost/api/jobs/recommended?jobType=full-time&pageSize=2&page=1"],
-  ["recommended db-paging filter, page 2", "recommended", "http://localhost/api/jobs/recommended?jobType=full-time&pageSize=2&page=2"],
+  ["recommended newest first (db-paged), filter, page 1", "recommended", "http://localhost/api/jobs/recommended?sort=newest&jobType=full-time&pageSize=2&page=1"],
+  ["recommended newest first (db-paged), filter, page 2", "recommended", "http://localhost/api/jobs/recommended?sort=newest&jobType=full-time&pageSize=2&page=2"],
 ];
 
 describe("FEED_NO_COUNT: rows and hasNextPage are identical with the flag on and off; only totalCount differs", () => {
   for (const [name, which, url] of CASES) {
     it(name, async () => {
-      process.env.RECOMMENDED_FILTERED_DB_PAGING = "1"; // the db-paging path where the count used to be requested
       const route = which === "search" ? search : recommended;
 
       __setFeedNoCountForTests(false);
