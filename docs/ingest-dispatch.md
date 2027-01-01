@@ -86,3 +86,52 @@ What that leaves: the deployed dispatcher keeps firing `:47` until it is redeplo
 do. With the gate fixed, those `:47` fires land the 00:20 and 12:20 slots about 2.5 hours late instead of
 dropping them entirely. The four-slot `:20` dispatcher in this tree becomes the trigger of record on the
 redeploy, and the cron stays as the fallback.
+
+## DEPLOY ORDER for the worker redeploy
+
+**The worker deploy comes after the per-slot gate is on main, never before.** This is the order, not a
+preference, and it is written here because the person who deploys in three weeks will not open the pull
+request that landed the guard.
+
+The two facts that make the order load-bearing:
+
+- The **deployed** worker fires python at `:47`, six times a day, and that is what keeps the lane alive today.
+  The **tree** fires `:20`, four times a day.
+- Deploy the tree against the old 285-minute gate and every `:20` fire lands 93 minutes after a `:47` run and
+  is skipped as redundant. The working dispatches stop and their replacements skip. This is the light-fire
+  trap, one deploy later.
+
+**The precondition, and how to check it rather than believe it.** The per-slot gate must be an ancestor of
+main, not merely present in the log. On 1 Jan 2027 it was, as `cc86273e` (`behind_by` 0 against main), with
+two files proving it:
+
+- `scripts/scraper/watchdog_gate.py` carries `compute_slot_start`, and freshness is measured from the start of
+  the current slot (`SLOT_HOURS=6`, `SLOT_ANCHOR_MINUTE=20`).
+- `.github/workflows/python-ingest.yml` runs `python -m scripts.scraper.watchdog_gate` as its per-slot
+  admission step.
+
+Re-check both on the day of the deploy. A green workflow file with no gate call in it, or a gate function with
+no caller, satisfies neither half.
+
+## Two consequences the same deploy carries
+
+Both come with the dispatcher tree, not with any one card, and both have to be read as changes to **ingest**,
+not to source-health.
+
+1. **`recordTick` starts writing rows.** Every tick posts to `cron_run_logs` with `job_type
+   ingest_dispatcher_tick`, including ticks that match no fire, whenever the worker has `SUPABASE_URL` and
+   `SUPABASE_SERVICE_ROLE_KEY`. At `:17`, `:20` and `:30` that is roughly 72 rows a day from a worker that
+   writes nothing today. If those two secrets are not on the worker it silently does nothing - so the first
+   check after the deploy is **whether the rows actually appear**, not whether the config looks right.
+2. **Dispatched ingest runs stop being `workflow_dispatch`.** The tree sends `fire: "17 0-23/2 * * *"` with
+   every ingest dispatch and `ingest.yml` turns that into `EVENT=schedule`, so a dispatched run takes the
+   schedule branch of its recent-run guard. That is by design and it closes the guard hole for dispatched
+   runs, but it is a behaviour change on the busiest lane, and manual dispatches without the input stay
+   unguarded.
+
+## The source-health slot guard
+
+`source-health-cron.yml` declares two fires a day, 04:30 and 12:30 UTC, and GitHub delivered every one of the
+fourteen fires in the seven days to 1 Jan 2027 between 5 and 10 hours late. The slot guard
+(`scripts/scraper/health_slot_guard.py`) makes a fire whose slot already ran skip, so the dispatcher's own run
+and GitHub's late copy can coexist without a second full write. It is a **no-op until the worker is deployed**.
