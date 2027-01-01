@@ -26,6 +26,7 @@ import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { displayCountry } from "@/lib/countries";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/top10" } });
 
@@ -33,13 +34,13 @@ export const runtime = "edge";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+    readRuntimeEnv("SUPABASE_URL") ||
     "https://szakevhxhwpeskidvtfs.supabase.co";
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    readRuntimeEnv("SUPABASE_SERVICE_KEY") ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
 
   const missing = checkRequiredEnv(
     {

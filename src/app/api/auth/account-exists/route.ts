@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit } from "@/lib/api/sharedRateLimit";
 import { validateEmail } from "@/lib/auth/passwordAuth";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 export const runtime = "edge";
 
@@ -90,8 +91,8 @@ export async function POST(req: Request) {
   );
   if (!addressLimit.allowed) return rateLimited(addressLimit.retryAfter ?? 60);
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const url = readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") || readRuntimeEnv("SUPABASE_URL");
+  const serviceKey = readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY");
   // No service key means no admin lookup, which means no answer. The page keeps its generic message.
   if (!url || !serviceKey) return answer(null);
 

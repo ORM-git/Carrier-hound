@@ -19,6 +19,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { readPublicPayload, writePublicPayload } from "@/lib/cache/publicEdgeCache";
 import { getActiveJobsCount } from "@/lib/jobs/activeJobsCount";
 import { readStatsCache, writeStatsCache } from "@/lib/cache/statsSharedCache";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 const baseLog = createLogger({ context: { route: "/api/stats" } });
 
@@ -40,11 +41,11 @@ export const runtime = "edge";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL;
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+    readRuntimeEnv("SUPABASE_URL");
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    readRuntimeEnv("SUPABASE_SERVICE_KEY");
 
   const missing = checkRequiredEnv(
     {
