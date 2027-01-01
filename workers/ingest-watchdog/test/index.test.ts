@@ -2,9 +2,14 @@
  * Unit and contract tests for Cloudflare Ingest Watchdog Worker
  */
 
+import { readFileSync } from "node:fs";
+import * as path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import worker, {
+  INGEST_SLOT_ANCHOR_MINUTE,
+  INGEST_SLOT_HOURS,
   checkAndReconcileIngestion,
+  ingestSlotOpenedAtMs,
   checkAndDispatchHealthWorkflow,
   clearHealthDispatchAttempts,
   clearIngestDispatchAttempts,
@@ -542,6 +547,146 @@ describe("Ingest Watchdog Worker", () => {
     });
   });
 
+  describe("A skipped dispatch is an attempt, and the next slot is where it is admitted (1 Jan 2027)", () => {
+    const at = (iso: string) => new Date(iso).getTime();
+
+    const prodJob = (cohort: string, jobConclusion: string) => ({
+      name: `Python ingestion [${cohort}] (write-production-expire)`,
+      status: "completed",
+      conclusion: jobConclusion,
+      steps: [{ name: "Run ingestion", conclusion: jobConclusion }],
+    });
+    // A run the admission gate refused: the gate job ran and no cohort job exists at all, because the gate exits
+    // before the ingestion jobs are created.
+    const skipOnlyJobs = () => [{ name: "Admission gate (per slot)", status: "completed", conclusion: "success" }];
+
+    function makeFetch(runs: any[], jobsByRun: Record<string, any[]>) {
+      let dispatchPosts = 0;
+      const fn = vi.fn(async (url: string) => {
+        if (url.includes("/runs?")) {
+          return new Response(JSON.stringify({ total_count: runs.length, workflow_runs: runs }), { status: 200 });
+        }
+        const m = url.match(/\/runs\/(\d+)\/jobs/);
+        if (m) {
+          return new Response(JSON.stringify({ jobs: jobsByRun[m[1]] ?? [] }), { status: 200 });
+        }
+        if (url.includes("/dispatches")) {
+          dispatchPosts++;
+          return new Response(null, { status: 204 });
+        }
+        if (url.includes("alerts.example.com")) {
+          return new Response("ok", { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+      });
+      return { fn, posts: () => dispatchPosts };
+    }
+
+    const successRun = {
+      id: 1,
+      head_branch: "main",
+      status: "completed",
+      conclusion: "success",
+      updated_at: "2027-01-01T06:20:00Z",
+    };
+    const successJobs = { "1": [prodJob("non-workday", "success"), prodJob("workday", "success")] };
+
+    it("a skip-only run arms the cooldown: the cooldown measures attempts, not failures", async () => {
+      // The loop this replaces: the gate refused every dispatch, the skip produced no prodJob, and the cooldown read
+      // failures only, so nothing armed and the worker POSTed again 15 minutes later. The skip is now the attempt.
+      const { fn } = makeFetch(
+        [
+          { id: 2, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2027-01-01T11:45:00Z" },
+          successRun,
+        ],
+        { ...successJobs, "2": skipOnlyJobs() }
+      );
+
+      const report = await inspectIngestionStatus(baseEnv, fn as any, at("2027-01-01T11:50:00Z"));
+      expect(report.cohorts["non-workday"].lastAttemptOutcome).toBe("skipped");
+      expect(report.cohorts["non-workday"].lastAttemptFailed).toBe(false);
+      expect(report.actionRecommended).toBe("cooldown_wait");
+      expect(report.reason).toContain("attempt cooldown");
+    });
+
+    it("a dry run is still not an attempt: it writes nothing and does not arm anything", async () => {
+      const { fn } = makeFetch(
+        [
+          { id: 2, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2027-01-01T11:45:00Z" },
+          successRun,
+        ],
+        {
+          ...successJobs,
+          "2": [
+            { name: "Python ingestion [non-workday] (dry-run)", status: "completed", conclusion: "success", steps: [] },
+            { name: "Python ingestion [workday] (dry-run)", status: "completed", conclusion: "success", steps: [] },
+          ],
+        }
+      );
+
+      const report = await inspectIngestionStatus(baseEnv, fn as any, at("2027-01-01T11:50:00Z"));
+      // The newest attempt is still the 06:20 run, 330 minutes back: the dry run at 11:45 was not an attempt, so it
+      // neither arms the cooldown nor counts as an attempt that failed.
+      expect(report.cohorts["non-workday"].lastAttemptOutcome).toBe("dispatched");
+      expect(report.cohorts["non-workday"].lastAttemptMinutesAgo).toBe(330);
+      expect(report.actionRecommended).toBe("dispatch");
+    });
+
+    it("waits for the next slot rather than POSTing into a refusal the gate has already made", async () => {
+      // 09:00Z is inside the 06:20Z slot and older than the 45m cooldown, so the cooldown cannot be what holds the
+      // dispatch back: the slot is.
+      const { fn, posts } = makeFetch(
+        [
+          { id: 2, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2027-01-01T09:00:00Z" },
+          successRun,
+        ],
+        { ...successJobs, "2": skipOnlyJobs() }
+      );
+
+      const result = await checkAndReconcileIngestion(baseEnv, fn as any, at("2027-01-01T11:50:00Z"));
+      expect(result.action).toBe("slot_wait");
+      expect(result.reason).toContain("2027-01-01T06:20:00.000Z");
+      expect(result.reason).toContain("2027-01-01T12:20:00.000Z");
+      expect(posts()).toBe(0);
+    });
+
+    it("dispatches on the first fire after the slot boundary - a */15 cron never fires at :20, and does not need to", async () => {
+      const { fn, posts } = makeFetch(
+        [
+          { id: 2, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2027-01-01T09:00:00Z" },
+          successRun,
+        ],
+        { ...successJobs, "2": skipOnlyJobs() }
+      );
+
+      // 12:30 is a real fire of `*/15`, ten minutes after the 12:20 slot opened, and it is inside a slot with no
+      // success in it - so the gate admits it. The wait is anchored to the boundary, not to the :20 minute, which is why
+      // no deferral is needed for recovery to work.
+      const result = await checkAndReconcileIngestion(baseEnv, fn as any, at("2027-01-01T12:30:00Z"));
+      expect(result.action).toBe("dispatched");
+      expect(result.reason).toContain("overdue");
+      expect(posts()).toBe(1);
+    });
+
+    it("the slot opens on the 6-hour marks the workflow declares", () => {
+      expect(new Date(ingestSlotOpenedAtMs(at("2027-01-01T12:35:00Z"))).toISOString()).toBe("2027-01-01T12:20:00.000Z");
+      expect(new Date(ingestSlotOpenedAtMs(at("2027-01-01T12:05:00Z"))).toISOString()).toBe("2027-01-01T06:20:00.000Z");
+      // Before 00:20 the open slot is the previous day's 18:20, not a slot that has not started yet.
+      expect(new Date(ingestSlotOpenedAtMs(at("2027-01-01T00:05:00Z"))).toISOString()).toBe("2026-12-31T18:20:00.000Z");
+      expect(new Date(ingestSlotOpenedAtMs(at("2027-01-01T00:20:00Z"))).toISOString()).toBe("2027-01-01T00:20:00.000Z");
+    });
+
+    it("the worker's slot constants are the ones python-ingest declares", () => {
+      // The gate and this worker have to agree on which slot a dispatch belongs to. The workflow is the source of the
+      // numbers; this cell is what stops the copy here from drifting away from it.
+      const yml = readFileSync(path.join(process.cwd(), ".github/workflows/python-ingest.yml"), "utf8");
+      const hours = yml.match(/SLOT_HOURS:\s*"(\d+)"/);
+      const anchor = yml.match(/SLOT_ANCHOR_MINUTE:\s*"(\d+)"/);
+      expect(hours?.[1]).toBe(String(INGEST_SLOT_HOURS));
+      expect(anchor?.[1]).toBe(String(INGEST_SLOT_ANCHOR_MINUTE));
+    });
+  });
+
   describe("HTTP /health Endpoint Readiness", () => {
     it("returns 200 OK when fully healthy", async () => {
       const mockFetch = vi.fn(async (url: string) => {
@@ -842,6 +987,7 @@ describe("Secondary target: a scheduled workflow heartbeat", () => {
     expect(afterRecycle.reason).toContain("attempt cooldown");
     expect(posts).toHaveLength(1);
   });
+
 
   it("alerts and holds the cooldown when the dispatch is refused", async () => {
     const { fn, posts } = makeFetch([run(700, "2026-12-08T00:30:00Z")], 403);
