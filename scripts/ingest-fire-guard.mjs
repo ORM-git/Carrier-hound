@@ -61,7 +61,8 @@ function minutesSince(nowMs, iso) {
  * @param {object} input
  * @param {string} [input.run_id]            this fire's own run id, never a reason to skip itself
  * @param {string} [input.now]               ISO instant; defaults to the clock
- * @param {number} [input.recent_minutes]    window in which a finished successful run means "duplicate fire"
+ * @param {number} [input.recent_minutes]    window in which a finished successful run means "duplicate fire",
+ *                                            measured from either its start or its end - see the filter below
  * @param {number} [input.stale_minutes]     age past which a heartbeat-less run is stuck
  * @param {number} [input.heartbeat_fresh_minutes]
  * @param {Array}  [input.in_progress]       [{ id, started_at, ingest_jobs, heartbeat_at }]
@@ -122,8 +123,16 @@ export function decideFireGuard(input) {
     // A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
     .filter((run) => Number(run.ingest_jobs_succeeded) > 0)
     .filter((run) => {
-      const age = minutesSince(nowMs, run.started_at);
-      return age !== null && age <= recentMinutes;
+      // 1 Jan 2027: a run that ENDED inside the window counts as recent even when it started long before it. The
+      // start-only test could not see the case this window exists for: #448 started 06:17:45Z, ran 107 minutes and
+      // ended 08:05:13Z, and #449's guard ran at 08:05:15Z - two seconds later - and admitted the copy that had been
+      // queued behind it the whole time. Two full ingests back to back is exactly the load this window removes.
+      const startedAge = minutesSince(nowMs, run.started_at);
+      const endedAge = minutesSince(nowMs, run.ended_at);
+      return (
+        (startedAge !== null && startedAge <= recentMinutes) ||
+        (endedAge !== null && endedAge <= recentMinutes)
+      );
     })
     .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
 

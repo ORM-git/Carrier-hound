@@ -181,6 +181,46 @@ async function main() {
     const d = decideFireGuard({ run_id: '1234', now: NOW, in_progress: [], completed: [] });
     check('nothing in flight and nothing recent: the fire runs', d.skip === false && d.warnings.length === 0, d);
   }
+  // ---- 2b. A run that ENDED inside the window, measured 1 Jan 2027 -----------------------------
+  // The live shape, to the minute: #448 started 06:17:45Z and ended 08:05:13Z after 107 minutes, and #449's guard
+  // ran at 08:05:15Z. Against a 50-minute window the start was 107 minutes old, so the start-only test admitted
+  // the copy that had been queued behind it the whole time. The end was two seconds old.
+  {
+    const d = decideFireGuard({
+      run_id: '449',
+      now: NOW,
+      recent_minutes: 50,
+      in_progress: [],
+      completed: [{ id: '448', started_at: at(107), ended_at: at(2 / 60), ingest_jobs_succeeded: 1, truncated: false }],
+    });
+    check(
+      'a long run that ENDED inside the window blocks the fire, though it STARTED outside it',
+      d.skip === true && /Run 448/.test(d.reason) && /within 50 min/.test(d.reason),
+      d
+    );
+  }
+  {
+    // The short-run case must keep admitting: a run that started AND ended outside the window is not recent.
+    const d = decideFireGuard({
+      run_id: '1234',
+      now: NOW,
+      recent_minutes: 50,
+      in_progress: [],
+      completed: [{ id: '888', started_at: at(60), ended_at: at(55), ingest_jobs_succeeded: 1 }],
+    });
+    check('a run that both started and ended outside the window still does not block the fire', d.skip === false, d);
+  }
+  {
+    // ended_at absent must not widen anything: the start still decides, exactly as before.
+    const d = decideFireGuard({
+      run_id: '1234',
+      now: NOW,
+      recent_minutes: 50,
+      in_progress: [],
+      completed: [{ id: '888', started_at: at(400), ingest_jobs_succeeded: 3 }],
+    });
+    check('a run with no end time is judged on its start, as before', d.skip === false, d);
+  }
 
   // ---- 3. The heartbeat writer ---------------------------------------------------------------
   {
