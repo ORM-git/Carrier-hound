@@ -1,6 +1,6 @@
 "use client";
 
-import { COMPANY_CATEGORY_IDS, COMPANY_CATEGORY_LABELS } from "@/lib/preferences/advancedFilters";
+import { INDUSTRY_IDS, INDUSTRY_LABELS } from "@/lib/companies/industryTaxonomy";
 import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./sheet-motion.css";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -1284,16 +1284,17 @@ export default function PreferencesSheet({
                   <fieldset className="space-y-2">
                     <legend className="text-[13px] font-bold text-[#0B1437]">Industry</legend>
                     <p className="text-[12px] text-[#8A94AE]">Covers jobs whose company has a known category. Jobs without one are never matched by Include and are never hidden by Exclude.{industryApplied ? "" : " Saved, not applied to your feed yet."}</p>
+                    {/* The list saving keeps (normalizeIndustryIds). Company types belong to another column and were dropped here. */}
                     <p className="text-[13px] font-bold text-[#0B1437]">Industry: include only</p>
-                    {COMPANY_CATEGORY_IDS.map((id) => (
+                    {INDUSTRY_IDS.map((id) => (
                       <CheckOption key={`inc-${id}`} checked={draft.preferredIndustries.includes(id)} onChange={() => set("preferredIndustries", toggleIn(draft.preferredIndustries, id))}>
-                        {COMPANY_CATEGORY_LABELS[id]}
+                        {INDUSTRY_LABELS[id]}
                       </CheckOption>
                     ))}
                     <p className="text-[13px] font-bold text-[#0B1437]">Excluded Industry</p>
-                    {COMPANY_CATEGORY_IDS.map((id) => (
+                    {INDUSTRY_IDS.map((id) => (
                       <CheckOption key={`exc-${id}`} checked={draft.excludedIndustries.includes(id)} onChange={() => set("excludedIndustries", toggleIn(draft.excludedIndustries, id))}>
-                        {COMPANY_CATEGORY_LABELS[id]}
+                        {INDUSTRY_LABELS[id]}
                       </CheckOption>
                     ))}
                     {showErrors && validation.errors.industries && (

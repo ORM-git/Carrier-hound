@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import PreferencesSheet from "../PreferencesSheet";
 import { emptyUserPreferences, type UserPreferences } from "@/lib/auth/types";
 import { getUserPreferences } from "@/lib/auth/session";
+import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
+import { COMPANY_CATEGORY_LABELS } from "@/lib/preferences/advancedFilters";
 
 // The sheet re-probes storage once per open when committed says the feed-constraint columns are
 // missing. Default: the probe fails (as with no Supabase env), so unavailable stays unavailable.
@@ -507,6 +509,50 @@ describe("PreferencesSheet", () => {
     expect(screen.getByRole("dialog").textContent).not.toContain("Account A Role");
     openGroup("Basic");
     expect((screen.getByRole("checkbox", { name: "Onsite" }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  // The Industry lists used to offer the four company types (Startups, MNC / Big Tech...), which saving drops because
+  // they are not industries: a reader who ticked only those saved nothing and was not told.
+  it.each([
+    ["include", "preferredIndustries", "excludedIndustries"],
+    ["exclude", "excludedIndustries", "preferredIndustries"],
+  ] as const)("every row the Industry %s list offers is saved when it is ticked", async (kind, field, other) => {
+    const { onSave } = setup({ advancedPreferencesAvailable: true });
+    openGroup("Interests");
+    const rows = within(screen.getByRole("group", { name: "Industry" })).getAllByRole("checkbox") as HTMLInputElement[];
+    const half = rows.length / 2; // the include list, then the exclude list
+    const mine = kind === "include" ? rows.slice(0, half) : rows.slice(half);
+    expect(mine.length).toBeGreaterThan(0);
+    for (const row of mine) fireEvent.click(row);
+    await act(async () => update());
+    const saved = lastSaved(onSave);
+    expect(saved[field]).toHaveLength(mine.length);
+    expect(saved[other]).toEqual([]);
+    // What reaches the user_preferences column: saveUserPreferences writes the list through this same function.
+    expect(normalizeIndustryIds(saved[field])).toEqual(saved[field]);
+  });
+
+  it("one ticked industry is saved, reopens ticked, and no company type is offered under Industry", async () => {
+    const { onSave, unmount } = setup({ advancedPreferencesAvailable: true });
+    openGroup("Interests");
+    const industry = () => within(screen.getByRole("group", { name: "Industry" }));
+    for (const label of Object.values(COMPANY_CATEGORY_LABELS)) expect(industry().queryAllByText(label)).toHaveLength(0);
+    fireEvent.click(industry().getAllByRole("checkbox", { name: "Banking & FinTech" })[0]);
+    await act(async () => update());
+    const saved = lastSaved(onSave);
+    expect(saved.preferredIndustries).toEqual(["banking-fintech"]);
+    unmount();
+    setup(saved);
+    openGroup("Interests");
+    const [include, exclude] = industry().getAllByRole("checkbox", { name: "Banking & FinTech" }) as HTMLInputElement[];
+    expect([include.checked, exclude.checked]).toEqual([true, false]);
+  });
+
+  it("a company type already saved in its own column is untouched by a save from this sheet", async () => {
+    const { onSave } = setup({ advancedPreferencesAvailable: true, preferredCompanyTypes: ["OTHER_STARTUPS"], excludedCompanyTypes: ["MNC_BIGTECH"] });
+    await act(async () => update());
+    expect(lastSaved(onSave).preferredCompanyTypes).toEqual(["OTHER_STARTUPS"]);
+    expect(lastSaved(onSave).excludedCompanyTypes).toEqual(["MNC_BIGTECH"]);
   });
 
   it("unavailable controls are visible, labelled and never counted or saved", async () => {
