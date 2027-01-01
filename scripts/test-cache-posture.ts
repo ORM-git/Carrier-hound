@@ -633,7 +633,7 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     // predicate set rather than the sheet's facet snapshot. The count is the same for every reader, so a shared
     // two-minute cache is safe; COUNT_BUDGET_MS = 900 races the read and a count that cannot answer inside it answers
     // ok:false with no-store, which is why the no-store answers are the degraded ones and the cacheable answer is the
-    // one that actually carries a number. (The old count function's own 900ms SET never armed - see 20261227a.)
+    // one that actually carries a number. (Limits: docs/statement-timeouts.md.)
   },
   "src/app/api/jobs/job-functions/route.ts": {
     filePath: "src/app/api/jobs/job-functions/route.ts",

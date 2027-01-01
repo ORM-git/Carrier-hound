@@ -4,6 +4,10 @@
 -- Apply manually in Supabase SQL editor, then record:
 --   node scripts/record-migration.cjs 20261112b_statement_timeouts
 --
+-- DO NOT APPLY AS IT STANDS (1 Jan 2027, row 457). Production has other limits by now, and this file would lower some:
+-- analyze_after_ingest from 120s to 15s, for one. The live values are in 20270101o_statement_timeouts_as_live.sql and
+-- docs/statement-timeouts.md.
+--
 -- Purpose:
 --   Establish statement_timeout discipline on heavy read, aggregate, and
 --   maintenance RPCs in the public schema. Per Supabase documentation,

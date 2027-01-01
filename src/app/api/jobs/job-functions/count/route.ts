@@ -30,8 +30,8 @@ export const runtime = "edge";
  * index, same rows, 800x apart - because an aggregate body cannot be folded into the caller's plan, so it was planned
  * without the parameter values and scanned the same volume for every call (792,213 rows, 80,373 rows and 117,845 rows
  * all took about twenty seconds). That function was still in production on 27 Dec 2026, unused, carrying a
- * `SET statement_timeout TO '900ms'` that never armed - a function-level SET cannot bound the statement it runs
- * inside (measured: a call ran 11,218.8 ms with the caller's timeout at 0). It is dropped by
+ * `SET statement_timeout TO '900ms'`. Called from SQL that does not bound it (measured: 11,218.8 ms with the caller's
+ * timeout at 0); called through PostgREST it does, because PostgREST applies it before the call. It is dropped by
  * 20261227a_drop_orphan_job_function_count_rpc.sql. This route must not call it again: `not-deployed` would then be
  * the permanent answer instead of a deployment-order one.
  *
@@ -166,9 +166,9 @@ export async function GET(request: Request) {
   // A pill is not a column: its predicate is the EXISTS join through job_function_pill_map, which the route's own
   // column query cannot express, so it gets its own function (20261224h). That function is pill-only and narrow by
   // construction - the general count function was superseded because a CATEGORY count through it took 20,860ms, while
-  // a pill is 168-2,553 rows and measured 0.35-1.01s on 24 Dec. Bounded here, not in the function: the function's own
-  // 900ms SET never arms (a function-level SET cannot bound the statement it runs inside, measured 27 Dec), so the
-  // route's race is the only bound that protects a reader.
+  // a pill is 168-2,553 rows and measured 0.35-1.01s on 24 Dec. Bounded twice: PostgREST applies the function's own 900ms
+  // limit, which stops the query in the database, and the race below stops the wait for it. So a pill that needs more than
+  // 900ms never gets a number, whatever COUNT_BUDGET_MS says (docs/statement-timeouts.md).
   if (args.p_pill?.length) {
     const supabaseForPill = getSupabaseAdminClient(env);
     if (!supabaseForPill) {

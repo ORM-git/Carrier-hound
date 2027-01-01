@@ -512,7 +512,7 @@ def partition_set_diff(
 
 
 # A 57014 is query_canceled: the database cancelled our statement. On this project that is IO contention under
-# the authenticator role's 15s statement_timeout, not a bad row. Retrying costs a few seconds; counting it as a
+# the role's statement_timeout (15s then, 150s for service_role now: docs/statement-timeouts.md), not a bad row. Retrying costs a few seconds; counting it as a
 # failed write burns the source's write budget, withholds the rest of that source and vetoes expiry, which is
 # how a saturated database failed the whole non-workday cohort on 2026-12-11.
 STATEMENT_TIMEOUT_RETRY_DELAYS: tuple[float, ...] = (1.0, 3.0)

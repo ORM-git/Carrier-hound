@@ -35,6 +35,9 @@ export function shouldAnalyzeAfterIngest(inserted: number, updated: number, thre
  * analyze_after_ingest() call while an environment does not have it. The fallback can be removed
  * once both functions exist in every environment; until then a missing function is a skip, not a
  * failure, exactly as it was before the split.
+ *
+ * 1 Jan 2027: production has neither split function, so every run takes the fallback. The function there analyzes
+ * job_descriptions and companies and not jobs, although the fallback below lists jobs as refreshed.
  * ------------------------------------------------------------------------------------------- */
 
 export const SPLIT_ANALYZE_FUNCTIONS = ['analyze_jobs_stats', 'analyze_secondary_stats'] as const;
