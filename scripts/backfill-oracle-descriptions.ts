@@ -52,6 +52,7 @@ import { cleanAndTruncateDescription, DESCRIPTION_STORE_CHARS } from './utils/sa
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
+import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -93,6 +94,9 @@ interface OracleRow {
   /** The employer, so the employer-mention gate can fire when the body is read for skills (26 Dec 2026). */
   company: string | null;
   title: string;
+  /** The row's category and its stored score inputs, carried so the late-body fill can ask its guard (row 506). */
+  category: string | null;
+  scoring_inputs: unknown;
   hasDescriptionRow: boolean;
   /** The stored text exactly as read, so a stub upgrade can match on it instead of overwriting. */
   stored: string | null;
@@ -133,7 +137,7 @@ async function loadEmptyRows(supabase: SupabaseClient, sourceId: string): Promis
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title, company')
+      .select('id, source_job_id, title, company, category, scoring_inputs')
       .eq('source_id', sourceId)
       .eq('is_active', true)
       .order('source_job_id', { ascending: true })
@@ -210,8 +214,20 @@ async function writeOne(supabase: SupabaseClient, row: OracleRow, description: s
     }
   }
   const skills = rowSkillsForIngest({ title: row.title, description, company: row.company });
-  const { error: skillErr } = await supabase.from('jobs').update({ skills }).eq('id', row.id);
-  if (skillErr) console.error(`   skills update failed for ${row.id}: ${skillErr.message}`);
+  // The score's inputs are derived from the body too, and this pass is the case the freeze rule was written for: the
+  // row was written from a ~129-character teaser, so it either holds no value or one derived from that teaser, and the
+  // scorer reads the stored value over the text. Same rule as the ingest's late-body fill, asked before any extraction
+  // so the ordinary path pays nothing (row 506).
+  const late = scoringInputsForLateBody(row.scoring_inputs, {
+    title: row.title,
+    description,
+    skills,
+    category: row.category ?? undefined,
+  });
+  const patch: { skills: string[]; scoring_inputs?: typeof late.scoring_inputs } = { skills };
+  if (late.scoring_inputs) patch.scoring_inputs = late.scoring_inputs;
+  const { error: skillErr } = await supabase.from('jobs').update(patch).eq('id', row.id);
+  if (skillErr) console.error(`   skills/scoring_inputs update failed for ${row.id}: ${skillErr.message}`);
   return true;
 }
 
