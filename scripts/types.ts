@@ -78,6 +78,7 @@ export interface NormalizedJob {
    * The same body, cleaned but NOT cut to the 4,000-character storage cap. Used only to derive the score's
    * inputs (skills, stated years) so a qualification listed past 4,000 characters is not invisible.
    * Never written to the database: job_descriptions keeps `description`. Absent means "same as description".
+   * NULL means the adapter did not read this posting's own page on this visit, so `description`, if any, is list text.
    */
   descriptionFull?: string | null;
   skills?: string[];

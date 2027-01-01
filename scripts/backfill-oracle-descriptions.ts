@@ -51,6 +51,7 @@ import { politeFetchJson } from './utils/polite-fetch';
 import { cleanAndTruncateDescription, DESCRIPTION_STORE_CHARS } from './utils/sanitizer';
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
 import { SourceConfig } from './types';
+import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 
@@ -202,7 +203,7 @@ async function writeOne(supabase: SupabaseClient, row: OracleRow, description: s
     // ON CONFLICT DO NOTHING: an existing body can never be replaced.
     const { error } = await supabase
       .from('job_descriptions')
-      .upsert([{ job_id: row.id, description_text: description, updated_at: now }], { onConflict: 'job_id', ignoreDuplicates: true });
+      .upsert([{ job_id: row.id, description_text: description, ...descriptionCharsField(description), updated_at: now }], { onConflict: 'job_id', ignoreDuplicates: true });
     if (error) {
       console.error(`   insert failed for ${row.id}: ${error.message}`);
       return false;
@@ -213,7 +214,7 @@ async function writeOne(supabase: SupabaseClient, row: OracleRow, description: s
     if (description.length <= row.stored.trim().length) return false;
     const { error } = await supabase
       .from('job_descriptions')
-      .update({ description_text: description, updated_at: now })
+      .update({ description_text: description, ...descriptionCharsField(description), updated_at: now })
       .eq('job_id', row.id)
       .eq('description_text', row.stored);
     if (error) {
@@ -223,7 +224,7 @@ async function writeOne(supabase: SupabaseClient, row: OracleRow, description: s
   } else {
     const { error } = await supabase
       .from('job_descriptions')
-      .update({ description_text: description, updated_at: now })
+      .update({ description_text: description, ...descriptionCharsField(description), updated_at: now })
       .eq('job_id', row.id)
       .or('description_text.is.null,description_text.eq.');
     if (error) {

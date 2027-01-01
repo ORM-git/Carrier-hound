@@ -78,14 +78,17 @@ interface Run {
  * The bodyless stub serves one active row with no description, which is what makes a source a candidate with
  * nothing written - the state that exits 4. 'hang' never answers at all.
  */
-function startDb(mode: 'empty' | 'hang' | 'bodyless'): Promise<{ url: string; close: () => void }> {
+function startDb(mode: 'empty' | 'hang' | 'bodyless' | { snippetOn: string }): Promise<{ url: string; close: () => void }> {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       // 'hang' never answers: the run stays alive on its first query, which is where the signal cell needs it.
       if (mode === 'hang') return;
+      const url = decodeURIComponent(req.url || '');
+      // One board holds a snippet, every other board a row with no text. Both rows are dated, so only the text is work.
+      const snippet = typeof mode === 'object' && url.includes(`source_id=eq.${mode.snippetOn}&`);
       const rows =
-        mode === 'bodyless' && (req.url || '').includes('/jobs')
-          ? [{ id: 'j1', source_job_id: 'wb-1', title: 'Warehouse Associate', posted_at: null, scoring_inputs: null, category: null, description: null }]
+        (mode === 'bodyless' || typeof mode === 'object') && /\/jobs\?/.test(url)
+          ? [{ id: 'j1', source_job_id: typeof mode === 'object' ? `${(/source_id=eq\.workable:([^&]+)/.exec(url) || [])[1]}-wb-1` : 'wb-1', title: 'Warehouse Associate', posted_at: typeof mode === 'object' ? '2026-12-01T00:00:00Z' : null, scoring_inputs: null, category: null, description: snippet ? 'Pick.' : null }]
           : [];
       res.writeHead(200, { 'content-type': 'application/json', 'content-range': `0-${Math.max(rows.length - 1, 0)}/${rows.length}` });
       res.end(JSON.stringify(rows));
@@ -347,6 +350,25 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
       assertSummaryIsTheLastLine(result, branch.label);
     }
 
+    // Cell 6 - a row with no text comes before a better snippet (row 276). Two boards, each in turn the one that only
+    // needs a longer snippet, so the answer cannot come from where this fire's start landed in the list.
+    for (const snippetOn of ['workable:aerones', 'workable:agile-robots']) {
+      const db = await startDb({ snippetOn });
+      let result: Run;
+      try {
+        result = await run(['--source=workable', '--only=workable:aerones,workable:agile-robots', '--dry', '--minutes=105'], db.url, false, SIGNAL_GRACE_MS, 'postings');
+      } finally {
+        db.close();
+      }
+      assertObserved(result, 'snippet-last', 'the order of the boards');
+      const filled = result.stdout.split('\n').filter((l) => /\d+ attempted/.test(l));
+      assert.strictEqual(filled.length, 2, `snippet-last: both boards are read (stdout: ${result.stdout})`);
+      assert.ok(/1 missing and 0 with a snippet/.test(filled[0]), `snippet-last: the row with no text is first (${filled[0]})`);
+      assert.ok(/0 missing and 1 with a snippet/.test(filled[1]), `snippet-last: the snippet follows (${filled[1]})`);
+      const summary = JSON.parse(result.stdout.split('Done. ')[1].split('\n')[0]).workable;
+      assert.deepStrictEqual([summary.boards, summary.candidates, summary.snippets, summary.still_missing], [2, 2, 1, 0], 'snippet-last: the summary counts them apart');
+    }
+
     // The workflow edit itself: a pipe under `set -euo pipefail` must not skip the summary copy. Read from source,
     // because that is the file that ships.
     const fs = await import('fs');
@@ -361,7 +383,7 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     empty.close();
     hang.close();
   }
-  console.log('\nbackfill deadline/summary test: 4 cells, 15 checks passed');
+  console.log('\nbackfill deadline/summary test: 5 cells passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

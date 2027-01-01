@@ -13,8 +13,9 @@
  * it would starve list fetches and write nothing. This runs as a background job, one request at a time
  * per domain, and stops dead on the first 429 or block instead of retrying through it.
  *
- * It writes only rows whose stored body is missing or a stub (see scripts/adapters/descriptionFetch.ts),
- * so it is safe to re-run and safe to interrupt: every batch is committed before the next one starts.
+ * It writes only rows whose stored text is missing, or is a snippet under the 400-character floor that the posting's own
+ * page can better with longer text (row 276). It is safe to re-run and safe to interrupt: every batch is committed before
+ * the next one starts.
  *
  * Usage:
  *   npx tsx scripts/backfill-source-descriptions.ts --source=workable,breezy --dry
@@ -36,6 +37,8 @@ import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
 import { blocksTheRun } from './utils/robotsRequest';
 import { clampPostingDate } from './utils/postingDate';
 import { cleanAndTruncateDescription, DESCRIPTION_STORE_CHARS } from './utils/sanitizer';
+import { isStubDescription } from './adapters/descriptionFetch';
+import { descriptionCharsField } from '../src/lib/jobs/descriptionRead';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -93,6 +96,11 @@ const LIST_MODE = new Set(['workable', 'breezy']);
  */
 const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug', 'workable', 'breezy']);
 const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors', 'smartrecruiters', 'softgarden']);
+/**
+ * Adapters that reuse any stored text as it is, however short, so a snippet handed to them as known is never fetched.
+ * Their snippets are left out of the known map instead, which makes them look unseen.
+ */
+const REUSES_SHORT_TEXT = new Set(['smartrecruiters']);
 const ALL_SOURCES = BACKFILL_SOURCE_ORDER;
 
 const requested = (valueOf('source') || 'all')
@@ -167,9 +175,14 @@ interface StoredRow {
   source_job_id: string | null;
   /** The employer, so the employer-mention gate can fire when the late body is read for skills (26 Dec 2026). */
   company: string | null;
+  /** The longer of the two places a body can live: what decides whether this row needs work. */
   description: string | null;
   /** Whether a job_descriptions row exists at all (its text may still be empty). */
   hasDescriptionRow: boolean;
+  /** job_descriptions.description_text exactly as read, null included: a guarded write compares against this. */
+  tableText?: string | null;
+  /** jobs.description exactly as read. Readers show it before the table's text, so a snippet here hides a filled body. */
+  columnText?: string | null;
   title: string;
   /** The row's current posting date, so a fill can be counted and guarded before it is written. */
   posted_at: string | null;
@@ -181,13 +194,42 @@ interface StoredRow {
   category?: string | null;
 }
 
-/**
- * The backfill writes ONLY into a row that has no description at all. It never replaces text that is
- * already there, not even a short snippet: overwriting a good body with a worse one is the one failure
- * that would be invisible, so this is stricter than the adapter's 400-char "usable" floor.
- */
+/** No text at all, as opposed to a snippet. These rows come first: a reader sees nothing on them. */
 export function hasNoBodyAtAll(text: string | null | undefined): boolean {
   return !text || text.trim().length === 0;
+}
+
+/** Text, but under the floor: a list snippet, or a very short posting. Only the source can say which. */
+export function isSnippet(text: string | null | undefined): boolean {
+  return !hasNoBodyAtAll(text) && isStubDescription(text);
+}
+
+/**
+ * Whether the text a board returned may be written over what the row holds (row 276, decided 1 Jan 2027).
+ *
+ * Nothing stored: any text may. A snippet under the floor: only longer text. Anything at or above the floor is never
+ * replaced, whatever came back: overwriting a good body with a worse one is the one failure nobody would see. Both sides
+ * are compared trimmed, and the incoming side as it would be stored, so a cut body cannot win on characters it loses.
+ */
+export function mayWriteBody(stored: string | null | undefined, incoming: string | null | undefined): boolean {
+  if (hasNoBodyAtAll(incoming)) return false;
+  if (hasNoBodyAtAll(stored)) return true;
+  return isSnippet(stored) && storedBody(incoming as string).trim().length > (stored as string).trim().length;
+}
+
+/**
+ * Which board a fire starts at.
+ *
+ * Every fire used to start at the first board in the file and stop when its time ran out, so a source whose boards do not
+ * fit in one fire never reached the rest of them: 23 of 138 oracle boards a fire, the same 23. The start moves by the
+ * golden ratio of the list, which spreads any run of consecutive fires evenly over it and keeps doing so when the
+ * scheduler drops some of them, which it does (see the workflow's cron comment).
+ */
+export const FIRE_SLOT_MS = 3 * 60 * 60_000;
+export function firstBoardFor(nowMs: number, boardCount: number): number {
+  if (boardCount <= 1) return 0;
+  const slot = Math.floor(nowMs / FIRE_SLOT_MS);
+  return Math.floor(((slot * 0.6180339887498949) % 1) * boardCount);
 }
 
 /**
@@ -320,7 +362,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
       .range(from, from + pageSize - 1);
     if (error) throw new Error(`jobs read failed for ${sourceId}: ${error.message}`);
     const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null; first_seen_at: string | null; description: string | null; company: string | null }>;
-    for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: r.description ?? null, hasDescriptionRow: false });
+    for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: r.description ?? null, columnText: r.description ?? null, tableText: null, hasDescriptionRow: false });
     if (rows.length < pageSize) break;
     from += pageSize;
   }
@@ -337,6 +379,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
         // that only exists in the column, and vice versa.
         const tableText = d.description_text || '';
         row.description = tableText.trim().length >= (row.description || '').trim().length ? tableText : row.description;
+        row.tableText = d.description_text;
         row.hasDescriptionRow = true;
       }
     }
@@ -382,7 +425,10 @@ export interface DescriptionUpdate {
   title: string;
   description: string;
   hasDescriptionRow: boolean;
+  /** job_descriptions.description_text exactly as read. */
   storedText: string | null;
+  /** jobs.description exactly as read, when there is any. */
+  columnText?: string | null;
   /** The value already stored, so the late-body fill can skip a row that has one instead of re-deriving it. */
   scoring_inputs?: unknown;
   /** The row's category, which the derivation reads. */
@@ -392,7 +438,7 @@ export interface DescriptionUpdate {
 }
 
 export function descriptionUpdatesFor(
-  jobs: ReadonlyArray<{ source_job_id?: string | null; description?: string | null }>,
+  jobs: ReadonlyArray<{ source_job_id?: string | null; description?: string | null; descriptionFull?: string | null }>,
   stored: Map<string, StoredRow>
 ): DescriptionUpdate[] {
   const updates: DescriptionUpdate[] = [];
@@ -400,13 +446,17 @@ export function descriptionUpdatesFor(
     if (hasNoBodyAtAll(job.description)) continue;
     const row = stored.get(job.source_job_id ?? '');
     if (!row) continue; // not stored (new posting): the hourly ingest will insert it
-    if (!hasNoBodyAtAll(row.description)) continue; // already has a description: never replaced
+    if (!mayWriteBody(row.description, job.description)) continue; // already has a body, or nothing longer came back
+    // A snippet may be replaced only by text read from the posting itself. An adapter that could not reach the posting
+    // returns its list text with a null descriptionFull, and that is another snippet, whatever its length.
+    if (isSnippet(row.description) && job.descriptionFull === null) continue;
     updates.push({
       id: row.id,
       title: row.title,
       description: job.description as string,
       hasDescriptionRow: row.hasDescriptionRow,
-      storedText: row.description,
+      storedText: row.tableText ?? null,
+      columnText: row.columnText ?? null,
       // Carried, not rebuilt: the fill's guard reads this, and an undefined here made the guard a no-op in a real run.
       scoring_inputs: row.scoring_inputs,
       category: row.category,
@@ -420,6 +470,15 @@ export function descriptionUpdatesFor(
 /** What the row may hold: the same store cap every adapter applies. A body inside the cap is written unchanged. */
 function storedBody(text: string): string {
   return text.length <= DESCRIPTION_STORE_CHARS ? text : (cleanAndTruncateDescription(text) ?? '');
+}
+
+/**
+ * The text and its length, in one object so that no write can set one without the other. A fill that left the old
+ * `description_chars` behind kept the row counted as missing, and the feed went on labelling it from the old length.
+ */
+function bodyFields(text: string): { description_text: string; description_chars: number } {
+  const body = storedBody(text);
+  return { description_text: body, ...descriptionCharsField(body) };
 }
 
 export async function writeDescriptions(
@@ -443,10 +502,11 @@ export async function writeDescriptions(
       continue;
     }
     const now = new Date().toISOString();
-    const fresh = batch.filter((u) => !u.hasDescriptionRow);
-    // Only a row whose stored text is empty is fillable. A caller that hands this function a row with a real
-    // body gets nothing written: the guard is not a caller's promise, it is checked here.
-    const empty = batch.filter((u) => u.hasDescriptionRow && hasNoBodyAtAll(u.storedText));
+    // A caller that hands this function a row with a real body gets nothing written: the guard is not a caller's
+    // promise, it is checked here, against both places a body can live.
+    const writable = batch.filter((u) => mayWriteBody(u.storedText, u.description) && mayWriteBody(u.columnText, u.description));
+    const fresh = writable.filter((u) => !u.hasDescriptionRow);
+    const existing = writable.filter((u) => u.hasDescriptionRow);
     // Which rows actually took a body, by id. Skills are derived from the body, so they are written for those
     // rows and no others: a row whose description write was skipped must not carry skills its body does not
     // support.
@@ -457,7 +517,7 @@ export async function writeDescriptions(
       // a duplicate is neither replaced nor counted.
       const { data: inserted, error } = await supabase
         .from('job_descriptions')
-        .upsert(fresh.map((u) => ({ job_id: u.id, description_text: storedBody(u.description), updated_at: now })), {
+        .upsert(fresh.map((u) => ({ job_id: u.id, ...bodyFields(u.description), updated_at: now })), {
           onConflict: 'job_id',
           ignoreDuplicates: true,
         })
@@ -473,7 +533,7 @@ export async function writeDescriptions(
         for (const u of fresh) {
           const one = await supabase
             .from('job_descriptions')
-            .upsert([{ job_id: u.id, description_text: storedBody(u.description), updated_at: now }], {
+            .upsert([{ job_id: u.id, ...bodyFields(u.description), updated_at: now }], {
               onConflict: 'job_id',
               ignoreDuplicates: true,
             })
@@ -486,19 +546,30 @@ export async function writeDescriptions(
         }
       }
     }
-    for (const u of empty) {
-      // The row exists but holds nothing. The guard is a compare-and-set on the exact text this run read: null,
-      // or the whitespace that made the row a candidate. The previous form, .or('description_text.is.null,
+    for (const u of existing) {
+      // The row exists and holds nothing, or a snippet. The guard is a compare-and-set on the exact text this run read:
+      // null, the whitespace or the snippet that made the row a candidate. The previous form, .or('description_text.is.null,
       // description_text.eq.'), cannot match whitespace-only text, so a whitespace row would stay unfilled
       // forever and still be counted as written; the suite's whitespace fixture is what caught it.
       let fill = supabase
         .from('job_descriptions')
-        .update({ description_text: storedBody(u.description), updated_at: now })
+        .update({ ...bodyFields(u.description), updated_at: now })
         .eq('job_id', u.id);
       fill = u.storedText === null ? fill.is('description_text', null) : fill.eq('description_text', u.storedText);
       const { data: filled, error } = await fill.select('job_id');
       if (error) console.error(`   job_descriptions fill failed for ${u.id}: ${error.message}`);
       else for (const row of (filled as Array<{ job_id: string }> | null) ?? []) wrote.add(row.job_id);
+    }
+    for (const u of batch) {
+      // Readers take jobs.description before the table's text, so a snippet left there would go on hiding the body that
+      // just landed. Same guard: only while the column still holds exactly what this run read.
+      if (!wrote.has(u.id) || !isSnippet(u.columnText)) continue;
+      const { error } = await supabase
+        .from('jobs')
+        .update({ description: storedBody(u.description) })
+        .eq('id', u.id)
+        .eq('description', u.columnText as string);
+      if (error) console.error(`   jobs.description fill failed for ${u.id}: ${error.message}`);
     }
     // Skills are derived from the body at write time in the ingest; keep the same rule here, for the rows that
     // actually took a body.
@@ -539,7 +610,10 @@ type SourceSummary = {
    *  this is counted separately from a board that came back with nothing. */
   fetch_failed: number;
   fetched: number;
+  /** Rows needing a body: no text at all, plus the snippets counted on their own below. */
   candidates: number;
+  /** The candidates that hold a snippet under the floor. */
+  snippets: number;
   attempted: number;
   written: number;
   still_missing: number;
@@ -564,7 +638,7 @@ type SourceSummary = {
 function summaryLine(type: string, stats: SourceSummary): string {
   return (
     `--- ${type}: ${stats.boards} of ${stats.boards_total} boards visited, ${stats.fetched} postings fetched, ` +
-    `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
+    `${stats.candidates - stats.snippets} rows with no body found, ${stats.snippets} with a snippet, ${stats.attempted} had a body to write, ` +
     `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
     `${stats.empty_at_source} came back with no body at the source` +
     (stats.fetch_failed ? `, ${stats.fetch_failed} board fetches failed` : '') +
@@ -636,13 +710,16 @@ async function main() {
     }
     const only = valueOf('only');
     const onlySet = only ? new Set(only.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;
-    const boards = loadSources(type).filter((s) => !onlySet || onlySet.has(buildSourceId(type, s.target)));
+    const listed = loadSources(type).filter((s) => !onlySet || onlySet.has(buildSourceId(type, s.target)));
+    const first = firstBoardFor(startedAt, listed.length);
+    const boards = [...listed.slice(first), ...listed.slice(0, first)];
     const stats = (summary[type] = {
       boards: 0,
       boards_total: 0,
       fetch_failed: 0,
       fetched: 0,
       candidates: 0,
+      snippets: 0,
       attempted: 0,
       written: 0,
       still_missing: 0,
@@ -654,9 +731,12 @@ async function main() {
       refused_no_body: 0,
       boards_refused: 0,
     });
-    console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
+    console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}, starting at board ${first + 1}`);
     stats.boards_total = boards.length;
 
+    // A board whose only need is a better snippet waits until every other board has had its turn: a row with no text at
+    // all comes first. Some snippets are the whole posting, so those boards keep asking, with what is left of the fire.
+    const waiting = new Set<SourceConfig>();
     for (const source of boards) {
       if (blocked) break;
       if (MAX_BOARDS && stats.boards >= MAX_BOARDS) break;
@@ -690,21 +770,30 @@ async function main() {
       // but rows stored before that field was read (11 Dec 2026) are still null and an unchanged row is never
       // rewritten, so those boards have no bodyless rows left and would otherwise be skipped forever.
       const undated = POSTED_AT_FILL.has(type) ? [...stored.values()].filter((r) => !r.posted_at).length : 0;
-      stats.candidates += missing;
+      const snippets = [...stored.values()].filter((r) => isSnippet(r.description)).length;
+      if (missing === 0 && undated === 0 && snippets === 0) continue; // nothing to do on this board, so do not even fetch it
+      if (missing === 0 && undated === 0 && !waiting.has(source)) {
+        waiting.add(source);
+        boards.push(source); // back of the line; this loop reaches it again
+        continue;
+      }
+      const needed = missing + snippets;
+      stats.candidates += needed;
+      stats.snippets += snippets;
       stats.posted_at_fillable += undated;
-      if (missing === 0 && undated === 0) continue; // nothing to do on this board, so do not even fetch it
 
       stats.boards++;
-      // The adapter skips a posting it already has a real body for, and treats a stored row without one
-      // as backlog it must not fetch. So the map carries ONLY rows with a usable body: every row that
-      // still needs a body looks unseen and therefore lands inside the per-board detail budget, in list
-      // order. Passing every stored row (stubs included) would spend the budget on rows that are already
-      // complete and write nothing - the bug QA caught on #1986.
+      // The adapter skips a posting it already has a real body for. A row with no text is left out of the map, so it
+      // looks unseen and is fetched first; a row with a snippet is in it, so the adapter fetches it after those
+      // (detailPriority) and never spends the budget on rows that are already complete - the bug QA caught on #1986.
       const knownForAdapter = new Map<string, any>();
       for (const [key, row] of stored) {
         if (hasNoBodyAtAll(row.description)) continue;
+        if (REUSES_SHORT_TEXT.has(type) && isSnippet(row.description)) continue;
         knownForAdapter.set(key, {
           description: row.description,
+          // careerplug fetches a known row again when this is missing, ahead of the rows with no body.
+          posted_at: row.posted_at,
           salary_min: null,
           salary_max: null,
           currency: null,
@@ -729,12 +818,12 @@ async function main() {
           // Leaving the 403 set stopped the whole source after one board - 494 rippling boards never visited, and
           // rippling's 1,815 body-less rows could not drain at any cadence. A per-board outcome may end the board,
           // never the source.
-          stats.refused_no_body += missing;
+          stats.refused_no_body += needed;
           stats.still_missing += missing;
           stats.boards_refused++;
           blocked = blockAfterBoard(blocked, 'refused');
           console.log(
-            `   ${source.id}: refused, ${refusal.message}; ${missing} rows needed a body, nothing written, not a failure`
+            `   ${source.id}: refused, ${refusal.message}; ${needed} rows needed a body, nothing written, not a failure`
           );
           continue;
         }
@@ -750,7 +839,7 @@ async function main() {
 
       const updates = descriptionUpdatesFor(jobs, stored);
       stats.attempted += updates.length;
-      stats.still_missing += missing - updates.length;
+      stats.still_missing += missing - updates.filter((u) => hasNoBodyAtAll(u.storedText) && hasNoBodyAtAll(u.columnText)).length;
 
       // A source whose posting date only exists on the detail endpoint gets it in the same pass, from the
       // same response: no extra request. Fill-only - a row that already has a date is counted, never changed.
@@ -774,7 +863,7 @@ async function main() {
         const written = await writeDescriptions(supabase, updates);
         stats.written += written;
         console.log(
-          `   ${source.id}: ${updates.length} attempted, ${written} ${isDryRun ? 'would be written' : 'written'} (${missing} missing before)`
+          `   ${source.id}: ${updates.length} attempted, ${written} ${isDryRun ? 'would be written' : 'written'} (${missing} missing and ${snippets} with a snippet before)`
         );
       }
       stats.posted_at_fetched += postedFills.length;
@@ -896,7 +985,7 @@ async function main() {
     // an ingest run that expires rows and prints success: silence must not read as done.
     // The number has to exist on the fire where things went wrong, which is exactly the fire where it used to go
     // missing: emit the summary before leaving, the same way the deadline and signal paths do.
-    emitSummary(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`, false);
+    emitSummary(`\nNOT OK: these sources had rows that needed a body and wrote none: ${emptyRuns.join(', ')}`, false);
     process.exit(code);
   }
 
