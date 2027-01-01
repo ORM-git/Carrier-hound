@@ -545,9 +545,18 @@ export function estimateVisitCostSeconds(source: { type: string }): number {
 export const DEFERRALS_BEFORE_UNCONDITIONAL = 2;
 
 /**
- * How many deferred ids one visit records. The queue is the next visit's carry-over, so it has to be written down; the
- * bound keeps a pathological visit from doubling the size of its own row. Ids past the bound simply lose their wait
- * count and re-enter the queue at zero, which costs them a rotation and nothing else.
+ * The level at which a visit is reported as over-deferring (1 Jan 2027).
+ *
+ * This used to TRUNCATE: ids past it lost their wait count and re-entered the queue at zero. That was a data loss, not
+ * a bound. The queue is written oldest-wait-first, so the ids that fell past it were always the newest deferred - and on
+ * a shard that defers more than this on every visit, the same sources were dropped every time and could never reach
+ * DEFERRALS_BEFORE_UNCONDITIONAL, the one rule that makes a backlog drain. It starved exactly the sources on the
+ * busiest shards.
+ *
+ * Every deferred id and its count is now recorded. The count is a small integer per source, so the row grows with the
+ * deferred set instead: about 40 bytes an id, a few hundred KB on a bad visit against a ~1,716-source slice. The
+ * number below is kept as the point where a visit says out loud that it deferred unusually much, and nothing truncates
+ * on it. The ceiling that does fail loudly is the slice size itself (see promoteNeverVisited).
  */
 export const DEFERRED_QUEUE_LIMIT = 1_500;
 
@@ -594,11 +603,21 @@ export function promoteNeverVisited<T extends { id: string; type: string }>(
     const unconditional = waited >= DEFERRALS_BEFORE_UNCONDITIONAL;
     if (!unconditional && promoted.length > 0 && seconds + cost > budgetSeconds) {
       deferred.push(source);
-      if (queue.length < DEFERRED_QUEUE_LIMIT) queue.push({ id: source.id, deferred: waited + 1 });
+      // Every deferred source keeps its count (1 Jan 2027). Truncating here was the starvation: see
+      // DEFERRED_QUEUE_LIMIT.
+      queue.push({ id: source.id, deferred: waited + 1 });
       continue;
     }
     seconds += cost;
     promoted.push(source);
+  }
+  // Loud, not silent. One entry per deferred source, so the queue cannot outgrow the slice unless a source was
+  // deferred twice - a bug, and one a bound would hide rather than fix. Throwing fails the visit with a message
+  // instead of writing a queue that cannot be true.
+  if (queue.length > slice.length) {
+    throw new Error(
+      `[Visit Order] deferred queue holds ${queue.length} entries for a slice of ${slice.length}: a source was deferred more than once. Refusing to write a queue that cannot be true.`
+    );
   }
   return { promoted, deferred, seconds, queue };
 }
@@ -5064,6 +5083,11 @@ async function main() {
     console.log(
       `[Visit Order] ON: ${neverAttempted} of ${sliceIds.length} sources in shard ${SHARD_INDEX} have not been attempted in the last ${runHistory.length} runs (${carryOver.size} carried over from the last visit; ${forced} of the promotions below are past their second deferral and went regardless of the budget). ${promotion.promoted.length} go first for an estimated ${promotion.seconds} s of detail and list work (${NEVER_VISITED_BUDGET_SECONDS} s budget), ${promotion.deferred.length} defer to a later rotation; then the rest longest-wait-first (oldest attempt in this slice: ${oldest ?? 'none'}).`
     );
+    if (promotion.queue.length > DEFERRED_QUEUE_LIMIT) {
+      console.warn(
+        `[Visit Order] this visit deferred ${promotion.queue.length} sources, past the ${DEFERRED_QUEUE_LIMIT} that used to be a truncation point: every count is recorded, so no source restarts its wait.`
+      );
+    }
     if (promotion.deferred.length > 0) {
       const rotations = Math.ceil(neverAttempted / Math.max(1, promotion.promoted.length));
       console.log(
