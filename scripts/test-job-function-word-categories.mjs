@@ -168,13 +168,17 @@ const RULE_CASES = [
   // that a quality ENGINEERING director stays Software.
   ["director of sales", "Human Resource/Administrative/Legal", "Sales", null, "fix:seniority-domain"],
   ["director of strategy", "Human Resource/Administrative/Legal", "Consulting", null, "fix:seniority-domain"],
-  ["director of operations", "Human Resource/Administrative/Legal", null, null, "fix:seniority-no-function-word"],
+  ["director of operations", "Human Resource/Administrative/Legal", "Human Resource/Administrative/Legal", null, "names-nothing:seniority"],
+  // design and creative are not Product, which is where the domain rule sent them until 1 Jan 2027
+  ["creative director", "Human Resource/Administrative/Legal", "Creative & Design", null, "fix:seniority-domain"],
+  ["design director", "Human Resource/Administrative/Legal", "Creative & Design", null, "fix:seniority-domain"],
+  ["product director", "Human Resource/Administrative/Legal", "Product", null, "fix:seniority-domain"],
   ["technical director fire protection", "Human Resource/Administrative/Legal", "Real Estate/Architecture", "Construction", "fix:seniority-domain"],
   ["director of mechanical engineering", "Human Resource/Administrative/Legal", "Production/Manufacturing", null, "fix:seniority-domain"],
   ["electrical director", "Human Resource/Administrative/Legal", "Electrical Engineering", null, "fix:seniority-domain"],
   ["hr director", "Human Resource/Administrative/Legal", "Human Resource/Administrative/Legal", null, "unchanged"],
-  // the old software default
-  ["senior engineer", "Software/Internet/AI", null, null, "fix:bare-engineer"],
+  // a bare engineer names nothing: it is counted, and it stays where it is (row 367)
+  ["senior engineer", "Software/Internet/AI", "Software/Internet/AI", null, "names-nothing:engineer"],
   ["software engineer", "Software/Internet/AI", "Software/Internet/AI", null, "unchanged"],
   ["senior software engineers", "Software/Internet/AI", "Software/Internet/AI", null, "unchanged"],
   // coverage, only where nothing is there to correct

@@ -140,6 +140,39 @@ describe("the repair", () => {
     expect((await run(client, { apply: true, log })).written, "a second run").toBe(0);
   });
 
+  // Row 367: a director filed under HR, a technology architect filed under buildings, and titles that name nothing.
+  const HR = "Human Resource/Administrative/Legal";
+  const BUILDINGS = "Real Estate/Architecture";
+  it("moves the titles that name one function, and never empties a category", async () => {
+    await pg.exec(`truncate jobs; truncate job_function_title_map;
+      insert into job_function_title_map values ('director of sales', '${HR}', 'Human Resource', 'pill:hr-director'), ('managing director', '${HR}', 'Human Resource', 'pill:hr-director'),
+        ('cloud architect', '${BUILDINGS}', 'Architecture', 'family:arch'), ('chief engineer', '${SOFTWARE}', null, 'word');
+      insert into jobs values
+        ('a', 'Director of Sales', true, 'active', '${HR}', 'Human Resource', 'rules'),
+        ('b', 'Managing Director', true, 'active', '${HR}', 'Human Resource', 'rules'),
+        ('c', 'Cloud Architect', true, 'active', '${BUILDINGS}', 'Architecture', 'rules'),
+        ('d', 'Chief Engineer', true, 'active', '${SOFTWARE}', null, 'rules'),
+        ('e', 'Architect', true, 'active', '${BUILDINGS}', 'Architecture', 'rules'),
+        ('f', 'Director of Sales', true, 'active', 'Sales', 'Sales Management', 'rules'),
+        ('g', 'Director of Sales', true, 'active', null, null, null),
+        ('h', 'Director of Product Marketing', true, 'active', '${HR}', 'Human Resource', 'rules');`);
+    const before = await state();
+    const dry = await run(client);
+    expect(dry.rules).toMatchObject({ "shape:director": { titles: 1, jobs: 1 }, "shape:technology-architect": { titles: 1, jobs: 1 } });
+    expect(Object.fromEntries(Object.entries(dry["names no function"]).map(([shape, { jobs }]) => [shape, jobs]))).toEqual({ director: 1, engineer: 1, architect: 1 });
+    expect(await state()).toEqual(before);
+
+    const was = await placed();
+    expect((await run(client, { apply: true, log })).written).toBe(2);
+    expect(await placed()).toEqual({ ...was, a: ["Sales", "Sales Management"], c: [SOFTWARE, null] });
+    const after = await state();
+    expect(after.map["director of sales"], "the next one is placed right at the insert").toEqual(["Sales", "Sales Management", "shape:director"]);
+    expect(after.map["managing director"]).toEqual(before.map["managing director"]);
+    expect(after.jobs.a.at(-1)).toMatch(/\+shape$/);
+    expect((await undo(client, log)).written).toBe(2);
+    expect(await state()).toEqual(before);
+  });
+
   it("stops at the limit, continues in a second run, and puts every value back", async () => {
     const before = await state();
     expect((await run(client, { apply: true, log, limit: 1 })).written).toBe(1);

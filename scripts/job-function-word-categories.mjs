@@ -222,7 +222,7 @@ export function resolveDirectorWord(titleKey) {
 // with it, and is covered by scripts/test-job-function-word-categories.mjs.
 // ============================================================================
 
-export const JOB_FUNCTION_RULES_VERSION = "job-function-rules-2026-12-27.v1";
+export const JOB_FUNCTION_RULES_VERSION = "job-function-rules-2027-01-01.v1";
 
 const SOFTWARE = "Software/Internet/AI";
 const HR_ADMIN_LEGAL = "Human Resource/Administrative/Legal";
@@ -232,7 +232,7 @@ const CREATIVE = "Creative & Design";
 
 /** Words that mean "this is a software title" when they appear anywhere in a title. */
 export const SOFTWARE_WORDS =
-  /(software|developer|developers|programmer|devops|site reliability|\bsre\b|back.?end|front.?end|full.?stack|machine learning|\bml\b|\bai\b|data engineer|data scien|data analyst|database|\ysql\b|cloud|platform engineer|\bapi\b|python|java|golang|react|android|\bios\b|web developer|web engineer|\bqa\b|test engineer|test automation|security engineer|cyber|network engineer|systems engineer|sysadmin|system administrator|it support|help ?desk|technical support|software architect|solutions architect|cloud architect)/;
+  /(software|developer|developers|programmer|devops|site reliability|\bsre\b|back.?end|front.?end|full.?stack|machine learning|\bml\b|\bai\b|data engineer|data scien|data analyst|database|\bsql\b|cloud|platform engineer|\bapi\b|python|java|golang|react|android|\bios\b|web developer|web engineer|\bqa\b|test engineer|test automation|security engineer|cyber|network engineer|systems engineer|sysadmin|system administrator|it support|help ?desk|technical support|software architect|solutions architect|cloud architect)/;
 
 /**
  * The technical vocabulary the word table did not know. Measured on 1,496 titles that a null pass had taken to no
@@ -443,7 +443,10 @@ export const SENIORITY_DOMAIN_RULES = [
   { when: /(building|facilit|property|plant|maintenance)/, to: PRODUCTION, section: null },
   { when: /(engineer|engineering|technical|technology|software|cloud|security|architect|data science|\bit\b|information technology)/, to: SOFTWARE, section: null }, // 88
   { when: /\bquality\b/, to: PRODUCTION, section: null },                                                                          // part of 180
-  { when: /(product management|product|design|creative)/, to: "Product", section: null },                                            // 77
+  { when: /product/, to: "Product", section: null },                                                                               // part of 77
+  // "Creative Director" and "Design Director" were sent to Product with the line above until 1 Jan 2027. The word table in
+  // this file has always called both Creative & Design.
+  { when: /(design|creative)/, to: CREATIVE, section: null },                                                                       // part of 77
   { when: /(accounting|\btax\b|\baudit\b|controllership|controller)/, to: "Accounting", section: null },                            // part of 49
   { when: /(finance|financial|fp&a|treasur)/, to: "Finance", section: null },                                                        // part of 49
   { when: /(legal|counsel|compliance|contract|\brisk\b)/, to: "Legal Services", section: null },                                    // 25
@@ -552,6 +555,10 @@ export const BARE_ENGINEER = /^(sr\.? |senior |staff |principal |lead |jr\.? |ju
 /**
  * Decide a title's category from its own words.
  *
+ * It never answers a blank for a job that has a category (1 Jan 2027, row 367). A title that names no
+ * function is a gap in what we can read, so it is reported and the job stays where it is: a job with no category is in no
+ * filter at all. The two rules that used to blank a job are now called `names-nothing:` and hand back the category it has.
+ *
  * @param {string} titleKey  lower(btrim(title))
  * @param {string|null} current  the category the row carries now, or null when it has none
  * @returns {{category: string|null, section: string|null, rule: string}} rule is the id that fired, or "unchanged"
@@ -585,12 +592,12 @@ export function decideJobFunction(titleKey, current = null) {
     }
     const word = firstFunctionWord(tk);
     if (word && word.category) return { category: word.category, section: null, rule: "fix:seniority-function-word" };
-    return { category: null, section: null, rule: "fix:seniority-no-function-word" };
+    return { category: current, section: null, rule: "names-nothing:seniority" };
   }
 
   // 3. the old software default: a bare engineer is not software, and an old category is a hint, not a decision
   if (current === SOFTWARE && BARE_ENGINEER.test(tk) && !/software/.test(tk)) {
-    return { category: null, section: null, rule: "fix:bare-engineer" };
+    return { category: current, section: null, rule: "names-nothing:engineer" };
   }
 
   // 4. coverage, only where there is nothing to correct
