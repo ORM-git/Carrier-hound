@@ -1194,7 +1194,8 @@ async function getHandler(
 
     // A signed-out request that names no place runs under the feed's own default country, as the page does (owner,
     // 19 Dec). It is a scope, never an answer: it stays out of `answers`, so the page is not personalized and no score
-    // or eligibility report claims it. "" for every signed-in reader.
+    // claims it. The eligibility report does name it, because it is the rule that dropped the rows counted there. "" for
+    // every signed-in reader.
     const guestCountry = isSignedIn ? "" : guestFeedCountry(searchParams);
 
     // An explicit clear ("all"/"any", what the filter bar sends when a saved chip is removed) beats the saved
@@ -3685,8 +3686,8 @@ async function getHandler(
       ineligible: eligibility.filteredOut,
       poolSize: poolRowCount,
     });
-    // The guest default is not the visitor's eligibility, so it is not reported as theirs.
-    const appliedEligibility = guestCountry ? null : eligibility.appliedEligibility && poolShortBy > 0
+    // The guest default is reported like a country the request names: the same rule ran, and it cost the same places.
+    const appliedEligibility = eligibility.appliedEligibility && poolShortBy > 0
       ? { ...eligibility.appliedEligibility, poolShortBy }
       : eligibility.appliedEligibility;
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
