@@ -166,7 +166,7 @@ describe("posthog facade", () => {
     const ph = await freshFacade();
     ph.phIdentify("u-signed-in");
     expect(posthogMock.identify).not.toHaveBeenCalled();
-    if (idle) idle();
+    idle!();
     await new Promise((r) => setTimeout(r, 0));
     expect(posthogMock.identify).toHaveBeenCalledWith("u-signed-in");
   });
