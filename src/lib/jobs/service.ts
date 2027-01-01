@@ -369,7 +369,8 @@ export interface GetJobsResult {
   invalidCategory?: string;
   /** Set with error "forbidden": which existing surface the rejection belongs on. */
   forbiddenSurface?: ForbiddenSurface;
-  appliedEligibility?: { countries: string[]; filteredOut: number } | null;
+  /** `poolShortBy`: places the ranked pool lost to ineligible rows, so some eligible jobs were not ranked with it. */
+  appliedEligibility?: { countries: string[]; filteredOut: number; poolShortBy?: number } | null;
   /** A floor is applied and this page came up short: the page offers "show jobs below my floor". */
   belowFloorAvailable?: boolean;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's

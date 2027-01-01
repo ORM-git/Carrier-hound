@@ -32,3 +32,21 @@ export function mergePoolArms<T extends { id: string; posted_at?: string | null 
   });
   return merged.slice(0, Math.max(0, limit));
 }
+
+/**
+ * How many places in the pool went to ineligible rows, with eligible rows possibly left unread below the window.
+ *
+ * The read stops at `readLimit` raw rows and the JS eligibility rule runs after it. A read that came back shorter than
+ * its limit saw every match, so nothing was pushed out. A full one may have left eligible rows unread: the pool is short
+ * by what it lacks of `poolSize`, and no more of that is charged to eligibility than the rows that rule dropped.
+ */
+export function poolPlacesLost(args: {
+  rowsRead: number;
+  readLimit: number;
+  kept: number;
+  ineligible: number;
+  poolSize: number;
+}): number {
+  if (args.rowsRead < args.readLimit) return 0;
+  return Math.max(0, Math.min(args.ineligible, args.poolSize - args.kept));
+}
