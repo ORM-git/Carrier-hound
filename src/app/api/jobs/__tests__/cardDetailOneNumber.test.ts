@@ -110,7 +110,9 @@ function seed() {
       companies: { name: "Testco", logo_url: null, domain: "testco.example", canonical_domain: "www.testco.example", category: null },
     }],
     jobs_public: [],
-    job_descriptions: [{ job_id: ID, description_text: BODY }],
+    // With the measured length, as the table has carried since 27 Dec. Without it the feed fell back to reading the text
+    // and every cell here passed while the live card was scored on nothing (rows 345 and 629, 1 Jan 2027).
+    job_descriptions: [{ job_id: ID, description_text: BODY, description_chars: BODY.length }],
     // The two acceptance rows. Same shape as ID: description column empty, body in job_descriptions.
     // ...filled in below, after the base row exists.
     subscriptions: [{ user_id: "pro-1", status: "active", plan_id: "monthly", current_period_end: new Date(NOW + 864e6).toISOString(), grace_period_end: null, created_at: iso(24) }],
@@ -127,7 +129,7 @@ function seed() {
     [LIVE_BLACKDUCK, "Software Engineer - SDET 3", BODY_BLACKDUCK, "mid", 72],
   ] as const) {
     db.tables.jobs.push({ ...db.tables.jobs[0], id, title, seniority, posted_at: iso(hours), created_at: iso(hours), first_seen_at: iso(hours), discovered_at: iso(hours), last_seen_at: iso(0) });
-    db.tables.job_descriptions.push({ job_id: id, description_text: body });
+    db.tables.job_descriptions.push({ job_id: id, description_text: body, description_chars: body.length });
   }
 }
 
@@ -248,6 +250,51 @@ describe("one input rule: every surface that prints a number scores the row thro
     expect(row.description).toBe("");
     expect(scored.description).toBe(BODY);
     expect(scoreInputRow({ id: ID, description: "own text" }, undefined).description).toBe("own text");
+  });
+});
+
+/**
+ * Rows 345 and 629 (1 Jan 2027). Row 629 is one job reading 35 on the card and 57 in the detail, in one session. The live
+ * job is not in the repo, so this is a made-up one that gives the same pair of numbers for the same reason: the column is
+ * empty, the body is in job_descriptions with its length measured, and only the detail read the body.
+ */
+describe("rows 345 and 629: a job whose text is only in job_descriptions is scored on it, on the card too", () => {
+  const CASE = "35575757-3557-4557-8557-355735573557";
+  const CASE_BODY =
+    "We are looking for someone to join the team and work on internal tools with TypeScript, Node.js, Playwright, " +
+    "PostgreSQL. Requirements: 10+ years of experience in a similar role.";
+  const addCase = (body: string | null) => {
+    db.tables.jobs.push({ ...db.tables.jobs[0], id: CASE, title: "Engineering Manager", role_category: "management", posted_at: iso(2), created_at: iso(2), first_seen_at: iso(2), discovered_at: iso(2) });
+    if (body !== null) db.tables.job_descriptions.push({ job_id: CASE, description_text: body, description_chars: body.length });
+  };
+
+  it.each([["Free", "tok-free", freeDetailOf], ["Pro", "tok-pro", proDetailOf]] as const)("%s: 57 on the card and 57 in the detail, not 35 and 57", async (_plan, token, detailOf) => {
+    addCase(CASE_BODY);
+    const c = await cardOf(token, CASE);
+    const d = await detailOf(token, CASE);
+    expect(d.job?.matchScore, "the detail").toBe(57);
+    expect(c.job?.matchScore, "the card").toBe(57);
+    expect(c.job?.scoreRevision, "made from the same inputs").toBe(d.job?.scoreRevision);
+  });
+
+  // The limit of this fix, pinned so nobody reads the cell above as more than it is: with no text in either place the
+  // two surfaces agree, and they agree on a number made without any.
+  it.each([["Free", "tok-free", freeDetailOf], ["Pro", "tok-pro", proDetailOf]] as const)("%s: with no text in either place, both still print 35", async (_plan, token, detailOf) => {
+    addCase(null);
+    const c = await cardOf(token, CASE);
+    const d = await detailOf(token, CASE);
+    expect([c.job?.matchScore, d.job?.matchScore]).toEqual([35, 35]);
+    expect(c.job?.descriptionState, "the card says there is no text").toBe("empty");
+  });
+
+  it("the text that scored the card does not travel on it, masked or open", async () => {
+    addCase(CASE_BODY);
+    const { GET } = await import("@/app/api/jobs/recommended/route");
+    for (const token of ["tok-free", "tok-pro"]) {
+      const text = await (await GET(req("/api/jobs/recommended?pageSize=10", token))).text();
+      expect(text, token).toContain(CASE);
+      expect(text, token).not.toContain("work on internal tools");
+    }
   });
 });
 

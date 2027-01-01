@@ -11,6 +11,15 @@ Re-record after changing any filter the test drives:
 3. `POSTGREST_URL=http://127.0.0.1:54330 RECORD=1 npx vitest run src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts`
 4. Run it again without `RECORD` (live) and without `POSTGREST_URL` (replay): both must pass.
 
+## Two exchanges restored from an earlier recording (the signed-in feed reads the text again, 1 Jan 2027)
+
+Rows 345 and 629: a signed-in page reads `job_id,description_text` where it read `job_id,description_chars`, so the two
+service-role exchanges on `job_descriptions` became stale. They were **not** re-recorded. Both requests, byte for byte, and
+both answers are the ones in `recorded.json` at `39eebde34` (27 Dec), from the last recording in which the route asked for
+the text. `schema.sql` has gained a column, a table and grants since then, and no `job_descriptions` row, so the recorded
+answer (`[]`) is still what the server would give. The anonymous read did not change. To replace this with a fresh recording, run
+`.github/workflows/postgrest-fixture-record.yml` on the branch.
+
 ## Provenance of the current recording (the Free reads ask for the years pair, 25 Dec)
 
 Re-recorded because #3607 adds `experience_years_min`/`experience_years_max` to the selects a Free reader's rows come

@@ -5684,6 +5684,27 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       return { full, leanBody, timing: lean.headers.get("Server-Timing") || "" };
     };
 
+    // Row 345 (1 Jan 2027): "by re-reading a column that is empty for most of them". The body is in job_descriptions, so a
+    // row with no stored inputs and an empty column is asked for there, and is then ranked as if the column had held it.
+    it("flag on, column empty: the text comes from job_descriptions, and the answer is the one a filled column gives", async () => {
+      const { leanBody: filled } = await leanVsFull(null);
+      const moved = new Set(state.tables.jobs.filter((_j: any, i: number) => i % 3 === 0).map((j: any) => String(j.id)));
+      state.tables.job_descriptions = state.tables.jobs.filter((j: any) => moved.has(String(j.id))).map((j: any) => ({ job_id: j.id, description_text: j.description, description_chars: j.description.length }));
+      state.tables.jobs = state.tables.jobs.map((j: any) => (moved.has(String(j.id)) ? { ...j, description: "" } : j));
+
+      process.env.RECOMMENDED_LEAN_SCORING_INPUTS = "1";
+      state.descRequestIds = [];
+      const body = await (await recommendedRoute(req(url, "tok-free-with-answers"))).json();
+      delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+
+      expect(body.jobs.map((j: any) => [j.id, j.matchScore])).toEqual(filled.jobs.map((j: any) => [j.id, j.matchScore]));
+      // The last request is the page's own. The ones before it are the pool's, and they ask only for the empty rows.
+      const poolAsks = state.descRequestIds.slice(0, -1);
+      expect(poolAsks.length).toBeGreaterThan(0);
+      expect(poolAsks.every((ids) => ids.length <= 100)).toBe(true);
+      expect(poolAsks.flat().filter((id) => !moved.has(id)), "a row with its own text is not asked for again").toEqual([]);
+    });
+
     it("flag on, text read succeeds: same ids, same scores, same order as the flag-off answer", async () => {
       const { full, leanBody } = await leanVsFull(null);
       expect(leanBody.jobs.map((j: any) => [j.id, j.matchScore])).toEqual(full.jobs.map((j: any) => [j.id, j.matchScore]));
@@ -8655,10 +8676,10 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     const reads = state.descReads;
     expect(reads.length, "one read for the page, not one per row").toBe(1);
     expect(reads[0].ids, "the ids are the page's own").toContain(target.id);
-    // The page no longer reads the body: it reads the length, and the body is deferred to the click. Asserted in both
-    // directions, so this cannot pass on a read that fetched both columns.
-    expect(reads[0].cols).toContain("description_chars");
-    expect(reads[0].cols).not.toContain("description_text");
+    // A signed-in page prints a score, so it reads the text the score is made from (rows 345 and 629, 1 Jan 2027). From
+    // 27 Dec to this change it read only the length, and this cell asserted that.
+    expect(reads[0].cols).toContain("description_text");
+    expect(reads[0].cols).not.toContain("description_chars");
     // Main, 23 Dec 2026, after the first deploy: the read was issued for the POOL (up to 500 ids), never finished
     // inside its cap, and cost every Pro reader 1.1-1.3s for nothing. The page is what needs the text, so the page is
     // what the read asks for. The exact set, not a size: a pool-wide read passes any "at most a page" bound on a small
@@ -8667,6 +8688,20 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     expect(servedIds.length).toBeGreaterThan(0);
     expect(state.descRequestIds.length, "one request for the page").toBe(1);
     expect([...state.descRequestIds[0]].sort(), "exactly the page's ids, never the pool's").toEqual(servedIds);
+  });
+
+  it("a guest's page prints no score, so it still reads the length and no text", async () => {
+    const body = "The posting body that lives only in job_descriptions.";
+    state.tables.jobs = state.tables.jobs.map((j: any) => ({ ...j, description: "" }));
+    state.tables.jobs_public = state.tables.jobs;
+    state.tables.job_descriptions = state.tables.jobs.map((j: any) => ({ job_id: j.id, description_text: body, description_chars: body.length }));
+
+    const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5&country=US"));
+    const payload = await res.json();
+    expect(res.status, JSON.stringify(payload)).toBe(200);
+    expect(payload.jobs.length).toBeGreaterThan(0);
+    expect(payload.jobs.every((j: any) => j.matchScore == null), "no score on a guest's page").toBe(true);
+    expect(state.descReads.map((r) => r.cols)).toEqual(["job_id, description_chars"]);
   });
 
   it("keeps the column as the fallback, so a row that has its own text is untouched", async () => {
