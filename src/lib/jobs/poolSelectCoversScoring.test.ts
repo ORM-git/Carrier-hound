@@ -148,12 +148,19 @@ describe("the recommended pool's select list", () => {
     // Not a pool column: the card's `directSource` falls back to true when the row has no `verified`, which is what
     // every card has shipped. Selecting it would change the payload, so it stays out and the read stays a default.
     const deliberatelyNotSelected = new Set(["verified"]);
+    // Not columns at all: the route builds these three onto the row from `scoring_inputs`, and the revision reads them
+    // there (row 344). The cell below proves the column they come from is selected.
+    const builtFromScoringInputs = new Set(["lean", "evidencedSkills", "requiredYearsMin"]);
 
     const missing = scoringReads().filter(
-      (field) => !selected.has(field) && !deliberatelyNotSelected.has(field)
+      (field) => !selected.has(field) && !deliberatelyNotSelected.has(field) && !builtFromScoringInputs.has(field)
     );
 
     expect(missing).toEqual([]);
+  });
+
+  it("selects scoring_inputs wherever the stored-inputs read is on, so the fields built from it have a source", () => {
+    expect(columnsOf(variants.freeResumeLean)).toContain("scoring_inputs");
   });
 
   it("carries the years pair on the NO-service-key read, which is the Free feed's own select", () => {

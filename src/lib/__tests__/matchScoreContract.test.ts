@@ -2,7 +2,8 @@ import { readFileSync } from "fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MATCH_SCORE_VERSION, computeFitDiagnostics, displayMatchScore, displaySumScore, scoreInputRevision, toFitInput } from "@/lib/matcher/scoring";
 import { candidateProfileVersion, matchScoreSnapshot, recallMatchScore, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
-import { withFeedScore } from "@/lib/jobs/recommendations";
+import { withFeedScore, type OnboardingAnswers } from "@/lib/jobs/recommendations";
+import { sharedDisplayScore } from "@/lib/jobs/displayScore";
 import type { CandidateProfile } from "@/lib/resume/types";
 
 const NOW = Date.parse("2026-11-25T00:00:00Z"); // fixed reference instant for revisions
@@ -77,6 +78,32 @@ describe("scoreInputRevision covers every scoring input", () => {
     ["posted date", { posted_at: "2026-11-23T00:00:00Z" }],
   ])("a changed %s gives a new revision", (_label, change) => {
     expect(scoreInputRevision({ ...row, ...change }, true, NOW)).not.toBe(scoreInputRevision(row, true, NOW));
+  });
+
+  /**
+   * Row 344 (1 Jan 2027): the stored inputs. A backfill rewrites them with no deploy, and each pair below is one job before
+   * and after such a write. The printed number moves, so the revision has to move with it, or a surface that holds the
+   * old number has no reason to drop it.
+   */
+  const reader = {
+    roles: ["Backend Engineer"],
+    resumeProfile: { skills: ["Python", "SQL", "Docker"], jobTitles: ["Senior Backend Engineer"], yearsOfExperience: 6 },
+  } as unknown as OnboardingAnswers;
+  const bare = { title: "Senior Backend Engineer", category: "engineering", posted_at: "2026-11-20T00:00:00Z", skills: null, description: "" };
+  const lean = (evidencedSkills: string[], requiredYearsMin: number | null = null) => ({ ...bare, lean: true, evidencedSkills, requiredYearsMin });
+  it.each([
+    ["the stored minimum years", bare, { ...bare, experience_years_min: 10 }],
+    ["a different stored minimum", { ...bare, experience_years_min: 7 }, { ...bare, experience_years_min: 10 }],
+    ["the stored skills", lean(["Python"]), lean(["Python", "SQL", "Docker"])],
+    ["the stored years of a lean row", lean(["Python"]), lean(["Python"], 10)],
+  ])("%s moves the number and the revision together", (_label, before, after) => {
+    expect(sharedDisplayScore(after, reader, true, NOW)).not.toBe(sharedDisplayScore(before, reader, true, NOW));
+    expect(scoreInputRevision(after, true, NOW, reader)).not.toBe(scoreInputRevision(before, true, NOW, reader));
+  });
+
+  it("a stored input that is null or absent gives the same revision, so two routes agree on a row that states none", () => {
+    const nulls = { ...row, experience_years_min: null, experience_years_max: null, requiredYearsMin: null, evidencedSkills: null, lean: false };
+    expect(scoreInputRevision(nulls, true, NOW)).toBe(scoreInputRevision(row, true, NOW));
   });
 
   it("is stable for the same inputs, carries the scoring version, and hashes the same columns on both lanes", () => {
