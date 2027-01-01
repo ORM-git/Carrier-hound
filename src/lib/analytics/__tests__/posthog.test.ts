@@ -152,6 +152,25 @@ describe("posthog facade", () => {
     expect(posthogMock.capture).toHaveBeenCalledWith("feed_impression", { card_count: 19, first_card_ms: 2600 });
   });
 
+  it("an identify that arrives before anything asked for the library is queued, not dropped", async () => {
+    // The ordinary shape of a signed-in page load: the auth listener fires INITIAL_SESSION as soon as it resolves,
+    // while the provider only asks for the library on load plus idle. This identify used to be dropped outright,
+    // because pendingIdentify was set only when an init was already in flight - so the browser person never merged
+    // with the Supabase user id, and a server-side payment_completed carrying that id landed on a person of its own.
+    // A funnel ending at payment_completed then counts nobody. (Main, 1 Jan 2027.)
+    consent(true);
+    let idle: (() => void) | null = null;
+    (window as any).requestIdleCallback = (cb: () => void) => {
+      idle = cb;
+    };
+    const ph = await freshFacade();
+    ph.phIdentify("u-signed-in");
+    expect(posthogMock.identify).not.toHaveBeenCalled();
+    if (idle) idle();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(posthogMock.identify).toHaveBeenCalledWith("u-signed-in");
+  });
+
   it("events and identify before init completes are queued and flushed after", async () => {
     consent(true);
     let idle: (() => void) | null = null;

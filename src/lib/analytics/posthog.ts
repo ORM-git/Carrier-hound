@@ -346,7 +346,14 @@ export function phIdentify(userId: string, properties?: Record<string, unknown>)
   try {
     if (!userId || !readCookieConsent()) return;
     if (!canCapture()) {
-      if (initPromise) pendingIdentify = { userId, properties };
+      // Ask for init, then queue - the same rule phCapture follows (1 Jan 2027). Before this, an identify that
+      // arrived before anything had asked for the library was DROPPED: `pendingIdentify` was only set when an init
+      // was already in flight. That is the ordinary shape of a page load with a session in hand - the auth listener
+      // fires INITIAL_SESSION as soon as it resolves, and the provider only asks for the library on load plus idle -
+      // so a signed-in reader could go unidentified for the whole page. A server-side payment_completed carrying the
+      // Supabase user id then lands on a person of its own, and a funnel ending at that event counts nobody.
+      if (!initPromise) void initPostHog();
+      pendingIdentify = { userId, properties };
       return;
     }
     if (properties && Object.keys(properties).length > 0) client!.identify(userId, properties);
