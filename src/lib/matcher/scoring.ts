@@ -862,6 +862,14 @@ export function fnv1aHex(text: string): string {
 const SCORE_INPUT_COLUMNS = ["title", "location", "remote", "remote_scope", "remote_eligibility", "job_type", "category", "country_code", "posted_at"] as const;
 // salary_period: the salary filter annualises salary_min/max by it, so a period-only change can flip eligibility.
 const PAID_SCORE_INPUT_COLUMNS = ["description", "skills", "salary_text", "salary_min", "salary_max", "currency", "salary_period"] as const;
+/**
+ * The stored inputs the score falls back on when a row's text does not answer (row 344, 1 Jan 2027).
+ *
+ * The years come from the text, then requiredYearsMin, then the experience_years pair; the skills of a lean row come
+ * from evidencedSkills. A backfill can rewrite any of them with no deploy, and the revision covered none of them, so the
+ * number moved under an unchanged revision and a surface that held the old number had no reason to drop it.
+ */
+const STORED_SCORE_INPUTS = ["experience_years_min", "experience_years_max", "requiredYearsMin", "evidencedSkills", "lean"] as const;
 
 /**
  * Authoritative revision of a job's score inputs, stamped by every jobs API route (list and detail) from the
@@ -908,7 +916,11 @@ export function scoreInputRevision(row: Record<string, unknown>, _includePaidInp
   // refetches (the score cache keeps working) and moves when the job ages into another recency point.
   // A column that throws on read is treated as absent: the revision is a cache key, not a place to 500 a feed.
   const readCol = (c: string) => { try { return row[c] ?? null; } catch { return null; } };
-  const inputs = [...cols.map(readCol), Math.round(recencyPoints(row as Parameters<typeof recencyPoints>[0], now))];
+  const inputs: unknown[] = [...cols.map(readCol), Math.round(recencyPoints(row as Parameters<typeof recencyPoints>[0], now))];
+  // Named, and appended only where the row states one, so a row that carries none keeps the revision it had, and a route
+  // that reads a null agrees with one that read nothing.
+  const stored = STORED_SCORE_INPUTS.map((c) => [c, readCol(c)] as const).filter(([, v]) => v !== null && v !== false);
+  if (stored.length > 0) inputs.push(stored);
   // The answers segment: the same row scored against different answers is a different score, so it is a different
   // revision. Cost of the stricter revision: within one reader it only moves when their saved answers change (a
   // preference save, a resume confirmation), which is one cache miss and one recompute per row - not per request.

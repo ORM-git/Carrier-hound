@@ -134,6 +134,14 @@ describe("salary_period is a paid score input", () => {
       expect(poolColumns).toContain("salary_period");
     }
     for (const sel of pro.match(/\.select\("[^"]*"\)/g) || []) if (sel.includes("salary_min")) expect(sel).toContain("salary_period");
+    // Row 344 (1 Jan 2027): the years pair is a score input too. The feed's pool selects it and this route did not, so a job
+    // whose text states no years was scored on its stored years on the card and on nothing when it was opened.
+    for (const sel of pro.match(/\.select\("[^"]*"\)/g) || []) {
+      if (sel.includes("salary_min")) {
+        expect(sel).toContain("experience_years_min");
+        expect(sel).toContain("experience_years_max");
+      }
+    }
     expect(search).toMatch(/\(isPro && hasServiceKey\)\s*\?\s*"\*, companies/);
     // Same row object (list) and a re-read of it (detail, different key order) hash identically
     const listRow = withPeriod("hourly");
