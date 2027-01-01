@@ -98,6 +98,9 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-api-versioning-policy.ts", command: "npx tsx scripts/test-api-versioning-policy.ts", classification: "offline" },
   { name: "scripts/test-error-budget-policy.ts", command: "npx tsx scripts/test-error-budget-policy.ts", classification: "offline" },
   { name: "scripts/test-ingest-fire-guard.ts", command: "npx tsx scripts/test-ingest-fire-guard.ts", classification: "offline" },
+  // The deferred-queue count (1 Jan 2027): a source deferred past the old 1,500 cap kept its count instead of
+  // restarting at zero. Registered so the shards run it - a suite that only exists on disk runs nowhere.
+  { name: "scripts/test-visit-deferral-count.ts", command: "npx tsx scripts/test-visit-deferral-count.ts", classification: "offline" },
   { name: "scripts/test-named-zone-dates.ts", command: "npx tsx scripts/test-named-zone-dates.ts", classification: "offline" },
   { name: "scripts/test-radar-gc-math.ts", command: "npx tsx scripts/test-radar-gc-math.ts", classification: "offline" },
   { name: "scripts/test-release-versioning-policy.ts", command: "npx tsx scripts/test-release-versioning-policy.ts", classification: "offline" },
