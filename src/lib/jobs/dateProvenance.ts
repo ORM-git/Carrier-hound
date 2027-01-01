@@ -148,12 +148,42 @@ export const NAMED_ZONE_OFFSETS: Readonly<Record<string, string>> = Object.freez
 const NAMED_ZONE_SUFFIX = /(?:^|[\s,])([A-Za-z]{2,5})(,?\s*)$/;
 
 /**
+ * A zone in brackets - "(IST)", "[IST]", "(India Standard Time)" - optionally before a trailing comma.
+ *
+ * Row 435 (28 Dec 2026). "Jan 15, 2026 10:30 (IST)" names the same instant as the bare form, and the suffix rule above
+ * never sees it: the last character is the closing bracket, so the token is not at the end of the string. What happens
+ * next depends on the caller, and the one that matters is the write path. `normalizeDateWithProvenance` answers null,
+ * and `normalizeDate` (scripts/utils/sanitizer.ts:1435, which scripts/ingest.ts:5508 uses for jobs.posted_at) then
+ * falls through to `parseLegacyDateInUtc`, which appends " UTC" and lets V8 parse the string. V8 ignores the
+ * parenthetical and reads the wall clock as UTC, so the row is stored at 10:30Z instead of 05:00Z: the posting date is
+ * five and a half hours late, and a wrong instant looks like data.
+ *
+ * Only a token the offset table (or the two full Indian names) already knows is unwrapped, so "(Remote)" and any other
+ * parenthetical are left exactly as they were: this is not a licence to strip every trailing bracket.
+ */
+const TRAILING_BRACKETED_ZONE = /[(\[{]\s*([A-Za-z][A-Za-z\s/]{1,38}?)\s*[)\]}](\s*,?\s*)$/;
+
+function unwrapTrailingBracketedZone(input: string): string {
+  const match = TRAILING_BRACKETED_ZONE.exec(input);
+  if (!match) return input;
+  const token = match[1].trim().replace(/\s+/g, " ");
+  const known =
+    NAMED_ZONE_OFFSETS[token.toUpperCase()] !== undefined ||
+    /^(?:Asia\/(?:Kolkata|Calcutta)|India Standard Time)$/i.test(token);
+  if (!known) return input;
+  return `${input.slice(0, match.index)} ${token}${match[2]}`;
+}
+
+/**
  * Rewrite a trailing named zone to the offset it names, so every parser downstream sees a numeric offset.
  * Null when the string names no zone this table knows, which leaves the caller's existing behaviour intact.
  */
 export function resolveNamedZone(
   input: string,
 ): { rewritten: string; zone: string; offset: string } | null {
+  // A zone the source put in brackets is the same statement as a bare one (row 435): unwrap it first, so the suffix
+  // rule below sees the token it already knows how to rewrite.
+  input = unwrapTrailingBracketedZone(input);
   // The Indian zone's two full names say what "IST" says, with no second reading.
   input = input.replace(/(?:Asia\/(?:Kolkata|Calcutta)|India Standard Time)(?=,?\s*$)/i, "IST");
   const match = NAMED_ZONE_SUFFIX.exec(input);

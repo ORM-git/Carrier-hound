@@ -135,7 +135,9 @@ describe('row 168: a date that parsed before parses to the same instant', () => 
     ['Thu, 15 Jan 2026 10:30:00 +0000', '2026-01-15T10:30:00.000Z'],
     ['Jan 15, 2026 10:30 PST', '2026-01-15T18:30:00.000Z'],
     ['Jan 15, 2026 GMT+0500', '2026-01-14T19:00:00.000Z'],
-    ['Jan 15, 2026 10:30 (IST)', '2026-01-15T10:30:00.000Z'],
+    // Row 435 (28 Dec 2026): this entry pinned the wrong instant as if it were the old answer. A bracketed zone names
+    // the same instant as the bare form, so it is 05:00Z, not 10:30Z; the cell now asserts the instant the string names.
+    ['Jan 15, 2026 10:30 (IST)', '2026-01-15T05:00:00.000Z'],
     ['Jan 15, 2026 AST', null],
     ['not a date', null],
   ])('%s', (input, expected) => {
