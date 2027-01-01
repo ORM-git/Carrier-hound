@@ -12,6 +12,12 @@ export interface DunningEventPayload {
   subscriptionId?: string;
   failureReason?: string;
   userEmail?: string;
+  /**
+   * The grace deadline the row is ALREADY inside, read by the caller (failedRenewalNotice.ts). When set, the notice
+   * is owed and the deadline is not: writing now+7 days again would hand out up to a second week of access for one
+   * failed charge. The deadline travels through untouched and only the dunning row is written.
+   */
+  noticeOnlyGraceEnd?: string;
 }
 
 /**
@@ -35,21 +41,35 @@ export async function processFailedRenewalDunning(payload: DunningEventPayload) 
   const supabase = createClient(url, key);
   const now = new Date();
   const gracePeriodEnd = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000); // +7 days
-  const gracePeriodEndIso = gracePeriodEnd.toISOString();
+  const noticeOnlyGraceEnd =
+    typeof payload.noticeOnlyGraceEnd === "string" && Number.isFinite(Date.parse(payload.noticeOnlyGraceEnd))
+      ? payload.noticeOnlyGraceEnd
+      : null;
+  const gracePeriodEndIso = noticeOnlyGraceEnd ?? gracePeriodEnd.toISOString();
 
   try {
     // 1. Put subscription into grace period. select("id") so a zero-row update is a fact we can read, not a silence.
-    const { data: updatedRows, error: graceError } = await supabase
-      .from("subscriptions")
-      .update({
-        status: "in_grace_period",
-        grace_period_end: gracePeriodEndIso,
-        updated_at: now.toISOString(),
-      })
-      .eq("user_id", payload.userId)
-      .select("id");
+    // Notice-only: the row is already inside a live grace period, so nothing is written to it. The deadline the
+    // reader is told about is the one that already exists, not a fresh one.
+    let updatedRows: Array<{ id?: string }> | null = null;
+    let graceError: { message?: string } | null = null;
+    if (!noticeOnlyGraceEnd) {
+      const res = await supabase
+        .from("subscriptions")
+        .update({
+          status: "in_grace_period",
+          grace_period_end: gracePeriodEndIso,
+          updated_at: now.toISOString(),
+        })
+        .eq("user_id", payload.userId)
+        .select("id");
+      updatedRows = (res.data as Array<{ id?: string }> | null) ?? null;
+      graceError = (res.error as { message?: string } | null) ?? null;
+    }
 
-    const graceGranted = !graceError && Array.isArray(updatedRows) && updatedRows.length > 0;
+    const graceGranted = noticeOnlyGraceEnd
+      ? true
+      : !graceError && Array.isArray(updatedRows) && updatedRows.length > 0;
     // Entering grace changes entitlement (isPro stays true with a deadline), so the cached copy must go (23 Dec).
     if (graceGranted) void invalidateFeedPrepool(payload.userId).catch(() => false);
 
@@ -70,6 +90,7 @@ export async function processFailedRenewalDunning(payload: DunningEventPayload) 
           queued_at: now.toISOString(),
           grace_grant_failed: true,
           grace_grant_failure_reason: reason,
+          ...(noticeOnlyGraceEnd ? { notice_only: true, grace_already_active_until: noticeOnlyGraceEnd } : {}),
         },
       });
       log.error("[Dunning] Grace period was NOT granted; nothing was queued for the reader.", {
@@ -91,8 +112,9 @@ export async function processFailedRenewalDunning(payload: DunningEventPayload) 
       dunning_email_queued: true,
       metadata: {
         recipient_email: payload.userEmail,
-        grace_days_granted: 7,
+        grace_days_granted: noticeOnlyGraceEnd ? 0 : 7,
         queued_at: now.toISOString(),
+        ...(noticeOnlyGraceEnd ? { notice_only: true, grace_already_active_until: noticeOnlyGraceEnd } : {}),
       },
     });
 
@@ -107,7 +129,11 @@ export async function processFailedRenewalDunning(payload: DunningEventPayload) 
       return;
     }
 
-    log.info(`[Dunning] User ${payload.userId} placed in 7-day grace period until ${gracePeriodEndIso}. Dunning email queued.`);
+    log.info(
+      noticeOnlyGraceEnd
+        ? `[Dunning] User ${payload.userId} was already in grace until ${gracePeriodEndIso}; the notice is queued and the deadline did not move.`
+        : `[Dunning] User ${payload.userId} placed in 7-day grace period until ${gracePeriodEndIso}. Dunning email queued.`
+    );
   } catch (err) {
     log.warn("Failed to process renewal failure dunning:", { error: err });
   }

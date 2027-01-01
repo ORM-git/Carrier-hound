@@ -35,6 +35,11 @@ vi.mock("../../src/lib/billing/dunning", () => ({
 vi.mock("@/lib/billing/dunning", () => ({
   processFailedRenewalDunning: (...args: any[]) => h.dunningSpy(...args),
 }));
+// The one notice path a declined renewal is allowed to take (card #4444). Mocked here so q1 can assert that the
+// webhook ASKS for the notice without letting it reach a database.
+vi.mock("@/lib/billing/failedRenewalNotice", () => ({
+  queueFailedRenewalNotice: (...args: any[]) => h.dunningSpy(...args),
+}));
 
 import { POST as handleNextWebhook } from "../../src/app/api/billing/razorpay/webhook/route";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
@@ -204,15 +209,18 @@ describe("payments characterization: owner questions from PR #1081 (current beha
     process.env = { ...originalEnv };
   });
 
-  // TODO(owner-q1): "payment.failed does nothing. No grace or dunning starts from it. Grace starts only on
-  // subscription.pending. processFailedRenewalDunning() would set a 7-day grace period, but nothing calls it.
-  // Is that intended, or should something call it?"
-  describe("q1: payment.failed changes nothing; dunning is never called", () => {
+  // ANSWERED (card #4444): the owner question was "payment.failed does nothing. No grace or dunning starts from it.
+  // Grace starts only on subscription.pending. processFailedRenewalDunning() would set a 7-day grace period, but
+  // nothing calls it. Is that intended, or should something call it?" The answer is that the notice was the missing
+  // half, not the grace: subscription.pending already grants the seven days, and what nobody did was tell the reader
+  // their card was declined. So payment.failed now asks failedRenewalNotice.ts for the notice - and only for the
+  // notice. The money property this file protects is unchanged and still pinned below: the webhook itself runs no
+  // RPC and writes no subscription state.
+  describe("q1: payment.failed moves no subscription state, and now asks for the notice the reader was never sent", () => {
     // Rule since #908 (4 Dec, f0d0b029): payment.failed is a record-only provider incident, not a silent ignore.
-    // It is written for owner review with a webhook_events receipt, and it still changes nothing: no RPC, no
-    // subscriptions write, no dunning. This test used to pin the old rule (200 ignored); the money property it
-    // protects - a failed payment moves no subscription state - is unchanged.
-    it("payment.failed is recorded as a record-only incident and changes nothing: no RPC, no subscriptions write, no dunning call", async () => {
+    // It is written for owner review with a webhook_events receipt. This test used to pin the old rule (200 ignored)
+    // and then the record-only rule with no notice; the notice ask is the change card #4444 makes.
+    it("payment.failed is recorded, asks for the renewal notice, and moves no subscription state: no RPC, no subscriptions write", async () => {
       const { handler, db } = makeHandler(() => ({ success: true }));
       const res = await handler(
         post({
@@ -231,11 +239,33 @@ describe("payments characterization: owner questions from PR #1081 (current beha
       });
       expect(db.rpc).not.toHaveBeenCalled();
       expect(db.writes.filter((w) => w.table !== "webhook_events" && w.table !== "failed_events")).toEqual([]);
+      // The notice is ASKED FOR with the mandate the failed attempt names. The ask is the whole change: the notice
+      // itself (and any grace write it can cause) lives behind failedRenewalNotice.ts, which the next test covers.
+      expect(h.dunningSpy).toHaveBeenCalledTimes(1);
+      expect(h.dunningSpy.mock.calls[0][0]).toMatchObject({ subscriptionId: "sub_CHAR1" });
+    });
+
+    it("a declined one-off checkout has no mandate behind it, so it asks for no notice", async () => {
+      const { handler, db } = makeHandler(() => ({ success: true }));
+      const res = await handler(
+        post({
+          id: "evt_q1_order_fail",
+          event: "payment.failed",
+          payload: { payment: { entity: { id: "pay_Q1_ORDER", error_reason: "card_declined" } } },
+        })
+      );
+      expect(res.statusCode).toBe(200);
+      expect(db.rpc).not.toHaveBeenCalled();
+      expect(db.writes.filter((w) => w.table !== "webhook_events" && w.table !== "failed_events")).toEqual([]);
       expect(h.dunningSpy).not.toHaveBeenCalled();
     });
 
-    it("no runtime source in src/ or netlify/ imports processFailedRenewalDunning", () => {
-      expect(scan(["src", "netlify"], TS, /import[^;]*\bprocessFailedRenewalDunning\b/)).toEqual([]);
+    it("the notice has exactly one runtime caller, and the dunning writer exactly one", () => {
+      // A second caller would mean a second path into grace; a missing one is the bug this card fixes.
+      expect(scan(["src", "netlify"], TS, /import[^;]*\bqueueFailedRenewalNotice\b/)).toEqual([EDGE_WEBHOOK]);
+      expect(scan(["src", "netlify"], TS, /import[^;]*\bprocessFailedRenewalDunning\b/)).toEqual([
+        "src/lib/billing/failedRenewalNotice.ts",
+      ]);
     });
   });
 

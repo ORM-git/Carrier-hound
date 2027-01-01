@@ -132,6 +132,39 @@ describe("failed renewal dunning", () => {
     expect(audit.metadata.grace_grant_failure_reason).toContain("no subscription row");
   });
 
+  /* Card #4444: a declined renewal whose mandate is already inside a live grace period owes the notice and not a
+     second week of access. The caller reads the existing deadline and passes it in; nothing is written to the row. */
+  it("notice-only: an existing deadline is not extended, and the row is not written", async () => {
+    const existingEnd = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+
+    await processFailedRenewalDunning({
+      userId: "user_1",
+      provider: "razorpay",
+      subscriptionId: "sub_1",
+      noticeOnlyGraceEnd: existingEnd,
+    });
+
+    expect(mockUpdate).not.toHaveBeenCalled();
+    const row = mockInsert.mock.calls[0][0];
+    expect(row.grace_period_expires_at).toBe(existingEnd);
+    expect(row.dunning_email_queued).toBe(true);
+    expect(row.metadata.grace_days_granted).toBe(0);
+    expect(row.metadata.notice_only).toBe(true);
+    expect(successLogged()).toBe(false);
+    expect(String(logger.info.mock.calls[0][0])).toContain("deadline did not move");
+  });
+
+  it("notice-only with an unreadable deadline falls back to granting the seven days", async () => {
+    await processFailedRenewalDunning({
+      userId: "user_1",
+      provider: "razorpay",
+      noticeOnlyGraceEnd: "not-a-date",
+    });
+
+    expect(mockUpdate).toHaveBeenCalled();
+    expect(successLogged()).toBe(true);
+  });
+
   it("a failed email insert says the grace period landed and the email did not", async () => {
     mockInsert.mockResolvedValue({ error: { message: "insert refused" } });
 
