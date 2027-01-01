@@ -12,6 +12,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { createLogger } from "@/lib/observability/logger";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { seniorityExperience } from "@/lib/jobs/seniorityExperience";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 /**
  * GET /api/radar/jobs - the jobs behind one radar pin.
@@ -54,15 +55,15 @@ const REMOTE_OR = "remote_scope.eq.worldwide,remote_scope.eq.remote,location.ili
 
 function getSupabaseAdmin() {
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+    readRuntimeEnv("SUPABASE_URL") ||
     "https://szakevhxhwpeskidvtfs.supabase.co";
   // No anon fallback. The anon key cannot read public.jobs, so falling back to it made checkRequiredEnv pass on a
   // key that cannot do the job: a missing service key then surfaced as a 503 on a request instead of a configuration
   // error naming the variable. The gate has to be asked about the thing it actually needs.
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    readRuntimeEnv("SUPABASE_SERVICE_KEY");
 
   const missing = checkRequiredEnv(
     { NEXT_PUBLIC_SUPABASE_URL: supabaseUrl, SUPABASE_SERVICE_ROLE_KEY: serviceKey },

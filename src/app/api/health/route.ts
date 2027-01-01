@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { healthBody, probeWithTimeout } from "@/lib/health/probe";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 export const runtime = "edge";
 
@@ -29,11 +30,11 @@ async function dbAnswers(): Promise<boolean> {
 }
 
 async function probeOnce(): Promise<boolean> {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const url = readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") || readRuntimeEnv("SUPABASE_URL");
   const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    readRuntimeEnv("SUPABASE_ANON_KEY") ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
   if (!url || !key) return false;
   const client = createClient(url, key, { auth: { persistSession: false } });
   return probeWithTimeout(() => client.from("jobs").select("id").limit(1));

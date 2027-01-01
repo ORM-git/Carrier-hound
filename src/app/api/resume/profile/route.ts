@@ -16,6 +16,7 @@ import { evaluatePaidGate } from "@/lib/auth/paidOnboardingGate";
 import { upsertCandidateProfileRow } from "@/lib/resume/serverProfileWrite";
 import { educationForStorage, skillsForStorage } from "@/lib/onboarding/resumeProfile";
 import { placeName } from "@/lib/geo/placeName";
+import { readRuntimeEnv } from "@/lib/env/runtimeEnv";
 
 export const runtime = "edge";
 
@@ -38,11 +39,11 @@ const COLUMNS = [
 
 function getSupabaseAdmin() {
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ||
+    readRuntimeEnv("SUPABASE_URL") ||
     "https://szakevhxhwpeskidvtfs.supabase.co";
   const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") || readRuntimeEnv("SUPABASE_SERVICE_KEY");
 
   if (!supabaseUrl || !serviceKey) {
     throw new Error(emptyEnv(["SUPABASE_SERVICE_ROLE_KEY"], "API /resume/profile")?.error ?? "Missing Supabase service role configuration");
