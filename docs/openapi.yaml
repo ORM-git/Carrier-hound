@@ -957,8 +957,9 @@ paths:
       responses:
         "200": { description: "Body: result (updated | skipped-newer-confirmed | skipped-no-parse)" }
         "401": { description: Unauthorized }
+        "403": { description: "The account has no plan (PRO_REQUIRED). Nothing is copied" }
         "500": { description: The profile row could not be written }
-        "503": { description: Service unavailable }
+        "503": { description: "The plan could not be read (PLAN_CHECK_UNAVAILABLE), or the service is unavailable" }
   /api/resume/profile:
     post:
       tags: [account]

@@ -10,7 +10,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   admin: null as any,
   parse: null as any,
+  plan: "paid" as "paid" | "unpaid" | "unknown",
 }));
+vi.mock("@/lib/auth/paidOnboardingGate", () => ({ evaluatePaidGate: async () => state.plan, hasPaidForPlan: async () => false }));
 
 vi.mock("@/lib/ai/serviceHandler", () => ({
   getSupabaseAdminClient: () => state.admin,
@@ -80,6 +82,7 @@ function uploadRequest() {
 }
 
 beforeEach(() => {
+  state.plan = "paid";
   process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
   state.parse = async () => ({ status: "parsed", source: "ai", contact: { email: "asha@example.com" }, profile: PARSED_PROFILE });
 });
@@ -108,6 +111,21 @@ describe("SPEC 21: the Step-2 upload writes the facts it parsed", () => {
     });
     // The profile read requires a confirmation stamp on a row it will treat as confirmed.
     expect(facts[0].confirmed_at).toBe(PARSED_AT);
+  });
+
+  it.each(["unpaid", "unknown"] as const)("an account whose plan is %s keeps its upload and gets no facts in its profile", async (plan) => {
+    state.plan = plan;
+    state.admin = makeAdmin({
+      onboarding_resume_profiles: { row: { parse_status: "parsed", profile: PARSED_PROFILE, parsed_at: PARSED_AT } },
+      candidate_profiles: { row: null },
+    });
+    const res = await postResume(uploadRequest());
+    expect(res.status).toBe(200);
+    expect(state.admin.calls.rpc.some((c: any) => c.name === "save_onboarding_resume_profile")).toBe(true);
+    const profile = state.admin.calls.upserts.filter((u: any) => u.table === "candidate_profiles").map((u: any) => u.row);
+    for (const key of ["skills", "experience_json", "education_json", "name", "headline", "summary", "confirmed_at"]) {
+      expect(profile.some((row: any) => key in row), key).toBe(false);
+    }
   });
 
   it("a failed facts sync does not fail the upload", async () => {

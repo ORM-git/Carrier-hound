@@ -71,8 +71,16 @@ const LIVE_CHECKOUT_MS = 60 * 60 * 1000;
  * A paid plan order is payment. An auto-renew order stays "created" until the webhook answers, while the browser leaves
  * for setup as soon as the mandate is authorised, so for a recent one Razorpay is asked. "Not authorised" is the only
  * answer that refuses. A failed orders read, missing keys or no answer from Razorpay all let the reader in.
+ *
+ * settlingOnly: a paid order counts only while it is an hour old at most, so an old order is not a plan for an account
+ * whose plan has ended. For a caller that gives out what a plan sells.
  */
-export async function hasPaidForPlan(adminClient: any, userId: string, gateway: { keyId?: string; keySecret?: string }): Promise<boolean> {
+export async function hasPaidForPlan(
+  adminClient: any,
+  userId: string,
+  gateway: { keyId?: string; keySecret?: string },
+  options: { settlingOnly?: boolean } = {}
+): Promise<boolean> {
   try {
     const { data, error } = await adminClient
       .from("payment_orders")
@@ -83,9 +91,10 @@ export async function hasPaidForPlan(adminClient: any, userId: string, gateway: 
       .order("created_at", { ascending: false })
       .limit(20);
     if (error || !Array.isArray(data)) return true;
-    if (data.some((order) => order.status === "paid")) return true;
+    const isRecent = (order: any) => Date.now() - Date.parse(order.created_at) <= LIVE_CHECKOUT_MS;
+    if (data.some((order) => order.status === "paid" && (!options.settlingOnly || isRecent(order)))) return true;
     const settling = data.find((order) =>
-      String(order.provider_order_id ?? "").startsWith("sub_") && Date.now() - Date.parse(order.created_at) <= LIVE_CHECKOUT_MS);
+      order.status === "created" && String(order.provider_order_id ?? "").startsWith("sub_") && isRecent(order));
     if (!settling) return false;
     if (!gateway.keyId || !gateway.keySecret) return true;
     const { keyId, keySecret } = gateway;
