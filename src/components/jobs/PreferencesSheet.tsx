@@ -212,7 +212,7 @@ const OPEN_BY_DEFAULT: ReadonlySet<PreferenceGroup> = new Set<PreferenceGroup>([
 const GROUP_SUBTEXT: Record<string, string> = {
   basic: "Job Function / Job Type / Work Model...",
   compensation: "Minimum salary / work authorization",
-  interests: "Industry / Skill / Role(IC/Manager)...",
+  interests: "Skill / Role(IC/Manager)...",
   company: "Company Search / Exclude Staffing Agency...",
 };
 const CHIP_STRIP_LIMIT = 6; // reference: first six selections, then "+N"
