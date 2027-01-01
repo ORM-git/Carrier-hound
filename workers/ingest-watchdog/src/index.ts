@@ -11,7 +11,9 @@
  * 2. Manual dispatch requires authenticated explicit POST /dispatch with Bearer secret.
  * 3. Freshness is derived from verified production-write cohort jobs on main.
  * 4. Tracks cohorts independently (non-workday and workday); dry-runs, skip-only, and other branches excluded.
- * 5. Bounded attempt cooldown (45m) prevents rapid retry loops after failure.
+ * 5. Bounded attempt cooldown (45m) prevents rapid retry loops after an attempt, whatever it produced: a dispatch that
+ *    ran, a run the admission gate skipped, or a failure. The cooldown measures attempts made, not failures observed
+ *    (1 Jan 2027).
  * 6. Shared cadence (240m) and grace (45m) = 285m threshold; 200m-old successful cohort is never rewritten.
  * 7. Strictly validates runs/jobs API schemas; empty jobs or malformed types fail closed.
  * 8. Full Retry-After honored (seconds or HTTP-date); exceeding budget defers visibly without early retrying.
@@ -20,6 +22,10 @@
  * 11. Secondary heartbeat target: dispatches a scheduled workflow whose own cron fires are unreliable
  *     (source-health-cron.yml) when its newest run on the branch is older than its cadence + grace, with
  *     an independent cooldown read from that workflow's run history. Never changes the ingest verdict above.
+ * 12. Slot alignment (1 Jan 2027): python-ingest's admission gate is per slot - 6 hours anchored at :20 UTC - so a
+ *     dispatch made inside a slot that has already been served is refused. Once a skip has been seen inside the current
+ *     slot, the worker waits for the next slot to open and dispatches then, instead of POSTing into a refusal every 15
+ *     minutes. There is no bypass flag: the wait reuses the gate's own notion of a slot.
  */
 
 export interface Env {
@@ -63,6 +69,26 @@ export interface ValidatedConfig {
   dispatchSecret?: string;
 }
 
+/**
+ * The slot the ingest admission gate admits, as the workflow declares it (1 Jan 2027).
+ *
+ * `.github/workflows/python-ingest.yml` sets `SLOT_HOURS: "6"` and `SLOT_ANCHOR_MINUTE: "20"`, so the gate's slots open
+ * at 00:20, 06:20, 12:20 and 18:20 UTC. A cohort is fresh for the gate when it ran successfully since the current slot
+ * opened, which is why a dispatch inside a slot that is already served is refused however overdue this worker believes
+ * the cohort is. The drift cell in test/index.test.ts reads both values out of the workflow file, so this copy cannot
+ * rot silently.
+ */
+export const INGEST_SLOT_HOURS = 6;
+export const INGEST_SLOT_ANCHOR_MINUTE = 20;
+
+/** The instant the slot containing `nowMs` opened, in UTC. Before 00:20 the open slot is the previous day's 18:20. */
+export function ingestSlotOpenedAtMs(nowMs: number): number {
+  const d = new Date(nowMs);
+  const midnightAnchor = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, INGEST_SLOT_ANCHOR_MINUTE);
+  const slotMs = INGEST_SLOT_HOURS * 60 * 60 * 1000;
+  return midnightAnchor + Math.floor((nowMs - midnightAnchor) / slotMs) * slotMs;
+}
+
 export interface CohortStatus {
   lastSuccessMs?: number;
   lastSuccessMinutesAgo?: number;
@@ -70,6 +96,11 @@ export interface CohortStatus {
   lastAttemptMinutesAgo?: number;
   /** The most recent attempt's ingest step failed: freshness must not be measured past it. */
   lastAttemptFailed?: boolean;
+  /**
+   * What the most recent attempt produced (1 Jan 2027): a dispatch that ran, a run the admission gate skipped, or a
+   * failure. A skip is an attempt that was made and refused, so it arms the cooldown exactly as a failure does.
+   */
+  lastAttemptOutcome?: "dispatched" | "skipped" | "failed";
   /** The attempt before that failed too, which is what the cooldown is for. */
   previousAttemptFailed?: boolean;
   status: "healthy" | "overdue" | "attempt_cooldown" | "never_succeeded";
@@ -95,7 +126,7 @@ export interface InspectionReport {
 }
 
 export interface WatchdogCheckResult {
-  action: "dispatched" | "none" | "stale_job_reported" | "cooldown_wait";
+  action: "dispatched" | "none" | "stale_job_reported" | "cooldown_wait" | "slot_wait";
   reason: string;
   targetCohort?: "both" | "non-workday" | "workday";
   overdueMinutes?: number;
@@ -512,6 +543,10 @@ export async function inspectIngestionStatus(
       }
     }
 
+    // A run the admission gate skipped has no cohort job at all: the gate exits before the ingestion jobs exist. That is
+    // how a skip is told apart from a dry run, which does run its cohort jobs (1 Jan 2027).
+    const skipOnlyRun = !jobs.some((j: any) => j.name.includes("[non-workday]") || j.name.includes("[workday]"));
+
     // Check each cohort job in this run
     for (const c of ["non-workday", "workday"] as const) {
       // Find production write job for this cohort:
@@ -528,6 +563,7 @@ export async function inspectIngestionStatus(
           cohorts[c].lastAttemptMs = runTime;
           cohorts[c].lastAttemptMinutesAgo = Math.max(0, Math.floor((nowMs - runTime) / 60000));
           cohorts[c].lastAttemptFailed = ingestAttemptFailed(prodJob);
+          cohorts[c].lastAttemptOutcome = ingestAttemptFailed(prodJob) ? "failed" : "dispatched";
         } else if (cohorts[c].previousAttemptFailed === undefined) {
           // Runs arrive newest first, so this is the attempt before the latest one.
           cohorts[c].previousAttemptFailed = ingestAttemptFailed(prodJob);
@@ -541,8 +577,22 @@ export async function inspectIngestionStatus(
         } else if (prodJob.conclusion === "failure") {
           failedCohortsSet.add(c);
         }
+      } else if (skipOnlyRun) {
+        // A skip is an attempt that was made and refused, and nothing else records that it happened (1 Jan 2027).
+        // Was: "Jobs matching (dry-run) or skip-only runs have no prodJob and are ignored". Ignoring the skip is what
+        // let the worker POST into a refusal every 15 minutes: the cooldown below reads failures, a skip is not one,
+        // and the run history showed nothing at all. The state now is that a skip is an attempt with outcome "skipped",
+        // it arms the cooldown like any other attempt, and it is what the slot wait reads to know the gate refused.
+        if (!cohorts[c].lastAttemptMs || runTime > cohorts[c].lastAttemptMs!) {
+          cohorts[c].previousAttemptFailed = cohorts[c].lastAttemptFailed;
+          cohorts[c].lastAttemptMs = runTime;
+          cohorts[c].lastAttemptMinutesAgo = Math.max(0, Math.floor((nowMs - runTime) / 60000));
+          cohorts[c].lastAttemptFailed = false;
+          cohorts[c].lastAttemptOutcome = "skipped";
+        }
       }
-      // Note: Jobs matching "(dry-run)" or skip-only runs have no prodJob and are ignored
+      // A dry run has its cohort jobs and no production job, so it stays ignored: it writes nothing, and it is not an
+      // attempt at the cadence.
     }
 
     // Stop searching once both cohorts have found their most recent success
@@ -569,7 +619,17 @@ export async function inspectIngestionStatus(
     } else {
       staleCohorts.push(c);
       const consecutiveFailures = ch.lastAttemptFailed === true && ch.previousAttemptFailed === true;
-      if (consecutiveFailures && ch.lastAttemptMinutesAgo !== undefined && ch.lastAttemptMinutesAgo < attemptCooldownMinutes) {
+      // A skipped attempt is an attempt: the worker made it, the gate refused it, and nothing else records that it
+      // happened. Arming the cooldown on it is what stops the 15-minute POST loop (1 Jan 2027).
+      const skippedRecently =
+        ch.lastAttemptOutcome === "skipped" &&
+        ch.lastAttemptMinutesAgo !== undefined &&
+        ch.lastAttemptMinutesAgo < attemptCooldownMinutes;
+      if (
+        (consecutiveFailures || skippedRecently) &&
+        ch.lastAttemptMinutesAgo !== undefined &&
+        ch.lastAttemptMinutesAgo < attemptCooldownMinutes
+      ) {
         ch.status = "attempt_cooldown";
         attemptCooldownActive = true;
       } else if (ch.lastSuccessMinutesAgo !== undefined) {
@@ -715,6 +775,56 @@ export async function checkAndReconcileIngestion(
       return {
         action: "cooldown_wait",
         reason: `dispatched ${Math.round((nowMs - lastIngestAttempt) / 60000)}m ago in this isolate; cooldown is ${attemptCooldownMinutes}m`,
+        cohortsFailed: inspection.failedCohorts.length > 0 ? inspection.failedCohorts : undefined,
+      };
+    }
+  }
+
+  // 3c. Slot alignment (1 Jan 2027). The gate is per slot, not per minute: it admits a cohort only while that cohort has
+  // not run successfully since the current slot opened - 6 hours anchored at :20 UTC. A dispatch made inside a slot that
+  // is already served is therefore refused, and the refusal leaves a run with no cohort job, which before this change
+  // was invisible to the cooldown and let the worker POST again 15 minutes later, forever. Waiting is the recovery, and
+  // there is no bypass flag: the wait uses the gate's own notion of a slot, so the two cannot disagree about which
+  // dispatch is allowed.
+  //
+  // WHY THIS NEEDS NO DEFERRAL, WHICH IS THE FIRST THING A READER SHOULD DOUBT. The cron is `*/15`, so the worker fires
+  // at :00, :15, :30 and :45 and never at :20, and the obvious reading is that the next fire lands inside the same slot
+  // and is refused again. It does not, because the wait is anchored to the SLOT BOUNDARY and not to the :20 minute: the
+  // condition below is "the slot is served - a skip OR a success at or after the instant the current slot opened" - so
+  // the first fire after the boundary
+  // :30 or :45, at most 15 minutes after the slot opens - is already in a NEW slot, and a cohort with no success in that
+  // new slot is admitted by the gate. A deferral to :20 exactly (a Durable Object alarm, or a re-entry that outlives the
+  // request) would buy those ten minutes and cost a stateful object with its own binding and migrations; it is not what
+  // makes recovery work, and adding it would hide that the slot boundary is the thing doing the work.
+  if (inspection.staleCohorts.length > 0) {
+    const slotOpenedAt = ingestSlotOpenedAtMs(nowMs);
+    // A slot is served when the gate has already said yes to it, and the gate says yes to a cohort that has run
+    // successfully since the slot opened. So there are TWO ways a dispatch into this slot is refused, and only the
+    // first was here until 2 Jan 2027:
+    //   - a skip at or after the slot boundary, which is the refusal itself; or
+    //   - a SUCCESS at or after the slot boundary, which is the run the gate is protecting: it will refuse every
+    //     dispatch for the rest of the slot, and the refusal then lands in the dispatcher's idempotency window.
+    // Waiting on the skip alone missed the second. On 1 Jan at 18:00:42Z the worker dispatched into the 12:20Z slot,
+    // which rn287 had already served at 12:58Z; the gate refused it as it had to, and the dispatcher's 20-minute
+    // idempotency window read that refused run as "this fire already has one" and skipped the real 18:20Z fire. The
+    // corpus did not move again that evening. A success inside the slot is therefore the same signal as a skip, and
+    // the worker can see it without dispatching: it already reads lastSuccessMinutesAgo.
+    const slotServed = inspection.staleCohorts.some((c) => {
+      const ch = inspection.cohorts[c as "non-workday" | "workday"];
+      const inThisSlot = (t: number | undefined) => t !== undefined && t >= slotOpenedAt;
+      const skipped = ch.lastAttemptOutcome === "skipped" && inThisSlot(ch.lastAttemptMs);
+      const succeeded = inThisSlot(ch.lastSuccessMs);
+      return skipped || succeeded;
+    });
+    if (slotServed) {
+      const nextSlotAt = slotOpenedAt + INGEST_SLOT_HOURS * 60 * 60 * 1000;
+      return {
+        action: "slot_wait",
+        reason:
+          `Ingestion overdue for [${inspection.staleCohorts.join(", ")}], and this slot is already served - a run in it ` +
+          `succeeded or was refused by the admission gate (the slot opened ${new Date(slotOpenedAt).toISOString()}). ` +
+          `Waiting for the next slot at ${new Date(nextSlotAt).toISOString()} rather than dispatching into a refusal that ` +
+          `the dispatcher would then read as this fire's run. ${inspection.reason}`,
         cohortsFailed: inspection.failedCohorts.length > 0 ? inspection.failedCohorts : undefined,
       };
     }
