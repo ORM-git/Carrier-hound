@@ -50,6 +50,10 @@ function stubFetch(reply: string) {
 }
 
 async function main() {
+  // The send switch is off by default (owner copy approval). These cases exercise the send path, so they turn it on
+  // the way the workflow would; case 2b covers the off state itself.
+  process.env.DUNNING_EMAILS_ENABLED = "true";
+
   // 1. Content builder includes grace text and escapes HTML
   {
     const c = buildDunningEmailContent({ gracePeriodEnd: "2026-11-13T00:00:00Z", failureReason: "card <declined>" });
@@ -64,6 +68,21 @@ async function main() {
     sb.rows = [{ id: "1", metadata: { recipient_email: "a@b.c" } }];
     const s = await dispatchQueuedDunningEmails({ supabase: sb as any, mailer: null });
     check("missing mail env reported", s.missingMailEnv === true && s.scanned === 0);
+  }
+
+  // 2b. The send switch: off means nothing is sent and nothing is marked, and the run says how many are waiting
+  {
+    delete process.env.DUNNING_EMAILS_ENABLED;
+    stubFetch("ok");
+    const sb = new FakeSupabase();
+    sb.rows = [{ id: "row-off", metadata: { recipient_email: "user@example.com" } }];
+    const s = await dispatchQueuedDunningEmails({ supabase: sb as any, mailer: MAILER });
+    check("switch off sends nothing", s.sendsDisabled === true && s.sent === 0 && s.scanned === 0);
+    check("switch off marks nothing", sb.updates.length === 0);
+    check("switch off is not reported as a missing mail env", s.missingMailEnv === false);
+    const explicit = await dispatchQueuedDunningEmails({ supabase: sb as any, mailer: MAILER, sendsEnabled: false });
+    check("explicit switch-off behaves the same", explicit.sendsDisabled === true && sb.updates.length === 0);
+    process.env.DUNNING_EMAILS_ENABLED = "true";
   }
 
   // 3. Happy path: queued row sent and stamped conditionally

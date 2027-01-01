@@ -26,6 +26,7 @@ import {
   summarizePaymentIncident,
   webhookEventDetails,
 } from "@/lib/billing/paymentIncident";
+import { queueFailedRenewalNotice } from "@/lib/billing/failedRenewalNotice";
 
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/webhook" } });
 
@@ -1465,6 +1466,32 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
             reason: summary.reason_code || summary.status || "payment_failed",
             env: await getCloudflareEnv(),
           });
+        }
+
+        // A declined renewal is the one incident that owes the reader a notice. Grace itself starts on
+        // subscription.pending (handle_subscription_lifecycle_event sets in_grace_period + 7 days); what nothing did
+        // was tell the reader their card was declined, so access ran out with no warning. Scoped to payment.failed,
+        // and only when the failed attempt names a subscription - an order checkout failure has no mandate behind it,
+        // and refunds and disputes are not payment attempts. A notice failure must never fail this webhook: the
+        // incident is already recorded above, and a 500 would make Razorpay redeliver the whole event.
+        if (summary.event === PAYMENT_FAILED_EVENT) {
+          const attempt = webhookEventDetails(eventType, payload);
+          if (attempt.subscription_id) {
+            try {
+              const notice = await queueFailedRenewalNotice({
+                supabase: supabaseAdmin,
+                subscriptionId: attempt.subscription_id,
+                providerPaymentId: summary.provider_payment_id,
+                failureReason: summary.reason_code,
+              });
+              log.info("[Razorpay Webhook] Failed-renewal notice", { ...notice, subId: attempt.subscription_id });
+            } catch (noticeErr: any) {
+              log.error("[Razorpay Webhook] Failed-renewal notice could not be queued", {
+                subId: attempt.subscription_id,
+                error: noticeErr?.message || String(noticeErr),
+              });
+            }
+          }
         }
 
         log.info(`[Razorpay Webhook] Recorded payment incident ${eventType}`, { eventType, eventId });
