@@ -77,6 +77,8 @@ async function run() {
         return {
           select: () => ({
             eq: () => ({
+              // The mandate read, which awaits the list itself: this account has none at Razorpay.
+              then: (resolve: (r: unknown) => unknown) => resolve({ data: [], error: null }),
               order: () => ({
                 limit: () => ({
                   maybeSingle: async () => ({
@@ -105,8 +107,9 @@ async function run() {
           }),
         };
       }
-      // User data tables
+      // User data tables (payment_orders is read for an unfinished mandate)
       return {
+        select: () => ({ eq: () => ({ eq: async () => ({ data: [], error: null }) }) }),
         delete: () => ({
           eq: async (_col: string, _val: string) => {
             if (_col === "user_id") {
