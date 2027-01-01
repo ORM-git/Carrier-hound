@@ -21,11 +21,13 @@ import { createClient } from "@supabase/supabase-js";
 import { JOB_FUNCTION_RULE_SOURCE, sectionVerdict, titleKeyForJobFunction, type JobFunctionMap } from "../src/lib/jobs/jobFunctionStamp";
 import { normalizeTitle } from "./job-function-pill-map.mjs";
 import { SENIORITY_WORDS } from "./job-function-word-categories.mjs";
+import { titleMapHasRuleVersion } from "./utils/jobFunctionTitleMap";
 
 // The way back is in the row itself. FILLED: the row had no category, section or source. SECTION_ONLY is added to the
 // source that the row had.
 const FILLED = `${JOB_FUNCTION_RULE_SOURCE}+section-fill`;
 const SECTION_ONLY = "+section-only";
+const SAME_WORDS_VERSION = "same-words-2027-01-01.v1";
 const PAGE = 500;
 const IDS = 100;
 
@@ -113,6 +115,7 @@ export async function run(client: Client, { apply = false, undo: back = false, s
   const bySource: Record<string, number> = {};
   const examples: string[] = [];
   let written = 0;
+  const hasVersion = apply && sameWords && (await titleMapHasRuleVersion(client));
 
   for (let after = ""; written < limit; ) {
     const query = live(client.from("jobs").select("id, title, source, job_function_category, job_function_source")).is("job_function_section", null);
@@ -146,7 +149,7 @@ export async function run(client: Client, { apply = false, undo: back = false, s
       groups.set(id, group).get(id)!.ids.push(row.id);
     }
     if (!apply) continue;
-    if (newTitles.size) await rowsOf(client.from("job_function_title_map").upsert([...newTitles.values()], { onConflict: "title_key", ignoreDuplicates: true }).select("title_key"));
+    if (newTitles.size) await rowsOf(client.from("job_function_title_map").upsert(hasVersion ? [...newTitles.values()].map((row) => ({ ...row, rule_version: SAME_WORDS_VERSION })) : [...newTitles.values()], { onConflict: "title_key", ignoreDuplicates: true }).select("title_key"));
     written += await updateGroups(client, groups);
     console.log(`  written ${written}`);
   }
