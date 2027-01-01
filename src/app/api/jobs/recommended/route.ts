@@ -127,7 +127,7 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
-import { readDeferredDescriptions, unavailableStoredMap, hydrateScoreInputRow } from "@/lib/jobs/descriptionRead";
+import { readDeferredDescriptions, readStoredDescriptions, unavailableStoredMap, hydrateScoreInputRow, type DeferredDescriptionReadResult } from "@/lib/jobs/descriptionRead";
 import { markProfileSeen } from "@/lib/jobs/profileSeen";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
@@ -3294,6 +3294,29 @@ async function getHandler(
         }
         for (const r of textRows || []) textById.set(r.id, r.description);
       }
+      // The column is empty for many of these rows and the body is in `job_descriptions` (row 345, 1 Jan 2027), so the
+      // rows that came back with nothing are asked for there. Only those: the bodies of a whole pool do not arrive inside
+      // the budget (23 Dec). One deadline for all the chunks, and a miss is not a failure of the answer - those rows stay
+      // as the column left them, which is how the flag-off pool has them too.
+      if (!textReadFailed) {
+        const emptyIds = missingIds.filter((id) => !String(textById.get(id) ?? "").trim());
+        const storedTextDeadline = Date.now() + Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+        let unread = 0;
+        for (let i = 0; i < emptyIds.length; i += LEAN_TEXT_CHUNK) {
+          const chunk = emptyIds.slice(i, i + LEAN_TEXT_CHUNK);
+          const left = storedTextDeadline - Date.now();
+          if (left <= 0) {
+            unread += emptyIds.length - i;
+            break;
+          }
+          const bodies = await raceWithBudget(readStoredDescriptions(supabaseAdmin, chunk), left, unavailableStoredMap(chunk));
+          for (const [id, read] of bodies) {
+            if (read.state === "stored" && read.text.trim()) textById.set(id, read.text);
+            else if (read.state === "unavailable") unread += 1;
+          }
+        }
+        if (unread > 0) log.warn("Lean scoring inputs: stored text not read for some rows; they are ranked without it", { asked: emptyIds.length, unread });
+      }
       const transformed = poolRows.map((row, i) => {
         if (stored[i]) return leanScoringRow(row, row.scoring_inputs) ?? row;
         // No stored value: give the row back its text and score it the way it has always been scored.
@@ -4959,10 +4982,25 @@ async function getHandler(
     let jobDescFromText = 0;
     // The budget's fallback used to be an empty map, which the reader could not tell from "this posting has no body".
     // It is now one `unavailable` entry per id asked for, so a timeout states itself instead of going quiet.
-    // The read itself is the deferred one: the label comes from `description_chars`, and only rows whose length was
-    // never measured (or whose length read failed) pay for a body.
+    // Which read it is depends on whether the page prints a score (rows 345 and 629, 1 Jan 2027).
+    //
+    // A signed-in page is scored from these rows after this read, so it reads the TEXT. Since 27 Dec it read only
+    // `description_chars`: enough for the card's label, but it left `description` empty for every row whose body lives in
+    // `job_descriptions`, so the card was scored without text that the detail of the same job was scored with. A guest's
+    // page prints no score and keeps the length read.
+    //
+    // What was measured, on the newest 500 active jobs: 263 have an empty `jobs.description`; 64 of those have a body in
+    // `job_descriptions`; 199 have no text in either place, about 40%. This read can reach the 64. Nothing here helps the
+    // 199: they are still scored with no text, and a card and its detail then agree without the text having been read by
+    // either. Two limits on those numbers: they are a sample of the newest active jobs, not the page this feed served; and
+    // they show that the input is empty, not what a score made without text is worth.
+    const pageIsScored = isPro || isSignedIn;
+    const readPageDescriptions = async (ids: string[]): Promise<DeferredDescriptionReadResult> =>
+      pageIsScored
+        ? { map: await readStoredDescriptions(supabaseAdmin, ids), fromColumn: 0, fromText: ids.length }
+        : readDeferredDescriptions(supabaseAdmin, ids);
     const descMapPromise = (jobDescIdsAsked.size > 0
-      ? raceWithBudget(readDeferredDescriptions(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, { map: unavailableStoredMap([...jobDescIdsAsked]), fromColumn: 0, fromText: 0 })
+      ? raceWithBudget(readPageDescriptions([...jobDescIdsAsked]), jobDescBudget, { map: unavailableStoredMap([...jobDescIdsAsked]), fromColumn: 0, fromText: 0 })
       : Promise.resolve({ map: unavailableStoredMap([]), fromColumn: 0, fromText: 0 })
     ).then((r) => { jobDescReadMs = Date.now() - jobDescStart; jobDescFromColumn = r.fromColumn; jobDescFromText = r.fromText; return r.map; });
     if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
@@ -5092,7 +5130,7 @@ async function getHandler(
       if (uncovered.length > 0) {
         const refillStart = Date.now();
         const refillBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
-        const refill = await raceWithBudget(readDeferredDescriptions(supabaseAdmin, uncovered), refillBudget, { map: unavailableStoredMap(uncovered), fromColumn: 0, fromText: 0 });
+        const refill = await raceWithBudget(readPageDescriptions(uncovered), refillBudget, { map: unavailableStoredMap(uncovered), fromColumn: 0, fromText: 0 });
         for (const [id, read] of refill.map) descMap.set(id, read);
         serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length},fromColumn=${refill.fromColumn},fromText=${refill.fromText}"`);
       }
