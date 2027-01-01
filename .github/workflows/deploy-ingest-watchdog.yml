@@ -1,0 +1,139 @@
+name: Deploy ingest-watchdog worker
+
+# Deploys workers/ingest-watchdog. Until this workflow existed, nothing in the repo deployed it: on 1 Jan 2027 a fix
+# to its slot logic was live in production (version 7bad0950, deployment 8a25460a, 18:50:45Z) while main still carried
+# the old code, because the only worker deploy workflow covers workers/ingest-ts-trigger. The watchdog decides when the
+# ingest workflows fire, so repo and production disagreeing about it means the merged numbers do not describe what is
+# actually dispatching.
+#
+# Three properties are deliberate:
+#   - It only ever runs from main. There is no workflow_dispatch at all: a manual path is the one that skips the gate,
+#     and tonight's deploy was manual. A push to main is the only way in.
+#   - It runs the worker's own cells before it deploys, so a red test cannot reach production through this path.
+#   - After deploying it reads the live worker's bindings back and fails if the live commit is not the commit it just
+#     deployed. That is what makes a repo-versus-production disagreement visible on every deploy instead of discovered
+#     by accident.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "workers/ingest-watchdog/**"
+      - ".github/workflows/deploy-ingest-watchdog.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-ingest-watchdog
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # The cells take a few seconds and the deploy a few more. Ten minutes cannot cut a working deploy and cannot sit
+    # on the group holding later ones.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # A push event to main is already a commit on main. This makes it a checked fact rather than an assumption, so a
+      # force-push or a replayed ref cannot deploy something main does not contain.
+      - name: Refuse to deploy a commit that is not on main
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error title=Not on main::${GITHUB_SHA} is not an ancestor of origin/main; refusing to deploy."
+            exit 1
+          fi
+          echo "commit ${GITHUB_SHA} is on main"
+
+      # A missing secret is a setup gap, not a broken build. Skipping with a notice keeps the board honest: a red X on
+      # every push to this path would train people to ignore red.
+      - name: Check the Cloudflare secrets are configured
+        id: secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=""
+          [ -n "$CF_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CF_ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "$missing" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy skipped::Missing repository secret(s):$missing. Add them at Settings > Secrets and variables > Actions on ORM-git/Carrier-hound (repository level). CLOUDFLARE_API_TOKEN needs Workers Scripts: Edit on the account that owns carrier-hound-ingest-watchdog; CLOUDFLARE_ACCOUNT_ID is that account's id."
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.present == 'true'
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        if: steps.secrets.outputs.present == 'true'
+        run: npm ci --no-audit --no-fund
+
+      # The worker's cells, before anything is deployed. The 46 in workers/ingest-watchdog/test cover the slot logic
+      # that this workflow exists to keep honest; a red one stops the deploy here.
+      - name: Run the worker's cells
+        if: steps.secrets.outputs.present == 'true'
+        run: npx vitest run workers/ingest-watchdog
+
+      - name: Deploy
+        id: deploy
+        if: steps.secrets.outputs.present == 'true'
+        working-directory: workers/ingest-watchdog
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "deploying commit ${GITHUB_SHA} built at ${BUILT_AT}"
+          npx --yes wrangler@3 --version
+          npx --yes wrangler@3 deploy \
+            --var WORKER_COMMIT:"${GITHUB_SHA}" \
+            --var WORKER_BUILT_AT:"${BUILT_AT}"
+          echo "deployed commit ${GITHUB_SHA} at ${BUILT_AT}"
+          echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
+
+      # Read the live worker back and say what is running. This is the check that would have caught 1 Jan: the repo said
+      # one thing and production was running another, and nothing looked.
+      - name: Report the live version, and fail if it is not this commit
+        if: steps.secrets.outputs.present == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BUILT_AT: ${{ steps.deploy.outputs.built_at }}
+        run: |
+          set -euo pipefail
+          SCRIPT=carrier-hound-ingest-watchdog
+          settings="$(curl -sS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${SCRIPT}/settings")"
+          if [ "$(echo "$settings" | jq -r '.success')" != "true" ]; then
+            echo "::error title=Live version unreadable::The API refused the settings read, so what is running cannot be confirmed."
+            echo "$settings" | jq -c '.errors' || true
+            exit 1
+          fi
+          live_commit="$(echo "$settings" | jq -r '[.result.bindings[]? | select(.name=="WORKER_COMMIT")][0].text // ""')"
+          live_built="$(echo "$settings" | jq -r '[.result.bindings[]? | select(.name=="WORKER_BUILT_AT")][0].text // ""')"
+          echo "live commit: ${live_commit:-<none>} (built ${live_built:-<none>})"
+          echo "this commit: ${GITHUB_SHA} (built ${BUILT_AT})"
+          {
+            echo "### ingest-watchdog deploy"
+            echo ""
+            echo "| | commit | built |"
+            echo "|---|---|---|"
+            echo "| live worker | \`${live_commit:-<none>}\` | ${live_built:-<none>} |"
+            echo "| this deploy | \`${GITHUB_SHA}\` | ${BUILT_AT} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${live_commit}" != "${GITHUB_SHA}" ]; then
+            echo "::error title=Live version disagrees::the worker reports ${live_commit:-<none>} but this deploy was ${GITHUB_SHA}. Repo and production disagree."
+            exit 1
+          fi
+          echo "::notice title=Worker deployed::commit ${GITHUB_SHA}, built ${BUILT_AT}, confirmed live."
