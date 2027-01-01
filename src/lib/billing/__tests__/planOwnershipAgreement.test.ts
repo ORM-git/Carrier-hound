@@ -74,6 +74,9 @@ const adminFor = (row: any) => {
 const NOW = new Date("2026-12-30T03:00:00.000Z");
 const FUTURE = "2027-01-15T00:00:00.000Z";
 const PAST = "2026-11-15T00:00:00.000Z";
+// Only the eligibility read takes NOW as an argument; the Pro check reads the clock itself. Freezing the clock at NOW
+// puts both on the same day, so FUTURE stays ahead and PAST stays behind whenever this file runs.
+vi.setSystemTime(NOW);
 
 const STATUSES = ["active", "trialing", "in_grace_period", "past_due", "canceled", "unpaid"] as const;
 const PERIODS = [null, PAST, FUTURE] as const;
