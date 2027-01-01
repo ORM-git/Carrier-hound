@@ -126,9 +126,10 @@ export const CATEGORY_FILL_PAGE = 1000;
  *
  * So the repair names a range an existing index can cut, and the predicate filters inside that range:
  *  - the head, every fire: the newest CATEGORY_FILL_HEAD_ROWS rows by `created_at`, which is where new arrivals are;
- *  - the tail, every fire: CATEGORY_FILL_SLICES_PER_FIRE of 256 slices of the primary key. Ids are random uuids, so a
- *    slice is about 1/256 of the table whatever its age. The slices rotate with the clock, so the pass needs no stored cursor.
- *    At one fire per two-hour slot the whole table is covered every 64 hours; a missed slot waits for the next cycle.
+ *  - the tail, every fire: at least CATEGORY_FILL_SLICES_PER_FIRE of 256 slices of the primary key. Ids are random uuids, so
+ *    a slice is about 1/256 of the table whatever its age. The slices rotate with the clock, so the pass needs no stored
+ *    cursor. At one fire per two-hour slot these eight alone cover the whole table every 64 hours. While the queue is
+ *    short a fire reads further, see CATEGORY_FILL_MAX_SLICES_PER_FIRE.
  *
  * The partial index on the queue predicate is still the better answer. It reads only the queue, on every fire.
  */
@@ -148,7 +149,23 @@ export const CATEGORY_FILL_SLOT_MS = 2 * 60 * 60 * 1000;
  */
 export const CATEGORY_FILL_TAIL_SHARE = 0.5;
 
-/** The primary-key slices the fire at `now` reads. `to` is exclusive, and null on the last slice. */
+/**
+ * The most slices one fire may read, when the slices it has read leave room in the tail's budget (1 Jan 2027).
+ *
+ * Eight slices hold 1/32 of the queue. With 756 rows waiting in 745,000 that is about 24 rows a fire, so the yield and
+ * not the budget set the pace: 64 hours to clear 756 rows. So a fire goes on to later slices until the tail's budget is
+ * full or it has read this many. The budget filling up is the measure of the queue; counting the queue would cost the
+ * scan the slices exist to avoid. The two ends follow from the constants, for a budget of 500:
+ *  - 500 x 256 / 32 = 4,000 waiting or fewer: all 32 slices, and the queue clears in 8 slots, 16 hours;
+ *  - 500 x 256 / 8 = 16,000 waiting or more: the first eight fill the budget and nothing further is read;
+ *  - in between, about 500 x 256 / waiting slices.
+ *
+ * 32 and not more because of what a fire examines: a slice is about 2,910 active rows, and a scan of the active rows
+ * measured 29.6 microseconds a row, so 32 slices are about 2.8 s a fire against 0.7 s for eight.
+ */
+export const CATEGORY_FILL_MAX_SLICES_PER_FIRE = 32;
+
+/** The primary-key slices whose turn it is at `now`, the first ones a fire reads. `to` is exclusive, and null on the last slice. */
 export function categoryFillSlices(now: number): Array<{ from: string; to: string | null }> {
   const bound = (n: number) => `${n.toString(16).padStart(2, "0")}000000-0000-0000-0000-000000000000`;
   const groups = CATEGORY_FILL_SLICES / CATEGORY_FILL_SLICES_PER_FIRE;
@@ -157,6 +174,19 @@ export function categoryFillSlices(now: number): Array<{ from: string; to: strin
     from: bound(first + i),
     to: first + i + 1 < CATEGORY_FILL_SLICES ? bound(first + i + 1) : null,
   }));
+}
+
+/**
+ * Every slice the fire at `now` may read, in order: its own turn, then turns spread evenly over the rest of the rotation.
+ *
+ * Spread, because the next fire's own turn is the one right after this one. Reading straight on would read 24 of the 32
+ * slices again two hours later. Eight slots apart, eight fires in a row read all 256 slices once each. A fire's own turn
+ * never depends on the queue, so a long queue cannot keep any slice waiting longer than the 64 hours it waits today.
+ */
+export function categoryFillReach(now: number): Array<{ from: string; to: string | null }> {
+  const turns = CATEGORY_FILL_MAX_SLICES_PER_FIRE / CATEGORY_FILL_SLICES_PER_FIRE;
+  const slotsApart = CATEGORY_FILL_SLICES / CATEGORY_FILL_MAX_SLICES_PER_FIRE;
+  return Array.from({ length: turns }, (_, turn) => categoryFillSlices(now + turn * slotsApart * CATEGORY_FILL_SLOT_MS)).flat();
 }
 
 /**
@@ -218,9 +248,11 @@ async function readUnclassified(
  * The repair pass's read: the newest rows, and this fire's slices of the rest. Both run on every fire, and the instant
  * of the CATEGORY_FILL_HEAD_ROWS-th newest row divides them, so between them they see every row and share none.
  *
- * The tail's budget is CATEGORY_FILL_TAIL_SHARE of the limit, plus whatever the head left. It is dealt out slice by
- * slice, so one dense slice cannot use up the turn of the slices after it: a slice may take an even part of what is
- * left, and what it does not use passes to the next. Head rows beyond the head's part fill any room the tail leaves.
+ * The tail's budget is CATEGORY_FILL_TAIL_SHARE of the limit, plus whatever the head left. Over the slices whose turn it
+ * is, it is dealt out slice by slice, so one dense slice cannot use up the turn of the slices after it: a slice may take
+ * an even part of what is left, and what it does not use passes to the next. Slices beyond those have a turn of their own
+ * coming, so each may take all the room there is, and the fire stops reading when there is none. Head rows beyond the
+ * head's part fill any room the tail leaves.
  *
  * A slice that cannot be read does not cost the fire what it already has: the rows are returned with the error, and
  * the caller writes them before it reports the failure.
@@ -244,9 +276,8 @@ async function readRepairQueue(
   const tail: CategoryFillRow[] = [];
   const tailLimit = Math.max(Math.floor(opts.limit * CATEGORY_FILL_TAIL_SHARE), opts.limit - head.length);
   const withHead = () => [...head.slice(0, opts.limit - tail.length), ...tail];
-  const slices = categoryFillSlices(opts.now);
-  for (const [i, slice] of slices.entries()) {
-    const share = Math.ceil((tailLimit - tail.length) / (slices.length - i));
+  for (const [i, slice] of categoryFillReach(opts.now).entries()) {
+    const share = Math.ceil((tailLimit - tail.length) / Math.max(1, CATEGORY_FILL_SLICES_PER_FIRE - i));
     if (share === 0) break;
     let query = supabase
       .from("jobs")

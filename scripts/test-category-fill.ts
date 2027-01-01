@@ -21,11 +21,13 @@ import {
   CATEGORY_FILL_IDS_PER_STATEMENT,
   CATEGORY_FILL_RUN_LIMIT,
   CATEGORY_FILL_HEAD_ROWS,
+  CATEGORY_FILL_MAX_SLICES_PER_FIRE,
   CATEGORY_FILL_PAGE,
   CATEGORY_FILL_SLICES,
   CATEGORY_FILL_SLICES_PER_FIRE,
   CATEGORY_FILL_SLOT_MS,
   CATEGORY_FILL_TAIL_SHARE,
+  categoryFillReach,
   categoryFillSlices,
   fillCategoriesForRun,
   fillMissingCategories,
@@ -349,12 +351,70 @@ async function run() {
     { shortestFire, reached: oldRows.filter((i) => busy.written.has(uuidAt(i))).length, of: oldRows.length }
   );
 
+  // ---- 6f. How many slices a fire reads follows the queue (1 Jan 2027) -----------------------------------
+  //
+  // Production: 756 rows waiting in 745,000. Eight slices found about 24 of them, so the tail used a twentieth of its
+  // budget and the queue took a whole rotation. Nothing waits in the head here, so `limit` is the tail's budget: 500,
+  // what it has in production while the head is full.
+  const TAIL_BUDGET = CATEGORY_FILL_DEFAULT_LIMIT * CATEGORY_FILL_TAIL_SHARE;
+  const waiting = (n: number) => new Set(Array.from({ length: n }, (_, k) => Math.floor((k * HEAD_FROM) / n)));
+  const firesToClear = async (n: number) => {
+    const t = makeTable(sparse(waiting(n)));
+    let fires = 0;
+    while (t.written.size < n && fires < 200) await fillMissingCategories(t.client, { limit: TAIL_BUDGET, now: fires++ * CATEGORY_FILL_SLOT_MS });
+    return fires;
+  };
+  const SHORT = 756;
+  const LONG = 20_000;
+  const [shortFires, longFires] = [await firesToClear(SHORT), await firesToClear(LONG)];
+  check('a short queue, 756 rows, clears in 8 fires', shortFires === CATEGORY_FILL_SLICES / CATEGORY_FILL_MAX_SLICES_PER_FIRE && shortFires === 8, shortFires);
+  // 40 fires is the least 20,000 rows can take at 500 a fire. The last rows are a short queue, which is the other 8.
+  check('a long queue, 20,000 rows, takes 48: the budget sets its pace, not the slices', longFires === 48, longFires);
+
+  // What the fire reads from the slices, at each end and in between. `walked` is rows examined, `returned` rows taken.
+  const tailReads = async (n: number) => {
+    const t = makeTable(sparse(waiting(n)));
+    await fillMissingCategories(t.client, { limit: TAIL_BUDGET, now: NOW });
+    const sum = (key: 'walked' | 'returned') => t.sliceReads.reduce((total, read) => total + read[key], 0);
+    return { slices: t.sliceReads.length, returned: sum('returned'), walked: sum('walked') };
+  };
+  const [shortReads, middleReads, longReads] = [await tailReads(SHORT), await tailReads(8_000), await tailReads(LONG)];
+  check('a short queue is read to the most slices a fire may read', shortReads.slices === CATEGORY_FILL_MAX_SLICES_PER_FIRE, shortReads);
+  check(
+    'a long queue fills the budget inside the slices whose turn it is, and nothing further is read',
+    longReads.slices === CATEGORY_FILL_SLICES_PER_FIRE && longReads.returned === TAIL_BUDGET,
+    longReads
+  );
+  // Rows needed: the budget, divided by the share of the table that is waiting. A tenth over, for uneven slices.
+  check('and it examines no more rows than it takes to find that many', longReads.walked <= (TAIL_BUDGET / (LONG / TABLE_ROWS)) * 1.1, longReads);
+  check(
+    'in between, the fire stops at the slice that fills the budget',
+    middleReads.slices > CATEGORY_FILL_SLICES_PER_FIRE && middleReads.slices < CATEGORY_FILL_MAX_SLICES_PER_FIRE && middleReads.returned === TAIL_BUDGET,
+    middleReads
+  );
+
+  // Reading further must not delay a slice's own turn, and must not read the next fire's slices two hours early.
+  const firesPerPass = CATEGORY_FILL_SLICES / CATEGORY_FILL_MAX_SLICES_PER_FIRE;
+  check(
+    'every fire of a rotation reads the slices whose turn it is first',
+    Array.from({ length: cycle }, (_, f) => f * CATEGORY_FILL_SLOT_MS).every(
+      (at) => JSON.stringify(categoryFillReach(at).slice(0, CATEGORY_FILL_SLICES_PER_FIRE)) === JSON.stringify(categoryFillSlices(at))
+    )
+  );
+  const passFrom = (slot: number) => Array.from({ length: firesPerPass }, (_, f) => categoryFillReach((slot + f) * CATEGORY_FILL_SLOT_MS)).flat();
+  check(
+    'eight fires in a row can read all 256 slices once each, from any slot',
+    Array.from({ length: cycle }, (_, slot) => passFrom(slot)).every(
+      (pass) => pass.length === CATEGORY_FILL_SLICES && new Set(pass.map((s) => s.from)).size === CATEGORY_FILL_SLICES
+    )
+  );
+
   // Page two has to start at the cursor. Stated only inside an `or`, the cursor is a filter and not a position.
   const paged = makeTable(sparse(new Set(Array.from({ length: 3000 }, (_, i) => i))));
   await fillCategoriesForRun(paged.client, { since: new Date(START).toISOString(), limit: 3000 });
   check('a later page starts at the cursor, not back at the top', Math.max(...paged.walked) <= CATEGORY_FILL_PAGE + 1, paged.walked);
 
-  // ---- 6e. A row that has a category keeps it (1 Jan 2027) ----------------------------------------------
+  // ---- 6g. A row that has a category keeps it (1 Jan 2027) ----------------------------------------------
   //
   // The read used to take `category_source IS NULL` as well, so a row with a category and no stamp was re-derived from
   // its title: 118,626 rows, about 25% of which would have changed category. Each title below classifies to something
@@ -497,13 +557,15 @@ function makeTable(
 ) {
   const table = source.map((row) => ({ ...row }));
   const walked: number[] = [];
+  /** The reads ordered by id, which are the slices: rows examined and rows returned, per request. */
+  const sliceReads: Array<{ walked: number; returned: number }> = [];
   const written = new Set<string>();
   const from = () => {
     const bounds: Array<{ col: string; test: (row: any) => boolean }> = [];
     const filters: Array<(row: any) => boolean> = [];
     let order: [string, boolean] | null = null;
     let patch: any = null;
-    let ids: string[] = [];
+    let ids = new Set<string>();
     const read = (skip: number, take: number) => {
       const [col, ascending] = order!;
       if (opts.failIdReads && col === 'id') return Promise.resolve({ data: null, error: { message: 'upstream request timeout' } });
@@ -517,13 +579,14 @@ function makeTable(
         if (filters.every((f) => f(row)) && bounds.every((b) => b.test(row))) out.push(row);
       }
       walked.push(n);
+      if (col === 'id') sliceReads.push({ walked: n, returned: out.length });
       return Promise.resolve({ data: out.slice(skip).map((row) => ({ ...row })), error: null });
     };
     const q: any = {
       select: () => {
         if (!patch) return q;
         opts.beforeWrite?.(table);
-        const hit = table.filter((row) => ids.includes(row.id) && filters.every((f) => f(row)));
+        const hit = table.filter((row) => ids.has(row.id) && filters.every((f) => f(row)));
         for (const row of hit) {
           Object.assign(row, patch);
           written.add(row.id);
@@ -531,7 +594,7 @@ function makeTable(
         return Promise.resolve({ data: hit.map((row) => ({ id: row.id })), error: null });
       },
       update: (payload: any) => ((patch = payload), q),
-      in: (_col: string, list: string[]) => ((ids = list), q),
+      in: (_col: string, list: string[]) => ((ids = new Set(list)), q),
       is: (col: string, value: null) => (filters.push((row) => row[col] === value), q),
       or: (expr: string) => {
         // The predicate before 1 Jan 2027, kept readable so that going back to it fails a named check above.
@@ -557,7 +620,7 @@ function makeTable(
     };
     return q;
   };
-  return { client: { from }, walked, written, row: (id: string) => table.find((r) => r.id === id)! };
+  return { client: { from }, walked, sliceReads, written, row: (id: string) => table.find((r) => r.id === id)! };
 }
 
 function makeFakeClient(
