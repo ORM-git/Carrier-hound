@@ -48,6 +48,7 @@
     ".github/workflows/deploy-drift.yml": "eecdf25349f184e7c4818db9bc29418e27053f20cca97b3edf3f4c89ed1c875d",
     ".github/workflows/scheduler-probe.yml": "fdb5962317f3b9a1fd60d5fbcba09323615b931f401d1ad8967fbd90b0dac5fd",
     ".github/workflows/review-gate-override.yml": "8980ee05db6a27dbbce3d373710473a9812d49101d3ace5a5aff53d27d0088a2",
-    ".github/workflows/review-gate.yml": "adb206a277aa922f294d98f2a73f606c7cdd4d39a329394ba5298cbbed6f2770"
+    ".github/workflows/review-gate.yml": "adb206a277aa922f294d98f2a73f606c7cdd4d39a329394ba5298cbbed6f2770",
+    ".github/workflows/deploy-ingest-watchdog.yml": "31c4807ebc5d230a04bb2ff92be66a5fc14a1e7f6ab8bca37eec35d9e9ab9812"
   }
 }
