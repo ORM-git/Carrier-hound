@@ -15,6 +15,7 @@ import {
   GENERIC_AI_UNAVAILABLE_MESSAGE,
   sanitizeUserFacingAiError,
 } from "@/lib/ai/groq";
+import ResumeGateLink from "@/components/billing/ResumeGateLink";
 
 const FitDiagnosticsModal = dynamic(
   () => import("@/components/matcher/FitDiagnosticsModal"),
@@ -635,7 +636,7 @@ export default function WhyMatchPanel({
           ) : (
             /* Locked State for Guest & Unconfirmed Resume */
             <div className="pt-1">
-              <Link
+              <ResumeGateLink
                 href="/resume"
                 data-testid="hover-upload-resume-cta"
                 onClick={(e) => e.stopPropagation()}
@@ -647,7 +648,7 @@ export default function WhyMatchPanel({
                 <span className="text-[12px] font-semibold text-[#0F172A] group-hover/cta:text-[#1D4ED8] transition-colors leading-snug">
                   Upload your resume to see why this job matches
                 </span>
-              </Link>
+              </ResumeGateLink>
             </div>
           )}
         </div>
@@ -751,7 +752,7 @@ export default function WhyMatchPanel({
           </>
         ) : (
           /* Locked state for Right Panel */
-          <Link
+          <ResumeGateLink
             href="/resume"
             onClick={(e) => e.stopPropagation()}
             className="flex flex-col items-center justify-center flex-1 w-full space-y-2.5 text-center focus:outline-none focus:ring-2 focus:ring-[#5EEAD4] focus:ring-offset-1 group/cta py-4"
@@ -765,7 +766,7 @@ export default function WhyMatchPanel({
             <span className="text-[11px] text-emerald-100 group-hover/cta:text-[#5EEAD4] transition-colors leading-tight px-1">
               Upload your resume to get the score.
             </span>
-          </Link>
+          </ResumeGateLink>
         )}
       </div>
 
